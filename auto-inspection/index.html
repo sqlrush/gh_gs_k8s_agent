@@ -88,7 +88,8 @@ section{padding:72px 0 8px}
 .mc{overflow:hidden}
 .mc .mh{display:flex;gap:13px;align-items:center;padding:16px 20px 13px}
 .mc .mh .ico{margin:0;flex:none;width:40px;height:40px;border-radius:12px}
-.mc .mh h4{margin:0;font-size:17px}
+.mc .mh h4{margin:0;font-size:17px;display:flex;align-items:baseline;gap:9px}
+.mc .mh h4 em{font-style:normal;font-size:12px;font-weight:600;color:var(--mute)}
 .mc .mh p{margin:0;font-size:13.5px;color:var(--ink2)}
 .mc table{width:100%;border-collapse:collapse;font-size:13.5px}
 .mc th{background:#f6f8fc;color:var(--mute);font-weight:600;font-size:12px;text-align:left;padding:7px 12px}
@@ -126,6 +127,22 @@ section{padding:72px 0 8px}
 .stp .out em{font-style:normal;font-size:11.5px;font-weight:700;letter-spacing:1.5px;color:var(--c)}
 .stp .out strong{font-size:15.5px;color:var(--ink);line-height:1.45}
 .a1{--c:#2f6fdb;--cl:#e8f0fd;--cb:#c9daf6}.a2{--c:#b57a0d;--cl:#fbf1dc;--cb:#efd9a8}.a3{--c:#1f8a5b;--cl:#e3f4ec;--cb:#bfe3d1}.a4{--c:#6b4fd8;--cl:#efebfd;--cb:#d6cdf7}
+
+
+/* 数据库图谱 */
+.kg{display:grid;grid-template-columns:1.32fr .68fr;gap:18px;align-items:stretch}
+.kg .pic{padding:14px 14px 10px;display:flex;align-items:center}
+.kg .pic svg{width:100%;height:auto;display:block}
+.kg .col{display:flex;flex-direction:column;gap:14px}
+.kg .col .card{padding:16px 20px;flex:1}
+.kg h4{margin:0 0 8px;font-size:16px;display:flex;align-items:center;gap:9px}
+.kg h4 i{font-style:normal;width:24px;height:24px;border-radius:8px;background:var(--brand-l);color:var(--brand-d);font-size:12.5px;font-weight:800;display:grid;place-items:center;flex:none}
+.kg ul{margin:0;padding-left:18px;font-size:14px;color:var(--ink2)}
+.kg li{margin:3px 0}
+.kg li b{color:var(--ink)}
+.kgu{margin-top:16px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.kgu div{background:var(--brand-l);border:1px solid #c9daf6;border-radius:14px;padding:13px 18px;font-size:14px;color:#274a82}
+.kgu b{display:block;color:var(--brand-d);font-size:15px;margin-bottom:2px}
 
 /* 场景对比表 */
 .cmp{overflow:hidden}
@@ -189,7 +206,7 @@ section{padding:72px 0 8px}
 footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;color:var(--mute);font-size:13.5px}
 @media (max-width:980px){
   .hero .wrap,.show{grid-template-columns:1fr}.trig{grid-template-columns:1fr 1fr}.what,.six,.guard{grid-template-columns:1fr}
-  .steps{grid-template-columns:1fr;gap:12px}.ana{grid-template-columns:1fr}.mx,.an6{grid-template-columns:1fr}.rib{grid-template-columns:repeat(4,1fr)}.stp{grid-template-columns:56px 1fr}.stp .out{grid-column:2}.hero h1{font-size:36px}.top nav{display:none}
+  .steps{grid-template-columns:1fr;gap:12px}.ana{grid-template-columns:1fr}.mx,.an6,.kg,.kgu{grid-template-columns:1fr}.rib{grid-template-columns:repeat(4,1fr)}.stp{grid-template-columns:56px 1fr}.stp .out{grid-column:2}.hero h1{font-size:36px}.top nav{display:none}
   .sec-h{display:block}.sec-h p{margin-top:8px}
 }
 </style>
@@ -198,7 +215,7 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
 
 <div class="top"><div class="wrap">
   <div class="logo"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></i>数据库智能体 · 自动巡检</div>
-  <nav><a href="#s1">触发场景</a><a href="#s2">巡检内容</a><a href="#s3">大规模执行</a><a href="#s4">界面式样</a></nav>
+  <nav><a href="#s1">触发场景</a><a href="#s2">巡检内容</a><a href="#sg">数据库图谱</a><a href="#s3">大规模执行</a><a href="#s4">界面式样</a></nav>
   <a class="cta" href="dashboard.html">看巡检大盘</a>
 </div></div>
 
@@ -261,17 +278,19 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
 <!-- ============ 2 内容 ============ -->
 <section id="s2"><div class="wrap">
   <div class="sec-h">
-    <div><div class="no">02 · 巡检做什么</div><h2>查六类内容，做六种分析</h2></div>
+    <div><div class="no">02 · 巡检做什么</div><h2>查八类内容、74 项，做六种分析</h2></div>
     <p>全部通过只读脚本采集，按统一的阈值判级；下面是每一类具体查什么、看哪些指标。</p>
   </div>
   <div class="lv"><b style="color:var(--ink)">判定标准</b><span class="sv n">提示</span>值得留意<span class="sv w">告警</span>需要处理<span class="sv c">严重</span>立即处理<span class="sv r">排名</span>不判级，进排行榜　· 阈值是默认值，可以按业务调整</div>
   <div class="mx">
-    <div class="card mc"><div class="mh"><div class="ico" style="--c:#2f6fdb;--cl:#e8f0fd"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div><div><h4>运行健康</h4><p>实例此刻跑得稳不稳</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>连接</td><td>连接使用率（占最大连接数）</td><td><span class="sv n">提示 &gt;80%</span><span class="sv w">告警 &gt;90%</span></td></tr><tr><td>缓存</td><td>缓存命中率</td><td><span class="sv n">提示 &lt;99%</span><span class="sv w">告警 &lt;95%</span></td></tr><tr><td>长事务</td><td>事务已持续时长</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;30 分钟</span><span class="sv c">严重 &gt;2 小时</span></td></tr><tr><td>空闲事务</td><td>开了事务却不干活的时长</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;10 分钟</span><span class="sv c">严重 &gt;30 分钟</span></td></tr><tr><td>活跃会话</td><td>同时在执行的会话数</td><td><span class="sv n">提示 &gt;20</span><span class="sv w">告警 &gt;50</span></td></tr><tr><td>检查点与回滚</td><td>被动检查点占比、事务回滚率</td><td><span class="sv n">提示 占比 &gt;30%</span><span class="sv w">告警 &gt;50%</span><span class="sv n">提示 回滚 &gt;10%</span></td></tr></table></div>
-    <div class="card mc"><div class="mh"><div class="ico" style="--c:#6b4fd8;--cl:#efebfd"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-8M22 19H2"/></svg></div><div><h4>性能</h4><p>时间都花在哪些 SQL 和等待上</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>Top SQL</td><td>每小时耗时、平均耗时、执行次数、逻辑读</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 50</span></td></tr><tr><td>慢 SQL</td><td>平均耗时</td><td><span class="sv n">提示 &gt;500 毫秒，列入榜单</span></td></tr><tr><td>执行中的长 SQL</td><td>此刻还没跑完的 SQL 已执行多久</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;30 分钟</span><span class="sv c">严重 &gt;2 小时</span></td></tr><tr><td>等待事件</td><td>单一等待占全部等待的比例</td><td><span class="sv n">提示 &gt;50%</span><span class="sv w">告警 &gt;75%</span></td></tr><tr><td>活跃集中度</td><td>一条 SQL 占活跃会话的比例</td><td><span class="sv n">提示 &gt;60%</span></td></tr><tr><td>存储过程</td><td>总耗时、自身耗时、调用次数</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 30</span></td></tr></table></div>
-    <div class="card mc"><div class="mh"><div class="ico" style="--c:#c98a12;--cl:#fbf1dc"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div><h4>锁与阻塞</h4><p>有没有会话互相卡住</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>阻塞时长</td><td>被阻塞的会话已等待多久</td><td><span class="sv n">提示 &gt;5 秒</span><span class="sv w">告警 &gt;30 秒</span><span class="sv c">严重 &gt;2 分钟</span></td></tr><tr><td>阻塞链</td><td>阻塞链的层数、源头是谁</td><td><span class="sv w">告警 &gt;2 层</span><span class="sv r">源头是空闲事务时升一级</span></td></tr><tr><td>死锁</td><td>累计死锁次数</td><td><span class="sv n">提示 &gt;0</span></td></tr><tr><td>轻量锁热点</td><td>等同一把轻量锁的会话数</td><td><span class="sv n">提示 ≥5 个</span></td></tr></table></div>
-    <div class="card mc"><div class="mh"><div class="ico" style="--c:#1f8a5b;--cl:#e3f4ec"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div><div><h4>空间与膨胀</h4><p>数据是不是该清理、该更新统计了</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>死元组</td><td>死元组比例（且超过 10 万行）</td><td><span class="sv n">提示 &gt;20%</span><span class="sv w">告警 &gt;40%</span></td></tr><tr><td>统计信息</td><td>大表的统计信息是否陈旧</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>索引</td><td>从未用过的索引体积、失效索引个数</td><td><span class="sv n">提示 无用 &gt;10 MB</span><span class="sv w">告警 失效 &gt;0</span></td></tr><tr><td>存储使用</td><td>库与表空间的使用量、增长量</td><td><span class="sv r">全应用排名</span><span class="sv r">与上次对比</span></td></tr></table></div>
-    <div class="card mc"><div class="mh"><div class="ico" style="--c:#c0392b;--cl:#fbe7e5"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-3.5M9 13l6 3.5"/></svg></div><div><h4>高可用</h4><p>主备关系是否完好</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>主备角色</td><td>实际角色与登记是否一致</td><td><span class="sv w">告警 发生过主备切换</span></td></tr><tr><td>复制状态</td><td>备库是否处于正常复制状态</td><td><span class="sv w">告警 不在正常复制状态</span></td></tr><tr><td>复制延迟</td><td>备库落后主库的日志量</td><td><span class="sv n">提示 &gt;16 MB</span><span class="sv w">告警 &gt;64 MB</span></td></tr><tr><td>同步配置</td><td>配置的同步备库与实际是否相符</td><td><span class="sv w">告警 配了同步、实际异步</span></td></tr><tr><td>日志堆积</td><td>复制槽积压的日志量</td><td><span class="sv r">全应用排名</span></td></tr></table></div>
-    <div class="card mc"><div class="mh"><div class="ico" style="--c:#44506a;--cl:#eef1f6"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></div><div><h4>配置一致性</h4><p>同一应用下的实例是否「长得一样」</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>关键参数</td><td>同一参数在各实例上的取值</td><td><span class="sv n">提示 取值不一致</span></td></tr><tr><td>版本</td><td>数据库内核版本分布</td><td><span class="sv n">提示 同一主备组内版本不同</span></td></tr><tr><td>兼容模式</td><td>各库的兼容模式</td><td><span class="sv n">提示 与登记不一致</span></td></tr><tr><td>两阶段事务</td><td>悬挂未结束的两阶段事务个数</td><td><span class="sv w">告警 &gt;0</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#2f6fdb;--cl:#e8f0fd"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div><div><h4>运行健康<em>12 项</em></h4><p>实例此刻跑得稳不稳</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>实例状态</td><td>运行时长、最近是否重启过</td><td><span class="sv n">提示 24 小时内重启过</span></td></tr><tr><td>连接</td><td>连接使用率（占最大连接数）</td><td><span class="sv n">提示 &gt;80%</span><span class="sv w">告警 &gt;90%</span></td></tr><tr><td>连接分布</td><td>按用户、应用、来源地址统计的连接数</td><td><span class="sv r">全应用排名</span></td></tr><tr><td>活跃会话</td><td>同时在执行的会话数</td><td><span class="sv n">提示 &gt;20</span><span class="sv w">告警 &gt;50</span></td></tr><tr><td>线程池</td><td>线程池占用、排队等待的会话数</td><td><span class="sv w">告警 出现排队</span></td></tr><tr><td>长事务</td><td>事务已持续时长</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;30 分钟</span><span class="sv c">严重 &gt;2 小时</span></td></tr><tr><td>空闲事务</td><td>开了事务却不干活的时长</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;10 分钟</span><span class="sv c">严重 &gt;30 分钟</span></td></tr><tr><td>两阶段事务</td><td>悬挂未结束的两阶段事务个数</td><td><span class="sv w">告警 &gt;0</span></td></tr><tr><td>缓存</td><td>缓存命中率</td><td><span class="sv n">提示 &lt;99%</span><span class="sv w">告警 &lt;95%</span></td></tr><tr><td>内存</td><td>动态内存使用率、占内存最多的会话</td><td><span class="sv n">提示 &gt;80%</span><span class="sv w">告警 &gt;90%</span></td></tr><tr><td>检查点与回滚</td><td>被动检查点占比、事务回滚率</td><td><span class="sv n">提示 占比 &gt;30%</span><span class="sv w">告警 &gt;50%</span><span class="sv n">提示 回滚 &gt;10%</span></td></tr><tr><td>定时任务</td><td>执行失败的数据库定时任务个数</td><td><span class="sv w">告警 &gt;0</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#6b4fd8;--cl:#efebfd"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-8M22 19H2"/></svg></div><div><h4>性能<em>12 项</em></h4><p>时间都花在哪些 SQL 和等待上</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>Top SQL</td><td>每小时耗时、平均耗时、执行次数、逻辑读、返回行数</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 50</span></td></tr><tr><td>慢 SQL</td><td>平均耗时</td><td><span class="sv n">提示 &gt;500 毫秒，列入榜单</span></td></tr><tr><td>执行中的长 SQL</td><td>此刻还没跑完的 SQL 已执行多久</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;30 分钟</span><span class="sv c">严重 &gt;2 小时</span></td></tr><tr><td>响应时间</td><td>80% 与 95% 的 SQL 在多少毫秒内完成</td><td><span class="sv r">全应用排名</span><span class="sv r">与上次对比</span></td></tr><tr><td>吞吐</td><td>每秒事务数、每秒 SQL 数</td><td><span class="sv r">与上次对比</span></td></tr><tr><td>时间分布</td><td>数据库时间花在计算、读写、等锁上的比例</td><td><span class="sv r">全应用排名</span></td></tr><tr><td>等待事件</td><td>单一等待占全部等待的比例</td><td><span class="sv n">提示 &gt;50%</span><span class="sv w">告警 &gt;75%</span></td></tr><tr><td>活跃集中度</td><td>一条 SQL 占活跃会话的比例</td><td><span class="sv n">提示 &gt;60%</span></td></tr><tr><td>全表扫描</td><td>大表被整表扫描的次数与读取行数</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 50</span></td></tr><tr><td>落盘排序</td><td>排序、哈希因内存不够而落盘的次数</td><td><span class="sv r">全应用排名</span></td></tr><tr><td>读写时延</td><td>数据文件与日志的平均读写时延</td><td><span class="sv r">全应用排名</span><span class="sv r">与上次对比</span></td></tr><tr><td>存储过程</td><td>总耗时、自身耗时、调用次数</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 30</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#c98a12;--cl:#fbf1dc"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div><h4>锁与阻塞<em>8 项</em></h4><p>有没有会话互相卡住</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>阻塞时长</td><td>被阻塞的会话已等待多久</td><td><span class="sv n">提示 &gt;5 秒</span><span class="sv w">告警 &gt;30 秒</span><span class="sv c">严重 &gt;2 分钟</span></td></tr><tr><td>阻塞链</td><td>阻塞链的层数</td><td><span class="sv w">告警 &gt;2 层</span><span class="sv r">源头是空闲事务时升一级</span></td></tr><tr><td>阻塞源头</td><td>源头会话在做什么：空闲事务、长 SQL 还是结构变更</td><td><span class="sv r">列出源头与处置建议</span></td></tr><tr><td>等锁会话</td><td>正在等锁的会话数</td><td><span class="sv n">提示 &gt;5</span><span class="sv w">告警 &gt;20</span></td></tr><tr><td>表级排他锁</td><td>长时间持有整表排他锁的会话</td><td><span class="sv w">告警 持有 &gt;30 秒</span></td></tr><tr><td>行锁热点</td><td>等锁最多的表</td><td><span class="sv r">全应用排名</span></td></tr><tr><td>死锁</td><td>累计死锁次数</td><td><span class="sv n">提示 &gt;0</span></td></tr><tr><td>轻量锁热点</td><td>等同一把轻量锁的会话数</td><td><span class="sv n">提示 ≥5 个</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#1f8a5b;--cl:#e3f4ec"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div><div><h4>空间与膨胀<em>11 项</em></h4><p>数据是不是该清理、该更新统计了</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>存储使用</td><td>库与表空间的占用量、增长量</td><td><span class="sv r">全应用排名</span><span class="sv r">与上次对比</span></td></tr><tr><td>大表</td><td>最大的表、增长最快的表</td><td><span class="sv r">实例内前 10</span><span class="sv r">与上次对比</span></td></tr><tr><td>死元组</td><td>死元组比例（且超过 10 万行）</td><td><span class="sv n">提示 &gt;20%</span><span class="sv w">告警 &gt;40%</span></td></tr><tr><td>膨胀</td><td>表与索引的估算膨胀率</td><td><span class="sv r">全应用排名</span></td></tr><tr><td>自动清理</td><td>长时间没被清理的大表、清理进程是否占满</td><td><span class="sv n">提示 清理进程占满</span></td></tr><tr><td>清理受阻</td><td>是什么挡住了清理：最老的事务、复制槽</td><td><span class="sv w">告警 受阻 &gt;1 小时</span></td></tr><tr><td>统计信息</td><td>陈旧或从未收集统计信息的大表</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>无用与失效索引</td><td>从未用过的索引体积、失效索引个数</td><td><span class="sv n">提示 无用 &gt;10 MB</span><span class="sv w">告警 失效 &gt;0</span></td></tr><tr><td>重复索引</td><td>定义相同的多余索引</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>大字段</td><td>大字段占用的空间与写入量</td><td><span class="sv r">全应用排名</span></td></tr><tr><td>临时文件</td><td>临时文件的个数与大小</td><td><span class="sv r">全应用排名</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#c0392b;--cl:#fbe7e5"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-3.5M9 13l6 3.5"/></svg></div><div><h4>高可用<em>10 项</em></h4><p>主备关系是否完好</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>主备角色</td><td>实际角色与登记是否一致</td><td><span class="sv w">告警 发生过主备切换</span></td></tr><tr><td>复制状态</td><td>备库是否处于正常复制状态</td><td><span class="sv w">告警 不在正常复制状态</span></td></tr><tr><td>复制延迟</td><td>发送、落盘、回放三段各落后多少</td><td><span class="sv n">提示 &gt;16 MB</span><span class="sv w">告警 &gt;64 MB</span></td></tr><tr><td>同步配置</td><td>配置的同步备库与实际是否相符</td><td><span class="sv w">告警 配了同步、实际异步</span></td></tr><tr><td>备库数量</td><td>实际连着的备库数与登记是否一致</td><td><span class="sv w">告警 少于登记</span></td></tr><tr><td>未登记备库</td><td>连着主库、却不在清单里的备库</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>主备组完整性</td><td>一个主备组是否恰好有一个主库</td><td><span class="sv c">严重 两个主库或没有主库</span></td></tr><tr><td>复制槽</td><td>积压的日志量、已失效的复制槽</td><td><span class="sv r">全应用排名</span><span class="sv n">提示 有失效复制槽</span></td></tr><tr><td>日志生成</td><td>每小时生成的日志量</td><td><span class="sv r">全应用排名</span><span class="sv r">与上次对比</span></td></tr><tr><td>归档</td><td>归档是否开启</td><td><span class="sv n">提示 未开启</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#44506a;--cl:#eef1f6"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></div><div><h4>配置基线<em>8 项</em></h4><p>参数配得对不对、齐不齐</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>关键参数</td><td>与推荐基线不一致的参数</td><td><span class="sv n">提示 偏离基线</span></td></tr><tr><td>应用内一致</td><td>同一参数在各实例上的取值</td><td><span class="sv n">提示 取值不一致</span></td></tr><tr><td>主备一致</td><td>主库与备库的关键参数是否相同</td><td><span class="sv n">提示 不一致</span></td></tr><tr><td>待生效参数</td><td>已修改、但要重启才生效的参数</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>内存参数</td><td>内存相关参数与实例规格是否匹配</td><td><span class="sv n">提示 不匹配</span></td></tr><tr><td>自动清理参数</td><td>自动清理是否开启、力度是否合适</td><td><span class="sv w">告警 被关闭</span></td></tr><tr><td>版本</td><td>数据库内核版本分布</td><td><span class="sv n">提示 同一主备组内版本不同</span></td></tr><tr><td>兼容模式</td><td>各库的兼容模式</td><td><span class="sv n">提示 与登记不一致</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#0e7c86;--cl:#e0f4f5"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg></div><div><h4>对象与结构<em>7 项</em></h4><p>表、索引、分区这些对象本身有没有隐患</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>无主键表</td><td>没有主键的表</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>失效对象</td><td>失效的索引、视图、存储过程</td><td><span class="sv w">告警 &gt;0</span></td></tr><tr><td>分区</td><td>分区数量、是否缺少后续分区</td><td><span class="sv n">提示 分区过多</span><span class="sv w">告警 缺少后续分区</span></td></tr><tr><td>序列</td><td>序列已经用掉的比例</td><td><span class="sv n">提示 &gt;80%</span></td></tr><tr><td>外键缺索引</td><td>外键列上没有索引</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>写入热点</td><td>插入、更新、删除最多的表</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 50</span></td></tr><tr><td>对象数量</td><td>表、索引、分区的总数</td><td><span class="sv r">与上次对比</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#8a3ffc;--cl:#f1e9ff"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div><div><h4>安全与审计<em>6 项</em></h4><p>安全基线有没有守住</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>审计</td><td>审计总开关与关键审计项是否开启</td><td><span class="sv w">告警 审计未开启</span></td></tr><tr><td>密码策略</td><td>密码复杂度、有效期、重用限制</td><td><span class="sv n">提示 弱于基线</span></td></tr><tr><td>登录保护</td><td>登录失败的锁定次数与锁定时长</td><td><span class="sv n">提示 弱于基线</span></td></tr><tr><td>传输加密</td><td>是否启用加密连接</td><td><span class="sv n">提示 未启用</span></td></tr><tr><td>高权限账号</td><td>拥有管理员权限的账号个数</td><td><span class="sv r">全应用排名</span><span class="sv r">与上次对比</span></td></tr><tr><td>口令到期</td><td>口令已过期或即将到期的账号</td><td><span class="sv n">提示 30 天内到期</span><span class="sv w">告警 已过期</span></td></tr></table></div>
   </div>
 
   <h3 class="sub">六种分析<small>在采集到的数据之上，先算清楚，再下结论</small></h3>
@@ -279,7 +298,7 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
     <div class="card"><h4><i>1</i>分级判定</h4><p>每一项检查按统一阈值判成严重、告警、提示或正常；一个实例的等级取它最严重的一项。不编造一个笼统的「健康分」。</p><div class="ex"><b>例</b>　acct-db-13：1 项严重、2 项告警 → 严重</div></div>
     <div class="card"><h4><i>2</i>两级排名</h4><p>每个榜单同时给出「在本实例里第几」和「在整个应用里第几」。累计值先换算成每小时，再放到一起比。</p><div class="ex"><b>例</b>　某条 SQL：实例内第 3，全应用第 412</div></div>
     <div class="card"><h4><i>3</i>全局热点 SQL</h4><p>把同一条 SQL 在所有实例上的消耗合并，找出「一条 SQL 拖慢一片实例」的情况。</p><div class="ex"><b>例</b>　同一条 SQL 在 37 个实例上都是耗时第一</div></div>
-    <div class="card"><h4><i>4</i>拓扑核对</h4><p>扫描出真实的主备关系，和登记的清单对照，画出全局架构图，并标出对不上的地方。</p><div class="ex"><b>例</b>　备库断开、未登记的备库、主备切换</div></div>
+    <div class="card"><h4><i>4</i>拓扑核对</h4><p>扫描出真实的主备关系，和登记的清单对照，画出数据库图谱，并标出对不上的地方。</p><div class="ex"><b>例</b>　备库断开、未登记的备库、主备切换</div></div>
     <div class="card"><h4><i>5</i>趋势对比</h4><p>和上一次巡检比：哪些问题是新增的、哪些已经消除、哪些在恶化；榜单名次的升降。</p><div class="ex"><b>例</b>　新增问题 12 个，已消除 19 个</div></div>
     <div class="card"><h4><i>6</i>智能结论</h4><p>大模型阅读汇总后的数据写结论和处置建议，并对最需要关注的实例逐个深入分析。结论里的每个数字都能回到数据。</p><div class="ex"><b>例</b>　3–5 条结论 + 20 个重点实例的分析</div></div>
   </div>
@@ -288,7 +307,7 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
   <div class="card cmp">
     <table>
       <tr><th style="width:13%">触发方式</th><th style="width:22%">巡检范围</th><th style="width:27%">查什么</th><th style="width:19%">重点回答</th><th>产出</th></tr>
-      <tr><td><i class="dot" style="--c:#2f6fdb"></i>定时调度</td><td>应用或模块下的<em>全部实例</em></td><td>六类内容全查</td><td>整体健康吗？比上次好还是差？</td><td>全局巡检报告，进巡检大盘</td></tr>
+      <tr><td><i class="dot" style="--c:#2f6fdb"></i>定时调度</td><td>应用或模块下的<em>全部实例</em></td><td>八类内容全查</td><td>整体健康吗？比上次好还是差？</td><td>全局巡检报告，进巡检大盘</td></tr>
       <tr><td><i class="dot" style="--c:#c0392b"></i>监控报警</td><td><em>告警实例</em>，加上它的主备组和同主机实例</td><td>只查与告警相关的项，例如 CPU 高就查 Top SQL、等待事件和锁</td><td>是谁出了问题？为什么？怎么处置？</td><td>定位结论，推送到聊天窗口</td></tr>
       <tr><td><i class="dot" style="--c:#6b4fd8"></i>人工发起</td><td><em>自己指定</em>的应用、模块或实例</td><td>标准项；也可以说「重点看性能」</td><td>我现在关心的这个问题</td><td>聊天里的结论卡片，加大盘报告</td></tr>
       <tr><td><i class="dot" style="--c:#1f8a5b"></i>变更前后</td><td><em>变更涉及</em>的实例</td><td>与变更相关的项，取变更前的结果做基线</td><td>变更有没有带来新问题？</td><td>变更前后对比报告</td></tr>
@@ -308,10 +327,72 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
   </div>
 </div></section>
 
-<!-- ============ 3 大规模 ============ -->
+<!-- ============ 图谱 ============ -->
+<section id="sg"><div class="wrap">
+  <div class="sec-h">
+    <div><div class="no">03 · 数据库图谱</div><h2>一张图看清数据库之间的关系</h2></div>
+    <p>巡检时顺带把关系扫出来：哪个应用、哪个模块下有哪些实例，谁是主、谁是备，复制是否正常。</p>
+  </div>
+  <div class="kg">
+    <div class="card pic"><svg viewBox="0 0 700 524" role="img" aria-label="数据库图谱示意：应用、模块、主备组、实例及其主备关系">
+<defs><radialGradient id="ga" cx="35%" cy="30%"><stop offset="0" stop-color="#5a93f0"/><stop offset="1" stop-color="#2553ad"/></radialGradient></defs>
+<g font-family="system-ui,-apple-system,PingFang SC,Microsoft YaHei,sans-serif" fill="#0f1b33">
+  <g stroke="#b9c4d4" stroke-width="1.6" fill="none">
+    <path d="M350 62 L120 128"/><path d="M350 62 V118"/><path d="M350 62 L580 128"/>
+    <path d="M350 160 L116 232"/><path d="M350 160 V232"/><path d="M350 160 L584 232"/>
+    <path d="M116 256 V298"/><path d="M350 256 V298"/><path d="M584 256 V298"/>
+  </g>
+  <circle cx="350" cy="40" r="30" fill="url(#ga)"/><text x="350" y="37" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">支付</text><text x="350" y="52" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">系统</text>
+  <rect x="62" y="118" width="116" height="38" rx="19" fill="#fff" stroke="#b9c4d4" stroke-width="1.6"/><text x="120" y="135" text-anchor="middle" font-size="12.5" font-weight="700">清算模块</text><text x="120" y="149" text-anchor="middle" font-size="10.5" fill="#7b869c">106 个主备组 · 未展开</text>
+  <rect x="290" y="118" width="120" height="42" rx="21" fill="#e8f0fd" stroke="#2f6fdb" stroke-width="1.8"/><text x="350" y="137" text-anchor="middle" font-size="13" font-weight="700" fill="#123a73">账务模块</text><text x="350" y="152" text-anchor="middle" font-size="10.5" fill="#44506a">84 个主备组</text>
+  <rect x="522" y="118" width="116" height="38" rx="19" fill="#fff" stroke="#b9c4d4" stroke-width="1.6"/><text x="580" y="135" text-anchor="middle" font-size="12.5" font-weight="700">渠道模块</text><text x="580" y="149" text-anchor="middle" font-size="10.5" fill="#7b869c">78 个主备组 · 未展开</text>
+  <rect x="70" y="232" width="92" height="24" rx="8" fill="#fff" stroke="#8a94a6"/><text x="116" y="248.5" text-anchor="middle" font-size="11.5" font-weight="700">acct-c07</text>
+  <rect x="304" y="232" width="92" height="24" rx="8" fill="#fff" stroke="#8a94a6"/><text x="350" y="248.5" text-anchor="middle" font-size="11.5" font-weight="700">acct-c21</text>
+  <rect x="538" y="232" width="92" height="24" rx="8" fill="#fff" stroke="#8a94a6"/><text x="584" y="248.5" text-anchor="middle" font-size="11.5" font-weight="700">acct-c33</text>
+  <text x="233" y="206" text-anchor="middle" font-size="11" fill="#7b869c">… 另外 81 个主备组</text>
+  <g font-size="11.5" fill="#7b869c">
+    <text x="4" y="44">应用</text><text x="4" y="141">模块</text><text x="4" y="248">主备组</text><text x="4" y="322">实例</text>
+  </g>
+  <rect x="146" y="378" width="174" height="84" rx="14" fill="none" stroke="#6b4fd8" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="233" y="480" text-anchor="middle" font-size="11" fill="#6b4fd8">这两个实例在同一台主机上</text>
+  <path d="M103 334 L66 391" fill="none" stroke="#1f8a5b" stroke-width="2"/><text x="70" y="366" text-anchor="end" font-size="11" fill="#44506a">同步</text><circle cx="54" cy="408" r="20" fill="#e3f4ec" stroke="#1f8a5b" stroke-width="1.8"/><text x="54" y="412" text-anchor="middle" font-size="12.5" font-weight="700">备</text><text x="54" y="444" text-anchor="middle" font-size="11" fill="#44506a">acct-db-14</text><path d="M129 334 L166 391" fill="none" stroke="#c98a12" stroke-width="2" stroke-dasharray="6 4"/><text x="162" y="366" text-anchor="start" font-size="11" fill="#44506a">异步 · 1.8 GB</text><circle cx="178" cy="408" r="20" fill="#fde6dc" stroke="#ec835a" stroke-width="1.8"/><text x="178" y="412" text-anchor="middle" font-size="12.5" font-weight="700">备</text><text x="178" y="444" text-anchor="middle" font-size="11" fill="#44506a">acct-db-15</text><circle cx="116" cy="318" r="20" fill="#fbe1e1" stroke="#d03b3b" stroke-width="1.8"/><text x="116" y="322" text-anchor="middle" font-size="12.5" font-weight="700">主</text><text x="143" y="316" font-size="11" fill="#44506a">acct-db-13</text><path d="M337 334 L300 391" fill="none" stroke="#c0392b" stroke-width="2" stroke-dasharray="3 4"/><text x="304" y="366" text-anchor="end" font-size="11" fill="#c0392b">✕ 断开</text><circle cx="288" cy="408" r="20" fill="#fde6dc" stroke="#ec835a" stroke-width="1.8"/><text x="288" y="412" text-anchor="middle" font-size="12.5" font-weight="700">备</text><text x="288" y="444" text-anchor="middle" font-size="11" fill="#44506a">acct-db-42</text><path d="M363 334 L400 391" fill="none" stroke="#1f8a5b" stroke-width="2"/><text x="396" y="366" text-anchor="start" font-size="11" fill="#44506a">同步</text><circle cx="412" cy="408" r="20" fill="#e3f4ec" stroke="#1f8a5b" stroke-width="1.8"/><text x="412" y="412" text-anchor="middle" font-size="12.5" font-weight="700">备</text><text x="412" y="444" text-anchor="middle" font-size="11" fill="#44506a">acct-db-43</text><circle cx="350" cy="318" r="20" fill="#fde6dc" stroke="#ec835a" stroke-width="1.8"/><text x="350" y="322" text-anchor="middle" font-size="12.5" font-weight="700">主</text><text x="377" y="316" font-size="11" fill="#44506a">acct-db-41</text><path d="M571 334 L534 391" fill="none" stroke="#1f8a5b" stroke-width="2"/><text x="538" y="366" text-anchor="end" font-size="11" fill="#44506a">同步</text><circle cx="522" cy="408" r="20" fill="#e3f4ec" stroke="#1f8a5b" stroke-width="1.8"/><text x="522" y="412" text-anchor="middle" font-size="12.5" font-weight="700">备</text><text x="522" y="444" text-anchor="middle" font-size="11" fill="#44506a">acct-db-61</text><path d="M597 334 L634 391" fill="none" stroke="#8a94a6" stroke-width="2" stroke-dasharray="6 4"/><circle cx="646" cy="408" r="20" fill="#f1f3f7" stroke="#8a94a6" stroke-width="1.8" stroke-dasharray="4 3"/><text x="646" y="412" text-anchor="middle" font-size="12.5" font-weight="700">?</text><text x="646" y="444" text-anchor="middle" font-size="11" fill="#44506a">未登记的备库</text><circle cx="584" cy="318" r="20" fill="#e3f4ec" stroke="#1f8a5b" stroke-width="1.8"/><text x="584" y="322" text-anchor="middle" font-size="12.5" font-weight="700">主</text><text x="611" y="316" font-size="11" fill="#44506a">acct-db-62</text>
+  <g font-size="11.5" fill="#44506a">
+    <circle cx="30" cy="509" r="6" fill="#fbe1e1" stroke="#d03b3b" stroke-width="1.6"/><text x="42" y="513">严重</text>
+    <circle cx="88" cy="509" r="6" fill="#fde6dc" stroke="#ec835a" stroke-width="1.6"/><text x="100" y="513">告警</text>
+    <circle cx="146" cy="509" r="6" fill="#e3f4ec" stroke="#1f8a5b" stroke-width="1.6"/><text x="158" y="513">正常</text>
+    <line x1="208" y1="509" x2="236" y2="509" stroke="#1f8a5b" stroke-width="2"/><text x="242" y="513">同步复制</text>
+    <line x1="306" y1="509" x2="334" y2="509" stroke="#c98a12" stroke-width="2" stroke-dasharray="6 4"/><text x="340" y="513">异步复制（标延迟）</text>
+    <line x1="464" y1="509" x2="492" y2="509" stroke="#c0392b" stroke-width="2" stroke-dasharray="3 4"/><text x="498" y="513">复制断开</text>
+    <line x1="566" y1="509" x2="594" y2="509" stroke="#6b4fd8" stroke-width="1.6" stroke-dasharray="6 4"/><text x="600" y="513">同一台主机</text>
+  </g>
+</g></svg></div>
+    <div class="col">
+      <div class="card"><h4><i>1</i>图上有什么</h4><ul>
+        <li><b>四层节点：</b>应用 → 模块 → 主备组 → 实例</li>
+        <li><b>三种关系：</b>归属、主备复制（同步或异步、延迟多少）、是否在同一台主机</li>
+        <li><b>叠加巡检结果：</b>节点颜色就是这个实例本次巡检的等级</li></ul></div>
+      <div class="card"><h4><i>2</i>怎么得到的</h4><ul>
+        <li><b>巡检扫描：</b>每个实例是主还是备、连着哪些备库、复制方式与延迟、有哪些库、什么版本</li>
+        <li><b>登记信息：</b>应用和模块的归属、所在主机</li>
+        <li>两边一对照，对不上的地方就是发现</li></ul></div>
+      <div class="card"><h4><i>3</i>能看出什么</h4><ul>
+        <li>备库断开、未登记的备库、主备切换</li>
+        <li>一个主备组出现两个主库，或没有主库</li>
+        <li>同一个主备组的实例挤在一台主机上</li>
+        <li>出问题的实例是不是集中在同一个模块</li></ul></div>
+    </div>
+  </div>
+  <div class="kgu">
+    <div><b>在巡检大盘上逐级展开</b>上千个实例不会画成一张大网：按应用、模块、主备组一层层展开，有问题的排在前面。</div>
+    <div><b>点任何一个节点</b>进入这个实例的巡检报告；点主备组，看组内各实例的对比。</div>
+    <div><b>报警定位时</b>图谱用来圈定范围：告警实例的主备组、同主机的实例，一起带上检查。</div>
+  </div>
+</div></section>
+
+<!-- ============ 4 大规模 ============ -->
 <section id="s3"><div class="wrap">
   <div class="sec-h">
-    <div><div class="no">03 · 大规模怎么跑</div><h2>鲲鹏沙箱上的并行巡检</h2></div>
+    <div><div class="no">04 · 大规模怎么跑</div><h2>鲲鹏沙箱上的并行巡检</h2></div>
     <p>一台调度沙箱负责拆任务、汇总和分析，按需拉起多台子沙箱并行采集，跑完即回收。</p>
   </div>
   <div class="card flow">
@@ -402,7 +483,7 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
     <div class="stp a1"><div class="n">3</div><div class="bd"><h4>任务拆分<span class="who">调度沙箱</span><span class="tm">02:01</span></h4><p>以实例为最小单位，<b>5 个一批</b>放进任务队列。同一台主机上的实例错开；预计耗时长的排在前面。</p></div><div class="out"><em>产出</em><strong>203 批任务，进入任务队列</strong></div></div>
     <div class="stp a2"><div class="n">4</div><div class="bd"><h4>拉起子沙箱<span class="who">网关 · 鲲鹏沙箱平台</span><span class="tm">02:01</span></h4><p>调度沙箱提出申请，由网关在巡检专用的沙箱组里拉起，<b>单台 0.1–0.6 秒建好</b>。名额不够就少开几台，照样能跑。</p></div><div class="out"><em>产出</em><strong>8 台子沙箱就绪</strong></div></div>
     <div class="stp a3"><div class="n">5</div><div class="bd"><h4>子沙箱采集<span class="who">子沙箱 × 8</span><span class="tm">02:01 – 02:29</span></h4><p>每台子沙箱循环：<b>领一批 → 对每个实例执行约 40 项只读检查 → 按阈值判级 → 写下结果</b>。每 10 秒上报进度；某台失联，它手上的一批收回，另补一台接手。</p></div><div class="out"><em>产出</em><strong>1,012 份实例结果<br>判级、指标、各榜单的原始数据</strong></div></div>
-    <div class="stp a1"><div class="n">6</div><div class="bd"><h4>数据汇总<span class="who">调度沙箱 · 程序计算</span><span class="tm">02:29 – 02:30</span></h4><p>用<b>程序</b>而不是模型合并全部结果，保证数字精确：统一口径、算两级排名、合并全局热点 SQL、拼出主备拓扑、和上次巡检对比。</p></div><div class="out"><em>产出</em><strong>1 份汇总数据<br>问题汇总、各类排名、架构图、对比</strong></div></div>
+    <div class="stp a1"><div class="n">6</div><div class="bd"><h4>数据汇总<span class="who">调度沙箱 · 程序计算</span><span class="tm">02:29 – 02:30</span></h4><p>用<b>程序</b>而不是模型合并全部结果，保证数字精确：统一口径、算两级排名、合并全局热点 SQL、拼出数据库图谱、和上次巡检对比。</p></div><div class="out"><em>产出</em><strong>1 份汇总数据<br>问题汇总、各类排名、数据库图谱、对比</strong></div></div>
     <div class="stp a4"><div class="n">7</div><div class="bd"><h4>模型分析<span class="who">调度沙箱 · 大模型</span><span class="tm">02:30 – 02:31</span></h4><p>大模型只读<b>汇总后的摘要</b>，不读全量数据：写出 3–5 条结论和处置建议；再对最需要关注的 20 个实例逐个深入分析。每个数字都要能在数据里找到。</p></div><div class="out"><em>产出</em><strong>结论摘要与处置建议<br>20 个重点实例的深入分析</strong></div></div>
     <div class="stp a1"><div class="n">8</div><div class="bd"><h4>出报告与回收<span class="who">调度沙箱</span><span class="tm">02:31</span></h4><p>生成全局报告和每个实例的报告，进入巡检大盘，并在聊天窗口通知。<b>子沙箱全部删除</b>，不留残余资源。</p></div><div class="out"><em>产出</em><strong>1 份全局报告 · 1,012 份实例报告<br>子沙箱 0 台</strong></div></div>
   </div>
@@ -416,7 +497,7 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
 <!-- ============ 4 式样 ============ -->
 <section id="s4"><div class="wrap">
   <div class="sec-h">
-    <div><div class="no">04 · 结果怎么看</div><h2>两个界面式样</h2></div>
+    <div><div class="no">05 · 结果怎么看</div><h2>两个界面式样</h2></div>
     <p>在聊天窗口里发起和追问；在巡检大盘上看全局。点开可看完整式样。</p>
   </div>
   <div class="show">
@@ -434,7 +515,7 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
         <div class="dk"><div>巡检实例<b>1,012</b></div><div>需要关注<b>48</b></div><div>主备组<b>268</b></div><div>用时<b>31 分</b></div></div>
         <div class="tiles" id="tl"></div>
       </div>
-      <div class="txt"><h3>巡检大盘式样<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>全局健康分布、数据库全局架构图、统一排名、全局热点 SQL、趋势与执行情况，一屏看清。</p></div>
+      <div class="txt"><h3>巡检大盘式样<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>全局健康分布、数据库图谱、统一排名、全局热点 SQL、趋势与执行情况，一屏看清。</p></div>
     </a>
   </div>
 </div></section>
