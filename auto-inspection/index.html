@@ -79,8 +79,56 @@ section{padding:72px 0 8px}
 .chip{font-size:14px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:6px 13px}
 .chip b{color:var(--brand-d)}
 
+
+/* 指标卡 */
+.lv{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13.5px;color:var(--ink2);margin:-6px 0 16px}
+.sv{display:inline-flex;align-items:center;font-size:12px;font-weight:700;border-radius:6px;padding:1px 7px;white-space:nowrap;margin:1px 2px 1px 0}
+.sv.n{background:#fdf3d6;color:#7a5600}.sv.w{background:#fde6dc;color:#9a3d17}.sv.c{background:#fbe1e1;color:#a32222}.sv.r{background:#e8f0fd;color:#123a73}
+.mx{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.mc{overflow:hidden}
+.mc .mh{display:flex;gap:13px;align-items:center;padding:16px 20px 13px}
+.mc .mh .ico{margin:0;flex:none;width:40px;height:40px;border-radius:12px}
+.mc .mh h4{margin:0;font-size:17px}
+.mc .mh p{margin:0;font-size:13.5px;color:var(--ink2)}
+.mc table{width:100%;border-collapse:collapse;font-size:13.5px}
+.mc th{background:#f6f8fc;color:var(--mute);font-weight:600;font-size:12px;text-align:left;padding:7px 12px}
+.mc th:first-child,.mc td:first-child{padding-left:20px}
+.mc td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:top;color:var(--ink2)}
+.mc td:first-child{font-weight:600;color:var(--ink);white-space:nowrap;width:22%}
+.mc td:last-child{width:45%}
+.sub{margin:34px 0 14px;font-size:19px;display:flex;align-items:baseline;gap:12px}
+.sub small{font-size:14px;font-weight:500;color:var(--ink2)}
+.an6{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.an6 .card{padding:18px 20px}
+.an6 h4{margin:0 0 6px;font-size:16.5px;display:flex;align-items:center;gap:10px}
+.an6 h4 i{font-style:normal;width:26px;height:26px;border-radius:8px;background:var(--brand-l);color:var(--brand-d);font-size:13px;font-weight:800;display:grid;place-items:center;flex:none}
+.an6 p{margin:0;font-size:14px;color:var(--ink2)}
+.an6 .ex{margin-top:9px;font-size:13px;color:var(--ink);background:var(--bg);border-radius:9px;padding:7px 10px}
+.an6 .ex b{color:var(--brand-d)}
+
+/* 过程拆解 */
+.rib{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin:6px 0 4px}
+.rib div{position:relative;background:#fff;border:1px solid var(--line);border-radius:13px;padding:11px 6px 10px;text-align:center;box-shadow:var(--shadow)}
+.rib b{display:block;font-size:20px;line-height:1.3;color:var(--brand-d)}
+.rib span{font-size:12px;color:var(--ink2)}
+.rib div:not(:last-child)::after{content:"›";position:absolute;right:-10px;top:50%;transform:translate(50%,-56%);color:var(--mute);font-size:18px;z-index:1}
+.tl{position:relative;margin-top:20px}
+.tl::before{content:"";position:absolute;left:27px;top:16px;bottom:30px;width:2px;background:linear-gradient(#2f6fdb,#6b4fd8)}
+.stp{display:grid;grid-template-columns:56px 1fr 310px;gap:18px;align-items:stretch;margin-bottom:14px}
+.stp .n{width:56px;height:56px;border-radius:17px;background:#fff;border:2px solid var(--c);display:grid;place-items:center;font-weight:800;font-size:20px;color:var(--c);z-index:1;box-shadow:var(--shadow)}
+.stp .bd{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 20px;box-shadow:var(--shadow)}
+.stp h4{margin:0 0 5px;font-size:16.5px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.who{font-size:12px;font-weight:700;border-radius:99px;padding:2px 10px;color:var(--c);background:var(--cl)}
+.tm{margin-left:auto;font-size:12px;color:var(--mute);font-weight:500;font-variant-numeric:tabular-nums}
+.stp p{margin:0;font-size:14px;color:var(--ink2)}
+.stp p b{color:var(--ink)}
+.stp .out{background:var(--cl);border:1px solid var(--cb);border-radius:16px;padding:12px 16px;font-size:13.5px;color:var(--ink2);display:flex;flex-direction:column;justify-content:center}
+.stp .out em{font-style:normal;font-size:11.5px;font-weight:700;letter-spacing:1.5px;color:var(--c)}
+.stp .out strong{font-size:15.5px;color:var(--ink);line-height:1.45}
+.a1{--c:#2f6fdb;--cl:#e8f0fd;--cb:#c9daf6}.a2{--c:#b57a0d;--cl:#fbf1dc;--cb:#efd9a8}.a3{--c:#1f8a5b;--cl:#e3f4ec;--cb:#bfe3d1}.a4{--c:#6b4fd8;--cl:#efebfd;--cb:#d6cdf7}
+
 /* 场景对比表 */
-.cmp{margin-top:18px;overflow:hidden}
+.cmp{overflow:hidden}
 .cmp table{width:100%;border-collapse:collapse;font-size:14.5px}
 .cmp th{background:#f1f5fc;color:var(--ink2);font-weight:600;text-align:left;padding:12px 16px;font-size:13.5px}
 .cmp td{padding:14px 16px;border-top:1px solid var(--line);vertical-align:top}
@@ -141,7 +189,7 @@ section{padding:72px 0 8px}
 footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;color:var(--mute);font-size:13.5px}
 @media (max-width:980px){
   .hero .wrap,.show{grid-template-columns:1fr}.trig{grid-template-columns:1fr 1fr}.what,.six,.guard{grid-template-columns:1fr}
-  .steps{grid-template-columns:1fr;gap:12px}.ana{grid-template-columns:1fr}.hero h1{font-size:36px}.top nav{display:none}
+  .steps{grid-template-columns:1fr;gap:12px}.ana{grid-template-columns:1fr}.mx,.an6{grid-template-columns:1fr}.rib{grid-template-columns:repeat(4,1fr)}.stp{grid-template-columns:56px 1fr}.stp .out{grid-column:2}.hero h1{font-size:36px}.top nav{display:none}
   .sec-h{display:block}.sec-h p{margin-top:8px}
 }
 </style>
@@ -214,29 +262,29 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
 <section id="s2"><div class="wrap">
   <div class="sec-h">
     <div><div class="no">02 · 巡检做什么</div><h2>查六类内容，做六种分析</h2></div>
-    <p>全部通过只读脚本采集，按统一的阈值判级；结论由数据算出来，不靠猜。</p>
+    <p>全部通过只读脚本采集，按统一的阈值判级；下面是每一类具体查什么、看哪些指标。</p>
   </div>
-  <div class="what">
-    <div class="card"><div class="ico" style="--c:#2f6fdb;--cl:#e8f0fd"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div><div><h4>运行健康</h4><p>连接、长事务、日志、WAL、并发</p></div></div>
-    <div class="card"><div class="ico" style="--c:#6b4fd8;--cl:#efebfd"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-8M22 19H2"/></svg></div><div><h4>性能</h4><p>Top SQL、慢 SQL、等待事件、存储过程</p></div></div>
-    <div class="card"><div class="ico" style="--c:#c98a12;--cl:#fbf1dc"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div><h4>锁与阻塞</h4><p>阻塞链、死锁、等待时长</p></div></div>
-    <div class="card"><div class="ico" style="--c:#1f8a5b;--cl:#e3f4ec"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div><div><h4>空间与膨胀</h4><p>存储使用、死元组、统计信息过期</p></div></div>
-    <div class="card"><div class="ico" style="--c:#c0392b;--cl:#fbe7e5"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-3.5M9 13l6 3.5"/></svg></div><div><h4>高可用</h4><p>主备角色、复制延迟、同步配置</p></div></div>
-    <div class="card"><div class="ico" style="--c:#44506a;--cl:#eef1f6"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></div><div><h4>配置一致性</h4><p>参数、版本、兼容模式是否一致</p></div></div>
-  </div>
-
-  <div class="card ana">
-    <h4>在数据之上做分析<small>先算清楚，再下结论</small></h4>
-    <div class="chips">
-      <span class="chip"><b>分级判定</b>　严重 / 告警 / 提示 / 正常</span>
-      <span class="chip"><b>两级排名</b>　实例内 + 全应用统一</span>
-      <span class="chip"><b>全局热点 SQL</b>　同一条 SQL 跨实例合并</span>
-      <span class="chip"><b>拓扑核对</b>　备库断开、主备切换</span>
-      <span class="chip"><b>趋势对比</b>　与上次巡检比</span>
-      <span class="chip"><b>智能结论</b>　大模型读汇总数据写结论</span>
-    </div>
+  <div class="lv"><b style="color:var(--ink)">判定标准</b><span class="sv n">提示</span>值得留意<span class="sv w">告警</span>需要处理<span class="sv c">严重</span>立即处理<span class="sv r">排名</span>不判级，进排行榜　· 阈值是默认值，可以按业务调整</div>
+  <div class="mx">
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#2f6fdb;--cl:#e8f0fd"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div><div><h4>运行健康</h4><p>实例此刻跑得稳不稳</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>连接</td><td>连接使用率（占最大连接数）</td><td><span class="sv n">提示 &gt;80%</span><span class="sv w">告警 &gt;90%</span></td></tr><tr><td>缓存</td><td>缓存命中率</td><td><span class="sv n">提示 &lt;99%</span><span class="sv w">告警 &lt;95%</span></td></tr><tr><td>长事务</td><td>事务已持续时长</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;30 分钟</span><span class="sv c">严重 &gt;2 小时</span></td></tr><tr><td>空闲事务</td><td>开了事务却不干活的时长</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;10 分钟</span><span class="sv c">严重 &gt;30 分钟</span></td></tr><tr><td>活跃会话</td><td>同时在执行的会话数</td><td><span class="sv n">提示 &gt;20</span><span class="sv w">告警 &gt;50</span></td></tr><tr><td>检查点与回滚</td><td>被动检查点占比、事务回滚率</td><td><span class="sv n">提示 占比 &gt;30%</span><span class="sv w">告警 &gt;50%</span><span class="sv n">提示 回滚 &gt;10%</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#6b4fd8;--cl:#efebfd"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-8M22 19H2"/></svg></div><div><h4>性能</h4><p>时间都花在哪些 SQL 和等待上</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>Top SQL</td><td>每小时耗时、平均耗时、执行次数、逻辑读</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 50</span></td></tr><tr><td>慢 SQL</td><td>平均耗时</td><td><span class="sv n">提示 &gt;500 毫秒，列入榜单</span></td></tr><tr><td>执行中的长 SQL</td><td>此刻还没跑完的 SQL 已执行多久</td><td><span class="sv n">提示 &gt;5 分钟</span><span class="sv w">告警 &gt;30 分钟</span><span class="sv c">严重 &gt;2 小时</span></td></tr><tr><td>等待事件</td><td>单一等待占全部等待的比例</td><td><span class="sv n">提示 &gt;50%</span><span class="sv w">告警 &gt;75%</span></td></tr><tr><td>活跃集中度</td><td>一条 SQL 占活跃会话的比例</td><td><span class="sv n">提示 &gt;60%</span></td></tr><tr><td>存储过程</td><td>总耗时、自身耗时、调用次数</td><td><span class="sv r">实例内前 10</span><span class="sv r">全应用前 30</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#c98a12;--cl:#fbf1dc"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div><h4>锁与阻塞</h4><p>有没有会话互相卡住</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>阻塞时长</td><td>被阻塞的会话已等待多久</td><td><span class="sv n">提示 &gt;5 秒</span><span class="sv w">告警 &gt;30 秒</span><span class="sv c">严重 &gt;2 分钟</span></td></tr><tr><td>阻塞链</td><td>阻塞链的层数、源头是谁</td><td><span class="sv w">告警 &gt;2 层</span><span class="sv r">源头是空闲事务时升一级</span></td></tr><tr><td>死锁</td><td>累计死锁次数</td><td><span class="sv n">提示 &gt;0</span></td></tr><tr><td>轻量锁热点</td><td>等同一把轻量锁的会话数</td><td><span class="sv n">提示 ≥5 个</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#1f8a5b;--cl:#e3f4ec"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></div><div><h4>空间与膨胀</h4><p>数据是不是该清理、该更新统计了</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>死元组</td><td>死元组比例（且超过 10 万行）</td><td><span class="sv n">提示 &gt;20%</span><span class="sv w">告警 &gt;40%</span></td></tr><tr><td>统计信息</td><td>大表的统计信息是否陈旧</td><td><span class="sv n">提示 命中即提示</span></td></tr><tr><td>索引</td><td>从未用过的索引体积、失效索引个数</td><td><span class="sv n">提示 无用 &gt;10 MB</span><span class="sv w">告警 失效 &gt;0</span></td></tr><tr><td>存储使用</td><td>库与表空间的使用量、增长量</td><td><span class="sv r">全应用排名</span><span class="sv r">与上次对比</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#c0392b;--cl:#fbe7e5"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-3.5M9 13l6 3.5"/></svg></div><div><h4>高可用</h4><p>主备关系是否完好</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>主备角色</td><td>实际角色与登记是否一致</td><td><span class="sv w">告警 发生过主备切换</span></td></tr><tr><td>复制状态</td><td>备库是否处于正常复制状态</td><td><span class="sv w">告警 不在正常复制状态</span></td></tr><tr><td>复制延迟</td><td>备库落后主库的日志量</td><td><span class="sv n">提示 &gt;16 MB</span><span class="sv w">告警 &gt;64 MB</span></td></tr><tr><td>同步配置</td><td>配置的同步备库与实际是否相符</td><td><span class="sv w">告警 配了同步、实际异步</span></td></tr><tr><td>日志堆积</td><td>复制槽积压的日志量</td><td><span class="sv r">全应用排名</span></td></tr></table></div>
+    <div class="card mc"><div class="mh"><div class="ico" style="--c:#44506a;--cl:#eef1f6"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></div><div><h4>配置一致性</h4><p>同一应用下的实例是否「长得一样」</p></div></div><table><tr><th>检查项</th><th>核心指标</th><th>判定标准</th></tr><tr><td>关键参数</td><td>同一参数在各实例上的取值</td><td><span class="sv n">提示 取值不一致</span></td></tr><tr><td>版本</td><td>数据库内核版本分布</td><td><span class="sv n">提示 同一主备组内版本不同</span></td></tr><tr><td>兼容模式</td><td>各库的兼容模式</td><td><span class="sv n">提示 与登记不一致</span></td></tr><tr><td>两阶段事务</td><td>悬挂未结束的两阶段事务个数</td><td><span class="sv w">告警 &gt;0</span></td></tr></table></div>
   </div>
 
+  <h3 class="sub">六种分析<small>在采集到的数据之上，先算清楚，再下结论</small></h3>
+  <div class="an6">
+    <div class="card"><h4><i>1</i>分级判定</h4><p>每一项检查按统一阈值判成严重、告警、提示或正常；一个实例的等级取它最严重的一项。不编造一个笼统的「健康分」。</p><div class="ex"><b>例</b>　acct-db-13：1 项严重、2 项告警 → 严重</div></div>
+    <div class="card"><h4><i>2</i>两级排名</h4><p>每个榜单同时给出「在本实例里第几」和「在整个应用里第几」。累计值先换算成每小时，再放到一起比。</p><div class="ex"><b>例</b>　某条 SQL：实例内第 3，全应用第 412</div></div>
+    <div class="card"><h4><i>3</i>全局热点 SQL</h4><p>把同一条 SQL 在所有实例上的消耗合并，找出「一条 SQL 拖慢一片实例」的情况。</p><div class="ex"><b>例</b>　同一条 SQL 在 37 个实例上都是耗时第一</div></div>
+    <div class="card"><h4><i>4</i>拓扑核对</h4><p>扫描出真实的主备关系，和登记的清单对照，画出全局架构图，并标出对不上的地方。</p><div class="ex"><b>例</b>　备库断开、未登记的备库、主备切换</div></div>
+    <div class="card"><h4><i>5</i>趋势对比</h4><p>和上一次巡检比：哪些问题是新增的、哪些已经消除、哪些在恶化；榜单名次的升降。</p><div class="ex"><b>例</b>　新增问题 12 个，已消除 19 个</div></div>
+    <div class="card"><h4><i>6</i>智能结论</h4><p>大模型阅读汇总后的数据写结论和处置建议，并对最需要关注的实例逐个深入分析。结论里的每个数字都能回到数据。</p><div class="ex"><b>例</b>　3–5 条结论 + 20 个重点实例的分析</div></div>
+  </div>
+
+  <h3 class="sub">触发方式不同，巡检也不同</h3>
   <div class="card cmp">
     <table>
       <tr><th style="width:13%">触发方式</th><th style="width:22%">巡检范围</th><th style="width:27%">查什么</th><th style="width:19%">重点回答</th><th>产出</th></tr>
@@ -264,10 +312,10 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
 <section id="s3"><div class="wrap">
   <div class="sec-h">
     <div><div class="no">03 · 大规模怎么跑</div><h2>鲲鹏沙箱上的并行巡检</h2></div>
-    <p>一台巡检总沙箱负责拆任务和汇总，按需拉起多台子沙箱并行采集，跑完即回收。</p>
+    <p>一台调度沙箱负责拆任务、汇总和分析，按需拉起多台子沙箱并行采集，跑完即回收。</p>
   </div>
   <div class="card flow">
-<svg viewBox="0 0 1100 430" role="img" aria-label="大规模巡检流程：总沙箱拆分任务，子沙箱并行采集，结果汇总成报告">
+<svg viewBox="0 0 1100 430" role="img" aria-label="大规模巡检流程：调度沙箱拆分任务，子沙箱并行采集，结果汇总成报告">
 <defs>
   <marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2f6fdb"/></marker>
   <marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1f8a5b"/></marker>
@@ -275,16 +323,17 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
   <linearGradient id="gm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6fdb"/><stop offset="1" stop-color="#6b4fd8"/></linearGradient>
 </defs>
 <g font-family="system-ui,-apple-system,PingFang SC,Microsoft YaHei,sans-serif" font-size="13" fill="#0f1b33">
-  <!-- 总沙箱 -->
+  <!-- 调度沙箱 -->
   <rect x="22" y="44" width="218" height="322" rx="16" fill="url(#gm)"/>
-  <text x="131" y="76" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">巡检总沙箱</text>
-  <text x="131" y="97" text-anchor="middle" fill="#dbe6ff" font-size="12">负责拆分、调度与汇总</text>
+  <text x="131" y="76" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">调度沙箱</text>
+  <text x="131" y="97" text-anchor="middle" fill="#dbe6ff" font-size="12">拆分 · 调度 · 汇总 · 分析</text>
   <g font-size="13.5" font-weight="600">
-    <rect x="40" y="116" width="182" height="40" rx="10" fill="#fff"/><circle cx="60" cy="136" r="11" fill="#2f6fdb"/><text x="60" y="140.5" text-anchor="middle" fill="#fff" font-size="12">1</text><text x="80" y="141">资源评估</text>
-    <rect x="40" y="166" width="182" height="40" rx="10" fill="#fff"/><circle cx="60" cy="186" r="11" fill="#2f6fdb"/><text x="60" y="190.5" text-anchor="middle" fill="#fff" font-size="12">2</text><text x="80" y="191">任务拆分 · 任务队列</text>
-    <rect x="40" y="216" width="182" height="40" rx="10" fill="#fff"/><circle cx="60" cy="236" r="11" fill="#2f6fdb"/><text x="60" y="240.5" text-anchor="middle" fill="#fff" font-size="12">3</text><text x="80" y="241">申请子沙箱</text>
-    <rect x="40" y="266" width="182" height="40" rx="10" fill="#fff"/><circle cx="60" cy="286" r="11" fill="#6b4fd8"/><text x="60" y="290.5" text-anchor="middle" fill="#fff" font-size="12">5</text><text x="80" y="291">报告聚合</text>
-    <rect x="40" y="316" width="182" height="34" rx="10" fill="rgba(255,255,255,.16)"/><text x="131" y="338" text-anchor="middle" fill="#fff" font-weight="500" font-size="12.5">监控进度 · 限流 · 重试</text>
+    <rect x="40" y="112" width="182" height="34" rx="10" fill="#fff"/><circle cx="59" cy="129" r="10.5" fill="#2f6fdb"/><text x="59" y="133.5" text-anchor="middle" fill="#fff" font-size="12">1</text><text x="78" y="134">任务发起</text>
+    <rect x="40" y="152" width="182" height="34" rx="10" fill="#fff"/><circle cx="59" cy="169" r="10.5" fill="#2f6fdb"/><text x="59" y="173.5" text-anchor="middle" fill="#fff" font-size="12">2</text><text x="78" y="174">预检与资源评估</text>
+    <rect x="40" y="192" width="182" height="34" rx="10" fill="#fff"/><circle cx="59" cy="209" r="10.5" fill="#2f6fdb"/><text x="59" y="213.5" text-anchor="middle" fill="#fff" font-size="12">3</text><text x="78" y="214">任务拆分 · 任务队列</text>
+    <rect x="40" y="232" width="182" height="34" rx="10" fill="#fff"/><circle cx="59" cy="249" r="10.5" fill="#6b4fd8"/><text x="59" y="253.5" text-anchor="middle" fill="#fff" font-size="12">6</text><text x="78" y="254">数据汇总</text>
+    <rect x="40" y="272" width="182" height="34" rx="10" fill="#fff"/><circle cx="59" cy="289" r="10.5" fill="#6b4fd8"/><text x="59" y="293.5" text-anchor="middle" fill="#fff" font-size="12">7</text><text x="78" y="294">调用大模型分析</text>
+    <rect x="40" y="312" width="182" height="34" rx="10" fill="#fff"/><circle cx="59" cy="329" r="10.5" fill="#6b4fd8"/><text x="59" y="333.5" text-anchor="middle" fill="#fff" font-size="12">8</text><text x="78" y="334">出报告</text>
   </g>
   <!-- 鲲鹏沙箱平台 -->
   <rect x="304" y="44" width="470" height="250" rx="16" fill="#f3f7fe" stroke="#c9daf6"/>
@@ -320,41 +369,46 @@ footer{margin-top:72px;border-top:1px solid var(--line);padding:26px 0 40px;colo
   <text x="959" y="335" text-anchor="middle" fill="#44506a" font-size="11.5">每个实例同一时刻只跑 1 条脚本</text>
   <!-- 连线 -->
   <g fill="none" stroke-width="2">
-    <path d="M240 236 H300" stroke="#2f6fdb" marker-end="url(#m1)"/>
+    <path d="M240 209 H300" stroke="#2f6fdb" marker-end="url(#m1)"/>
     <path d="M304 150 H246" stroke="#1f8a5b" stroke-dasharray="5 4" marker-end="url(#m2)"/>
     <path d="M774 132 H842" stroke="#1f8a5b" marker-end="url(#m2)"/>
     <path d="M774 228 H842" stroke="#1f8a5b" marker-end="url(#m2)"/>
     <path d="M540 294 V314" stroke="#1f8a5b" marker-end="url(#m2)"/>
-    <path d="M304 342 H272 V296 H246" stroke="#6b4fd8" marker-end="url(#m3)"/>
+    <path d="M304 342 H272 V249 H246" stroke="#6b4fd8" marker-end="url(#m3)"/>
   </g>
   <g font-size="11.5" fill="#44506a">
-    <text x="272" y="228" text-anchor="middle" fill="#2f6fdb">拉起</text>
+    <circle cx="272" cy="188" r="10" fill="#b57a0d"/><text x="272" y="192.5" text-anchor="middle" fill="#fff" font-size="12" font-weight="600">4</text><text x="272" y="226" text-anchor="middle" fill="#2f6fdb">拉起</text>
     <text x="275" y="142" text-anchor="middle" fill="#1f8a5b">领任务</text>
     <text x="275" y="166" text-anchor="middle" fill="#1f8a5b">心跳</text>
-    <circle cx="808" cy="180" r="11" fill="#1f8a5b"/><text x="808" y="184.5" text-anchor="middle" fill="#fff" font-size="12" font-weight="600">4</text>
+    <circle cx="808" cy="180" r="11" fill="#1f8a5b"/><text x="808" y="184.5" text-anchor="middle" fill="#fff" font-size="12" font-weight="600">5</text>
     <text x="808" y="206" text-anchor="middle" fill="#1f8a5b">并行采集</text>
     <text x="556" y="309" fill="#1f8a5b">写结果</text>
     <text x="262" y="360" text-anchor="middle" fill="#6b4fd8">汇总</text>
   </g>
   <!-- 回收 -->
   <rect x="304" y="386" width="470" height="30" rx="10" fill="#eef1f6"/>
-  <circle cx="324" cy="401" r="10" fill="#44506a"/><text x="324" y="405.5" text-anchor="middle" fill="#fff" font-size="12" font-weight="600">6</text>
-  <text x="342" y="405.5" fill="#44506a" font-size="12.5">巡检结束：子沙箱全部删除；清扫器兜底，不留残余资源</text>
+  <text x="322" y="405.5" fill="#44506a" font-size="12.5">巡检结束：子沙箱全部删除；清扫器兜底，不留残余资源</text>
 </g>
 </svg>
   </div>
 
-  <div class="six">
-    <div class="card"><h4><i>1</i>资源评估</h4><p>先算清楚再开始：多少实例、多少次检查、<b>能开多大并发</b>、要几台子沙箱、大约多久。确认后才执行。</p></div>
-    <div class="card"><h4><i>2</i>任务拆分</h4><p>以实例为单位，<b>5 个一批</b>放进任务队列；同一台主机上的实例错开，重的先跑。</p></div>
-    <div class="card"><h4><i>3</i>拉起子沙箱</h4><p>总沙箱提出申请，由网关在鲲鹏沙箱平台上拉起。<b>小规模不拆</b>，总沙箱自己跑完。</p></div>
-    <div class="card"><h4><i>4</i>并行采集</h4><p>子沙箱<b>做完一批再领一批</b>，快的多干；每 10 秒报一次进度。数据库变慢时自动降速。</p></div>
-    <div class="card"><h4><i>5</i>报告聚合</h4><p>子沙箱只交数据。总沙箱<b>统一口径</b>后算两级排名、拼全局架构图、对比上次、写结论。</p></div>
-    <div class="card"><h4><i>6</i>资源回收</h4><p>做完即删。某台子沙箱失联，它手上的任务<b>自动收回重领</b>，不影响整体。</p></div>
+  <h3 class="sub">一次巡检的全过程<small>以每天 02:00 巡检 1,012 个实例为例（示例数据）</small></h3>
+  <div class="rib">
+    <div><b>1,021</b><span>清单里的实例</span></div><div><b>1,012</b><span>可巡检</span></div><div><b>203</b><span>批任务</span></div><div><b>8</b><span>台子沙箱</span></div><div><b>约 4 万</b><span>次只读检查</span></div><div><b>1,012</b><span>份实例结果</span></div><div><b>1</b><span>份汇总数据</span></div><div><b>1 + 1,012</b><span>份报告</span></div>
+  </div>
+  <div class="tl">
+    <div class="stp a1"><div class="n">1</div><div class="bd"><h4>任务发起<span class="who">调度沙箱</span><span class="tm">02:00</span></h4><p>定时、报警、人工或变更触发。确定<b>范围</b>（哪个应用或模块）和<b>巡检内容</b>，读取这个范围的实例清单。</p></div><div class="out"><em>产出</em><strong>支付系统 · 清单 1,021 个实例<br>全部检查项</strong></div></div>
+    <div class="stp a1"><div class="n">2</div><div class="bd"><h4>预检与资源评估<span class="who">调度沙箱</span><span class="tm">02:00 – 02:01</span></h4><p>逐个探测实例是否连得上；估算检查总量、<b>能开多大并发</b>、需要几台子沙箱、大约多久。人工触发时，这一步的结果先给人确认。</p></div><div class="out"><em>产出</em><strong>可巡检 1,012 个，9 个连不上<br>约 4 万次检查 · 并发 32 · 8 台子沙箱</strong></div></div>
+    <div class="stp a1"><div class="n">3</div><div class="bd"><h4>任务拆分<span class="who">调度沙箱</span><span class="tm">02:01</span></h4><p>以实例为最小单位，<b>5 个一批</b>放进任务队列。同一台主机上的实例错开；预计耗时长的排在前面。</p></div><div class="out"><em>产出</em><strong>203 批任务，进入任务队列</strong></div></div>
+    <div class="stp a2"><div class="n">4</div><div class="bd"><h4>拉起子沙箱<span class="who">网关 · 鲲鹏沙箱平台</span><span class="tm">02:01</span></h4><p>调度沙箱提出申请，由网关在巡检专用的沙箱组里拉起，<b>单台 0.1–0.6 秒建好</b>。名额不够就少开几台，照样能跑。</p></div><div class="out"><em>产出</em><strong>8 台子沙箱就绪</strong></div></div>
+    <div class="stp a3"><div class="n">5</div><div class="bd"><h4>子沙箱采集<span class="who">子沙箱 × 8</span><span class="tm">02:01 – 02:29</span></h4><p>每台子沙箱循环：<b>领一批 → 对每个实例执行约 40 项只读检查 → 按阈值判级 → 写下结果</b>。每 10 秒上报进度；某台失联，它手上的一批收回，另补一台接手。</p></div><div class="out"><em>产出</em><strong>1,012 份实例结果<br>判级、指标、各榜单的原始数据</strong></div></div>
+    <div class="stp a1"><div class="n">6</div><div class="bd"><h4>数据汇总<span class="who">调度沙箱 · 程序计算</span><span class="tm">02:29 – 02:30</span></h4><p>用<b>程序</b>而不是模型合并全部结果，保证数字精确：统一口径、算两级排名、合并全局热点 SQL、拼出主备拓扑、和上次巡检对比。</p></div><div class="out"><em>产出</em><strong>1 份汇总数据<br>问题汇总、各类排名、架构图、对比</strong></div></div>
+    <div class="stp a4"><div class="n">7</div><div class="bd"><h4>模型分析<span class="who">调度沙箱 · 大模型</span><span class="tm">02:30 – 02:31</span></h4><p>大模型只读<b>汇总后的摘要</b>，不读全量数据：写出 3–5 条结论和处置建议；再对最需要关注的 20 个实例逐个深入分析。每个数字都要能在数据里找到。</p></div><div class="out"><em>产出</em><strong>结论摘要与处置建议<br>20 个重点实例的深入分析</strong></div></div>
+    <div class="stp a1"><div class="n">8</div><div class="bd"><h4>出报告与回收<span class="who">调度沙箱</span><span class="tm">02:31</span></h4><p>生成全局报告和每个实例的报告，进入巡检大盘，并在聊天窗口通知。<b>子沙箱全部删除</b>，不留残余资源。</p></div><div class="out"><em>产出</em><strong>1 份全局报告 · 1,012 份实例报告<br>子沙箱 0 台</strong></div></div>
   </div>
   <div class="guard">
     <div><b>对生产库友好</b>只读脚本；每个实例同一时刻只跑一条；全局并发有上限，可限定时间窗口。</div>
-    <div><b>故障不扩散</b>坏一台子沙箱，只影响它手上那一批；总沙箱重启后可以接着跑。</div>
+    <div><b>故障不扩散</b>坏一台子沙箱，只影响它手上那一批；调度沙箱重启后可以接着跑。</div>
     <div><b>资源隔离</b>巡检用专门的沙箱组，不占日常诊断的名额；只有巡检专用镜像才能发起。</div>
   </div>
 </div></section>
