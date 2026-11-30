@@ -312,6 +312,20 @@ def test_under_snat_with_a_stale_platform_address_a_resumed_sandbox_synced_befor
     assert any("删掉重建" in m for m in logs)
 
 
+def test_under_snat_the_address_a_resumed_sandbox_reports_itself_finds_it_without_a_rebuild(env):
+    """沙箱自报地址(2026-11-30):来源地址是节点、平台又回旧地址时,靠自报的虚拟机地址核实后直接找到,不删掉重建。"""
+    fake, envd, router, clock, logs, _ = env
+    bid, old, probed = _victim_on_the_old_address(fake, envd, router)
+    fake.boxes[bid]["metadata"].update({"gsdb-synced": "1", "gsdb-template": "tpl-run"})
+    router.locate = lambda sid, user, kind: ((fake.ip(sid), NODE), 0.0) if sid == bid else None
+    envd.ready.add("10.244.9.10")                                  # 占位:真正的地址在恢复后才知道
+    router.prober = lambda host, pw: (probed.append((host, pw)), host == fake.ip(bid) and pw == "pw-u1001")[1]
+    t = router.target("u1001")
+    assert t.pod == bid and t.host == fake.ip(bid) not in (old, NODE), "恢复后用自报地址找到了,没有删掉重建"
+    assert bid in fake.boxes and not any("删掉重建" in m for m in logs)
+    assert not [p for p in probed if p[0] in (old, NODE)]
+
+
 def test_a_resumed_sandbox_not_synced_before_pause_is_never_rebuilt(env):
     fake, envd, router, clock, *_ = env
     bid, old, probed = _victim_on_the_old_address(fake, envd, router)

@@ -265,6 +265,28 @@ def deltas_from_dir(delivery) -> List[dict]:
     return out
 
 
+ALIGN = "scripts-align.sql"
+
+
+def align_advice(findings: Iterable[Finding]) -> str:
+    """推断不出导到了哪一份时给白名单团队的做法(2026-11-30):执行目标包里的对齐 SQL —— 第一部分按脚本名更新、整段执行
+    (正文 / 参数不一致的都覆盖成本版),第二部分只补未登记的那几条(点名)。不用再请现场导出白名单交给我方核对。
+    重名、未生效不是对齐 SQL 能解决的,单独点出来。没有能用它解决的问题返回空串。"""
+    fs = list(findings)
+    missing = sorted({f.name for f in fs if f.status == MISSING})
+    manual = sorted({f.name for f in fs if f.status in (DUPLICATE, INVALID)})
+    out = []
+    if any(f.status in (MISSING, CONTENT, PARAMS) for f in fs):
+        second = ("第二部分(补登记)只执行这 %d 条:%s" % (len(missing), "、".join(missing)) if missing
+                  else "第二部分不用执行")
+        out.append("请白名单团队执行本版交付包 k8s.tar.gz 里的 docs/delivery/%s:第一部分(按脚本名更新)整段执行;%s。"
+                   "执行完重新核对,不用按顺序导各份增量,也不用导出白名单交给我方核对" % (ALIGN, second))
+    if manual:
+        out.append("重名 / 未生效的 %d 条(%s)对齐 SQL 解决不了,要白名单团队手工处理:同名的只留一条、is_valid 改为 1"
+                   % (len(manual), "、".join(manual)))
+    return ";".join(out)
+
+
 def suggest(deltas: List[Mapping], findings: Iterable[Finding], registered: Iterable[Registered]
             ) -> Tuple[Optional[List[str]], str]:
     """要按顺序导哪几份增量 → (文件名列表, "");推断不出 → (None, 原因)。只看未登记 / 正文 / 参数不一致的;

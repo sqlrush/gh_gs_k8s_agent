@@ -322,9 +322,11 @@ const MAIN = {
     return `<h3>变更预览 <span class="sub">kubectl diff · 确认后才改动集群;Secret 与用户自己的容器不在这里</span></h3><div class="diffv">${body}</div>`;
   },
   whitelist() {
-    // 要导哪几份(2026-11-19):按白名单本身推断导到了哪里;推断不出就请现场导出交给我方核对,不按集群版本猜
+    // 要导哪几份(2026-11-19):按白名单本身推断导到了哪里,不按集群版本猜;推断不出时目标包带对齐 SQL 就请现场执行它(2026-11-30),
+    // 旧包才请现场导出交给我方核对
     const wlAdvice = (w, m) => {
       if (Array.isArray(w.suggest) && w.suggest.length) return `<div class="small" style="margin-top:6px">按核对结果推断,要从 <b class="mono">${esc(w.suggest[0])}</b> 起按顺序导完:${w.suggest.map(esc).join("、")}(一份都不能跳;已经导过的不要重导)。</div>`;
+      if (w.suggest === null && w.align) return `<div class="small" style="margin-top:6px">推断不出白名单导到了哪一份(${esc(w.suggest_reason || "")})。${esc(w.align)}。</div>`;
       if (w.suggest === null) return `<div class="small" style="margin-top:6px">推断不出白名单导到了哪一份(${esc(w.suggest_reason || "")}):请把白名单导出交给我方核对,不要猜着导${(m.whitelist_files || []).length ? `;按集群版本推算本次涉及的增量:${m.whitelist_files.map(esc).join("、")}` : ""}。</div>`;
       return "";
     };

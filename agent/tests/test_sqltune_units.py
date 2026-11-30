@@ -697,3 +697,49 @@ def test_nothing_in_catalog_keeps_the_old_behaviour():
     assert sqltune.resolve_schema(r, "select * from t", "", "") == ("", "")
     assert sqltune.resolve_schema(r, "select * from t", "kf_app", "user_name") == ("kf_app", "user_name")
     assert "catalog" in sqltune._SCHEMA_SOURCE_LABEL
+
+
+# --- 2026-11-30 口径:做不到的讲原因;调用过程 / 表函数的 SQL 改道存储过程调优 ----------------------------
+
+def test_a_call_of_a_package_table_function_is_routed_to_proctune_before_touching_the_database():
+    import sqltune
+
+    class _NoDb:
+        def run(self, *a, **k):
+            raise AssertionError("改道前不该去取数(现场中间件对这类 SQL 只回「执行失败」)")
+    with pytest.raises(sqltune.ProcCallRouted) as ei:
+        sqltune._tune(_NoDb(), None, original_sql="select * from pckg_gram_report.proc_person_qscz_detail('a', 1)",
+                      binds=[], do_analyze=False, sql_id="1916348342")
+    out = sqltune.route_report(ei.value.name, "1916348342")
+    assert "pckg_gram_report.proc_person_qscz_detail" in out and "gaussdb-proctune" in out and "1916348342" in out
+    assert sqltune.route_json(ei.value.name)["routed_to"] == "gaussdb-proctune"
+
+
+def test_the_report_ends_with_the_limits_in_the_agreed_wording():
+    import sqltune
+    out = sqltune.sqltune_report(_tr(limits=("index_measure",
+                                             ("stale_stats", {"tables": "gmag.np_due_bill", "detail": "从未 ANALYZE"}))))
+    tail = out[out.index("## 限制说明"):]
+    assert "索引收益实测" in tail and "中间件团队" in tail and "对 gmag.np_due_bill 做一次 ANALYZE" in tail
+    assert "未找到已验证方案" not in out
+    assert "## 限制说明" not in sqltune.sqltune_report(_tr()), "没有做不到的就不出这一节"
+
+
+def test_stale_tables_turn_into_an_analyze_request():
+    import sqltune
+
+    class _V:
+        def __init__(self, table, fresh, reason=""):
+            self.table, self.fresh, self.reason = table, fresh, reason
+
+    class _Cat:
+        def freshness_report(self, names):
+            return [_V("gmag.np_due_bill", False, "冻结页数与实时页数偏离 10.9%"), _V("gmag.t2", True)]
+    ev = evidence.Evidence(sql="select 1", version="og", plan="", analyzed=False)
+    orig = sqltune.catalog.from_evidence
+    sqltune.catalog.from_evidence = lambda e: _Cat()
+    try:
+        got = sqltune._stale_limits(ev)
+    finally:
+        sqltune.catalog.from_evidence = orig
+    assert got == [("stale_stats", {"tables": "gmag.np_due_bill", "detail": "gmag.np_due_bill:冻结页数与实时页数偏离 10.9%"})]

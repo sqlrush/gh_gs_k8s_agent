@@ -22,6 +22,7 @@ import json
 import os
 import pathlib
 import shutil
+import socket
 import tarfile
 import tempfile
 import time
@@ -58,6 +59,22 @@ def _skip_journal(rel: str) -> bool:
     return rel.rpartition("/")[2].endswith(statesync._SKIP_SUFFIXES)
 
 
+ADDRESS_HEADER = "X-Sandbox-Address"
+
+
+def local_address(host: str, port: int) -> str:
+    """本机连状态服务时走的出口地址 —— 虚拟机自己的地址(集群做源地址转换之前的那个)。
+
+    UDP connect 只选路由、不发包。每次现取:暂停恢复后虚拟机换了地址,进程是从内存快照恢复的,缓存的旧值不能用。
+    取不到返回空串(状态服务照旧只记来源地址)。"""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((host, port))
+            return s.getsockname()[0]
+    except OSError:
+        return ""
+
+
 class Client:
     def __init__(self, base_url: str, token: str, timeout_s: float = 120.0):
         u = urllib.parse.urlsplit(base_url)
@@ -68,6 +85,11 @@ class Client:
 
     def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         h = {"Authorization": "Bearer " + self.token}
+        # 自报地址(2026-11-30):集群把沙箱到状态服务的连接做了源地址转换时,状态服务看到的来源地址是节点地址,
+        # 网关恢复沙箱后靠它找不到;自报的是虚拟机自己的地址。网关拿它当候选,照样核实身份才用(gateway/fuyaorouter.py)
+        addr = local_address(self.host, self.port)
+        if addr:
+            h[ADDRESS_HEADER] = addr
         h.update(extra or {})
         return h
 

@@ -203,10 +203,10 @@ def test_kbstd_job_with_the_same_name_but_other_images_is_recreated(tmp_path, ol
 # ---- 建议导入哪几份增量:按白名单本身推断导到了哪里,不按集群版本(2026-11-19) ------------------------------------
 # 演练环境回归:集群已是新版本,白名单却还停在更早的增量 —— 按集群版本只会叫人导本版那一份,前面缺的照样缺。
 
-def _gate_suggest(tmp_path, monkeypatch, mutate):
+def _gate_suggest(tmp_path, monkeypatch, mutate, align="", logs=None):
     delivery = _ROOT / "docs" / "delivery"
     exp = whitelist.parse_dml((delivery / "scripts.sql").read_text(encoding="utf-8"))
-    rel = {"whitelist": {"scripts": whitelist.to_json(exp), "deltas": whitelist.deltas_from_dir(delivery)}}
+    rel = {"whitelist": {"scripts": whitelist.to_json(exp), "deltas": whitelist.deltas_from_dir(delivery), "align": align}}
     monkeypatch.setattr(steps, "_pkg", lambda ctx: Package(tag="t", root=tmp_path, release=rel))
     regs = {s.name: [s.name, s.md5, s.params] for s in exp.values()}
     mutate(regs, rel["whitelist"]["deltas"])
@@ -221,6 +221,8 @@ def _gate_suggest(tmp_path, monkeypatch, mutate):
     while store.open_gate(rid) is None and time.time() < end:
         time.sleep(0.01)
     sh = store.kv_get("run:%d" % rid)["whitelist"]
+    if logs is not None:
+        logs.extend(l["text"] for l in store.logs(rid, step="whitelist"))
     full = ["script_name,content_md5,parameter_config,is_valid"] + [            # 收尾:补登记齐了放行,别留着等关卡的线程
         '%s,%s,"%s",1' % (s.name, s.md5, str([{"key": k, "type": t} for k, t in s.params]).replace("'", '""'))
         for s in exp.values()]
@@ -255,3 +257,17 @@ def test_a_body_no_delta_explains_asks_for_the_export_instead_of_guessing(tmp_pa
         regs["lockwait.pairs"][1] = "0" * 32
     sh = _gate_suggest(tmp_path, monkeypatch, hand_edited)
     assert sh["suggest"] is None and "lockwait.pairs" in sh["suggest_reason"] and "对不上" in sh["suggest_reason"]
+    assert sh["align"] == "", "旧包没带对齐 SQL:照旧请现场导出交给我方核对"
+
+
+def test_when_the_target_ships_the_align_sql_the_gate_says_to_run_it_instead_of_sending_an_export(tmp_path, monkeypatch):
+    """推断不出导到哪一份(2026-11-30):目标包带 scripts-align.sql 就请现场执行它,第二部分点名补哪几条,不再一来一回核对。"""
+    def hand_edited_and_one_missing(regs, deltas):
+        regs["lockwait.pairs"][1] = "0" * 32
+        regs.pop("sqltune.plan_yaml")
+    logs = []
+    sh = _gate_suggest(tmp_path, monkeypatch, hand_edited_and_one_missing, align="scripts-align.sql", logs=logs)
+    assert sh["suggest"] is None and "scripts-align.sql" in sh["align"]
+    assert "第二部分(补登记)只执行这 1 条:sqltune.plan_yaml" in sh["align"]
+    said = [t for t in logs if t.startswith("推断不出")]
+    assert said and "scripts-align.sql" in said[0] and "请把白名单导出交给我方核对" not in said[0]

@@ -45,8 +45,12 @@ def test_plan_starts_at_the_earliest_delta_that_explains_the_gap():
     assert deltas.plan(missing={"health.overview"}) is None, "全量里就有、不是任何一份增量新增的:推断不出"
 
 
-def test_advice_lists_files_in_order_or_asks_for_the_export():
-    text = deltas.advice(missing={"memanalyze.sql_mem_history"})
-    assert "scripts-delta-20261112.sql、scripts-delta-20261116.sql" in text and "一份都不能跳" in text
-    assert "把白名单导出交给我方核对" in text
-    assert "推断不出" in deltas.advice(missing={"health.overview"}) and deltas.advice() == ""
+def test_advice_points_to_the_align_sql_and_names_the_rows_to_insert():
+    """2026-11-30:不再按顺序导增量、不再请现场导出白名单核对 —— 执行对齐 SQL,第二部分只补缺的(点名)。"""
+    text = deltas.advice(missing={"memanalyze.sql_mem_history", "login.current_db"})
+    assert "scripts-align.sql" in text and "第一部分(按脚本名更新)整段执行" in text
+    assert "只执行这 2 条:login.current_db、memanalyze.sql_mem_history" in text
+    assert "导出" not in text.split("不用再")[0], "不再请现场导出白名单"
+    assert "第二部分不用执行" in deltas.advice(misrouted={"sqltune.indexes"})
+    assert "scripts-align.sql" in deltas.advice(missing={"health.overview"}), "推断不出导到哪一份也照样能对齐"
+    assert deltas.advice() == ""

@@ -327,3 +327,28 @@ def test_hello_only_records_the_address_and_touches_no_nas(svc):
         raise AssertionError("坏令牌不该报到成功")
     except rs.StateError:
         pass
+
+
+
+def test_a_sandbox_reports_its_own_address_next_to_the_source_address(svc, monkeypatch):
+    """自报地址(2026-11-30):集群做源地址转换时来源地址是节点地址,沙箱自报虚拟机地址;状态服务两个都记,网关核实身份才用。"""
+    base, _nas, _s, _clock, _tmp = svc
+    monkeypatch.setattr(rs, "local_address", lambda host, port: "198.51.100.79")
+    rs.hello(client(base, sid="sbx-c"))
+    got = _where(base, sid="sbx-c")[1]
+    assert got["address"] == "127.0.0.1" and got["claimed"] == "198.51.100.79"
+    monkeypatch.setattr(rs, "local_address", lambda host, port: "")
+    rs.hello(client(base, sid="sbx-c"))
+    assert "claimed" not in _where(base, sid="sbx-c")[1], "取不到就不报,状态服务只记来源地址"
+
+
+def test_only_a_plain_unicast_ipv4_is_taken_as_a_claimed_address():
+    assert statesvc.claimed_address(" 198.51.100.79 ") == "198.51.100.79"
+    for bad in (None, "", "127.0.0.1", "0.0.0.0", "224.0.0.1", "169.254.1.1", "198.51.100.79:4096", "::1", "evil", "198.51.100.256"):
+        assert statesvc.claimed_address(bad) == "", bad
+
+
+def test_the_client_sends_the_address_it_actually_leaves_from(svc):
+    base, *_ = svc
+    h = client(base)._headers()
+    assert h[rs.ADDRESS_HEADER] == rs.local_address("127.0.0.1", 80) == "127.0.0.1", "本机连回环时走的就是回环地址"

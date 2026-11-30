@@ -86,6 +86,18 @@ def test_compare_names_every_kind_of_problem():
     assert rep.counts()[wl.MISSING] == 1
 
 
+def test_align_advice_names_only_the_missing_scripts_for_the_second_part():
+    """推断不出导到哪一份时(2026-11-30):第一部分整段执行,第二部分点名只补未登记的;重名 / 未生效单独说要手工处理。"""
+    F = wl.Finding
+    text = wl.align_advice([F("a.content", wl.CONTENT), F("b.missing", wl.MISSING), F("a.missing", wl.MISSING),
+                            F("a.dup", wl.DUPLICATE)])
+    assert "docs/delivery/scripts-align.sql" in text and "第一部分(按脚本名更新)整段执行" in text
+    assert "第二部分(补登记)只执行这 2 条:a.missing、b.missing" in text
+    assert "a.dup" in text and "手工处理" in text and "交给我方核对" in text.split("不用")[-1]
+    assert "第二部分不用执行" in wl.align_advice([F("a.params", wl.PARAMS)])
+    assert wl.align_advice([]) == "" and "scripts-align.sql" not in wl.align_advice([F("a.invalid", wl.INVALID)])
+
+
 def test_value_and_autoacquire_do_not_count_as_a_param_change():
     exp = wl.parse_dml(_insert("a.p", "1\n", '[{"key":"k","value":"","type":"INTEGER","autoAcquire":false}]'))
     reg = wl.from_rows([("a.p", exp["a.p"].md5, '[{"key":"k","value":"30","type":"INTEGER","autoAcquire":true}]', "1")])

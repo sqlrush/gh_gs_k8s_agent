@@ -49,6 +49,7 @@ def test_compose_records_each_images_platform_digest_per_arch(dist):
     assert doc["images"]["gaussdb-agent-gateway"]["amd64"]["ref"] == "gaussdb-agent-gateway:%s-amd64" % TAG
     assert set(doc["files"]["images"]) == {"amd64", "arm64"} and len(doc["files"]["k8s"]["sha256"]) == 64
     assert doc["whitelist"]["count"] == 133 == len(doc["whitelist"]["scripts"])   # v1.5.2 增量 20261125 新增 1 条
+    assert doc["whitelist"]["align"] == "scripts-align.sql", "1.5.4 起随包带对齐 SQL,白名单关卡据此给做法"
     assert [v["version"] for v in doc["history"]] == ["agent-v1.4.4", "agent-v1.4.3"]
 
 

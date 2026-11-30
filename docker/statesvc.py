@@ -20,8 +20,8 @@
   GET  /v1/kb/manifest        知识库清单 {version, files: {相对路径: [大小, 修改时间纳秒]}}
   POST /v1/kb/files           {"paths": [...]} → 这些文件(tar.gz)
   POST /v1/kb/publish         导入环境发布(请求头 X-Gsdb-Kb-Base 带手上那份的版本;tar 含 .gsdb-meta/publish.json:keep)
-  POST /v1/hello              报到:只记本沙箱的来源地址,不碰 NAS(沙箱每 5 秒一次)
-  GET  /v1/where              这台沙箱最近一次请求的来源地址与距今秒数(网关恢复沙箱后用它找新地址)
+  POST /v1/hello              报到:只记本沙箱的来源地址与自报地址,不碰 NAS(沙箱每 5 秒一次)
+  GET  /v1/where              这台沙箱最近一次请求的来源地址、自报地址与距今秒数(网关恢复沙箱后拿它们当候选、核实身份)
 
 运维统计(资源大盘,2026-11-18;**只认网关的运维签名**,请求头 X-Gsdb-Gateway-Sig,沙箱令牌调不通,见 opsstats.py):
   POST /v1/ops/requests       {"items": [{"u": 工号, "k": 环境, "n": 次数}]}  网关各副本每 30 秒报一次增量
@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import secrets
@@ -61,6 +62,17 @@ MAX_UPLOAD = 16 << 30
 KB_EXCLUDE_RUNTIME = ("inbox", KB_DOCSETS)
 KB_EXCLUDE_IMPORT = (KB_DOCSETS,)       # 导入环境首次启动不必拉一遍文档集(实测拉一遍要近两分钟)
 HDR_KB_BASE = "X-Gsdb-Kb-Base"
+
+
+def claimed_address(raw: Optional[str]) -> str:
+    """沙箱自报的地址:只收一个合法的单播 IPv4,别的(空、回环、0.0.0.0、带端口、乱写)当没报。"""
+    try:
+        ip = ipaddress.IPv4Address((raw or "").strip())
+    except ValueError:
+        return ""
+    if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local:
+        return ""
+    return str(ip)
 
 
 class LimitedReader:
@@ -105,26 +117,30 @@ class Service:
         self._locks: Dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
         self._kb_lock = threading.Lock()
-        self._where: Dict[str, Tuple[str, float]] = {}       # 沙箱 → (最近一次请求的来源地址, 时刻)
+        self._where: Dict[str, Tuple[str, str, float]] = {}  # 沙箱 → (最近一次请求的来源地址, 自报地址, 时刻)
         self.ops = opsstats.OpsStats(self.nas_fd, log=log, clock=clock)
         self.replay = sbxtoken.OpsReplay()
 
     # -- 沙箱现在在哪 ---------------------------------------------------------------------------------
     # 平台恢复暂停的沙箱后虚拟机换了地址,而 /endpoints 仍回旧地址(端到端实测)。沙箱里的后台同步每 5 秒报到一次
-    # (/v1/hello,不碰 NAS),每个验签通过的请求都记下来源地址 —— 就是虚拟机现在的 Pod 网段地址(集群内不做源地址转换,实测)。
-    # 网关恢复沙箱后只认恢复之后报上来的地址(gateway/fuyaorouter.py address()),绝不退回平台给的旧地址:
-    # 旧地址可能已分给别人的沙箱,往那里探活就会送出本人口令(2026-11-18 修)。这张表只在内存里,重启后等下一次报到。
+    # (/v1/hello,不碰 NAS),每个验签通过的请求都记下来源地址,以及沙箱自报的地址(请求头 X-Sandbox-Address)。
+    # 来源地址在不做源地址转换的集群里就是虚拟机地址;2026-11-28 现场(Calico)全是节点地址 —— 所以另记自报地址。
+    # 两个都只是**候选**:网关恢复沙箱后经 envd 读沙箱令牌核实身份才用(gateway/fuyaorouter.py address()),
+    # 自报的地址是假的也过不了核实。这张表只在内存里,重启后等下一次报到。
 
-    def saw(self, sandbox_id: str, address: str) -> None:
+    def saw(self, sandbox_id: str, address: str, claimed: str = "") -> None:
         with self._guard:
-            self._where[sandbox_id] = (address, self.clock())
+            self._where[sandbox_id] = (address, claimed, self.clock())
 
     def where(self, sandbox_id: str) -> Optional[dict]:
         with self._guard:
             got = self._where.get(sandbox_id)
         if got is None:
             return None
-        return {"address": got[0], "age": max(0.0, self.clock() - got[1])}
+        out = {"address": got[0], "age": max(0.0, self.clock() - got[2])}
+        if got[1]:
+            out["claimed"] = got[1]
+        return out
 
     # -- 小工具 -------------------------------------------------------------------------------------
 
@@ -395,7 +411,7 @@ def handler(svc: Service):
             if c is None:
                 self._json(401, {"error": "沙箱令牌无效"})
             elif self.path != "/v1/where":                 # 网关来问地址时用的也是这台沙箱的令牌,那次不算
-                svc.saw(c.sandbox_id, self.client_address[0])
+                svc.saw(c.sandbox_id, self.client_address[0], claimed_address(self.headers.get("X-Sandbox-Address")))
             return c
 
         def _body(self, limit: int) -> Optional[LimitedReader]:

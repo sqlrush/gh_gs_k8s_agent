@@ -121,7 +121,9 @@ def compose(tag: str, dist: pathlib.Path, changes: dict, delivery: pathlib.Path,
             "min_upgrade_from": changes["min_upgrade_from"], "files": files, "images": images,
             "whitelist": {"count": len(scripts), "scripts": wl.to_json(scripts),
                           # 各份增量导完后的正文 md5 与参数:白名单关卡据此推断现场导到了哪一份(2026-11-19)
-                          "deltas": wl.deltas_from_dir(delivery.parent)}, "history": history}
+                          "deltas": wl.deltas_from_dir(delivery.parent),
+                          # 白名单对齐 SQL(1.5.4 起随包):推断不出导到哪一份时,白名单关卡请现场执行它,不再请现场导出交我方核对
+                          "align": wl.ALIGN if (delivery.parent / wl.ALIGN).is_file() else ""}, "history": history}
 
 
 def main(argv: Optional[List[str]] = None) -> int:
