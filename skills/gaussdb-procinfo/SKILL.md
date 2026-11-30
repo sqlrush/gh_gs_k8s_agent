@@ -64,6 +64,8 @@ metadata:
    包体行号；`## Package Declarations` 是包级声明，过程体里引用的包级变量、常量与游标在那里。
    ADM_SOURCE 也取不到时，「过程未找到」报告里多一行「ADM_SOURCE 兜底」写明原因；原因是没有读权限时，问题清单与 DBA 处理里
    有授权一项——**原样转达，授不授由用户和 DBA 决定**，不要劝、不要自己换账号重试。
+   源码超长（脚本输出「# 存储过程源码取不全」）、过程体为空、排查报告末尾有「## 限制说明」时，同样**原样转告**：做不到什么、
+   真实原因、要开放什么（找谁），并问用户能不能提供源码；**不要停住不说**。
 
    产 `## Procedure Source`、`## Structural Findings`、`## Embedded Statements`、`## Runtime Attribution`、`## Key Parameters (GUC)`。
 

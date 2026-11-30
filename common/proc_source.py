@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from common import compat, procname
+from common import compat, limits, procname
 from common.grmp.errors import QueryError
 
 MAX_LINES = 20000                   # 与 <skill>.source_adm 的 LIMIT 20001 配套:多出那一行就是「超限」
@@ -45,6 +45,47 @@ class Resolved:
     origin: str = "pg_proc"         # pg_proc | adm_source
     note: str = ""                  # 给报告的来源说明;pg_proc 正常取到时为空
     context: str = ""               # 包级声明原文(只有从 ADM_SOURCE 切出包内过程时有)
+
+
+class TooLong(ValueError):
+    """源码超过 MAX_LINES 行:取回的内容不完整,不分析(按截断的过程体分析出来的结论不可靠)。"""
+
+    def __init__(self, name: str, limit: int = MAX_LINES):
+        super().__init__("ADM_SOURCE 里 %s 的源码超过 %d 行,不做分析 —— 截断的过程体分析出来的结论不可靠。"
+                         "请 DBA 直接导出源码另行提供。" % (name, limit))
+        self.name, self.limit = name, limit
+
+
+def limit_items(reason: str, denied: bool, name: str, script: str) -> list:
+    """取不到源码的原因 → common/limits.py 的条目(报告末尾「限制说明」):做不到什么、真实原因、要开放什么。"""
+    if not reason and not denied:
+        return []
+    if denied or "没有 ADM_SOURCE 的读权限" in reason:
+        return [("proc_source_denied", {"name": name})]
+    m = re.search(r"本库是 (.+?),没有 ADM_SOURCE 视图", reason)
+    if m:
+        return [("proc_source_no_adm", {"name": name, "compat": m.group(1)})]
+    if "还没有登记这条脚本" in reason:
+        return [("script_unregistered", {"feature": "按 ADM_SOURCE 取存储过程源码", "script": script})]
+    if "执行失败" in reason:
+        return [("opaque_failure", {"feature": "按 ADM_SOURCE 取存储过程源码"})]
+    return []
+
+
+def too_long_report(exc: TooLong) -> str:
+    """源码超长时给用户的说明(stdout,模型原样转达):做不到的原因、请谁提供什么。"""
+    return ("# 存储过程源码取不全:%s\n" % exc.name
+            + limits.section([("proc_source_too_long", {"name": exc.name, "limit": str(exc.limit)})])
+            + "\n请用户协助:请 DBA 导出这个过程(或所在包)的源码,提供给我之后接着分析。\n")
+
+
+def empty_body_limits(body: str, note: str, name: str, script: str) -> str:
+    """查得到过程、拿不到过程体时(对象隔离),按出处说明给出限制说明;拿到了过程体返回空串。"""
+    if (body or "").strip():
+        return ""
+    m = re.search(r"ADM_SOURCE 也取不到\((.*)\)", note or "")
+    items = limit_items(m.group(1) if m else (note or ""), False, name, script) or [("proc_source_denied", {"name": name})]
+    return limits.section(items)
 
 
 class Unavailable(Exception):
@@ -210,8 +251,7 @@ def _query(runner, script: str, name: str) -> List[Dict[str, Any]]:
         raise Unavailable(_reason(exc)) from exc
     rows = [r for r in (rows or []) if isinstance(r, dict)]
     if len(rows) > MAX_LINES:
-        raise ValueError("ADM_SOURCE 里 %s 的源码超过 %d 行,不做分析 —— 截断的过程体分析出来的结论不可靠。"
-                         "请 DBA 直接导出源码另行提供。" % (name, MAX_LINES))
+        raise TooLong(name, MAX_LINES)
     return rows
 
 

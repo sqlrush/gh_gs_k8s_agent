@@ -5,13 +5,18 @@
 agent/tests/test_grmp_deltas_units.py 逐份核对两边一致 —— 新出一份增量,这里要跟着补一行。
 
 只按脚本名推断:缺的脚本最早由哪一份新增、执行库对不上的脚本最早由哪一份改过,就从那一份起导到最后一份。
-只改正文的增量(名字都在)推断不出来;推断不出的时候让现场把白名单导出交给我方核对。
+只改正文的增量(名字都在)推断不出来。
+
+**2026-11-30 起自检的建议改为「对齐到本版」**(advice):交付目录里的 scripts-align.sql(agent/tools/whitelist_align.py 生成)
+第一部分按脚本名更新本版全部脚本、整段执行无害,第二部分只补缺的那几条 —— 不管现场在哪一版都能一次对齐,
+不再按顺序导各份增量、也不再请现场导出白名单交给我方核对。plan() 留给发版台与排查用。
 """
 from __future__ import annotations
 
 from typing import Iterable, List, NamedTuple, Optional, Tuple
 
 FULL = "scripts.sql"          # 首次导入用的全量
+ALIGN = "scripts-align.sql"   # 对齐到本版:第一部分按名更新全部、第二部分只补缺的(agent/tools/whitelist_align.py)
 
 
 class Delta(NamedTuple):
@@ -184,15 +189,14 @@ def plan(missing: Iterable[str] = (), misrouted: Iterable[str] = ()) -> Optional
 
 
 def advice(missing: Iterable[str] = (), misrouted: Iterable[str] = ()) -> str:
-    """给自检用的一句话:按顺序导哪几份,或者把白名单导出交给我方核对。"""
-    files = plan(missing, misrouted)
-    if files is None:
-        return ("推断不出这套白名单导到了哪一份增量:请把中间件里的白名单导出交给我方核对"
-                "(首次导入用全量 %s)" % FULL)
-    if not files:
+    """给自检用的一句话:执行对齐 SQL 的第一部分,第二部分只补缺的那几条(点名)。没有缺口返回空串。"""
+    missing, misrouted = sorted(set(missing)), sorted(set(misrouted))
+    if not missing and not misrouted:
         return ""
-    head = "从 %s 起按顺序导完 %d 份增量:%s" % (files[0], len(files), "、".join(files))
-    return head + "(一份都不能跳,每份都以前一份导完为前提);拿不准导到了哪一份时,把白名单导出交给我方核对"
+    second = ("第二部分(补登记)只执行这 %d 条:%s" % (len(missing), "、".join(missing)) if missing
+              else "第二部分不用执行")
+    return ("请中间件团队执行本版交付目录里的 %s:第一部分(按脚本名更新)整段执行;%s。导完再跑一次部署自检。"
+            "不用再按顺序导各份增量,也不用导出白名单核对" % (ALIGN, second))
 
 
-__all__ = ["FULL", "Delta", "DELTAS", "plan", "advice"]
+__all__ = ["FULL", "ALIGN", "Delta", "DELTAS", "plan", "advice"]

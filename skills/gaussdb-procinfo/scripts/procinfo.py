@@ -147,6 +147,8 @@ def proc_info_report(pe: ProcEvidence) -> str:
          *_source_lines(d),
          f"- Rollback-safe: {str(d.rollback_safe).lower()}\n"]
     out = "\n".join(b) + "\n" + render.code_block("", d.body) + _context_block(d)
+    out += proc_source.empty_body_limits(d.body, getattr(d, "origin_note", ""),
+                                         procname.qualified(d.schema, getattr(d, "package", ""), d.name), SOURCE_ADM_SCRIPT)
 
     out += "\n## Structural Findings\n\n"
     if not pe.structure:
@@ -209,6 +211,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         else:
             print(proc_info_report(pe), end="")
         return 0
+    except proc_source.TooLong as exc:
+        # 源码超长:讲清做不到的原因、请 DBA 提供源码(stdout,模型原样转达;2026-11-30 口径)
+        print(proc_source.too_long_report(exc), end="")
+        return 1
     except procname.NotFound as exc:
         # 找不到不再只是一句 error:代为排查连的库 / 权限 / 本身在不在,给用户问题清单(stdout,模型原样转达)。
         print(proc_locate.report(runner, "procinfo", exc, fmt=args.format), end="")

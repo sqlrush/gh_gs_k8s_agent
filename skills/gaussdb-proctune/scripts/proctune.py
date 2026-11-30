@@ -49,11 +49,13 @@ from common import access  # noqa: E402
 from common import compat  # noqa: E402
 from common import cli  # noqa: E402
 from common import kbsection  # noqa: E402
+from common import limits  # noqa: E402
 from common import proc_locate  # noqa: E402
 from common import proc_source  # noqa: E402
 from common import procname  # noqa: E402
 from common.grmp.hints import ensure_hint  # noqa: E402
 from common.sqlrefs import extract_table_refs  # noqa: E402
+import dyncall  # noqa: E402
 import procanalyze as pa  # noqa: E402
 import render  # noqa: E402
 import sysprocs  # noqa: E402
@@ -114,6 +116,7 @@ class ProcEvidence:
     embedded: list
     runtime_note: str
     gucs: list
+    dynamic: tuple = ()      # 执行内容由入参决定的动态 SQL(dyncall.sites):报告里请用户提供是哪一个
 
 
 @dataclass(frozen=True)
@@ -132,6 +135,7 @@ class CursorTuneResult:
     proc: pa.ProcDef
     cursors: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
+    limits: tuple = ()       # 做不到的事(common/limits.py),报告末尾「## 限制说明」
 
 
 def fetch_proc_def(runner, qualified: str) -> pa.ProcDef:
@@ -163,6 +167,7 @@ def proc_collect(runner, qualified: str) -> ProcEvidence:
         embedded=embedded,
         runtime_note=_RUNTIME_NOTE,
         gucs=collect_gucs(runner),
+        dynamic=dyncall.sites(proc.body, proc.args),
     )
 
 
@@ -176,9 +181,10 @@ _NO_HYPOPG_BODY = (
 # 收尾那句按访问路径分叉，理由同 sqltune：白名单部署里没有可切换的直连
 # 通道，劝行方「改用 driver: psycopg2」不是建议，是把人往绕过白名单的方向引。
 _HYPOPG_HINT_DIRECT = "需要验证背书请改用 driver: psycopg2 的连接重跑。"
+# 白名单这边讲清真实原因与开放条件(2026-11-30 口径,common/limits.py),不再说「没有可切换的选项」
 _HYPOPG_HINT_WHITELIST = (
-    "本次走的是白名单访问路径（只执行预注册脚本、每次调用独立连接），"
-    "该能力在这套部署里不提供 —— 没有可切换的选项，以人工验证为准。"
+    "本次走的是白名单访问路径(只执行预注册脚本、每次调用独立连接)。在中间件团队开放之前,"
+    "索引建议的收益以统计与计划的推断、人工验证为准;做不到的原因与开放条件见文末「限制说明」。"
 )
 
 # 兼容旧名：降级标注不能丢，tests/test_degrade_contract_units.py 钉着它。
@@ -251,7 +257,8 @@ def tune_cursors(runner, db, qualified: str,
             var_subs=sub.subs, evidence=ev,
             verified_indexes=verified, index_verify_note=note))
 
-    return CursorTuneResult(proc=proc, cursors=cursors, skipped=skipped)
+    lims = ("index_measure",) if db is None and getattr(runner, "whitelist_only", False) and cursors else ()
+    return CursorTuneResult(proc=proc, cursors=cursors, skipped=skipped, limits=lims)
 
 
 # --- 本行知识库检索项 ----------------------------------------------------------
@@ -344,6 +351,7 @@ def proc_collect_report(pe: ProcEvidence) -> str:
          *_source_lines(d),
          f"- Rollback-safe: {str(d.rollback_safe).lower()}\n"]
     out = "\n".join(b) + "\n" + render.code_block("", d.body) + _context_block(d)
+    out += proc_source.empty_body_limits(d.body, getattr(d, "origin_note", ""), _proc_name(d), SOURCE_ADM_SCRIPT)
 
     out += "\n## Structural Findings\n\n"
     if not pe.structure:
@@ -361,6 +369,7 @@ def proc_collect_report(pe: ProcEvidence) -> str:
         out += render.table(["Line", "Kind", "SQL"], rows)
 
     out += "\n## Runtime Attribution\n\n> " + pe.runtime_note + "\n"
+    out += dyncall.ask_section(getattr(pe, "dynamic", ()))
 
     out += "\n## Key Parameters (GUC)\n\n"
     out += render.table(["NAME", "SETTING", "UNIT"],
@@ -412,6 +421,7 @@ def cursor_tune_report(tr: CursorTuneResult) -> str:
         out += render.table(["Name", "Kind", "Reason"], rows)
     # 本行知识库对游标计划里的发现怎么说;--format json 不带(形状不变)
     out += "\n" + kbsection.markdown(kb_items_tune(tr))
+    out += limits.section(getattr(tr, "limits", ()))
     return out
 
 
@@ -442,6 +452,8 @@ def _collect_json(pe: ProcEvidence) -> str:
         "embedded": [e.__dict__ for e in pe.embedded],
         "runtime_note": pe.runtime_note,
         "gucs": [g.__dict__ for g in pe.gucs],
+        "dynamic": [dict(s.__dict__) for s in getattr(pe, "dynamic", ())],
+        "ask_user": dyncall.ask_section(getattr(pe, "dynamic", ())),
     }, ensure_ascii=False, indent=2)
 
 
@@ -456,6 +468,7 @@ def _tune_json(tr: CursorTuneResult) -> str:
             "index_verify_note": ce.index_verify_note,
         } for ce in tr.cursors],
         "skipped": [s.__dict__ for s in tr.skipped],
+        "limits": limits.section(getattr(tr, "limits", ())),
     }, ensure_ascii=False, indent=2)
 
 
@@ -541,6 +554,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         else:
             print(sysprocs.skip_report(exc.verdict), end="")
         return 0
+    except proc_source.TooLong as exc:
+        # 源码超长:讲清做不到的原因、请 DBA 提供源码(stdout,模型原样转达;2026-11-30 口径)
+        print(proc_source.too_long_report(exc), end="")
+        return 1
     except procname.NotFound as exc:
         # 找不到不再只是一句 error:代为排查连的库 / 权限 / 本身在不在,给用户问题清单(stdout,模型原样转达)。
         print(proc_locate.report(runner, "proctune", exc, fmt=args.format), end="")
