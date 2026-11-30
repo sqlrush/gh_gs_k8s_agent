@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>自动巡检 · 聊天窗口式样</title>
+<style>
+:root{
+  --ink:#0f1b33;--ink2:#44506a;--mute:#7b869c;--line:#e3e8f1;--bg:#f3f5fa;--card:#fff;
+  --brand:#2f6fdb;--brand-d:#123a73;--brand-l:#e8f0fd;--violet:#6b4fd8;
+  --good:#0ca30c;--warn:#fab219;--serious:#ec835a;--crit:#d03b3b;
+  --side:#0e1730;--side2:#162242;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button{font:inherit;cursor:pointer}
+.app{display:grid;grid-template-columns:292px 1fr;height:100vh;min-height:680px}
+
+/* 侧栏 */
+.side{background:linear-gradient(180deg,var(--side),#0a1226);color:#dfe6f5;display:flex;flex-direction:column;padding:18px 14px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15.5px;padding:4px 8px 16px}
+.brand i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#2f6fdb,#6b4fd8);display:grid;place-items:center}
+.brand i svg{width:16px;height:16px}
+.brand small{display:block;font-weight:500;font-size:12px;opacity:.6}
+.new{display:flex;align-items:center;gap:8px;justify-content:center;border:1px dashed rgba(255,255,255,.25);border-radius:11px;padding:9px;color:#dfe6f5;background:transparent;font-size:14px;margin-bottom:16px}
+.side h6{margin:10px 8px 6px;font-size:12px;letter-spacing:1px;color:#8492b3;font-weight:600}
+.item{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:10px;border-radius:11px;margin-bottom:2px}
+.item:hover{background:rgba(255,255,255,.05)}
+.item.on{background:var(--side2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.item .tg{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--tb)}
+.item .tg svg{width:16px;height:16px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.item b{display:block;font-size:14px;font-weight:600;line-height:1.35}
+.item span{font-size:12px;color:#8e9bb8}
+.item em{margin-left:auto;font-style:normal;font-size:11px;background:#d03b3b;color:#fff;border-radius:99px;padding:1px 7px;align-self:center}
+.side .foot{margin-top:auto;padding:12px 8px 2px;font-size:12px;color:#7f8dae;border-top:1px solid rgba(255,255,255,.08)}
+.side .foot a{color:#a9c5ff}
+
+/* 主区 */
+.main{display:flex;flex-direction:column;min-width:0}
+.bar{height:58px;display:flex;align-items:center;gap:14px;padding:0 26px;background:rgba(255,255,255,.85);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar h1{margin:0;font-size:16px}
+.bar .env{font-size:12px;font-weight:600;color:var(--violet);background:#efebfd;border-radius:99px;padding:2px 10px}
+.pills{margin-left:auto;display:flex;gap:6px;background:#eef1f7;padding:4px;border-radius:11px}
+.pills button{border:0;background:transparent;padding:6px 13px;border-radius:8px;font-size:13.5px;color:var(--ink2)}
+.pills button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(15,27,51,.08)}
+.scroll{flex:1;overflow:auto;padding:26px 0 10px}
+.conv{display:none;max-width:860px;margin:0 auto;padding:0 26px}
+.conv.on{display:block}
+.day{text-align:center;font-size:12px;color:var(--mute);margin:6px 0 18px}
+.day span{background:#e9edf5;border-radius:99px;padding:3px 12px}
+
+.row{display:flex;gap:12px;margin-bottom:18px}
+.row.u{justify-content:flex-end}
+.av{flex:none;width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#2f6fdb,#6b4fd8);display:grid;place-items:center;box-shadow:0 4px 10px rgba(47,111,219,.25)}
+.av svg{width:17px;height:17px}
+.u .bub{background:var(--brand);color:#fff;border-radius:16px 16px 4px 16px;padding:10px 15px;max-width:70%;box-shadow:0 4px 12px rgba(47,111,219,.22)}
+.a .body{min-width:0;flex:1;max-width:720px}
+.a p{margin:0 0 10px}
+.a p:last-child{margin-bottom:0}
+.name{font-size:12.5px;color:var(--mute);margin-bottom:4px}
+
+/* 卡片 */
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgba(15,27,51,.04),0 10px 28px rgba(15,27,51,.06);overflow:hidden;margin-top:6px}
+.ch{display:flex;align-items:center;gap:10px;padding:13px 18px;border-bottom:1px solid var(--line);font-weight:700}
+.ch svg{width:18px;height:18px;stroke:var(--brand);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ch small{margin-left:auto;font-weight:500;color:var(--mute);font-size:12.5px}
+.cb{padding:16px 18px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px}
+.f b{display:block;font-size:12.5px;color:var(--mute);font-weight:600}
+.f span{font-size:14.5px}
+.f span i{font-style:normal;color:var(--mute)}
+.acts{display:flex;gap:9px;flex-wrap:wrap;padding:0 18px 16px}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:7px 14px;font-size:14px;font-weight:600}
+.btn.p{background:var(--brand);border-color:var(--brand);color:#fff}
+.note{font-size:12.5px;color:var(--mute);padding:0 18px 14px}
+
+/* 进度 */
+.prog{height:10px;border-radius:99px;background:#e9eef8;overflow:hidden}
+.prog i{display:block;height:100%;width:62%;border-radius:99px;background:linear-gradient(90deg,#2f6fdb,#6b4fd8);position:relative;overflow:hidden}
+.prog i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);animation:sh 1.8s infinite}
+@keyframes sh{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.pm{display:flex;justify-content:space-between;font-size:13.5px;color:var(--ink2);margin:8px 0 14px}
+.pm b{color:var(--ink);font-size:15px}
+.wk{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
+.wk div{border:1px solid var(--line);border-radius:9px;padding:6px 4px;text-align:center;font-size:11.5px;color:var(--ink2);background:#fafbfe}
+.wk div b{display:block;font-size:12px;color:var(--ink)}
+.wk div.r{border-color:#b9d0f6;background:#f1f6fe}
+.wk div.x{border-style:dashed;color:var(--mute);text-decoration:line-through}
+.log{margin-top:12px;font:12.5px/1.7 "SF Mono",Menlo,Consolas,monospace;color:var(--ink2);background:#f6f8fc;border-radius:10px;padding:9px 12px}
+.log b{color:var(--ink);font-weight:600}
+
+/* 分段条 */
+.seg{display:flex;gap:2px;height:28px}
+.seg i{font-style:normal;border-radius:4px;display:flex;align-items:center;padding-left:8px;font-size:12.5px;font-weight:700;color:#fff;min-width:5px}
+.seg i.w{color:#0b0b0b}
+.lg{display:flex;gap:16px;flex-wrap:wrap;margin-top:9px;font-size:13px;color:var(--ink2)}
+.lg span{display:inline-flex;align-items:center;gap:6px}
+.lg svg{width:13px;height:13px}
+.lg b{color:var(--ink)}
+
+.find{list-style:none;margin:14px 0 0;padding:0}
+.find li{display:grid;grid-template-columns:54px 1fr;gap:10px;padding:10px 0;border-top:1px dashed var(--line);font-size:14.5px}
+.tag{display:inline-flex;align-items:center;gap:4px;justify-content:center;height:22px;border-radius:6px;font-size:12px;font-weight:700;color:#fff;align-self:start;margin-top:2px}
+.tag.c{background:var(--crit)}.tag.s{background:var(--serious)}.tag.w{background:var(--warn);color:#0b0b0b}
+.find li b{font-weight:700}
+.find li div span{color:var(--ink2);font-size:13.5px;display:block}
+.delta{font-style:normal;font-size:12.5px;font-weight:600;color:#a8431f;background:#fdf0e9;border-radius:6px;padding:1px 7px;margin-left:4px}
+
+/* 事件 */
+.evt{display:flex;gap:12px;align-items:flex-start;background:#fff5f3;border:1px solid #f3cfc7;border-left:4px solid var(--crit);border-radius:12px;padding:12px 16px;margin:0 0 18px 46px}
+.evt.t{background:#f1f6fe;border-color:#cfe0f9;border-left-color:var(--brand)}
+.evt svg{flex:none;width:19px;height:19px;stroke:var(--crit);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;margin-top:2px}
+.evt.t svg{stroke:var(--brand)}
+.evt b{display:block}
+.evt span{font-size:13px;color:var(--ink2)}
+.scope{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 2px}
+.scope span{font-size:13px;border:1px solid var(--line);background:#fff;border-radius:99px;padding:4px 11px}
+.scope span b{color:var(--brand-d)}
+.kv{display:grid;grid-template-columns:54px 1fr;gap:10px 12px;font-size:14.5px}
+.kv>b{color:var(--mute);font-weight:600;font-size:13px;padding-top:1px}
+.kv ol,.kv ul{margin:0;padding-left:19px}
+.kv li{margin:2px 0}
+.hl{background:#fff5f3;border:1px solid #f3cfc7;border-radius:10px;padding:8px 12px;font-weight:600}
+
+/* 输入框 */
+.comp{max-width:860px;width:100%;margin:0 auto;padding:6px 26px 20px}
+.sug{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.sug span{font-size:13px;color:var(--ink2);background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px 12px}
+.inp{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:15px;padding:11px 12px 11px 18px;box-shadow:0 6px 20px rgba(15,27,51,.06);color:var(--mute)}
+.inp span{flex:1}
+.inp i{width:34px;height:34px;border-radius:10px;background:var(--brand);display:grid;place-items:center}
+.inp i svg{width:16px;height:16px}
+.demo{position:fixed;right:18px;bottom:18px;font-size:12px;color:var(--mute);background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px 12px;box-shadow:0 4px 14px rgba(15,27,51,.08)}
+@media (max-width:900px){.app{grid-template-columns:1fr}.side{display:none}.pills button{padding:6px 9px}.grid2{grid-template-columns:1fr}.wk{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<div class="app">
+
+<aside class="side">
+  <div class="brand"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></i><div>数据库智能体<small>巡检环境</small></div></div>
+  <button class="new">＋ 新对话</button>
+  <h6>今天</h6>
+  <button class="item on" data-c="manual"><div class="tg" style="--tb:#6b4fd8"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.6A8 8 0 1 1 21 12z"/></svg></div><div><b>巡检账务模块，重点看性能</b><span>人工发起 · 14:10</span></div></button>
+  <button class="item" data-c="alarm"><div class="tg" style="--tb:#d03b3b"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></div><div><b>告警定位：acct-db-41 复制延迟</b><span>报警触发 · 16:42</span></div><em>新</em></button>
+  <button class="item" data-c="sched"><div class="tg" style="--tb:#2f6fdb"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div><b>每日巡检：支付系统</b><span>定时调度 · 02:00</span></div></button>
+  <h6>更早</h6>
+  <button class="item" disabled style="opacity:.55"><div class="tg" style="--tb:#1f8a5b"><svg viewBox="0 0 24 24"><path d="M4 7h11l-3-3M20 17H9l3 3"/></svg></div><div><b>变更验证：清算模块调参</b><span>变更前后 · 昨天 10:05</span></div></button>
+  <div class="foot">界面式样，数据为示例<br><a href="index.html">← 返回方案</a>　·　<a href="dashboard.html">巡检大盘 →</a></div>
+</aside>
+
+<main class="main">
+  <div class="bar">
+    <h1>巡检智能体</h1><span class="env">巡检环境</span>
+    <div class="pills"><button class="on" data-c="manual">人工发起</button><button data-c="alarm">报警触发</button><button data-c="sched">定时调度</button></div>
+  </div>
+
+  <div class="scroll" id="sc">
+
+  <!-- ============ 人工发起 ============ -->
+  <div class="conv on" id="manual">
+    <div class="day"><span>今天 14:10</span></div>
+
+    <div class="row u"><div class="bub">巡检一下支付系统的账务模块，重点看性能</div></div>
+
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体</div>
+        <p>好的。我先核对了实例清单，并估算了这次巡检要用的资源，确认后开始：</p>
+        <div class="card">
+          <div class="ch"><svg viewBox="0 0 24 24"><path d="M9 5h10M9 12h10M9 19h10M4 5h.01M4 12h.01M4 19h.01"/></svg>巡检计划<small>等待确认</small></div>
+          <div class="cb grid2">
+            <div class="f"><b>范围</b><span>支付系统 › 账务模块 · 312 个实例</span></div>
+            <div class="f"><b>预检</b><span>310 个可巡检 <i>· 2 个连不上，会列在报告里</i></span></div>
+            <div class="f"><b>巡检内容</b><span>标准项 + 性能重点</span></div>
+            <div class="f"><b>并行规模</b><span>8 台子沙箱并行 <i>· 全局并发 32</i></span></div>
+            <div class="f"><b>预计用时</b><span>约 10 分钟</span></div>
+            <div class="f"><b>对生产库的影响</b><span>只读 <i>· 每个实例同一时刻只跑 1 条脚本</i></span></div>
+          </div>
+          <div class="acts"><button class="btn p">开始巡检</button><button class="btn">调整范围</button><button class="btn">改成夜间执行</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row u"><div class="bub">开始</div></div>
+
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体</div>
+        <div class="card">
+          <div class="ch"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></svg>巡检进行中<small>可以随时暂停或取消</small></div>
+          <div class="cb">
+            <div class="prog"><i></i></div>
+            <div class="pm"><span><b>192</b> / 310 个实例 · 1 个失败</span><span>预计还要 <b>4</b> 分钟</span></div>
+            <div class="wk">
+              <div class="r"><b>子沙箱 1</b>第 7 批</div><div class="r"><b>子沙箱 2</b>第 8 批</div><div class="x"><b>子沙箱 3</b>失联</div><div class="r"><b>子沙箱 4</b>第 6 批</div>
+              <div class="r"><b>子沙箱 5</b>第 9 批</div><div class="r"><b>子沙箱 6</b>第 5 批</div><div class="r"><b>子沙箱 7</b>第 7 批</div><div class="r"><b>子沙箱 9</b>新补</div>
+            </div>
+            <div class="log">14:15 子沙箱 3 心跳中断，它手上的一批已收回，由 <b>子沙箱 9</b> 接手<br>14:16 数据库响应正常，保持并发 32</div>
+          </div>
+          <div class="acts"><button class="btn">暂停</button><button class="btn">取消巡检</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="day"><span>10 分钟后 · 14:21</span></div>
+
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体</div>
+        <p>巡检完成。账务模块 310 个实例里，<b>24 个需要关注</b>，其中 3 个严重。</p>
+        <div class="card">
+          <div class="ch"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>巡检结果 · 账务模块<small>用时 9 分 48 秒 · 子沙箱已全部回收</small></div>
+          <div class="cb">
+            <div class="seg" role="img" aria-label="严重 3，告警 21，提示 57，正常 229">
+              <i style="flex:3;background:var(--crit)"></i><i style="flex:21;background:var(--serious)">21</i><i class="w" style="flex:57;background:var(--warn)">57</i><i style="flex:229;background:var(--good)">229</i>
+            </div>
+            <div class="lg">
+              <span><svg viewBox="0 0 16 16"><path d="M8 1l7 13H1z" fill="#d03b3b"/></svg>严重 <b>3</b></span>
+              <span><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" transform="rotate(45 8 8)" fill="#ec835a"/></svg>告警 <b>21</b></span>
+              <span><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="#fab219"/></svg>提示 <b>57</b></span>
+              <span><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#0ca30c"/></svg>正常 <b>229</b></span>
+            </div>
+            <ul class="find">
+              <li><span class="tag c">严重</span><div><b>备库 acct-db-42 没有连上主库 acct-db-41</b><span>主备组 acct-c21 当前没有可用备库，主库日志在堆积。</span></div></li>
+              <li><span class="tag s">告警</span><div><b>同一条 SQL 在 37 个实例上都是耗时第一</b><span>SQL 指纹 a91f…，占这些实例总耗时的 41%。属于应用侧同一个功能的问题，建议优先调优。</span></div></li>
+              <li><span class="tag w">提示</span><div><b>26 个实例有统计信息过期的大表</b> <em class="delta">比上次多 9 个</em><span>会让执行计划变差，建议安排更新统计信息。</span></div></li>
+            </ul>
+          </div>
+          <div class="acts"><a class="btn p" href="dashboard.html">打开巡检大盘</a><button class="btn">查看 3 个严重实例</button><button class="btn">导出报告</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row u"><div class="bub">acct-db-13 为什么是严重？</div></div>
+
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体</div>
+        <p><b>acct-db-13 有 1 项严重、2 项告警。</b>严重的那一项是长事务：</p>
+        <div class="card"><div class="cb kv">
+          <b>现象</b><div>一个事务已经持续 <b>6 小时 12 分</b>（阈值 1 小时），阻塞了 14 个会话。</div>
+          <b>影响</b><div>被阻塞的会话都在等同一张表的锁；这个事务不结束，死元组也清理不掉。</div>
+          <b>排名</b><div>长事务时长在本实例排第 1，在账务模块 310 个实例里也排第 1。</div>
+          <b>建议</b><div>先确认这个事务属于哪个应用连接、是否可以结束；再排查应用为什么没有提交。</div>
+        </div>
+        <div class="acts"><button class="btn">查看实例报告</button><button class="btn">去诊断环境深入分析</button></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 报警触发 ============ -->
+  <div class="conv" id="alarm">
+    <div class="day"><span>今天 16:42</span></div>
+
+    <div class="evt"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+      <div><b>监控告警：acct-db-41 复制延迟超过阈值</b><span>来源：监控平台 · 16:42 · 当前延迟 18 GB，阈值 1 GB</span></div></div>
+
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体 · 自动响应</div>
+        <p>收到告警，已自动发起一次<b>定位巡检</b>。只查和「复制延迟」相关的内容，范围是：</p>
+        <div class="scope"><span><b>告警实例</b> acct-db-41（主库）</span><span><b>同主备组</b> acct-db-42（备库）</span><span><b>同主机</b> acct-db-43</span></div>
+        <p style="color:var(--ink2);font-size:13.5px;margin-top:8px">检查项：复制链路、日志堆积、磁盘与 IO、长事务　·　3 个实例 · 12 项检查 · 用时 1 分 52 秒</p>
+      </div>
+    </div>
+
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体</div>
+        <div class="card">
+          <div class="ch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>定位结论<small>16:44</small></div>
+          <div class="cb kv">
+            <b>对象</b><div>主备组 acct-c21：主库 <b>acct-db-41</b> → 备库 <b>acct-db-42</b></div>
+            <b>原因</b><div class="hl">备库 acct-db-42 的复制连接已经断开，主库的日志发不过去，所以延迟一直在涨。</div>
+            <b>证据</b><ol>
+              <li>主库的复制列表里没有 acct-db-42；今天 02:00 的巡检里它还是同步复制、延迟为 0。</li>
+              <li>主库日志已堆积 18 GB，并且还在增长。</li>
+              <li>备库处于恢复状态，但没有连接上游。</li>
+              <li>同主机的 acct-db-43 一切正常，可以排除主机整体故障。</li>
+            </ol>
+            <b>影响</b><div>这个主备组现在没有可用的备库；主库日志盘按当前速度约 6 小时后写满。</div>
+            <b>建议</b><ol>
+              <li>检查备库 acct-db-42 的复制进程，以及它到主库的网络是否连通。</li>
+              <li>恢复复制后，观察延迟是否回落。</li>
+              <li>如果日志盘使用率到 85% 仍未恢复，先扩容，或重建备库。</li>
+            </ol>
+          </div>
+          <div class="acts"><a class="btn p" href="dashboard.html#topo">在架构图中查看</a><button class="btn">查看实例报告</button><button class="btn">转人工处理</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row u"><div class="bub">备库是什么时候断开的？</div></div>
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体</div>
+        <p>大约在 <b>14:07</b>。依据是主库日志从那时开始持续堆积；14:10 那次人工巡检也已经把它标成了「备库断开」。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 定时调度 ============ -->
+  <div class="conv" id="sched">
+    <div class="day"><span>今天 02:00</span></div>
+
+    <div class="evt t"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <div><b>定时任务：每日巡检 · 支付系统</b><span>每天 02:00 · 范围：支付系统全部实例 · 全部检查项</span></div></div>
+
+    <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+      <div class="body"><div class="name">巡检智能体 · 02:31</div>
+        <p>今天的例行巡检已完成：支付系统 <b>1,012 个实例</b>，其中 <b>48 个需要关注</b>。</p>
+        <div class="card">
+          <div class="ch"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>每日巡检 · 支付系统<small>用时 31 分钟 · 8 台子沙箱</small></div>
+          <div class="cb">
+            <div class="seg" role="img" aria-label="严重 4，告警 44，提示 131，正常 833">
+              <i style="flex:4;background:var(--crit)"></i><i style="flex:44;background:var(--serious)">44</i><i class="w" style="flex:131;background:var(--warn)">131</i><i style="flex:833;background:var(--good)">833</i>
+            </div>
+            <div class="lg">
+              <span><svg viewBox="0 0 16 16"><path d="M8 1l7 13H1z" fill="#d03b3b"/></svg>严重 <b>4</b></span>
+              <span><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" transform="rotate(45 8 8)" fill="#ec835a"/></svg>告警 <b>44</b></span>
+              <span><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="#fab219"/></svg>提示 <b>131</b></span>
+              <span><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#0ca30c"/></svg>正常 <b>833</b></span>
+            </div>
+            <ul class="find">
+              <li><span class="tag c">严重</span><div><b>4 个实例有严重问题</b><span>账务模块 3 个、清算模块 1 个，主要是长事务和复制延迟。</span></div></li>
+              <li><span class="tag s">告警</span><div><b>3 个主备组发生过主备切换</b><span>与昨天的巡检相比，主库和备库的角色互换了。</span></div></li>
+              <li><span class="tag w">提示</span><div><b>和昨天比：新增问题 12 个，已消除 19 个</b><span>整体在变好；新增的主要集中在账务模块。</span></div></li>
+            </ul>
+          </div>
+          <div class="acts"><a class="btn p" href="dashboard.html">打开巡检大盘</a><button class="btn">只看新增问题</button><button class="btn">导出报告</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  </div>
+
+  <div class="comp">
+    <div class="sug"><span>巡检某个应用</span><span>只看严重实例</span><span>和上次比有什么变化</span><span>现在巡检到哪了</span></div>
+    <div class="inp"><span>说一句话发起巡检，或追问巡检结果…</span><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></i></div>
+  </div>
+</main>
+</div>
+<div class="demo">界面式样 · 示例数据</div>
+
+<script>
+(function(){
+  function show(id){
+    document.querySelectorAll('.conv').forEach(function(c){c.classList.toggle('on',c.id===id)});
+    document.querySelectorAll('[data-c]').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-c')===id)});
+    document.getElementById('sc').scrollTop=0;
+    var e=document.querySelector('.item[data-c="'+id+'"] em'); if(e) e.remove();
+  }
+  document.querySelectorAll('[data-c]').forEach(function(b){b.addEventListener('click',function(){show(b.getAttribute('data-c'))})});
+  var h=location.hash.replace('#',''); if(h&&document.getElementById(h)) show(h);
+})();
+</script>
+</body>
+</html>

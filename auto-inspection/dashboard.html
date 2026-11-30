@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>自动巡检 · 巡检大盘式样</title>
+<style>
+:root{
+  color-scheme:dark;
+  --page:#080d1a;--surface:#131a2e;--surface2:#19223b;--line:rgba(255,255,255,.08);--grid:#232c45;--axis:#38425e;
+  --t1:#eef1f8;--t2:#b6bfd3;--t3:#8089a0;
+  --accent:#3987e5;--accent-l:#86b6ef;--violet:#9085e9;
+  --s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;
+  --good:#0ca30c;--warn:#fab219;--serious:#ec835a;--crit:#d03b3b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:
+  radial-gradient(900px 480px at 85% -8%,rgba(57,135,229,.20),transparent 62%),
+  radial-gradient(700px 420px at -5% 12%,rgba(144,133,233,.16),transparent 60%),var(--page);
+  color:var(--t1);font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer}
+.wrap{max-width:1480px;margin:0 auto;padding:18px 26px 40px}
+
+/* 顶栏与筛选（一行，管住下面所有内容） */
+.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:11px;font-size:18px;font-weight:700;letter-spacing:.3px;margin-right:6px}
+.logo i{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#3987e5,#9085e9);display:grid;place-items:center;box-shadow:0 6px 18px rgba(57,135,229,.35)}
+.logo i svg{width:18px;height:18px}
+.sel{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:7px 12px;font-size:13.5px;color:var(--t2)}
+.sel b{color:var(--t1);font-weight:600}
+.sel svg{width:13px;height:13px;stroke:var(--t3);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.sel .dotk{width:8px;height:8px;border-radius:2px;background:var(--s1)}
+.top .sp{margin-left:auto}
+.ghost{background:transparent;border:1px solid var(--line);border-radius:11px;padding:7px 13px;font-size:13.5px;color:var(--t2)}
+.prim{background:var(--accent);border:0;border-radius:11px;padding:8px 15px;font-size:13.5px;font-weight:600;color:#fff}
+
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012)),var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px 20px;min-width:0;position:relative}
+.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
+.h{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.h h2{margin:0;font-size:15.5px;font-weight:700}
+.h small{color:var(--t3);font-size:12.5px}
+.h .r{margin-left:auto;display:flex;gap:14px;align-items:center;color:var(--t2);font-size:12.5px}
+
+/* 状态图标 + 文字 */
+.st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.st svg{width:12px;height:12px;flex:none}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;border-radius:7px;padding:2px 8px;background:rgba(255,255,255,.06);color:var(--t1)}
+.pill svg{width:11px;height:11px}
+
+/* 首行 */
+.hero .lab{color:var(--t2);font-size:13.5px}
+.hero .num{display:flex;align-items:baseline;gap:14px;margin:2px 0 14px}
+.hero .num b{font-size:58px;line-height:1.05;font-weight:700;letter-spacing:-1px}
+.hero .num span{color:var(--t2)}
+.delta{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:var(--t1);background:rgba(12,163,12,.14);border:1px solid rgba(12,163,12,.35);border-radius:8px;padding:2px 9px}
+.delta svg{width:11px;height:11px}
+.seg{display:flex;gap:2px;height:28px}
+.seg i{font-style:normal;border-radius:4px;display:flex;align-items:center;padding-left:8px;font-size:12.5px;font-weight:700;color:#fff;min-width:6px;cursor:default}
+.seg i.w{color:#0b0b0b}
+.lg{display:flex;gap:18px;flex-wrap:wrap;margin-top:11px;font-size:13px;color:var(--t2)}
+.lg b{color:var(--t1);font-weight:600}
+.bym{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;display:grid;grid-template-columns:auto 1fr auto;gap:9px 12px;align-items:center;font-size:13px;color:var(--t2)}
+.bym .mbar{display:flex;gap:2px;height:8px}
+.bym .mbar i{display:block;height:8px;border-radius:2px}
+.bym b{color:var(--t1);font-weight:600;font-variant-numeric:tabular-nums}
+.tiles4{display:grid;grid-template-columns:1fr 1fr;gap:16px;height:100%}
+.tile{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012)),var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px 18px}
+.tile .lab{color:var(--t2);font-size:13px;display:flex;align-items:center;gap:8px}
+.tile .lab svg{width:15px;height:15px;stroke:var(--accent-l);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tile .v{font-size:30px;font-weight:700;line-height:1.3;margin-top:2px}
+.tile .v small{font-size:14px;font-weight:600;color:var(--t2);margin-left:4px}
+.tile .sub{color:var(--t3);font-size:12.5px}
+.tile .sub b{color:var(--t2);font-weight:600}
+
+/* 架构图 */
+.mods{display:grid;grid-template-columns:84fr 106fr 78fr;gap:14px}
+.mod{background:rgba(255,255,255,.025);border:1px solid var(--line);border-radius:14px;padding:12px 14px 14px}
+.mod h3{margin:0;font-size:14px;display:flex;align-items:baseline;gap:8px}
+.mod h3 small{color:var(--t3);font-weight:500;font-size:12px}
+.mod .cnt{display:flex;gap:10px;margin:6px 0 10px;font-size:12px;color:var(--t2);flex-wrap:wrap}
+.tg{display:grid;grid-template-columns:repeat(auto-fill,20px);gap:4px}
+.tg button{width:20px;height:20px;border-radius:5px;border:0;padding:0;font-size:10.5px;line-height:20px;font-weight:800;color:#fff;background:var(--k)}
+.tg button.n{background:#1f7a3a}
+.tg button.w{color:#0b0b0b}
+.tg button.tp{box-shadow:0 0 0 2px var(--surface),0 0 0 3.5px #eef1f8}
+.tg button:hover,.tg button:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.tg button.on{outline:2px solid var(--accent-l);outline-offset:1px}
+.focus{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+.fc{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.fc .t{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px}
+.fc .t small{color:var(--t3);font-weight:500}
+.fc .why{font-size:12.5px;color:var(--t2);margin-top:8px}
+.fc svg.net{width:100%;height:auto;display:block;margin-top:8px}
+
+/* 列表 */
+.plist{display:flex;flex-direction:column}
+.pr{display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.pr:first-child{border-top:0;padding-top:2px}
+.pr .ti{font-size:13.5px;font-weight:600}
+.pr .me{font-size:12px;color:var(--t3)}
+.pr .n{text-align:right;font-variant-numeric:tabular-nums}
+.pr .n b{font-size:15px}
+.pr .n span{display:block;font-size:11.5px;color:var(--t3)}
+.bar{height:6px;border-radius:0 3px 3px 0;background:var(--s1);margin-top:5px;min-width:3px}
+.chg{font-size:11.5px;font-weight:600;color:var(--t2)}
+
+/* 排名表 */
+.tabs{display:flex;gap:4px;background:rgba(255,255,255,.05);border-radius:10px;padding:3px}
+.tabs button{border:0;background:transparent;border-radius:8px;padding:5px 12px;font-size:12.5px;color:var(--t2)}
+.tabs button.on{background:var(--surface2);color:var(--t1);font-weight:600;box-shadow:inset 0 0 0 1px var(--line)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;color:var(--t3);font-weight:600;font-size:12px;padding:0 10px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.rk{font-weight:700;width:46px}
+td.rk i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:7px;background:rgba(255,255,255,.07)}
+tr:nth-child(-n+3) td.rk i{background:var(--accent);color:#fff}
+td.ob{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;color:var(--t1)}
+td.mt{width:34%}
+.mb{display:flex;align-items:center;gap:10px}
+.mb .bar{flex:none;margin:0;height:8px;border-radius:0 4px 4px 0}
+td .in{color:var(--t2)}
+.up,.dn,.nw{display:inline-flex;align-items:center;gap:3px;color:var(--t2);font-size:12px}
+.up svg,.dn svg{width:10px;height:10px}
+
+/* 趋势 */
+.sm{display:grid;grid-template-columns:1fr;gap:12px}
+.smc .k{display:flex;align-items:baseline;gap:8px;font-size:13px;color:var(--t2)}
+.smc .k b{font-size:20px;color:var(--t1)}
+.smc svg{width:100%;height:auto;display:block;overflow:visible}
+
+/* 触发记录 */
+.run{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;padding:10px 0;border-top:1px solid var(--line);align-items:start}
+.run:first-child{border-top:0;padding-top:2px}
+.ty{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:8px;padding:3px 9px;background:rgba(255,255,255,.06);white-space:nowrap}
+.ty i{width:9px;height:9px;border-radius:3px;background:var(--k)}
+.run b{font-size:13.5px;font-weight:600}
+.run div span{display:block;font-size:12px;color:var(--t3)}
+
+/* 执行时间线 */
+.gt{display:grid;grid-template-columns:210px 1fr;gap:22px;align-items:center}
+.gk{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.gk div{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.gk b{display:block;font-size:19px}
+.gk span{font-size:12px;color:var(--t3)}
+.gt svg{width:100%;height:auto;display:block}
+
+/* 提示框 */
+#tip{position:fixed;z-index:50;pointer-events:none;background:#0d1426;border:1px solid rgba(255,255,255,.16);border-radius:11px;padding:9px 12px;font-size:12.5px;color:var(--t2);box-shadow:0 12px 30px rgba(0,0,0,.45);max-width:280px;display:none}
+#tip b{color:var(--t1);font-size:13px;display:block;margin-bottom:2px}
+#tip .st{margin-right:8px}
+.foot{margin-top:22px;color:var(--t3);font-size:12.5px;display:flex;gap:16px;flex-wrap:wrap}
+.foot a{color:var(--accent-l)}
+@media (max-width:1180px){.c3,.c4,.c5,.c7,.c8{grid-column:span 12}.mods,.focus{grid-template-columns:1fr}.gt{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <div class="logo"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></i>巡检大盘</div>
+    <div class="sel">范围 <b>支付系统</b> · <b>全部模块</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
+    <div class="sel"><i class="dotk"></i>巡检 <b>11-29 02:00 · 定时巡检</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
+    <div class="sel">对比 <b>上一次（11-28 02:00）</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
+    <span class="sp"></span>
+    <a class="ghost" href="index.html">← 返回方案</a>
+    <a class="ghost" href="chat.html">聊天窗口式样</a>
+    <button class="prim">导出报告</button>
+  </div>
+
+  <div class="grid">
+
+    <!-- 首行：一个主数字 + 四个指标 -->
+    <div class="card c5 hero">
+      <div class="lab">需要关注的实例（严重 + 告警）</div>
+      <div class="num"><b>48</b><span>/ 1,012 个实例</span>
+        <span class="delta"><svg viewBox="0 0 12 12"><path d="M6 10L1.5 3h9z" fill="#0ca30c"/></svg>比上次少 7 个</span></div>
+      <div class="seg" id="hseg" role="img" aria-label="严重 4，告警 44，提示 131，正常 833"></div>
+      <div class="lg" id="hlg"></div>
+      <div class="bym" id="bym"></div>
+    </div>
+    <div class="c7"><div class="tiles4">
+      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg>巡检实例</div><div class="v">1,012</div><div class="sub">清单 1,021 个 · 覆盖 <b>99.1%</b> · 9 个连不上</div></div>
+      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-3.5M9 13l6 3.5"/></svg>主备组</div><div class="v">268</div><div class="sub"><b>6 个</b>拓扑异常：备库断开 2 · 未登记备库 1 · 主备切换 3</div></div>
+      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>发现的问题</div><div class="v">312<small>条</small></div><div class="sub">比上次：新增 <b>12</b> · 已消除 <b>19</b></div></div>
+      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>巡检用时</div><div class="v">31<small>分钟</small></div><div class="sub">8 台子沙箱并行 · 全局并发 32 · 结束后全部回收</div></div>
+    </div></div>
+
+    <!-- 架构图 -->
+    <div class="card c8" id="topo">
+      <div class="h"><h2>数据库全局架构图</h2><small>一格是一个主备组，颜色是组内最严重的实例；点一格看主备关系</small>
+        <div class="r" id="tlg"></div></div>
+      <div class="mods" id="mods"></div>
+      <div class="focus" id="focus"></div>
+    </div>
+
+    <!-- 问题汇总 -->
+    <div class="card c4">
+      <div class="h"><h2>问题汇总</h2><small>按严重程度，同类问题合并</small></div>
+      <div class="plist" id="plist"></div>
+    </div>
+
+    <!-- 统一排名 -->
+    <div class="card c8">
+      <div class="h"><h2>统一排名</h2><small>全应用 1,012 个实例一起排；同时给出在本实例里的名次</small>
+        <div class="r"><div class="tabs" id="tabs"></div></div></div>
+      <div id="rank"></div>
+    </div>
+
+    <!-- 全局热点 SQL -->
+    <div class="card c4">
+      <div class="h"><h2>全局热点 SQL</h2><small>同一条 SQL 跨实例合并</small></div>
+      <div class="plist" id="hot"></div>
+    </div>
+
+    <!-- 风险排名 / 趋势 / 触发记录 -->
+    <div class="card c4">
+      <div class="h"><h2>实例风险排名</h2><small>先比严重，再比告警、提示</small></div>
+      <div class="plist" id="risk"></div>
+    </div>
+    <div class="card c4">
+      <div class="h"><h2>近 8 次巡检趋势</h2><small>每天 02:00 的定时巡检</small></div>
+      <div class="sm" id="trend"></div>
+    </div>
+    <div class="card c4">
+      <div class="h"><h2>最近的巡检</h2><small>四种触发方式</small></div>
+      <div id="runs"></div>
+    </div>
+
+    <!-- 执行 -->
+    <div class="card c12">
+      <div class="h"><h2>本次巡检的执行过程</h2><small>鲲鹏沙箱上的子沙箱时间线</small></div>
+      <div class="gt">
+        <div class="gk">
+          <div><b>40,480</b><span>次只读检查</span></div><div><b>32</b><span>峰值并发</span></div>
+          <div><b>203</b><span>批任务 · 重领 1 批</span></div><div><b>0</b><span>次降速 · 0 次熔断</span></div>
+        </div>
+        <div id="gantt"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot"><span>界面式样 · 名称与数字均为示例数据</span><a href="index.html">返回方案</a><a href="chat.html">聊天窗口式样</a></div>
+</div>
+<div id="tip"></div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var ST={crit:{n:"严重",c:"#d03b3b",g:"!"},serious:{n:"告警",c:"#ec835a",g:"▲"},warn:{n:"提示",c:"#fab219",g:"·"},good:{n:"正常",c:"#0ca30c",g:""}};
+var ICON={
+  crit:'<svg viewBox="0 0 16 16"><path d="M8 1l7 13H1z" fill="#d03b3b"/></svg>',
+  serious:'<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" transform="rotate(45 8 8)" fill="#ec835a"/></svg>',
+  warn:'<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="#fab219"/></svg>',
+  good:'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#0ca30c"/></svg>'};
+function st(k,txt){return '<span class="st">'+ICON[k]+(txt||ST[k].n)+'</span>'}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c]})}
+
+/* ---------- 提示框 ---------- */
+var tip=$("tip");
+function showTip(e,html){tip.innerHTML=html;tip.style.display="block";moveTip(e)}
+function moveTip(e){var x=e.clientX+14,y=e.clientY+14,w=tip.offsetWidth,h=tip.offsetHeight;
+  if(x+w>innerWidth-8)x=e.clientX-w-14; if(y+h>innerHeight-8)y=e.clientY-h-14; tip.style.left=x+"px";tip.style.top=y+"px"}
+function hideTip(){tip.style.display="none"}
+function bindTip(el,fn){el.addEventListener("mouseenter",function(e){showTip(e,fn())});el.addEventListener("mousemove",moveTip);el.addEventListener("mouseleave",hideTip);
+  el.addEventListener("focus",function(){var r=el.getBoundingClientRect();showTip({clientX:r.right,clientY:r.top},fn())});el.addEventListener("blur",hideTip)}
+
+/* ---------- 健康分布 ---------- */
+var HEALTH=[["crit",4],["serious",44],["warn",131],["good",833]];
+(function(){
+  var seg=$("hseg"),lg=$("hlg"),tot=1012;
+  HEALTH.forEach(function(h){var k=h[0],v=h[1],i=document.createElement("i");
+    i.style.flex=v;i.style.background=ST[k].c;if(k==="warn")i.className="w";
+    if(v/tot>0.035)i.textContent=v;                      // 放得下才在块里写数字
+    bindTip(i,function(){return "<b>"+ST[k].n+"</b>"+v+" 个实例 · 占 "+(v/tot*100).toFixed(1)+"%"});
+    seg.appendChild(i);
+    lg.insertAdjacentHTML("beforeend",st(k)+" <b>"+v+"</b>");
+  });
+  // 按模块看：需要关注的实例 = 严重 + 告警
+  var bym=$("bym"),MB=[["账务模块",3,21],["清算模块",1,9],["渠道模块",0,14]],mx=24;
+  MB.forEach(function(m){var row='<span>'+m[0]+'</span><div class="mbar">'+(m[1]?'<i style="width:'+(m[1]/mx*100)+'%;background:#d03b3b"></i>':'')+'<i style="width:'+(m[2]/mx*100)+'%;background:#ec835a"></i></div><span><b>'+(m[1]+m[2])+'</b> 个'+(m[1]?'，其中严重 '+m[1]:'')+'</span>';
+    bym.insertAdjacentHTML("beforeend",row)});
+})();
+
+/* ---------- 架构图 ---------- */
+var MODS=[
+  {id:"acct",name:"账务模块",inst:312,groups:84,g:{crit:3,serious:15,warn:22}},
+  {id:"clr",name:"清算模块",inst:405,groups:106,g:{crit:1,serious:8,warn:30}},
+  {id:"chn",name:"渠道模块",inst:295,groups:78,g:{crit:0,serious:10,warn:24}}];
+var TOPO={"acct-c33":"未登记备库","acct-c62":"主备切换","clr-c058":"备库断开","clr-c071":"主备切换","chn-c031":"主备切换","chn-c044":"备库断开"};
+var FOCUS={
+  "acct-c07":{mod:"账务模块",st:"crit",why:"主库有一个事务已持续 6 小时 12 分，阻塞 14 个会话；异步备库延迟 1.8 GB。",
+    nodes:[["acct-db-13","主库","crit"],["acct-db-14","同步备","good"],["acct-db-15","异步备","serious"]],edges:[["sync","0"],["async","1.8 GB"]]},
+  "clr-c058":{mod:"清算模块",st:"serious",tp:"备库断开",why:"配置了这个备库，但主库上没有它的复制连接；该组当前只有一个可用备库。",
+    nodes:[["clr-db-221","主库","good"],["clr-db-222","同步备","good"],["clr-db-223","备库 · 未连上","serious"]],edges:[["sync","0"],["broken",""]]},
+  "chn-c031":{mod:"渠道模块",st:"warn",tp:"主备切换",why:"与上一次巡检相比，主库和备库的角色互换了；当前复制正常。",
+    nodes:[["chn-db-092","主库 · 上次是备","warn"],["chn-db-091","同步备 · 上次是主","good"]],edges:[["sync","0"]]}};
+function rnd(seed){var s=seed;return function(){s=(s*1103515245+12345)&0x7fffffff;return s/0x7fffffff}}
+function buildGroups(m,seed){
+  var r=rnd(seed),arr=[],i,k;
+  ["crit","serious","warn"].forEach(function(key){for(i=0;i<m.g[key];i++)arr.push(key)});
+  while(arr.length<m.groups)arr.push("good");
+  for(i=arr.length-1;i>0;i--){k=Math.floor(r()*(i+1));var t=arr[i];arr[i]=arr[k];arr[k]=t}
+  return arr.map(function(s,idx){var no=("00"+(idx+1)).slice(-(m.id==="acct"?2:3));return {id:m.id+"-c"+no,st:s,n:3+Math.floor(r()*3)}});
+}
+(function(){
+  var box=$("mods"),lg=$("tlg");
+  lg.innerHTML=st("crit")+st("serious")+st("warn")+st("good")+'<span class="st"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke="#eef1f8" stroke-width="1.6"/></svg>拓扑异常</span>';
+  MODS.forEach(function(m,mi){
+    var gs=buildGroups(m,(mi+3)*7919);
+    // 把重点主备组和拓扑异常的组放到确定的位置上，状态与说明一致
+    var pin=Object.keys(FOCUS).concat(Object.keys(TOPO)).filter(function(id){return id.indexOf(m.id+"-")===0});
+    pin.forEach(function(id){var want=FOCUS[id]?FOCUS[id].st:"serious";
+      var cur=gs.filter(function(g){return g.id===id})[0],src=gs.filter(function(g){return g.st===want&&pin.indexOf(g.id)<0})[0];
+      if(cur&&src&&cur.st!==want){src.st=cur.st;cur.st=want}});
+    var el=document.createElement("div");el.className="mod";
+    var c=m.g;
+    el.innerHTML="<h3>"+m.name+"<small>"+m.inst+" 个实例 · "+m.groups+" 个主备组</small></h3>"+
+      '<div class="cnt">'+(c.crit?st("crit","严重 "+c.crit):"")+st("serious","告警 "+c.serious)+st("warn","提示 "+c.warn)+st("good","正常 "+(m.groups-c.crit-c.serious-c.warn))+"</div>";
+    var tg=document.createElement("div");tg.className="tg";
+    gs.forEach(function(g){
+      var b=document.createElement("button"),s=ST[g.st];b.type="button";
+      b.style.setProperty("--k",s.c);b.textContent=s.g;
+      b.className=(g.st==="good"?"n ":"")+(g.st==="warn"?"w ":"")+(TOPO[g.id]?"tp":"");
+      b.setAttribute("aria-label",g.id+"，"+s.n+(TOPO[g.id]?"，"+TOPO[g.id]:""));
+      bindTip(b,function(){return "<b>"+g.id+"</b>"+m.name+" · "+g.n+" 个实例（1 主 "+(g.n-1)+" 备）<br>"+st(g.st)+(TOPO[g.id]?'<span class="st">拓扑异常：'+TOPO[g.id]+"</span>":"")+(FOCUS[g.id]?"<br>点击在下方查看":"")});
+      b.addEventListener("click",function(){if(FOCUS[g.id])document.querySelectorAll(".fc").forEach(function(f){f.style.borderColor=f.getAttribute("data-id")===g.id?"#86b6ef":""})});
+      tg.appendChild(b);
+    });
+    el.appendChild(tg);box.appendChild(el);
+  });
+  // 重点主备组：主库在左，备库在右，上下排开
+  var fbox=$("focus"),EC={sync:"#0ca30c",async:"#fab219",broken:"#d03b3b"};
+  function node(x,y,w,h,nd){var c=ST[nd[2]].c;
+    return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="9" fill="#19223b" stroke="'+c+'" stroke-width="1.6"'+(/未连上/.test(nd[1])?' stroke-dasharray="4 3"':"")+"/>"+
+      '<text x="'+(x+w/2)+'" y="'+(y+h/2-3)+'" text-anchor="middle" font-size="13" font-weight="700" fill="#eef1f8">'+nd[0]+"</text>"+
+      '<text x="'+(x+w/2)+'" y="'+(y+h/2+14)+'" text-anchor="middle" font-size="11.5" fill="#b6bfd3">'+nd[1]+"</text>"}
+  Object.keys(FOCUS).forEach(function(id){
+    var f=FOCUS[id],W=330,H=118,bw=112,bh=46,sb=f.nodes.length-1,svg="",py=(H-bh)/2;
+    f.nodes.slice(1).forEach(function(nd,i){
+      var y=sb===1?py:(i===0?6:H-bh-6),e=f.edges[i],x0=bw,y0=H/2,x1=W-bw,y1=y+bh/2;
+      svg+='<path d="M'+x0+" "+y0+" C"+(x0+46)+" "+y0+","+(x1-46)+" "+y1+","+x1+" "+y1+'" fill="none" stroke="'+EC[e[0]]+'" stroke-width="2"'+(e[0]==="sync"?"":' stroke-dasharray="'+(e[0]==="async"?"6 4":"3 4")+'"')+"/>";
+      var lab=e[0]==="broken"?"✕ 未连接":(e[0]==="sync"?"同步":"异步")+" · 延迟 "+e[1];
+      svg+='<text x="'+((x0+x1)/2)+'" y="'+(sb===1?y1-8:(i===0?y1-6:y1+16))+'" text-anchor="middle" font-size="11" fill="#b6bfd3">'+lab+"</text>";
+      svg+=node(W-bw,y,bw,bh,nd);
+    });
+    svg+=node(0,py,bw,bh,f.nodes[0]);
+    fbox.insertAdjacentHTML("beforeend",'<div class="fc" data-id="'+id+'"><div class="t">'+ICON[f.st].replace("<svg",'<svg width="13" height="13"')+id+"<small>"+f.mod+(f.tp?" · "+f.tp:"")+"</small></div>"+
+      '<svg class="net" viewBox="0 0 '+W+" "+H+'" role="img" aria-label="'+id+' 的主备关系">'+svg+"</svg><div class=\"why\">"+f.why+"</div></div>");
+  });
+})();
+
+/* ---------- 问题汇总 ---------- */
+var PROBS=[
+  ["crit","长事务超过阈值","阻塞其他会话，死元组清理不掉",3,"新增 1"],
+  ["crit","复制延迟过高","清算模块 clr-db-112",1,"持平"],
+  ["serious","同一条 SQL 在多个实例上耗时第一","SQL 指纹 a91f…，应用侧同一功能",37,"多 4 个"],
+  ["serious","连接使用率超过 80%","集中在账务模块",11,"少 3 个"],
+  ["serious","备库断开","2 个主备组少了一个可用备库",2,"新增 2"],
+  ["warn","统计信息过期的大表","会让执行计划变差",126,"多 31 个"],
+  ["warn","同一参数在范围内取值不一致","work_mem 有 3 种取值",1012,"持平"]];
+(function(){
+  var box=$("plist"),max=126;
+  PROBS.forEach(function(p){
+    var w=Math.min(100,p[3]/max*100);
+    box.insertAdjacentHTML("beforeend",'<div class="pr"><span class="pill">'+ICON[p[0]]+ST[p[0]].n+'</span><div><div class="ti">'+p[1]+'</div><div class="me">'+p[2]+'</div><div class="bar" style="width:'+w+'%"></div></div>'+
+      '<div class="n"><b>'+p[3].toLocaleString()+'</b><span>个实例</span><span class="chg">'+p[4]+"</span></div></div>");
+  });
+})();
+
+/* ---------- 统一排名 ---------- */
+var UP='<svg viewBox="0 0 12 12"><path d="M6 2l4.5 7h-9z" fill="#b6bfd3"/></svg>',DN='<svg viewBox="0 0 12 12"><path d="M6 10L1.5 3h9z" fill="#b6bfd3"/></svg>';
+function chg(v){if(v==="新")return '<span class="nw">新上榜</span>';if(v===0)return '<span class="nw">—</span>';return v>0?'<span class="up">'+UP+"上升 "+v+"</span>":'<span class="dn">'+DN+"下降 "+(-v)+"</span>"}
+var RANK={
+  "Top SQL 耗时":{cols:["SQL 指纹","所在实例","模块","每小时耗时"],unit:" 秒",rows:[
+    ["a91f…e3","acct-db-17","账务",1842,1,2],["a91f…e3","acct-db-03","账务",1610,1,0],["c07b…12","acct-db-17","账务",1203,2,1],["7d3e…9a","clr-db-112","清算",986,1,"新"],
+    ["a91f…e3","acct-db-29","账务",944,1,-1],["51b8…c4","chn-db-044","渠道",873,1,4],["c07b…12","acct-db-03","账务",801,2,-2],["e2a0…77","clr-db-067","清算",765,1,0]]},
+  "等待事件":{cols:["等待事件","所在实例","模块","每小时等待"],unit:" 秒",rows:[
+    ["行锁等待","acct-db-13","账务",2960,1,"新"],["日志写入","clr-db-112","清算",1422,1,1],["数据文件读","acct-db-17","账务",1108,1,0],["行锁等待","acct-db-55","账务",930,1,3],
+    ["缓冲区争用","chn-db-044","渠道",712,1,-2],["日志同步","clr-db-221","清算",655,1,0],["数据文件读","clr-db-067","清算",590,1,-1],["轻量锁","acct-db-29","账务",514,2,2]]},
+  "复制延迟":{cols:["备库","所在主备组","模块","延迟"],unit:" MB",rows:[
+    ["clr-db-113","clr-c040","清算",5120,1,"新"],["acct-db-15","acct-c07","账务",1843,1,2],["chn-db-130","chn-c044","渠道",920,1,0],["acct-db-88","acct-c29","账务",412,1,-1],
+    ["clr-db-305","clr-c099","清算",260,1,0],["chn-db-017","chn-c006","渠道",188,1,1],["acct-db-90","acct-c30","账务",96,1,-3],["clr-db-150","clr-c047","清算",75,1,0]]},
+  "连接使用率":{cols:["实例","当前 / 上限","模块","使用率"],unit:"%",rows:[
+    ["acct-db-29","2,822 / 3,000","账务",94,1,1],["acct-db-17","2,733 / 3,000","账务",91,1,0],["acct-db-03","2,640 / 3,000","账务",88,1,2],["chn-db-044","1,720 / 2,000","渠道",86,1,"新"],
+    ["acct-db-55","2,551 / 3,000","账务",85,1,-2],["clr-db-067","1,660 / 2,000","清算",83,1,0],["acct-db-71","2,460 / 3,000","账务",82,1,1],["acct-db-08","2,415 / 3,000","账务",81,1,-1]]},
+  "死元组":{cols:["表","所在实例","模块","死元组"],unit:" 万行",rows:[
+    ["acct.journal","acct-db-13","账务",4210,1,1],["clr.batch_detail","clr-db-112","清算",2890,1,0],["acct.journal","acct-db-55","账务",2104,1,"新"],["chn.msg_log","chn-db-044","渠道",1760,1,2],
+    ["acct.balance_his","acct-db-17","账务",1322,1,-2],["clr.settle_item","clr-db-067","清算",1015,1,0],["acct.journal","acct-db-71","账务",980,1,1],["chn.session","chn-db-091","渠道",744,1,-1]]}};
+(function(){
+  var tabs=$("tabs"),box=$("rank"),keys=Object.keys(RANK);
+  function draw(k){
+    var d=RANK[k],max=d.rows[0][3],h='<table><thead><tr><th>全局</th><th>'+d.cols[0]+"</th><th>"+d.cols[1]+"</th><th>"+d.cols[2]+"</th><th>"+d.cols[3]+"</th><th>本实例内</th><th>比上次</th></tr></thead><tbody>";
+    d.rows.forEach(function(r,i){
+      h+='<tr><td class="rk"><i>'+(i+1)+'</i></td><td class="ob">'+esc(r[0])+"</td><td>"+r[1]+"</td><td>"+r[2]+'</td><td class="mt"><div class="mb"><div class="bar" style="width:'+Math.max(4,r[3]/max*62)+'%"></div><span>'+r[3].toLocaleString()+d.unit+'</span></div></td><td><span class="in">第 '+r[4]+" 名</span></td><td>"+chg(r[5])+"</td></tr>"});
+    box.innerHTML=h+"</tbody></table>";
+    tabs.querySelectorAll("button").forEach(function(b){b.classList.toggle("on",b.textContent===k)});
+  }
+  keys.forEach(function(k){var b=document.createElement("button");b.type="button";b.textContent=k;b.addEventListener("click",function(){draw(k)});tabs.appendChild(b)});
+  draw(keys[0]);
+})();
+
+/* ---------- 全局热点 SQL ---------- */
+var HOT=[["a91f…e3",37,21480,"acct-db-17"],["c07b…12",22,9912,"acct-db-17"],["7d3e…9a",9,4105,"clr-db-112"],["51b8…c4",14,3870,"chn-db-044"],["e2a0…77",6,2214,"clr-db-067"]];
+(function(){
+  var box=$("hot"),max=HOT[0][2];
+  HOT.forEach(function(r,i){
+    box.insertAdjacentHTML("beforeend",'<div class="pr" style="grid-template-columns:26px 1fr auto"><b style="color:var(--t3)">'+(i+1)+'</b><div><div class="ti" style="font-family:SF Mono,Menlo,Consolas,monospace;font-weight:600">'+r[0]+'</div><div class="me">出现在 '+r[1]+" 个实例 · 最重的是 "+r[3]+'</div><div class="bar" style="width:'+(r[2]/max*100)+'%"></div></div><div class="n"><b>'+r[2].toLocaleString()+"</b><span>秒 / 小时（合计）</span></div></div>");
+  });
+})();
+
+/* ---------- 实例风险排名 ---------- */
+var RISK=[["acct-db-13","账务",1,2,3],["clr-db-112","清算",1,1,2],["acct-db-55","账务",1,1,1],["acct-db-71","账务",1,0,2],["acct-db-17","账务",0,3,1],["chn-db-044","渠道",0,2,4],["acct-db-29","账务",0,2,2],["clr-db-223","清算",0,2,0]];
+(function(){
+  var box=$("risk");
+  RISK.forEach(function(r,i){
+    var chips=(r[2]?'<span class="pill">'+ICON.crit+r[2]+"</span> ":"")+(r[3]?'<span class="pill">'+ICON.serious+r[3]+"</span> ":"")+(r[4]?'<span class="pill">'+ICON.warn+r[4]+"</span>":"");
+    box.insertAdjacentHTML("beforeend",'<div class="pr" style="grid-template-columns:26px 1fr auto"><b style="color:var(--t3)">'+(i+1)+'</b><div><div class="ti">'+r[0]+'</div><div class="me">'+r[1]+"模块</div></div><div>"+chips+"</div></div>");
+  });
+})();
+
+/* ---------- 趋势（两张小图，各自一个量，不共用纵轴） ---------- */
+var DAYS=["11-22","11-23","11-24","11-25","11-26","11-27","11-28","11-29"];
+var TR=[{name:"严重实例",data:[2,3,3,2,5,4,3,4],max:6,ticks:[0,3,6]},{name:"告警实例",data:[51,49,47,50,46,45,52,44],max:60,ticks:[0,30,60]},{name:"问题条数",unit:"条",data:[330,325,318,321,315,310,319,312],max:400,ticks:[0,200,400]}];
+(function(){
+  var box=$("trend");
+  TR.forEach(function(t){
+    var W=340,H=92,L=26,R=44,T=8,B=20,pw=W-L-R,ph=H-T-B,n=t.data.length;
+    function X(i){return L+pw*i/(n-1)}function Y(v){return T+ph*(1-v/t.max)}
+    var g="",pts=t.data.map(function(v,i){return X(i)+","+Y(v)}).join(" ");
+    t.ticks.forEach(function(v){g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="'+(v===0?"#38425e":"#232c45")+'" stroke-width="1"/><text x="'+(L-6)+'" y="'+(Y(v)+3.5)+'" text-anchor="end" font-size="10" fill="#8089a0">'+v+"</text>"});
+    g+='<text x="'+L+'" y="'+(H-4)+'" font-size="10" fill="#8089a0">'+DAYS[0]+'</text><text x="'+(W-R)+'" y="'+(H-4)+'" text-anchor="end" font-size="10" fill="#8089a0">'+DAYS[n-1]+"</text>";
+    g+='<polyline points="'+pts+'" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+    g+='<circle cx="'+X(n-1)+'" cy="'+Y(t.data[n-1])+'" r="4.5" fill="#3987e5" stroke="#131a2e" stroke-width="2"/><text x="'+(X(n-1)+9)+'" y="'+(Y(t.data[n-1])+4)+'" font-size="11.5" font-weight="700" fill="#eef1f8">'+t.data[n-1]+"</text>";
+    g+='<line class="ch" x1="0" x2="0" y1="'+T+'" y2="'+(T+ph)+'" stroke="#8089a0" stroke-width="1" visibility="hidden"/><circle class="cd" r="4.5" fill="#3987e5" stroke="#131a2e" stroke-width="2" visibility="hidden"/>';
+    var d=t.data[n-1]-t.data[n-2],el=document.createElement("div");el.className="smc";
+    el.innerHTML='<div class="k"><b>'+t.data[n-1]+"</b>"+t.name+" · 比上次"+(d===0?"持平":(d>0?"多 ":"少 ")+Math.abs(d)+" "+(t.unit||"个"))+'</div><svg viewBox="0 0 '+W+" "+H+'" role="img" aria-label="'+t.name+"近 8 次："+t.data.join("、")+'">'+g+'<rect x="'+L+'" y="0" width="'+pw+'" height="'+H+'" fill="transparent"/></svg>';
+    var svg=el.querySelector("svg"),ch=svg.querySelector(".ch"),cd=svg.querySelector(".cd");
+    svg.addEventListener("mousemove",function(e){var r=svg.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,i=Math.max(0,Math.min(n-1,Math.round((x-L)/pw*(n-1))));
+      ch.setAttribute("x1",X(i));ch.setAttribute("x2",X(i));ch.setAttribute("visibility","visible");cd.setAttribute("cx",X(i));cd.setAttribute("cy",Y(t.data[i]));cd.setAttribute("visibility","visible");
+      showTip(e,"<b>"+DAYS[i]+" 02:00</b>"+t.name+" "+t.data[i]+" "+(t.unit||"个"))});
+    svg.addEventListener("mouseleave",function(){ch.setAttribute("visibility","hidden");cd.setAttribute("visibility","hidden");hideTip()});
+    box.appendChild(el);
+  });
+})();
+
+/* ---------- 最近的巡检 ---------- */
+var TY={"定时":"#3987e5","报警":"#d95926","人工":"#199e70","变更":"#c98500"};
+var RUNS=[["报警","11-29 16:42","acct-db-41 复制延迟","3 个实例 · 2 分钟 · 已定位：备库 acct-db-42 断开"],
+  ["人工","11-29 14:10","账务模块，重点看性能","310 个实例 · 10 分钟 · 严重 3、告警 21"],
+  ["定时","11-29 02:00","支付系统 · 每日巡检（当前查看）","1,012 个实例 · 31 分钟 · 严重 4、告警 44"],
+  ["变更","11-28 10:05","清算模块调整参数后验证","24 个实例 · 与变更前相比没有新增问题"],
+  ["定时","11-28 02:00","支付系统 · 每日巡检","1,010 个实例 · 30 分钟 · 严重 3、告警 52"]];
+(function(){
+  var box=$("runs");
+  RUNS.forEach(function(r){box.insertAdjacentHTML("beforeend",'<div class="run"><span class="ty"><i style="--k:'+TY[r[0]]+'"></i>'+r[0]+"</span><div><b>"+r[2]+"</b><span>"+r[1]+" · "+r[3]+"</span></div></div>")});
+})();
+
+/* ---------- 执行时间线 ---------- */
+(function(){
+  var W=1100,RH=22,L=86,R=20,T=8,rows=[["子沙箱 1",0.4,30.2],["子沙箱 2",0.5,30.6],["子沙箱 3",0.5,12.1,"x"],["子沙箱 4",0.6,29.8],["子沙箱 5",0.6,30.4],["子沙箱 6",0.7,30.9],["子沙箱 7",0.7,29.5],["子沙箱 8",0.8,30.1],["子沙箱 9",13.0,30.7,"n"]];
+  var H=T+rows.length*RH+24,pw=W-L-R,max=31,g="";
+  function X(m){return L+pw*m/max}
+  [0,5,10,15,20,25,30].forEach(function(m){g+='<line x1="'+X(m)+'" x2="'+X(m)+'" y1="'+T+'" y2="'+(T+rows.length*RH)+'" stroke="'+(m===0?"#38425e":"#232c45")+'" stroke-width="1"/><text x="'+X(m)+'" y="'+(H-6)+'" text-anchor="middle" font-size="11" fill="#8089a0">'+m+" 分</text>"});
+  rows.forEach(function(r,i){
+    var y=T+i*RH+5,lost=r[3]==="x";
+    g+='<text x="'+(L-10)+'" y="'+(y+10)+'" text-anchor="end" font-size="11.5" fill="#b6bfd3">'+r[0]+"</text>";
+    g+='<path class="gb" data-i="'+i+'" d="M'+X(r[1])+" "+y+" H"+(X(r[2])-4)+" a4 4 0 0 1 4 4 v4 a4 4 0 0 1 -4 4 H"+X(r[1])+'z" fill="'+(lost?"#4a5676":"#3987e5")+'"/>';
+    if(lost)g+='<text x="'+(X(r[2])+8)+'" y="'+(y+10)+'" font-size="11.5" fill="#b6bfd3">✕ 心跳中断，手上的一批收回重领</text>';
+    if(r[3]==="n")g+='<text x="'+(X(r[1])-8)+'" y="'+(y+10)+'" text-anchor="end" font-size="11.5" fill="#b6bfd3">补一台 →</text>';
+  });
+  var box=$("gantt");
+  box.innerHTML='<svg viewBox="0 0 '+W+" "+H+'" role="img" aria-label="9 台子沙箱的运行时间线">'+g+"</svg>";
+  box.querySelectorAll(".gb").forEach(function(p){var r=rows[+p.getAttribute("data-i")];
+    p.addEventListener("mouseenter",function(e){showTip(e,"<b>"+r[0]+"</b>第 "+r[1]+" 分钟拉起，第 "+r[2]+" 分钟"+(r[3]==="x"?"失联":"完成并回收"))});
+    p.addEventListener("mousemove",moveTip);p.addEventListener("mouseleave",hideTip)});
+})();
+})();
+</script>
+</body>
+</html>
