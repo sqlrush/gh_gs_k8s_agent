@@ -38,7 +38,7 @@ SECTIONS = {
     "qa": (("解答正文",), ("举例说明",), ("引申和拓展", "引申与拓展")),
     "wdr": (("负载画像",), ("问题与元凶",), ("解决方案",), ("总结和结论",), ("附录",)),
 }
-STATUS_BAND = {"health": "总体状态", "fault": "总体状态", "wdr": "总体状态", "sqltune": "验证状态", "proctune": "验证状态"}
+STATUS_BAND = {"health": "总体状态", "fault": "总体状态", "wdr": "总体状态", "sqltune": "结论", "proctune": "结论"}
 BOTH_VIEWS = ("health", "fault", "sqltune", "wdr")
 FORBIDDEN_IN_DIAGNOSIS = ("根据知识库", "知识库显示", "知识库检索", "本行知识库参照")
 _FOLLOWUP = re.compile(r"需要(就|我|了解|看|对|把).{0,60}?[吗么][?？]")

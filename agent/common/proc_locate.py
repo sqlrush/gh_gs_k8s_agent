@@ -20,6 +20,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from common import limits, proc_source
 from common.procname import ProcRef, qualified
 
 CONTEXT = "locate_context"
@@ -288,9 +289,13 @@ def report(runner, prefix: str, exc, fmt: str = "markdown") -> str:
     loc = probe(runner, prefix, exc.ref)
     adm, denied = getattr(exc, "adm", ""), getattr(exc, "adm_denied", False)
     v = with_adm(classify(exc.ref, loc), loc, denied)
+    # 取不到的真实原因与开放条件(2026-11-30 口径,common/limits.py):与问题清单一起转给用户
+    lims = limits.section(proc_source.limit_items(adm, denied, qualified(exc.ref.schema, exc.ref.package, exc.ref.name),
+                                                  prefix + ".source_adm"))
     if fmt == "json":
-        return json.dumps(to_json(exc.ref, exc.tried, loc, v, adm, denied), ensure_ascii=False, indent=2)
-    return render(exc.ref, exc.tried, loc, v, adm)
+        return json.dumps(dict(to_json(exc.ref, exc.tried, loc, v, adm, denied), limits=lims),
+                          ensure_ascii=False, indent=2)
+    return render(exc.ref, exc.tried, loc, v, adm) + lims
 
 
 __all__ = ["CONTEXT", "SCHEMA", "SEARCH", "Hit", "Locate", "Verdict", "probe", "classify", "with_adm", "render",

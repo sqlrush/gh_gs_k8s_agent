@@ -1,0 +1,957 @@
+diff --git a/docker/Dockerfile.e2b b/docker/Dockerfile.e2b
+index 51c958d..55eda44 100644
+--- a/docker/Dockerfile.e2b
++++ b/docker/Dockerfile.e2b
+@@ -3,3 +3,4 @@
+ #
+-# 在已发布的镜像上只加两样(业务代码与技能不变,模板与同版本的容器版逐字节同源):
++# 在已发布的镜像上只加三样(业务代码与技能不变,模板与同版本的容器版逐字节同源):
++#   0. 平台构建模板要的系统包(systemd、SSH、chrony、sudo、mount-s3 等)预先装好,不通外网的现场也能构建(见下);
+ #   1. 磁盘占位文件:平台按「镜像大小 + 固定余量」定模板磁盘,模板参数里的 diskSizeMB 不生效(平台实测);
+@@ -18,2 +19,4 @@
+ #   RESERVE_MB                                     占位文件大小,默认 6144(模板磁盘约 9.3GB,删后可用约 8GB)
++#   E2B_BASE_PACKAGES / MOUNTPOINT_BASE_URL        预装的系统包与 mount-s3 下载地址(见下),一般不用改
++#   RUNTIME_PREP / KBIMPORT_PREP                   压层来源,默认两个准备阶段;换根规范时由 rootspec-overlay.sh 指定(见下)
+ # 目标:runtime-e2b(诊断)、kbimport-e2b(导入)
+@@ -22,2 +25,15 @@ ARG KBIMPORT_IMAGE
+ ARG KBSTD_IMAGE
++# 平台的模板构建(E2B provision.sh)先逐个 dpkg-query 检查下面这组包,缺的才现场 apt-get update + install,
++# 新版还从 S3 下载 mount-s3 —— 都要外网。2026-11-27 现场:构建主机不通外网,模板构建报 Temporary failure resolving
++# 'deb.debian.org'、Unable to locate package systemd …,模板 error。这里在能上网的构建机上先装好,平台检查全在就不联网。
++# 清单取 E2B 各版本的并集:2025 版 systemd systemd-sysv openssh-server sudo chrony linuxptp socat curl;
++# 2026-01 版加 ca-certificates fuse3 iptables git 并另装 mount-s3;当前版加 nfs-common less nftables iputils-ping jq
++# iproute2(去掉了 linuxptp,多装无害)。平台对这些包只查不改,与平台现场装的是同一批 Debian 包。
++ARG E2B_BASE_PACKAGES="systemd systemd-sysv openssh-server sudo chrony linuxptp socat curl ca-certificates fuse3 iptables git nfs-common less nftables iputils-ping jq iproute2"
++ARG MOUNTPOINT_BASE_URL=https://s3.amazonaws.com/mountpoint-s3-release/latest
++# 压成一层的来源。默认是下面两个准备阶段(从已发布镜像起:装系统包、文档集、占位文件 —— 装包要外网)。
++# scripts/rootspec-overlay.sh 换根规范时改成「已出的模板镜像 + 换规范的一层」:系统包、文档集、占位文件都已在里面,
++# 准备阶段整段不执行(BuildKit 只建目标用到的阶段),不通外网的现场也能重建。
++ARG RUNTIME_PREP=runtime-prep
++ARG KBIMPORT_PREP=kbimport-prep
+ 
+@@ -35,2 +51,15 @@ ARG RESERVE_MB=6144
+ USER root
++# 预装平台模板构建要的系统包(说明见文件头 E2B_BASE_PACKAGES);两个准备阶段这一段逐字相同(守卫测试核对)
++ARG E2B_BASE_PACKAGES
++ARG MOUNTPOINT_BASE_URL
++RUN apt-get update \
++    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $E2B_BASE_PACKAGES \
++    && case "$(dpkg --print-architecture)" in arm64) a=arm64 ;; amd64) a=x86_64 ;; *) echo "不支持的架构" >&2; exit 1 ;; esac \
++    && curl -fsSL "$MOUNTPOINT_BASE_URL/$a/mount-s3.deb" -o /tmp/mount-s3.deb \
++    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/mount-s3.deb \
++    && rm -f /tmp/mount-s3.deb && rm -rf /var/lib/apt/lists/* \
++    && for p in $E2B_BASE_PACKAGES mount-s3; do \
++         dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || { echo "预装失败:$p" >&2; exit 1; }; \
++       done \
++    && test -x /lib/systemd/systemd
+ COPY --from=docsets /out/kb/docsets /data/kb/docsets
+@@ -42,2 +71,15 @@ ARG RESERVE_MB=6144
+ USER root
++# 预装平台模板构建要的系统包(说明见文件头 E2B_BASE_PACKAGES);两个准备阶段这一段逐字相同(守卫测试核对)
++ARG E2B_BASE_PACKAGES
++ARG MOUNTPOINT_BASE_URL
++RUN apt-get update \
++    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $E2B_BASE_PACKAGES \
++    && case "$(dpkg --print-architecture)" in arm64) a=arm64 ;; amd64) a=x86_64 ;; *) echo "不支持的架构" >&2; exit 1 ;; esac \
++    && curl -fsSL "$MOUNTPOINT_BASE_URL/$a/mount-s3.deb" -o /tmp/mount-s3.deb \
++    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/mount-s3.deb \
++    && rm -f /tmp/mount-s3.deb && rm -rf /var/lib/apt/lists/* \
++    && for p in $E2B_BASE_PACKAGES mount-s3; do \
++         dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || { echo "预装失败:$p" >&2; exit 1; }; \
++       done \
++    && test -x /lib/systemd/systemd
+ COPY --from=docsets /out/kb/docsets /data/kb/docsets
+@@ -46,4 +88,8 @@ RUN mkdir -p /var/lib/gsdb && chmod 0700 /var/lib/gsdb \
+ 
++FROM ${RUNTIME_PREP} AS runtime-src
++
++FROM ${KBIMPORT_PREP} AS kbimport-src
++
+ FROM scratch AS runtime-e2b
+-COPY --from=runtime-prep / /
++COPY --from=runtime-src / /
+ ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+@@ -55,3 +101,3 @@ ENTRYPOINT ["/opt/agent/entrypoint.sh"]
+ FROM scratch AS kbimport-e2b
+-COPY --from=kbimport-prep / /
++COPY --from=kbimport-src / /
+ ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+diff --git a/docker/remotesync.py b/docker/remotesync.py
+index 72cb0d5..2a6bf2d 100644
+--- a/docker/remotesync.py
++++ b/docker/remotesync.py
+@@ -24,2 +24,3 @@ import pathlib
+ import shutil
++import socket
+ import tarfile
+@@ -60,2 +61,18 @@ def _skip_journal(rel: str) -> bool:
+ 
++ADDRESS_HEADER = "X-Sandbox-Address"
++
++
++def local_address(host: str, port: int) -> str:
++    """本机连状态服务时走的出口地址 —— 虚拟机自己的地址(集群做源地址转换之前的那个)。
++
++    UDP connect 只选路由、不发包。每次现取:暂停恢复后虚拟机换了地址,进程是从内存快照恢复的,缓存的旧值不能用。
++    取不到返回空串(状态服务照旧只记来源地址)。"""
++    try:
++        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
++            s.connect((host, port))
++            return s.getsockname()[0]
++    except OSError:
++        return ""
++
++
+ class Client:
+@@ -70,2 +87,7 @@ class Client:
+         h = {"Authorization": "Bearer " + self.token}
++        # 自报地址(2026-11-30):集群把沙箱到状态服务的连接做了源地址转换时,状态服务看到的来源地址是节点地址,
++        # 网关恢复沙箱后靠它找不到;自报的是虚拟机自己的地址。网关拿它当候选,照样核实身份才用(gateway/fuyaorouter.py)
++        addr = local_address(self.host, self.port)
++        if addr:
++            h[ADDRESS_HEADER] = addr
+         h.update(extra or {})
+diff --git a/docker/statesvc.py b/docker/statesvc.py
+index d96109e..e2f15ab 100644
+--- a/docker/statesvc.py
++++ b/docker/statesvc.py
+@@ -22,4 +22,4 @@
+   POST /v1/kb/publish         导入环境发布(请求头 X-Gsdb-Kb-Base 带手上那份的版本;tar 含 .gsdb-meta/publish.json:keep)
+-  POST /v1/hello              报到:只记本沙箱的来源地址,不碰 NAS(沙箱每 5 秒一次)
+-  GET  /v1/where              这台沙箱最近一次请求的来源地址与距今秒数(网关恢复沙箱后用它找新地址)
++  POST /v1/hello              报到:只记本沙箱的来源地址与自报地址,不碰 NAS(沙箱每 5 秒一次)
++  GET  /v1/where              这台沙箱最近一次请求的来源地址、自报地址与距今秒数(网关恢复沙箱后拿它们当候选、核实身份)
+ 
+@@ -34,2 +34,3 @@ from __future__ import annotations
+ import argparse
++import ipaddress
+ import json
+@@ -65,2 +66,13 @@ HDR_KB_BASE = "X-Gsdb-Kb-Base"
+ 
++def claimed_address(raw: Optional[str]) -> str:
++    """沙箱自报的地址:只收一个合法的单播 IPv4,别的(空、回环、0.0.0.0、带端口、乱写)当没报。"""
++    try:
++        ip = ipaddress.IPv4Address((raw or "").strip())
++    except ValueError:
++        return ""
++    if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local:
++        return ""
++    return str(ip)
++
++
+ class LimitedReader:
+@@ -107,3 +119,3 @@ class Service:
+         self._kb_lock = threading.Lock()
+-        self._where: Dict[str, Tuple[str, float]] = {}       # 沙箱 → (最近一次请求的来源地址, 时刻)
++        self._where: Dict[str, Tuple[str, str, float]] = {}  # 沙箱 → (最近一次请求的来源地址, 自报地址, 时刻)
+         self.ops = opsstats.OpsStats(self.nas_fd, log=log, clock=clock)
+@@ -113,9 +125,10 @@ class Service:
+     # 平台恢复暂停的沙箱后虚拟机换了地址,而 /endpoints 仍回旧地址(端到端实测)。沙箱里的后台同步每 5 秒报到一次
+-    # (/v1/hello,不碰 NAS),每个验签通过的请求都记下来源地址 —— 就是虚拟机现在的 Pod 网段地址(集群内不做源地址转换,实测)。
+-    # 网关恢复沙箱后只认恢复之后报上来的地址(gateway/fuyaorouter.py address()),绝不退回平台给的旧地址:
+-    # 旧地址可能已分给别人的沙箱,往那里探活就会送出本人口令(2026-11-18 修)。这张表只在内存里,重启后等下一次报到。
++    # (/v1/hello,不碰 NAS),每个验签通过的请求都记下来源地址,以及沙箱自报的地址(请求头 X-Sandbox-Address)。
++    # 来源地址在不做源地址转换的集群里就是虚拟机地址;2026-11-28 现场(Calico)全是节点地址 —— 所以另记自报地址。
++    # 两个都只是**候选**:网关恢复沙箱后经 envd 读沙箱令牌核实身份才用(gateway/fuyaorouter.py address()),
++    # 自报的地址是假的也过不了核实。这张表只在内存里,重启后等下一次报到。
+ 
+-    def saw(self, sandbox_id: str, address: str) -> None:
++    def saw(self, sandbox_id: str, address: str, claimed: str = "") -> None:
+         with self._guard:
+-            self._where[sandbox_id] = (address, self.clock())
++            self._where[sandbox_id] = (address, claimed, self.clock())
+ 
+@@ -126,3 +139,6 @@ class Service:
+             return None
+-        return {"address": got[0], "age": max(0.0, self.clock() - got[1])}
++        out = {"address": got[0], "age": max(0.0, self.clock() - got[2])}
++        if got[1]:
++            out["claimed"] = got[1]
++        return out
+ 
+@@ -397,3 +413,3 @@ def handler(svc: Service):
+             elif self.path != "/v1/where":                 # 网关来问地址时用的也是这台沙箱的令牌,那次不算
+-                svc.saw(c.sandbox_id, self.client_address[0])
++                svc.saw(c.sandbox_id, self.client_address[0], claimed_address(self.headers.get("X-Sandbox-Address")))
+             return c
+diff --git a/docker/tests/test_dockerfile_e2b_units.py b/docker/tests/test_dockerfile_e2b_units.py
+index d78279a..3d833d7 100644
+--- a/docker/tests/test_dockerfile_e2b_units.py
++++ b/docker/tests/test_dockerfile_e2b_units.py
+@@ -5,2 +5,3 @@
+ 压层丢掉的镜像配置要照 docker/Dockerfile 原样补回:ENV(键与值)、USER、WORKDIR、ENTRYPOINT。
++平台模板构建要现场 apt-get 的系统包(2026-11-27 现场不通外网,模板 error)在两个准备阶段预装好。
+ """
+@@ -64,3 +65,6 @@ def _chain(stages, name):
+ MAIN, E2B = _stages(_MAIN), _stages(_E2B)
+-PAIRS = (("runtime-e2b", "runtime-prep", "runtime"), ("kbimport-e2b", "kbimport-prep", "kb-import"))
++# (压层目标, 压层来源阶段, 来源默认指向的准备阶段, docker/Dockerfile 里的镜像)
++PAIRS = (("runtime-e2b", "runtime-src", "runtime-prep", "runtime"),
++         ("kbimport-e2b", "kbimport-src", "kbimport-prep", "kb-import"))
++_PREP_ARGS = {"runtime-src": "RUNTIME_PREP", "kbimport-src": "KBIMPORT_PREP"}
+ 
+@@ -74,3 +78,3 @@ def test_both_templates_carry_the_official_docsets():
+ def test_both_template_targets_are_flattened_to_a_single_layer():
+-    for target, prep, _src in PAIRS:
++    for target, prep, _default, _src in PAIRS:
+         base, instrs = E2B[target]
+@@ -83,3 +87,3 @@ def test_both_template_targets_are_flattened_to_a_single_layer():
+ def test_the_flattened_targets_restore_the_image_config_of_docker_dockerfile():
+-    for target, _prep, src in PAIRS:
++    for target, _prep, _default, src in PAIRS:
+         want_all = _chain(MAIN, src)
+@@ -100 +104,62 @@ def test_the_launcher_supplies_the_same_image_env_to_its_systemd_units():
+     assert base == fuyao._IMAGE_ENV, "systemd 服务拿不到镜像 ENV,启动器补的那份要与 Dockerfile 一致"
++
++
++# 平台模板构建(E2B provision.sh)逐个 dpkg-query 检查、缺了才联网装的包,按 E2B 版本(上游 e2b-dev/infra)
++_PROVISION_PACKAGES = {
++    "2025": "systemd systemd-sysv openssh-server sudo chrony linuxptp socat curl",
++    "2026-01": "systemd systemd-sysv openssh-server sudo chrony linuxptp socat curl ca-certificates fuse3 iptables git",
++    "current": "systemd systemd-sysv openssh-server sudo chrony socat curl ca-certificates fuse3 iptables git "
++               "nfs-common less nftables iputils-ping jq iproute2",
++}
++
++
++def _preinstall_run(prep):
++    runs = [a for op, a in E2B[prep][1] if op == "RUN" and "$E2B_BASE_PACKAGES" in a]
++    assert len(runs) == 1, "%s 要有且只有一条预装系统包的 RUN" % prep
++    return runs[0]
++
++
++def test_the_package_list_covers_every_e2b_provisioning_profile():
++    m = re.search(r'^ARG E2B_BASE_PACKAGES="([^"]+)"$', _E2B, re.M)
++    assert m, "E2B_BASE_PACKAGES 要在第一个 FROM 之前声明默认值"
++    have = set(m.group(1).split())
++    for version, pkgs in _PROVISION_PACKAGES.items():
++        missing = set(pkgs.split()) - have
++        assert not missing, "E2B %s 版模板构建会联网装 %s:不通外网的现场模板构建失败" % (version, sorted(missing))
++
++
++def test_both_preps_preinstall_the_same_packages_and_verify_them():
++    runs = {}
++    for prep in ("runtime-prep", "kbimport-prep"):
++        instrs = E2B[prep][1]
++        for name in ("E2B_BASE_PACKAGES", "MOUNTPOINT_BASE_URL"):
++            assert ("ARG", name) in instrs, "%s 要重新声明 ARG %s,否则阶段里取不到全局默认值、什么也没装" % (prep, name)
++        run = runs[prep] = _preinstall_run(prep)
++        assert "apt-get install" in run and "--no-install-recommends $E2B_BASE_PACKAGES" in run, prep
++        assert "mount-s3.deb" in run, "%s:新版平台还从 S3 下载 mount-s3" % prep
++        assert "dpkg-query -W -f='${Status}'" in run and "install ok installed" in run, \
++            "%s:要按平台的判断方式逐个核对,装不全就构建失败" % prep
++        assert "rm -rf /var/lib/apt/lists/*" in run, prep
++        order = [op for op, _a in instrs]
++        assert order.index("RUN") < order.index("COPY"), "%s:预装放在文档集与占位文件之前" % prep
++    assert runs["runtime-prep"] == runs["kbimport-prep"], "两个准备阶段的预装要逐字相同"
++
++
++def test_the_flatten_source_defaults_to_the_prep_stage_and_can_be_overridden():
++    """rootspec-overlay.sh 换根规范时把压层来源指向「已出的模板镜像 + 换规范的一层」,不从头重建(从头建要外网装包)。"""
++    for _target, src, default, _img in PAIRS:
++        arg = _PREP_ARGS[src]
++        base, instrs = E2B[src]
++        assert base == "${%s}" % arg, "%s 要 FROM ${%s}" % (src, arg)
++        assert not instrs, "%s 只是转一手,不能自己加层" % src
++        assert re.search(r"^ARG %s=%s$" % (arg, re.escape(default)), _E2B, re.M), \
++            "%s 默认要指向 %s(正常构建照旧)" % (arg, default)
++
++
++def test_rootspec_overlay_rebuilds_templates_on_the_shipped_template_images():
++    sh = (_ROOT / "scripts" / "rootspec-overlay.sh").read_text(encoding="utf-8")
++    for target, src, _default, _img in PAIRS:
++        assert "%s:%s" % (target, _PREP_ARGS[src]) in sh, "rootspec-overlay.sh 要按 %s 指定 %s" % (target, _PREP_ARGS[src])
++    assert '--build-arg "$prep=$SRC-rootspec-src"' in sh
++    assert 'docker load -i "$ETAR"' in sh, "换规范要在包里已出的模板镜像上做"
++    assert not [ln for ln in sh.splitlines() if "apt-get" in ln and not ln.lstrip().startswith("#")], "换规范不能联网装包"
+diff --git a/docker/tests/test_statesvc_units.py b/docker/tests/test_statesvc_units.py
+index 062b88f..928ef47 100644
+--- a/docker/tests/test_statesvc_units.py
++++ b/docker/tests/test_statesvc_units.py
+@@ -329 +329,26 @@ def test_hello_only_records_the_address_and_touches_no_nas(svc):
+         pass
++
++
++
++def test_a_sandbox_reports_its_own_address_next_to_the_source_address(svc, monkeypatch):
++    """自报地址(2026-11-30):集群做源地址转换时来源地址是节点地址,沙箱自报虚拟机地址;状态服务两个都记,网关核实身份才用。"""
++    base, _nas, _s, _clock, _tmp = svc
++    monkeypatch.setattr(rs, "local_address", lambda host, port: "198.51.100.79")
++    rs.hello(client(base, sid="sbx-c"))
++    got = _where(base, sid="sbx-c")[1]
++    assert got["address"] == "127.0.0.1" and got["claimed"] == "198.51.100.79"
++    monkeypatch.setattr(rs, "local_address", lambda host, port: "")
++    rs.hello(client(base, sid="sbx-c"))
++    assert "claimed" not in _where(base, sid="sbx-c")[1], "取不到就不报,状态服务只记来源地址"
++
++
++def test_only_a_plain_unicast_ipv4_is_taken_as_a_claimed_address():
++    assert statesvc.claimed_address(" 198.51.100.79 ") == "198.51.100.79"
++    for bad in (None, "", "127.0.0.1", "0.0.0.0", "224.0.0.1", "169.254.1.1", "198.51.100.79:4096", "::1", "evil", "198.51.100.256"):
++        assert statesvc.claimed_address(bad) == "", bad
++
++
++def test_the_client_sends_the_address_it_actually_leaves_from(svc):
++    base, *_ = svc
++    h = client(base)._headers()
++    assert h[rs.ADDRESS_HEADER] == rs.local_address("127.0.0.1", 80) == "127.0.0.1", "本机连回环时走的就是回环地址"
+diff --git a/gateway/__main__.py b/gateway/__main__.py
+index 13454fc..6829dbe 100644
+--- a/gateway/__main__.py
++++ b/gateway/__main__.py
+@@ -85,4 +85,5 @@ LOCATE_FRESH_S = 30                 # 沙箱每 5 秒报到一次(fuyao-syncloop
+ def state_locator(state_url: str, key: bytes, timeout: float = 3.0):
+-    """问状态服务:这台沙箱最近一次请求从哪个地址来(恢复后平台回的地址会过期)。只认 LOCATE_FRESH_S 内的,
+-    返回 (地址, 距今秒数) 或 None —— 路由器要用距今秒数判断这条记录是不是恢复之后才报上来的。"""
++    """问状态服务:这台沙箱最近一次报到的自报地址与来源地址(恢复后平台回的地址会过期)。只认 LOCATE_FRESH_S 内的,
++    返回 ((自报地址, 来源地址) 去重, 距今秒数) 或 None —— 路由器用距今秒数判断是不是恢复之后才报上来的,
++    两个地址都只是候选,核实身份才用(集群做源地址转换时来源地址是节点地址,2026-11-28)。"""
+     import http.client
+@@ -106,3 +107,4 @@ def state_locator(state_url: str, key: bytes, timeout: float = 3.0):
+         age = float(got.get("age", 1e9))
+-        return (got["address"], age) if got.get("address") and age <= LOCATE_FRESH_S else None
++        addrs = tuple(dict.fromkeys(a for a in (got.get("claimed"), got.get("address")) if a))
++        return (addrs, age) if addrs and age <= LOCATE_FRESH_S else None
+     return locate
+diff --git a/gateway/fuyaorouter.py b/gateway/fuyaorouter.py
+index 4bdd66d..cb9985d 100644
+--- a/gateway/fuyaorouter.py
++++ b/gateway/fuyaorouter.py
+@@ -7,3 +7,7 @@
+   恢复   本人沙箱已暂停:恢复后重新取地址、探活。平台实测恢复后地址会变而接口可能仍回旧地址 ——
+-         探活用的是本人的对话口令,连到别人的沙箱只会被拒,不会串数据;探不通就等,等不到回等待页。
++         候选地址(它恢复后报到时状态服务看到的来源地址、平台给的地址)都先**核实身份**再用:经 envd 读沙箱里
++         启动器写下的沙箱令牌(root 才能读写),用网关的密钥验签、对上这台沙箱才往那里发口令、跑启动器或收尾。
++         核实不了就等;一直核实不了而暂停前已回写的,删掉重建(见 address() 与 unlocated_droppable())。
++  地址   不假设集群内不做源地址转换(2026-11-28 现场:Calico 集群把沙箱到状态服务的连接转成了节点地址,
++         状态服务看到的来源地址全是节点地址):没恢复过的沙箱用平台给的地址;状态服务的来源地址只是候选,同样要核实。
+   新建   本人没有沙箱:查开通前提 → 建沙箱(metadata 带工号与种类)→ 经 envd 下发配置并启动 → 探活。
+@@ -35,5 +39,14 @@ MD_TEMPLATE, MD_SYNCED = "gsdb-template", "gsdb-synced"     # 建它的模板;
+ MD_EXPIRES = "gsdb-expires"                                  # 平台寿命的到期时刻(只在 sandbox_timeout_s > 0 时有)
+-# 恢复过("1"):平台 /endpoints 从此回的是暂停前的旧地址(实测),而旧地址可能已分给别人的新沙箱 ——
+-# 这台只认它自己用沙箱令牌向状态服务报到的地址,绝不往平台给的地址送口令、跑启动器或收尾(2026-11-18)
++# 恢复过(恢复时刻):平台 /endpoints 从此可能回暂停前的旧地址(实测),而旧地址可能已分给别人的新沙箱 ——
++# 这台的地址一律先核实身份再用(2026-11-18 起只认报到地址;2026-11-28 改为核实,不依赖报到时的来源地址)
+ MD_RESUMED = "gsdb-resumed"
++# 恢复时「暂停前已收尾回写」("1"):恢复后第一次核实到地址就清掉(之后用户可能写了新内容)。
++# 一直核实不了地址、这个标记还在的,删掉重建不丢数据(unlocated_droppable)
++MD_RESUMED_SYNCED = "gsdb-resumed-synced"
++RESUME_LOCATE_GRACE_S = 60.0                     # 恢复后这么久仍核实不了地址,才按「找不到」处理(正常 3–4 秒报到)
++# 启动器写下的沙箱令牌(docker/fuyao.py TOKEN_FILE:/run/gsdb 0700、文件 0600,只有 root 能读写)
++TOKEN_PATH = "/run/gsdb/sandbox-token"
++IDENTIFY_TIMEOUT_S = 5.0
++# 核实结果:是它 / 是别的沙箱(令牌属于别人或验签不过)/ 还没跑过启动器 / envd 连不上
++ID_MATCH, ID_OTHER, ID_ABSENT, ID_UNREACHABLE = "match", "other", "absent", "unreachable"
+ STALE_POLL_S = 0.5                               # 等恢复后的沙箱报到:每这么久问一次状态服务
+@@ -53,6 +66,6 @@ def _num(text: Optional[str]) -> float:
+ class AddressUnknown(Exception):
+-    """恢复过的沙箱还没向状态服务报到:没有可信的地址(平台给的是旧的,可能已是别人的沙箱)。"""
++    """没有核实过的地址:候选地址(平台给的、报到时看到的)上都不是这台沙箱,或都连不上。"""
+ 
+     def __init__(self, sandbox_id: str):
+-        super().__init__("沙箱 %s 恢复后还没向状态服务报到,地址未知" % sandbox_id)
++        super().__init__("沙箱 %s 的地址核实不了(平台给的与它报到时看到的地址上都不是它)" % sandbox_id)
+         self.sandbox_id = sandbox_id
+@@ -160,2 +173,4 @@ class FuyaoRouter:
+         self._fails: Dict[str, int] = {}             # 沙箱 → 启动器接连失败次数(连不上 envd 不算)
++        self._where: Dict[str, Tuple[str, str]] = {}  # 沙箱 → (恢复时刻标记, 用过的地址):同一次恢复内地址不变
++        self._noted: set = set()                     # 已记过「平台地址上是别的沙箱」的沙箱(等待时每秒重试,只记一次)
+         self._activity: Dict[Tuple[str, str], float] = {}
+@@ -192,2 +207,4 @@ class FuyaoRouter:
+             self._fails.pop(sandbox_id, None)
++            self._where.pop(sandbox_id, None)
++            self._noted.discard(sandbox_id)
+ 
+@@ -264,3 +281,3 @@ class FuyaoRouter:
+             try:
+-                at = self.resume(keeper.id)
++                at = self.resume(keeper.id, synced=synced_before_pause(keeper))
+             except osb.OpenSandboxError as exc:
+@@ -274,7 +291,8 @@ class FuyaoRouter:
+ 
+-    def resume(self, sandbox_id: str) -> float:
++    def resume(self, sandbox_id: str, synced: bool = False) -> float:
+         """恢复一台暂停的沙箱,返回恢复时刻。**先**写恢复标记再恢复:标记写不进就不恢复 —— 否则恢复后的沙箱
+-        不带标记,别的副本 / 清扫器会退回平台给的旧地址(可能已是别人的沙箱)。"""
++        不带标记,别的副本 / 清扫器会把平台给的地址当成新建时的地址用。synced:暂停前已收尾回写(记进
++        MD_RESUMED_SYNCED,恢复后一直找不到时据此判断能不能删掉重建)。"""
+         at = self.clock()
+-        self.os.patch_metadata(sandbox_id, {MD_RESUMED: str(int(at))})
++        self.os.patch_metadata(sandbox_id, {MD_RESUMED: str(int(at)), MD_RESUMED_SYNCED: "1" if synced else None})
+         self.os.resume(sandbox_id)
+@@ -314,7 +332,8 @@ class FuyaoRouter:
+     def address(self, s: osb.Sandbox, resumed_at: Optional[float] = None) -> str:
+-        """沙箱现在的地址:优先用状态服务最近看到的来源地址(这台沙箱用自己的令牌报到,地址可信)。
+-        恢复过的(resumed_at,或 metadata 的恢复时刻)只认**恢复之后**报上来的,问不到就抛 AddressUnknown:
+-        平台 /endpoints 恢复后回的是旧地址(实测),暂停前的报到记录也是旧地址,而旧地址可能已分给别人的沙箱 ——
+-        往那里探活会送出本人口令,跑启动器 / 收尾会把本人令牌写进别人的沙箱。
+-        没恢复过的才退回平台给的地址(新建时平台给的就是它的)。"""
++        """这台沙箱现在的地址,往那里发口令、跑启动器或收尾之前必经这里。
++        没恢复过:平台给的地址(新建时平台给的就是它的)。核实时发现那里是**别的**沙箱,才退到它报到时状态服务
++        看到的来源地址,同样要核实。连不上 envd / 还没跑过启动器的照旧用平台地址,由启动与探活报错。
++        恢复过(resumed_at,或 metadata 的恢复时刻):平台可能回暂停前的旧地址(实测),报到时的来源地址可能被
++        集群做了源地址转换(2026-11-28 现场:全是节点地址)—— 两个候选都**必须核实是它**才用,否则抛 AddressUnknown。
++        同一次恢复内地址不变,核实过的记在 _where,不每次都读令牌。"""
+         user, kind = owner(s)
+@@ -322,15 +341,83 @@ class FuyaoRouter:
+             resumed_at = _num(s.metadata.get(MD_RESUMED)) or None
+-        if self.locate is not None and user:
+-            try:
+-                got = self.locate(s.id, user, kind)
+-            except Exception as exc:                    # noqa: BLE001 —— 状态服务问不到:没恢复过的退回平台给的地址
+-                self.log("Fuyao:向状态服务问沙箱 %s 的地址失败:%s" % (s.id, exc))
+-                got = None
+-            if got:
+-                addr, age = got
+-                if resumed_at is None or age <= max(self.clock() - resumed_at, 0.0):
+-                    return addr
+-        if resumed_at is not None:
+-            raise AddressUnknown(s.id)
+-        return self.os.address(s.id)
++        mark = str(int(resumed_at)) if resumed_at else ""
++        with self._lock:
++            hit = self._where.get(s.id)
++        if hit is not None and hit[0] == mark:
++            return hit[1]
++        host = self._fresh_address(s, user, kind) if resumed_at is None else \
++            self._resumed_address(s, user, kind, resumed_at)
++        with self._lock:
++            self._where[s.id] = (mark, host)
++        return host
++
++    def _fresh_address(self, s: osb.Sandbox, user: str, kind: str) -> str:
++        plat = self.os.address(s.id)
++        if self.identify(plat, s) != ID_OTHER:
++            return plat
++        found = next((r for r in self._reported(s, user, kind, since=None)
++                      if r != plat and self.identify(r, s) == ID_MATCH), "")
++        with self._lock:
++            first = s.id not in self._noted
++            self._noted.add(s.id)
++        if first:
++            self.log("Fuyao:平台给沙箱 %s 的地址上是别的沙箱,%s" % (s.id, "改用它报到时的地址(已核实)" if found
++                                                              else "报到地址也核实不了,先不碰它"))
++        if found:
++            return found
++        raise AddressUnknown(s.id)
++
++    def _resumed_address(self, s: osb.Sandbox, user: str, kind: str, resumed_at: float) -> str:
++        cands: List[str] = list(self._reported(s, user, kind, since=resumed_at))
++        try:
++            plat = self.os.address(s.id)
++        except osb.OpenSandboxError as exc:
++            self.log("Fuyao:取 %s 的地址失败:%s" % (s.id, exc))
++            plat = ""
++        if plat and plat not in cands:
++            cands.append(plat)
++        for host in cands:
++            if self.identify(host, s) == ID_MATCH:
++                # 第一次找到它:清掉「恢复前已回写」—— 之后用户可能写了新内容,不能再按「删了不丢」处理。
++                # 清不掉就先不用这个地址(宁可让用户等,也不留着一个可能误删的标记)
++                self.os.patch_metadata(s.id, {MD_RESUMED_SYNCED: None})
++                return host
++        raise AddressUnknown(s.id)
++
++    def _reported(self, s: osb.Sandbox, user: str, kind: str, since: Optional[float]) -> List[str]:
++        """这台沙箱报到时的候选地址:自报地址在前、来源地址在后(locate 也可以只回一个地址);
++        since:只认这个时刻之后的(恢复之前的报到是旧地址)。都只是候选,调用方核实身份才用。"""
++        if self.locate is None or not user:
++            return []
++        try:
++            got = self.locate(s.id, user, kind)
++        except Exception as exc:                    # noqa: BLE001 —— 状态服务问不到:只是少一个候选
++            self.log("Fuyao:向状态服务问沙箱 %s 的地址失败:%s" % (s.id, exc))
++            return []
++        if not got:
++            return []
++        addr, age = got
++        if since is not None and age > max(self.clock() - since, 0.0):
++            return []
++        return [addr] if isinstance(addr, str) else [a for a in addr if a]
++
++    def identify(self, host: str, s: osb.Sandbox) -> str:
++        """这个地址上是不是这台沙箱:经 envd 读启动器写下的沙箱令牌(root 才能读写),用网关的密钥验签,
++        沙箱 ID、工号、种类都对上才算。令牌只在网关与沙箱之间传,不进日志。"""
++        try:
++            res = self.envd.run(host, ["cat", TOKEN_PATH], user="root", timeout_s=IDENTIFY_TIMEOUT_S)
++        except sandboxexec.ExecError:
++            return ID_UNREACHABLE
++        if not res.ok:
++            return ID_ABSENT
++        c = sbxtoken.verify(self.key, res.stdout.strip())
++        user, kind = owner(s)
++        if c is not None and (c.sandbox_id, c.user_id, c.kind) == (s.id, user, kind):
++            return ID_MATCH
++        return ID_OTHER
++
++    def unlocated_droppable(self, s: osb.Sandbox) -> bool:
++        """恢复后过了宽限期仍核实不了地址、恢复前已收尾回写、恢复后从没找到过(标记还在):删掉重建不丢数据。
++        (源地址转换的集群里平台又回旧地址时,恢复的沙箱永远找不到 —— 不删就一直占着名额,用户一直等。)"""
++        at = _num(s.metadata.get(MD_RESUMED))
++        return bool(at) and s.metadata.get(MD_RESUMED_SYNCED) == "1" and self.clock() - at >= RESUME_LOCATE_GRACE_S
+ 
+@@ -342,2 +429,6 @@ class FuyaoRouter:
+         except AddressUnknown:
++            if self.unlocated_droppable(s):
++                self._drop(s.id, "恢复后 %d 秒仍核实不了地址;暂停前已收尾回写,删掉重建"
++                           % int(self.clock() - _num(s.metadata.get(MD_RESUMED))))
++                return None, "starting"
+             return None, "address_stale"
+diff --git a/gateway/fuyaosweeper.py b/gateway/fuyaosweeper.py
+index 2204f77..28ebfc4 100644
+--- a/gateway/fuyaosweeper.py
++++ b/gateway/fuyaosweeper.py
+@@ -45,4 +45,4 @@ def last_active(s: osb.Sandbox) -> float:
+ FORCE_HINT = "确认可以丢再带 {\"force\": true} 重发"
+-UNLOCATED = ("沙箱恢复后还没向状态服务报到,地址未知,先不动它(平台给的是暂停前的旧地址,可能已分给别人的沙箱);"
+-             "等它报到后再试")
++UNLOCATED = ("沙箱恢复后核实不了地址(平台给的与它报到时看到的地址上都不是它),先不动它(平台给的可能是暂停前的旧地址,"
++             "已分给别人的沙箱);等它报到后再试")
+ 
+@@ -70,3 +70,3 @@ class FuyaoSweeper:
+         self._warned: set = set()                   # 已提醒过「过了保留期但没回写成」的沙箱,同一台只提醒一次
+-        self._unlocated: set = set()                # 已提醒过「恢复后还没报到」的沙箱,同一台只提醒一次
++        self._unlocated: set = set()                # 已提醒过「恢复后核实不了地址」的沙箱,同一台只提醒一次
+ 
+@@ -118,6 +118,15 @@ class FuyaoSweeper:
+             except AddressUnknown:
+-                counts["failed"] += 1                # 恢复后还没报到:收尾 / 探忙都不能往平台给的旧地址发,下一轮再看
++                if self.router.unlocated_droppable(s):
++                    # 恢复后一直找不到、恢复前已回写、恢复后没被用过:删掉不丢数据,不删就一直占着名额
++                    try:
++                        self._delete(s, "恢复后一直核实不了地址;暂停前已收尾回写,删除(下次登录重建)")
++                        counts["deleted"] += 1
++                    except osb.OpenSandboxError as exc:
++                        counts["failed"] += 1
++                        self.log("Fuyao 清扫:删除沙箱 %s(%s)失败:%s" % (s.id, user, exc))
++                    continue
++                counts["failed"] += 1                # 核实不了:收尾 / 探忙都不能往没核实的地址发,下一轮再看
+                 if s.id not in self._unlocated:
+                     self._unlocated.add(s.id)
+-                    self.log("Fuyao 清扫:%s 的沙箱 %s 恢复后还没报到(地址未知),这一轮不收尾、不暂停;"
++                    self.log("Fuyao 清扫:%s 的沙箱 %s 恢复后核实不了地址,这一轮不收尾、不暂停;"
+                              "一直这样要查沙箱里的后台同步" % (user, s.id))
+@@ -152,3 +161,3 @@ class FuyaoSweeper:
+         user, _kind = owner(s)
+-        host = self.router.address(s)               # 恢复后没报到会抛 AddressUnknown,由 sweep 记一轮失败
++        host = self.router.address(s)               # 核实不了会抛 AddressUnknown,由 sweep 处理
+         self._unlocated.discard(s.id)
+@@ -244,3 +253,3 @@ class FuyaoSweeper:
+         if verb == "resume":
+-            self.router.resume(s.id)                 # 先打恢复标记再恢复(见 FuyaoRouter.resume)
++            self.router.resume(s.id, synced=synced_before_pause(s))   # 先打恢复标记再恢复(见 FuyaoRouter.resume)
+             return 200, {"sandbox": s.id, "resumed": True}
+diff --git a/gateway/tests/fake_fuyao.py b/gateway/tests/fake_fuyao.py
+index e54b0c0..c31b253 100644
+--- a/gateway/tests/fake_fuyao.py
++++ b/gateway/tests/fake_fuyao.py
+@@ -7,2 +7,3 @@
+ - 删除即时生效;
++- 新建的沙箱带 `fresh`(还没跑过启动器);测试里直接 add 进去的当作早已启动过。
+ - 单台查询(GET /v1/sandboxes/{id})不带业务 metadata、列举与单台查询都不带 expiresAt,只有建沙箱的回包带(端到端实测)。
+@@ -165,2 +166,3 @@ class FakeOpenSandbox:
+         self.boxes[bid]["timeout"] = body.get("timeout")
++        self.boxes[bid]["fresh"] = True                    # 还没跑过启动器:沙箱里没有令牌文件
+         if self.on_create is not None:
+@@ -171,7 +173,13 @@ class FakeOpenSandbox:
+ class FakeEnvd:
+-    """envd 替身:记下每次执行;`launch` 成功后这个地址被视为 opencode 就绪(配合 prober)。"""
+-
+-    def __init__(self):
+-        from gateway import sandboxexec
+-        self._mod = sandboxexec
++    """envd 替身:记下每次执行;`launch` 成功后这个地址被视为 opencode 就绪(配合 prober)。
++    给了 platform(FakeOpenSandbox)与 key 时模拟沙箱里的令牌文件(/run/gsdb/sandbox-token):启动器成功时写下
++    下发的令牌,跟着沙箱走(恢复换了地址照样在);直接 add 进去的沙箱当作早已启动过、令牌按它的 metadata 签。
++    读令牌(网关核实身份)记在 reads,不混进 runs。"""
++
++    def __init__(self, platform=None, key=None):
++        from gateway import sandboxexec, sbxtoken
++        self._mod, self._tok = sandboxexec, sbxtoken
++        self.platform, self.key = platform, key
++        self.tokens = {}                 # 沙箱 ID → 启动器写下的令牌
++        self.reads = []                  # 读令牌的地址
+         self.runs = []                   # (host, argv, user, envs)
+@@ -185,2 +193,18 @@ class FakeEnvd:
+ 
++    def _box_at(self, host):
++        if self.platform is None:
++            return None
++        return next((bid for bid, b in self.platform.boxes.items() if b["ip"] == host), None)
++
++    def token_of(self, bid):
++        if bid is None:
++            return None
++        if bid in self.tokens:
++            return self.tokens[bid]
++        b = self.platform.boxes[bid]
++        md = b["metadata"]
++        if self.key and not b.get("fresh") and md.get("gsdb-user") and md.get("gsdb-kind"):
++            return self._tok.issue(self.key, bid, md["gsdb-user"], md["gsdb-kind"])
++        return None
++
+     def run(self, host, argv, user="root", envs=None, cwd=None, timeout_s=120.0):
+@@ -188,2 +212,7 @@ class FakeEnvd:
+             raise self._mod.ExecError("连不上 %s" % host)
++        if argv[:1] == ["cat"] and argv[-1].endswith("/sandbox-token"):
++            self.reads.append(host)
++            tok = self.token_of(self._box_at(host))
++            return self._mod.Result(0, tok + "\n", "") if tok else \
++                self._mod.Result(1, "", "cat: %s: No such file or directory\n" % argv[-1])
+         self.runs.append((host, list(argv), user, dict(envs or {})))
+@@ -193,2 +222,6 @@ class FakeEnvd:
+             self.ready.add(host)
++            bid = self._box_at(host)
++            if bid is not None and (envs or {}).get("GSDB_SANDBOX_TOKEN"):
++                self.tokens[bid] = envs["GSDB_SANDBOX_TOKEN"]
++                self.platform.boxes[bid].pop("fresh", None)
+             return self._mod.Result(0, "ok\n", "")
+diff --git a/gateway/tests/test_fuyao_locator_units.py b/gateway/tests/test_fuyao_locator_units.py
+index 21e5b73..ca79884 100644
+--- a/gateway/tests/test_fuyao_locator_units.py
++++ b/gateway/tests/test_fuyao_locator_units.py
+@@ -31,4 +31,4 @@ def test_the_locator_returns_a_fresh_address_and_ignores_stale_or_unknown_ones(t
+         rs.lease(rs.Client(url, sbxtoken.issue(KEY, "sbx-1", "u1001", "runtime")), "acquire")
+-        addr, age = locate("sbx-1", "u1001", "runtime")
+-        assert addr == "127.0.0.1" and 0 <= age < 2, "连距今秒数一起给:路由器据此判断是不是恢复后才报上来的"
++        addrs, age = locate("sbx-1", "u1001", "runtime")
++        assert addrs == ("127.0.0.1",) and 0 <= age < 2, "连距今秒数一起给:路由器据此判断是不是恢复后才报上来的"
+         clock["t"] += gwmain.LOCATE_FRESH_S + 1
+@@ -38 +38,17 @@ def test_the_locator_returns_a_fresh_address_and_ignores_stale_or_unknown_ones(t
+         srv.server_close()
++
++
++def test_the_address_a_sandbox_reports_itself_comes_first(tmp_path, monkeypatch):
++    """集群做源地址转换时来源地址是节点地址(2026-11-28 现场):沙箱自报的虚拟机地址排在前面,两个都只是候选。"""
++    svc = statesvc.Service(str(tmp_path), KEY, log=lambda m: None)
++    srv = statesvc.ThreadingHTTPServer(("127.0.0.1", 0), statesvc.handler(svc))
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    try:
++        url = "http://127.0.0.1:%d" % srv.server_address[1]
++        monkeypatch.setattr(rs, "local_address", lambda host, port: "198.51.100.79")
++        rs.hello(rs.Client(url, sbxtoken.issue(KEY, "sbx-2", "u1001", "runtime")))
++        addrs, _age = gwmain.state_locator(url, KEY)("sbx-2", "u1001", "runtime")
++        assert addrs == ("198.51.100.79", "127.0.0.1")
++    finally:
++        srv.shutdown()
++        srv.server_close()
+diff --git a/gateway/tests/test_fuyao_router_units.py b/gateway/tests/test_fuyao_router_units.py
+index e9a361d..ea41c73 100644
+--- a/gateway/tests/test_fuyao_router_units.py
++++ b/gateway/tests/test_fuyao_router_units.py
+@@ -47,3 +47,3 @@ def env():
+     fake = FakeOpenSandbox(capacity={"g-run": 3, "g-imp": 1})
+-    envd = FakeEnvd()
++    envd = FakeEnvd(fake, KEY)
+     clock = Clock()
+@@ -195,3 +195,3 @@ def test_a_never_resumed_sandbox_still_falls_back_to_the_platform_address(env):
+ 
+-def test_the_sweeper_leaves_a_resumed_sandbox_alone_until_it_reports(env):
++def test_the_sweeper_leaves_a_resumed_sandbox_alone_until_its_address_is_verified(env):
+     fake, envd, router, clock, *_ = env
+@@ -201,3 +201,4 @@ def test_the_sweeper_leaves_a_resumed_sandbox_alone_until_it_reports(env):
+                          log=logs.append, clock=clock)
+-    fake.boxes[bid]["state"] = "Running"
++    fake.boxes[bid]["state"] = "Running"                          # 恢复了:换了新地址,平台仍回旧地址(别人的)
++    fake.boxes[bid]["old_ip"], fake.boxes[bid]["ip"] = old, "10.244.9.250"
+     fake.boxes[bid]["metadata"]["gsdb-resumed"] = str(int(clock.t))
+@@ -211,5 +212,5 @@ def test_the_sweeper_leaves_a_resumed_sandbox_alone_until_it_reports(env):
+         "收尾不能跑到别人的沙箱里(会放开别人的独占,还会据此删掉本人的沙箱)"
+-    assert sw.sweep()["failed"] == 1 and len([m for m in logs if "还没报到" in m]) == 1, "同一台只提醒一次"
++    assert sw.sweep()["failed"] == 1 and len([m for m in logs if "核实不了地址" in m]) == 1, "同一台只提醒一次"
+     code, body = sw.act("stop", bid)
+-    assert code == 409 and "还没" in body["error"]
++    assert code == 409 and "核实不了" in body["error"]
+     assert sw.act("delete", bid)[0] == 409 and bid in fake.boxes
+@@ -250,2 +251,146 @@ def test_a_failing_locator_falls_back_to_the_platform_address(env):
+ 
++# -- 源地址转换(2026-11-28 现场:Calico 集群把沙箱到状态服务的连接转成了节点地址) ----------------------
++# 状态服务看到的来源地址全是节点地址:网关不能再「有报到地址就用」,地址一律先核实身份(读沙箱里的令牌、验签)。
++
++NODE = "192.0.2.17"
++
++
++def _snat(router):
++    router.locate = lambda sid, user, kind: (NODE, 0.0)
++
++
++def _replica(router):
++    """另一个网关副本:同一个平台、envd、密钥,没有缓存。"""
++    return fr.FuyaoRouter(router.os, router.envd, router.policy, router.key, password_for=router.password_for,
++                          launch_env=router.launch_env, prereq=router.prereq, prober=router.prober, log=router.log,
++                          locate=router.locate, clock=router.clock, sleep=router.sleep)
++
++
++def _waiting(router, user="u1001"):
++    with pytest.raises(poolrouter.PoolWait) as ei:
++        router.target(user)
++    return ei.value.reason
++
++
++def test_under_snat_a_new_sandbox_is_reached_at_the_platform_address_by_every_gateway(env):
++    fake, envd, router, *_ = env
++    _snat(router)
++    t = router.target("u1001")
++    t2 = _replica(router).target("u1001")                          # 另一个副本(没缓存):现场就是这里 503
++    assert t2.host == t.host == fake.ip(t.pod) != NODE
++    assert not [r for r in envd.runs if r[0] == NODE], "不能往节点地址跑启动器"
++
++
++def test_under_snat_a_resumed_sandbox_is_used_at_the_platform_address_once_verified(env):
++    fake, envd, router, *_ = env
++    _snat(router)
++    bid = fake.add({"gsdb-app": "gaussdb-agent", "gsdb-user": "u1001", "gsdb-kind": "runtime", "gsdb-synced": "1",
++                   "gsdb-template": "tpl-run"},
++                   state="Paused")
++    router.prober = lambda host, pw: host == fake.ip(bid) and pw == "pw-u1001"
++    t = router.target("u1001")
++    assert t.pod == bid and t.host == fake.ip(bid) != NODE
++    assert NODE in envd.reads, "报到地址也是候选,但核实不过"
++    assert "gsdb-resumed-synced" not in fake.boxes[bid]["metadata"], "找到之后清掉「恢复前已回写」:之后可能有新内容"
++    assert not envd.runs
++
++
++def test_under_snat_with_a_stale_platform_address_a_resumed_sandbox_synced_before_pause_is_rebuilt(env):
++    fake, envd, router, clock, logs, _ = env
++    bid, old, probed = _victim_on_the_old_address(fake, envd, router)
++    _snat(router)
++    fake.boxes[bid]["metadata"].update({"gsdb-synced": "1", "gsdb-template": "tpl-run"})   # 当前版(不触发换版重建)
++    assert _waiting(router) == "address_stale"                     # 恢复;报到地址是节点、平台地址上是别人
++    assert bid in fake.boxes and fake.boxes[bid]["metadata"]["gsdb-resumed-synced"] == "1"
++    clock.t += fr.RESUME_LOCATE_GRACE_S
++    router.prober = lambda host, pw: (probed.append((host, pw)), envd.prober(host, pw))[1]
++    assert _waiting(router) == "starting" and bid not in fake.boxes, "宽限期过了:暂停前已回写,删掉重建"
++    t = router.target("u1001")
++    assert t.pod != bid and t.host == fake.ip(t.pod)
++    assert not [p for p in probed if p[0] in (old, NODE)], "口令没送到别人的沙箱或节点地址"
++    assert not [r for r in envd.runs if r[0] in (old, NODE)]
++    assert any("删掉重建" in m for m in logs)
++
++
++def test_under_snat_the_address_a_resumed_sandbox_reports_itself_finds_it_without_a_rebuild(env):
++    """沙箱自报地址(2026-11-30):来源地址是节点、平台又回旧地址时,靠自报的虚拟机地址核实后直接找到,不删掉重建。"""
++    fake, envd, router, clock, logs, _ = env
++    bid, old, probed = _victim_on_the_old_address(fake, envd, router)
++    fake.boxes[bid]["metadata"].update({"gsdb-synced": "1", "gsdb-template": "tpl-run"})
++    router.locate = lambda sid, user, kind: ((fake.ip(sid), NODE), 0.0) if sid == bid else None
++    envd.ready.add("10.244.9.10")                                  # 占位:真正的地址在恢复后才知道
++    router.prober = lambda host, pw: (probed.append((host, pw)), host == fake.ip(bid) and pw == "pw-u1001")[1]
++    t = router.target("u1001")
++    assert t.pod == bid and t.host == fake.ip(bid) not in (old, NODE), "恢复后用自报地址找到了,没有删掉重建"
++    assert bid in fake.boxes and not any("删掉重建" in m for m in logs)
++    assert not [p for p in probed if p[0] in (old, NODE)]
++
++
++def test_a_resumed_sandbox_not_synced_before_pause_is_never_rebuilt(env):
++    fake, envd, router, clock, *_ = env
++    bid, old, probed = _victim_on_the_old_address(fake, envd, router)
++    _snat(router)
++    fake.boxes[bid]["metadata"].update({"gsdb-synced": "0", "gsdb-template": "tpl-run"})
++    assert _waiting(router) == "address_stale"
++    clock.t += fr.RESUME_LOCATE_GRACE_S * 10
++    assert _waiting(router) == "address_stale" and bid in fake.boxes, "暂停前没回写成:删了会丢数据,只等"
++    assert not [p for p in probed if p[0] in (old, NODE)]
++
++
++def test_a_resumed_sandbox_found_once_is_never_rebuilt_even_if_it_cannot_be_found_later(env):
++    fake, envd, router, clock, *_ = env
++    bid = fake.add({"gsdb-app": "gaussdb-agent", "gsdb-user": "u1001", "gsdb-kind": "runtime", "gsdb-synced": "1",
++                   "gsdb-template": "tpl-run"},
++                   state="Paused")
++    router.prober = lambda host, pw: host == fake.ip(bid) and pw == "pw-u1001"
++    assert router.target("u1001").pod == bid                       # 找到了:之后用户可能写了新内容
++    envd.down.add(fake.ip(bid))                                    # 后来连不上了(网络抖动等),网关也重启了
++    clock.t += fr.RESUME_LOCATE_GRACE_S * 10
++    assert _waiting(_replica(router)) == "address_stale" and bid in fake.boxes, "找到过的不能当「删了不丢」处理"
++
++
++def test_a_never_resumed_sandbox_is_not_reached_at_a_platform_address_that_hosts_another_sandbox(env):
++    fake, envd, router, _clock, logs, _ = env
++    mine = fake.add({"gsdb-app": "gaussdb-agent", "gsdb-user": "u1001", "gsdb-kind": "runtime"})
++    other = fake.add({"gsdb-app": "gaussdb-agent", "gsdb-user": "u2002", "gsdb-kind": "runtime"})
++    fake.stale_after_resume, fake.boxes[mine]["old_ip"] = True, fake.ip(other)   # 平台给的是别人的地址
++    envd.ready.update({fake.ip(mine), fake.ip(other)})
++    probed = []
++    router.prober = lambda host, pw: (probed.append((host, pw)), envd.prober(host, pw))[1]
++    router.locate = lambda sid, user, kind: None
++    assert _waiting(router) == "address_stale" and _waiting(router) == "address_stale"
++    assert not [p for p in probed if p[0] == fake.ip(other)], "核实出那里是别人的沙箱:不发口令"
++    assert len([m for m in logs if "地址上是别的沙箱" in m]) == 1, "等待时反复重试,只记一次"
++    router.locate = lambda sid, user, kind: (fake.ip(mine), 0.0) if sid == mine else None
++    assert _replica(router).target("u1001").host == fake.ip(mine)
++
++
++def test_the_sweeper_removes_a_resumed_sandbox_that_cannot_be_found_and_was_synced_before_pause(env):
++    fake, envd, router, clock, *_ = env
++    bid, old, probed = _victim_on_the_old_address(fake, envd, router)
++    _snat(router)
++    fake.boxes[bid]["metadata"].update({"gsdb-synced": "1", "gsdb-template": "tpl-run"})   # 当前版(不触发换版重建)
++    _waiting(router)                                               # 用户来过一次,恢复了,但找不到
++    clock.t += 601
++    for b in fake.boxes.values():
++        if b["metadata"].get("gsdb-user") == "u2002":
++            b["metadata"]["gsdb-active"] = str(int(clock.t))
++    out = _sweeper(router, clock).sweep()
++    assert out["deleted"] == 1 and bid not in fake.boxes, "不删就一直占着名额"
++    assert not [r for r in envd.runs if r[0] in (old, NODE)]
++
++
++def test_a_token_signed_with_another_key_does_not_identify_the_sandbox(env):
++    fake, envd, router, *_ = env
++    t = router.target("u1001")
++    s = router.mine("u1001", "runtime")[0]
++    assert router.identify(t.host, s) == fr.ID_MATCH
++    envd.tokens[t.pod] = sbxtoken.issue(b"x" * 32, t.pod, "u1001", "runtime")
++    assert router.identify(t.host, s) == fr.ID_OTHER
++    envd.tokens[t.pod] = sbxtoken.issue(KEY, t.pod, "u2002", "runtime")
++    assert router.identify(t.host, s) == fr.ID_OTHER, "签名对但不是本人的"
++    envd.down.add(t.host)
++    assert router.identify(t.host, s) == fr.ID_UNREACHABLE
++
++
+ def test_concurrent_creation_by_two_gateways_keeps_only_the_oldest(env):
+@@ -546,6 +691,8 @@ def test_admin_summary_and_actions(env):
+     assert sw.act("pause", t.pod)[0] == 200 and fake.boxes[t.pod]["state"] == "Paused"
++    fake.stale_after_resume = True                                 # 平台恢复后回旧地址
+     assert sw.act("resume", t.pod)[0] == 200 and fake.boxes[t.pod]["state"] == "Running"
+     assert fake.boxes[t.pod]["metadata"].get("gsdb-resumed"), "运维恢复也先打恢复标记"
+-    assert sw.act("delete", t.pod)[0] == 409 and t.pod in fake.boxes, "恢复后还没报到:地址未知,不收尾不删"
+-    router.locate = lambda sid, user, kind: (fake.ip(sid), 0.0)     # 沙箱报到了
++    assert fake.boxes[t.pod]["metadata"].get("gsdb-resumed-synced") == "1", "暂停前已回写:恢复时记下"
++    assert sw.act("delete", t.pod)[0] == 409 and t.pod in fake.boxes, "核实不了地址:不收尾不删"
++    router.locate = lambda sid, user, kind: (fake.ip(sid), 0.0)     # 沙箱报到了(地址核实得上)
+     code, body = sw.act("delete", t.pod)
+diff --git a/release/pack.py b/release/pack.py
+index 6d902c6..f9cd7e7 100644
+--- a/release/pack.py
++++ b/release/pack.py
+@@ -123,3 +123,5 @@ def compose(tag: str, dist: pathlib.Path, changes: dict, delivery: pathlib.Path,
+                           # 各份增量导完后的正文 md5 与参数:白名单关卡据此推断现场导到了哪一份(2026-11-19)
+-                          "deltas": wl.deltas_from_dir(delivery.parent)}, "history": history}
++                          "deltas": wl.deltas_from_dir(delivery.parent),
++                          # 白名单对齐 SQL(1.5.4 起随包):推断不出导到哪一份时,白名单关卡请现场执行它,不再请现场导出交我方核对
++                          "align": wl.ALIGN if (delivery.parent / wl.ALIGN).is_file() else ""}, "history": history}
+ 
+diff --git a/release/plan.py b/release/plan.py
+index f9675e9..5a5cf97 100644
+--- a/release/plan.py
++++ b/release/plan.py
+@@ -17,3 +17,4 @@ from .package import Package, vkey
+ 
+-TAG = re.compile(r":(agent-v\d+\.\d+\.\d+-oc[\d.]+)(?:@sha256:[0-9a-f]{64})?$")    # 发版台按 digest 钉住的写法也认
++# 发版台按 digest 钉住的写法也认;`-hf<N>` 是只换一个镜像的补丁(如 agent-v1.5.3-oc1.18.27-hf1 网关),算同一版本
++TAG = re.compile(r":(agent-v\d+\.\d+\.\d+-oc[\d.]+)(?:-hf\d+)?(?:@sha256:[0-9a-f]{64})?$")
+ 
+diff --git a/release/steps.py b/release/steps.py
+index 3517154..3c9a93e 100644
+--- a/release/steps.py
++++ b/release/steps.py
+@@ -333,4 +333,7 @@ def step_whitelist(ctx: Ctx) -> None:
+         ctx.sub(2, "done", "%d 条一致" % counts[whitelist.OK])
+-        # 要导哪几份:按白名单本身推断导到了哪里(白名单常常落后于集群版本);推断不出就不猜,请现场导出交给我方核对
++        # 要导哪几份:按白名单本身推断导到了哪里(白名单常常落后于集群版本);推断不出就不猜 ——
++        # 目标包带对齐 SQL(1.5.4 起)时请现场执行它(第二部分点名补哪几条),旧包才请现场导出交给我方核对
+         files, why = whitelist.suggest(deltas, rep.problems, got) if not rep.passed else ([], "")
++        align = (whitelist.align_advice(rep.problems)
++                 if files is None and (pkg.release or {}).get("whitelist", {}).get("align") else "")
+         ctx.share(whitelist={"expected": rep.expected, "counts": counts, "extra": rep.extra,
+@@ -338,3 +341,3 @@ def step_whitelist(ctx: Ctx) -> None:
+                                            "detail": f.detail} for f in rep.problems],
+-                             "suggest": files, "suggest_reason": why,
++                             "suggest": files, "suggest_reason": why, "align": align,
+                              "span_files": ctx.plan.get("whitelist_files") or []})
+@@ -350,2 +353,4 @@ def step_whitelist(ctx: Ctx) -> None:
+                     % (files[0], "、".join(files)), "w")
++        elif files is None and align:
++            ctx.log("推断不出白名单导到了哪一份(%s)。%s" % (why, align), "w")
+         elif files is None:
+diff --git a/release/web/app.js b/release/web/app.js
+index c4d6cf6..f7d52f6 100644
+--- a/release/web/app.js
++++ b/release/web/app.js
+@@ -324,5 +324,7 @@ const MAIN = {
+   whitelist() {
+-    // 要导哪几份(2026-11-19):按白名单本身推断导到了哪里;推断不出就请现场导出交给我方核对,不按集群版本猜
++    // 要导哪几份(2026-11-19):按白名单本身推断导到了哪里,不按集群版本猜;推断不出时目标包带对齐 SQL 就请现场执行它(2026-11-30),
++    // 旧包才请现场导出交给我方核对
+     const wlAdvice = (w, m) => {
+       if (Array.isArray(w.suggest) && w.suggest.length) return `<div class="small" style="margin-top:6px">按核对结果推断,要从 <b class="mono">${esc(w.suggest[0])}</b> 起按顺序导完:${w.suggest.map(esc).join("、")}(一份都不能跳;已经导过的不要重导)。</div>`;
++      if (w.suggest === null && w.align) return `<div class="small" style="margin-top:6px">推断不出白名单导到了哪一份(${esc(w.suggest_reason || "")})。${esc(w.align)}。</div>`;
+       if (w.suggest === null) return `<div class="small" style="margin-top:6px">推断不出白名单导到了哪一份(${esc(w.suggest_reason || "")}):请把白名单导出交给我方核对,不要猜着导${(m.whitelist_files || []).length ? `;按集群版本推算本次涉及的增量:${m.whitelist_files.map(esc).join("、")}` : ""}。</div>`;
+diff --git a/release/whitelist.py b/release/whitelist.py
+index 79660df..05d6eff 100644
+--- a/release/whitelist.py
++++ b/release/whitelist.py
+@@ -267,2 +267,24 @@ def deltas_from_dir(delivery) -> List[dict]:
+ 
++ALIGN = "scripts-align.sql"
++
++
++def align_advice(findings: Iterable[Finding]) -> str:
++    """推断不出导到了哪一份时给白名单团队的做法(2026-11-30):执行目标包里的对齐 SQL —— 第一部分按脚本名更新、整段执行
++    (正文 / 参数不一致的都覆盖成本版),第二部分只补未登记的那几条(点名)。不用再请现场导出白名单交给我方核对。
++    重名、未生效不是对齐 SQL 能解决的,单独点出来。没有能用它解决的问题返回空串。"""
++    fs = list(findings)
++    missing = sorted({f.name for f in fs if f.status == MISSING})
++    manual = sorted({f.name for f in fs if f.status in (DUPLICATE, INVALID)})
++    out = []
++    if any(f.status in (MISSING, CONTENT, PARAMS) for f in fs):
++        second = ("第二部分(补登记)只执行这 %d 条:%s" % (len(missing), "、".join(missing)) if missing
++                  else "第二部分不用执行")
++        out.append("请白名单团队执行本版交付包 k8s.tar.gz 里的 docs/delivery/%s:第一部分(按脚本名更新)整段执行;%s。"
++                   "执行完重新核对,不用按顺序导各份增量,也不用导出白名单交给我方核对" % (ALIGN, second))
++    if manual:
++        out.append("重名 / 未生效的 %d 条(%s)对齐 SQL 解决不了,要白名单团队手工处理:同名的只留一条、is_valid 改为 1"
++                   % (len(manual), "、".join(manual)))
++    return ";".join(out)
++
++
+ def suggest(deltas: List[Mapping], findings: Iterable[Finding], registered: Iterable[Registered]
+diff --git a/scripts/rootspec-overlay.sh b/scripts/rootspec-overlay.sh
+index 45e147b..179500f 100755
+--- a/scripts/rootspec-overlay.sh
++++ b/scripts/rootspec-overlay.sh
+@@ -4,3 +4,4 @@
+ #   重新导出镜像包,用包里的发版台镜像刷新 release.yaml(镜像 digest、sha256)。新包手工部署(docker load)与发版台都能用。
+-#   包里有 Fuyao 模板镜像(<包名>-e2b-<架构>.oci.tar)时一并按新镜像重建 —— 模板里是镜像的整份文件系统,不重建就还是模板规范。
++#   包里有 Fuyao 模板镜像(<包名>-e2b-<架构>[-…].oci.tar)时一并重建 —— 模板里是镜像的整份文件系统,不重建就还是模板规范。
++#   重建是在包里已出的模板镜像上换同样的规范、再压回一层:模板里预装的系统包、文档集、占位文件原样保留,不联网。
+ #
+@@ -94,3 +95,7 @@ done
+ echo "== 3/4 导出新包 $OUT …"
+-ETAR="$PKG/$NAME-e2b-$ARCH.oci.tar"
++# 模板镜像包:标准名或带后缀的补发包(如 -offline),只能有一个
++ETARS=()
++for f in "$PKG/$NAME-e2b-$ARCH.oci.tar" "$PKG/$NAME-e2b-$ARCH"-*.oci.tar; do [ -f "$f" ] && ETARS+=("$f"); done
++[ "${#ETARS[@]}" -le 1 ] || { echo "包里有 ${#ETARS[@]} 个 Fuyao 模板镜像包:只留要注册的那一个" >&2; exit 1; }
++ETAR=${ETARS[0]:-}
+ mkdir -p "$OUT"
+@@ -101,4 +106,6 @@ done
+ docker save "${IMGS[@]}" | gzip -6 > "$OUT/$(basename "$TAR")"
+-if [ -f "$ETAR" ]; then
++if [ -n "$ETAR" ]; then
+   [ -f "$PKG/e2b/docker/Dockerfile.e2b" ] || { echo "包里有 $(basename "$ETAR") 却没有 e2b/docker/Dockerfile.e2b" >&2; exit 1; }
++  grep -q "^ARG RUNTIME_PREP=" "$PKG/e2b/docker/Dockerfile.e2b" \
++    || { echo "e2b/docker/Dockerfile.e2b 是旧版(不能在已出的模板镜像上换规范):用联合仓库 main 的 e2b/ 目录替换" >&2; exit 1; }
+   img_of() { for i in "${IMGS[@]}"; do case "$i" in *"gaussdb-agent-$1:"*) echo "$i"; return ;; esac; done; }
+@@ -106,7 +113,17 @@ if [ -f "$ETAR" ]; then
+   [ -n "$RI" ] && [ -n "$KI" ] && [ -n "$SI" ] || { echo "重建 Fuyao 模板要 runtime、kb-import、kbstd 三个镜像" >&2; exit 1; }
++  # 在已出的模板镜像上加同一层换规范,再按 Dockerfile.e2b 压回一层(RUNTIME_PREP / KBIMPORT_PREP 指向它)。
++  # 不从头重建:从头建要现场 apt-get 装平台要的系统包,现场不通外网(2026-11-28)
++  EIN=()
++  while IFS= read -r i; do EIN+=("$i"); done < <(docker load -i "$ETAR" | sed -n 's/^Loaded image: //p')
++  e2b_of() { for i in "${EIN[@]}"; do case "$i" in *"gaussdb-agent-$1-e2b:"*) echo "$i"; return ;; esac; done; }
+   EIMGS=()
+-  for K in runtime:runtime-e2b kb-import:kbimport-e2b; do
+-    T="gaussdb-agent-${K%%:*}-e2b:${RI##*:}"
+-    docker build -q --platform "linux/$ARCH" -f "$PKG/e2b/docker/Dockerfile.e2b" --target "${K#*:}" \
+-      --build-arg "RUNTIME_IMAGE=$RI" --build-arg "KBIMPORT_IMAGE=$KI" --build-arg "KBSTD_IMAGE=$SI" -t "$T" "$CTX" >/dev/null
++  for K in runtime:runtime-e2b:RUNTIME_PREP kb-import:kbimport-e2b:KBIMPORT_PREP; do
++    k=${K%%:*}; rest=${K#*:}; target=${rest%%:*}; prep=${rest#*:}
++    SRC=$(e2b_of "$k"); [ -n "$SRC" ] || { echo "$(basename "$ETAR") 里没有 gaussdb-agent-$k-e2b 镜像" >&2; exit 1; }
++    docker build -q --platform "linux/$ARCH" --build-arg "BASE=$SRC" -t "$SRC-rootspec-src" "$CTX" >/dev/null
++    T="gaussdb-agent-$k-e2b:${RI##*:}"
++    docker build -q --platform "linux/$ARCH" -f "$PKG/e2b/docker/Dockerfile.e2b" --target "$target" \
++      --build-arg "RUNTIME_IMAGE=$RI" --build-arg "KBIMPORT_IMAGE=$KI" --build-arg "KBSTD_IMAGE=$SI" \
++      --build-arg "$prep=$SRC-rootspec-src" -t "$T" "$CTX" >/dev/null
++    docker rmi "$SRC-rootspec-src" >/dev/null || echo "  (中间镜像 $SRC-rootspec-src 没删掉,可手工 docker rmi)"
+     EIMGS+=("$T")

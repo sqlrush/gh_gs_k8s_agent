@@ -331,12 +331,15 @@ def step_whitelist(ctx: Ctx) -> None:
         ctx.sub(1, "done", "已读取")
         counts = rep.counts()
         ctx.sub(2, "done", "%d 条一致" % counts[whitelist.OK])
-        # 要导哪几份:按白名单本身推断导到了哪里(白名单常常落后于集群版本);推断不出就不猜,请现场导出交给我方核对
+        # 要导哪几份:按白名单本身推断导到了哪里(白名单常常落后于集群版本);推断不出就不猜 ——
+        # 目标包带对齐 SQL(1.5.4 起)时请现场执行它(第二部分点名补哪几条),旧包才请现场导出交给我方核对
         files, why = whitelist.suggest(deltas, rep.problems, got) if not rep.passed else ([], "")
+        align = (whitelist.align_advice(rep.problems)
+                 if files is None and (pkg.release or {}).get("whitelist", {}).get("align") else "")
         ctx.share(whitelist={"expected": rep.expected, "counts": counts, "extra": rep.extra,
                              "problems": [{"name": f.name, "status": f.status, "label": whitelist.LABELS[f.status],
                                            "detail": f.detail} for f in rep.problems],
-                             "suggest": files, "suggest_reason": why,
+                             "suggest": files, "suggest_reason": why, "align": align,
                              "span_files": ctx.plan.get("whitelist_files") or []})
         if rep.passed:
             ctx.sub(3, "done", "%d/%d" % (rep.expected, rep.expected))
@@ -348,6 +351,8 @@ def step_whitelist(ctx: Ctx) -> None:
         if files:
             ctx.log("按核对结果推断,白名单团队要从 %s 起按顺序导完:%s(一份都不能跳;已经导过的不要重导)"
                     % (files[0], "、".join(files)), "w")
+        elif files is None and align:
+            ctx.log("推断不出白名单导到了哪一份(%s)。%s" % (why, align), "w")
         elif files is None:
             ctx.log("推断不出白名单导到了哪一份(%s):请把白名单导出交给我方核对,不要猜着导" % why, "w")
         ctx.sub(3, "waiting", msg)

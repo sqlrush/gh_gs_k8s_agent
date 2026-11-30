@@ -354,8 +354,8 @@ class FuyaoRouter:
         plat = self.os.address(s.id)
         if self.identify(plat, s) != ID_OTHER:
             return plat
-        rep = self._reported(s, user, kind, since=None)
-        found = bool(rep) and rep != plat and self.identify(rep, s) == ID_MATCH
+        found = next((r for r in self._reported(s, user, kind, since=None)
+                      if r != plat and self.identify(r, s) == ID_MATCH), "")
         with self._lock:
             first = s.id not in self._noted
             self._noted.add(s.id)
@@ -363,14 +363,11 @@ class FuyaoRouter:
             self.log("Fuyao:平台给沙箱 %s 的地址上是别的沙箱,%s" % (s.id, "改用它报到时的地址(已核实)" if found
                                                               else "报到地址也核实不了,先不碰它"))
         if found:
-            return rep
+            return found
         raise AddressUnknown(s.id)
 
     def _resumed_address(self, s: osb.Sandbox, user: str, kind: str, resumed_at: float) -> str:
-        cands: List[str] = []
-        rep = self._reported(s, user, kind, since=resumed_at)
-        if rep:
-            cands.append(rep)
+        cands: List[str] = list(self._reported(s, user, kind, since=resumed_at))
         try:
             plat = self.os.address(s.id)
         except osb.OpenSandboxError as exc:
@@ -386,21 +383,22 @@ class FuyaoRouter:
                 return host
         raise AddressUnknown(s.id)
 
-    def _reported(self, s: osb.Sandbox, user: str, kind: str, since: Optional[float]) -> Optional[str]:
-        """状态服务最近看到这台沙箱报到的来源地址;since:只认这个时刻之后的(恢复之前的报到是旧地址)。"""
+    def _reported(self, s: osb.Sandbox, user: str, kind: str, since: Optional[float]) -> List[str]:
+        """这台沙箱报到时的候选地址:自报地址在前、来源地址在后(locate 也可以只回一个地址);
+        since:只认这个时刻之后的(恢复之前的报到是旧地址)。都只是候选,调用方核实身份才用。"""
         if self.locate is None or not user:
-            return None
+            return []
         try:
             got = self.locate(s.id, user, kind)
         except Exception as exc:                    # noqa: BLE001 —— 状态服务问不到:只是少一个候选
             self.log("Fuyao:向状态服务问沙箱 %s 的地址失败:%s" % (s.id, exc))
-            return None
+            return []
         if not got:
-            return None
+            return []
         addr, age = got
         if since is not None and age > max(self.clock() - since, 0.0):
-            return None
-        return addr
+            return []
+        return [addr] if isinstance(addr, str) else [a for a in addr if a]
 
     def identify(self, host: str, s: osb.Sandbox) -> str:
         """这个地址上是不是这台沙箱:经 envd 读启动器写下的沙箱令牌(root 才能读写),用网关的密钥验签,

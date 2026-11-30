@@ -33,6 +33,8 @@ import coltypes  # noqa: E402
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import compat  # noqa: E402
+from common import limits  # noqa: E402
+from common import proccall  # noqa: E402
 from common import cli  # noqa: E402
 from common import exec_db  # noqa: E402
 from common import reports  # noqa: E402
@@ -115,6 +117,8 @@ class TuneResult:
     verified_indexes: list = field(default_factory=list)
     index_verify_note: str = ""
     derivation_report: str = ""
+    # 这次做不到的事(common/limits.py 的条目),报告末尾「## 限制说明」原样列出,模型原样转达
+    limits: tuple = ()
     # 运行态计划(GaussDB 私有 gs_get_explain):按 sql_id 找到正在执行的会话时才有;
     # 没有时 runtime_note 说明原因(openGauss 为空串——它本来就没有这个函数)。
     runtime_plan: str = ""
@@ -168,9 +172,10 @@ _NO_HYPOPG_BODY = (
 #   白名单    压根没有直连通道 —— 那句话在现场环境不是建议，是噪音，
 #             还会把人往「绕过白名单」的方向引。这边只能是人工验证。
 _HYPOPG_HINT_DIRECT = "需要 hypopg 背书请改用 driver: psycopg2 的连接重跑。"
+# 白名单这边不再说「没有可切换的选项」:讲清真实原因、要开放什么、开放后能做到什么(2026-11-30 口径,common/limits.py)
 _HYPOPG_HINT_WHITELIST = (
-    "本次走的是白名单访问路径（只执行预注册脚本、每次调用独立连接），"
-    "该能力在这套部署里不提供 —— 没有可切换的选项，索引建议以人工验证为准。"
+    "本次走的是白名单访问路径(只执行预注册脚本、每次调用独立连接)。在中间件团队开放之前,"
+    "索引建议的收益以代价推演的估算与人工验证为准;做不到的原因与开放条件见文末「限制说明」。"
 )
 
 # 兼容旧名：降级标注不能丢，tests/test_degrade_contract_units.py 钉着它。
@@ -331,11 +336,49 @@ def _with_root_causes(ev, original_sql: str):
     return replace(ev, findings=list(causes) + list(ev.findings)) if causes else ev
 
 
+class ProcCallRouted(Exception):
+    """这条 SQL 只是在调用一个存储过程 / 表函数:交给存储过程调优(确定性结论,不是失败)。"""
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.name = name
+
+
+def route_report(name: str, sql_id: str = "") -> str:
+    return ("# SQL Tune — 这条 SQL 是在调用存储过程 / 表函数,改用存储过程调优\n\n"
+            + (f"- SQL_ID: `{sql_id}`\n" if sql_id else "")
+            + f"- 调用的对象: `{name}`\n"
+            "- 原因: 耗时在这个过程 / 函数里面执行的 SQL 上。SQL 调优看到的只是「一次调用」,看不到里面的语句,"
+            "给不出有用的执行计划与优化建议。\n"
+            f"- 下一步: 对 `{name}` 做存储过程调优(gaussdb-proctune 的 collect),它会拆开过程体里的 SQL 逐条分析。"
+            "需要的话先问用户这次调用通常传什么参数。\n")
+
+
+def route_json(name: str, sql_id: str = "") -> dict:
+    return {"routed_to": "gaussdb-proctune", "procedure": name, "sql_id": sql_id}
+
+
+def _stale_limits(ev) -> list:
+    """统计信息陈旧的表 → 限制说明里请 DBA ANALYZE(与代价推演的新鲜度判据同一套,catalog.freshness_report)。"""
+    try:
+        verdicts = catalog.from_evidence(ev).freshness_report([t.name for t in ev.tables])
+    except Exception:                    # noqa: BLE001 —— 判不出新鲜度时推演那一节会写原因,这里不重复
+        return []
+    stale = [v for v in verdicts if not v.fresh]
+    if not stale:
+        return []
+    return [("stale_stats", {"tables": "、".join(v.table for v in stale),
+                             "detail": ";".join("%s:%s" % (v.table, v.reason) for v in stale)})]
+
+
 def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
           sql_id: str = "", source: str = "", schema: str = "") -> TuneResult:
     verdict = systables.system_verdict(original_sql)
     if verdict.is_system:
         raise systables.SystemSQLSkipped(verdict.system_objects)
+    called = proccall.called_procedure(original_sql)
+    if called:
+        raise ProcCallRouted(called)
     types = coltypes.infer_types(runner, original_sql, schema=schema)
     sub = substitute(original_sql, binds, types=types)
     coltypes.validate_binds(sub.substitutions, types)
@@ -364,11 +407,12 @@ def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
     # 推演两条路径都跑：直连路径也要它。hypopg 只回答「加了索引之后代价多少」，
     # 回答不了「当前这个代价是怎么来的」—— 后者才是让人能复核结论的那部分。
     deriv = _derivation_report(runner, db, sub.sql, ev)
+    lims = (["index_measure"] if db is None and getattr(runner, "whitelist_only", False) else []) + _stale_limits(ev)
 
     return TuneResult(original_sql=original_sql, substitution=sub, evidence=ev,
                       sql_id=sql_id, source=source, schema=schema,
                       verified_indexes=verified, index_verify_note=note,
-                      derivation_report=deriv)
+                      derivation_report=deriv, limits=tuple(lims))
 
 
 def _with_note(exc: Exception, note: str) -> Exception:
@@ -551,6 +595,7 @@ def sqltune_report(tr: TuneResult) -> str:
 
     if tr.derivation_report:
         out += tr.derivation_report
+    out += limits.section(getattr(tr, "limits", ()))
     return out
 
 
@@ -601,6 +646,7 @@ def _to_jsonable(tr: TuneResult) -> dict:
         "verified_indexes": [c.__dict__ for c in tr.verified_indexes],
         "index_verify_note": tr.index_verify_note,
         "derivation_report": tr.derivation_report,
+        "limits": limits.section(getattr(tr, "limits", ())),
         "runtime_plan": getattr(tr, "runtime_plan", ""),
         "runtime_plan_pid": getattr(tr, "runtime_plan_pid", 0),
         "runtime_note": getattr(tr, "runtime_note", ""),
@@ -667,7 +713,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             # 按 sql_id 取的 SQL 此刻还没到手，守卫挪到取回之后（_tune 里）。
             # 直接给的 SQL 现在就能校验，早报错早收工。
             if not has_id:
+                if proccall.called_procedure(sql_text):
+                    raise ProcCallRouted(proccall.called_procedure(sql_text))
                 _guard_sql(sql_text, args.analyze)
+    except ProcCallRouted as exc:
+        print(json.dumps(route_json(exc.name), ensure_ascii=False, indent=2) if args.format == "json"
+              else route_report(exc.name), end="\n" if args.format == "json" else "")
+        return 0
     except (common.ConfigError, common.CredentialError, common.DBError,
             ExplainNotAllowed, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -694,6 +746,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         else:
             print(compat.report_line(runner) + sqltune_report(tr), end="")
         archive_tune(payload)
+        return 0
+    except ProcCallRouted as exc:
+        # 调用存储过程 / 表函数的 SQL:改道是确定性结论,不是失败——exit 0
+        sid = args.sql_id if has_id else ""
+        print(json.dumps(route_json(exc.name, sid), ensure_ascii=False, indent=2) if args.format == "json"
+              else route_report(exc.name, sid), end="\n" if args.format == "json" else "")
         return 0
     except systables.SystemSQLSkipped as exc:
         # 策略性跳过是确定性结论,不是失败——exit 0,免得现场 agent 当错误反复重试。

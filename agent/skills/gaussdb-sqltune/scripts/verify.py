@@ -7,9 +7,12 @@ hypothetical indexes (gs_index_advise auto-discovery and/or explicit DDLs).
 
 Both --original and --rewrite must be fully executable SQL (no placeholders).
 
+没有原始会话(经中间件)时只比估算代价(2026-11-30):两条 SQL 各经已登记的 sqltune.plan_json / plan_yaml 模板
+EXPLAIN 一次(只出估算计划、不执行),给出代价前后对比;结果是否一致、索引组合做不了,原因写进「限制说明」。
+
 Usage:
     verify.py -c <conn> --original '<sql>' --rewrite '<sql>' [--no-equiv]
-              [--auto-index] [--index 'CREATE INDEX ...' ...] [--format json]
+              [--auto-index] [--index 'CREATE INDEX ...' ...] [--schema <schema>] [--format json]
 """
 from __future__ import annotations
 
@@ -32,33 +35,30 @@ import common  # noqa: E402
 import systables  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import limits  # noqa: E402
+from common.grmp.hints import ensure_hint  # noqa: E402
+from common.grmp.statement import ensure_explainable, is_read_only  # noqa: E402
 from cost import explain_cost, quote_columns, quote_ident, quote_sql_literal  # noqa: E402
-from evidence import is_dml  # noqa: E402
+from evidence import explain_json_via_script, explain_plan_via_script, is_dml  # noqa: E402
+import plantree  # noqa: E402
 import rewritediff  # noqa: E402
 from sqlfetch import count_placeholders  # noqa: E402
 
 # CREATE INDEX ... WITH (parallel_workers=N) —— openGauss 的并行建索引开关。
 _PARALLEL_BUILD_RE = re.compile(r"(?i)\bparallel_workers\s*=")
 
-# **本脚本一条 SQL 都迁不到 scripts/registry/。** 它做的三件事都以用户临时
-# 给的 SQL 为输入：
+# 有原始会话时做全套(下面三件事);没有会话(中间件)时只做第一件的「估算」那一半 —— 两条 SQL 各递进已登记的
+# EXPLAIN 模板(sqltune.plan_json / plan_yaml,只读、单语句、ANALYZE false,与代价推演同一条口子),见 cost_only。
+# 下面是当初的说明,三件事里后两件现在仍然只有原始会话能做:
+#
+# 它做的三件事都以用户临时给的 SQL 为输入：
 #
 #   EXPLAIN --original / --rewrite   任意 SQL，每次都不同，注册不进白名单
 #   md5 行哈希等价性校验              把用户 SQL 包进子查询，同上
 #   hypopg 组合验证                   还额外要求跨语句的持久会话
 #
-# 所以它整体走 access.session_for()：一条原始会话，拿不到就在入口失败。
-# 不注册「EXPLAIN {{user_sql}}」这类直通脚本 —— 那等于给白名单开一个通用
-# 入口，任何 SQL 都能从这一条进去。是否开这个口子属于行方的安全策略决策。
-_SESSION_REQUIRED = (
-    "verify 的输入是用户给的任意 SQL（--original / --rewrite），"
-    "要对它们做 EXPLAIN、行哈希比对、hypopg 组合验证 —— "
-    "三件事都无法表达成预注册脚本，其中 hypopg 还要求跨语句的持久会话。\n"
-    "**该能力在白名单模型下不可用。**\n"
-    "可选做法：为这类诊断保留一条直连通道（driver: psycopg2），"
-    "或在现场环境不提供改写验证能力 —— 但那样就不能再向用户呈现"
-    "任何「已验证」的改写结论，未经验证的建议一律归入「未验证想法」。"
-)
+# 有原始会话(access.session_for)时三件都做;拿不到(中间件每次调用独立连接)时改走 cost_only:
+# 只做第一件的估算部分,经已登记的只读 EXPLAIN 模板(带注入守卫、ANALYZE false),后两件写进限制说明。
 
 MIN_SPEEDUP = 1.3
 _EQUIV_TIMEOUT_MS = 30000
@@ -78,6 +78,20 @@ class RewriteVerdict:
     diff: str = ""
     orig_plan: str = ""
     new_plan: str = ""
+
+
+@dataclass(frozen=True)
+class CostOnlyVerdict:
+    """经中间件只比估算代价:没有执行 SQL,结果是否一致没有核对。passed = 估算代价下降达标。"""
+    orig_cost: float
+    new_cost: float
+    speedup: float
+    passed: bool = False
+    reason: str = ""
+    diff: str = ""
+    orig_plan: str = ""
+    new_plan: str = ""
+    index_requested: bool = False      # 要了索引组合:做不了,写进限制说明
 
 
 @dataclass(frozen=True)
@@ -275,6 +289,54 @@ def verify_combined(db, orig_sql: str, rewrite_sql: str, explicit_indexes: list[
                            rewritediff.sql_diff(orig_sql, rewrite_sql), orig_plan, combo_plan)
 
 
+def _guard_middleware(sql: str) -> None:
+    """递进 EXPLAIN 模板前的两道守卫:单语句 + 注入检查;只读(现场中间件只受理只读语句的执行计划)。"""
+    ensure_explainable(sql, analyze=False)
+    if not is_read_only(sql):
+        raise ValueError("经中间件只能比较只读语句的执行计划,这条不是只读语句;写语句的改写请在测试环境核对")
+
+
+def _plan_cost(runner, sql: str, schema: str) -> float:
+    return plantree.parse(explain_json_via_script(runner, sql, schema)).total_cost
+
+
+def cost_only(runner, orig_sql: str, rewrite_sql: str, schema: str = "",
+              min_speedup: float = MIN_SPEEDUP, index_requested: bool = False) -> CostOnlyVerdict:
+    """没有原始会话时的改写对比:两次 EXPLAIN(估算,不执行),比总代价。"""
+    min_speedup = max(min_speedup, 1.0)
+    _precheck(orig_sql, rewrite_sql, "rewrite")
+    for s in (orig_sql, rewrite_sql):
+        _guard_middleware(s)
+    orig_cost = _plan_cost(runner, orig_sql, schema)
+    if orig_cost <= 0:
+        raise ValueError(f"verify rewrite: orig cost {orig_cost} <= 0, cannot compare")
+    new_cost = _plan_cost(runner, rewrite_sql, schema)
+    speedup = orig_cost / new_cost if new_cost > 0 else float("inf")
+    passed = speedup >= min_speedup
+    reason = "" if passed else f"估算代价只降到原来的 1/{speedup:.2f},不到 {min_speedup:.1f}×"
+    orig_plan = explain_plan_via_script(runner, orig_sql, False, schema)[0]
+    new_plan = explain_plan_via_script(runner, rewrite_sql, False, schema)[0]
+    return CostOnlyVerdict(orig_cost=orig_cost, new_cost=new_cost, speedup=speedup, passed=passed, reason=reason,
+                           diff=rewritediff.sql_diff(orig_sql, rewrite_sql), orig_plan=str(orig_plan),
+                           new_plan=str(new_plan), index_requested=index_requested)
+
+
+def cost_only_report(v: CostOnlyVerdict) -> str:
+    sb = ["## Rewrite Cost Comparison(经中间件:只比估算代价,没有执行 SQL)\n",
+          f"- Original cost: {v.orig_cost:.2f}",
+          f"- Rewrite cost: {v.new_cost:.2f}",
+          f"- Speedup: {v.speedup:.2f}×\n"]
+    if v.passed:
+        sb.append(f"✅ COST-PASS:估算代价下降达标(≥{MIN_SPEEDUP}×)。结果是否与原 SQL 一致没有核对,原因见「限制说明」")
+    else:
+        sb.append(f"❌ COST-REJECT:{v.reason}")
+    if v.index_requested:
+        sb.append("\n要求的索引组合这次没有做,原因见「限制说明」;上面只是改写本身的代价对比。")
+    sb.append("\n" + rewritediff.comparison_md(v.diff, v.orig_plan, v.new_plan))
+    items = ["result_equivalence"] + (["index_measure"] if v.index_requested else [])
+    return "\n".join(sb) + "\n" + limits.section(items)
+
+
 def verify_report(v: RewriteVerdict) -> str:
     sb = ["## Rewrite Verification\n",
           f"- Original cost: {v.orig_cost:.2f}",
@@ -345,6 +407,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="discover & combine indexes via gs_index_advise on the rewrite")
     ap.add_argument("--index", action="append", default=[],
                     help="explicit CREATE INDEX DDL to combine (repeatable)")
+    ap.add_argument("--schema", default="", help="表名不带 schema 时按它补全(经中间件取计划时用,与 sqltune 报告里的 Schema 一致)")
     ap.add_argument("--format", choices=["markdown", "json"], default="markdown")
     ap.add_argument("--timeout", type=int, default=None, help="statement timeout (s)")
     args = ap.parse_args(argv)
@@ -359,9 +422,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         # 只读会话，与迁移前的 Database.connect(name) 默认值一致
         db = access.session_for(args.conn)
-    except access.SessionUnavailable as exc:
-        print(f"error: {exc}\n{_SESSION_REQUIRED}", file=sys.stderr)
-        return 2
+    except access.SessionUnavailable:
+        # 中间件:不再整条失败 —— 只比估算代价,做不到的写进限制说明(2026-11-30)
+        return _main_cost_only(args, combined)
     except (common.ConfigError, common.CredentialError, common.DBError,
             access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -385,6 +448,25 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     finally:
         db.close()
+
+
+def _main_cost_only(args, combined: bool) -> int:
+    try:
+        runner = access.for_conn(args.conn, timeout=args.timeout)
+    except (common.ConfigError, common.CredentialError, common.DBError, access.AccessError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        v = cost_only(runner, args.original, args.rewrite, args.schema, MIN_SPEEDUP, index_requested=combined)
+    except (ValueError, RuntimeError, plantree.PlanParseError, common.DBError, access.QueryError) as exc:
+        print(f"error: {ensure_hint(str(exc))}", file=sys.stderr)
+        return 1
+    if args.format == "json":
+        print(json.dumps(dict(_to_dict(v), limits=limits.section(
+            ["result_equivalence"] + (["index_measure"] if combined else []))), ensure_ascii=False, indent=2))
+    else:
+        print(cost_only_report(v), end="")
+    return 0
 
 
 if __name__ == "__main__":
