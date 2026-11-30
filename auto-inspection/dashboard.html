@@ -7,238 +7,361 @@
 <style>
 :root{
   color-scheme:dark;
-  --page:#080d1a;--surface:#131a2e;--surface2:#19223b;--line:rgba(255,255,255,.08);--grid:#232c45;--axis:#38425e;
+  --page:#050a16;--surface:#0e1629;--surface2:#16203a;--line:rgba(255,255,255,.08);--grid:#1f2942;--axis:#38425e;
   --t1:#eef1f8;--t2:#b6bfd3;--t3:#8089a0;
   --accent:#3987e5;--accent-l:#86b6ef;--violet:#9085e9;
   --s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;
   --good:#0ca30c;--warn:#fab219;--serious:#ec835a;--crit:#d03b3b;
 }
 *{box-sizing:border-box}
-body{margin:0;background:
-  radial-gradient(900px 480px at 85% -8%,rgba(57,135,229,.20),transparent 62%),
-  radial-gradient(700px 420px at -5% 12%,rgba(144,133,233,.16),transparent 60%),var(--page);
-  color:var(--t1);font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh}
+body{margin:0;color:var(--t1);font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh;
+  background:
+   radial-gradient(1100px 560px at 50% -6%,rgba(57,135,229,.22),transparent 62%),
+   radial-gradient(760px 460px at 102% 30%,rgba(144,133,233,.14),transparent 60%),
+   radial-gradient(760px 460px at -4% 44%,rgba(25,158,112,.10),transparent 60%),
+   linear-gradient(rgba(255,255,255,.022) 1px,transparent 1px) 0 0/100% 44px,
+   linear-gradient(90deg,rgba(255,255,255,.022) 1px,transparent 1px) 0 0/44px 100%,var(--page)}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;cursor:pointer}
-.wrap{max-width:1480px;margin:0 auto;padding:18px 26px 40px}
+.wrap{max-width:1720px;margin:0 auto;padding:16px 24px 40px}
 
-/* 顶栏与筛选（一行，管住下面所有内容） */
-.top{display:flex;align-items:center;gap:14px;margin-bottom:18px;flex-wrap:wrap}
-.logo{display:flex;align-items:center;gap:11px;font-size:18px;font-weight:700;letter-spacing:.3px;margin-right:6px}
-.logo i{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#3987e5,#9085e9);display:grid;place-items:center;box-shadow:0 6px 18px rgba(57,135,229,.35)}
-.logo i svg{width:18px;height:18px}
-.sel{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:7px 12px;font-size:13.5px;color:var(--t2)}
+/* 顶栏与筛选：一行，管住下面所有内容 */
+.top{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:12px;margin-right:8px}
+.logo i{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#3987e5,#9085e9);display:grid;place-items:center;box-shadow:0 0 0 1px rgba(255,255,255,.14) inset,0 8px 22px rgba(57,135,229,.45)}
+.logo i svg{width:20px;height:20px}
+.logo b{font-size:20px;letter-spacing:1px;background:linear-gradient(90deg,#fff,#a9c8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo small{display:block;font-size:11px;letter-spacing:2.5px;color:var(--t3);margin-top:-3px}
+.sel{display:flex;align-items:center;gap:8px;background:rgba(14,22,41,.8);border:1px solid var(--line);border-radius:11px;padding:7px 12px;font-size:13.5px;color:var(--t2)}
 .sel b{color:var(--t1);font-weight:600}
 .sel svg{width:13px;height:13px;stroke:var(--t3);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.sel .dotk{width:8px;height:8px;border-radius:2px;background:var(--s1)}
+.live{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--t2);border:1px solid rgba(12,163,12,.4);background:rgba(12,163,12,.10);border-radius:99px;padding:5px 12px}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 0 0 rgba(12,163,12,.7);animation:lv 2s infinite}
+@keyframes lv{to{box-shadow:0 0 0 9px rgba(12,163,12,0)}}
 .top .sp{margin-left:auto}
 .ghost{background:transparent;border:1px solid var(--line);border-radius:11px;padding:7px 13px;font-size:13.5px;color:var(--t2)}
-.prim{background:var(--accent);border:0;border-radius:11px;padding:8px 15px;font-size:13.5px;font-weight:600;color:#fff}
+.prim{background:linear-gradient(135deg,#3987e5,#5a78e8);border:0;border-radius:11px;padding:8px 15px;font-size:13.5px;font-weight:600;color:#fff;box-shadow:0 6px 18px rgba(57,135,229,.35)}
 
-.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
-.card{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012)),var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px 20px;min-width:0;position:relative}
-.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
-.h{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-.h h2{margin:0;font-size:15.5px;font-weight:700}
-.h small{color:var(--t3);font-size:12.5px}
-.h .r{margin-left:auto;display:flex;gap:14px;align-items:center;color:var(--t2);font-size:12.5px}
+/* 卡片 */
+.card{position:relative;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012)),var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px 18px;min-width:0}
+.card::before{content:"";position:absolute;left:18px;right:18px;top:-1px;height:1px;background:linear-gradient(90deg,transparent,rgba(134,182,239,.55),transparent)}
+.h{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.h h2{margin:0;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.h h2::before{content:"";width:4px;height:15px;border-radius:2px;background:linear-gradient(#3987e5,#9085e9)}
+.h small{color:var(--t3);font-size:12px}
+.h .r{margin-left:auto;display:flex;gap:12px;align-items:center;color:var(--t2);font-size:12.5px}
+
+.main{display:grid;grid-template-columns:372px minmax(0,1fr) 392px;gap:16px;align-items:stretch}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.col .grow{flex:1}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;margin-top:16px}
+.c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
 
 /* 状态图标 + 文字 */
 .st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .st svg{width:12px;height:12px;flex:none}
-.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;border-radius:7px;padding:2px 8px;background:rgba(255,255,255,.06);color:var(--t1)}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;border-radius:7px;padding:2px 8px;background:rgba(255,255,255,.06);color:var(--t1);white-space:nowrap}
 .pill svg{width:11px;height:11px}
 
-/* 首行 */
-.hero .lab{color:var(--t2);font-size:13.5px}
-.hero .num{display:flex;align-items:baseline;gap:14px;margin:2px 0 14px}
-.hero .num b{font-size:58px;line-height:1.05;font-weight:700;letter-spacing:-1px}
+/* 主数字 */
+.hero .lab{color:var(--t2);font-size:13px}
+.hero .num{display:flex;align-items:baseline;gap:12px;margin:0 0 12px;flex-wrap:wrap}
+.hero .num b{font-size:60px;line-height:1.08;font-weight:700;letter-spacing:-1px;background:linear-gradient(180deg,#fff,#b9d2ff);-webkit-background-clip:text;background-clip:text;color:transparent}
 .hero .num span{color:var(--t2)}
-.delta{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:var(--t1);background:rgba(12,163,12,.14);border:1px solid rgba(12,163,12,.35);border-radius:8px;padding:2px 9px}
+.delta{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--t1);background:rgba(12,163,12,.14);border:1px solid rgba(12,163,12,.35);border-radius:8px;padding:2px 9px}
 .delta svg{width:11px;height:11px}
 .seg{display:flex;gap:2px;height:28px}
 .seg i{font-style:normal;border-radius:4px;display:flex;align-items:center;padding-left:8px;font-size:12.5px;font-weight:700;color:#fff;min-width:6px;cursor:default}
 .seg i.w{color:#0b0b0b}
-.lg{display:flex;gap:18px;flex-wrap:wrap;margin-top:11px;font-size:13px;color:var(--t2)}
+.lg{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;color:var(--t2)}
 .lg b{color:var(--t1);font-weight:600}
-.bym{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;display:grid;grid-template-columns:auto 1fr auto;gap:9px 12px;align-items:center;font-size:13px;color:var(--t2)}
-.bym .mbar{display:flex;gap:2px;height:8px}
-.bym .mbar i{display:block;height:8px;border-radius:2px}
+.lg .li{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.lg .sw{width:10px;height:10px;border-radius:3px;display:inline-block}
+.bym{margin-top:14px;border-top:1px solid var(--line);padding-top:11px;display:grid;grid-template-columns:auto 1fr auto;gap:8px 10px;align-items:center;font-size:12.5px;color:var(--t2)}
+.mbar{display:flex;gap:2px;height:8px}
+.mbar i{display:block;height:8px;border-radius:2px}
 .bym b{color:var(--t1);font-weight:600;font-variant-numeric:tabular-nums}
-.tiles4{display:grid;grid-template-columns:1fr 1fr;gap:16px;height:100%}
-.tile{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012)),var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px 18px}
-.tile .lab{color:var(--t2);font-size:13px;display:flex;align-items:center;gap:8px}
-.tile .lab svg{width:15px;height:15px;stroke:var(--accent-l);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.tile .v{font-size:30px;font-weight:700;line-height:1.3;margin-top:2px}
-.tile .v small{font-size:14px;font-weight:600;color:var(--t2);margin-left:4px}
-.tile .sub{color:var(--t3);font-size:12.5px}
+
+/* 八类检查结果 */
+.cat{display:grid;grid-template-columns:auto 1fr auto;gap:9px 10px;align-items:center;font-size:13px}
+.cat span.nm{color:var(--t1)}
+.cat .tot{font-variant-numeric:tabular-nums;color:var(--t2);text-align:right}
+.cat .tot b{color:var(--t1);font-size:14px}
+.cbar{display:flex;gap:2px;height:10px}
+.cbar i{display:block;height:10px;border-radius:2px;min-width:3px}
+
+/* 结论 */
+.ai{display:flex;flex-direction:column;gap:9px}
+.ai div{display:grid;grid-template-columns:22px 1fr;gap:9px;font-size:13px;color:var(--t2);line-height:1.65}
+.ai i{font-style:normal;width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,rgba(57,135,229,.35),rgba(144,133,233,.35));border:1px solid rgba(134,182,239,.4);color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center;margin-top:1px}
+.ai b{color:var(--t1);font-weight:600}
+.ainote{margin-top:10px;font-size:11.5px;color:var(--t3);border-top:1px solid var(--line);padding-top:8px}
+
+/* 指标小卡 */
+.kp{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{position:relative;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.012)),var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px 14px;overflow:hidden}
+.tile::after{content:"";position:absolute;right:-26px;top:-26px;width:84px;height:84px;border-radius:50%;background:radial-gradient(circle,rgba(57,135,229,.28),transparent 68%)}
+.tile .lab{color:var(--t2);font-size:12.5px;display:flex;align-items:center;gap:7px}
+.tile .lab svg{width:14px;height:14px;stroke:var(--accent-l);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tile .v{font-size:27px;font-weight:700;line-height:1.3}
+.tile .v small{font-size:13px;font-weight:600;color:var(--t2);margin-left:3px}
+.tile .sub{color:var(--t3);font-size:11.5px;line-height:1.5}
 .tile .sub b{color:var(--t2);font-weight:600}
 
-/* 架构图 */
-.mods{display:grid;grid-template-columns:84fr 106fr 78fr;gap:14px}
-.mod{background:rgba(255,255,255,.025);border:1px solid var(--line);border-radius:14px;padding:12px 14px 14px}
-.mod h3{margin:0;font-size:14px;display:flex;align-items:baseline;gap:8px}
-.mod h3 small{color:var(--t3);font-weight:500;font-size:12px}
-.mod .cnt{display:flex;gap:10px;margin:6px 0 10px;font-size:12px;color:var(--t2);flex-wrap:wrap}
-.tg{display:grid;grid-template-columns:repeat(auto-fill,20px);gap:4px}
-.tg button{width:20px;height:20px;border-radius:5px;border:0;padding:0;font-size:10.5px;line-height:20px;font-weight:800;color:#fff;background:var(--k)}
-.tg button.n{background:#1f7a3a}
-.tg button.w{color:#0b0b0b}
-.tg button.tp{box-shadow:0 0 0 2px var(--surface),0 0 0 3.5px #eef1f8}
-.tg button:hover,.tg button:focus-visible{outline:2px solid #fff;outline-offset:1px}
-.tg button.on{outline:2px solid var(--accent-l);outline-offset:1px}
-.focus{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
-.fc{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
-.fc .t{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px}
-.fc .t small{color:var(--t3);font-weight:500}
-.fc .why{font-size:12.5px;color:var(--t2);margin-top:8px}
-.fc svg.net{width:100%;height:auto;display:block;margin-top:8px}
+/* 拓扑全景 */
+.topo{display:flex;flex-direction:column}
+.tabs{display:flex;gap:4px;background:rgba(255,255,255,.05);border-radius:10px;padding:3px}
+.tabs button{border:0;background:transparent;border-radius:8px;padding:5px 12px;font-size:12.5px;color:var(--t2);white-space:nowrap}
+.tabs button.on{background:var(--surface2);color:var(--t1);font-weight:600;box-shadow:inset 0 0 0 1px rgba(134,182,239,.35)}
+.tstat{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+.tstat span{font-size:12.5px;color:var(--t2);background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:99px;padding:3px 11px}
+.tstat b{color:var(--t1);font-weight:700;margin-right:3px}
+.stage{position:relative;flex:1;min-height:560px;display:grid;place-items:center;overflow:hidden}
+.scan{position:absolute;width:min(92%,820px);aspect-ratio:1;border-radius:50%;background:conic-gradient(from 0deg,rgba(57,135,229,0) 0,rgba(57,135,229,0) 72%,rgba(57,135,229,.16) 100%);animation:sp 10s linear infinite;pointer-events:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+#topo{position:relative;width:100%;max-width:900px;height:auto;display:block}
+.rg{fill:none;stroke:#1c2743;stroke-width:1}
+.trunk{stroke:#3987e5;stroke-width:2;opacity:.6}
+.branch{stroke:#6f8fd0;stroke-width:.6;opacity:.14}
+.sec{fill:none;stroke:#31456f;stroke-width:1.4}
+.rep{stroke-width:1.05;fill:none}
+.rep.sync{stroke:#2fae66;opacity:.8}
+.rep.async{stroke:#fab219;stroke-dasharray:2.6 2;opacity:.9}
+.rep.broken{stroke:#ff5a5a;stroke-dasharray:1.6 2.2;opacity:1;stroke-width:1.4}
+.n{stroke:#0e1629;stroke-width:.8}
+.n.good{fill:#27935a}.n.warn{fill:#fab219}.n.serious{fill:#ec835a;filter:drop-shadow(0 0 3px rgba(236,131,90,.9))}.n.crit{fill:#ff4d4d;filter:drop-shadow(0 0 5px rgba(255,77,77,1))}
+.pulse{fill:none;stroke:#ff5a5a;stroke-width:1.2;transform-box:fill-box;transform-origin:center;animation:pl 1.9s ease-out infinite}
+@keyframes pl{from{transform:scale(1);opacity:.95}to{transform:scale(3.4);opacity:0}}
+.flag{fill:none;stroke:#eef1f8;stroke-width:1;stroke-dasharray:2.2 2}
+.hit{fill:transparent;cursor:pointer}
+.hit:hover{fill:rgba(134,182,239,.16)}
+.hit.sel{fill:rgba(134,182,239,.12);stroke:#86b6ef;stroke-width:1.2}
+.hub{cursor:pointer}
+.hubc{fill:#132040;stroke:#3987e5;stroke-width:1.8}
+.hub:hover .hubc{fill:#1b2d58}
+.core{fill:url(#gcore);stroke:rgba(255,255,255,.35);stroke-width:1.2}
+.tl{fill:#eef1f8;font-weight:700;paint-order:stroke;stroke:#0a1020;stroke-width:3px;stroke-linejoin:round}
+.ts{fill:#b6bfd3;paint-order:stroke;stroke:#0a1020;stroke-width:3px;stroke-linejoin:round}
+.leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--t2);padding:6px 2px 0}
+.leg span{display:inline-flex;align-items:center;gap:6px}
+.leg svg{width:26px;height:10px}
+.leg .st svg{width:12px;height:12px}
+.below{margin-top:10px;border-top:1px solid var(--line);padding-top:12px;display:grid;grid-template-columns:1.05fr .95fr;gap:20px}
+.det{display:grid;grid-template-columns:1fr;gap:8px;align-content:start}
+.fh{font-weight:700;font-size:13.5px;margin-bottom:8px}.fh small{color:var(--t3);font-weight:500;font-size:12px;margin-left:6px}
+#flags{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.fl{display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:rgba(255,255,255,.03);border-radius:9px;padding:5px 9px;font-size:12px;color:var(--t2);text-align:left;min-width:0}
+.fl svg{width:11px;height:11px;flex:none}.fl b{color:var(--t1);font-weight:600;white-space:nowrap}.fl span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fl:hover,.fl.on{border-color:rgba(134,182,239,.6);background:rgba(134,182,239,.08)}
+.det .nm{font-weight:700;font-size:14px;display:flex;align-items:center;gap:8px}
+.det .nm small{color:var(--t3);font-weight:500;font-size:12px}
+.chain{display:flex;gap:6px;flex-wrap:wrap;align-items:stretch}
+.ins{border:1px solid var(--line);border-left:3px solid var(--k);background:rgba(255,255,255,.03);border-radius:10px;padding:6px 11px;font-size:12.5px;min-width:128px}
+.ins b{display:block;font-size:13px}
+.ins span{color:var(--t3);font-size:11.5px}
+.why{font-size:12.5px;color:var(--t2)}
 
 /* 列表 */
 .plist{display:flex;flex-direction:column}
-.pr{display:grid;grid-template-columns:58px 1fr auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
-.pr:first-child{border-top:0;padding-top:2px}
-.pr .ti{font-size:13.5px;font-weight:600}
-.pr .me{font-size:12px;color:var(--t3)}
-.pr .n{text-align:right;font-variant-numeric:tabular-nums}
-.pr .n b{font-size:15px}
-.pr .n span{display:block;font-size:11.5px;color:var(--t3)}
-.bar{height:6px;border-radius:0 3px 3px 0;background:var(--s1);margin-top:5px;min-width:3px}
-.chg{font-size:11.5px;font-weight:600;color:var(--t2)}
+.pr{display:grid;grid-template-columns:54px 1fr auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.pr:first-child{border-top:0;padding-top:0}
+.pr .ti{font-size:13px;font-weight:600}
+.pr .me{font-size:11.5px;color:var(--t3)}
+.pr .n2{text-align:right;font-variant-numeric:tabular-nums}
+.pr .n2 b{font-size:14.5px}
+.pr .n2 span{display:block;font-size:11px;color:var(--t3)}
+.bar{height:6px;border-radius:0 3px 3px 0;background:var(--s1);margin-top:4px;min-width:3px}
+.chg{font-size:11px;font-weight:600;color:var(--t2)}
 
-/* 排名表 */
-.tabs{display:flex;gap:4px;background:rgba(255,255,255,.05);border-radius:10px;padding:3px}
-.tabs button{border:0;background:transparent;border-radius:8px;padding:5px 12px;font-size:12.5px;color:var(--t2)}
-.tabs button.on{background:var(--surface2);color:var(--t1);font-weight:600;box-shadow:inset 0 0 0 1px var(--line)}
+/* 表格 */
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;color:var(--t3);font-weight:600;font-size:12px;padding:0 10px 8px;border-bottom:1px solid var(--line)}
-td{padding:9px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
 tr:last-child td{border-bottom:0}
-td.rk{font-weight:700;width:46px}
+td.rk{font-weight:700;width:44px}
 td.rk i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:7px;background:rgba(255,255,255,.07)}
 tr:nth-child(-n+3) td.rk i{background:var(--accent);color:#fff}
-td.ob{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;color:var(--t1)}
-td.mt{width:34%}
+td.ob{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.5px}
+td.mt{width:32%}
 .mb{display:flex;align-items:center;gap:10px}
 .mb .bar{flex:none;margin:0;height:8px;border-radius:0 4px 4px 0}
 td .in{color:var(--t2)}
 .up,.dn,.nw{display:inline-flex;align-items:center;gap:3px;color:var(--t2);font-size:12px}
 .up svg,.dn svg{width:10px;height:10px}
 
+/* 高可用概览 */
+.ha3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.ha3 div{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.ha3 b{display:block;font-size:20px}
+.ha3 span{font-size:11.5px;color:var(--t3)}
+.hal{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:auto 1fr;gap:7px 12px;font-size:12.5px;color:var(--t2)}
+.hal b{color:var(--t1);font-weight:600}
+
+/* 与上次相比、版本与配置 */
+.dif3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.dif3 div{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.dif3 b{display:block;font-size:20px}.dif3 span{font-size:11.5px;color:var(--t3)}
+.dh{margin:14px 0 8px;font-size:12.5px;font-weight:700;color:var(--t2)}
+.more{font-size:11.5px;color:var(--t3);padding-top:6px}
+
 /* 趋势 */
-.sm{display:grid;grid-template-columns:1fr;gap:12px}
-.smc .k{display:flex;align-items:baseline;gap:8px;font-size:13px;color:var(--t2)}
-.smc .k b{font-size:20px;color:var(--t1)}
+.sm{display:grid;grid-template-columns:1fr;gap:8px}
+.smc .k{display:flex;align-items:baseline;gap:8px;font-size:12.5px;color:var(--t2)}
+.smc .k b{font-size:19px;color:var(--t1)}
 .smc svg{width:100%;height:auto;display:block;overflow:visible}
 
-/* 触发记录 */
-.run{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;padding:10px 0;border-top:1px solid var(--line);align-items:start}
-.run:first-child{border-top:0;padding-top:2px}
+/* 最近的巡检 */
+.run{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;padding:9px 0;border-top:1px solid var(--line);align-items:start}
+.run:first-child{border-top:0;padding-top:0}
 .ty{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:8px;padding:3px 9px;background:rgba(255,255,255,.06);white-space:nowrap}
 .ty i{width:9px;height:9px;border-radius:3px;background:var(--k)}
-.run b{font-size:13.5px;font-weight:600}
-.run div span{display:block;font-size:12px;color:var(--t3)}
+.run b{font-size:13px;font-weight:600}
+.run div span{display:block;font-size:11.5px;color:var(--t3)}
 
 /* 执行时间线 */
-.gt{display:grid;grid-template-columns:210px 1fr;gap:22px;align-items:center}
-.gk{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.gk div{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
-.gk b{display:block;font-size:19px}
-.gk span{font-size:12px;color:var(--t3)}
-.gt svg{width:100%;height:auto;display:block}
+.gk{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px}
+.gk div{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.gk b{display:block;font-size:18px}
+.gk span{font-size:11.5px;color:var(--t3)}
+#gantt svg{width:100%;height:auto;display:block}
 
-/* 提示框 */
-#tip{position:fixed;z-index:50;pointer-events:none;background:#0d1426;border:1px solid rgba(255,255,255,.16);border-radius:11px;padding:9px 12px;font-size:12.5px;color:var(--t2);box-shadow:0 12px 30px rgba(0,0,0,.45);max-width:280px;display:none}
-#tip b{color:var(--t1);font-size:13px;display:block;margin-bottom:2px}
-#tip .st{margin-right:8px}
-.foot{margin-top:22px;color:var(--t3);font-size:12.5px;display:flex;gap:16px;flex-wrap:wrap}
+#tip{position:fixed;z-index:50;pointer-events:none;background:#0a1122;border:1px solid rgba(134,182,239,.35);border-radius:12px;padding:10px 13px;font-size:12.5px;color:var(--t2);box-shadow:0 14px 34px rgba(0,0,0,.55);max-width:340px;display:none}
+#tip b{color:var(--t1);font-size:13px;display:block;margin-bottom:3px}
+#tip .rw{display:flex;gap:8px;align-items:center;white-space:nowrap}
+#tip .rw svg{width:11px;height:11px;flex:none}
+#tip .rw em{font-style:normal;color:var(--t3);margin-left:auto;padding-left:12px}
+.foot{margin-top:20px;color:var(--t3);font-size:12.5px;display:flex;gap:16px;flex-wrap:wrap}
 .foot a{color:var(--accent-l)}
-@media (max-width:1180px){.c3,.c4,.c5,.c7,.c8{grid-column:span 12}.mods,.focus{grid-template-columns:1fr}.gt{grid-template-columns:1fr}}
+@media (max-width:1320px){.main{grid-template-columns:1fr}.c4,.c5,.c7,.c8{grid-column:span 12}}
+@media (prefers-reduced-motion:reduce){.scan,.pulse,.live i{animation:none}}
 </style>
 </head>
 <body>
 <div class="wrap">
 
   <div class="top">
-    <div class="logo"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></i>巡检大盘</div>
+    <div class="logo"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></i><div><b>巡检大盘</b><small>INSPECTION CENTER</small></div></div>
     <div class="sel">范围 <b>支付系统</b> · <b>全部模块</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
-    <div class="sel"><i class="dotk"></i>巡检 <b>11-29 02:00 · 定时巡检</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
+    <div class="sel">巡检 <b>11-29 02:00 · 定时巡检</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
     <div class="sel">对比 <b>上一次（11-28 02:00）</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
+    <div class="live"><i></i>本次巡检已完成 · 02:31</div>
     <span class="sp"></span>
     <a class="ghost" href="index.html">← 返回方案</a>
     <a class="ghost" href="chat.html">聊天窗口式样</a>
     <button class="prim">导出报告</button>
   </div>
 
+  <div class="main">
+    <!-- 左列 -->
+    <div class="col">
+      <div class="card hero">
+        <div class="lab">需要关注的实例（严重 + 告警）</div>
+        <div class="num"><b>48</b><span>/ 1,012 个实例</span>
+          <span class="delta"><svg viewBox="0 0 12 12"><path d="M6 10L1.5 3h9z" fill="#0ca30c"/></svg>比上次少 7 个</span></div>
+        <div class="seg" id="hseg" role="img" aria-label="严重 4，告警 44，提示 131，正常 833"></div>
+        <div class="lg" id="hlg"></div>
+        <div class="bym" id="bym"></div>
+      </div>
+      <div class="card">
+        <div class="h"><h2>八类检查的结果</h2><small>共 73 项检查 · 发现 312 条问题</small></div>
+        <div class="cat" id="cat"></div>
+        <div class="lg" id="catlg"></div>
+      </div>
+      <div class="card grow">
+        <div class="h"><h2>智能结论</h2><small>大模型读汇总数据后给出</small></div>
+        <div class="ai">
+          <div><i>1</i><span><b>性能问题集中在一条 SQL 上。</b>指纹 a91f…e3 在 37 个实例上都是耗时第一，合计每小时 21,480 秒，全部在账务模块，建议作为应用侧的同一个问题优先调优。</span></div>
+          <div><i>2</i><span><b>4 个实例需要立即处理。</b>acct-db-13、acct-db-55、acct-db-71 各有一个超过 2 小时的长事务；clr-db-112 上有超过 2 分钟的阻塞。</span></div>
+          <div><i>3</i><span><b>高可用有 5 处变化。</b>2 个备库与主库的复制断开（clr-db-223、chn-db-131），3 个主备组与上次相比发生过主备切换。</span></div>
+          <div><i>4</i><span><b>整体在变好。</b>需要关注的实例比上次少 7 个；新增问题 12 条，已消除 19 条。统计信息过期的大表在增加（多 31 个实例），需要安排更新。</span></div>
+        </div>
+        <div class="ainote">结论里的每个数字都能在本页的数据里找到；另有 20 个重点实例的逐个分析，见各实例的报告。</div>
+      </div>
+    </div>
+
+    <!-- 中列：拓扑全景 -->
+    <div class="card topo" id="topoCard">
+      <div class="h"><h2>数据库拓扑全景</h2><small>大点是主库、小点是备库，连线是复制关系；巡检发现的问题直接标在图上</small>
+        <div class="r"><div class="tabs" id="ttabs"></div></div></div>
+      <div class="tstat" id="tstat"></div>
+      <div class="stage">
+        <div class="scan"></div>
+        <svg id="topo" viewBox="-470 -470 940 940" role="img" aria-label="数据库拓扑全景：应用、模块、主备组与实例的主备关系">
+          <defs><radialGradient id="gcore" cx="35%" cy="30%"><stop offset="0" stop-color="#6ea5ff"/><stop offset="1" stop-color="#2553ad"/></radialGradient></defs>
+        </svg>
+      </div>
+      <div class="leg" id="tleg"></div>
+      <div class="below"><div class="det" id="det"></div><div><div class="fh">图上标出的重点<small>点一项，在左边查看这个主备组</small></div><div id="flags"></div></div></div>
+    </div>
+
+    <!-- 右列 -->
+    <div class="col">
+      <div class="kp">
+        <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg>巡检实例</div><div class="v" data-count="1012">1,012</div><div class="sub">清单 1,021 个 · 覆盖 <b>99.1%</b></div></div>
+        <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-3.5M9 13l6 3.5"/></svg>主备组</div><div class="v" data-count="268">268</div><div class="sub">备库断开 <b>2</b> · 主备切换 <b>3</b></div></div>
+        <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>发现的问题</div><div class="v"><span data-count="312">312</span><small>条</small></div><div class="sub">新增 <b>12</b> · 已消除 <b>19</b></div></div>
+        <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>巡检用时</div><div class="v"><span data-count="31">31</span><small>分钟</small></div><div class="sub">8 台子沙箱 · 并发 32</div></div>
+      </div>
+      <div class="card">
+        <div class="h"><h2>问题汇总</h2><small>同类问题合并，按严重程度排</small></div>
+        <div class="plist" id="plist"></div>
+      </div>
+      <div class="card grow">
+        <div class="h"><h2>实例风险排名</h2><small>先比严重，再比告警、提示</small></div>
+        <div class="plist" id="risk"></div>
+      </div>
+    </div>
+  </div>
+
   <div class="grid">
-
-    <!-- 首行：一个主数字 + 四个指标 -->
-    <div class="card c5 hero">
-      <div class="lab">需要关注的实例（严重 + 告警）</div>
-      <div class="num"><b>48</b><span>/ 1,012 个实例</span>
-        <span class="delta"><svg viewBox="0 0 12 12"><path d="M6 10L1.5 3h9z" fill="#0ca30c"/></svg>比上次少 7 个</span></div>
-      <div class="seg" id="hseg" role="img" aria-label="严重 4，告警 44，提示 131，正常 833"></div>
-      <div class="lg" id="hlg"></div>
-      <div class="bym" id="bym"></div>
-    </div>
-    <div class="c7"><div class="tiles4">
-      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg>巡检实例</div><div class="v">1,012</div><div class="sub">清单 1,021 个 · 覆盖 <b>99.1%</b> · 9 个连不上</div></div>
-      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-3.5M9 13l6 3.5"/></svg>主备组</div><div class="v">268</div><div class="sub"><b>6 个</b>拓扑异常：备库断开 2 · 未登记备库 1 · 主备切换 3</div></div>
-      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>发现的问题</div><div class="v">312<small>条</small></div><div class="sub">比上次：新增 <b>12</b> · 已消除 <b>19</b></div></div>
-      <div class="tile"><div class="lab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>巡检用时</div><div class="v">31<small>分钟</small></div><div class="sub">8 台子沙箱并行 · 全局并发 32 · 结束后全部回收</div></div>
-    </div></div>
-
-    <!-- 架构图 -->
-    <div class="card c8" id="topo">
-      <div class="h"><h2>数据库图谱</h2><small>应用 → 模块 → 主备组；一格是一个主备组，颜色是组内最严重的实例，点一格看主备关系</small>
-        <div class="r" id="tlg"></div></div>
-      <div class="mods" id="mods"></div>
-      <div class="focus" id="focus"></div>
-    </div>
-
-    <!-- 问题汇总 -->
-    <div class="card c4">
-      <div class="h"><h2>问题汇总</h2><small>按严重程度，同类问题合并</small></div>
-      <div class="plist" id="plist"></div>
-    </div>
-
-    <!-- 统一排名 -->
     <div class="card c8">
-      <div class="h"><h2>统一排名</h2><small>全应用 1,012 个实例一起排；同时给出在本实例里的名次</small>
+      <div class="h"><h2>统一排名</h2><small>全应用 1,012 个实例一起排，同时给出在本实例里的名次</small>
         <div class="r"><div class="tabs" id="tabs"></div></div></div>
       <div id="rank"></div>
     </div>
-
-    <!-- 全局热点 SQL -->
     <div class="card c4">
       <div class="h"><h2>全局热点 SQL</h2><small>同一条 SQL 跨实例合并</small></div>
       <div class="plist" id="hot"></div>
     </div>
 
-    <!-- 风险排名 / 趋势 / 触发记录 -->
     <div class="card c4">
-      <div class="h"><h2>实例风险排名</h2><small>先比严重，再比告警、提示</small></div>
-      <div class="plist" id="risk"></div>
+      <div class="h"><h2>高可用概览</h2><small>全部备库的复制情况</small></div>
+      <div class="ha3" id="ha3"></div>
+      <div class="seg" id="haseg" role="img"></div>
+      <div class="lg" id="halg"></div>
+      <div class="hal" id="hal"></div>
     </div>
     <div class="card c4">
-      <div class="h"><h2>近 8 次巡检趋势</h2><small>每天 02:00 的定时巡检</small></div>
-      <div class="sm" id="trend"></div>
+      <div class="h"><h2>各模块对比</h2><small>同一口径下的三个模块</small></div>
+      <div id="modcmp"></div>
     </div>
     <div class="card c4">
       <div class="h"><h2>最近的巡检</h2><small>四种触发方式</small></div>
       <div id="runs"></div>
     </div>
 
-    <!-- 执行 -->
+    <div class="card c4">
+      <div class="h"><h2>近 8 次巡检趋势</h2><small>每天 02:00 的定时巡检</small></div>
+      <div class="sm" id="trend"></div>
+    </div>
+    <div class="card c4">
+      <div class="h"><h2>与上次相比</h2><small>对比 11-28 02:00 的巡检</small></div>
+      <div class="dif3"><div><b>12</b><span>条新增问题</span></div><div><b>19</b><span>条已消除</span></div><div><b>7</b><span>个实例等级升高</span></div></div>
+      <div class="dh">新增的问题</div><div class="plist" id="dnew"></div><div class="more">另有 9 条，见报告</div>
+      <div class="dh">已消除的问题</div><div class="plist" id="dgone"></div><div class="more">另有 16 条，见报告</div>
+    </div>
+    <div class="card c4">
+      <div class="h"><h2>版本与配置</h2><small>同一应用下是否一致</small></div>
+      <div class="dh" style="margin-top:0">内核版本分布（按实例）</div><div class="seg" id="verseg" role="img"></div><div class="lg" id="verlg"></div>
+      <div class="dh">兼容模式分布（按实例）</div><div class="seg" id="cmpseg" role="img"></div><div class="lg" id="cmplg"></div>
+      <div class="dh">配置一致性</div><div class="hal" id="cfg" style="margin-top:0;border-top:0;padding-top:0"></div>
+      <div class="dh">安全基线</div><div class="hal" id="secb" style="margin-top:0;border-top:0;padding-top:0"></div>
+    </div>
+
     <div class="card c12">
       <div class="h"><h2>本次巡检的执行过程</h2><small>鲲鹏沙箱上的子沙箱时间线</small></div>
-      <div class="gt">
-        <div class="gk">
-          <div><b>40,480</b><span>次只读检查</span></div><div><b>32</b><span>峰值并发</span></div>
-          <div><b>203</b><span>批任务 · 重领 1 批</span></div><div><b>0</b><span>次降速 · 0 次熔断</span></div>
-        </div>
-        <div id="gantt"></div>
-      </div>
+      <div class="gk"><div><b>40,480</b><span>次只读检查</span></div><div><b>32</b><span>峰值并发</span></div><div><b>203</b><span>批任务 · 重领 1 批</span></div><div><b>0</b><span>次降速 · 0 次熔断</span></div></div>
+      <div id="gantt"></div>
     </div>
   </div>
 
@@ -250,7 +373,7 @@ td .in{color:var(--t2)}
 (function(){
 "use strict";
 var $=function(id){return document.getElementById(id)};
-var ST={crit:{n:"严重",c:"#d03b3b",g:"!"},serious:{n:"告警",c:"#ec835a",g:"▲"},warn:{n:"提示",c:"#fab219",g:"·"},good:{n:"正常",c:"#0ca30c",g:""}};
+var ST={crit:{n:"严重",c:"#d03b3b",o:3},serious:{n:"告警",c:"#ec835a",o:2},warn:{n:"提示",c:"#fab219",o:1},good:{n:"正常",c:"#0ca30c",o:0}};
 var ICON={
   crit:'<svg viewBox="0 0 16 16"><path d="M8 1l7 13H1z" fill="#d03b3b"/></svg>',
   serious:'<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" transform="rotate(45 8 8)" fill="#ec835a"/></svg>',
@@ -258,215 +381,397 @@ var ICON={
   good:'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#0ca30c"/></svg>'};
 function st(k,txt){return '<span class="st">'+ICON[k]+(txt||ST[k].n)+'</span>'}
 function esc(s){return String(s).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c]})}
+function fmt(n){return n.toLocaleString("en-US")}
 
 /* ---------- 提示框 ---------- */
 var tip=$("tip");
 function showTip(e,html){tip.innerHTML=html;tip.style.display="block";moveTip(e)}
 function moveTip(e){var x=e.clientX+14,y=e.clientY+14,w=tip.offsetWidth,h=tip.offsetHeight;
-  if(x+w>innerWidth-8)x=e.clientX-w-14; if(y+h>innerHeight-8)y=e.clientY-h-14; tip.style.left=x+"px";tip.style.top=y+"px"}
+  if(x+w>innerWidth-8)x=e.clientX-w-14; if(y+h>innerHeight-8)y=e.clientY-h-14; tip.style.left=Math.max(6,x)+"px";tip.style.top=Math.max(6,y)+"px"}
 function hideTip(){tip.style.display="none"}
-function bindTip(el,fn){el.addEventListener("mouseenter",function(e){showTip(e,fn())});el.addEventListener("mousemove",moveTip);el.addEventListener("mouseleave",hideTip);
-  el.addEventListener("focus",function(){var r=el.getBoundingClientRect();showTip({clientX:r.right,clientY:r.top},fn())});el.addEventListener("blur",hideTip)}
+function bindTip(el,fn){el.addEventListener("mouseenter",function(e){showTip(e,fn())});el.addEventListener("mousemove",moveTip);el.addEventListener("mouseleave",hideTip)}
 
-/* ---------- 健康分布 ---------- */
-var HEALTH=[["crit",4],["serious",44],["warn",131],["good",833]];
-(function(){
-  var seg=$("hseg"),lg=$("hlg"),tot=1012;
-  HEALTH.forEach(function(h){var k=h[0],v=h[1],i=document.createElement("i");
-    i.style.flex=v;i.style.background=ST[k].c;if(k==="warn")i.className="w";
-    if(v/tot>0.035)i.textContent=v;                      // 放得下才在块里写数字
-    bindTip(i,function(){return "<b>"+ST[k].n+"</b>"+v+" 个实例 · 占 "+(v/tot*100).toFixed(1)+"%"});
-    seg.appendChild(i);
-    lg.insertAdjacentHTML("beforeend",st(k)+" <b>"+v+"</b>");
+/* ---------- 数字滚动 ---------- */
+document.querySelectorAll("[data-count]").forEach(function(el){
+  var to=+el.getAttribute("data-count"),t0=null;
+  if(window.matchMedia&&matchMedia("(prefers-reduced-motion:reduce)").matches)return;
+  function step(ts){if(!t0)t0=ts;var p=Math.min(1,(ts-t0)/900),v=Math.round(to*(1-Math.pow(1-p,3)));el.textContent=fmt(v);if(p<1)requestAnimationFrame(step)}
+  requestAnimationFrame(step);
+  setTimeout(function(){el.textContent=fmt(to)},1300);
+});
+
+/* =====================================================================
+   数据模型：3 个模块、268 个主备组、1,012 个实例（示例数据，由固定种子生成）
+   ===================================================================== */
+function rnd(seed){var s=seed;return function(){s=(s*1103515245+12345)&0x7fffffff;return s/0x7fffffff}}
+function pad(n,w){var s=String(n);while(s.length<w)s="0"+s;return s}
+var R=rnd(20261129);
+var MODS=[
+  {id:"acct",name:"账务模块",pad:2,sizes:[30,48,6],q:{crit:3,serious:21,warn:48}},
+  {id:"clr",name:"清算模块",pad:3,sizes:[25,75,6],q:{crit:1,serious:9,warn:46}},
+  {id:"chn",name:"渠道模块",pad:3,sizes:[20,55,3],q:{crit:0,serious:14,warn:37}}];
+var GROUPS=[],BY={};
+MODS.forEach(function(m){
+  var sizes=[],i,k;
+  for(i=0;i<m.sizes[0];i++)sizes.push(3);for(i=0;i<m.sizes[1];i++)sizes.push(4);for(i=0;i<m.sizes[2];i++)sizes.push(5);
+  for(i=sizes.length-1;i>0;i--){k=Math.floor(R()*(i+1));var t=sizes[i];sizes[i]=sizes[k];sizes[k]=t}
+  var seq=1;m.g=[];m.inst=0;
+  sizes.forEach(function(sz,gi){
+    var g={id:m.id+"-c"+pad(gi+1,m.pad),mod:m,inst:[],flag:""};
+    for(var j=0;j<sz;j++){
+      var it={name:m.id+"-db-"+pad(seq++,m.pad),role:j?"备":"主",st:"good",g:g,lock:false,
+        link:j?{t:(j===1||R()<0.6)?"sync":"async",lag:j===1?0:Math.round(R()*8)}:null};
+      g.inst.push(it);BY[it.name]=it;m.inst++;
+    }
+    m.g.push(g);GROUPS.push(g);
   });
-  // 按模块看：需要关注的实例 = 严重 + 告警
-  var bym=$("bym"),MB=[["账务模块",3,21],["清算模块",1,9],["渠道模块",0,14]],mx=24;
-  MB.forEach(function(m){var row='<span>'+m[0]+'</span><div class="mbar">'+(m[1]?'<i style="width:'+(m[1]/mx*100)+'%;background:#d03b3b"></i>':'')+'<i style="width:'+(m[2]/mx*100)+'%;background:#ec835a"></i></div><span><b>'+(m[1]+m[2])+'</b> 个'+(m[1]?'，其中严重 '+m[1]:'')+'</span>';
-    bym.insertAdjacentHTML("beforeend",row)});
+});
+function gById(id){for(var i=0;i<GROUPS.length;i++)if(GROUPS[i].id===id)return GROUPS[i];return null}
+function swapName(a,b){if(!a||!b||a===b)return;var t=a.name;a.name=b.name;b.name=t;BY[a.name]=a;BY[b.name]=b}
+// 几个在各榜单里出现的主备组，成员固定
+var PIN={"acct-c07":["acct-db-13","acct-db-14","acct-db-15"],"acct-c21":["acct-db-41","acct-db-42","acct-db-43"],
+  "clr-c040":["clr-db-112","clr-db-113"],"clr-c058":["clr-db-221","clr-db-222","clr-db-223"],
+  "chn-c031":["chn-db-092","chn-db-091"],"chn-c044":["chn-db-129","chn-db-130","chn-db-131"]};
+Object.keys(PIN).forEach(function(gid){var g=gById(gid);PIN[gid].forEach(function(nm,i){swapName(g.inst[i],BY[nm])});g.pin=true});
+function ensureRole(nm,primary){var it=BY[nm];if(!it||it.g.pin)return;if((it.role==="主")!==primary)swapName(it,primary?it.g.inst[0]:it.g.inst[1])}
+["acct-db-55","acct-db-71","acct-db-17","acct-db-29","acct-db-03","acct-db-08","chn-db-044","clr-db-067"].forEach(function(n){ensureRole(n,true)});
+var LAG={"clr-db-113":5120,"acct-db-15":1843,"chn-db-130":920,"acct-db-88":412,"clr-db-305":260,"chn-db-017":188,"acct-db-90":96,"clr-db-150":75};
+Object.keys(LAG).forEach(function(n){ensureRole(n,false)});
+function setSt(nm,s){var it=BY[nm];if(it){it.st=s;it.lock=true}}
+["acct-db-13","acct-db-55","acct-db-71","clr-db-112"].forEach(function(n){setSt(n,"crit")});
+["acct-db-17","acct-db-29","acct-db-03","chn-db-044","clr-db-067"].forEach(function(n){setSt(n,"serious")});
+Object.keys(LAG).forEach(function(n){var it=BY[n];it.link={t:"async",lag:LAG[n]};setSt(n,"serious")});
+["clr-db-223","chn-db-131"].forEach(function(n){var it=BY[n];it.link={t:"broken",lag:0};setSt(n,"serious");it.g.flag="备库断开"});
+["acct-c62","clr-c071","chn-c031"].forEach(function(id){var g=gById(id);g.flag="主备切换";g.inst[0].st="serious";g.inst[0].lock=true});
+["acct-db-14","acct-db-41","acct-db-42","acct-db-43","acct-db-77","clr-db-031","chn-db-102","acct-db-22"].forEach(function(n){BY[n].lock=true});
+MODS.forEach(function(m){
+  var all=[];m.g.forEach(function(g){g.inst.forEach(function(it){all.push(it)})});
+  ["serious","warn"].forEach(function(s){
+    var need=m.q[s]-all.filter(function(it){return it.st===s}).length,pool=all.filter(function(it){return it.st==="good"&&!it.lock});
+    while(need>0&&pool.length){var it=pool.splice(Math.floor(R()*pool.length),1)[0];it.st=s;need--}
+  });
+});
+(function(){ // 一部分提示级的备库：延迟在 16–64 MB 之间
+  var pool=[];GROUPS.forEach(function(g){g.inst.forEach(function(it){if(it.role==="备"&&it.st==="warn"&&!it.lock)pool.push(it)})});
+  for(var i=0;i<12&&pool.length;i++){var it=pool.splice(Math.floor(R()*pool.length),1)[0];it.link={t:"async",lag:16+Math.round(R()*46)}}
+})();
+GROUPS.forEach(function(g){g.st=g.inst.reduce(function(w,it){return ST[it.st].o>ST[w].o?it.st:w},"good")});
+var WHY={"acct-db-13":"一个事务已持续 6 小时 12 分，阻塞 14 个会话","acct-db-55":"一个事务已持续 3 小时 40 分","acct-db-71":"一个事务已持续 2 小时 25 分",
+  "clr-db-112":"阻塞已超过 2 分钟，阻塞链 3 层","acct-db-15":"异步复制延迟 1.8 GB","clr-db-113":"异步复制延迟 5.1 GB","chn-db-130":"异步复制延迟 920 MB",
+  "clr-db-223":"与主库的复制连接已断开","chn-db-131":"与主库的复制连接已断开","acct-db-17":"同一条 SQL 耗时第一；连接使用率 91%","acct-db-29":"连接使用率 94%",
+  "acct-db-03":"同一条 SQL 耗时第一","chn-db-044":"连接使用率 86%；死元组偏多","clr-db-067":"日志同步等待偏高"};
+function why(it){if(WHY[it.name])return WHY[it.name];if(it.g.flag==="主备切换"&&it.role==="主")return "与上次巡检相比，由备库变成了主库";
+  if(it.link&&it.link.lag>=16)return "复制延迟 "+it.link.lag+" MB";
+  return {serious:"有告警项，详见实例报告",warn:"有提示项，详见实例报告",good:"各项检查正常",crit:"有严重问题"}[it.st]}
+function lagTxt(l){if(!l)return "";if(l.t==="broken")return "复制断开";if(!l.lag)return (l.t==="sync"?"同步":"异步")+" · 无延迟";var v=l.lag>=1024?(l.lag/1024).toFixed(1)+" GB":l.lag+" MB";return (l.t==="sync"?"同步":"异步")+" · 延迟 "+v}
+
+/* ---------- 健康分布（主卡片） ---------- */
+(function(){
+  var seg=$("hseg"),lg=$("hlg"),tot=1012,H=[["crit",4],["serious",44],["warn",131],["good",833]];
+  H.forEach(function(h){var k=h[0],v=h[1],i=document.createElement("i");
+    i.style.flex=v;i.style.background=ST[k].c;if(k==="warn")i.className="w";
+    if(v/tot>0.09)i.textContent=v;
+    bindTip(i,function(){return "<b>"+ST[k].n+"</b>"+v+" 个实例 · 占 "+(v/tot*100).toFixed(1)+"%"});
+    seg.appendChild(i);lg.insertAdjacentHTML("beforeend",'<span class="li">'+st(k)+" <b>"+v+"</b></span>")});
+  var bym=$("bym"),mx=24;
+  MODS.forEach(function(m){bym.insertAdjacentHTML("beforeend",'<span>'+m.name+'</span><div class="mbar">'+(m.q.crit?'<i style="width:'+(m.q.crit/mx*100)+'%;background:#d03b3b"></i>':'')+
+    '<i style="width:'+(m.q.serious/mx*100)+'%;background:#ec835a"></i></div><span><b>'+(m.q.crit+m.q.serious)+'</b> 个'+(m.q.crit?"，严重 "+m.q.crit:"")+"</span>")});
 })();
 
-/* ---------- 架构图 ---------- */
-var MODS=[
-  {id:"acct",name:"账务模块",inst:312,groups:84,g:{crit:3,serious:15,warn:22}},
-  {id:"clr",name:"清算模块",inst:405,groups:106,g:{crit:1,serious:8,warn:30}},
-  {id:"chn",name:"渠道模块",inst:295,groups:78,g:{crit:0,serious:10,warn:24}}];
-var TOPO={"acct-c33":"未登记备库","acct-c62":"主备切换","clr-c058":"备库断开","clr-c071":"主备切换","chn-c031":"主备切换","chn-c044":"备库断开"};
-var FOCUS={
-  "acct-c07":{mod:"账务模块",st:"crit",why:"主库有一个事务已持续 6 小时 12 分，阻塞 14 个会话；异步备库延迟 1.8 GB。",
-    nodes:[["acct-db-13","主库","crit"],["acct-db-14","同步备","good"],["acct-db-15","异步备","serious"]],edges:[["sync","0"],["async","1.8 GB"]]},
-  "clr-c058":{mod:"清算模块",st:"serious",tp:"备库断开",why:"配置了这个备库，但主库上没有它的复制连接；该组当前只有一个可用备库。",
-    nodes:[["clr-db-221","主库","good"],["clr-db-222","同步备","good"],["clr-db-223","备库 · 未连上","serious"]],edges:[["sync","0"],["broken",""]]},
-  "chn-c031":{mod:"渠道模块",st:"warn",tp:"主备切换",why:"与上一次巡检相比，主库和备库的角色互换了；当前复制正常。",
-    nodes:[["chn-db-092","主库 · 上次是备","warn"],["chn-db-091","同步备 · 上次是主","good"]],edges:[["sync","0"]]}};
-function rnd(seed){var s=seed;return function(){s=(s*1103515245+12345)&0x7fffffff;return s/0x7fffffff}}
-function buildGroups(m,seed){
-  var r=rnd(seed),arr=[],i,k;
-  ["crit","serious","warn"].forEach(function(key){for(i=0;i<m.g[key];i++)arr.push(key)});
-  while(arr.length<m.groups)arr.push("good");
-  for(i=arr.length-1;i>0;i--){k=Math.floor(r()*(i+1));var t=arr[i];arr[i]=arr[k];arr[k]=t}
-  return arr.map(function(s,idx){var no=("00"+(idx+1)).slice(-(m.id==="acct"?2:3));return {id:m.id+"-c"+no,st:s,n:3+Math.floor(r()*3)}});
+/* ---------- 八类检查的结果 ---------- */
+(function(){
+  var C=[["运行健康",3,14,38],["性能",0,41,52],["锁与阻塞",1,3,9],["空间与膨胀",0,6,71],["高可用",0,9,12],["配置基线",0,2,27],["对象与结构",0,1,15],["安全与审计",0,0,8]],max=93,box=$("cat");
+  C.forEach(function(c){var tot=c[1]+c[2]+c[3],row=document.createElement("div");row.className="cbar";row.style.width=(tot/max*100)+"%";
+    [["crit",c[1]],["serious",c[2]],["warn",c[3]]].forEach(function(s){if(!s[1])return;var i=document.createElement("i");i.style.flex=s[1];i.style.background=ST[s[0]].c;row.appendChild(i)});
+    var nm=document.createElement("span");nm.className="nm";nm.textContent=c[0];
+    var wrapBar=document.createElement("div");wrapBar.appendChild(row);
+    var t=document.createElement("span");t.className="tot";t.innerHTML="<b>"+tot+"</b> 条";
+    box.appendChild(nm);box.appendChild(wrapBar);box.appendChild(t);
+    bindTip(wrapBar,function(){return "<b>"+c[0]+"</b>"+(c[1]?st("crit","严重 "+c[1])+"　":"")+(c[2]?st("serious","告警 "+c[2])+"　":"")+st("warn","提示 "+c[3])});
+  });
+  $("catlg").innerHTML=st("crit")+st("serious")+st("warn");
+})();
+
+/* =====================================================================
+   拓扑全景
+   ===================================================================== */
+var NS="http://www.w3.org/2000/svg",svg=$("topo"),selG=null,curMode="all";
+var SHORT={"acct-db-13":"长事务 6 小时 12 分","acct-db-55":"长事务 3 小时 40 分","acct-db-71":"长事务 2 小时 25 分","clr-db-112":"阻塞超过 2 分钟"};
+function estW(t,fs){var w=0;for(var i=0;i<t.length;i++)w+=t.charCodeAt(i)>0x2e7f?fs:fs*0.6;return w}
+function el(tag,at,parent){var e=document.createElementNS(NS,tag);for(var k in at)e.setAttribute(k,at[k]);if(parent)parent.appendChild(e);return e}
+function txt(s,at,parent){var e=el("text",at,parent);e.textContent=s;return e}
+function ring(groups,a0,a1,radii){
+  var arcs=radii.map(function(r){return (a1-a0)*r}),tot=arcs.reduce(function(p,c){return p+c},0),n=groups.length,caps=[],sum=0,i;
+  for(i=0;i<radii.length;i++){var c=Math.max(1,Math.round(n*arcs[i]/tot));caps.push(c);sum+=c}
+  i=radii.length-1;while(sum>n){if(caps[i]>1){caps[i]--;sum--}i=(i+radii.length-1)%radii.length}
+  i=radii.length-1;while(sum<n){caps[i]++;sum++;i=(i+radii.length-1)%radii.length}
+  var out=[],idx=0;
+  radii.forEach(function(r,ri){for(var j=0;j<caps[ri];j++){var a=a0+(j+0.5)*(a1-a0)/caps[ri];out.push({g:groups[idx++],x:r*Math.cos(a),y:r*Math.sin(a),a:a})}});
+  return out;
+}
+function arc(r,a0,a1){return "M"+r*Math.cos(a0)+" "+r*Math.sin(a0)+" A"+r+" "+r+" 0 "+((a1-a0)>Math.PI?1:0)+" 1 "+r*Math.cos(a1)+" "+r*Math.sin(a1)}
+var OFF={1:[0],2:[-0.62,0.62],3:[-0.98,0,0.98],4:[-1.26,-0.42,0.42,1.26]};
+function groupTip(g){
+  var h="<b>"+g.id+"　"+g.mod.name+(g.flag?"　·　"+g.flag:"")+"</b>";
+  g.inst.forEach(function(it){h+='<div class="rw">'+ICON[it.st]+it.role+"　"+it.name+"<em>"+(it.link?lagTxt(it.link):"主库")+"</em></div>"});
+  return h+'<div style="margin-top:4px;color:#8089a0">点击查看这个主备组</div>';
+}
+function drawGroup(p,L,N,T,big){
+  var g=p.g,rp=big?7.6:4.3,rs=big?5.1:2.9,d=big?20:10.6,offs=OFF[g.inst.length-1],k,it,x,y,a;
+  for(k=g.inst.length-1;k>=0;k--){
+    it=g.inst[k];x=p.x;y=p.y;
+    if(k){a=p.a+offs[k-1];x=p.x+d*Math.cos(a);y=p.y+d*Math.sin(a);el("line",{x1:p.x,y1:p.y,x2:x,y2:y,"class":"rep "+it.link.t},L)}
+    if(it.st==="crit")el("circle",{cx:x,cy:y,r:k?rs:rp,"class":"pulse"},N);
+    el("circle",{cx:x,cy:y,r:k?rs:rp,"class":"n "+it.st},N);
+  }
+  if(g.flag)el("circle",{cx:p.x,cy:p.y,r:d+rs+3,"class":"flag"},N);
+  var hit=el("circle",{cx:p.x,cy:p.y,r:d+rs+3.5,"class":"hit"+(g===selG?" sel":""),tabindex:0,"aria-label":g.id+"，"+ST[g.st].n},N);
+  hit.addEventListener("mouseenter",function(e){showTip(e,groupTip(g))});hit.addEventListener("mousemove",moveTip);hit.addEventListener("mouseleave",hideTip);
+  hit.addEventListener("click",function(){pick(g)});
+  // 只给有严重问题或拓扑变化的主备组加文字标注
+  var lab="";
+  if(g.st==="crit"){var c=g.inst.filter(function(i){return i.st==="crit"})[0];lab=c.name+(big?" · "+SHORT[c.name]:"")}
+  else if(g.flag)lab=(big?g.id+" · ":"")+g.flag;
+  else if(big&&g.inst.some(function(i){return i.link&&i.link.lag>64}))lab=g.id+" · 复制延迟";
+  if(lab){var fs=big?11.5:10.5,off=d+rs+6,w=estW(lab,fs),right=Math.cos(p.a)>=0;
+    if(right&&p.x+off+w>462)right=false;else if(!right&&p.x-off-w<-462)right=true;
+    txt(lab,{x:p.x+(right?off:-off),y:p.y+4,"text-anchor":right?"start":"end","font-size":fs,"class":"tl"},T)}
+}
+function hub(x,y,r,l1,l2,cls,onclick,N){
+  var gH=el("g",{"class":"hub"},N);el("circle",{cx:x,cy:y,r:r,"class":cls},gH);
+  txt(l1,{x:x,y:y+(l2?-1:4.5),"text-anchor":"middle","font-size":r>30?13:11.5,"font-weight":700,fill:"#fff"},gH);
+  if(l2)txt(l2,{x:x,y:y+12,"text-anchor":"middle","font-size":9,fill:"#cfe0ff"},gH);
+  if(onclick){gH.addEventListener("click",onclick)}else{gH.style.cursor="default"}
+  return gH;
+}
+function pick(g){selG=g;showGroup(g);draw(curMode)}
+function draw(m){
+  curMode=m;hideTip();
+  while(svg.lastChild&&svg.lastChild.nodeName!=="defs")svg.removeChild(svg.lastChild);
+  var BG=el("g",{},svg),L=el("g",{},svg),N=el("g",{},svg),T=el("g",{},svg),pts=[],shown;
+  if(m==="all"){
+    [150,205,260,315,370].forEach(function(r){el("circle",{cx:0,cy:0,r:r,"class":"rg"},BG)});
+    var gap=8*Math.PI/180,tot=2*Math.PI-3*gap,a=-Math.PI/2-(MODS[0].g.length/268*tot)/2;
+    MODS.forEach(function(md){
+      var span=md.g.length/268*tot,a0=a,a1=a+span,mid=(a0+a1)/2,hx=96*Math.cos(mid),hy=96*Math.sin(mid);
+      el("line",{x1:0,y1:0,x2:hx,y2:hy,"class":"trunk"},L);
+      var ps=ring(md.g,a0+0.02,a1-0.02,[150,205,260,315,370]);
+      ps.forEach(function(p){el("line",{x1:hx,y1:hy,x2:p.x,y2:p.y,"class":"branch"},L)});
+      el("path",{d:arc(402,a0,a1),"class":"sec"},BG);
+      var top=Math.abs(Math.cos(mid))<0.3,rt=Math.cos(mid)>0,lx=top?0:(rt?462:-462),ly=top?-446:432,anc=top?"middle":(rt?"end":"start");
+      txt(md.name,{x:lx,y:ly,"text-anchor":anc,"font-size":14,"class":"tl"},T);
+      txt(md.inst+" 个实例 · "+md.g.length+" 个主备组",{x:lx,y:ly+16,"text-anchor":anc,"font-size":10.5,"class":"ts"},T);
+      hub(hx,hy,24,md.name.replace("模块",""),"点击展开","hubc",function(){draw(md.id)},N);
+      pts=pts.concat(ps);a=a1+gap;
+    });
+    hub(0,0,38,"支付系统","","core",null,N);
+    shown=GROUPS;
+  }else{
+    var md=MODS.filter(function(x){return x.id===m})[0];
+    [120,195,270,345].forEach(function(r){el("circle",{cx:0,cy:0,r:r,"class":"rg"},BG)});
+    pts=ring(md.g,-Math.PI/2,1.5*Math.PI,[120,195,270,345]);
+    pts.forEach(function(p){el("line",{x1:0,y1:0,x2:p.x,y2:p.y,"class":"branch"},L)});
+    el("circle",{cx:0,cy:0,r:404,"class":"sec"},BG);
+    hub(0,0,46,md.name,"点击返回全应用","core",function(){draw("all")},N);
+    txt(md.inst+" 个实例 · "+md.g.length+" 个主备组，每一组的主备关系都画在图上",{x:0,y:-440,"text-anchor":"middle","font-size":12.5,"class":"ts"},T);
+    shown=md.g;
+  }
+  pts.forEach(function(p){drawGroup(p,L,N,T,m!=="all")});
+  var ni=0,nb=0,ns=0,nl=0;shown.forEach(function(g){ni+=g.inst.length;if(g.flag==="备库断开")nb++;if(g.flag==="主备切换")ns++;g.inst.forEach(function(it){if(it.link&&it.link.lag>64)nl++})});
+  $("tstat").innerHTML="<span><b>"+fmt(ni)+"</b>个实例</span><span><b>"+shown.length+"</b>个主备组</span><span><b>"+nb+"</b>处备库断开</span><span><b>"+ns+"</b>个主备组发生过切换</span><span><b>"+nl+"</b>个备库延迟超过 64 MB</span>";
+  $("ttabs").querySelectorAll("button").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-m")===m)});
+}
+function showGroup(g){
+  var h='<div class="nm">'+ICON[g.st].replace("<svg",'<svg width="13" height="13"')+g.id+"<small>"+g.mod.name+" · "+g.inst.length+" 个实例"+(g.flag?" · "+g.flag:"")+'</small></div><div class="chain">';
+  g.inst.forEach(function(it){h+='<div class="ins" style="--k:'+ST[it.st].c+'"><b>'+it.name+"</b><span>"+(it.link?"备库 · "+lagTxt(it.link):"主库")+"</span></div>"});
+  h+="</div>";
+  var bad=g.inst.filter(function(it){return it.st!=="good"});
+  h+='<div class="why">'+(bad.length?bad.map(function(it){return st(it.st)+"　<b style=\"color:#eef1f8\">"+it.name+"</b>　"+why(it)}).join("<br>"):st("good")+"　这个主备组的各项检查都正常，复制关系完好。")+"</div>";
+  $("det").innerHTML=h;
+  document.querySelectorAll(".fl").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-g")===g.id)});
+}
+function buildFlags(){
+  var box=$("flags"),list=GROUPS.filter(function(g){return g.st==="crit"||g.flag});
+  list.sort(function(a,b){return ST[b.st].o-ST[a.st].o});
+  list.forEach(function(g){
+    var c=g.inst.filter(function(i){return i.st==="crit"})[0],b=document.createElement("button");b.type="button";b.className="fl";b.setAttribute("data-g",g.id);
+    b.innerHTML=ICON[g.st]+"<b>"+(c?c.name:g.id)+"</b><span>"+(c?(c.name==="clr-db-112"?"锁阻塞":"长事务"):g.flag)+"</span>";
+    b.addEventListener("click",function(){pick(g)});box.appendChild(b);
+  });
 }
 (function(){
-  var box=$("mods"),lg=$("tlg");
-  lg.innerHTML=st("crit")+st("serious")+st("warn")+st("good")+'<span class="st"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="2.5" fill="none" stroke="#eef1f8" stroke-width="1.6"/></svg>拓扑异常</span>';
-  MODS.forEach(function(m,mi){
-    var gs=buildGroups(m,(mi+3)*7919);
-    // 把重点主备组和拓扑异常的组放到确定的位置上，状态与说明一致
-    var pin=Object.keys(FOCUS).concat(Object.keys(TOPO)).filter(function(id){return id.indexOf(m.id+"-")===0});
-    pin.forEach(function(id){var want=FOCUS[id]?FOCUS[id].st:"serious";
-      var cur=gs.filter(function(g){return g.id===id})[0],src=gs.filter(function(g){return g.st===want&&pin.indexOf(g.id)<0})[0];
-      if(cur&&src&&cur.st!==want){src.st=cur.st;cur.st=want}});
-    var el=document.createElement("div");el.className="mod";
-    var c=m.g;
-    el.innerHTML="<h3>"+m.name+"<small>"+m.inst+" 个实例 · "+m.groups+" 个主备组</small></h3>"+
-      '<div class="cnt">'+(c.crit?st("crit","严重 "+c.crit):"")+st("serious","告警 "+c.serious)+st("warn","提示 "+c.warn)+st("good","正常 "+(m.groups-c.crit-c.serious-c.warn))+"</div>";
-    var tg=document.createElement("div");tg.className="tg";
-    gs.forEach(function(g){
-      var b=document.createElement("button"),s=ST[g.st];b.type="button";
-      b.style.setProperty("--k",s.c);b.textContent=s.g;
-      b.className=(g.st==="good"?"n ":"")+(g.st==="warn"?"w ":"")+(TOPO[g.id]?"tp":"");
-      b.setAttribute("aria-label",g.id+"，"+s.n+(TOPO[g.id]?"，"+TOPO[g.id]:""));
-      bindTip(b,function(){return "<b>"+g.id+"</b>"+m.name+" · "+g.n+" 个实例（1 主 "+(g.n-1)+" 备）<br>"+st(g.st)+(TOPO[g.id]?'<span class="st">拓扑异常：'+TOPO[g.id]+"</span>":"")+(FOCUS[g.id]?"<br>点击在下方查看":"")});
-      b.addEventListener("click",function(){if(FOCUS[g.id])document.querySelectorAll(".fc").forEach(function(f){f.style.borderColor=f.getAttribute("data-id")===g.id?"#86b6ef":""})});
-      tg.appendChild(b);
-    });
-    el.appendChild(tg);box.appendChild(el);
-  });
-  // 重点主备组：主库在左，备库在右，上下排开
-  var fbox=$("focus"),EC={sync:"#0ca30c",async:"#fab219",broken:"#d03b3b"};
-  function node(x,y,w,h,nd){var c=ST[nd[2]].c;
-    return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="9" fill="#19223b" stroke="'+c+'" stroke-width="1.6"'+(/未连上/.test(nd[1])?' stroke-dasharray="4 3"':"")+"/>"+
-      '<text x="'+(x+w/2)+'" y="'+(y+h/2-3)+'" text-anchor="middle" font-size="13" font-weight="700" fill="#eef1f8">'+nd[0]+"</text>"+
-      '<text x="'+(x+w/2)+'" y="'+(y+h/2+14)+'" text-anchor="middle" font-size="11.5" fill="#b6bfd3">'+nd[1]+"</text>"}
-  Object.keys(FOCUS).forEach(function(id){
-    var f=FOCUS[id],W=330,H=118,bw=112,bh=46,sb=f.nodes.length-1,svg="",py=(H-bh)/2;
-    f.nodes.slice(1).forEach(function(nd,i){
-      var y=sb===1?py:(i===0?6:H-bh-6),e=f.edges[i],x0=bw,y0=H/2,x1=W-bw,y1=y+bh/2;
-      svg+='<path d="M'+x0+" "+y0+" C"+(x0+46)+" "+y0+","+(x1-46)+" "+y1+","+x1+" "+y1+'" fill="none" stroke="'+EC[e[0]]+'" stroke-width="2"'+(e[0]==="sync"?"":' stroke-dasharray="'+(e[0]==="async"?"6 4":"3 4")+'"')+"/>";
-      var lab=e[0]==="broken"?"✕ 未连接":(e[0]==="sync"?"同步":"异步")+" · 延迟 "+e[1];
-      svg+='<text x="'+((x0+x1)/2)+'" y="'+(sb===1?y1-8:(i===0?y1-6:y1+16))+'" text-anchor="middle" font-size="11" fill="#b6bfd3">'+lab+"</text>";
-      svg+=node(W-bw,y,bw,bh,nd);
-    });
-    svg+=node(0,py,bw,bh,f.nodes[0]);
-    fbox.insertAdjacentHTML("beforeend",'<div class="fc" data-id="'+id+'"><div class="t">'+ICON[f.st].replace("<svg",'<svg width="13" height="13"')+id+"<small>"+f.mod+(f.tp?" · "+f.tp:"")+"</small></div>"+
-      '<svg class="net" viewBox="0 0 '+W+" "+H+'" role="img" aria-label="'+id+' 的主备关系">'+svg+"</svg><div class=\"why\">"+f.why+"</div></div>");
-  });
+  var tabs=$("ttabs");
+  [["all","全应用"]].concat(MODS.map(function(m){return [m.id,m.name]})).forEach(function(t){var b=document.createElement("button");b.type="button";b.textContent=t[1];b.setAttribute("data-m",t[0]);b.addEventListener("click",function(){draw(t[0])});tabs.appendChild(b)});
+  $("tleg").innerHTML=st("crit")+st("serious")+st("warn")+st("good")+
+    '<span><svg viewBox="0 0 26 10"><line x1="1" y1="5" x2="25" y2="5" stroke="#2fae66" stroke-width="2"/></svg>同步复制</span>'+
+    '<span><svg viewBox="0 0 26 10"><line x1="1" y1="5" x2="25" y2="5" stroke="#fab219" stroke-width="2" stroke-dasharray="5 3"/></svg>异步复制</span>'+
+    '<span><svg viewBox="0 0 26 10"><line x1="1" y1="5" x2="25" y2="5" stroke="#ff5a5a" stroke-width="2" stroke-dasharray="2 3"/></svg>复制断开</span>'+
+    '<span><svg viewBox="0 0 26 10"><circle cx="13" cy="5" r="4" fill="none" stroke="#eef1f8" stroke-dasharray="2.2 2"/></svg>备库断开或主备切换</span>';
+  buildFlags();selG=gById("acct-c07");showGroup(selG);
+  var h=location.hash.replace("#","");draw(h==="acct"||h==="clr"||h==="chn"?h:"all");
 })();
 
 /* ---------- 问题汇总 ---------- */
-var PROBS=[
-  ["crit","长事务超过 2 小时","阻塞其他会话，死元组清理不掉",3,"持平"],
-  ["crit","阻塞超过 2 分钟","清算模块 clr-db-112，阻塞链 3 层",1,"新增 1"],
-  ["serious","同一条 SQL 在多个实例上耗时第一","SQL 指纹 a91f…，应用侧同一功能",37,"多 4 个"],
-  ["serious","连接使用率超过 90%","都在账务模块",2,"少 1 个"],
-  ["serious","备库断开","2 个主备组少了一个可用备库",2,"新增 2"],
-  ["warn","统计信息过期的大表","会让执行计划变差",126,"多 31 个"],
-  ["warn","同一参数在范围内取值不一致","work_mem 有 3 种取值",1012,"持平"]];
 (function(){
-  var box=$("plist"),max=126;
+  var PROBS=[
+    ["crit","长事务超过 2 小时","阻塞其他会话，死元组清理不掉",3,"持平"],
+    ["crit","阻塞超过 2 分钟","清算模块 clr-db-112，阻塞链 3 层",1,"新增 1"],
+    ["serious","同一条 SQL 在多个实例上耗时第一","SQL 指纹 a91f…，应用侧同一功能",37,"多 4 个"],
+    ["serious","复制延迟超过 64 MB","最高 5.1 GB（clr-db-113）",8,"多 2 个"],
+    ["serious","备库与主库的复制断开","clr-db-223、chn-db-131",2,"新增 2"],
+    ["serious","连接使用率超过 90%","都在账务模块",2,"少 1 个"],
+    ["warn","统计信息过期的大表","会让执行计划变差",126,"多 31 个"]],box=$("plist"),max=126;
   PROBS.forEach(function(p){
-    var w=Math.min(100,p[3]/max*100);
-    box.insertAdjacentHTML("beforeend",'<div class="pr"><span class="pill">'+ICON[p[0]]+ST[p[0]].n+'</span><div><div class="ti">'+p[1]+'</div><div class="me">'+p[2]+'</div><div class="bar" style="width:'+w+'%"></div></div>'+
-      '<div class="n"><b>'+p[3].toLocaleString()+'</b><span>个实例</span><span class="chg">'+p[4]+"</span></div></div>");
+    box.insertAdjacentHTML("beforeend",'<div class="pr"><span class="pill">'+ICON[p[0]]+ST[p[0]].n+'</span><div><div class="ti">'+p[1]+'</div><div class="me">'+p[2]+'</div><div class="bar" style="width:'+Math.min(100,p[3]/max*100)+'%"></div></div>'+
+      '<div class="n2"><b>'+fmt(p[3])+'</b><span>个实例</span><span class="chg">'+p[4]+"</span></div></div>");
+  });
+})();
+
+/* ---------- 实例风险排名 ---------- */
+(function(){
+  var RISK=[["acct-db-13",1,2,3],["clr-db-112",1,1,2],["acct-db-55",1,1,1],["acct-db-71",1,0,2],["acct-db-17",0,3,1],["chn-db-044",0,2,4],["acct-db-29",0,2,2],["clr-db-223",0,2,0]],box=$("risk");
+  RISK.forEach(function(r,i){var it=BY[r[0]];
+    var chips=(r[1]?'<span class="pill">'+ICON.crit+r[1]+"</span> ":"")+(r[2]?'<span class="pill">'+ICON.serious+r[2]+"</span> ":"")+(r[3]?'<span class="pill">'+ICON.warn+r[3]+"</span>":"");
+    box.insertAdjacentHTML("beforeend",'<div class="pr" style="grid-template-columns:22px 1fr auto"><b style="color:var(--t3)">'+(i+1)+'</b><div><div class="ti">'+r[0]+'</div><div class="me">'+it.g.mod.name+" · "+it.g.id+" · "+(it.role==="主"?"主库":"备库")+"</div></div><div>"+chips+"</div></div>");
   });
 })();
 
 /* ---------- 统一排名 ---------- */
 var UP='<svg viewBox="0 0 12 12"><path d="M6 2l4.5 7h-9z" fill="#b6bfd3"/></svg>',DN='<svg viewBox="0 0 12 12"><path d="M6 10L1.5 3h9z" fill="#b6bfd3"/></svg>';
 function chg(v){if(v==="新")return '<span class="nw">新上榜</span>';if(v===0)return '<span class="nw">—</span>';return v>0?'<span class="up">'+UP+"上升 "+v+"</span>":'<span class="dn">'+DN+"下降 "+(-v)+"</span>"}
+function gid(n){return BY[n].g.id}
+var LAGROWS=Object.keys(LAG).map(function(n,i){return [n,gid(n),BY[n].g.mod.name.replace("模块",""),LAG[n],1,["新",2,0,-1,0,1,-3,0][i]]});
 var RANK={
   "Top SQL 耗时":{cols:["SQL 指纹","所在实例","模块","每小时耗时"],unit:" 秒",rows:[
     ["a91f…e3","acct-db-17","账务",1842,1,2],["a91f…e3","acct-db-03","账务",1610,1,0],["c07b…12","acct-db-17","账务",1203,2,1],["7d3e…9a","clr-db-112","清算",986,1,"新"],
     ["a91f…e3","acct-db-29","账务",944,1,-1],["51b8…c4","chn-db-044","渠道",873,1,4],["c07b…12","acct-db-03","账务",801,2,-2],["e2a0…77","clr-db-067","清算",765,1,0]]},
   "等待事件":{cols:["等待事件","所在实例","模块","每小时等待"],unit:" 秒",rows:[
     ["行锁等待","acct-db-13","账务",2960,1,"新"],["日志写入","clr-db-112","清算",1422,1,1],["数据文件读","acct-db-17","账务",1108,1,0],["行锁等待","acct-db-55","账务",930,1,3],
-    ["缓冲区争用","chn-db-044","渠道",712,1,-2],["日志同步","clr-db-221","清算",655,1,0],["数据文件读","clr-db-067","清算",590,1,-1],["轻量锁","acct-db-29","账务",514,2,2]]},
-  "复制延迟":{cols:["备库","所在主备组","模块","延迟"],unit:" MB",rows:[
-    ["clr-db-113","clr-c040","清算",5120,1,"新"],["acct-db-15","acct-c07","账务",1843,1,2],["chn-db-130","chn-c044","渠道",920,1,0],["acct-db-88","acct-c29","账务",412,1,-1],
-    ["clr-db-305","clr-c099","清算",260,1,0],["chn-db-017","chn-c006","渠道",188,1,1],["acct-db-90","acct-c30","账务",96,1,-3],["clr-db-150","clr-c047","清算",75,1,0]]},
+    ["缓冲区争用","chn-db-044","渠道",712,1,-2],["日志同步","clr-db-067","清算",655,1,0],["数据文件读","acct-db-03","账务",590,1,-1],["轻量锁","acct-db-29","账务",514,2,2]]},
+  "复制延迟":{cols:["备库","所在主备组","模块","延迟"],unit:" MB",rows:LAGROWS},
   "连接使用率":{cols:["实例","当前 / 上限","模块","使用率"],unit:"%",rows:[
     ["acct-db-29","2,822 / 3,000","账务",94,1,1],["acct-db-17","2,733 / 3,000","账务",91,1,0],["acct-db-03","2,640 / 3,000","账务",88,1,2],["chn-db-044","1,720 / 2,000","渠道",86,1,"新"],
     ["acct-db-55","2,551 / 3,000","账务",85,1,-2],["clr-db-067","1,660 / 2,000","清算",83,1,0],["acct-db-71","2,460 / 3,000","账务",82,1,1],["acct-db-08","2,415 / 3,000","账务",81,1,-1]]},
+  "存储使用":{cols:["实例","所在主备组","模块","已用空间"],unit:" GB",rows:[
+    ["clr-db-112",gid("clr-db-112"),"清算",1840,1,0],["acct-db-13",gid("acct-db-13"),"账务",1622,1,0],["acct-db-17",gid("acct-db-17"),"账务",1510,1,1],["clr-db-067",gid("clr-db-067"),"清算",1388,1,-1],
+    ["chn-db-044",gid("chn-db-044"),"渠道",1204,1,0],["acct-db-55",gid("acct-db-55"),"账务",1150,1,2],["acct-db-29",gid("acct-db-29"),"账务",1096,1,0],["acct-db-03",gid("acct-db-03"),"账务",1012,1,-2]]},
   "死元组":{cols:["表","所在实例","模块","死元组"],unit:" 万行",rows:[
     ["acct.journal","acct-db-13","账务",4210,1,1],["clr.batch_detail","clr-db-112","清算",2890,1,0],["acct.journal","acct-db-55","账务",2104,1,"新"],["chn.msg_log","chn-db-044","渠道",1760,1,2],
-    ["acct.balance_his","acct-db-17","账务",1322,1,-2],["clr.settle_item","clr-db-067","清算",1015,1,0],["acct.journal","acct-db-71","账务",980,1,1],["chn.session","chn-db-091","渠道",744,1,-1]]}};
+    ["acct.balance_his","acct-db-17","账务",1322,1,-2],["clr.settle_item","clr-db-067","清算",1015,1,0],["acct.journal","acct-db-71","账务",980,1,1],["chn.session","chn-db-092","渠道",744,1,-1]]}};
 (function(){
   var tabs=$("tabs"),box=$("rank"),keys=Object.keys(RANK);
-  function draw(k){
+  function drawRank(k){
     var d=RANK[k],max=d.rows[0][3],h='<table><thead><tr><th>全局</th><th>'+d.cols[0]+"</th><th>"+d.cols[1]+"</th><th>"+d.cols[2]+"</th><th>"+d.cols[3]+"</th><th>本实例内</th><th>比上次</th></tr></thead><tbody>";
     d.rows.forEach(function(r,i){
-      h+='<tr><td class="rk"><i>'+(i+1)+'</i></td><td class="ob">'+esc(r[0])+"</td><td>"+r[1]+"</td><td>"+r[2]+'</td><td class="mt"><div class="mb"><div class="bar" style="width:'+Math.max(4,r[3]/max*62)+'%"></div><span>'+r[3].toLocaleString()+d.unit+'</span></div></td><td><span class="in">第 '+r[4]+" 名</span></td><td>"+chg(r[5])+"</td></tr>"});
+      h+='<tr><td class="rk"><i>'+(i+1)+'</i></td><td class="ob">'+esc(r[0])+"</td><td>"+r[1]+"</td><td>"+r[2]+'</td><td class="mt"><div class="mb"><div class="bar" style="width:'+Math.max(4,r[3]/max*60)+'%"></div><span>'+fmt(r[3])+d.unit+'</span></div></td><td><span class="in">第 '+r[4]+" 名</span></td><td>"+chg(r[5])+"</td></tr>"});
     box.innerHTML=h+"</tbody></table>";
     tabs.querySelectorAll("button").forEach(function(b){b.classList.toggle("on",b.textContent===k)});
   }
-  keys.forEach(function(k){var b=document.createElement("button");b.type="button";b.textContent=k;b.addEventListener("click",function(){draw(k)});tabs.appendChild(b)});
-  draw(keys[0]);
+  keys.forEach(function(k){var b=document.createElement("button");b.type="button";b.textContent=k;b.addEventListener("click",function(){drawRank(k)});tabs.appendChild(b)});
+  drawRank(keys[0]);
 })();
 
 /* ---------- 全局热点 SQL ---------- */
-var HOT=[["a91f…e3",37,21480,"acct-db-17"],["c07b…12",22,9912,"acct-db-17"],["7d3e…9a",9,4105,"clr-db-112"],["51b8…c4",14,3870,"chn-db-044"],["e2a0…77",6,2214,"clr-db-067"]];
 (function(){
-  var box=$("hot"),max=HOT[0][2];
+  var HOT=[["a91f…e3",37,21480,"acct-db-17"],["c07b…12",22,9912,"acct-db-17"],["7d3e…9a",9,4105,"clr-db-112"],["51b8…c4",14,3870,"chn-db-044"],["e2a0…77",6,2214,"clr-db-067"]],box=$("hot"),max=HOT[0][2];
   HOT.forEach(function(r,i){
-    box.insertAdjacentHTML("beforeend",'<div class="pr" style="grid-template-columns:26px 1fr auto"><b style="color:var(--t3)">'+(i+1)+'</b><div><div class="ti" style="font-family:SF Mono,Menlo,Consolas,monospace;font-weight:600">'+r[0]+'</div><div class="me">出现在 '+r[1]+" 个实例 · 最重的是 "+r[3]+'</div><div class="bar" style="width:'+(r[2]/max*100)+'%"></div></div><div class="n"><b>'+r[2].toLocaleString()+"</b><span>秒 / 小时（合计）</span></div></div>");
+    box.insertAdjacentHTML("beforeend",'<div class="pr" style="grid-template-columns:22px 1fr auto"><b style="color:var(--t3)">'+(i+1)+'</b><div><div class="ti" style="font-family:SF Mono,Menlo,Consolas,monospace">'+r[0]+'</div><div class="me">出现在 '+r[1]+" 个实例 · 最重的是 "+r[3]+'</div><div class="bar" style="width:'+(r[2]/max*100)+'%"></div></div><div class="n2"><b>'+fmt(r[2])+"</b><span>秒 / 小时（合计）</span></div></div>");
   });
 })();
 
-/* ---------- 实例风险排名 ---------- */
-var RISK=[["acct-db-13","账务",1,2,3],["clr-db-112","清算",1,1,2],["acct-db-55","账务",1,1,1],["acct-db-71","账务",1,0,2],["acct-db-17","账务",0,3,1],["chn-db-044","渠道",0,2,4],["acct-db-29","账务",0,2,2],["clr-db-223","清算",0,2,0]];
+/* ---------- 高可用概览（从拓扑数据算出来） ---------- */
 (function(){
-  var box=$("risk");
-  RISK.forEach(function(r,i){
-    var chips=(r[2]?'<span class="pill">'+ICON.crit+r[2]+"</span> ":"")+(r[3]?'<span class="pill">'+ICON.serious+r[3]+"</span> ":"")+(r[4]?'<span class="pill">'+ICON.warn+r[4]+"</span>":"");
-    box.insertAdjacentHTML("beforeend",'<div class="pr" style="grid-template-columns:26px 1fr auto"><b style="color:var(--t3)">'+(i+1)+'</b><div><div class="ti">'+r[0]+'</div><div class="me">'+r[1]+"模块</div></div><div>"+chips+"</div></div>");
-  });
+  var sb=0,sync=0,asyn=0,ok=0,n1=0,n2=0,br=0;
+  GROUPS.forEach(function(g){g.inst.forEach(function(it){if(!it.link)return;sb++;
+    if(it.link.t==="broken"){br++;return}
+    if(it.link.t==="sync")sync++;else asyn++;
+    if(it.link.lag>64)n2++;else if(it.link.lag>=16)n1++;else ok++})});
+  $("ha3").innerHTML="<div><b>"+sb+"</b><span>个备库</span></div><div><b>"+sync+"</b><span>同步复制</span></div><div><b>"+asyn+"</b><span>异步复制</span></div>";
+  var seg=$("haseg"),lg=$("halg"),D=[["good","延迟正常",ok],["warn","16–64 MB",n1],["serious","超过 64 MB",n2],["crit","复制断开",br]];
+  seg.setAttribute("aria-label",D.map(function(d){return d[1]+" "+d[2]}).join("，"));
+  D.forEach(function(d){var i=document.createElement("i");i.style.flex=d[2];i.style.background=ST[d[0]].c;if(d[0]==="warn")i.className="w";if(d[2]/sb>0.06)i.textContent=d[2];
+    bindTip(i,function(){return "<b>"+d[1]+"</b>"+d[2]+" 个备库"});seg.appendChild(i);
+    lg.insertAdjacentHTML("beforeend",'<span class="li"><span class="st">'+ICON[d[0]]+d[1]+"</span> <b>"+d[2]+"</b></span>")});
+  var sw=GROUPS.filter(function(g){return g.flag==="主备切换"}).map(function(g){return g.id}).join("、");
+  $("hal").innerHTML="<b>主备切换</b><span>"+sw+"：与上次巡检相比，主库和备库的角色互换</span><b>复制断开</b><span>clr-db-223、chn-db-131：备库没有连上主库</span><b>延迟最大</b><span>clr-db-113，落后 5.1 GB</span>";
 })();
 
-/* ---------- 趋势（两张小图，各自一个量，不共用纵轴） ---------- */
-var DAYS=["11-22","11-23","11-24","11-25","11-26","11-27","11-28","11-29"];
-var TR=[{name:"严重实例",data:[2,3,3,2,5,4,3,4],max:6,ticks:[0,3,6]},{name:"告警实例",data:[51,49,47,50,46,45,52,44],max:60,ticks:[0,30,60]},{name:"问题条数",unit:"条",data:[330,325,318,321,315,310,319,312],max:400,ticks:[0,200,400]}];
+/* ---------- 与上次相比 ---------- */
 (function(){
-  var box=$("trend");
+  var NEW=[["crit","clr-db-112 阻塞超过 2 分钟","清算模块 · "+gid("clr-db-112")+" · 阻塞链 3 层"],["serious","clr-db-223 与主库的复制断开","清算模块 · "+gid("clr-db-223")],
+    ["serious","chn-db-131 与主库的复制断开","渠道模块 · "+gid("chn-db-131")]],
+    GONE=[["acct-db-77 连接使用率回落到 72%","上次是告警"],["clr-db-031 复制延迟恢复正常","上次是告警"],["chn-db-102 统计信息已更新","上次是提示"]];
+  NEW.forEach(function(r){$("dnew").insertAdjacentHTML("beforeend",'<div class="pr"><span class="pill">'+ICON[r[0]]+ST[r[0]].n+'</span><div><div class="ti">'+r[1]+'</div><div class="me">'+r[2]+"</div></div><div></div></div>")});
+  GONE.forEach(function(r){$("dgone").insertAdjacentHTML("beforeend",'<div class="pr"><span class="pill">'+ICON.good+"正常"+'</span><div><div class="ti">'+r[0]+'</div><div class="me">'+r[1]+"</div></div><div></div></div>")});
+})();
+
+/* ---------- 版本与配置（分类色：只表示「是哪一种」，不表示好坏） ---------- */
+(function(){
+  function bar(segId,lgId,D){
+    var seg=$(segId),lg=$(lgId),tot=D.reduce(function(p,c){return p+c[1]},0),COL=["#3987e5","#d95926","#199e70"];
+    seg.setAttribute("aria-label",D.map(function(d){return d[0]+" "+d[1]}).join("，"));
+    D.forEach(function(d,i){var e=document.createElement("i");e.style.flex=d[1];e.style.background=COL[i];if(d[1]/tot>0.09)e.textContent=fmt(d[1]);
+      bindTip(e,function(){return "<b>"+d[0]+"</b>"+fmt(d[1])+" 个实例 · 占 "+(d[1]/tot*100).toFixed(1)+"%"});seg.appendChild(e);
+      lg.insertAdjacentHTML("beforeend",'<span class="li"><i class="sw" style="background:'+COL[i]+'"></i>'+d[0]+(d[1]/tot>0.09?"":" <b>"+fmt(d[1])+"</b>")+"</span>")});
+  }
+  bar("verseg","verlg",[["当前基线版本",948],["上一个版本",52],["更早的版本",12]]);
+  bar("cmpseg","cmplg",[["兼容模式 A",880],["兼容模式 M",132]]);
+  $("cfg").innerHTML="<b>关键参数</b><span>work_mem 在应用内有 3 种取值，其余关键参数一致</span><b>主备一致</b><span>268 个主备组的主库与备库参数全部一致</span><b>组内版本</b><span>每个主备组内的版本都一致</span><b>待生效</b><span>6 个实例有已修改、但要重启才生效的参数</span>";
+  $("secb").innerHTML="<b>审计</b><span>1,012 个实例全部开启</span><b>传输加密</b><span>1,012 个实例全部启用</span><b>密码策略</b><span>全部符合基线</span><b>口令到期</b><span>3 个账号的口令将在 30 天内到期</span>";
+})();
+
+/* ---------- 趋势：三张小图，各自一个量 ---------- */
+(function(){
+  var DAYS=["11-22","11-23","11-24","11-25","11-26","11-27","11-28","11-29"];
+  var TR=[{name:"严重实例",data:[2,3,3,2,5,4,3,4],max:6,ticks:[0,3,6]},{name:"告警实例",data:[51,49,47,50,46,45,52,44],max:60,ticks:[0,30,60]},{name:"问题条数",unit:"条",data:[330,325,318,321,315,310,319,312],max:400,ticks:[0,200,400]}],box=$("trend");
   TR.forEach(function(t){
-    var W=340,H=92,L=26,R=44,T=8,B=20,pw=W-L-R,ph=H-T-B,n=t.data.length;
+    var W=340,H=86,L=26,Rr=44,T=6,B=18,pw=W-L-Rr,ph=H-T-B,n=t.data.length;
     function X(i){return L+pw*i/(n-1)}function Y(v){return T+ph*(1-v/t.max)}
     var g="",pts=t.data.map(function(v,i){return X(i)+","+Y(v)}).join(" ");
-    t.ticks.forEach(function(v){g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="'+(v===0?"#38425e":"#232c45")+'" stroke-width="1"/><text x="'+(L-6)+'" y="'+(Y(v)+3.5)+'" text-anchor="end" font-size="10" fill="#8089a0">'+v+"</text>"});
-    g+='<text x="'+L+'" y="'+(H-4)+'" font-size="10" fill="#8089a0">'+DAYS[0]+'</text><text x="'+(W-R)+'" y="'+(H-4)+'" text-anchor="end" font-size="10" fill="#8089a0">'+DAYS[n-1]+"</text>";
+    t.ticks.forEach(function(v){g+='<line x1="'+L+'" x2="'+(W-Rr)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="'+(v===0?"#38425e":"#1f2942")+'" stroke-width="1"/><text x="'+(L-6)+'" y="'+(Y(v)+3.5)+'" text-anchor="end" font-size="10" fill="#8089a0">'+v+"</text>"});
+    g+='<text x="'+L+'" y="'+(H-3)+'" font-size="10" fill="#8089a0">'+DAYS[0]+'</text><text x="'+(W-Rr)+'" y="'+(H-3)+'" text-anchor="end" font-size="10" fill="#8089a0">'+DAYS[n-1]+"</text>";
     g+='<polyline points="'+pts+'" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
-    g+='<circle cx="'+X(n-1)+'" cy="'+Y(t.data[n-1])+'" r="4.5" fill="#3987e5" stroke="#131a2e" stroke-width="2"/><text x="'+(X(n-1)+9)+'" y="'+(Y(t.data[n-1])+4)+'" font-size="11.5" font-weight="700" fill="#eef1f8">'+t.data[n-1]+"</text>";
-    g+='<line class="ch" x1="0" x2="0" y1="'+T+'" y2="'+(T+ph)+'" stroke="#8089a0" stroke-width="1" visibility="hidden"/><circle class="cd" r="4.5" fill="#3987e5" stroke="#131a2e" stroke-width="2" visibility="hidden"/>';
-    var d=t.data[n-1]-t.data[n-2],el=document.createElement("div");el.className="smc";
-    el.innerHTML='<div class="k"><b>'+t.data[n-1]+"</b>"+t.name+" · 比上次"+(d===0?"持平":(d>0?"多 ":"少 ")+Math.abs(d)+" "+(t.unit||"个"))+'</div><svg viewBox="0 0 '+W+" "+H+'" role="img" aria-label="'+t.name+"近 8 次："+t.data.join("、")+'">'+g+'<rect x="'+L+'" y="0" width="'+pw+'" height="'+H+'" fill="transparent"/></svg>';
-    var svg=el.querySelector("svg"),ch=svg.querySelector(".ch"),cd=svg.querySelector(".cd");
-    svg.addEventListener("mousemove",function(e){var r=svg.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,i=Math.max(0,Math.min(n-1,Math.round((x-L)/pw*(n-1))));
+    g+='<circle cx="'+X(n-1)+'" cy="'+Y(t.data[n-1])+'" r="4.5" fill="#3987e5" stroke="#0e1629" stroke-width="2"/><text x="'+(X(n-1)+9)+'" y="'+(Y(t.data[n-1])+4)+'" font-size="11.5" font-weight="700" fill="#eef1f8">'+t.data[n-1]+"</text>";
+    g+='<line class="ch" x1="0" x2="0" y1="'+T+'" y2="'+(T+ph)+'" stroke="#8089a0" stroke-width="1" visibility="hidden"/><circle class="cd" r="4.5" fill="#3987e5" stroke="#0e1629" stroke-width="2" visibility="hidden"/>';
+    var d=t.data[n-1]-t.data[n-2],u=t.unit||"个",e=document.createElement("div");e.className="smc";
+    e.innerHTML='<div class="k"><b>'+t.data[n-1]+"</b>"+t.name+" · 比上次"+(d===0?"持平":(d>0?"多 ":"少 ")+Math.abs(d)+" "+u)+'</div><svg viewBox="0 0 '+W+" "+H+'" role="img" aria-label="'+t.name+"近 8 次："+t.data.join("、")+'">'+g+'<rect x="'+L+'" y="0" width="'+pw+'" height="'+H+'" fill="transparent"/></svg>';
+    var s=e.querySelector("svg"),ch=s.querySelector(".ch"),cd=s.querySelector(".cd");
+    s.addEventListener("mousemove",function(ev){var r=s.getBoundingClientRect(),x=(ev.clientX-r.left)/r.width*W,i=Math.max(0,Math.min(n-1,Math.round((x-L)/pw*(n-1))));
       ch.setAttribute("x1",X(i));ch.setAttribute("x2",X(i));ch.setAttribute("visibility","visible");cd.setAttribute("cx",X(i));cd.setAttribute("cy",Y(t.data[i]));cd.setAttribute("visibility","visible");
-      showTip(e,"<b>"+DAYS[i]+" 02:00</b>"+t.name+" "+t.data[i]+" "+(t.unit||"个"))});
-    svg.addEventListener("mouseleave",function(){ch.setAttribute("visibility","hidden");cd.setAttribute("visibility","hidden");hideTip()});
-    box.appendChild(el);
+      showTip(ev,"<b>"+DAYS[i]+" 02:00</b>"+t.name+" "+t.data[i]+" "+u)});
+    s.addEventListener("mouseleave",function(){ch.setAttribute("visibility","hidden");cd.setAttribute("visibility","hidden");hideTip()});
+    box.appendChild(e);
   });
+})();
+
+/* ---------- 各模块对比 ---------- */
+(function(){
+  var TOPQ={acct:"同一条 SQL 在 37 个实例上耗时第一",clr:"复制延迟与锁阻塞",chn:"统计信息过期、连接偏高"};
+  var h='<table><thead><tr><th>模块</th><th>实例 / 主备组</th><th>需要关注</th><th>提示</th></tr></thead><tbody>';
+  MODS.forEach(function(m){h+="<tr><td><b>"+m.name+"</b></td><td>"+m.inst+" / "+m.g.length+"</td><td>"+(m.q.crit?'<span class="pill">'+ICON.crit+m.q.crit+"</span> ":"")+'<span class="pill">'+ICON.serious+m.q.serious+'</span></td><td><span class="pill">'+ICON.warn+m.q.warn+"</span></td></tr>"+
+    '<tr><td colspan="4" style="white-space:normal;color:var(--t2);font-size:12.5px;padding-top:0">最突出的问题：'+TOPQ[m.id]+"</td></tr>"});
+  $("modcmp").innerHTML=h+"</tbody></table>";
 })();
 
 /* ---------- 最近的巡检 ---------- */
-var TY={"定时":"#3987e5","报警":"#d95926","人工":"#199e70","变更":"#c98500"};
-var RUNS=[["报警","11-29 16:42","acct-db-41 复制延迟","3 个实例 · 2 分钟 · 已定位：备库 acct-db-42 断开"],
-  ["人工","11-29 14:10","账务模块，重点看性能","310 个实例 · 10 分钟 · 严重 3、告警 21"],
-  ["定时","11-29 02:00","支付系统 · 每日巡检（当前查看）","1,012 个实例 · 31 分钟 · 严重 4、告警 44"],
-  ["变更","11-28 10:05","清算模块调整参数后验证","24 个实例 · 与变更前相比没有新增问题"],
-  ["定时","11-28 02:00","支付系统 · 每日巡检","1,010 个实例 · 30 分钟 · 严重 3、告警 52"]];
 (function(){
-  var box=$("runs");
+  var TY={"定时":"#3987e5","报警":"#d95926","人工":"#199e70","变更":"#c98500"};
+  var RUNS=[["报警","11-29 16:42","acct-db-41 复制延迟","3 个实例 · 2 分钟 · 已定位：备库 acct-db-42 断开"],
+    ["人工","11-29 14:10","账务模块，重点看性能","310 个实例 · 10 分钟 · 严重 3、告警 21"],
+    ["定时","11-29 02:00","支付系统 · 每日巡检（当前查看）","1,012 个实例 · 31 分钟 · 严重 4、告警 44"],
+    ["变更","11-28 10:05","清算模块调整参数后验证","24 个实例 · 与变更前相比没有新增问题"],
+    ["定时","11-28 02:00","支付系统 · 每日巡检","1,010 个实例 · 30 分钟 · 严重 3、告警 52"]],box=$("runs");
   RUNS.forEach(function(r){box.insertAdjacentHTML("beforeend",'<div class="run"><span class="ty"><i style="--k:'+TY[r[0]]+'"></i>'+r[0]+"</span><div><b>"+r[2]+"</b><span>"+r[1]+" · "+r[3]+"</span></div></div>")});
 })();
 
 /* ---------- 执行时间线 ---------- */
 (function(){
-  var W=1100,RH=22,L=86,R=20,T=8,rows=[["子沙箱 1",0.4,30.2],["子沙箱 2",0.5,30.6],["子沙箱 3",0.5,12.1,"x"],["子沙箱 4",0.6,29.8],["子沙箱 5",0.6,30.4],["子沙箱 6",0.7,30.9],["子沙箱 7",0.7,29.5],["子沙箱 8",0.8,30.1],["子沙箱 9",13.0,30.7,"n"]];
-  var H=T+rows.length*RH+24,pw=W-L-R,max=31,g="";
+  var W=1100,RH=20,L=86,Rr=20,T=6,rows=[["子沙箱 1",0.4,30.2],["子沙箱 2",0.5,30.6],["子沙箱 3",0.5,12.1,"x"],["子沙箱 4",0.6,29.8],["子沙箱 5",0.6,30.4],["子沙箱 6",0.7,30.9],["子沙箱 7",0.7,29.5],["子沙箱 8",0.8,30.1],["子沙箱 9",13.0,30.7,"n"]];
+  var H=T+rows.length*RH+22,pw=W-L-Rr,max=31,g="";
   function X(m){return L+pw*m/max}
-  [0,5,10,15,20,25,30].forEach(function(m){g+='<line x1="'+X(m)+'" x2="'+X(m)+'" y1="'+T+'" y2="'+(T+rows.length*RH)+'" stroke="'+(m===0?"#38425e":"#232c45")+'" stroke-width="1"/><text x="'+X(m)+'" y="'+(H-6)+'" text-anchor="middle" font-size="11" fill="#8089a0">'+m+" 分</text>"});
+  [0,5,10,15,20,25,30].forEach(function(m){g+='<line x1="'+X(m)+'" x2="'+X(m)+'" y1="'+T+'" y2="'+(T+rows.length*RH)+'" stroke="'+(m===0?"#38425e":"#1f2942")+'" stroke-width="1"/><text x="'+X(m)+'" y="'+(H-5)+'" text-anchor="middle" font-size="11" fill="#8089a0">'+m+" 分</text>"});
   rows.forEach(function(r,i){
-    var y=T+i*RH+5,lost=r[3]==="x";
+    var y=T+i*RH+4,lost=r[3]==="x";
     g+='<text x="'+(L-10)+'" y="'+(y+10)+'" text-anchor="end" font-size="11.5" fill="#b6bfd3">'+r[0]+"</text>";
     g+='<path class="gb" data-i="'+i+'" d="M'+X(r[1])+" "+y+" H"+(X(r[2])-4)+" a4 4 0 0 1 4 4 v4 a4 4 0 0 1 -4 4 H"+X(r[1])+'z" fill="'+(lost?"#4a5676":"#3987e5")+'"/>';
     if(lost)g+='<text x="'+(X(r[2])+8)+'" y="'+(y+10)+'" font-size="11.5" fill="#b6bfd3">✕ 心跳中断，手上的一批收回重领</text>';

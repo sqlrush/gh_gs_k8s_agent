@@ -258,7 +258,7 @@ button{font:inherit;cursor:pointer}
     <div class="row a"><div class="av"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
       <div class="body"><div class="name">巡检智能体 · 自动响应</div>
         <p>收到告警，已自动发起一次<b>定位巡检</b>。只查和「复制延迟」相关的内容，范围是：</p>
-        <div class="scope"><span><b>告警实例</b> acct-db-41（主库）</span><span><b>同主备组</b> acct-db-42（备库）</span><span><b>同主机</b> acct-db-43</span></div>
+        <div class="scope"><span><b>告警实例</b> acct-db-41（主库）</span><span><b>同主备组</b> acct-db-42（备库）</span><span><b>同主备组</b> acct-db-43（备库）</span></div>
         <p style="color:var(--ink2);font-size:13.5px;margin-top:8px">检查项：复制链路、日志堆积、磁盘与 IO、长事务　·　3 个实例 · 12 项检查 · 用时 1 分 52 秒</p>
       </div>
     </div>
@@ -274,7 +274,7 @@ button{font:inherit;cursor:pointer}
               <li>主库的复制列表里没有 acct-db-42；今天 02:00 的巡检里它还是同步复制、延迟为 0。</li>
               <li>主库日志已堆积 18 GB，并且还在增长。</li>
               <li>备库处于恢复状态，但没有连接上游。</li>
-              <li>同主机的 acct-db-43 一切正常，可以排除主机整体故障。</li>
+              <li>同一主备组的另一个备库 acct-db-43 复制正常，可以排除主库一侧的问题。</li>
             </ol>
             <b>影响</b><div>这个主备组现在没有可用的备库；主库日志盘按当前速度约 6 小时后写满。</div>
             <b>建议</b><ol>
@@ -283,7 +283,7 @@ button{font:inherit;cursor:pointer}
               <li>如果日志盘使用率到 85% 仍未恢复，先扩容，或重建备库。</li>
             </ol>
           </div>
-          <div class="acts"><a class="btn p" href="dashboard.html#topo">在数据库图谱中查看</a><button class="btn">查看实例报告</button><button class="btn">转人工处理</button></div>
+          <div class="acts"><a class="btn p" href="dashboard.html#acct">在拓扑全景中查看</a><button class="btn">查看实例报告</button><button class="btn">转人工处理</button></div>
         </div>
       </div>
     </div>
