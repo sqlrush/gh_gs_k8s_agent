@@ -1,0 +1,44 @@
+{
+  "summary": "20分钟内新增 21 次死锁(累计 127)，覆盖 D1交叉行/D2三会话环/D3跨表/D4锁升级/D5外键/D6唯一索引 6 种形态",
+  "context": {
+    "instance": "gauss-core-pay-01",
+    "start": "2026-10-24 15:38:04",
+    "end": "2026-10-24 15:58:04"
+  },
+  "deadlock_stats": {
+    "window_delta": 21,
+    "cumulative_total": 127
+  },
+  "deadlock_samples": [
+    {
+      "code": "D1",
+      "pattern": "cross_rows",
+      "detail": "Tx1 UPDATE fl.acct id=1 -> wait id=2; Tx2 UPDATE fl.acct id=2 -> wait id=1"
+    },
+    {
+      "code": "D2",
+      "pattern": "3_session_cycle",
+      "detail": "Tx1(id=10->20) -> Tx2(id=20->30) -> Tx3(id=30->10)"
+    },
+    {
+      "code": "D3",
+      "pattern": "cross_table",
+      "detail": "Tx1 UPDATE fl.acct -> UPDATE fl.dl_child; Tx2 UPDATE fl.dl_child -> UPDATE fl.acct"
+    },
+    {
+      "code": "D4",
+      "pattern": "lock_upgrade",
+      "detail": "Tx1 & Tx2 both SELECT ... FOR SHARE on id=50 then both UPDATE id=50"
+    },
+    {
+      "code": "D5",
+      "pattern": "foreign_key",
+      "detail": "Tx1 UPDATE fl.acct(parent) & INSERT fl.dl_child vs Tx2 INSERT fl.dl_child & UPDATE fl.acct"
+    },
+    {
+      "code": "D6",
+      "pattern": "unique_index",
+      "detail": "Tx1 INSERT uniq_race(k=101,102) vs Tx2 INSERT uniq_race(k=102,101)"
+    }
+  ]
+}

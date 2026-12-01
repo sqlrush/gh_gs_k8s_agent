@@ -1,0 +1,34 @@
+{
+  "summary": "TopSQL 总耗时榜首 UPDATE fl.acct(5964s, 等锁占比88.4%, 已走主键) vs 自身耗时榜首 S7(fl.orders.cust_code 无索引, 8698次/585.7s)",
+  "context": {
+    "instance": "gauss-core-pay-01",
+    "start": "2026-10-24 15:38:04",
+    "end": "2026-10-24 15:58:04"
+  },
+  "topsql_by_time": [
+    {
+      "rank": 1,
+      "sql": "UPDATE fl.acct SET bal=bal-1 WHERE id=$1",
+      "total_s": 5964,
+      "self_cpu_io_s": 12.1,
+      "lock_wait_s": 5272.0,
+      "wait_pct": 88.4,
+      "plan_note": "Index Scan using acct_pkey"
+    },
+    {
+      "rank": 2,
+      "sql": "SELECT count(*) AS n, sum(o.amount) AS amt\n  FROM fl.orders o\n  JOIN fl.customers c ON c.id = o.cust_id\n WHERE o.cust_code = {code}",
+      "calls": 8698,
+      "total_s": 1139,
+      "self_cpu_io_s": 585.7,
+      "wait_pct": 4.2,
+      "plan_note": "Seq Scan on fl.orders (Filter: cust_code = $1)"
+    }
+  ],
+  "lock_root": {
+    "pid": 9011,
+    "app": "fl:K1/root",
+    "state": "idle in transaction",
+    "idle_sec": 1160
+  }
+}

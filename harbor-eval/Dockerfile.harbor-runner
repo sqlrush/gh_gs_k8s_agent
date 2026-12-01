@@ -1,0 +1,23 @@
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
+
+ENV PYTHONUNBUFFERED=1 \
+    EVAL_WEB_HOST=0.0.0.0 \
+    EVAL_WEB_PORT=18099 \
+    EVAL_DATA_DIR=/app/data
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bash ca-certificates curl docker-cli \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY engine/ /app/engine/
+COPY web/ /app/web/
+
+RUN mkdir -p /app/data/bank /app/data/harbor_tasks /app/data/runs
+
+EXPOSE 18099
+CMD ["python3", "/app/web/server.py"]

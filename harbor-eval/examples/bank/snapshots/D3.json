@@ -1,0 +1,18 @@
+{
+  "summary": "V6 真实案例：pid 9486 执行 VACUUM FULL fl.maint_hist 持 AccessExclusiveLock，阻塞业务读写与 vacuum 巡检脚本(50s 超时)",
+  "context": {
+    "instance": "gauss-core-pay-01"
+  },
+  "blocking": {
+    "root_pid": 9486,
+    "root_app": "fl:V6/maint",
+    "mode": "AccessExclusiveLock",
+    "object": "fl.maint_hist",
+    "query": "VACUUM FULL fl.maint_hist",
+    "blocked_sessions": [
+      "app_read_01",
+      "app_write_02",
+      "vacuum_skill_probe(timed out after 50s)"
+    ]
+  }
+}

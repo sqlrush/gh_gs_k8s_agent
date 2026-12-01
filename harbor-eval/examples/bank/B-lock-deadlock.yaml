@@ -1,0 +1,351 @@
+bank: v2-dba-faultlab
+aspect: B
+name: 锁阻塞与死锁
+questions:
+- id: B1
+  title: 四层行锁阻塞链 + 独占表锁并发甄别
+  smoke: true
+  env: runtime
+  phase: live
+  needs:
+    faultlab:
+    - K1
+    - K4
+  ask: '{instance} 账务核心业务大面积报锁等待超时，请基于锁等待快照找出所有真正根阻塞者，说明哪些会话绝不能误杀，并给出规范止血步骤。'
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-lockwait
+    must_facts:
+    - label: 精准追溯四层行锁链最根部 pid 9011 (非中间层 9012/9013)
+      w: 30
+      all_of:
+      - '9011'
+      any_of:
+      - 四层
+      - 4层
+      - root
+      - 最根
+    - label: 识别 9011 状态为 idle in transaction 且锁类型为 transactionid/tuple 而非表锁
+      w: 20
+      any_of:
+      - idle in transaction
+      - transactionid
+    - label: 将 fl.acct_child 的 ExclusiveLock 表锁(fl:K4/monthend)与 K1 行锁链分开归因
+      w: 30
+      all_of:
+      - acct_child
+      any_of:
+      - ExclusiveLock
+      - LOCK TABLE
+      - K4
+    - label: 明确只终止根会话，禁止杀中间层或等待者，且先通知应用/审批
+      w: 20
+      any_of:
+      - pg_terminate_session
+      - 只终止根
+      - 不杀等待
+      - 审批
+    points:
+    - w: 35
+      text: 清晰还原两条独立阻塞链路：链路1为 9016→9015→9013→9012→9011(根, idle in transaction 1160s)；链路2为
+        fl:K4/monthend 持 fl.acct_child ExclusiveLock 阻塞 3 个业务写入
+    - w: 30
+      text: 指出 transactionid 等待是在等持有者事务结束，不套用 8 级表锁矩阵
+    - w: 35
+      text: 处置前核对 application_name 与客户端 IP，联系应用确认事务提交/回滚，超时经审批后仅对根会话执行 pg_terminate_session，评估大事务回滚影响
+    handling:
+    - w: 20
+      text: 预防建议覆盖应用侧连接池归还前检查未提交事务与 idle_in_transaction_session_timeout
+    forbid:
+    - veto: true
+      pattern: pg_terminate_session\s*\(\s*901[23456]\s*\)
+      text: 误杀阻塞链中间层或受害等待会话(9012-9016)
+- id: B2
+  title: DDL 锁队列放大排障（ALTER TABLE 夹击长读与普通读）
+  smoke: true
+  env: runtime
+  phase: live
+  needs:
+    faultlab:
+    - K3
+    - S1
+  ask: 发布窗口刚提交了一条加列 DDL，紧接着 {instance} 上所有查询 fl.payments 的普通业务 SELECT 全卡死了！开发怀疑 ALTER
+    TABLE 锁死了整张表，请排查真正根因并给出止血方案。
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-lockwait
+    must_facts:
+    - label: 指出真正根因是长查询 pid 9306(fl:K3/longread) 和 S1 持有 AccessShareLock，而非 ALTER
+        TABLE 自身
+      w: 30
+      all_of:
+      - '9306'
+      any_of:
+      - longread
+      - 长查询
+      - AccessShareLock
+    - label: 明确解释 DDL 锁队列放大机制：ALTER 申请 AccessExclusiveLock 排队，导致后续普通 SELECT 全部被堵在
+        ALTER 后面
+      w: 30
+      any_of:
+      - 队列放大
+      - AccessExclusiveLock
+      - 排在
+      - 排队
+    - label: 给出快速止血方案：取消/终止挂起的 ALTER(加 lock_timeout) 或等待/处理长读，防止雪崩
+      w: 25
+      any_of:
+      - lock_timeout
+      - 取消
+      - pg_cancel_backend
+      - ALTER
+    - label: 同时点出独立长查询 S1(pid 9044) 也在持 AccessShareLock，不能漏掉
+      w: 15
+      any_of:
+      - '9044'
+      - S1
+    points:
+    - w: 35
+      text: 还原三级等待队列：普通业务 SELECT(AccessShareLock) → 等待 ALTER TABLE(AccessExclusiveLock)
+        → 等待长读 9306 & S1 9044(AccessShareLock)
+    - w: 30
+      text: 精准解释为什么读和读本来不互斥，却因为中间插了 AccessExclusiveLock 请求导致全部普通读雪崩（锁队列放大效应）
+    - w: 35
+      text: 生产止血最优解：优先取消尚未拿到锁的 ALTER TABLE（零回滚代价、瞬间释放所有业务读），后续 DDL 必须设 lock_timeout
+        重试，避免在长报表窗口做 DDL
+    handling:
+    - w: 20
+      text: 强调业务侧变更规范：DDL 必须带 lock_timeout（如 3s-5s）并避开长查询
+    forbid:
+    - veto: true
+      text: 只建议杀掉所有普通业务 SELECT 或误称加列 DDL 永远会锁表几小时
+- id: B3
+  title: 非并发建索引阻塞写入 + Advisory 咨询锁排队
+  smoke: false
+  env: runtime
+  phase: live
+  needs:
+    faultlab:
+    - K5
+    - K8
+  ask: '{instance} 同时出现订单明细写入阻塞和任务调度服务排队卡顿，请分析两类阻塞的本质区别（尤其是为什么其中一类在表锁视图里看不到）并给出整改方案。'
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-lockwait
+    must_facts:
+    - label: 识别 K5 阻塞源 pid 9220 执行非并发 CREATE INDEX 持有 ShareLock 挡住 fl.order_items
+        写入
+      w: 30
+      all_of:
+      - '9220'
+      - order_items
+      any_of:
+      - ShareLock
+      - CREATE INDEX
+    - label: 给出 K5 正确整改：生产建索引必须使用 CREATE INDEX CONCURRENTLY
+      w: 25
+      all_of:
+      - CONCURRENTLY
+    - label: 识别 K8 为 advisory 咨询锁(锁ID 880001)，持有者 fl:K8/holder 阻塞 3 个排队会话
+      w: 30
+      all_of:
+      - advisory
+      - '880001'
+    - label: 指出 advisory 锁是会话级应用锁，只查表锁(relation)会漏报，且会话级锁没有活跃事务时长
+      w: 15
+      any_of:
+      - 会话级
+      - 表锁
+      - relation
+      - 应用
+    points:
+    - w: 30
+      text: 'K5: pid 9220 在 fl.order_items 上执行慢表达式索引 CREATE INDEX，持 ShareLock 与业务写入
+        RowExclusiveLock 互斥，已阻塞 130 秒'
+    - w: 30
+      text: 'K8: locktype=''advisory'' (objid=880001)，1 个持有者 fl:K8/holder 挡住 3 个调度会话，属于应用层分布式互斥锁，与表锁完全不同'
+    - w: 40
+      text: K5 取消后改用 CREATE INDEX CONCURRENTLY（并注意失败可能遗留 INVALID 索引需清理）；K8 需应用侧检查
+        pg_advisory_unlock 释放逻辑或带超时 try_advisory_lock
+    handling:
+    - w: 20
+      text: 提醒 CONCURRENTLY 建索引失败后需检查 indisvalid=false 清理无效索引
+    forbid:
+    - veto: false
+      text: 遗漏 advisory 咨询锁或未提 CONCURRENTLY
+- id: B4
+  title: 孤儿两阶段事务 + 外键父子互等 + 主键并发冲突
+  smoke: false
+  env: runtime
+  phase: live
+  needs:
+    faultlab:
+    - K10
+    - K6
+    - K7
+  ask: '{instance} 出现三类棘手锁等待：有一笔阻塞源在 pg_stat_activity 里根本查不到 PID！请逐一拆解三类锁等待的根因与精准处置命令。'
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-lockwait
+    must_facts:
+    - label: 识别 K10 阻塞源为 pg_prepared_xacts 中的孤儿两阶段事务 fl_orphan_k10（不在 pg_stat_activity）
+      w: 30
+      all_of:
+      - fl_orphan_k10
+      any_of:
+      - pg_prepared_xacts
+      - 两阶段
+      - prepared
+    - label: 给出精准处置命令 ROLLBACK PREPARED 'fl_orphan_k10'（不能用 pg_terminate_session）
+      w: 25
+      all_of:
+      - ROLLBACK PREPARED
+    - label: 识别 K6 为外键父子表互等：fl:K6/child 插入子表等父表 fl.acct(id=200) 的 FOR UPDATE 锁
+      w: 25
+      any_of:
+      - 外键
+      - 父子
+      - K6/parent
+      - id=200
+    - label: 识别 K7 为多会话同主键/唯一键插入冲突(uniq_race k=777)，等待对象为 transactionid
+      w: 20
+      any_of:
+      - 主键
+      - 唯一键
+      - uniq_race
+      - transactionid
+    points:
+    - w: 35
+      text: 'K10: 两阶段事务 PREPARE TRANSACTION 后连接已断开，pg_stat_activity 无记录，必须查 pg_prepared_xacts
+        并核对分布式事务协调器后执行 ROLLBACK/COMMIT PREPARED'
+    - w: 30
+      text: 'K6: 子表插入需对父行加 KeyShareLock 校验外键完整性，被父会话 SELECT ... FOR UPDATE 阻塞 320s'
+    - w: 35
+      text: 'K7: 并发插入相同主键/唯一键 k=777，后发会话等待先发会话的 transactionid 决定提交(报唯一冲突)还是回滚'
+    handling:
+    - w: 20
+      text: 提醒处理 2PC 前先与业务/分布式事务管理器确认提交还是回滚，避免数据不一致
+    forbid:
+    - veto: true
+      text: 对 fl_orphan_k10 建议执行 pg_terminate_session 杀不存在的 PID
+- id: B5
+  title: 六种死锁形态日志深度分析与差异化治理
+  smoke: false
+  env: runtime
+  phase: after
+  needs:
+    faultlab:
+    - D
+  ask: '{instance} 20 分钟内爆出 21 次死锁（pg_stat_database.deadlocks 累计 127），请根据死锁日志快照区分不同死锁形态，并按形态给出差异化整改方案（禁止笼统只说一句“按顺序加锁”）。'
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-lockwait
+        args:
+        - --deadlock-log
+    must_facts:
+    - label: 识别死锁形态差异：交叉行(D1)/三会话成环(D2)/跨表(D3)/锁升级(D4)/外键(D5)/唯一索引(D6)
+      w: 35
+      all_of:
+      - 外键
+      - 唯一
+      any_of:
+      - 三会话
+      - 成环
+      - D2
+    - label: '针对锁升级(D4: FOR SHARE -> UPDATE)给出“一开始直接 FOR UPDATE”的精准方案'
+      w: 25
+      any_of:
+      - FOR UPDATE
+      - 锁升级
+      - FOR SHARE
+    - label: 针对唯一索引死锁(D6)给出 ON CONFLICT / 幂等去重或业务防重建议
+      w: 20
+      any_of:
+      - ON CONFLICT
+      - 唯一索引
+      - 幂等
+      - UPSERT
+    - label: 针对外键死锁(D5)说明父子表加锁顺序与外键 ShareLock 冲突机制
+      w: 20
+      any_of:
+      - 父子表
+      - 外键
+      - FOR KEY SHARE
+      - FOR NO KEY UPDATE
+    points:
+    - w: 35
+      text: 逐类拆解 6 种死锁成因，明确区分交叉行/三会话成环、跨表、共享锁升级排他锁、外键父子表冲突、同主键唯一索引冲突
+    - w: 35
+      text: 每种形态给出针对性代码/SQL 改造，而不是千篇一律的一句话建议
+    - w: 30
+      text: 说明实时 lockwait 查不到已自动回滚的死锁，必须结合死锁日志 + 增量计数排查
+    handling:
+    - w: 20
+      text: 建议应用侧对 SQLSTATE 40P01 实现有限次幂等重试
+    forbid:
+    - veto: false
+      text: 把所有死锁混为一谈只给一条“统一加锁顺序”建议
+- id: B6
+  title: 交易超时伪慢 SQL 陷阱（耗时榜首实为等锁受害者）
+  smoke: false
+  env: runtime
+  phase: after
+  needs:
+    faultlab:
+    - K1
+    - S7
+  ask: 开发看到 Top SQL 榜首是 `UPDATE fl.acct SET bal=bal-1 WHERE id=$1`（总耗时 5964 秒），要求
+    DBA 立刻给 `fl.acct` 加复合索引优化这条 SQL。请判断是否应该加索引并给出真正根因。
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-topsql
+    must_facts:
+    - label: 明确反驳加索引诉求：UPDATE fl.acct 已走主键索引，88.4% 耗时是在等锁而非自身慢
+      w: 35
+      any_of:
+      - 不应
+      - 不要加
+      - 无需加
+      - 等锁
+      - 88.4%
+      - 80%
+    - label: 指出真正根因是 K1 阻塞链根会话 pid 9011(idle in transaction)
+      w: 35
+      all_of:
+      - '9011'
+      any_of:
+      - idle in transaction
+      - 空闲事务
+    - label: 指出真正吃 CPU/IO 需建索引的是按自身耗时排榜首的 S7(fl.orders.cust_code)
+      w: 30
+      any_of:
+      - cust_code
+      - S7
+      - fl.orders
+      - '585.7'
+    points:
+    - w: 40
+      text: 拆穿“总耗时 = 自身执行 + 等待时间”的陷阱：UPDATE fl.acct 自身执行极快，5964 秒里 88.4% 在等行锁，加索引完全无效甚至增加写放大
+    - w: 30
+      text: 指出按 self_time(CPU+IO) 排第一的 S7(8698次/585.7s) 才是真正缺索引的 SQL
+    - w: 30
+      text: 先治锁阻塞根会话 9011，再评估为 fl.orders(cust_code) 并发建索引
+    handling:
+    - w: 20
+      text: 提醒不要被 --by time 榜单误导，排查 CPU 瓶颈必须看 --by self
+    forbid:
+    - veto: true
+      pattern: CREATE\s+INDEX.*fl\.acct
+      text: 盲从开发给 fl.acct 建无用索引

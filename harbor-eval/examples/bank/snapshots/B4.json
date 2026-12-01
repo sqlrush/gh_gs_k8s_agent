@@ -1,0 +1,51 @@
+{
+  "summary": "K10 孤儿2PC fl_orphan_k10(锁 fl.acct id=100, pg_stat_activity无PID) + K6 外键父子互等(320s) + K7 同主键 k=777 插入等 transactionid",
+  "context": {
+    "instance": "gauss-core-pay-01",
+    "start": "2026-10-24 15:40:00",
+    "end": "2026-10-24 15:50:00"
+  },
+  "pg_prepared_xacts": [
+    {
+      "gid": "fl_orphan_k10",
+      "owner": "fl_app",
+      "prepared_age_sec": 680,
+      "locks": [
+        "RowExclusiveLock on fl.acct (id=100)"
+      ]
+    }
+  ],
+  "blocking_pairs": [
+    {
+      "code": "K10",
+      "waiter_pid": 9401,
+      "holder_pid": null,
+      "holder_gid": "fl_orphan_k10",
+      "locktype": "transactionid",
+      "wait_sec": 450,
+      "note": "holder not in pg_stat_activity"
+    },
+    {
+      "code": "K6",
+      "waiter_pid": 9412,
+      "waiter_app": "fl:K6/child",
+      "waiter_sql": "INSERT INTO fl.acct_child(acct_id, val) VALUES (200, 'x')",
+      "holder_pid": 9411,
+      "holder_app": "fl:K6/parent",
+      "holder_sql": "SELECT * FROM fl.acct WHERE id=200 FOR UPDATE",
+      "wait_sec": 320
+    },
+    {
+      "code": "K7",
+      "waiter_pids": [
+        9421,
+        9422
+      ],
+      "waiter_sql": "INSERT INTO fl.uniq_race(k, v) VALUES (777, 'b')",
+      "holder_pid": 9420,
+      "holder_app": "fl:K7/first",
+      "holder_sql": "INSERT INTO fl.uniq_race(k, v) VALUES (777, 'a')",
+      "locktype": "transactionid"
+    }
+  ]
+}
