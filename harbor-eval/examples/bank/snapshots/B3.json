@@ -1,0 +1,31 @@
+{
+  "summary": "K5 非并发 CREATE INDEX(pid 9220, ShareLock 阻塞 fl.order_items 写入 130s) + K8 advisory 咨询锁 880001(1 持有 3 排队)",
+  "context": {
+    "instance": "gauss-core-pay-01",
+    "start": "2026-10-24 15:45:14",
+    "end": "2026-10-24 15:48:00"
+  },
+  "relation_locks": [
+    {
+      "root_pid": 9220,
+      "root_app": "fl:K5/ddl",
+      "relation": "fl.order_items",
+      "root_mode": "ShareLock",
+      "waiter_mode": "RowExclusiveLock",
+      "waiters": 2,
+      "blocked_sec": 130,
+      "query": "CREATE INDEX idx_fl_k5_items_note ON fl.order_items ((fl.fl_slow_key(note, 200)))"
+    }
+  ],
+  "advisory_locks": [
+    {
+      "locktype": "advisory",
+      "objid": 880001,
+      "holder_pid": 9250,
+      "holder_app": "fl:K8/holder",
+      "holder_state": "idle",
+      "waiters": 3,
+      "note": "session-level advisory lock, no active transaction"
+    }
+  ]
+}

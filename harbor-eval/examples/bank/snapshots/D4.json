@@ -1,0 +1,20 @@
+{
+  "summary": "20分钟临时落盘 5.86GB(S6 占 4483 MiB 含4个窗口排序算子, S2 哈希聚合落盘)，实例 max_process_memory=12GB，并发活跃会话 34",
+  "context": {
+    "instance": "gauss-core-pay-01"
+  },
+  "memory_config": {
+    "max_process_memory": "12GB",
+    "shared_buffers": "4GB",
+    "current_work_mem": "64MB",
+    "active_sessions": 34
+  },
+  "temp_spill": {
+    "db_total_gb": 5.86,
+    "top_sql_s6": {
+      "sql_id": "2858996927",
+      "spill_mib": 4483.64,
+      "sort_ops_per_sql": 4
+    }
+  }
+}

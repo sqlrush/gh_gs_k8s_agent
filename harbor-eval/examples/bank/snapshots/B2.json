@@ -1,0 +1,58 @@
+{
+  "summary": "K3 真实锁队列放大：普通读排在 ALTER TABLE fl.payments(AccessExclusiveLock) 后，ALTER 排在长读 9306(fl:K3/longread) 与 S1(9044) 后",
+  "context": {
+    "instance": "gauss-core-pay-01",
+    "start": "2026-10-24 15:44:00",
+    "end": "2026-10-24 15:48:00"
+  },
+  "lock_queue_on_fl_payments": [
+    {
+      "pid": 9306,
+      "app": "fl:K3/longread",
+      "granted": true,
+      "mode": "AccessShareLock",
+      "elapsed_sec": 310,
+      "query": "SELECT sum(amount) FROM fl.payments WHERE status='OK'"
+    },
+    {
+      "pid": 9044,
+      "app": "fl:S1/q",
+      "granted": true,
+      "mode": "AccessShareLock",
+      "elapsed_sec": 407,
+      "query": "SELECT ... FROM fl.orders ... (SELECT count(*) FROM fl.payments ...)"
+    },
+    {
+      "pid": 9310,
+      "app": "fl:K3/ddl",
+      "granted": false,
+      "mode": "AccessExclusiveLock",
+      "wait_sec": 185,
+      "query": "ALTER TABLE fl.payments ADD COLUMN audit_tag text"
+    },
+    {
+      "pid": 9311,
+      "app": "pay-api-01",
+      "granted": false,
+      "mode": "AccessShareLock",
+      "wait_sec": 180,
+      "query": "SELECT id, amount FROM fl.payments WHERE order_id = 88219"
+    },
+    {
+      "pid": 9312,
+      "app": "pay-api-02",
+      "granted": false,
+      "mode": "AccessShareLock",
+      "wait_sec": 176,
+      "query": "SELECT count(*) FROM fl.payments WHERE order_id = 88220"
+    },
+    {
+      "pid": 9315,
+      "app": "sqltune_probe",
+      "granted": false,
+      "mode": "AccessShareLock",
+      "wait_sec": 30,
+      "note": "statement_timeout canceled"
+    }
+  ]
+}

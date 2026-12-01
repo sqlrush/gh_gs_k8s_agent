@@ -1,0 +1,64 @@
+{
+  "summary": "K1 四层行锁链(9016→9015→9013→9012→9011 根 idle in transaction 1160s) + K4 fl.acct_child ExclusiveLock(阻塞3会话 75-95s)",
+  "context": {
+    "instance": "gauss-core-pay-01",
+    "start": "2026-10-24 15:38:04",
+    "end": "2026-10-24 15:58:04"
+  },
+  "blocking_chains": [
+    {
+      "chain_id": "K1",
+      "depth": 4,
+      "lock_type": "transactionid / tuple",
+      "path": "9016(wait) -> 9015(wait) -> 9013(mid2) -> 9012(mid1) -> 9011(ROOT)",
+      "root": {
+        "pid": 9011,
+        "app": "fl:K1/root",
+        "state": "idle in transaction",
+        "xact_age_sec": 1160,
+        "client_addr": "10.20.1.88"
+      },
+      "waiters": [
+        {
+          "pid": 9012,
+          "app": "fl:K1/mid1",
+          "wait_sec": 1140,
+          "query": "UPDATE fl.acct SET bal=bal-10 WHERE id=1"
+        },
+        {
+          "pid": 9013,
+          "app": "fl:K1/mid2",
+          "wait_sec": 1120,
+          "query": "UPDATE fl.acct SET bal=bal-20 WHERE id=1"
+        },
+        {
+          "pid": 9015,
+          "app": "fl:K1/w1",
+          "wait_sec": 1100,
+          "query": "UPDATE fl.acct SET bal=bal-30 WHERE id=1"
+        },
+        {
+          "pid": 9016,
+          "app": "fl:K1/w2",
+          "wait_sec": 1080,
+          "query": "UPDATE fl.acct SET bal=bal-40 WHERE id=1"
+        }
+      ]
+    },
+    {
+      "chain_id": "K4",
+      "lock_type": "relation",
+      "object": "fl.acct_child",
+      "root": {
+        "pid": 9180,
+        "app": "fl:K4/monthend",
+        "mode": "ExclusiveLock",
+        "state": "idle in transaction",
+        "query": "LOCK TABLE fl.acct_child IN EXCLUSIVE MODE"
+      },
+      "waiters_count": 3,
+      "waiter_mode": "RowExclusiveLock",
+      "wait_sec_range": "75-95s"
+    }
+  ]
+}

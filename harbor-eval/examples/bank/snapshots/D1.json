@@ -1,0 +1,32 @@
+{
+  "summary": "V1 vs V5 经典陷阱：fl.bloat_hot(死元组92.4%/634MB, autovacuum_enabled=false) vs fl.bloat_slow(死元组76.3%/130MB, autovacuum开启但 reloptions cost_delay=20, cost_limit=60, workers=3)",
+  "context": {
+    "instance": "gauss-core-pay-01"
+  },
+  "tables": [
+    {
+      "table": "fl.bloat_hot",
+      "size_mb": 634,
+      "dead_ratio_pct": 92.4,
+      "last_autovacuum": null,
+      "reloptions": [
+        "autovacuum_enabled=false"
+      ]
+    },
+    {
+      "table": "fl.bloat_slow",
+      "size_mb": 130,
+      "dead_ratio_pct": 76.3,
+      "last_autovacuum": "2026-10-24 14:57:12",
+      "reloptions": [
+        "autovacuum_vacuum_cost_delay=20",
+        "autovacuum_vacuum_cost_limit=60"
+      ]
+    }
+  ],
+  "instance_guc": {
+    "autovacuum": "on",
+    "autovacuum_max_workers": 3,
+    "busy_workers": 3
+  }
+}

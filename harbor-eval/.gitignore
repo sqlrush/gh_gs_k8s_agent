@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.ephemeral-auth.json
+
+# Runtime artifacts & offline bundles
+runtime/
+data/runs/
+data/harbor_tasks/
+wheels/
+*.zip
+*.tar
+*.tar.gz
+*.sha256
+.DS_Store

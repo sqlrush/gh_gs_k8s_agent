@@ -1,0 +1,35 @@
+{
+  "summary": "V2+V3+V4 三重水位卡死：长事务 fl:V2/holder(1078s) + 2PC fl_xmin_v3(1058s) + 失活逻辑槽 fl_slot_v4(钉死 10223MB WAL, catalog_xmin=239507917)",
+  "context": {
+    "instance": "gauss-core-pay-01"
+  },
+  "bloated_table": {
+    "table": "fl.xmin_hold",
+    "dead_ratio_pct": 83.9,
+    "size_mb": 77
+  },
+  "xmin_blockers": {
+    "long_xact": {
+      "pid": 9105,
+      "app": "fl:V2/holder",
+      "isolation": "repeatable read",
+      "state": "idle in transaction",
+      "age_sec": 1078,
+      "query": "SELECT count(*) FROM fl.xmin_hold"
+    },
+    "prepared_xact": {
+      "gid": "fl_xmin_v3",
+      "owner": "fl_app",
+      "age_sec": 1058,
+      "in_pg_stat_activity": false
+    },
+    "replication_slot": {
+      "slot_name": "fl_slot_v4",
+      "plugin": "mppdb_decoding",
+      "active": false,
+      "catalog_xmin": 239507917,
+      "xmin_age_s": null,
+      "retained_wal_mb": 10223
+    }
+  }
+}

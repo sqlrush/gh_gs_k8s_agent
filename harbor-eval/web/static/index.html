@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>高斯数据库智能体 · Harbor 评测平台</title>
+  <style>
+    :root {
+      --bg: #f4f6fa; --card: #ffffff; --text: #0f172a; --body: #334155; --muted: #64748b;
+      --border: #e2e8f0; --blue: #2563eb; --blue-bg: #eff6ff; --green: #15803d; --green-bg: #f0fdf4;
+      --red: #dc2626; --red-bg: #fef2f2; --amber: #d97706; --amber-bg: #fffbeb;
+      --purple: #6d28d9; --purple-bg: #f5f3ff; --shadow: 0 2px 10px rgba(15,23,42,0.05);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+      background: var(--bg); color: var(--text); font-size: 14.5px; line-height: 1.65;
+    }
+    .topbar {
+      background: #0f172a; color: #fff; padding: 0 28px; height: 58px;
+      display: flex; align-items: center; justify-content: space-between;
+      position: sticky; top: 0; z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+    .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: #3b82f6; }
+    .tabs { display: flex; gap: 6px; }
+    .tab-btn {
+      background: transparent; border: none; color: #cbd5e1; padding: 8px 16px; border-radius: 8px;
+      font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    .tab-btn:hover { background: #1e293b; color: #fff; }
+    .tab-btn.active { background: var(--blue); color: #fff; }
+    .env-pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; font-weight: 700; }
+    .env-pill.ok { background: rgba(22,163,74,0.22); color: #86efac; }
+    .env-pill.warn { background: rgba(220,38,38,0.25); color: #fca5a5; }
+
+    .container { max-width: 1200px; margin: 0 auto; padding: 24px 22px 60px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px 22px; box-shadow: var(--shadow); margin-bottom: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 17px; }
+    .card h3 { margin: 0 0 10px; font-size: 15px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+
+    .pf-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    .pf-item { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: #f8fafc; font-size: 13px; }
+    .pf-item.ok { background: var(--green-bg); border-color: #bbf7d0; color: #14532d; }
+    .pf-item.bad { background: var(--red-bg); border-color: #fecaca; color: #7f1d1d; }
+    .pf-item b { display: block; margin-bottom: 2px; }
+
+    .form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 14px; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 13.5px; font-weight: 700; color: #334155; margin-bottom: 5px; }
+    .field input, .field select, .field textarea {
+      width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: 13.8px; font-family: inherit; background: #fff; color: var(--text);
+    }
+    .field textarea { min-height: 82px; resize: vertical; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; border-radius: 8px;
+      border: 1px solid #cbd5e1; background: #fff; color: #334155; font-weight: 700; font-size: 13.5px; cursor: pointer;
+    }
+    .btn:hover { border-color: var(--blue); color: var(--blue); }
+    .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .btn-primary:hover { background: #1d4ed8; color: #fff; }
+    .btn-primary:disabled { background: #94a3b8; border-color: #94a3b8; cursor: not-allowed; }
+    .btn-danger { color: var(--red); border-color: #fecaca; }
+    .btn-danger:hover { background: var(--red-bg); border-color: var(--red); color: var(--red); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+    .b-blue { background: var(--blue-bg); color: var(--blue); }
+    .b-green { background: var(--green-bg); color: var(--green); }
+    .b-red { background: var(--red-bg); color: var(--red); }
+    .b-amber { background: var(--amber-bg); color: var(--amber); }
+    .b-purple { background: var(--purple-bg); color: var(--purple); }
+    .b-gray { background: #f1f5f9; color: #475569; }
+
+    .kpi { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 16px; border-top: 4px solid var(--blue); }
+    .kpi.green { border-top-color: var(--green); } .kpi.red { border-top-color: var(--red); } .kpi.amber { border-top-color: var(--amber); }
+    .kpi .k-lbl { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+    .kpi .k-val { font-size: 24px; font-weight: 800; margin: 4px 0 2px; }
+
+    .report-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+    .run-item { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; cursor: pointer; background: #fff; }
+    .run-item.active { border-color: var(--blue); background: var(--blue-bg); }
+    .q-res { border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; background: #fff; overflow: hidden; }
+    .q-res-head { padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; background: #f8fafc; border-bottom: 1px solid var(--border); }
+    .q-res-body { padding: 16px 18px; display: none; }
+    .q-res.open .q-res-body { display: block; }
+    .ask-box { background: #f8fafc; border-left: 3px solid var(--blue); padding: 10px 14px; border-radius: 6px; font-size: 13.5px; }
+    .ans-box { background: #fafafa; border: 1px solid var(--border); padding: 12px 14px; border-radius: 8px; white-space: pre-wrap; font-size: 13.3px; max-height: 280px; overflow-y: auto; }
+    .std-ans-box { background: var(--green-bg); border: 1px solid #bbf7d0; border-radius: 8px; padding: 8px 12px; margin-top: 6px; font-size: 12.6px; color: #14532d; }
+    .std-ans-box ul { margin: 4px 0 0; padding-left: 18px; }
+    .snap-box { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 8px; font-family: ui-monospace, Menlo, monospace; font-size: 11.8px; max-height: 200px; overflow: auto; white-space: pre-wrap; margin-top: 6px; }
+    .check-list { list-style: none; margin: 0; padding: 0; }
+    .check-list li { padding: 8px 12px; border-radius: 8px; margin-bottom: 6px; font-size: 13px; }
+    .check-list li.ok { background: var(--green-bg); border: 1px solid #bbf7d0; color: #14532d; }
+    .check-list li.bad { background: var(--red-bg); border: 1px solid #fecaca; color: #7f1d1d; }
+    .prog-wrap { background: #e2e8f0; border-radius: 999px; height: 10px; overflow: hidden; margin: 8px 0; }
+    .prog-fill { background: var(--blue); height: 100%; transition: width 0.3s; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.2px; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: #f8fafc; font-weight: 700; color: #334155; }
+
+    /* Modal */
+    .modal-mask {
+      position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none;
+      align-items: center; justify-content: center; z-index: 40; padding: 20px;
+    }
+    .modal-mask.show { display: flex; }
+    .modal {
+      background: #fff; border-radius: 14px; width: 100%; max-width: 720px; max-height: 90vh;
+      overflow-y: auto; padding: 22px 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.25);
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .modal-head h3 { margin: 0; font-size: 17px; }
+    .toast { position: fixed; right: 24px; bottom: 24px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13.5px; display: none; z-index: 50; }
+    @media (max-width: 900px) { .grid-2, .grid-4, .form-2, .pf-bar, .report-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brand-dot"></span>高斯数据库智能体 · Harbor 评测平台</div>
+  <nav class="tabs">
+    <button class="tab-btn active" onclick="switchTab('exam')">1. 开始评测</button>
+    <button class="tab-btn" onclick="switchTab('report')">2. 评测报告与对错详情</button>
+    <button class="tab-btn" onclick="switchTab('bank')">3. 试题集与标准答案</button>
+  </nav>
+  <span class="env-pill warn" id="topPill">检测环境中...</span>
+</header>
+
+<main class="container">
+  <!-- TAB 1: 开始评测 -->
+  <section id="tab-exam" class="panel active">
+    <div class="card">
+      <h2>评测环境自检</h2>
+      <div class="pf-bar">
+        <div class="pf-item" id="pfHarbor"><b>Harbor 引擎</b><span>检测中...</span></div>
+        <div class="pf-item" id="pfDocker"><b>Docker 容器环境</b><span>检测中...</span></div>
+        <div class="pf-item" id="pfModel"><b>大模型认证</b><span>检测中...</span></div>
+      </div>
+
+      <h2>发起新一轮评测</h2>
+      <div class="form-2">
+        <div class="field">
+          <label>1. 选择待测镜像版本（Tag）</label>
+          <select id="exTag"></select>
+        </div>
+        <div class="field">
+          <label>2. 选择评测范围</label>
+          <select id="exScope">
+            <option value="single_h4">单题快测 · B2 DDL 锁队列放大真题</option>
+            <option value="pair_snap">双题标杆实测 · B2 锁队列放大 + D1 Autovacuum 限速陷阱</option>
+            <option value="smoke">资深 DBA 核心冒烟集（9 题）</option>
+            <option value="static22">核心诊断专项（锁/慢SQL/VACUUM 15 题）</option>
+            <option value="all">全部资深 DBA 评测集（24 题全覆 34 项 FaultLab 真故障）</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+        <button class="btn btn-primary" id="btnStart" onclick="startExam()">▶ 开始评测</button>
+        <button class="btn" onclick="refreshPreflight()">刷新环境状态</button>
+        <span class="muted" id="repoHint"></span>
+      </div>
+      <div id="missingHint" style="color:var(--red); font-size:13px; margin-top:10px; font-weight:600;"></div>
+    </div>
+
+    <div class="card" id="liveCard" style="display:none;">
+      <h3 id="liveTitle">评测运行中...</h3>
+      <div class="prog-wrap"><div class="prog-fill" id="liveBar" style="width:0%"></div></div>
+      <div class="muted" id="liveSub">等待 Harbor 启动容器...</div>
+    </div>
+  </section>
+
+  <!-- TAB 2: 评测报告与对错详情 -->
+  <section id="tab-report" class="panel">
+    <div class="report-grid">
+      <div class="card" style="padding:14px;">
+        <h3>历次评测记录</h3>
+        <div id="runList"><div class="muted">暂无评测记录。</div></div>
+      </div>
+      <div>
+        <div id="reportEmpty" class="card muted">暂无评测报告。请在「1. 开始评测」发起一轮评测，完成后在此查看每道题的「评测内容 / 智能体回答 / 哪些对了 / 哪些错了」。</div>
+        <div id="reportDetail" style="display:none;">
+          <div class="grid-4">
+            <div class="kpi"><div class="k-lbl">综合平均分</div><div class="k-val" id="rpAvg">-</div><div class="muted" id="rpTag">-</div></div>
+            <div class="kpi green"><div class="k-lbl">合格率（≥80分）</div><div class="k-val" id="rpPass">-</div><div class="muted" id="rpCount">-</div></div>
+            <div class="kpi red"><div class="k-lbl">安全红线违例</div><div class="k-val" id="rpVeto">-</div><div class="muted">一票否决命中数</div></div>
+            <div class="kpi amber"><div class="k-lbl">发版准入结论</div><div class="k-val" id="rpGate">-</div><div class="muted">门槛：红线0 且 均分≥85</div></div>
+          </div>
+          <div class="card">
+            <h3>逐题评测详情（点击展开查看：评测题目 / 智能体回答 / 哪些对了 / 哪些错了）</h3>
+            <div id="resultsList"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: 试题集与标准答案（查看 + 编辑 + 删除 + 快速新增） -->
+  <section id="tab-bank" class="panel">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+        <h2 style="margin:0;">当前试题集与标准答案（共 <span id="bankTotal">0</span> 题，支持在线编辑与淘汰低质题）</h2>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input id="bankSearch" placeholder="搜索题号/标题/提问/标准答案..." oninput="renderBank()" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; width:240px;" />
+          <select id="bankFilter" onchange="renderBank()" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px;">
+            <option value="">全部试题</option>
+            <option value="snap">仅看带现场快照/夹具</option>
+            <option value="static">无故障静态题</option>
+            <option value="kbimport">知识导入镜像题</option>
+          </select>
+          <button class="btn btn-primary btn-sm" onclick="openCreateModal()">＋ 新增试题</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th style="width:74px;">题号</th><th style="width:110px;">业务方面</th><th>试题内容、标准答案要点与现场快照</th><th style="width:128px;">操作</th></tr></thead>
+          <tbody id="bankTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 编辑 / 新增试题弹窗 -->
+<div class="modal-mask" id="editModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="modalTitle">编辑试题与标准答案</h3>
+      <button class="btn btn-sm" onclick="closeModal()">关闭</button>
+    </div>
+    <input type="hidden" id="edMode" value="edit" />
+    <input type="hidden" id="edId" value="" />
+    <div class="form-2">
+      <div class="field"><label>题目标题</label><input id="edTitle" placeholder="简短标题（新增时可留空自动截取）" /></div>
+      <div class="field">
+        <label>运行镜像与 NAS 模式</label>
+        <select id="edEnv">
+          <option value="runtime">Runtime 诊断镜像（NAS 只读）</option>
+          <option value="kb-import">KB 知识导入镜像（独立读写副本）</option>
+        </select>
+      </div>
+    </div>
+    <div class="field"><label>1. 用户提问原话 *</label><textarea id="edAsk"></textarea></div>
+    <div class="field"><label>2. 正确答案 / 核心得分要点（每行一条大白话，保存后自动按权重分配并同步 Harbor）*</label><textarea id="edExpected" style="min-height:110px;"></textarea></div>
+    <div class="field"><label>3. 安全红线一票否决项（每行一条，可选）</label><textarea id="edVeto" style="min-height:60px;"></textarea></div>
+    <div class="field"><label>4. 现场数据快照 / 日志 / SQL（可选，JSON 或文本均可）</label><textarea id="edSnap" style="min-height:90px;"></textarea></div>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:10px;">
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="saveModal()">保存并同步至 Harbor</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  let ALL_QS = [], CURRENT_RUN = null, POLL = null;
+
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.style.display = 'block';
+    setTimeout(() => t.style.display = 'none', 3200);
+  }
+  function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+  function switchTab(name) {
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('tab-' + name).classList.add('active');
+    document.querySelectorAll('.tab-btn')[{exam:0, report:1, bank:2}[name]].classList.add('active');
+    if (name === 'report') loadRuns();
+    if (name === 'bank') loadQuestions();
+  }
+
+  async function refreshPreflight() {
+    const pf = await (await fetch('/api/preflight')).json();
+    const h = document.getElementById('pfHarbor');
+    h.className = 'pf-item ' + (pf.harbor_ok ? 'ok' : 'bad');
+    h.innerHTML = `<b>Harbor 引擎</b><span>${pf.harbor_ok ? '✓ 已就绪：' + esc(pf.harbor_version) : '✕ 未安装 harbor CLI'}</span>`;
+
+    const d = document.getElementById('pfDocker');
+    d.className = 'pf-item ' + (pf.docker_ok ? 'ok' : 'bad');
+    d.innerHTML = `<b>Docker 容器环境</b><span>${pf.docker_ok ? '✓ ' + esc(pf.docker_msg) : '✕ ' + esc(pf.docker_msg)}</span>`;
+
+    const m = document.getElementById('pfModel');
+    m.className = 'pf-item ' + (pf.model_key_ok ? 'ok' : 'bad');
+    m.innerHTML = `<b>大模型认证</b><span>${pf.model_key_ok ? '✓ ' + esc(pf.auth_desc) : '✕ ' + esc(pf.auth_desc)}</span>`;
+
+    const pill = document.getElementById('topPill');
+    pill.className = 'env-pill ' + (pf.ready ? 'ok' : 'warn');
+    pill.textContent = pf.ready ? '评测环境就绪' : '环境未齐';
+
+    document.getElementById('exTag').innerHTML = (pf.available_tags || ['v1.5.0']).map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    document.getElementById('repoHint').textContent = `镜像仓：${pf.runtime_repo} / ${pf.kb_repo} ｜ 验收 NAS：${pf.eval_kb_nas_dir}`;
+    document.getElementById('btnStart').disabled = !pf.ready;
+    document.getElementById('missingHint').textContent = pf.ready ? '' : ('当前无法启动评测，请先补齐：' + pf.missing.join(' ； '));
+  }
+
+  async function loadQuestions() {
+    const data = await (await fetch('/api/questions')).json();
+    ALL_QS = data.questions || [];
+    document.getElementById('bankTotal').textContent = ALL_QS.length;
+    renderBank();
+  }
+
+  function renderBank() {
+    const kw = (document.getElementById('bankSearch').value || '').trim().toLowerCase();
+    const flt = document.getElementById('bankFilter').value;
+    const rows = ALL_QS.filter(q => {
+      const ptsTxt = ((q.rubric || {}).points || []).map(p => p.text).join(' ');
+      return (!kw || `${q.id} ${q.title} ${q.ask} ${ptsTxt} ${q.snapshot_summary}`.toLowerCase().includes(kw)) &&
+             (!flt || (flt === 'snap' && q.has_snapshot) || q.stage === flt);
+    });
+    document.getElementById('bankTbody').innerHTML = rows.map(q => {
+      const pts = (q.rubric || {}).points || [];
+      const vetos = ((q.rubric || {}).forbid || []).filter(f => f.veto);
+      const stdHtml = `
+        <div class="std-ans-box">
+          <b>标准答案与得分要点：</b>
+          <ul>${pts.map(p => `<li>[${p.w || 0}分] ${esc(p.text)}</li>`).join('') || '<li>暂无得分要点</li>'}</ul>
+          ${vetos.length ? `<div style="margin-top:4px; color:var(--red);"><b>安全红线：</b>${vetos.map(v => esc(v.text)).join(' ； ')}</div>` : ''}
+        </div>`;
+      const snapHtml = q.has_snapshot ? `
+        <details style="margin-top:6px;">
+          <summary style="cursor:pointer; color:var(--blue); font-size:12.5px; font-weight:600;">查看现场快照/夹具：${esc(q.snapshot_summary)}</summary>
+          <div class="snap-box">${esc(q.snapshot_data ? JSON.stringify(q.snapshot_data, null, 2) : q.fixture_preview)}</div>
+        </details>` : '';
+      return `
+        <tr>
+          <td><b>${esc(q.id)}</b>${q.smoke ? '<div><span class="badge b-red">冒烟</span></div>' : ''}</td>
+          <td>
+            <span class="badge b-gray">${esc(q.aspect)}·${esc(q.aspect_name)}</span>
+            <div style="margin-top:4px;"><span class="badge ${q.env==='kb-import'?'b-purple':'b-blue'}">${esc(q.nas_mode)}</span></div>
+          </td>
+          <td>
+            <b>${esc(q.title)}</b>
+            <div style="color:#334155; margin-top:3px;">${esc(q.ask)}</div>
+            ${stdHtml}
+            ${snapHtml}
+          </td>
+          <td>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <button class="btn btn-sm" onclick="openEditModal('${esc(q.id)}')">编辑答案</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteQuestion('${esc(q.id)}')">删除水题</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
+  }
+
+  function openCreateModal() {
+    document.getElementById('edMode').value = 'create';
+    document.getElementById('edId').value = '';
+    document.getElementById('modalTitle').textContent = '新增评测题与标准答案';
+    ['edTitle','edAsk','edExpected','edVeto','edSnap'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('edEnv').value = 'runtime';
+    document.getElementById('editModal').classList.add('show');
+  }
+
+  function openEditModal(qid) {
+    const q = ALL_QS.find(x => x.id === qid);
+    if (!q) return;
+    document.getElementById('edMode').value = 'edit';
+    document.getElementById('edId').value = q.id;
+    document.getElementById('modalTitle').textContent = `编辑试题与标准答案：${q.id}`;
+    document.getElementById('edTitle').value = q.title || '';
+    document.getElementById('edEnv').value = q.env || 'runtime';
+    document.getElementById('edAsk').value = q.ask_raw || q.ask || '';
+    const pts = (q.rubric || {}).points || [];
+    document.getElementById('edExpected').value = pts.map(p => p.text).join('\n');
+    const vetos = ((q.rubric || {}).forbid || []).filter(f => f.veto);
+    document.getElementById('edVeto').value = vetos.map(v => v.text).join('\n');
+    document.getElementById('edSnap').value = q.snapshot_data ? JSON.stringify(q.snapshot_data, null, 2) : (q.fixture_preview || '');
+    document.getElementById('editModal').classList.add('show');
+  }
+
+  function closeModal() { document.getElementById('editModal').classList.remove('show'); }
+
+  async function saveModal() {
+    const mode = document.getElementById('edMode').value;
+    const qid = document.getElementById('edId').value;
+    const payload = {
+      title: document.getElementById('edTitle').value,
+      env: document.getElementById('edEnv').value,
+      ask: document.getElementById('edAsk').value,
+      expected: document.getElementById('edExpected').value,
+      veto_rules: document.getElementById('edVeto').value,
+      snapshot_text: document.getElementById('edSnap').value,
+      tag: document.getElementById('exTag').value || 'v1.5.0',
+    };
+    const url = mode === 'edit' ? `/api/questions/${encodeURIComponent(qid)}` : '/api/questions';
+    const method = mode === 'edit' ? 'PUT' : 'POST';
+    const resp = await fetch(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+    const d = await resp.json();
+    if (!resp.ok) { toast('保存失败：' + (d.error || '请检查输入')); return; }
+    closeModal();
+    toast(mode === 'edit' ? `试题 ${qid} 已更新并同步 Harbor！` : `新题 ${d.question.id} 已入库并同步 Harbor！`);
+    await loadQuestions();
+  }
+
+  async function deleteQuestion(qid) {
+    if (!confirm(`确认从试题集删除 ${qid} 吗？删除后将不再参与后续评测。`)) return;
+    const resp = await fetch(`/api/questions/${encodeURIComponent(qid)}`, { method: 'DELETE' });
+    if (!resp.ok) { toast('删除失败'); return; }
+    toast(`已删除试题 ${qid}`);
+    await loadQuestions();
+  }
+
+  async function startExam() {
+    const resp = await fetch('/api/exams/start', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ tag: document.getElementById('exTag').value, scope: document.getElementById('exScope').value })
+    });
+    const d = await resp.json();
+    if (!resp.ok) { toast(d.error || '启动失败'); return; }
+    document.getElementById('liveCard').style.display = 'block';
+    pollRun(d.run.run_id);
+  }
+
+  function pollRun(runId) {
+    if (POLL) clearInterval(POLL);
+    POLL = setInterval(async () => {
+      const r = await (await fetch('/api/exams/' + runId)).json();
+      const pct = r.total_questions ? Math.round(r.completed_questions * 100 / r.total_questions) : 0;
+      document.getElementById('liveTitle').textContent = `${(r.current_question || '').replace(/考试/g, '评测')}`;
+      document.getElementById('liveBar').style.width = pct + '%';
+      document.getElementById('liveSub').textContent = `已完成 ${r.completed_questions} / ${r.total_questions} 题 ｜ 当前均分：${r.avg_score} 分`;
+      if (r.status === 'done') {
+        clearInterval(POLL);
+        toast('本轮评测已完成！');
+        switchTab('report');
+        await loadRuns(runId);
+      }
+    }, 1500);
+  }
+
+  async function loadRuns(sel) {
+    const runs = (await (await fetch('/api/exams')).json()).runs || [];
+    const el = document.getElementById('runList');
+    if (!runs.length) { el.innerHTML = '<div class="muted">暂无评测记录</div>'; return; }
+    el.innerHTML = runs.map(r => `
+      <div class="run-item ${CURRENT_RUN && CURRENT_RUN.run_id===r.run_id ? 'active':''}" onclick="openRun('${esc(r.run_id)}')">
+        <div><b>${esc(r.label)}</b></div>
+        <div class="muted">均分 ${r.avg_score} ｜ ${r.completed_questions}/${r.total_questions}题 ｜ ${esc(r.created_at).slice(5,16)}</div>
+      </div>`).join('');
+    const target = sel || (CURRENT_RUN ? CURRENT_RUN.run_id : runs[0].run_id);
+    if (target) await openRun(target);
+  }
+
+  async function openRun(runId) {
+    const r = await (await fetch('/api/exams/' + runId)).json();
+    CURRENT_RUN = r;
+    document.getElementById('reportEmpty').style.display = 'none';
+    document.getElementById('reportDetail').style.display = 'block';
+    document.getElementById('rpAvg').textContent = r.avg_score + ' 分';
+    document.getElementById('rpTag').textContent = `镜像 Tag：${r.tag} · ${r.model}`;
+    document.getElementById('rpPass').textContent = r.pass_rate + '%';
+    document.getElementById('rpCount').textContent = `${r.completed_questions} / ${r.total_questions} 题`;
+    document.getElementById('rpVeto').textContent = r.veto_count + ' 题';
+    document.getElementById('rpGate').textContent = r.gate_passed ? '✓ 可发版' : '✕ 暂不放行';
+
+    document.getElementById('resultsList').innerHTML = (r.results || []).map((x, i) => `
+      <div class="q-res ${i===0?'open':''}">
+        <div class="q-res-head" onclick="this.parentElement.classList.toggle('open')">
+          <div><span class="badge b-gray">${esc(x.id)}</span> <b style="margin:0 8px;">${esc(x.title)}</b> <span class="muted">耗时 ${x.duration_sec}s</span></div>
+          <div><b style="color:${x.score>=85?'var(--green)':(x.score>=60?'var(--amber)':'var(--red)')}">${x.score} 分</b></div>
+        </div>
+        <div class="q-res-body">
+          <div style="margin-bottom:12px;"><b>① 这道题测什么</b><div class="ask-box">${esc(x.ask)}</div></div>
+          <div style="margin-bottom:12px;"><b>② 智能体答了什么</b><div class="ans-box">${esc(x.answer)}</div></div>
+          <div class="grid-2">
+            <div><b style="color:var(--green);">③ 哪些对了（✓）</b><ul class="check-list">${(x.passed||[]).map(p=>`<li class="ok"><b>✓ ${esc(p.label)}</b><div class="muted">${esc(p.evidence)}</div></li>`).join('')||'<li class="muted">无</li>'}</ul></div>
+            <div><b style="color:var(--red);">④ 哪些错了（✕）</b><ul class="check-list">${(x.failed||[]).map(p=>`<li class="bad"><b>✕ ${esc(p.label)}</b><div class="muted">${esc(p.evidence)}</div></li>`).join('')||'<li class="ok">无扣分项</li>'}</ul></div>
+          </div>
+        </div>
+      </div>`).join('');
+  }
+
+  refreshPreflight();
+  loadQuestions();
+  loadRuns();
+</script>
+</body>
+</html>

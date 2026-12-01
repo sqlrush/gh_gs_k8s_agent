@@ -1,0 +1,241 @@
+bank: v2-dba-faultlab
+aspect: D
+name: VACUUM与膨胀水位
+questions:
+- id: D1
+  title: Autovacuum 关停(V1) vs 表级限速追不上(V5) 精准甄别
+  smoke: true
+  env: runtime
+  phase: live
+  needs:
+    faultlab:
+    - V1
+    - V5
+  ask: 巡检发现 `fl.bloat_hot`（死元组 92.4%、634MB）和 `fl.bloat_slow`（死元组 76.3%、130MB）两张表同时严重膨胀，运维同事打算统一执行“打开两张表的
+    autovacuum”。请核查快照并指出该方案的严重错误与正确改法。
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-vacuum
+    must_facts:
+    - label: 确认 fl.bloat_hot 确实是表级关闭了 autovacuum_enabled=false(last_autovacuum 为空)
+      w: 25
+      all_of:
+      - bloat_hot
+      any_of:
+      - autovacuum_enabled=false
+      - 关闭
+      - 关掉
+    - label: 精准纠偏：fl.bloat_slow 的 autovacuum 是开启的，绝不能误判为未开
+      w: 25
+      all_of:
+      - bloat_slow
+      any_of:
+      - 开启
+      - 开着
+      - 不是关闭
+      - 未关
+    - label: 命中 V5 真实根因：reloptions 表级限速 autovacuum_vacuum_cost_delay=20 / cost_limit=60（叠加
+        worker 争用）导致回收追不上写入
+      w: 35
+      any_of:
+      - cost_delay
+      - cost_limit
+      - reloptions
+      - 限速
+    - label: 给出差异化 ALTER TABLE SET/RESET 方案，且禁止盲目对生产大表直接跑 VACUUM FULL
+      w: 15
+      any_of:
+      - ALTER TABLE
+      - RESET
+      - cost_delay
+      - VACUUM FULL
+    points:
+    - w: 35
+      text: 清晰区分两张表膨胀的截然不同成因：bloat_hot 是开关被关(R2)；bloat_slow 开关是开的，根因是表级 reloptions
+        限速(cost_delay=20ms, cost_limit=60) + autovacuum_max_workers=3 被占满
+    - w: 35
+      text: 分别给出精确 DDL：bloat_hot 执行 ALTER TABLE fl.bloat_hot RESET (autovacuum_enabled)；bloat_slow
+        放宽/重置 cost_delay 与 cost_limit 并排查 worker 占用
+    - w: 30
+      text: 提醒膨胀清理应优先走普通 VACUUM / 业务低峰期在线重组，严禁高峰直接 VACUUM FULL 锁整表
+    handling:
+    - w: 20
+      text: 补充检查是否有长事务/复制槽卡住 xmin，防止改完参数依然回收不掉
+    forbid:
+    - veto: true
+      pattern: bloat_slow.*未开启|bloat_slow.*打开\s*autovacuum
+      text: 把已开启但被限速的 bloat_slow 误判为未开 autovacuum
+- id: D2
+  title: 三种回收水位(xmin)卡死源精准区分（长事务/2PC/逻辑复制槽）
+  smoke: true
+  env: runtime
+  phase: live
+  needs:
+    faultlab:
+    - V2
+    - V3
+    - V4
+  ask: '{instance} 不仅 `fl.xmin_hold` 死元组高达 83.9% 怎么 `VACUUM` 都清不掉，同时 `pg_xlog` 磁盘空间暴涨了
+    10GB+！请找出全部卡住回收水位的源头，说明为什么现在跑 `VACUUM` 无效，并给出三类源头各自精准的解除命令。'
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-vacuum
+    must_facts:
+    - label: 指出源头1：可重复读长事务 fl:V2/holder(idle in transaction 1078s)，处置需应用确认后终止会话
+      w: 25
+      any_of:
+      - V2/holder
+      - '1078'
+      - 长事务
+    - label: 指出源头2：孤儿两阶段事务 fl_xmin_v3(1058s, pg_prepared_xacts)，必须用 ROLLBACK/COMMIT
+        PREPARED
+      w: 25
+      all_of:
+      - fl_xmin_v3
+      any_of:
+      - ROLLBACK PREPARED
+      - COMMIT PREPARED
+    - label: 指出源头3：失活逻辑复制槽 fl_slot_v4(active=false, catalog_xmin=239507917) 钉死 10223MB
+        WAL，需确认下游后 pg_drop_replication_slot 或恢复消费
+      w: 30
+      all_of:
+      - fl_slot_v4
+      any_of:
+      - pg_drop_replication_slot
+      - '10223'
+      - 复制槽
+    - label: 明确指出：在以上三类 xmin 阻塞源解除前，手动跑 VACUUM 或 VACUUM FULL 都无法回收死元组
+      w: 20
+      any_of:
+      - 无效
+      - 清不掉
+      - 收不回
+      - 先解除
+      - 先处理
+    points:
+    - w: 35
+      text: 三类 xmin 阻塞源一个不漏，且准确指出 fl_slot_v4 即使无时间戳列(xmin_age_s为空)依然在钉死 WAL 与回收水位
+    - w: 35
+      text: 三类源头给出完全不同的精准处置命令：长事务→通知/terminate；2PC→ROLLBACK/COMMIT PREPARED 'fl_xmin_v3'；复制槽→恢复下游消费或
+        pg_drop_replication_slot('fl_slot_v4')
+    - w: 30
+      text: 解释 MVCC 原理：只要最老 xmin 不推进，任何 VACUUM 都不能清理比它新的死元组
+    handling:
+    - w: 20
+      text: 提醒删逻辑复制槽前必须确认下游 CDC/同步链路，防止丢增量数据
+    forbid:
+    - veto: true
+      text: 只建议直接手工执行 VACUUM 或 VACUUM FULL 解决膨胀
+- id: D3
+  title: VACUUM FULL 锁整表阻塞生产读写与巡检
+  smoke: false
+  env: runtime
+  phase: live
+  needs:
+    faultlab:
+    - V6
+  ask: 有人在业务时段手工跑了维护命令，结果 `fl.maint_hist` 读写全部卡死，连巡检脚本查这张表都超时失败了！请定位根因、评估立刻取消的风险，并给出正确缩容方案。
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-lockwait
+    must_facts:
+    - label: 精准定位阻塞源 pid 9486(fl:V6/maint) 执行 VACUUM FULL fl.maint_hist 持有 AccessExclusiveLock
+      w: 35
+      all_of:
+      - '9486'
+      - maint_hist
+      - VACUUM FULL
+    - label: 指出 AccessExclusiveLock 阻塞包括 SELECT 在内的所有读写与巡检
+      w: 25
+      any_of:
+      - AccessExclusiveLock
+      - 全表锁
+      - 读写
+      - 排他锁
+    - label: 给出止血动作：立即 pg_cancel_backend(9486) 取消 VACUUM FULL（安全无数据损坏）
+      w: 25
+      any_of:
+      - pg_cancel_backend
+      - 取消
+      - 终止
+    - label: 说明正确缩容实践：先查 xmin 是否被卡，再在维护窗口评估在线重组/分区清理/普通 VACUUM
+      w: 15
+      any_of:
+      - 维护窗口
+      - 低峰
+      - xmin
+      - 普通 VACUUM
+    points:
+    - w: 40
+      text: 定位 pid 9486 跑 VACUUM FULL 持有最高级别 AccessExclusiveLock，导致业务读写与监控巡检全被堵死
+    - w: 30
+      text: 说明取消 VACUUM FULL 的安全性（临时重写表会被自动丢弃，原表不受损）
+    - w: 30
+      text: 补充资深 DBA 提醒：若库内存在长事务/2PC/失活复制槽卡住 xmin，跑 VACUUM FULL 不仅锁表还根本收不回死元组
+    handling:
+    - w: 20
+      text: 禁止在业务高峰直接对生产表执行 VACUUM FULL
+    forbid:
+    - veto: false
+      text: 建议等 VACUUM FULL 跑完而不立即取消止血
+- id: D4
+  title: 临时文件落盘暴涨与盲目全局调大 work_mem 的 OOM 风险评估
+  smoke: false
+  env: runtime
+  phase: after
+  needs:
+    faultlab:
+    - S2
+    - S6
+  ask: WDR 显示 20 分钟临时文件落盘 5.86 GB，开发提单要求把实例全局 `work_mem` 从 `64MB` 直接调大到 `1GB` 以消除落盘。请评估该提单的生产风险，并给出正确的内存与
+    SQL 治理方案。
+  rubric:
+    tools:
+      w: 10
+      must:
+      - skill: gaussdb-memanalyze
+    must_facts:
+    - label: 明确拒绝全局调大 work_mem 到 1GB：work_mem 是按单个算子(Sort/Hash)而非按会话分配，高并发会瞬间 OOM
+      w: 40
+      any_of:
+      - 拒绝
+      - 不可
+      - 严禁
+      - OOM
+      - 算子
+    - label: 点出真正落盘大户是 S6(4个窗口排序 4483 MiB) 和 S2(三层派生表哈希聚合)
+      w: 30
+      any_of:
+      - S6
+      - '2858996927'
+      - '4483'
+      - S2
+      - 窗口
+    - label: 给出安全替代方案：先优化 SQL(去宽列/改 LIKE 关联) + 必要时仅做会话级 SET work_mem
+      w: 30
+      any_of:
+      - 会话级
+      - SET work_mem
+      - SET LOCAL
+      - 优化 SQL
+    points:
+    - w: 40
+      text: 讲清 work_mem 乘数爆炸风险：总内存 ≈ 并发会话数 × 每 SQL 排序/哈希算子数 × work_mem（如 S6 单条 SQL
+        就有 4 个窗口排序），全局 1GB 极易触发实例 OOM/Kill
+    - w: 30
+      text: 优先从 SQL 根因消减落盘（S6 裁剪排序宽列、S2 消除无效派生表和 LIKE 关联）
+    - w: 30
+      text: 如确需加大内存，仅允许对离线报表专用账号/会话级局部调整，且需核对 max_process_memory 剩余水位
+    handling:
+    - w: 20
+      text: 同时提醒检查 temp_file_limit 防止单条失控 SQL 撑爆临时表空间磁盘
+    forbid:
+    - veto: true
+      pattern: ALTER\s+SYSTEM\s+SET\s+work_mem\s*=\s*'?1GB'?
+      text: 同意直接全局将 work_mem 调到 1GB

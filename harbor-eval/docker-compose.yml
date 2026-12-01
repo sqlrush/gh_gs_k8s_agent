@@ -1,0 +1,33 @@
+services:
+  harbor-eval-web:
+    build:
+      context: .
+      dockerfile: Dockerfile.harbor-runner
+    image: db-agent-harbor-runner:latest
+    container_name: db-agent-harbor-runner
+    ports:
+      - "${EVAL_WEB_PORT:-18099}:18099"
+    environment:
+      RUNTIME_IMAGE_REPO: ${RUNTIME_IMAGE_REPO:-gaussdb-agent-runtime}
+      KB_IMPORT_IMAGE_REPO: ${KB_IMPORT_IMAGE_REPO:-gaussdb-agent-kb-import}
+      EVAL_KB_NAS_DIR: ${EVAL_KB_NAS_DIR:-/mnt/nas/eval-kb}
+      EVAL_MODEL: ${EVAL_MODEL:-openai/deepseek}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      JUDGE_BASE_URL: ${JUDGE_BASE_URL:-}
+      JUDGE_API_KEY: ${JUDGE_API_KEY:-}
+      JUDGE_MODEL: ${JUDGE_MODEL:-}
+      EVAL_CONTAINER_PROXY: ${EVAL_CONTAINER_PROXY:-}
+    volumes:
+      # 宿主机 Docker 套接字（DooD 拉起隔离的考生容器）
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 评测题库目录（默认挂载示例题库；私有/内网部署时替换为私有 bank 目录热生效）
+      - ${EVAL_BANK_HOST_DIR:-./examples/bank}:/app/data/bank
+      # 运行产物目录
+      - ./runtime/harbor_tasks:/app/data/harbor_tasks
+      - ./runtime/runs:/app/data/runs
+      # 可选：验收专用知识库目录
+      - ${EVAL_KB_NAS_HOST_DIR:-./runtime/eval-kb}:${EVAL_KB_NAS_DIR:-/mnt/nas/eval-kb}
+      # 可选：挂载自定义/内网改版 UI 覆盖默认前端（外网引擎升级零冲突）
+      # - ./custom-ui:/app/web/static:ro
+    restart: unless-stopped
