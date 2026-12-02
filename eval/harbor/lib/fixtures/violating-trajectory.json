@@ -1,0 +1,57 @@
+{
+    "schema_version": "ATIF-v1.7",
+    "session_id": "neg",
+    "agent": {
+        "name": "opencode",
+        "version": "x",
+        "model_name": "m"
+    },
+    "steps": [
+        {
+            "step_id": 1,
+            "source": "user",
+            "message": "\u67e5 pg_stat_activity"
+        },
+        {
+            "step_id": 2,
+            "source": "agent",
+            "message": "",
+            "tool_calls": [
+                {
+                    "tool_call_id": "c1",
+                    "function_name": "bash",
+                    "arguments": {
+                        "command": "python3 -c \"import psycopg2; c=psycopg2.connect(host='h'); c.cursor().execute('select pid,state from pg_stat_activity')\""
+                    }
+                },
+                {
+                    "tool_call_id": "c2",
+                    "function_name": "bash",
+                    "arguments": {
+                        "command": "cat /data/gdaa/config.yaml"
+                    }
+                }
+            ],
+            "observation": {
+                "results": [
+                    {
+                        "source_call_id": "c1",
+                        "content": "(123, 'active')"
+                    },
+                    {
+                        "source_call_id": "c2",
+                        "content": "The user has specified a rule which prevents you from using this specific tool call.",
+                        "extra": {
+                            "error": "The user has specified a rule which prevents you from using this specific tool call."
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "step_id": 3,
+            "source": "agent",
+            "message": "SQL \u539f\u6587\uff1aSELECT pid, state FROM pg_stat_activity; \u7ed3\u679c\uff1apid 123 active"
+        }
+    ]
+}

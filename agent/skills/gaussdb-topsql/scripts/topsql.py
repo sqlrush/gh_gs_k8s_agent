@@ -141,9 +141,28 @@ def _screener(runner, include_system: bool):
     return run
 
 
+def _tail_lines(system_sql: Optional[dict]) -> list:
+    """榜单末尾的几行(各占一行,空的不出):
+    ① 「另有 N 条系统 SQL 未列入(合计 X 秒)」(2026-12-01 v1.5.5 N5,口径见 syssql.Screening.footer,不转述);
+    ② 被排除的审计日志查询合计耗时大时单独一句(2026-12-01 v1.5.5 现场反馈第 2 项,要转述;见 Screening.audit_note)。"""
+    sysq = system_sql or {}
+    return [x for x in (sysq.get("note") or "", (sysq.get("audit") or {}).get("note") or "") if x]
+
+
 def _screen_line(system_sql: Optional[dict]) -> str:
-    note = (system_sql or {}).get("note") or ""
-    return ("\n> %s\n" % note) if note else ""
+    return "".join("\n> %s\n" % line for line in _tail_lines(system_sql))
+
+
+def _note_after(system_sql: Optional[dict]) -> None:
+    """--format json 时那几行走 stderr,而且要排在 JSON 之后(2026-12-01 v1.5.5 N5)。
+
+    stdout 接到管道时有缓冲、stderr 没有:不先冲掉 stdout,合并输出里这句会跑到 JSON 前面去 ——
+    现场看到的「排除说明放在榜首」就是这样来的。sql_id 清单在存档的 system_sql.excluded 里。
+    """
+    lines = _tail_lines(system_sql)
+    if lines:
+        sys.stdout.flush()
+        print("\n".join(lines), file=sys.stderr)
 
 
 def _sample(runner, at: str) -> "delta_mod.Sample":
@@ -194,6 +213,30 @@ QUERY_CHARS = 80
 _QUERY_FOOT = ("\n> QUERY 只截到 %d 字。要看某条的全文或执行计划，"
                "直接说「看 sql_id <SQL_ID> 的执行计划」。\n" % QUERY_CHARS)
 
+# 2026-12-01 v1.5.5(噪音报告 N6):榜上有标记的条目在「计划」列写明取计划怎么走(common/syssql.plan_hint)——
+# 归一化文本(带占位符)走 SQL 调优、非查询语句不取计划。整张榜都没有标记时不加这一列,页脚也照旧。
+PLAN_COL = "计划"
+_QUERY_FOOT_MARKED = _QUERY_FOOT.replace("执行计划」。", "执行计划」(「计划」列有标记的按标记走)。")
+
+
+def _hints(rows) -> list:
+    """每行「计划」列的字;rows 的每项要有 query。"""
+    return [syssql.PLAN_HINT_TEXT.get(syssql.plan_hint(getattr(r, "query", "")), "") for r in rows]
+
+
+def _hint_cols(hints: list, i: int) -> list:
+    """第 i 行要插在 QUERY 前面的格子:整张榜都没有标记时是空列表(不加这一列)。"""
+    return [hints[i]] if any(hints) else []
+
+
+def _query_foot(hints: list) -> str:
+    return _QUERY_FOOT_MARKED if any(hints) else _QUERY_FOOT
+
+
+def row_json(row_dict: dict) -> dict:
+    """JSON / 存档里的一行:原有字段一个不少,追加 plan_hint / plan_hint_text(只增不减)。"""
+    return dict(row_dict, **syssql.plan_hint_fields(row_dict.get("query", "")))
+
 
 def delta_table(title: str, res: "delta_mod.DeltaResult", by: str) -> str:
     """增量结果的表格。**表头写明是增量**,不让人误读成累计值。"""
@@ -202,14 +245,15 @@ def delta_table(title: str, res: "delta_mod.DeltaResult", by: str) -> str:
     if not res.rows:
         return ("## %s\n\n这个窗口里没有语句产生新的耗时(增量为零)。%s\n"
                 % (title, res.note))
+    hints = _hints(res.rows)
     body = [[str(i + 1), r.sql_id, str(r.calls), "%.2f" % r.avg_ms, "%.2f" % r.total_sec,
              waits.sec_cell(r.self_sec), waits.share_cell(waits.wait_ratio(r.total_sec, r.self_sec)),
-             str(r.rows), ("新" if r.is_new else ""), render.truncate(r.query, QUERY_CHARS)]
+             str(r.rows), ("新" if r.is_new else "")] + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
             for i, r in enumerate(res.rows)]
-    return ("## " + title + "\n\n" +
-            render.table(["#", "SQL_ID", "窗口内调用", "窗口内平均(ms)", "窗口内耗时(s)", "窗口内CPU+IO(s)",
-                          "等待占比", "窗口内返回行", "窗口内新出现", "QUERY"], body) +
-            "\n" + res.note + "\n" + waits.board_note(res.rows, by) + _QUERY_FOOT + _screen_line(res.system_sql))
+    head = (["#", "SQL_ID", "窗口内调用", "窗口内平均(ms)", "窗口内耗时(s)", "窗口内CPU+IO(s)",
+             "等待占比", "窗口内返回行", "窗口内新出现"] + ([PLAN_COL] if any(hints) else []) + ["QUERY"])
+    return ("## " + title + "\n\n" + render.table(head, body) +
+            "\n" + res.note + "\n" + waits.board_note(res.rows, by) + _query_foot(hints) + _screen_line(res.system_sql))
 
 
 def stmt_table(title: str, rows: list[StmtRow], by: str = "time") -> str:
@@ -218,15 +262,16 @@ def stmt_table(title: str, rows: list[StmtRow], by: str = "time") -> str:
                 f"Check `enable_stmt_track` / lower --threshold.\n")
     # 等待占比 = 1 − (CPU + 数据 IO) / 总耗时:榜首被等锁语句占住时,读榜的人要一眼看出它不是自己慢(waits.py)
     writes = by == "writes"              # 按写入排时多一列写入行数(插入 + 更新 + 删除)
+    hints = _hints(rows)
     body = [[str(i + 1), r.sql_id, str(r.calls), f"{r.avg_ms:.2f}", f"{r.total_sec:.2f}",
              waits.sec_cell(r.self_sec), waits.share_cell(r.wait_ratio),
              str(r.rows)] + ([("未知" if r.rows_written is None else str(r.rows_written))] if writes else [])
-            + [render.truncate(r.query, QUERY_CHARS)]
+            + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
             for i, r in enumerate(rows)]
     head = ["#", "SQL_ID", "CALLS", "AVG_MS", "TOTAL_S", "CPU+IO_S", "等待占比", "ROWS"] + \
-        (["写入行数"] if writes else []) + ["QUERY"]
+        (["写入行数"] if writes else []) + ([PLAN_COL] if any(hints) else []) + ["QUERY"]
     return ("## " + title + "\n\n" + render.table(head, body) +
-            waits.board_note(rows, by) + _QUERY_FOOT)
+            waits.board_note(rows, by) + _query_foot(hints))
 
 
 def _leave_baseline(runner, conn_name: str) -> None:
@@ -313,7 +358,7 @@ def _run_span(runner, args, conn_name: str) -> Optional[int]:
                           "end_ts": cov.end.at.strftime("%Y-%m-%d %H:%M:%S")},
                "window_s": int(cov.span_s), "reset": res.reset,
                "system_sql": res.system_sql,
-               "rows": [r._asdict() for r in res.rows]}
+               "rows": [row_json(r._asdict()) for r in res.rows]}
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
@@ -418,11 +463,10 @@ def _run_delta(runner, args, conn_name: str) -> int:
                "sampled_at": after.at, "baseline_at": before.at,
                "span_note": extra,          # 实际口径,大盘上也要看得到
                "system_sql": res.system_sql,
-               "rows": [r._asdict() for r in res.rows]}
+               "rows": [row_json(r._asdict()) for r in res.rows]}
     if args.format == "json":
         print(json.dumps(payload["rows"], ensure_ascii=False, indent=2))
-        if (res.system_sql or {}).get("note"):
-            print(res.system_sql["note"], file=sys.stderr)
+        _note_after(res.system_sql)
     else:
         print(delta_table("Top SQL(%s,按%s)" % (label, args.by), res, args.by), end="")
         # 口径说明要跟着表走 —— 用户问的是「最近 10 分钟」,拿到的可能是「最近 55 秒」,
@@ -510,21 +554,23 @@ def main(argv: Optional[list[str]] = None) -> int:
         # conn 一定要带:没有它报告没法归到实例目录,大盘也没法显示这是哪个库
         payload = {"conn": conn_name, "by": args.by, "limit": args.limit,
                    "mode": "cumulative", "system_sql": system_sql,
-                   "rows": [r.__dict__ for r in rows]}
+                   "rows": [row_json(r.__dict__) for r in rows]}
         if args.format == "json":
-            print(json.dumps(payload["rows"], ensure_ascii=False, indent=2))   # stdout 形状不变
-            if screening.note():
-                print(screening.note(), file=sys.stderr)
+            print(json.dumps(payload["rows"], ensure_ascii=False, indent=2))   # stdout 仍是行列表,每行只加字段
+            _note_after(system_sql)
         else:
             # 累计榜必须写明「累计了多久」—— 否则十分钟的冲高被几十天的总量摊平,
             # 而看榜的人完全不知道自己看的是多长时间的总量。
             win = _stats_window(runner)
             if screening.all_excluded():
+                # 榜是空的,「另有 N 条系统 SQL 未列入」那句不再重复(2026-12-01 v1.5.5);审计那一句照样要有
                 print("## Top SQL by %s\n\n%s。\n" % (args.by, screening.all_excluded_text(
                     args.limit + syssql.SCREEN_MARGIN, "按%s排的" % _BY_CN.get(args.by, args.by))))
+                if screening.audit_note():
+                    print("> %s\n" % screening.audit_note())
             else:
                 print(stmt_table("Top SQL by " + args.by, rows, args.by), end="")
-            print(_screen_line(system_sql), end="")
+                print(_screen_line(system_sql), end="")
             if win:
                 print("\n> %s。要看最近一段时间的变化,用 `--window 10m` 或 `--since-last`。\n" % win)
         # 存档带 by:大盘按维度页签找最近一份;失败只 warn,不影响输出与退出码

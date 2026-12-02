@@ -17,12 +17,21 @@ Both --original and --rewrite must be fully executable SQL (no placeholders).
      协议再 str() 一遍就成了 Python repr（单引号），json.loads 解不回来 ——
      即便不要求会话，这条也过不去白名单那条路径。
 
-所以在 grmp 连接上本脚本会**明确报错**而不是降级：该能力在行方的白名单
-模型下本来就不存在，假装能跑等于交付一个错误结论。
+所以全套验证(结果等价、组合索引)只有直连会话做得了。
+
+2026-12-01 v1.5.5:经中间件(拿不到原始会话)时不再整条报错,改为**只比估算代价** —— 两条 SQL 各经已登记的
+只读 EXPLAIN 模板估算一次(sqltune.plan_json / plan_yaml,ANALYZE false,不执行),判 COST-PASS / COST-REJECT;
+结果是否一致、索引组合做不了,写进「限制说明」。与 sqltune 的 verify 同一份实现(common/rewrite_cost.py),
+`--schema <过程所在 schema>` 用来补全不带 schema 的表名。原先 SKILL.md 已经这样教了,脚本却直接报错退出。
 
 Usage:
-    verify.py -c <conn> --original '<sql>' --rewrite '<sql>' [--no-equiv]
-              [--auto-index] [--index 'CREATE INDEX ...' ...] [--format json]
+    verify.py -c <conn> [--no-equiv] [--auto-index] [--schema <schema>] [--format json] --pair-stdin <<'JSON'
+    {"original": "<sql>", "rewrite": "<sql>", "indexes": ["CREATE INDEX ..."]}
+    JSON
+    verify.py -c <conn> --original '<sql>' --rewrite '<sql>' [--index 'CREATE INDEX ...' ...]   # 老写法,照样能用
+
+2026-12-01 v1.5.5:SQL 内联在命令行里,改写常见的 `>=`、`<>` 会被命令白名单的 `*>*` 拦下(通配符分不清引号里的 `>`);
+新写法用加引号的 heredoc 从标准输入给(--pair-stdin,common/sqlpair.py)。
 """
 from __future__ import annotations
 
@@ -43,8 +52,10 @@ for _anc in _HERE.parents:                      # locate common/ (repo root or i
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import rewrite_cost  # noqa: E402
+from common import sqlpair  # noqa: E402
 from cost import explain_cost, quote_columns, quote_ident, quote_sql_literal  # noqa: E402
-from evidence import is_dml  # noqa: E402
+from evidence import explain_plan_via_script, is_dml  # noqa: E402
 from sqlfetch import count_placeholders  # noqa: E402
 
 MIN_SPEEDUP = 1.3
@@ -291,36 +302,62 @@ def _to_dict(v) -> dict:
     return {k: val for k, val in v.__dict__.items()}
 
 
+# ---- 经中间件只比估算代价(2026-12-01 v1.5.5):与 sqltune 的 verify 同一份实现(common/rewrite_cost.py)。
+# 本技能给三样:入口检查(_precheck)、JSON 计划(sqltune.plan_json / plan_yaml 两条已登记模板,common 里的默认)、
+# 文本计划(本技能的 proctune.plan_text)。两个取计划的函数在调用时才按名字取,测试可以替换。
+def cost_only(runner, orig_sql: str, rewrite_sql: str, schema: str = "",
+              min_speedup: float = MIN_SPEEDUP, index_requested: bool = False) -> "rewrite_cost.CostOnlyVerdict":
+    """没有原始会话时的改写对比:两次 EXPLAIN(估算,不执行),比总代价;结果是否一致没有核对(写进限制说明)。"""
+    return rewrite_cost.cost_only(
+        runner, orig_sql, rewrite_sql, schema=schema, min_speedup=min_speedup, index_requested=index_requested,
+        precheck=lambda o, r: _precheck(o, r, "rewrite"),
+        json_plan=lambda rn, sql, sc: rewrite_cost.json_plan_via_script(rn, sql, sc),
+        text_plan=lambda rn, sql, sc: explain_plan_via_script(rn, sql, False, sc)[0])
+
+
+def cost_only_report(v) -> str:
+    return rewrite_cost.report(v, MIN_SPEEDUP)
+
+
+def _main_cost_only(args, combined: bool) -> int:
+    return rewrite_cost.run(
+        args, lambda runner: cost_only(runner, args.original, args.rewrite, args.schema, MIN_SPEEDUP,
+                                       index_requested=combined),
+        cost_only_report)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="verify.py", description="Verify a SQL rewrite (cost + equivalence)")
     ap.add_argument("-c", "--conn", default="", help="连接名（省略则用 gaussdb-login 建立的会话）")
     cli.add_session_arg(ap)
-    ap.add_argument("--original", required=True, help="original SQL text")
-    ap.add_argument("--rewrite", required=True, help="rewritten SQL text")
+    # 2026-12-01 v1.5.5:SQL 里的 > 会被命令白名单拦,新写法 --pair-stdin 从标准输入读(common/sqlpair.py);老写法保留
+    sqlpair.add_args(ap)
     ap.add_argument("--no-equiv", action="store_true", help="skip result-set equivalence check")
     ap.add_argument("--auto-index", action="store_true",
                     help="discover & combine indexes via gs_index_advise on the rewrite")
     ap.add_argument("--index", action="append", default=[],
-                    help="explicit CREATE INDEX DDL to combine (repeatable)")
+                    help="explicit CREATE INDEX DDL to combine (repeatable;也可写在 --pair-stdin 的 indexes 里)")
+    ap.add_argument("--schema", default="",
+                    help="表名不带 schema 时按它补全(经中间件取计划时用,填过程所在的 schema;与 sqltune 的 verify 一致)")
     ap.add_argument("--format", choices=["markdown", "json"], default="markdown")
     ap.add_argument("--timeout", type=int, default=None, help="statement timeout (s)")
-    args = ap.parse_args(argv)
-    cli.apply_session_arg(args)
-
-    if not args.original.strip():
-        ap.error("--original must not be empty")
-    if not args.rewrite.strip():
-        ap.error("--rewrite must not be empty")
+    parsed = ap.parse_args(argv)
+    cli.apply_session_arg(parsed)
+    try:
+        pair = sqlpair.resolve(parsed)
+    except sqlpair.PairError as exc:
+        ap.error(str(exc))
+    # 不改 parse_args 给的对象:另造一份,SQL 与索引换成解析好的(下游照旧按 args.original / args.index 取)
+    args = argparse.Namespace(**dict(vars(parsed), original=pair.original, rewrite=pair.rewrite,
+                                     index=sqlpair.merged_indexes(parsed.index, pair)))
 
     combined = args.auto_index or bool(args.index)
     try:
-        # SessionUnavailable 是 AccessError 的子类，必须先接 —— 它要给的是
-        # 「该能力在这条连接上不存在」，而不是笼统的「连不上」。
+        # SessionUnavailable 是 AccessError 的子类，必须先接。
         db = access.session_for(args.conn)
-    except access.SessionUnavailable as exc:
-        print("error: verify 需要一条持久会话，当前连接给不了。\n%s" % exc,
-              file=sys.stderr)
-        return 2
+    except access.SessionUnavailable:
+        # 2026-12-01 v1.5.5:经中间件不再整条报错 —— 只比估算代价,做不到的写进限制说明(与 sqltune 的 verify 一致)
+        return _main_cost_only(args, combined)
     except (common.ConfigError, common.CredentialError,
             common.DBError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)

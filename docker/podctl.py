@@ -92,6 +92,76 @@ def input_modalities(env: Mapping[str, str]) -> Optional[list]:
     return list(dict.fromkeys(["text"] + items))      # text 总要有;去重保序
 
 
+# 模型的上下文 / 输出上限(2026-12-01,v1.5.5)。
+# 现场:同一会话里某次之后每条消息都报模型服务的「业务处理失败(HTTP 200 但正文是错误)」。opencode 1.18.27 只在
+# 知道模型上限时才会在快满前自动压缩历史(源码:`if(e.model.limit.context===0)return!1`);自定义接入的模型不在它的
+# 模型目录里,配置不写 limit 就是 0 = 未知 → 从不压缩,历史一直涨到模型服务拒收。默认值偏保守:偏小只是早压缩,
+# 偏大照样撑爆;现场按模型服务的规格填。写法支持纯数字与 k 后缀(64k = 65536)。
+CONTEXT_LIMIT_DEFAULT = 65536
+OUTPUT_LIMIT_DEFAULT = 8192
+# 下限(2026-12-01):opencode 在「本步用掉的 token ≥ 上下文上限 − 输出上限」时压缩历史(1.18.27 源码,输出上限按
+# min(输出上限, 32000) 算)。智能体每步光系统提示加工具定义就约 21k;评测把上下文设成 24k、输出 8k 时可用的只剩 16k,
+# 每步都超,压缩了 81 次直到超时。所以「上下文 − 输出」至少留 24k(固定开销 21k 再加一点对话),上下文至少 32k。
+_LIMIT_MIN = {"MODEL_CONTEXT_LIMIT": 32768, "MODEL_OUTPUT_LIMIT": 512}
+_INPUT_ROOM_MIN = 24576
+_LIMIT_WHY = {"MODEL_CONTEXT_LIMIT": ":智能体每步光系统提示加工具定义就约 21k token,再预留输出就放不下对话,"
+                                     "会一轮接一轮地压缩历史直到超时。模型服务的上下文不到 32k 的,这个模型带不动智能体"}
+
+
+def _token_count(env: Mapping[str, str], name: str, default: int) -> int:
+    raw = (env.get(name) or "").strip().lower().replace("_", "").replace(",", "")
+    if not raw:
+        return default
+    scale = 1024 if raw.endswith("k") else 1
+    digits = raw[:-1] if raw.endswith("k") else raw
+    if not digits.isdigit():
+        raise ConfigError("%s=%r 要填正整数 token 数,如 65536 或 64k" % (name, env.get(name)))
+    value = int(digits) * scale
+    if value < _LIMIT_MIN[name]:
+        raise ConfigError("%s=%r 太小(至少 %d,即 %dk)%s" % (name, env.get(name), _LIMIT_MIN[name],
+                                                       _LIMIT_MIN[name] // 1024, _LIMIT_WHY.get(name, "")))
+    return value
+
+
+def model_limits(env: Mapping[str, str]) -> dict:
+    """MODEL_CONTEXT_LIMIT / MODEL_OUTPUT_LIMIT → opencode 模型配置里的 limit {context, output}。
+
+    输出上限受两条约束:不超过上下文的一半;上下文减去输出至少留 _INPUT_ROOM_MIN(上下文 32k~48k 时这条更紧,
+    例如 32k 只能配 8k 输出 —— 32k + 16k 满足「一半」,但每步可用的只剩 16k,同样压缩不停)。
+    """
+    context = _token_count(env, "MODEL_CONTEXT_LIMIT", CONTEXT_LIMIT_DEFAULT)
+    output = _token_count(env, "MODEL_OUTPUT_LIMIT", OUTPUT_LIMIT_DEFAULT)
+    if output * 2 > context:
+        raise ConfigError("MODEL_OUTPUT_LIMIT=%d 不能超过 MODEL_CONTEXT_LIMIT=%d 的一半(否则留给历史的空间太小)"
+                          % (output, context))
+    if context - output < _INPUT_ROOM_MIN:
+        raise ConfigError("MODEL_OUTPUT_LIMIT=%d 太大:MODEL_CONTEXT_LIMIT=%d 减去它只剩 %d,至少要留 %d"
+                          "(每步系统提示加工具定义约 21k,再加一点对话),否则每步都要压缩历史。"
+                          "把 MODEL_OUTPUT_LIMIT 调到 %d 以下,或按模型服务的规格填更大的 MODEL_CONTEXT_LIMIT"
+                          % (output, context, context - output, _INPUT_ROOM_MIN, context - _INPUT_ROOM_MIN))
+    return {"context": context, "output": output}
+
+
+# 会话压缩的摘要提示词(2026-12-01,v1.5.5)。opencode 压缩历史时让模型按一份英文模板写摘要(## Objective /
+# Important Details / ...),摘要是一条助手消息,界面可能显示出来。agent.compaction.prompt 会替换压缩那次调用的
+# 系统提示(1.18.27 实测),这里内置原文一字不改照抄,末尾追加中文要求;用户消息里的模板 opencode 写死,不动。
+# 升级 opencode 时要核对内置原文(在二进制里搜 "You are a context summarization agent")。
+_COMPACTION_PROMPT_BUILTIN = (
+    "You are a context summarization agent. You are given a conversation between a user and an agent. Your goal is "
+    "to produce a structured summary matching the format specified so another coding agent can continue the work.\n"
+    "\n"
+    "Always follow the exact output structure requested by the user prompt. Keep every section, preserve exact file "
+    "paths and identifiers when known, and prefer terse bullets over paragraphs.\n"
+    "\n"
+    "Do not continue the conversation. Do not respond to any questions in the conversation. Only output the "
+    "structured summary in the exact format requested by the user prompt. Respond in the same language as the "
+    "conversation.\n"
+)
+_COMPACTION_PROMPT_ZH = ("对话是中文时，摘要一律用简体中文写；模板的小节标题也换成对应中文，顺序不变：## 目标、## 重要细节、"
+                         "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。")
+COMPACTION_PROMPT = _COMPACTION_PROMPT_BUILTIN + "\n" + _COMPACTION_PROMPT_ZH + "\n"
+
+
 # 工具权限(2026-10-23 落到 opencode 配置里)。技能包的 AGENTS.md 开头也写了一组 permission,但它是作为全局规则
 # (提示词)装进去的,opencode 不执行那里的权限 —— 「不能改文件、不能联网、只能调预置技能」原来只靠提示词。
 # 写进 opencode.json 才是 opencode 真执行的(1.18.27 实测这些键都认)。bash 规则**最后一条匹配的生效**,
@@ -129,6 +199,30 @@ _BASH_DENY_FINAL = (
     # (scripts/check-opencode-permissions.py 实测)。环境里不放凭据(凭据代理)才是兜底。
     "env", "env *", "printenv", "printenv *", "set", "set *", "export", "export *", "declare *",
 )
+# heredoc 交给技能脚本(2026-12-01,v1.5.5)。技能要求用 `<<'SQL'` 把 SQL / JSON / 死锁日志交给脚本的标准输入;
+# opencode 拿去匹配的是整条「带重定向的语句」原文,heredoc 正文也在里面(1.18.27 源码:命令节点的父节点是
+# redirected_statement 时取父节点全文),正文里的 `>`、`>=`、`<>`、`->` 撞上 `*>*` 整条被拒,模型只好改写条件。
+# 只给技能脚本(python3)放行**加引号**的这几个标记:加引号时 bash 不展开正文,正文只是交给脚本的数据;
+# 不加引号的 `<<SQL` 会展开 $(...),不放行。标记必须在命令行末尾,后面只许跟这几种安全结尾。
+_HEREDOC_MARKS = ("SQL", "JSON", "EOF")
+_HEREDOC_TAILS = ("", " 2>&1", " 2>/dev/null")
+# 命令行(标记之前)里出现这些仍然拒:写文件的重定向、跳出技能目录、读别的进程 / 环境(同 _BASH_DENY_FINAL)
+_HEREDOC_HEADER_DENY = ("*>*", "*/../../*", "*/proc/*", "*environ*")
+
+
+def _heredoc_rules(skill_cmds) -> list:
+    """技能脚本接加引号 heredoc 的放行,以及把命令行上的写文件、越界拒回去的规则;按顺序追加在全部规则最后。
+
+    放行写成 `<技能前缀> <<'SQL'<安全结尾>\\n*\\nSQL`:标记后面紧跟换行,正文任意,以结束标记收尾。
+    `*` 能跨行,放行里的 `*` 也能吞下命令行上的 `> /tmp/x`,所以紧接着用 `*>*<<'*` 拒回去:放行要求文本里有一处
+    「<<'标记'<结尾>换行」,命令行上的 `>` 不在这一处里面(结尾里的 2>&1 这类除外)就一定在它前面;正文里的 `>`
+    都在它后面,不受影响(除非正文自己又有一行以 <<'... 结尾 —— 那是误拒,不是放过)。
+    heredoc 之后另起一行的命令、管道、$(...) 是 opencode 单独核对的命令,走原来的规则。
+    """
+    rules = [("%s <<'%s'%s\n*\n%s" % (cmd, mark, tail, mark), "allow")
+             for cmd in skill_cmds if cmd.startswith("python3 ")
+             for mark in _HEREDOC_MARKS for tail in _HEREDOC_TAILS]
+    return rules + [(pat + "<<'*", "deny") for pat in _HEREDOC_HEADER_DENY]
 
 
 def opencode_permissions(env: Mapping[str, str]) -> dict:
@@ -142,8 +236,10 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
     if role not in (ROLE_RUNTIME, ROLE_KB_IMPORT):
         raise ConfigError("AGENT_ROLE=%r 不认识,只能是 %s / %s" % (role, ROLE_RUNTIME, ROLE_KB_IMPORT))
     skills = skills_dir(env)
-    # 顺序就是规则:先全拒 → 放行技能脚本与只读命令 → 拒掉一切重定向 → 给放行过的命令补安全结尾 → 最后再拒漏洞。
-    allowed = ["%s %s/gaussdb-*" % (py, d) for py in _PY for d in (skills,) + _var_forms(SKILLS_VAR)]
+    # 顺序就是规则:先全拒 → 放行技能脚本与只读命令 → 拒掉一切重定向 → 给放行过的命令补安全结尾 → 再拒漏洞
+    # → 技能脚本接加引号的 heredoc(正文里可以有 `>`)→ 把 heredoc 命令行上的重定向与越界拒回去。
+    skill_cmds = ["%s %s/gaussdb-*" % (py, d) for py in _PY for d in (skills,) + _var_forms(SKILLS_VAR)]
+    allowed = list(skill_cmds)
     search = [ROOTSPEC_SEARCH] + ["%s/search_docs.py" % v for v in _var_forms(ROOTSPEC_VAR)[:2]] \
         + ['%s/search_docs.py"' % v for v in _var_forms(ROOTSPEC_VAR)[2:]]
     allowed += ["%s %s" % (py, s) + tail for py in _PY for s in search for tail in ("", " *")]   # 根规范检索
@@ -153,6 +249,7 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
     bash["*>*"] = "deny"                                # 重定向写文件:`cat > x.py` 写出脚本再借技能路径执行
     bash.update((p + suffix, "allow") for p in allowed if p.endswith("*") for suffix in _SAFE_REDIRECTS)
     bash.update((p, "deny") for p in _BASH_DENY_FINAL)
+    bash.update(_heredoc_rules(skill_cmds))
     return {
         "edit": "deny" if role == ROLE_RUNTIME else "allow",
         "webfetch": "deny", "websearch": "deny",               # 数据不出域
@@ -172,7 +269,7 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
         raise ConfigError("缺少环境变量:%s(模型服务地址、密钥、模型 id 由平台注入)" % "、".join(missing))
     name = env.get("MODEL_PROVIDER_NAME") or PROVIDER_DEFAULT
     model = env["MODEL_ID"]
-    model_def = {"name": model}
+    model_def = {"name": model, "limit": model_limits(env)}
     mods = input_modalities(env)
     if mods:
         model_def["modalities"] = {"input": mods, "output": ["text"]}
@@ -183,6 +280,7 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
         "share": "disabled",                              # 绝不把对话分享到 opencode.ai
         "autoupdate": False,                              # 内网,且版本由镜像钉死
         "permission": opencode_permissions(env),
+        "agent": {"compaction": {"prompt": COMPACTION_PROMPT}},   # 压缩摘要用中文写(见 COMPACTION_PROMPT)
         "provider": {
             name: {
                 "npm": "@ai-sdk/openai-compatible",

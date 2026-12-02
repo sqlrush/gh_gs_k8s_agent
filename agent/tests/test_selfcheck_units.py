@@ -86,10 +86,13 @@ class _Runner:
         return [{"x": "1"}]
 
 
-def _run(monkeypatch, tmp_path, runner, capsys, kb=True):
+def _run(monkeypatch, tmp_path, runner, capsys, kb=True, kb_reason=""):
+    """kb=True:目录在;kb_reason 非空 = 目录在但没接上(空库、kb.yaml 无效,1.5.5 起自检说准原因)。"""
+    import common.kbsection as kbsection
     kb_dir = tmp_path / "kb"
     if kb:
         kb_dir.mkdir()
+    monkeypatch.setattr(kbsection, "kb_status", lambda: (not kb_reason, kb_reason))
     monkeypatch.setenv("GSDB_KB_DIR", str(kb_dir))
     monkeypatch.setenv("GSDB_SKILLS_DIR", str(tmp_path))
     monkeypatch.setattr(sc.config, "resolve", lambda name=None: CONN)
@@ -255,3 +258,64 @@ def test_used_names_is_the_same_in_the_deployed_layout_and_equals_the_delivery(t
     sql = (_ROOT.parent / "docs" / "delivery" / "scripts.sql").read_text(encoding="utf-8")
     delivered = {n for n in reg.names() if re.search(r"%s" % re.escape(n), sql)}
     assert sc.used_names(reg, tmp_path) == sc.used_names(reg) == delivered
+
+
+
+def test_a_kb_dir_that_is_there_but_not_attached_says_why(monkeypatch, tmp_path, capsys):
+    """2026-12-01 v1.5.5:诊断报告未接入时不再逐份说,改由自检说准原因(与诊断时同一个判定)。"""
+    rc, out = _run(monkeypatch, tmp_path, _Runner(Registry().names()), capsys, kb=True, kb_reason="知识库是空的")
+    assert "知识库目录" in out and "未接入(知识库是空的)" in out
+
+
+# ---------------------------------------------------------------- 一段结论 / --brief(2026-12-01 v1.5.5,Harbor A01)
+# 健康检查全部查不了时,模型按提示词顺手跑了自检,把整张表转述给用户(764 字)。表格上面先给一段结论,
+# --brief 只出这段:用不了的几项按「找谁」合成一句、同一原因只说一次、不复述中间件的报错原文。
+
+_ALL_PROBES = {p[0] for p in sc.PROBES} | {"config.settings"}
+
+
+def _run_brief(monkeypatch, tmp_path, runner, capsys, *extra):
+    import common.kbsection as kbsection
+    (tmp_path / "kb").mkdir(exist_ok=True)
+    monkeypatch.setattr(kbsection, "kb_status", lambda: (True, ""))
+    monkeypatch.setenv("GSDB_KB_DIR", str(tmp_path / "kb"))
+    monkeypatch.setenv("GSDB_SKILLS_DIR", str(tmp_path))
+    monkeypatch.setattr(sc.config, "resolve", lambda name=None: CONN)
+    monkeypatch.setattr(sc.access, "runner_for", lambda conn: runner)
+    rc = sc.main(["--brief", *extra])
+    return rc, capsys.readouterr().out
+
+
+def test_brief_on_an_instance_where_every_script_fails_is_one_short_conclusion(monkeypatch, tmp_path, capsys):
+    rc, out = _run_brief(monkeypatch, tmp_path, _Runner(Registry().names(), broken=_ALL_PROBES), capsys)
+    assert rc == 1
+    assert "| 检查项 |" not in out, "--brief 不出表格"
+    body = out.split("\n\n", 1)[1].strip()
+    assert body.startswith("结论:") and body.count("\n") == 0, "一段话"
+    assert "健康检查总览" in body and "Top SQL" in body and body.count("用不了") == 1, "同一原因、同一个找谁合成一句"
+    assert "找中间件团队 / 运维 DBA" in body and "中间件日志" in body
+    assert sc.BANK_OPAQUE not in body and "HTTP 400" not in body, "不复述报错原文"
+    assert "另有 1 项部分受限:数据库监控开关" in body
+    assert len(body) < 300, len(body)
+
+
+def test_the_full_report_puts_the_same_conclusion_above_the_table(monkeypatch, tmp_path, capsys):
+    rc, out = _run(monkeypatch, tmp_path, _Runner(Registry().names(), broken={"health.slow_sql"}), capsys)
+    assert rc == 1 and "| 检查项 |" in out
+    concl = next(ln for ln in out.splitlines() if ln.startswith("结论:"))
+    assert out.index(concl) < out.index("| 检查项 |")
+    assert concl.startswith("结论:健康检查 Slow SQL用不了:中间件没带回数据库的原始报错")
+
+
+def test_brief_on_a_healthy_environment_says_so_in_one_line(monkeypatch, tmp_path, capsys):
+    rc, out = _run_brief(monkeypatch, tmp_path, _Runner(Registry().names()), capsys)
+    assert rc == 0 and out.strip().endswith("结论:全部正常。") and "| 检查项 |" not in out
+
+
+def test_failures_with_different_owners_are_separate_sentences():
+    items = [sc.Item("白名单", sc.FAIL, "缺 3 条", sc.MIDDLEWARE), sc.Item("GSDB_SKILLS_DIR", sc.FAIL, "没设", sc.DEPLOY),
+             sc.Item("Top SQL", sc.FAIL, "topsql.top_sql 执行失败:permission denied for schema dbe_perf",
+                     sc.MIDDLEWARE)]
+    text = sc.conclusion(items)
+    assert text.startswith("结论:白名单、Top SQL用不了:原因各不相同,见完整自检;找中间件团队。")
+    assert "GSDB_SKILLS_DIR用不了:没设;找部署方" in text

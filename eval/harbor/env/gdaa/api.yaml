@@ -1,0 +1,11 @@
+# 评测用 GSDB_HOME/config.yaml:经中间件(grmp_mock sidecar)访问本次试跑的一次性 openGauss。
+# 与生产 podctl render-gdaa-config 的产物同形:connection_mode api + 单个 api_connection + 实例别名。
+# 令牌不在这里:技能从环境变量 GRMP_AUTH_TOKEN 读(compose 注入,每个作业随机生成);路径前缀取 GRMP_PATH_PREFIX。
+# 题面里用户说的是「orderdb」(别名)或「10.0.0.9 上的 postgres 库」(实例 IP + 库名),两种登录方式都能用。
+connection_mode: api
+api_connection:
+  - host: grmp
+    port: 8765
+    token_env: GRMP_AUTH_TOKEN
+instance_aliases:
+  - {"name": "orderdb", "ip": "10.0.0.9", "database": "postgres", "note": "订单库(评测一次性实例)"}

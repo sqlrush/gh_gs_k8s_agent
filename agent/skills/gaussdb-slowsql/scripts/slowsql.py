@@ -189,17 +189,29 @@ def _export_csv(rows: list[tuple]) -> None:
     print(f"数据已导出到: {csv_filename} (共 {len(rows)} 行)")
 
 
+# 2026-12-01 v1.5.5(噪音报告 N6):榜上有标记的条目在「计划」列写明取计划怎么走(common/syssql.plan_hint);
+# 页脚原来一律请人「看 sql_id 的执行计划」,对归一化文本 / 非查询语句那几条正是撞错的入口,改成「有标记的按标记走」。
+PLAN_COL = "计划"
+_FOOT = "\n> QUERY 只截到 100 字。要看某条的全文或执行计划，直接说「看 sql_id <SQL_ID> 的执行计划」%s。\n"
+_FOOT_MARKED = "(「计划」列有标记的按标记走)"
+
+
 def stmt_table(title: str, rows: list[StmtRow]) -> str:
     if not rows:
         return (f"## {title}\n\nNo matching statements. "
                 f"Check `enable_stmt_track` / lower --threshold.\n")
-    body = [[str(i + 1), r.sql_id, str(r.calls), f"{r.avg_ms:.2f}",
-             f"{r.total_sec:.2f}", str(r.rows), render.truncate(r.query, 100)]
-            for i, r in enumerate(rows)]
-    return ("## " + title + "\n\n" +
-            render.table(["#", "SQL_ID", "CALLS", "AVG_MS", "TOTAL_S", "ROWS", "QUERY"], body) +
-            "\n> QUERY 只截到 100 字。要看某条的全文或执行计划，"
-            "直接说「看 sql_id <SQL_ID> 的执行计划」。\n")
+    hints = [syssql.PLAN_HINT_TEXT.get(syssql.plan_hint(r.query), "") for r in rows]
+    marked = any(hints)
+    body = [[str(i + 1), r.sql_id, str(r.calls), f"{r.avg_ms:.2f}", f"{r.total_sec:.2f}", str(r.rows)]
+            + ([hint] if marked else []) + [render.truncate(r.query, 100)]
+            for i, (r, hint) in enumerate(zip(rows, hints))]
+    head = ["#", "SQL_ID", "CALLS", "AVG_MS", "TOTAL_S", "ROWS"] + ([PLAN_COL] if marked else []) + ["QUERY"]
+    return "## " + title + "\n\n" + render.table(head, body) + _FOOT % (_FOOT_MARKED if marked else "")
+
+
+def rows_json(rows: list[StmtRow]) -> list[dict]:
+    """--format json 的行:原有字段一个不少,追加 plan_hint / plan_hint_text(2026-12-01 v1.5.5 N6,只增不减)。"""
+    return [dict(r.__dict__, **syssql.plan_hint_fields(r.query)) for r in rows]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -243,18 +255,27 @@ def main(argv: Optional[list[str]] = None) -> int:
         rows, screening, fallback = slow_sql_report(runner, args.threshold, args.limit, args.begin_time,
                                                      args.export, args.include_system)
         note = ";".join(n for n in (fallback, screening.note()) if n)
+        # 2026-12-01 v1.5.5(现场反馈第 2 项):被排除的审计日志查询合计耗时大时,末尾那行之外单独一句(要转告用户)
+        audit = screening.audit_note()
         if args.format == "json":
-            print(json.dumps([r.__dict__ for r in rows], ensure_ascii=False, indent=2))   # stdout 形状不变
-            if note:
-                print(note, file=sys.stderr)
+            print(json.dumps(rows_json(rows), ensure_ascii=False, indent=2))   # stdout 仍是行列表,每行只加字段
+            if note or audit:
+                # 2026-12-01 v1.5.5(N5):说明要排在榜单之后。stdout 接到管道时有缓冲、stderr 没有,
+                # 不先冲掉 stdout,合并输出里这句会跑到 JSON 前面去(现场看到的「放在榜首」就是这样来的)。
+                sys.stdout.flush()
+                print("\n".join(n for n in (note, audit) if n), file=sys.stderr)
         elif screening.all_excluded():
             print("## Slow SQL\n\n%s。\n" % screening.all_excluded_text(
                 args.limit + syssql.SCREEN_MARGIN, "平均耗时超过 %d ms 的" % args.threshold))
-            print("> %s\n" % note)
+            # 榜是空的,「另有 N 条系统 SQL 未列入」那句不再重复;走了退路的说明、审计那一句照样要有
+            for line in (fallback, audit):
+                if line:
+                    print("> %s\n" % line)
         else:
             print(stmt_table("Slow SQL", rows), end="")
-            if note:
-                print("\n> %s\n" % note)
+            tail = [line for line in (note, audit) if line]
+            if tail:                  # 一句一个引用块:排除口径(不转述)与审计那一句(要转述)分开
+                print("\n" + "\n".join("> %s\n" % line for line in tail))
         return 0
     except (ValueError, KeyError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)

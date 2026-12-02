@@ -1,0 +1,27 @@
+# 被测容器 + 一次性 openGauss + 中间件替身。公共定义在 env/compose/services.yaml(extends 引用)。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+    # 时区与 og5、被测容器一致(Asia/Shanghai):镜像默认 UTC,用户说「5 分钟前」时智能体用容器里的 date 换算(东八区),
+    # 库按 UTC 解释就成了「8 小时后、还没发生」。公共定义还没设,本题先自己设上
+    environment:
+      TZ: Asia/Shanghai
+    # 场景要等几分钟才就绪(公共定义最多等 300 秒),这里放宽到 600 秒;Harbor 环境启动上限也是 600 秒
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/eval-ready"]
+      interval: 2s
+      timeout: 3s
+      start_period: 30s
+      retries: 300
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  evalshare: {}

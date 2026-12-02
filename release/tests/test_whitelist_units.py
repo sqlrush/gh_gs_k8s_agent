@@ -24,9 +24,14 @@ def _insert(name, body, params='[]', scene="AGENT"):
             "NULL, 'ALL', uuid());\n" % (COLS, name, body.replace("'", "''"), params, scene))
 
 
-def test_the_shipped_full_dml_parses_to_133_scripts():
+def test_the_shipped_full_dml_parses_to_135_scripts():
     scripts = wl.parse_dml((DELIVERY / "scripts.sql").read_text(encoding="utf-8"))
-    assert len(scripts) == 133         # v1.4.13:新增 2、8 条两段 SQL 的脚本不再交付;v1.5.2 新增 sqltune.plan_yaml
+    # v1.4.13:新增 2、8 条两段 SQL 的脚本不再交付;v1.5.2 新增 sqltune.plan_yaml(133);
+    # v1.5.5(2026-12-01)删 lockwait.asp_pairs / asp_sessions / asp_status 三条(生产环境禁止查询 ASP 内存视图),
+    # 时段锁回看改为只读落表 gs_asp 的 lockwait.hist_status / hist_pairs / hist_sessions 三条(新名字,133);
+    # 内存分析新增 memanalyze.session_ctx_top / sql_sort_hash(按会话拆内存上下文、SQL 排序 / 哈希统计,135)
+    assert len(scripts) == 135
+    assert not [n for n in scripts if n.startswith("lockwait.asp_")]
     assert all(re.match(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$", n) for n in scripts)
     # 业务库类的脚本参数最前面是路由参数 dbName(行方写法 String,2026-11-11):核对时一并比,能看出行方导没导本版增量
     assert scripts["procinfo.source_adm"].params == (("dbName", "String"), ("name", "STRING"))

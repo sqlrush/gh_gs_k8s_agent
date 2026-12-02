@@ -1,0 +1,19 @@
+# 被测容器 + 一次性 openGauss + 中间件替身。公共定义在 env/compose/services.yaml(extends 引用)。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+    environment:
+      # 慢 SQL 榜要留着 scenario.sh 跑出来的负载:不让 og-entry 在场景之后清空唯一 SQL 统计(scenario 开头自己清过造数语句)
+      EVAL_RESET_UNIQUE_SQL: "0"
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  evalshare: {}

@@ -1,0 +1,12 @@
+# 评测用 GSDB_HOME/config.yaml:gsql 模式直连本次试跑的一次性 openGauss(compose 服务 db)。
+# 口令不在这里:eval-init.sh 用 EVAL_DB_PASSWORD 封装成 credentials/orderdb.enc。
+connection_mode: gsql
+db_connections:
+  app:
+    - name: orderdb
+      type: gaussdb
+      host: db
+      port: 5432
+      database: postgres
+      user: gaussdb
+      driver: psycopg2

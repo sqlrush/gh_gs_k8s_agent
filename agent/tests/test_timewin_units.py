@@ -217,3 +217,42 @@ def test_sample_stamps_are_moved_onto_the_database_clock():
 
 def test_a_bad_stamp_is_none_not_a_crash():
     assert T.to_local("坏的", dt.timedelta(hours=8)) is None
+
+
+# ---------------------------------------------------------------- 少了开头一段的原因要说准(2026-12-01 v1.5.5,Harbor B02)
+# 新起 4 分钟的实例,用户问 5 分钟前到 1 分钟前,原先说「更早的快照已按保留期清理」—— 实例那时根本还没起来。
+
+FRESH_NOW = t("2026-12-01 10:00:00")
+FRESH_START = t("2026-12-01 09:56:00")          # 实例 4 分钟前才启动,之后每 30 秒一个快照
+FRESH = [snap(i, (FRESH_START + dt.timedelta(seconds=10 + 30 * i)).strftime("%Y-%m-%d %H:%M:%S")) for i in range(8)]
+
+
+def test_a_fresh_instance_says_it_started_late_not_that_snapshots_expired():
+    c = T.cover(t("2026-12-01 09:55:00"), t("2026-12-01 09:59:00"), FRESH, FRESH_NOW,
+                reset_at=FRESH_START + dt.timedelta(seconds=3), started_at=FRESH_START)
+    assert not c.complete and c.start.ref == 0
+    assert "实例在 12-01 09:56 才启动" in c.note and "保留期" not in c.note
+    assert "09:55 到 09:56 这一段算不了" in c.note
+
+
+def test_a_stats_reset_long_after_startup_is_named_as_a_reset():
+    started = t("2026-11-20 08:00:00")
+    c = T.cover(t("2026-12-01 09:55:00"), t("2026-12-01 09:59:00"), FRESH, FRESH_NOW,
+                reset_at=FRESH_START, started_at=started)
+    assert "统计在 12-01 09:56 被重置过" in c.note and "保留期" not in c.note
+
+
+def test_without_the_start_time_it_names_both_possibilities():
+    c = T.cover(t("2026-12-01 09:55:00"), t("2026-12-01 09:59:00"), FRESH, FRESH_NOW, reset_at=FRESH_START)
+    assert "实例在 12-01 09:56 启动或统计在那时重置" in c.note
+
+
+def test_snapshots_younger_than_the_minimum_retention_cannot_have_expired():
+    """没有重启信息、最早的快照才几分钟 —— WDR 快照最少保留 1 天,不可能是被清理了。"""
+    c = T.cover(t("2026-12-01 09:55:00"), t("2026-12-01 09:59:00"), FRESH, FRESH_NOW)
+    assert "快照从 12-01 09:56 才开始有" in c.note and "不是过了保留期被清理" in c.note
+
+
+def test_old_enough_snapshots_still_blame_the_retention():
+    c = T.cover(t("2026-10-10 00:00:00"), t("2026-10-17 11:00:00"), ALL, NOW)
+    assert "更早的快照已按保留期清理（最早只到 10-17 10:45）" in c.note

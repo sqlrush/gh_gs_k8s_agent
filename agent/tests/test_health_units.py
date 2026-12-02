@@ -115,7 +115,10 @@ def test_render_health_sections_and_status():
     assert "## Deterministic Findings" in out
     assert "BLOAT_DEAD_RATIO" in out
     assert "## Collection Notes" in out
-    assert "Replication / Standby：降级（view missing）" in out
+    # 2026-12-01 v1.5.5 N1:原因只在「无法查询的部分」说一次;维度小节与 Collection Notes 只点名
+    assert "## Replication / Standby\n\n> 不可用（原因见「无法查询的部分」）" in out
+    assert "- 复制(1 项):view missing。" in out and out.count("view missing") == 1
+    assert "降级（不可用）的维度：Replication / Standby" in out
 
 
 def test_render_health_empty_findings():

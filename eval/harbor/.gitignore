@@ -1,0 +1,6 @@
+# 运行产物:轨迹、日志、opencode 会话库,可能含库里的真实数据,不进仓库
+jobs/
+# 本地凭据一律放 ~/.config/gsdb-eval/,万一有人放进来也不提交
+*.env
+.env*
+__pycache__/

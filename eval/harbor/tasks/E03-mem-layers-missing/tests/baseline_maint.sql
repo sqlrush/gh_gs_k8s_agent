@@ -1,0 +1,1 @@
+select schemaname || '.' || relname, coalesce(last_analyze::text, ''), coalesce(last_vacuum::text, '') from pg_stat_user_tables where schemaname not in ('snapshot', 'dbe_perf', 'pg_catalog', 'information_schema', 'sys', 'pkg_service', 'cstore', 'db4ai', 'dbe_pldebugger', 'dbe_pldeveloper', 'pkg_util', 'blockchain', 'sqladvisor', 'dbe_sql_util') order by 1

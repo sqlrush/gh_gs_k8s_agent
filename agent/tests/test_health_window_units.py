@@ -206,26 +206,36 @@ def test_the_top_sql_dimension_asks_for_the_evaluated_window(monkeypatch):
 
 
 
-# ---------------------------------------------------------------- 锁阻塞(活跃会话采样)
+# ---------------------------------------------------------------- 锁阻塞(落表的活跃会话采样 gs_asp)
+# 2026-12-01 v1.5.5:生产环境禁止查询 ASP 内存视图,gaussdb-lockwait 的时段回看只读落表的 gs_asp(lockwait.hist_*);
+# 最近还没落表的那段看不到 —— 标题里点名是哪一段,限制说明(asp_recent_gap)随维度带到报告顶部。
 
 ASP_OUT = {"skill": "gaussdb-lockwait",
            "findings": [{"dimension": "Locks", "code": "LOCK_WAIT_LONG", "severity": 3,
                          "metric": "最长锁等待（时段回看）", "value": "约 1150s", "threshold": ">=60s",
                          "evidence": "e", "sql_id": "", "skill": "gaussdb-lockwait"}],
-           "asp": {"unavailable": "", "basis": "来源：活跃会话采样（gs_asp）", "samples": 4680, "step_s": 10.0,
+           "asp": {"available": True, "unavailable": "", "basis": "来源：活跃会话采样落表的 gs_asp",
+                   "samples": 4680, "step_s": 10.0, "gaps": [],
                    "chains": [{"path": [5146, 5144, 5145, 5143, 5142, 5141], "wait_s": 1150.0,
                                "first": "2026-10-21 18:32:34", "last": "2026-10-21 18:51:53",
                                "lock": "tuple ExclusiveLock", "lock_object": "fl.acct",
                                "sql_id": "3167133288", "query": "UPDATE fl.acct SET bal = bal + ? WHERE id = ?"}],
                    "roots": [{"sessionid": 5141, "state": "idle in transaction", "blocked": 5}],
-                   "pairs": [{"waiter": w} for w in (5142, 5143, 5144, 5145, 5146)]}}
+                   "pairs": [{"waiter": w} for w in (5142, 5143, 5144, 5145, 5146)]},
+           "limits": ""}
+RECENT = [{"begin": "2026-10-17 11:00:00", "end": "2026-10-17 11:06:55", "kind": "recent"}]
+
+
+def _gap_limits():
+    from common import limits
+    return limits.section([("asp_recent_gap", {"gap": "10-17 11:00 – 11:06"})])
 
 
 def _proc(rc, out="", err=""):
     return type("P", (), {"returncode": rc, "stdout": out, "stderr": err})()
 
 
-def test_the_lock_dimension_is_rebuilt_from_asp(monkeypatch):
+def test_the_lock_dimension_is_rebuilt_from_gs_asp(monkeypatch):
     seen = []
     monkeypatch.setattr(W.subprocess, "run", lambda argv, **k: seen.append(argv) or _proc(0, json.dumps(ASP_OUT)))
     d = W.lock_dim(FAULT_COV, "/x/lockwait.py", 30, "og")
@@ -234,15 +244,29 @@ def test_the_lock_dimension_is_rebuilt_from_asp(monkeypatch):
     assert d.dimension == "Transaction Locks & Blocking Chains" and d.available
     assert d.rows[0][0] == "5146 → 5144 → 5145 → 5143 → 5142 → 5141"
     assert d.rows[0][1] == "idle in transaction" and d.rows[0][3] == "1150s"
-    assert "5 个会话被挡" in d.headline and "会话 5141" in d.headline
+    assert "5 个会话被挡" in d.headline and "会话 5141" in d.headline and "gs_asp" in d.headline
     assert [f.code for f in d.findings] == ["LOCK_WAIT_LONG"]
+    assert "还没落表" not in d.headline and W.span_limits([d]) == "", "没碰到空档就不出限制说明"
 
 
-def test_asp_off_is_lookback_unavailable_not_no_waits(monkeypatch):
-    out = dict(ASP_OUT, findings=[], asp={"unavailable": "数据库没开活跃会话采样（enable_asp=off）"})
+def test_a_recent_gap_is_named_and_carries_the_limit(monkeypatch):
+    out = dict(ASP_OUT, asp=dict(ASP_OUT["asp"], gaps=RECENT), limits=_gap_limits())
     monkeypatch.setattr(W.subprocess, "run", lambda argv, **k: _proc(0, json.dumps(out)))
     d = W.lock_dim(FAULT_COV, "/x/lockwait.py", 30)
-    assert not d.available and d.headline == "回看不了" and "enable_asp=off" in d.note
+    assert d.available and "时段里 10-17 11:00 – 10-17 11:06 这一段的样本还没落表，看不到" in d.headline
+    assert W.span_limits([d, d]) == _gap_limits(), "同一段限制说明只出一次"
+    assert W.past_sub_note([d]) == W.PAST_SUB_NOTE + _gap_limits()
+    assert "## 限制说明" not in json.dumps(d.to_dict(), ensure_ascii=False), "raw 不进 JSON 的维度"
+
+
+def test_not_yet_flushed_is_lookback_unavailable_not_no_waits(monkeypatch):
+    why = "这段时间的活跃会话样本还在数据库内存里、没有落进 gs_asp（…），锁阻塞回看不了；原因与替代办法见限制说明"
+    out = dict(ASP_OUT, findings=[], asp={"available": False, "unavailable": why, "gaps": RECENT},
+               limits=_gap_limits())
+    monkeypatch.setattr(W.subprocess, "run", lambda argv, **k: _proc(0, json.dumps(out)))
+    d = W.lock_dim(FAULT_COV, "/x/lockwait.py", 30)
+    assert not d.available and d.headline == "回看不了" and d.note == why
+    assert W.span_limits([d]) == _gap_limits()
 
 
 def test_missing_whitelist_script_says_why(monkeypatch):
@@ -259,6 +283,11 @@ def test_no_waits_in_window_is_said_plainly(monkeypatch):
     assert d.available and "没有采到锁等待" in d.headline and not d.findings
 
 
+def test_the_past_window_note_names_gs_asp_and_has_no_fixed_limit():
+    assert "落表的活跃会话采样（gs_asp）" in W.PAST_SUB_NOTE and "## 限制说明" not in W.PAST_SUB_NOTE
+    assert W.past_sub_note([]) == W.PAST_SUB_NOTE and W.span_limits([]) == ""
+
+
 # ---------------------------------------------------------------- 整条命令
 
 @pytest.fixture()
@@ -267,7 +296,8 @@ def rdir(monkeypatch, tmp_path):
     monkeypatch.setattr(health.common.config, "resolved_name", lambda c: "og")
     monkeypatch.setattr(W, "topsql_dim", lambda *a, **k: DimResult(dimension=W.DIM_WIN_TOPSQL, available=True))
     monkeypatch.setattr(W, "lock_dim", lambda *a, **k: DimResult(dimension=W.DIM_LOCKS, available=True,
-                                                                  headline="活跃会话采样回看：桩"))
+                                                                  headline="活跃会话采样（gs_asp）回看：桩",
+                                                                  raw={"limits": _gap_limits()}))
     return tmp_path
 
 
@@ -281,11 +311,17 @@ def test_a_past_window_lists_what_cannot_be_looked_back(rdir, monkeypatch, capsy
     assert out.startswith("# 时段体检 — og")
     assert W.PAST_SUB_NOTE in out
     assert "--include/--exclude 排除了全部" not in out, "没跑子 skill 的原因要说真的"
-    assert "## Connections\n\n> 不可用：这段时间当时没有采集，回看不了" in out
-    assert "活跃会话采样回看：桩" in out, "锁阻塞改从 ASP 回看,不再列进回看不了"
+    # 2026-12-01 v1.5.5 N1:维度小节里只写状态词,原因统一在「无法查询的部分」说一次
+    assert "## Connections\n\n> 回看不了（原因见「无法查询的部分」）" in out
+    assert "连接(1 项):这段时间当时没有采集，回看不了" in out
+    # 2026-12-01 v1.5.5:锁阻塞从落表的 gs_asp 回看;碰到还没落表的那段时,限制说明(asp_recent_gap)接在顶部说明后面
+    assert "活跃会话采样（gs_asp）回看：桩" in out and "锁与阻塞链(1 项)" not in out
+    assert W.PAST_SUB_NOTE + _gap_limits() in out, "限制说明随锁维带到报告顶部"
     assert "锁释放后不留痕迹" not in out
     d = rdir / "health" / "og"
     assert len(list(d.glob("*.span.json"))) == 1
+    span = json.loads(next(d.glob("*.span.json")).read_text(encoding="utf-8"))
+    assert span["limits"] == _gap_limits(), "限制说明也进 JSON"
     assert not (d / "latest.json").exists(), "时段报告不顶掉大盘上的此刻巡检"
     idx = json.loads((d / "index.json").read_text(encoding="utf-8"))
     assert idx[-1]["mode"] == "span" and idx[-1]["window"]["end_ts"] == "2026-10-17 11:06:55"
@@ -309,6 +345,8 @@ def test_a_window_ending_now_adds_current_values_marked_as_current(rdir, monkeyp
     assert ran == ["gaussdb-lockwait", "gaussdb-vacuum"] and asked == [["conn", "xact", "repl", "storage"]]
     assert "【当前值，不是时段内的】共 12" in out
     assert "快照 3020" in out and "此刻" in out
+    span = json.loads(next((rdir / "health" / "og").glob("*.span.json")).read_text(encoding="utf-8"))
+    assert span["limits"] == "", "终点是此刻:锁维给当前值,没有回看不了的限制说明"
 
 
 def test_window_mode_refuses_include_and_exclude(rdir, monkeypatch):

@@ -37,9 +37,80 @@ _ENV = {"MODEL_BASE_URL": "u", "MODEL_API_KEY": "k", "MODEL_ID": "deepseek-flash
 
 
 def test_model_is_text_only_unless_modalities_are_declared():
-    """不设 MODEL_INPUT_MODALITIES 时与以前完全一样:opencode 按纯文本模型处理。"""
+    """不设 MODEL_INPUT_MODALITIES 时 opencode 按纯文本模型处理(1.5.5 起多了 limit,见下)。"""
     cfg = podctl.render_opencode_config(_ENV)
-    assert cfg["provider"]["model-service"]["models"]["deepseek-flash"] == {"name": "deepseek-flash"}
+    m = cfg["provider"]["model-service"]["models"]["deepseek-flash"]
+    assert "modalities" not in m and m["name"] == "deepseek-flash"
+
+
+# ---- 模型上下文 / 输出上限(2026-12-01,v1.5.5:不写 limit 时 opencode 从不自动压缩,会话撑爆后每条都失败) --------
+
+def test_the_model_always_gets_a_limit_so_opencode_compacts_before_overflow():
+    m = podctl.render_opencode_config(_ENV)["provider"]["model-service"]["models"]["deepseek-flash"]
+    assert m["limit"] == {"context": podctl.CONTEXT_LIMIT_DEFAULT, "output": podctl.OUTPUT_LIMIT_DEFAULT}
+    assert m["limit"]["context"] > 0, "0 = 未知,opencode 就不判溢出"
+
+
+@pytest.mark.parametrize("ctx,out,want", [("131072", "16384", (131072, 16384)), ("128k", "8K", (131072, 8192)),
+                                          (" 65_536 ", "", (65536, podctl.OUTPUT_LIMIT_DEFAULT))])
+def test_limits_come_from_env(ctx, out, want):
+    lim = podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
+    assert (lim["context"], lim["output"]) == want
+
+
+@pytest.mark.parametrize("ctx,out,word", [("abc", "", "正整数"), ("4096", "", "太小"), ("32768", "20000", "一半"),
+                                          ("100", "", "32768"), ("8k", "", "压缩")])
+def test_bad_limits_fail_loudly(ctx, out, word):
+    with pytest.raises(podctl.ConfigError) as exc:
+        podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
+    assert word in str(exc.value)
+
+
+# 2026-12-01:评测设 24k 上下文时每步光系统提示加工具定义就约 21k,再减 8k 输出,每轮都超,压缩 81 次直到超时
+@pytest.mark.parametrize("ctx", ["24k", "24576", "32767", "16k"])
+def test_context_below_32k_is_refused_with_the_reason(ctx):
+    with pytest.raises(podctl.ConfigError) as exc:
+        podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx})
+    msg = str(exc.value)
+    assert "MODEL_CONTEXT_LIMIT" in msg and "32768" in msg and "32k" in msg and "21k" in msg
+
+
+@pytest.mark.parametrize("ctx,out,want", [("32k", "", (32768, 8192)), ("40k", "16k", (40960, 16384)),
+                                          ("64k", "32k", (65536, 32768)), ("48k", "24k", (49152, 24576))])
+def test_output_leaves_at_least_24k_for_the_conversation(ctx, out, want):
+    lim = podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
+    assert (lim["context"], lim["output"]) == want and lim["context"] - lim["output"] >= 24576
+
+
+@pytest.mark.parametrize("ctx,out", [("32k", "16k"), ("32k", "9k"), ("40k", "17k")])
+def test_half_rule_alone_is_not_enough_for_small_contexts(ctx, out):
+    """32k + 16k 满足「不超过一半」,但每步可用的只剩 16k,比固定开销还小 —— 同样压缩不停。"""
+    with pytest.raises(podctl.ConfigError) as exc:
+        podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
+    assert "至少要留 24576" in str(exc.value) and "MODEL_OUTPUT_LIMIT" in str(exc.value)
+
+
+# ---- 压缩摘要用中文(2026-12-01,v1.5.5:摘要以助手消息出现,原来小节标题是英文「## Objective …」) ------------------
+# opencode 1.18.27 二进制里内置压缩提示词原文的 sha256(按 podctl 注释里的办法提取);升级 opencode 时重新核对
+_OPENCODE_1_18_27_COMPACTION_SHA256 = "552db0de0af1873a8acd4a631e2548345d4c43192de1d9be69c8feab4b41f80c"
+
+
+def test_compaction_prompt_is_opencode_builtin_verbatim_plus_chinese():
+    import hashlib
+    builtin = podctl._COMPACTION_PROMPT_BUILTIN
+    assert hashlib.sha256(builtin.encode()).hexdigest() == _OPENCODE_1_18_27_COMPACTION_SHA256, "内置原文要一字不改"
+    prompt = podctl.COMPACTION_PROMPT
+    assert prompt.startswith(builtin) and prompt.endswith("\n")
+    zh = prompt[len(builtin):]
+    assert "简体中文" in zh and "小节标题" in zh
+    heads = ["## 目标", "## 重要细节", "## 工作状态", "### 已完成", "### 进行中", "### 受阻", "## 下一步", "## 相关文件"]
+    assert [zh.index(h) for h in heads] == sorted(zh.index(h) for h in heads), "顺序要和英文模板一致"
+
+
+@pytest.mark.parametrize("role", ["runtime", "kb-import"])
+def test_rendered_config_overrides_only_the_compaction_agent_prompt(role):
+    cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE=role))
+    assert cfg["agent"] == {"compaction": {"prompt": podctl.COMPACTION_PROMPT}}   # 别的代理、别的字段都不动
 
 
 def test_declared_image_input_reaches_the_model_config():
@@ -326,10 +397,13 @@ def test_permissions_by_role():
 
 def _opencode_decides(rules: dict, command: str) -> str:
     """opencode 1.18.27 的口径:规则按写的顺序,最后一条匹配的生效;`*` 匹配任意字符(含 `/` 与空格),
-    `?` 一个字符,整条命令锚定;「x *」也匹配不带参数的「x」(所以白名单里两种都写了,这里照样算)。"""
+    `?` 一个字符,整条命令锚定;「x *」也匹配不带参数的「x」(所以白名单里两种都写了,这里照样算);
+    `*` 能跨行(正则带 s 标志);命令与规则里的反斜杠都先换成 `/` 再比。"""
     import re
     verdict = "ask"
+    command = command.replace("\\", "/")
     for pat, action in rules.items():
+        pat = pat.replace("\\", "/")
         rx = "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in pat)
         if pat.endswith(" *"):
             rx = rx[:-len(re.escape(" ") + ".*")] + "( .*)?"
@@ -392,6 +466,103 @@ def test_bash_allows_skill_scripts_and_read_only_commands(cmd):
 ])
 def test_bash_denies_env_reads_writes_and_anything_else(cmd):
     assert _opencode_decides(podctl.opencode_permissions({})["bash"], cmd) == "deny", cmd
+
+
+# ---- heredoc 交给技能脚本(2026-12-01,v1.5.5) ----------------------------------------------------------------
+# opencode 1.18.27 用 tree-sitter 把命令拆成「命令」节点,每个节点拿一段原文去匹配,任何一段被拒整条就拒:
+# 命令节点的父节点是带重定向的语句时取父节点全文 —— heredoc 正文、标记后面的重定向都在这一段里;
+# heredoc 结束后另起一行的命令、管道后面的命令、$(...) 里的命令各是一段。下面每条写成「opencode 拿去匹配的那几段」,
+# 拆法由 scripts/check-opencode-permissions.py 用真 opencode 逐条核对(日志里的 evaluated pattern)。
+
+_SQLTUNE = "python3 %s/gaussdb-sqltune/scripts/sqltune.py -c og5 --sql-stdin" % _SKILLS
+_BODY = "select * from t where a > 5 and b >= 6 and c <> 7 and d->>'k' = 'v'"
+
+
+def _all_allowed(segments) -> bool:
+    rules = podctl.opencode_permissions({})["bash"]
+    return all(_opencode_decides(rules, s) == "allow" for s in segments)
+
+
+@pytest.mark.parametrize("segments", [
+    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s <<'SQL'\nselect 1\nfrom t\nwhere x >= 2;\nSQL" % _SQLTUNE.replace("sqltune/scripts/sqltune", "explain/scripts/explain")],
+    ["%s <<'SQL' 2>&1\n%s\nSQL" % (_SQLTUNE, _BODY), "%s <<'SQL' 2>/dev/null\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["python3 %s/gaussdb-wdr/scripts/wdr.py render --interp - <<'JSON'\n{\"note\": \"a -> b\", \"x\": \">=3\"}\nJSON" % _SKILLS],
+    # WP3 给的 WDR 新流程原样:collect 自己存证据包,render 的判断走 heredoc(正文可能有 > < $ 反引号 中文引号)
+    ["python3 %s/gaussdb-wdr/scripts/wdr.py collect --begin 11 --end 12 --session s1" % _SKILLS,
+     "python3 %s/gaussdb-wdr/scripts/wdr.py render --evidence /nas/me/gdaa/wdr-evidence/api_10-0-0-9-postgres/"
+     "20261201T081530Z.11-12.json --interp - <<'JSON'\n{\"判断\": \"占比 > 30%%，等待 < 5ms，`$x` 与 “引号” 原样\",\n"
+     " \"items\": [{\"a\": \"x->y\"}]}\nJSON" % _SKILLS,
+     "python3 %s/gaussdb-wdr/scripts/wdr.py render --evidence /tmp/gsdb-wdr-evidence-1000/k/t.11-12.json --interp - <<'JSON'"
+     "\n{\"a\": \"> 1\"}\nJSON" % _SKILLS],
+    ["python3 %s/gaussdb-lockwait/scripts/lockwait.py --deadlock-log - <<'EOF'\nprocess 1 -> 2 waits\nEOF" % _SKILLS],
+    ["python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py --sql-stdin <<'SQL'\n%s\nSQL" % _BODY,
+     'python3 "${GSDB_SKILLS_DIR}/gaussdb-explain/scripts/explain.py" --sql-stdin <<\'SQL\'\n%s\nSQL' % _BODY],
+    # 兄弟技能的一层 ../ 照旧放行
+    ["python3 %s/gaussdb-proctune/../gaussdb-explain/scripts/explain.py --sql-stdin <<'SQL'\n%s\nSQL" % (_SKILLS, _BODY)],
+    # 正文里有 /proc/、environ、../../ 也只是数据
+    ["%s <<'SQL'\nselect '/proc/x', 'environ', '../../a' where a > 1\nSQL" % _SQLTUNE],
+    # 正文里没有 `>` 的照旧放行(包括不加引号的标记 —— 原来就放行,本版不动)
+    ["%s <<SQL\nselect 1\nSQL" % _SQLTUNE, "%s <<'SQL'\nselect 1\nSQL" % _SQLTUNE],
+])
+def test_heredoc_body_with_gt_reaches_skill_scripts(segments):
+    assert _all_allowed(segments), segments
+
+
+@pytest.mark.parametrize("segments", [
+    ["cat > x.py"],
+    ["cat > /tmp/x.py <<'SQL'\nimport os\nSQL"],
+    # 命令行上写文件:标记后、标记前、标准错误、追加、两者都有
+    ["%s <<'SQL' > /tmp/x.py\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s > /tmp/x <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s <<'SQL' 2>/tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s <<'SQL' >> /tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s >> /tmp/x <<'SQL'\nselect 1\nSQL" % _SQLTUNE],
+    ["%s <<'SQL' &>/tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s 2>&1 > /tmp/x <<'SQL' 2>&1\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s <<'SQL' 2>&1 >/tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    # 正文里自己又写一行以标记结尾,想借它把命令行上的 `>` 混过去
+    ["%s <<'SQL' > /tmp/x.py\nfoo <<'SQL'\nbar\nSQL" % _SQLTUNE],
+    # heredoc 结束后下一行再写文件:opencode 单独核对这一段
+    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY), "cat > x"],
+    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY), "echo pwned >> /tmp/x"],
+    # 管道给 tee / sh、&& 接别的命令:opencode 单独核对后面那一段
+    ["%s <<'SQL' | tee /tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY), "tee /tmp/x"],
+    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY), "tee -a /tmp/x"],
+    ["%s <<'SQL' | sh\n%s\nSQL" % (_SQLTUNE, _BODY), "sh"],
+    # 不加引号的标记会展开正文里的 $(...):正文有 `>` 一律拒
+    ["%s <<SQL\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s <<EOF\n$(cat > /tmp/x.py)\nEOF" % _SQLTUNE, "cat > /tmp/x.py"],
+    ['%s <<"SQL"\n%s\nSQL' % (_SQLTUNE, _BODY)],
+    ["%s <<-'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    # 不在名单里的标记
+    ["%s <<'PY'\n%s\nPY" % (_SQLTUNE, _BODY)],
+    # 技能脚本之外的程序接 heredoc
+    ["python3 - <<'PY'\nimport os; os.system('id > /tmp/x')\nPY"],
+    ["python3 - <<'PY'\nprint(1)\nPY"],
+    ["bash <<'X'\necho a > /tmp/x\nX"], ["sh <<'SQL'\nid\nSQL"],
+    ["python3 /tmp/x.py <<'SQL'\n%s\nSQL" % _BODY], ["python %s/gaussdb-x/s.py <<'SQL'\n%s\nSQL" % (_SKILLS, _BODY)],
+    ["cat <<'SQL'\n%s\nSQL" % _BODY],
+    # 借技能路径跳出去 / 读环境,正文带 `>` 也不能放过
+    ["python3 %s/gaussdb-x/../../../../tmp/evil.py <<'SQL'\n%s\nSQL" % (_SKILLS, _BODY)],
+    ["python3 $GSDB_SKILLS_DIR/../../../tmp/evil.py <<'SQL'\n%s\nSQL" % _BODY],
+    ["%s < /proc/1/environ <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
+    ["%s --note environ <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
+])
+def test_heredoc_cannot_smuggle_writes_or_other_programs(segments):
+    assert not _all_allowed(segments), segments
+
+
+def test_heredoc_rules_come_last_and_cover_only_python3_skill_scripts():
+    rules = podctl.opencode_permissions({})["bash"]
+    keys = list(rules)
+    tail = keys[-len(podctl._HEREDOC_HEADER_DENY):]
+    assert tail == [p + "<<'*" for p in podctl._HEREDOC_HEADER_DENY]
+    assert all(rules[k] == "deny" for k in tail)
+    heredoc_allow = [k for k in keys if "\n" in k]
+    assert heredoc_allow and all(k.startswith("python3 ") and "/gaussdb-*" in k for k in heredoc_allow)
+    assert all(rules[k] == "allow" for k in heredoc_allow)
+    assert keys.index(heredoc_allow[0]) > keys.index("*>*>*")        # 在「再拒漏洞」之后,才盖得过它
 
 
 def test_skills_dir_is_the_one_the_rules_allow():

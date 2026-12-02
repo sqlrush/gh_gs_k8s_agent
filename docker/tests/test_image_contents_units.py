@@ -147,3 +147,19 @@ def test_sqlite_vec_is_in_both_images_with_the_pinned_version():
     req = (_ROOT / "agent" / "requirements.txt").read_text(encoding="utf-8")
     assert re.search(r"^sqlite-vec==%s\b" % re.escape(m.group(1)), req, re.MULTILINE), "镜像与 requirements.txt 的版本要一致"
     assert "sqlite_vec.load(c)" in base and "enable_load_extension(True)" in base
+
+
+def test_skill_md_paths_written_at_build_are_the_runtime_paths_the_bash_allowlist_permits():
+    """2026-12-01 v1.5.5(Harbor 评测试跑发现):镜像构建时技能装进 /opt/agent/config/opencode/skills,
+    启动时整目录拷到 $XDG_CONFIG_HOME/opencode/skills(entrypoint.sh / slotrun.py,都是 /data/config)。
+    SKILL.md 里写的若是构建期路径,模型照抄会被命令白名单拦一次(界面显示「shell 失败」)。
+    构建时用 --path-as 写运行时路径,且必须等于 podctl 放行的那个目录。"""
+    import sys
+    sys.path.insert(0, str(_ROOT / "docker"))
+    import podctl
+    text = _DOCKERFILE.read_text(encoding="utf-8")
+    m = re.search(r"install-opencode\.sh[^\n]*\\\n\s*--path-as (\S+)", text)
+    assert m, "Dockerfile 调 install-opencode.sh 时要带 --path-as <运行时技能目录>"
+    assert m.group(1) == podctl.skills_dir({"XDG_CONFIG_HOME": "/data/config"})
+    entry = (_ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "export XDG_CONFIG_HOME=/data/config" in entry

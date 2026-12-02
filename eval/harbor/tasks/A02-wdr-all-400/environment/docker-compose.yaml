@@ -1,0 +1,18 @@
+# 被测容器 + 一次性 openGauss + 中间件替身。公共定义在 env/compose/services.yaml(extends 引用)。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      MOCK_FLAGS: "--bank-like --fail-all"
+volumes:
+  evalshare: {}

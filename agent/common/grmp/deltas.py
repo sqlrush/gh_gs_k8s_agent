@@ -170,6 +170,17 @@ DELTAS: Tuple[Delta, ...] = (
               "vacuum.dead_tuples",
           ),
           routing=()),
+    # v1.5.5:时段锁回看改为只读落表 gs_asp 的三条新脚本(lockwait.asp_* 读 ASP 内存视图,生产禁查,本版不再使用、
+    # 增量里只注释说明);复制槽保留位置无效时不再算出不可能的落后量;内存分析按会话拆上下文、SQL 排序 / 哈希统计
+    Delta("scripts-delta-20261201.sql",
+          added=(
+              "lockwait.hist_pairs", "lockwait.hist_sessions", "lockwait.hist_status",
+              "memanalyze.session_ctx_top", "memanalyze.sql_sort_hash",
+          ),
+          changed=(
+              "health.wal_slots", "memanalyze.activity",
+          ),
+          routing=()),
 )
 
 

@@ -1,6 +1,6 @@
 """执行人:容器里每个 Pod 一个人,GSDB_USER_ID 由平台注入;findings 信封与 health 报告都要能落到人。
 
-单机沙箱没有这个变量:输出必须保持原样(信封里 user_id 是空串,报告里不多任何一行)。
+单机沙箱没有这个变量:报告里不多任何一行;findings 信封里不写 user_id(2026-12-01 v1.5.5 起,原先是空串)。
 """
 import json
 import pathlib
@@ -41,9 +41,12 @@ def test_findings_json_carries_user_id(monkeypatch):
     assert payload["findings"][0]["skill"] == "lockwait"
 
 
-def test_findings_json_user_id_is_empty_string_when_unset(monkeypatch):
+def test_findings_json_omits_user_id_when_unset(monkeypatch):
+    """2026-12-01 v1.5.5 降噪 N9:执行人为空时不写 user_id 这个键(没有读方依赖空串,见 common/finding.py)。"""
     monkeypatch.delenv("GSDB_USER_ID", raising=False)
-    assert json.loads(findings_to_json([], "lockwait"))["user_id"] == ""
+    payload = json.loads(findings_to_json([], "lockwait"))
+    assert "user_id" not in payload
+    assert payload == {"skill": "lockwait", "findings": []}
 
 
 def test_health_report_names_the_actor_under_the_title(monkeypatch):

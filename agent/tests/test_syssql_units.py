@@ -145,9 +145,12 @@ def test_screen_keeps_rank_order_and_fills_up_to_want():
     s = _screen(rows, want=2)
     assert [r.sid for r in s.kept] == ["2", "4"]
     assert s.excluded_ids == ["1", "3"] and s.excluded_seconds == pytest.approx(11.5)
-    assert "已排除 2 条非业务 SQL(内核与数据字典 2 条)" in s.note() and "11.5 秒" in s.note() and "sql_id 1、3" in s.note()
-    assert "dbe_perf" not in s.note() and "select" not in s.note().lower(), "说明里只说条数与类别,不列正文"
-    assert s.as_dict()["excluded"] == ["1", "3"]
+    # 2026-12-01 v1.5.5(噪音报告 N5):压成一行「另有 N 条系统 SQL 未列入(合计 X 秒)」,sql_id 与按类计数只进 JSON
+    assert s.footer() == "另有 2 条系统 SQL 未列入(合计 12 秒)" and s.note() == s.footer() + "。"
+    assert "sql_id" not in s.note() and "1、3" not in s.note(), "sql_id 清单不进文字"
+    assert "dbe_perf" not in s.note() and "select" not in s.note().lower(), "说明里只说条数,不列正文"
+    assert s.as_dict()["excluded"] == ["1", "3"] and s.as_dict()["kinds"] == {syssql.KIND_KERNEL: 2}
+    assert s.as_dict()["footer"] == s.footer()
 
 
 def test_screen_does_not_report_system_rows_beyond_the_ranking_it_needed():
@@ -177,7 +180,9 @@ def test_cut_rows_without_full_text_are_dropped_when_only_system_objects_show_an
     blind = "SELECT o.order_id, o.customer_id, o.amount, o.status, o."
     s = _screen([_Row("9", cut), _Row("10", blind)], shown_chars=min(len(cut), len(blind)), full_text=lambda sid: None)
     assert s.excluded_ids == ["9"] and s.guessed == 1 and [r.sid for r in s.kept] == ["10"] and s.unresolved == 1
-    assert "看得到的部分只有系统对象,按非业务排除" in s.note() and "按业务 SQL 保留" in s.note()
+    # 2026-12-01 v1.5.5:按非业务猜的条数只进 JSON;按业务留在榜上的影响榜单本身,仍在同一行里带一句
+    assert s.note() == "另有 1 条系统 SQL 未列入(合计 1.0 秒);1 条正文被截断、看不到访问的对象,按业务 SQL 留在榜上。"
+    assert s.as_dict()["guessed"] == 1 and s.as_dict()["unresolved"] == 1
 
 
 def test_lookups_are_capped():
@@ -186,6 +191,16 @@ def test_lookups_are_capped():
     s = _screen([_Row(str(i), cut) for i in range(30)], shown_chars=len(cut),
                 full_text=lambda sid: calls.append(sid) or None, max_lookups=3)
     assert len(calls) == 3 and s.guessed == 30 and s.unresolved == 0
+    assert s.lookups == 3 and s.as_dict()["lookups"] == 3, "补取次数进 JSON(2026-12-01 v1.5.5)"
+
+
+def test_lookups_print_no_progress_notice(capsys):
+    """2026-12-01 v1.5.5(噪音报告 N5):原先补到第 10 次往 stderr 打「按 sql_id 补取全文…第一次会慢一些」,
+    stdout 有缓冲、stderr 没有,这句常排在榜单前面。删掉了,一个字都不打。"""
+    cut = "SELECT a.x FROM dbe_perf.statement a JOIN "
+    s = _screen([_Row(str(i), cut) for i in range(30)], shown_chars=len(cut), full_text=lambda sid: None)
+    cap = capsys.readouterr()
+    assert s.lookups == 30 and cap.err == "" and cap.out == ""
 
 
 def test_short_text_under_the_cut_is_judged_without_a_lookup():
@@ -225,7 +240,8 @@ def test_all_excluded_is_told_apart_from_an_empty_ranking():
 
 def test_all_excluded_text_says_whether_the_fetch_was_capped():
     s = _screen([_Row(str(i), "select count(*) from pg_class") for i in range(3)], want=3)
-    assert s.all_excluded_text(10, "按耗时排的") == "按耗时排的 3 条全是非业务 SQL(内核、数据字典、会话设置、运维管理等),没有业务语句"
+    assert s.all_excluded_text(10, "按耗时排的") == (
+        "按耗时排的 3 条全是非业务 SQL(内核、数据字典、会话设置、运维管理、审计日志查询、COPY 等),没有业务语句")
     assert "再往后的没取" in s.all_excluded_text(3, "按耗时排的")
     assert "include-system" not in s.all_excluded_text(3, "按耗时排的"), "不引导用户去看系统 SQL"
 

@@ -40,10 +40,15 @@ class DimResult:
     headers: list = field(default_factory=list)
     rows: list = field(default_factory=list)
     findings: list = field(default_factory=list)
+    # 这一层实际取自哪里(2026-12-01 v1.5.5):L4 / L5 会换来源(WLM → SQL 执行历史 / 按会话的内存上下文 /
+    # 排序与哈希连接统计),「能力与视图探测」照这里写来源,不再拿探测到的 WLM 视图名冒充。JSON 只在有值时多一个键。
+    source: str = ""
 
     def to_dict(self) -> dict:
         d = {"dimension": self.dimension, "available": self.available,
              "headline": self.headline}
+        if self.source:
+            d["source"] = self.source
         if self.note:
             d["note"] = self.note
         if self.headers:

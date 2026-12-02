@@ -14,7 +14,7 @@ from typing import Sequence
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from grmp_middleware.grmp_mock import instances as inst, mjdbc, signature  # noqa: E402
+from grmp_middleware.grmp_mock import access_log as alog, instances as inst, mjdbc, signature  # noqa: E402
 from grmp_middleware.grmp_mock.executor import (  # noqa: E402
     DEFAULT_MAX_RESULT_ROWS,
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
@@ -30,16 +30,16 @@ DEFAULT_INSTANCES = "~/.gdaa/grmp/instances.yaml"
 
 
 def banner(app_settings: Settings, store: ScriptStore, imap: inst.InstanceMap,
-           port: int, max_rows: int, timeout: int, list_path: str) -> str:
+           port: int, max_rows: int, timeout: int, list_path: str, host: str = BIND_HOST) -> str:
     lines = [
         "=" * 74,
         "grmp-mock —— GRMP 协议兼容中间件（测试替身）",
         "",
-        "⚠️  仅限本机开发调试。只监听 %s，不得部署到共享或生产环境。" % BIND_HOST,
+        "⚠️  仅限本机开发调试。只监听 %s，不得部署到共享或生产环境。" % host,
         "    本进程对 {{}} 采用文本替换而非绑定变量 —— 这是为复现行方行为",
         "    而刻意保留的注入面，对外暴露等于把它挂到网上。",
         "",
-        "监听      http://%s:%d%s(路径前缀取 GRMP_PATH_PREFIX,没设用样例前缀)" % (BIND_HOST, port, list_path),
+        "监听      http://%s:%d%s(路径前缀取 GRMP_PATH_PREFIX,没设用样例前缀)" % (host, port, list_path),
         "脚本      %d 条（is_valid=1）" % len(store.list_all()),
         "实例映射  %d 条" % imap.count(),
     ]
@@ -112,6 +112,15 @@ def main(argv: Sequence[str] = None) -> int:
     parser.add_argument("--sign-encoding", default="hex", choices=("hex", "base64"))
     parser.add_argument("--sign-payload", default="{path}+{timestamp}", help="签名原文模板,只认 {path} 与 {timestamp}")
     parser.add_argument("--sign-window", type=int, default=signature.DEFAULT_WINDOW_SECONDS, help="Timestamp 允许偏差(秒)")
+    # 2026-12-01 评测用的测试开关(eval/harbor):现场「中间件对该实例所有 / 部分脚本都回 HTTP 400」
+    parser.add_argument("--fail-all", action="store_true",
+                        help="所有脚本都回 HTTP 400「agent诊断脚本执行失败」,不执行(接口一照常,登录能过)")
+    parser.add_argument("--fail-script", action="append", default=[], metavar="模式",
+                        help="脚本名命中该模式(fnmatch,如 'health.xact*')的回 HTTP 400「agent诊断脚本执行失败」;可重复")
+    parser.add_argument("--access-log", default="", metavar="文件",
+                        help="逐次调用记一行 JSON(接口、dataIp、脚本名、状态、成败),不记参数取值与结果集")
+    parser.add_argument("--bind", default=BIND_HOST, metavar="地址",
+                        help="监听地址,默认 127.0.0.1。只在隔离的容器网络里当 sidecar 时才改(如 0.0.0.0)")
     parser.add_argument(
         "--no-require-signature", action="store_true",
         help="过渡期(2026-09-20,密钥审批未下来):只校验 Appkey 与 Timestamp,不验签。此时不需要 --sm2-public-key")
@@ -158,7 +167,15 @@ def main(argv: Sequence[str] = None) -> int:
         dbname_missing=args.dbname_missing,
         dbname_on_postgres=args.dbname_on_postgres,
         open_db=mjdbc.wrap(_default_open_db) if args.m_jdbc else None,
+        fail_scripts=("*",) if args.fail_all else tuple(args.fail_script),
+        access_log=alog.AccessLog(pathlib.Path(args.access_log).expanduser()) if args.access_log else None,
     )
+    if args.fail_all or args.fail_script:
+        print("测试开关:%s 的脚本一律回 HTTP 400「%s」" % (
+            "全部" if args.fail_all else "命中 %s" % ", ".join(args.fail_script), "agent诊断脚本执行失败"),
+            file=sys.stderr, flush=True)
+    if args.access_log:
+        print("访问日志:%s" % pathlib.Path(args.access_log).expanduser(), file=sys.stderr, flush=True)
     if args.m_jdbc:
         print("M 兼容取值模拟:开启(B / M 兼容库上,不安全类型的列渲染成 [B@…)", file=sys.stderr, flush=True)
     if policy is not None:
@@ -171,12 +188,12 @@ def main(argv: Sequence[str] = None) -> int:
     print(
         banner(
             settings, store, imap, args.port,
-            args.max_result_rows, args.statement_timeout, app.list_path,
+            args.max_result_rows, args.statement_timeout, app.list_path, args.bind,
         ),
         file=sys.stderr,
         flush=True,
     )
-    httpd = serve(app, args.port)
+    httpd = serve(app, args.port, host=args.bind)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

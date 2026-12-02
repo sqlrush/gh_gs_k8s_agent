@@ -8,11 +8,13 @@
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import sys
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
+from . import access_log as alog
 from . import envelope, executor, pagination
 from .executor import (
     DEFAULT_MAX_RESULT_ROWS,
@@ -79,6 +81,8 @@ class App:
         opaque_errors: bool = False,
         dbname_missing: str = "reject",
         dbname_on_postgres: str = "ignore",
+        fail_scripts: Sequence[str] = (),
+        access_log: Optional[alog.AccessLog] = None,
     ):
         prefix = grmp_paths.normalize(path_prefix) if path_prefix is not None else grmp_paths.from_env()
         self.path_prefix = prefix or DEFAULT_PATH_PREFIX
@@ -108,6 +112,11 @@ class App:
         # 切库(dbName)行方没说清的两种情况,见 executor.route
         self._dbname_missing = dbname_missing
         self._dbname_on_postgres = dbname_on_postgres
+        # 测试开关(2026-12-01,评测用):脚本名命中任一模式(fnmatch,'*' 即全部)时不执行,按现场中间件的形态回
+        # HTTP 400「agent诊断脚本执行失败」—— 复现「中间件对该实例所有 / 部分脚本都回 400」的现场。接口一不受影响,登录照常
+        self._fail_scripts = tuple(p for p in fail_scripts if p)
+        # 逐次调用的访问日志(见 access_log.py);None 不记
+        self._access_log = access_log
 
     # -- 入口 -------------------------------------------------------------
 
@@ -134,9 +143,33 @@ class App:
                     "签名校验失败：%s（本实现约定：现场环境此场景的响应形态未知）" % reason)
 
         if route == self.invoke_path:
-            return self._invoke_operation(body)
+            status, payload = self._invoke_operation(body)
+            self._log_access("invoke", body, status, payload)
+            return status, payload
 
-        return self._list_operations(body)
+        status, payload = self._list_operations(body)
+        self._log_access("list", body, status, payload)
+        return status, payload
+
+    def _log_access(self, op: str, body: bytes, status: int, payload: Dict[str, Any]) -> None:
+        if self._access_log is None:
+            return
+        name = None
+        if op == "invoke":
+            try:
+                sid = json.loads(body.decode("utf-8") or "{}").get("id")
+            except (ValueError, UnicodeDecodeError, AttributeError):
+                sid = None
+            record = self._store.find_by_id(str(sid)) if sid else None
+            name = record.script_name if record is not None else None
+        try:
+            self._access_log.record(alog.entry_for(op, body, status, payload, name))
+        except OSError as exc:  # 日志写不进去不能拖垮调用本身,但要说出来
+            print("[GRMP] 访问日志写入失败:%s" % exc, file=sys.stderr, flush=True)
+
+    def fails_by_switch(self, script_name: str) -> bool:
+        """脚本名是否命中 --fail-all / --fail-script 的模式。"""
+        return any(fnmatch.fnmatchcase(script_name, p) for p in self._fail_scripts)
 
     def _normalise_path(self, path: str) -> str:
         """去掉查询串，并把 /dataip/{ip}/ 这一段折叠掉（body 里的 dataIp 才作数）。"""
@@ -262,6 +295,10 @@ class App:
         values, error_msg = _parse_operation_values(parsed.get("param"))
         if error_msg is not None:
             return fail(error_msg)
+
+        if self.fails_by_switch(record.script_name):
+            print("[GRMP] FAIL %s :: 测试开关 --fail-all / --fail-script" % record.script_name, file=sys.stderr, flush=True)
+            return 400, envelope.fail_invoke(BANK_EXEC_FAILED, task_id)
 
         if self._standby and "statement_history" in record.script_content.lower():
             print("[GRMP] FAIL %s :: standby(unlogged)" % record.script_name, file=sys.stderr, flush=True)

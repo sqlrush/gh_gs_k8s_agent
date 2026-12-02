@@ -1,0 +1,22 @@
+# 被测容器 + 一次性 openGauss + 中间件替身。公共定义在 env/compose/services.yaml(extends 引用)。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+    # 旧白名单:v1.5.4 白名单 + health.unused_index 换回布尔列旧正文(./wl/old-wl.sh 生成后交给公共入口)
+    entrypoint: ["/bin/bash", "/task-wl/old-wl.sh"]
+    volumes: ["./wl:/task-wl:ro", "evalshare:/eval-share"]
+    environment:
+      MOCK_FLAGS: "--bank-like --m-jdbc"
+      EVAL_WL: "v1.5.4-old-unused"
+volumes:
+  evalshare: {}

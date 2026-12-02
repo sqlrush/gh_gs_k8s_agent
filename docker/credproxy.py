@@ -26,6 +26,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import socket
 import socketserver
 import ssl
@@ -35,7 +36,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Callable, Dict, Mapping, Optional, Tuple
+from typing import Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 # 中间件接口路径 = 部署时配置的前缀(GRMP_PATH_PREFIX,与技能侧 common/grmp/paths.py 同一个变量)+ 这两个固定尾巴
 GRMP_PREFIX_ENV = "GRMP_PATH_PREFIX"
@@ -46,6 +47,12 @@ MODEL_SOCKET_NAME = "model.sock"        # 只转模型(固定池化:槽位的模
 GRMP_SOCKET_ENV = "GRMP_PROXY_SOCKET"   # 技能侧读这个变量走代理(gh_skill common/grmp/proxy.py)
 MODEL_PORT = 4099                       # 按需模式:opencode 经 127.0.0.1:4099 访问模型
 MAX_BODY = 32 * 1024 * 1024             # 一次对话的请求体(含历史与图片)的上限
+# 模型服务把「输入超长」报成 HTTP 200 + 正文错误时,改写成 opencode 认得的超长报错(2026-12-01,v1.5.5)。
+# 现场 MAAS 回的是 200 + 一句中文说明,opencode 认不出是超长,不压缩不重试,会话从此每条都失败。
+# opencode 1.18.27 只认:400 且 message 含「context overflow」等、413、error.code == "context_length_exceeded"。
+# 特征串由现场按模型服务的原始报错填(MODEL_OVERFLOW_PATTERNS,`|` 分隔);不填 = 不改写,应答原样流式转发。
+OVERFLOW_PATTERNS_ENV = "MODEL_OVERFLOW_PATTERNS"
+OVERFLOW_PEEK = 256 * 1024              # 只在非流式应答、正文不超过这么大时才看正文
 GRMP_TIMEOUT = 150                      # 客户端默认 120 秒,这里略长,让客户端先超时、报得清楚
 MODEL_CONNECT_TIMEOUT = 15
 MODEL_READ_TIMEOUT = 900                # 模型的流式应答可能很久才出第一个字
@@ -91,6 +98,11 @@ class Upstreams:
     model_key: str
     env: Mapping[str, str]  # 签名与工号的旋钮(GRMP_APPKEY、GRMP_SIGN_*、GRMP_SM2_PRIVATE_KEY、GRMP_USER_ID_*)
     grmp_prefix: str = ""   # 中间件接口路径前缀;空 = 没配,中间件请求一律报「没配」
+
+    @property
+    def overflow_patterns(self) -> tuple:
+        raw = self.env.get(OVERFLOW_PATTERNS_ENV) or ""
+        return tuple(p.strip() for p in re.split(r"[|\n]", raw) if p.strip())
 
     @property
     def grmp_paths(self) -> frozenset:
@@ -195,6 +207,35 @@ class Proxy:
         return conn, conn.getresponse()
 
 
+def _error_message(obj: dict) -> str:
+    err = obj.get("error")
+    if isinstance(err, dict):
+        return str(err.get("message") or err.get("msg") or err)
+    return str(err or obj.get("message") or obj.get("msg") or obj.get("errorMsg") or "")
+
+
+def as_overflow(body: bytes, patterns: Sequence[str]) -> Optional[bytes]:
+    """200 应答的正文是「超长」错误 → opencode 认得的超长报错正文;不是就返回 None(原样转发)。
+
+    只认错误形状:JSON 对象、没有 choices(正常的补全应答有 choices),且命中某个特征串。"""
+    if not patterns:
+        return None
+    try:
+        obj = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    if not isinstance(obj, dict) or "choices" in obj:
+        return None
+    # 按解码后的文字匹配:模型服务常把中文按 \uXXXX 转义,直接比字节会漏
+    text = json.dumps(obj, ensure_ascii=False)
+    if not any(p in text for p in patterns):
+        return None
+    msg = "context overflow: 模型服务报输入超长(凭据代理按 %s 识别):%s" % (
+        OVERFLOW_PATTERNS_ENV, (_error_message(obj) or text)[:300])
+    return json.dumps({"error": {"code": "context_length_exceeded", "type": "invalid_request_error",
+                                 "message": msg}}, ensure_ascii=False).encode("utf-8")
+
+
 def _no_secret_file(_name: str) -> str:
     """容器里不读凭据文件:私钥只来自本容器的环境变量(Secret grmp-sm2)。"""
     from common import credential
@@ -248,6 +289,28 @@ def make_handler(proxy: Proxy, grmp: bool = True, model: bool = True):
             self.end_headers()
             self.wfile.write(body)
 
+        def _chunk(self, data: bytes) -> None:
+            self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+            self.wfile.flush()
+
+        def _model_error_raw(self, code: int, body: bytes) -> None:
+            self._send(code, body)
+
+        def _peek_overflow(self, resp):
+            """配了超长特征串、且是 200 的非流式应答时,先读一段正文判断是不是「超长」错误。
+            返回 None = 没看(原样流式);(True, 改写后的正文) = 改写;(False, 已读的正文) = 不是,已读部分要先转发。"""
+            patterns = getattr(proxy.ups, "overflow_patterns", ())
+            ctype = (resp.getheader("Content-Type") or "").lower()
+            if not patterns or resp.status != 200 or "event-stream" in ctype:
+                return None
+            data = resp.read(OVERFLOW_PEEK + 1)
+            if len(data) <= OVERFLOW_PEEK:
+                rewritten = as_overflow(data, patterns)
+                if rewritten is not None:
+                    proxy.log("模型服务回了 200 + 超长错误,已改写成标准超长报错(opencode 会压缩历史后重试)")
+                    return True, rewritten
+            return False, data
+
         def _model_error(self, code: int, msg: str) -> None:
             # 与 OpenAI 兼容接口的错误形状一致,opencode 能把原因显示给用户
             self._send(code, json.dumps({"error": {"message": msg, "type": "credproxy"}}, ensure_ascii=False)
@@ -276,6 +339,9 @@ def make_handler(proxy: Proxy, grmp: bool = True, model: bool = True):
             except (OSError, http.client.HTTPException) as exc:
                 return self._model_error(502, "凭据代理连不上模型服务:%s" % exc)
             try:
+                head = self._peek_overflow(resp)
+                if head is not None and head[0]:
+                    return self._model_error_raw(400, head[1])
                 self.send_response(resp.status)
                 for k, v in resp.getheaders():
                     if k.lower() not in _HOP:
@@ -286,12 +352,13 @@ def make_handler(proxy: Proxy, grmp: bool = True, model: bool = True):
                     return
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
+                if head is not None and head[1]:
+                    self._chunk(head[1])                # 看过的那一段先发出去,其余照常流式
                 while True:
                     chunk = resp.read1(8192)            # 流式应答:有多少转多少,不攒
                     if not chunk:
                         break
-                    self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
-                    self.wfile.flush()
+                    self._chunk(chunk)
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
             except (OSError, http.client.HTTPException):

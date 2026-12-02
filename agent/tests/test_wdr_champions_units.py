@@ -71,7 +71,9 @@ def test_champions_are_searched_in_a_wide_set_and_listed_when_off_the_list():
 
 def test_a_champion_already_on_the_list_is_not_listed_twice():
     rows = [stmt("1", 100, spill_mb=10), stmt("2", 50)]
-    d = C.collect_topsql(Runner(rows), _opt())
+    # 窗口 DB time 取 1000 秒:两条各占 10% / 5%,够得上入榜门槛(2026-12-01 v1.5.5 起占 DB time <0.5% 的不上榜,
+    # 原来 23510 秒的分母下这两条只占 0.4% / 0.2%,会被门槛截掉,与本条要钉的「不重复列」无关)
+    d = C.collect_topsql(Runner(rows), _opt(db_time_us=1_000_000_000))
     assert [row[0] for row in d.rows] == ["1", "2"]
 
 

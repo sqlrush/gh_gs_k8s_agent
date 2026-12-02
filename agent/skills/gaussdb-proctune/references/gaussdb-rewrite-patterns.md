@@ -107,7 +107,8 @@
 
 ## 配合验证
 
-- 索引类改写（3、11、12）→ 用 `verify.py --auto-index --index '...'` 把解锁的索引一起验。
-- 纯改写（1、2、4–10、14）→ `verify.py --original '<替换后>' --rewrite '<改写>'`，看 ACCEPTED + 等价。
+- 索引类改写（3、11、12）→ 用 `verify.py --auto-index --pair-stdin <<'JSON'`，把解锁的索引写进 JSON 的 `"indexes"` 一起验。
+- 纯改写（1、2、4–10、14）→ `verify.py --pair-stdin <<'JSON'`，JSON 里给 `"original"`（替换后）与 `"rewrite"`（改写），看 ACCEPTED + 等价。
+- SQL 与索引 DDL 一律写在加引号的 heredoc 里，不写成命令行参数（`>`、`>=`、`<>` 会被命令白名单拦下），写法见 SKILL.md 的改写验证一步。
 - 结构/DDL 类（13 分布列、12 的分区设计）→ 不自动改，归「建议（未验证）」。
 - 标 ⚠️ 的 NULL/重复/版本语义，必须由 verify 的等价门确认，不得在报告里直接断言等价。

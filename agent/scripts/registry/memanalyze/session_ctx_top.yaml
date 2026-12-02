@@ -1,0 +1,30 @@
+# ⚠️ 本文件由内存分析脚本生成器 grmp_gen_memanalyze.py 生成，请勿手工编辑。
+#
+# memanalyze 的 SQL 正文取决于目标实例有哪些视图、每个视图有哪些列 ——
+# 探测到什么就查什么，缺的列补 NULL。固定白名单覆盖不了这种形态，
+# 所以脚本名固定、正文按实例生成。
+#
+# 生成依据（来自实例 og5）：
+#   视图  gs_session_memory_detail
+#   列    sessid, sesstype, contextname, level, parent, totalsize, freesize, usedsize
+#
+# ⚠️ 换一套实例必须重新生成。
+
+name: memanalyze.session_ctx_top
+description: 内存最高的会话各自最大的内存上下文（按会话拆，定位哪类算子；不依赖 resource_track_level）
+sql: |
+  SELECT sessid, sesstype, contextname, parent, totalsize, usedsize, sess_total
+  FROM (SELECT sessid, sesstype, contextname, parent, totalsize, usedsize,
+               sum(totalsize) OVER (PARTITION BY sessid) AS sess_total,
+               row_number() OVER (PARTITION BY sessid ORDER BY totalsize DESC) AS rn
+          FROM (SELECT sessid, sesstype, contextname, parent, totalsize, usedsize FROM gs_session_memory_detail) d) t
+  WHERE rn <= {{per_session}}
+  ORDER BY sess_total DESC, sessid, totalsize DESC
+  LIMIT {{limit}};
+params:
+  - key: per_session
+    type: INTEGER
+    description: 每个会话取最大的几个内存上下文
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限（会话数 × 每个会话的上下文数）

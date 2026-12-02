@@ -1,8 +1,11 @@
 """诊断 skill 脚本层接入「本行知识库参照」——接入不可静默(无库)。
 
-九个接入的脚本:health / sqltune / lockwait,以及走 common/kbsection.py 的 waitevent / vacuum / wdr /
-memanalyze / proctune / sqlreview。两条断言贯穿:① 知识库不存在时小节仍在,只是「未接入(原因)」,
-主报告照常;② 有命中时每条 finding 一段,且小节位置正确(health:两段固定小节之后、维度正文之前;
+九个接入的脚本:health / sqltune,以及走 common/kbsection.py 的 lockwait / waitevent / vacuum / wdr /
+memanalyze / proctune / sqlreview。两条断言贯穿:① 知识库不存在时主报告照常;走 common/kbsection.py
+的与 health **整节不出**(2026-12-01 v1.5.5 现场噪音报告 N3:原先留「未接入(原因)」一行,没配知识库的环境
+每份报告都多这节样板;改由登录与部署自检说一次),JSON 照旧 status.attached=false;sqltune 还是
+自己直连 section_for,暂时仍写「未接入(原因)」(lockwait 同日改走 kbsection);
+② 有命中时每条 finding 一段,且小节位置正确(health:两段固定小节之后、维度正文之前;
 sqltune:证据之后、结论性小节之前;其余见各用例)。另钉一条:被 health 当子进程拉起的 waitevent / vacuum
 走 --format json,JSON 里不检索 —— health 自己对汇总后的发现查一次,不能同一份发现查两遍。
 """
@@ -74,19 +77,28 @@ def _canned(findings, kb_dir=None, **_kw):     # **_kw:alias 等后加的参数(
 
 # ---------------------------------------------------------------- health
 
-def test_health_report_has_kb_section_even_when_unattached(monkeypatch, load):
+def test_health_report_has_no_kb_section_when_unattached(monkeypatch, load):
+    """2026-12-01 v1.5.5(N3):未接入时文字里整节不出;JSON 照旧带 attached=false 与原因(大盘读它)。"""
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     report = load("gaussdb-health", "report")
     model = sys.modules["model"]
     ev = model.HealthEvidence(conn="og", dims=[], findings=[_finding()], overall=Severity.WARN)
     out = report.render_health(ev)
-    assert "## 本行知识库参照" in out
-    assert "> 知识库未接入(" in out and "不存在" in out
-    # 位置:两段固定小节之后、Deterministic Findings 之前
-    assert out.index("## 未纳入汇总的能力") < out.index("## 本行知识库参照") < out.index("## Deterministic Findings")
+    assert "本行知识库参照" not in out and "知识库未接入" not in out
+    assert "## 未纳入汇总的能力" in out and "## Deterministic Findings" in out, "主报告照常"
     import json
     d = json.loads(report.render_health_json(ev))
-    assert d["kb_refs"]["status"]["attached"] is False
+    assert d["kb_refs"]["status"]["attached"] is False and "不存在" in d["kb_refs"]["status"]["reason"]
+
+
+def test_health_report_keeps_kb_section_when_attached_without_hits(monkeypatch, load):
+    """已接入、没有发现要对照:照旧留这一节(状态行有信息量),位置在两段固定小节之后、Deterministic Findings 之前。"""
+    report = load("gaussdb-health", "report")
+    model = sys.modules["model"]
+    monkeypatch.setattr(kbquery, "from_findings", _canned)
+    out = report.render_health(model.HealthEvidence(conn="og", dims=[], findings=[], overall=Severity.OK))
+    assert "> 知识库 v2026.09" in out and "(本次没有发现需要对照)" in out
+    assert out.index("## 未纳入汇总的能力") < out.index("## 本行知识库参照") < out.index("## Deterministic Findings")
 
 
 def test_health_report_renders_hits_per_finding(monkeypatch, load):
@@ -132,23 +144,38 @@ def test_sqltune_report_places_kb_section_before_verified_indexes(monkeypatch, l
     assert "kb_refs" in sqltune._to_jsonable(_tr())
 
 
-def test_sqltune_report_unattached_is_explicit(monkeypatch, load):
+def test_sqltune_report_has_no_kb_section_when_unattached(monkeypatch, load):
+    """2026-12-01 v1.5.5(N3):未接入时整节不出,JSON 里照旧说清没接上。"""
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     sqltune = load("gaussdb-sqltune", "sqltune")
     monkeypatch.setattr(sqltune, "evidence_report", lambda ev: "")
     out = sqltune.sqltune_report(_tr())
-    assert "> 知识库未接入(" in out
+    assert "知识库未接入" not in out and "本行知识库参照" not in out
+    _text, d = sqltune.kb_section(_tr())
+    assert d["status"]["attached"] is False and d["status"].get("reason")
 
 
 # ---------------------------------------------------------------- lockwait
 
-def test_lockwait_report_has_kb_section_even_when_empty(monkeypatch, load):
-    """锁等待为空时也要有小节——空白会被读成「这项没查」。"""
+def test_lockwait_report_has_no_kb_section_when_unattached(monkeypatch, load):
+    """2026-12-01 v1.5.5(N3):lockwait 改走 common/kbsection,未接入时整节不出;空结果照样有一句话结论。"""
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     lockwait = load("gaussdb-lockwait", "lockwait")
-    rep = lockwait.LockReport(pairs=[], edges=[], deadlocks=[], findings=[])
-    out = lockwait.render_markdown(rep)
-    assert "当前无锁等待" in out and "## 本行知识库参照" in out and "> 知识库未接入(" in out
+    for rep in (lockwait.LockReport(pairs=[], edges=[], deadlocks=[], findings=[]),
+                lockwait.LockReport(pairs=[], edges=[(1, 2), (2, 1)], deadlocks=[[1, 2]],
+                                    findings=[_finding()])):
+        out = lockwait.render_markdown(rep)
+        assert "本行知识库参照" not in out and "知识库未接入" not in out
+    assert "此刻没有锁等待与阻塞链" in lockwait.render_markdown(lockwait.LockReport())
+
+
+def test_lockwait_goes_through_kbsection(monkeypatch, load):
+    """与 waitevent / vacuum 同一个入口:lockwait 自己不再直连 section_for。"""
+    lockwait = load("gaussdb-lockwait", "lockwait")
+    seen = []
+    monkeypatch.setattr(lockwait.kbsection, "markdown", lambda fs: seen.append(list(fs)) or "## 本行知识库参照\n桩\n")
+    f = _finding()
+    assert lockwait.kb_section([f]) == "## 本行知识库参照\n桩\n" and seen == [[f]]
 
 
 def test_lockwait_report_renders_hits_before_detail(monkeypatch, load):
@@ -181,8 +208,26 @@ def test_kbsection_degrades_when_common_kb_is_missing(monkeypatch):
     from common import kbsection
     monkeypatch.setitem(sys.modules, "common.kb", None)          # 旧安装:import common.kb 失败
     text, d = kbsection.section([_finding()])
-    assert text.startswith("## 本行知识库参照\n> 知识库未接入(common/kb 未安装")
-    assert d["status"]["attached"] is False and d["items"] == []
+    assert text == "", "未接入整节不出(2026-12-01 v1.5.5 N3)"
+    assert d["status"]["attached"] is False and "common/kb 未安装" in d["status"]["reason"] and d["items"] == []
+    assert kbsection.kb_status()[0] is False and "common/kb 未安装" in kbsection.kb_status()[1]
+
+
+def test_kbsection_hides_the_section_when_the_kb_dir_is_missing(monkeypatch):
+    from common import kbsection
+    monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
+    text, d = kbsection.section([_finding()])
+    assert text == "" and d["status"]["attached"] is False and "不存在" in d["status"]["reason"]
+    assert kbsection.kb_status() == (False, d["status"]["reason"]), "登录 / 自检说的原因与诊断时同一个"
+
+
+def test_kbsection_keeps_the_section_when_attached(monkeypatch):
+    from common import kbsection
+    monkeypatch.setattr(kbquery, "from_findings", _canned)
+    assert kbsection.markdown([_finding()]).startswith("## 本行知识库参照\n> 知识库 v2026.09")
+    assert kbsection.report_text("x", {"status": {"attached": True}}) == "x"
+    assert kbsection.report_text("x", {"status": {"attached": False}}) == ""
+    assert kbsection.report_text("x", {}) == "", "形状不对一律当没接上"
 
 
 def test_kbsection_queries_identical_findings_once(monkeypatch):
@@ -215,7 +260,7 @@ def test_waitevent_markdown_unattached_still_renders(monkeypatch, load):
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     waitevent = load("gaussdb-waitevent", "waitevent")
     out = waitevent.render_markdown(waitevent.WaitReport(windows=[], findings=[_wait_finding()]))
-    assert "没有可用窗口" in out and "> 知识库未接入(" in out
+    assert "没有可用窗口" in out and "本行知识库参照" not in out and "知识库未接入" not in out
 
 
 def test_waitevent_json_for_health_does_not_query_the_kb(monkeypatch, load, capsys):
@@ -249,7 +294,7 @@ def test_vacuum_markdown_unattached_still_renders(monkeypatch, load):
     vacuum = load("gaussdb-vacuum", "vacuum")
     out = vacuum.render_markdown(vacuum.VacuumReport(findings=[_finding("VACUUM_DEAD_RATIO")]))
     assert "# 死元组 / autovacuum 健康度评估" in out and "## 手工清理评估" in out
-    assert "> 知识库未接入(" in out
+    assert "本行知识库参照" not in out and "知识库未接入" not in out
 
 
 def test_vacuum_json_for_health_does_not_query_the_kb(monkeypatch, load, capsys):
@@ -285,7 +330,8 @@ def test_wdr_evidence_unattached_still_renders(monkeypatch, load):
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     report = load("gaussdb-wdr", "report")
     out = report.render_evidence(_wdr_ev(sys.modules["model"]))
-    assert "WDR_DEADLOCK" in out and "## Collection Notes" in out and "> 知识库未接入(" in out
+    assert "WDR_DEADLOCK" in out and "## Collection Notes" in out
+    assert "本行知识库参照" not in out and "知识库未接入" not in out
 
 
 # ---------------------------------------------------------------- memanalyze
@@ -299,7 +345,8 @@ def test_memanalyze_places_kb_section_after_findings(monkeypatch, load):
     report = load("gaussdb-memanalyze", "report")
     model = sys.modules["model"]
     monkeypatch.setattr(kbquery, "from_findings", _canned)
-    dim = model.DimResult(dimension="SQL 级", available=True, headline="h")
+    # 各层明细只展开有数据的层(2026-12-01 v1.5.5:没数据的层只在「能力与视图探测」里说一次),所以给一行数据
+    dim = model.DimResult(dimension="SQL 级", available=True, headline="h", headers=["k"], rows=[["v"]])
     out = report.render_markdown(model.MemEvidence(conn="og", dims=[dim], findings=[_mem_finding()]))
     assert "### 对 🟠 MEM_SQL_SPILL" in out
     assert out.index("## Deterministic Findings") < out.index("## 本行知识库参照") < out.index("## SQL 级")
@@ -310,7 +357,7 @@ def test_memanalyze_unattached_still_renders(monkeypatch, load):
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     report = load("gaussdb-memanalyze", "report")
     out = report.render_markdown(sys.modules["model"].MemEvidence(conn="og", findings=[_mem_finding()]))
-    assert "MEM_SQL_SPILL" in out and "> 知识库未接入(" in out
+    assert "MEM_SQL_SPILL" in out and "本行知识库参照" not in out and "知识库未接入" not in out
 
 
 # ---------------------------------------------------------------- proctune
@@ -353,7 +400,8 @@ def test_proctune_tune_cursor_section_and_unattached(monkeypatch, load):
     items = proctune.kb_items_tune(tr)
     assert [i.code for i in items] == ["PLAN_SEQ_SCAN"] and "cbst.acct_dtl" in items[0].evidence
     out = proctune.cursor_tune_report(tr)
-    assert "## Cursor c1" in out and "## Skipped Cursors" in out and "> 知识库未接入(" in out
+    assert "## Cursor c1" in out and "## Skipped Cursors" in out
+    assert "本行知识库参照" not in out and "知识库未接入" not in out
 
 
 # ---------------------------------------------------------------- sqlreview
@@ -384,4 +432,5 @@ def test_sqlreview_unattached_still_renders(monkeypatch, load):
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     report = load("gaussdb-sqlreview", "report")
     out = report.render_markdown(_review(sys.modules["model"]))
-    assert "# SQL 规范审查" in out and "SEL001" in out and "> 知识库未接入(" in out
+    assert "# SQL 规范审查" in out and "SEL001" in out
+    assert "本行知识库参照" not in out and "知识库未接入" not in out

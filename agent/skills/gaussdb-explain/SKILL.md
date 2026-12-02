@@ -71,14 +71,16 @@ metadata:
 
    脚本会取到 SQL 原文和它当初执行的 schema（statement_history 记录值；备机退回 dbe_perf.statement 时按执行账号推测），
    表名不带 schema 也能出计划。「来源:」行会写 `sql_id=…;schema=…`。文本被库截断时脚本会拒绝并让你改走 `--sql-stdin`。
+   取到的是归一化文本（带占位符）、SQL 历史里也没有当时的真实计划时，脚本只输出一句「sql_id … 存的是归一化文本(带占位符),取计划与调优请用 gaussdb-sqltune 按 sql_id … 调优」，退出码 0。这不是出错：直接转 gaussdb-sqltune 按这个 id 调优（`sqltune.py <sql_id>`），不要向用户要 SQL 原文。系统表、系统视图上的全表扫描不给加索引建议。
 
-1b. 如果用户提供的是一条 SQL 文本，执行：
+1b. 如果用户提供的是一条 SQL 文本，执行（SQL 一律走加引号的 heredoc，绝不写在命令行里——`>` 会被命令白名单拦下；
+   本技能的 heredoc 示例都顶格写，收尾行 `SQL` 必须单独顶格）：
 
-   ```bash
-   python3 {baseDir}/scripts/explain.py -c <conn> --sql-stdin <<'SQL'
-   <the SQL>
-   SQL
-   ```
+```bash
+python3 {baseDir}/scripts/explain.py -c <conn> --sql-stdin <<'SQL'
+<the SQL>
+SQL
+```
 
    **SQL 文本来自 sqlfetch 的输出时，把它打印的 `Schema:` 那一行原样带成 `--schema <schema>`**（见 2c）。
    没带 `--schema` 时脚本会按表名在目录里找：只在一个 schema 下就直接用（「来源:」行写「按表名在目录里唯一匹配推断」）；
@@ -87,11 +89,11 @@ metadata:
 
 2. 如果用户明确要求 `EXPLAIN ANALYZE`，执行：
 
-   ```bash
-   python3 {baseDir}/scripts/explain.py -c <conn> --analyze --sql-stdin <<'SQL'
-   <the SQL>
-   SQL
-   ```
+```bash
+python3 {baseDir}/scripts/explain.py -c <conn> --analyze --sql-stdin <<'SQL'
+<the SQL>
+SQL
+```
 
 2b. 如果用户给的是**正在执行的会话 pid**（从 gaussdb-lockwait / gaussdb-health / `pg_stat_activity` 看到的 `pid`），而不是 SQL 文本：
 
@@ -109,11 +111,11 @@ metadata:
 2c. 如果 SQL 里的表名不带 schema（业务 SQL 通常如此），或脚本报 `relation "xxx" does not exist` 并提示 search_path：
    问用户这条 SQL 平时在哪个 schema 下跑，然后加 `--schema <schema>` 重跑：
 
-   ```bash
-   python3 {baseDir}/scripts/explain.py -c <conn> --schema <schema> --sql-stdin <<'SQL'
-   <the SQL>
-   SQL
-   ```
+```bash
+python3 {baseDir}/scripts/explain.py -c <conn> --schema <schema> --sql-stdin <<'SQL'
+<the SQL>
+SQL
+```
 
    **脚本自己把 SQL 里不带 schema 的表名按该 schema 补全后取计划**（不发两段 SQL，行方中间件会拦截），计划下方会有
    「已把 SQL 里不带 schema 的表名按该 schema 补全」说明——计划与原 SQL 等价，照常分析。
@@ -230,6 +232,8 @@ metadata:
    **级别一律以脚本判定为准**:不下调、不补报脚本没报的问题。
 3. **短结论**:2–4 句,先说结论再说原因,开发人员也看得懂;不能出现比总体状态更轻的定性。
 4. **正文**:按下面「本技能的正文」分段,段标题照写(① ② ③ ④)。
+   「本技能的正文」写了**简短作答**的情形(例如健康检查:库是健康的、一项都没查到)时照简短作答:几行说完,
+   不分段、不写「两种读者」小段、不画大表格 —— 没有问题时回答就该短。
 5. **展开提议**:最后用 1–3 个**问句**收尾,每句一个深入方向,句式固定:「需要就 xxx 展开说明吗?」
    (或「需要我 xxx 吗?」)。不要写成「需要的话可以继续:① … ② …」这种陈述句 —— 用户要的是一眼能回答「要 / 不要」的问题。
    需要用户配合的事(提供日志、确认业务情况、到测试环境实测)单独写在总结里,不和展开提议混在一起。
@@ -250,10 +254,17 @@ metadata:
 ### 写法规矩(模板化之后照旧)
 
 - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
 - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
 - 行动项自带结论正文:改哪个对象、现在什么状态、怎么改、预期效果、依据 —— 不能只留一个指针。
 - 问的是过去的时间段时,事后看不到的现象(例如当时的内存上下文分布)写「这一项回看不了」,不拿现在的状态冒充当时;
-  能回看的(锁与阻塞链有活动会话采样,见 gaussdb-lockwait 的时段回看)照常回看。
+  过去时段的锁阻塞(谁挡了谁)从落表的活跃会话采样回看(见 gaussdb-lockwait 的时段回看);最近还没落表的那段看不到,照脚本的限制说明转述。
+- 脚本按原因合并好的「无法查询的部分」照着说:同一原因只说一次(哪几部分、原因、找谁),整个实例查不了时只说这一句。
+  列在里面的部分这次没有数据,不进结论,也不能说成正常 / 健康。
+- 知识库没接入时(登录输出写「知识库：未接入」、诊断报告里没有「本行知识库参照」),回答里**不提知识库**:
+  不写「本环境未接入知识库」「以上不含规范 / 历史案例依据」,也不写「知识库中未找到相关内容」——
+  那句标注只在知识库接上了、查过却没有命中时用。用户问起知识库时再如实说没接入、原因与找谁。
 
 ### 本技能的正文:执行计划解读
 

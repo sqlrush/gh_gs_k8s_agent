@@ -29,6 +29,7 @@ from appendix import (  # noqa: F401  (测试与旧调用方仍按 finalreport.x
 )
 from mdreport import emit_markdown, split_tables
 from util import trunc
+import wdr_degrade  # 「无法查询的部分」同因合并(2026-12-01 v1.5.5 N1)
 
 # Top-down presentation order in 全景分析 (global load → waits → SQL → ...).
 _REPORT_ORDER = [DIM_LOADPROFILE, DIM_DBSTAT, DIM_WAITS, DIM_TOPSQL,
@@ -67,6 +68,7 @@ class _RawTable:
     headline: str
     headers: list
     rows: list
+    footer: str = ""        # 表后一行(DimResult.footer,2026-12-01 v1.5.5 N5)
 
 
 @dataclass
@@ -92,6 +94,10 @@ class _ReportModel:
     conclusion: str = ""
     followups: list = field(default_factory=list)
     kb_dropped: list = field(default_factory=list)  # 核对不过、没进正文的知识引用
+    # 2026-12-01 v1.5.5(N1):查不了的维度同因合并成一段(markdown,含「## 无法查询的部分」标题);一维都没取到时
+    # 整份只给实例级一句话加这一段
+    unavailable_text: str = ""
+    nothing_collected: bool = False
 
 
 def format_suggestion(s: Suggestion) -> str:
@@ -114,7 +120,11 @@ def build_model(ev: Evidence, r: Rechecked, in_: object = None, kb_dir=None) -> 
     m = _ReportModel(conn=ev.conn, target=ev.target, window=ev.window,
                      overall=r.overall, driver=r.driver, badge=r.badge)
     for d in ev.dims:
-        m.matrix.append(_MatrixRow(d.dimension, dim_severity(d), d.headline))
+        # 不可用的维度只写「不可用」,原因合并在「无法查询的部分」里说一次(不再每行一遍)
+        cell = d.headline if d.available else "不可用" + wdr_degrade.UNAVAILABLE_REF
+        m.matrix.append(_MatrixRow(d.dimension, dim_severity(d), cell))
+    m.unavailable_text = wdr_degrade.unavailable_md(ev.dims)
+    m.nothing_collected = wdr_degrade.nothing_collected(ev.dims)
     for a in r.anchored:
         inf = a.interp
         fv = _FindingView(
@@ -141,7 +151,7 @@ def build_model(ev: Evidence, r: Rechecked, in_: object = None, kb_dir=None) -> 
     # 全景分析：所有可用维度按自顶向下顺序铺开，每维带其 Headline。
     for d in ev.dims:
         if d.available and d.rows:
-            m.raw_tables.append(_RawTable(d.dimension, d.headline, d.headers, d.rows))
+            m.raw_tables.append(_RawTable(d.dimension, d.headline, d.headers, d.rows, getattr(d, "footer", "")))
     m.raw_tables.sort(key=lambda t: _dim_rank(t.title))
     m.sql_texts = dict(getattr(ev, "sql_texts", {}) or {})   # SQL 附录用
     m.plans = dict(getattr(in_, "plans", {}) or {})           # 附录里的执行计划
@@ -176,7 +186,8 @@ def _ansi_table(t, color: bool) -> str:
     out = colorize("【" + t.title + "】", ANSI_BOLD, color) + "\n"
     if t.headline:
         out += "  " + t.headline + "\n"
-    return out + box_table(t.headers, t.rows) + "\n"
+    out += box_table(t.headers, t.rows) + "\n"
+    return out + "".join("  %s\n" % line for line in (getattr(t, "footer", "") or "").splitlines() if line.strip())
 
 
 def _emit_ansi(m: _ReportModel, color: bool) -> str:
@@ -195,10 +206,15 @@ def _emit_ansi(m: _ReportModel, color: bool) -> str:
     out = colorize(title, ANSI_BOLD, color) + "\n"
     out += (f"评估窗口 snap {w.begin_id} ({w.begin_ts}) → {w.end_id} ({w.end_ts})  "
             f"时长 {w.duration_min} 分钟  scope={w.scope} node={w.node}\n")
+    unavailable = ("\n" + h2(wdr_degrade.UNAVAILABLE_TITLE) + wdr_degrade.unavailable_body(m.unavailable_text)
+                   if m.unavailable_text else "")
+    if m.nothing_collected:          # 一维都没取到:实例级一句话 + 无法查询的部分(2026-12-01 v1.5.5 N1)
+        return out + wdr_degrade.NOTHING_COLLECTED + "\n" + unavailable
     out += f"总体状态 {sev_col(m.overall, m.overall.label())}  驱动：{m.driver}\n"
     out += f"判断校验 {m.badge}\n"
     if m.summary:
         out += f"短结论 {m.summary}\n"
+    out += unavailable
     load, culprit, rest = split_tables(m.raw_tables)
 
     out += "\n" + h2("① 负载画像")

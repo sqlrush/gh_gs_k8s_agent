@@ -1,0 +1,4 @@
+# 只读题:被测容器直连 Mac 上的 og5,没有 sidecar。镜像由 ${EVAL_IMAGE} 决定(bin/run.sh)。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-og5}

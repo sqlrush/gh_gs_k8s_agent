@@ -13,6 +13,7 @@
 #   ./install-opencode.sh                 # install all skills globally
 #   ./install-opencode.sh --project DIR   # install into DIR/.opencode/skills AND DIR/AGENTS.md (global rules)
 #   ./install-opencode.sh --dest D --agents-md P   # custom skills dir + where AGENTS.md goes (omit = loud warning)
+#   ./install-opencode.sh --dest D --path-as R      # copy into D, but write R into SKILL.md (where D ends up at runtime)
 #   ./install-opencode.sh sqltune slowsql # install only the named skills
 #   ./install-opencode.sh --dry-run       # show what would happen
 #   ./install-opencode.sh --versions      # show what is installed + snapshots
@@ -31,12 +32,17 @@ NO_BACKUP=0
 KEEP=5
 PROJECT_ROOT=""
 AGENTS_DEST=""
+PATH_AS=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) shift; PROJECT_ROOT="${1:?--project needs a dir}"; DEST="$PROJECT_ROOT/.opencode/skills" ;;
     --dest)    shift; DEST="${1:?--dest needs a dir}" ;;
     --agents-md) shift; AGENTS_DEST="${1:?--agents-md needs a path}" ;;
+    # 2026-12-01 v1.5.5:镜像构建时装进 /opt/agent/config/opencode/skills,启动时整目录拷到 /data/config/opencode/skills
+    # (entrypoint.sh / slotrun.py)。SKILL.md 里写的应是运行时那份的路径 —— 命令白名单(podctl)只放行它,
+    # 照抄构建期路径会被拦一次、界面显示「shell 失败」(Harbor 评测试跑发现)。
+    --path-as) shift; PATH_AS="${1:?--path-as needs a dir}" ;;
     --dry-run) DRY=1 ;;
     --versions|--list-versions) SHOW_VERSIONS=1 ;;
     --no-backup) NO_BACKUP=1 ;;
@@ -219,11 +225,12 @@ for d in "$SRC"/skills/*/; do
   # Substitute {baseDir} (this skill's install dir) and {kbDir} (the user
   # knowledge base, a sibling of skills/ so a reinstall's rm -rf cannot eat it).
   if [ "$DRY" = 0 ]; then
-    python3 - "$target" <<'PY'
+    python3 - "$target" "${PATH_AS:+$PATH_AS/$name}" <<'PY'
 import pathlib, sys
-base = pathlib.Path(sys.argv[1])          # <root>/skills/<name>
+target = pathlib.Path(sys.argv[1])        # 拷到的地方
+base = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else target   # 写进 SKILL.md 的路径
 kbdir = base.parent.parent / "kb"         # <root>/kb  —— 与 skills/ 同级
-skill = base / "SKILL.md"
+skill = target / "SKILL.md"
 skill.write_text(
     skill.read_text().replace("{baseDir}", str(base)).replace("{kbDir}", str(kbdir))
 )

@@ -1,0 +1,757 @@
+diff --git a/agent/install-opencode.sh b/agent/install-opencode.sh
+index 98854fb..d5a2923 100644
+--- a/agent/install-opencode.sh
++++ b/agent/install-opencode.sh
+@@ -15,2 +15,3 @@
+ #   ./install-opencode.sh --dest D --agents-md P   # custom skills dir + where AGENTS.md goes (omit = loud warning)
++#   ./install-opencode.sh --dest D --path-as R      # copy into D, but write R into SKILL.md (where D ends up at runtime)
+ #   ./install-opencode.sh sqltune slowsql # install only the named skills
+@@ -33,2 +34,3 @@ PROJECT_ROOT=""
+ AGENTS_DEST=""
++PATH_AS=""
+ 
+@@ -39,2 +41,6 @@ while [ $# -gt 0 ]; do
+     --agents-md) shift; AGENTS_DEST="${1:?--agents-md needs a path}" ;;
++    # 2026-12-01 v1.5.5:镜像构建时装进 /opt/agent/config/opencode/skills,启动时整目录拷到 /data/config/opencode/skills
++    # (entrypoint.sh / slotrun.py)。SKILL.md 里写的应是运行时那份的路径 —— 命令白名单(podctl)只放行它,
++    # 照抄构建期路径会被拦一次、界面显示「shell 失败」(Harbor 评测试跑发现)。
++    --path-as) shift; PATH_AS="${1:?--path-as needs a dir}" ;;
+     --dry-run) DRY=1 ;;
+@@ -221,7 +227,8 @@ for d in "$SRC"/skills/*/; do
+   if [ "$DRY" = 0 ]; then
+-    python3 - "$target" <<'PY'
++    python3 - "$target" "${PATH_AS:+$PATH_AS/$name}" <<'PY'
+ import pathlib, sys
+-base = pathlib.Path(sys.argv[1])          # <root>/skills/<name>
++target = pathlib.Path(sys.argv[1])        # 拷到的地方
++base = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else target   # 写进 SKILL.md 的路径
+ kbdir = base.parent.parent / "kb"         # <root>/kb  —— 与 skills/ 同级
+-skill = base / "SKILL.md"
++skill = target / "SKILL.md"
+ skill.write_text(
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index c577c88..f40e869 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -41,3 +41,5 @@ print('sqlite', sqlite3.sqlite_version, 'sqlite-vec', c.execute('select vec_vers
+ COPY agent/ /opt/agent/src/
++# --path-as:SKILL.md 里写运行时那份的路径(启动时整目录拷到 /data/config,命令白名单只放行它;2026-12-01 v1.5.5)
+ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/opencode/skills --no-backup \
++        --path-as /data/config/opencode/skills \
+         --agents-md /opt/agent/config/opencode/AGENTS.md >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; } \
+diff --git a/docker/credproxy.py b/docker/credproxy.py
+index 884e287..58e47d8 100644
+--- a/docker/credproxy.py
++++ b/docker/credproxy.py
+@@ -28,2 +28,3 @@ import os
+ import pathlib
++import re
+ import socket
+@@ -37,3 +38,3 @@ import urllib.request
+ from dataclasses import dataclass
+-from typing import Callable, Dict, Mapping, Optional, Tuple
++from typing import Callable, Dict, Mapping, Optional, Sequence, Tuple
+ 
+@@ -48,2 +49,8 @@ MODEL_PORT = 4099                       # 按需模式:opencode 经 127.0.0.1:40
+ MAX_BODY = 32 * 1024 * 1024             # 一次对话的请求体(含历史与图片)的上限
++# 模型服务把「输入超长」报成 HTTP 200 + 正文错误时,改写成 opencode 认得的超长报错(2026-12-01,v1.5.5)。
++# 现场 MAAS 回的是 200 + 一句中文说明,opencode 认不出是超长,不压缩不重试,会话从此每条都失败。
++# opencode 1.18.27 只认:400 且 message 含「context overflow」等、413、error.code == "context_length_exceeded"。
++# 特征串由现场按模型服务的原始报错填(MODEL_OVERFLOW_PATTERNS,`|` 分隔);不填 = 不改写,应答原样流式转发。
++OVERFLOW_PATTERNS_ENV = "MODEL_OVERFLOW_PATTERNS"
++OVERFLOW_PEEK = 256 * 1024              # 只在非流式应答、正文不超过这么大时才看正文
+ GRMP_TIMEOUT = 150                      # 客户端默认 120 秒,这里略长,让客户端先超时、报得清楚
+@@ -94,2 +101,7 @@ class Upstreams:
+ 
++    @property
++    def overflow_patterns(self) -> tuple:
++        raw = self.env.get(OVERFLOW_PATTERNS_ENV) or ""
++        return tuple(p.strip() for p in re.split(r"[|\n]", raw) if p.strip())
++
+     @property
+@@ -197,2 +209,31 @@ class Proxy:
+ 
++def _error_message(obj: dict) -> str:
++    err = obj.get("error")
++    if isinstance(err, dict):
++        return str(err.get("message") or err.get("msg") or err)
++    return str(err or obj.get("message") or obj.get("msg") or obj.get("errorMsg") or "")
++
++
++def as_overflow(body: bytes, patterns: Sequence[str]) -> Optional[bytes]:
++    """200 应答的正文是「超长」错误 → opencode 认得的超长报错正文;不是就返回 None(原样转发)。
++
++    只认错误形状:JSON 对象、没有 choices(正常的补全应答有 choices),且命中某个特征串。"""
++    if not patterns:
++        return None
++    try:
++        obj = json.loads(body.decode("utf-8", "replace"))
++    except ValueError:
++        return None
++    if not isinstance(obj, dict) or "choices" in obj:
++        return None
++    # 按解码后的文字匹配:模型服务常把中文按 \uXXXX 转义,直接比字节会漏
++    text = json.dumps(obj, ensure_ascii=False)
++    if not any(p in text for p in patterns):
++        return None
++    msg = "context overflow: 模型服务报输入超长(凭据代理按 %s 识别):%s" % (
++        OVERFLOW_PATTERNS_ENV, (_error_message(obj) or text)[:300])
++    return json.dumps({"error": {"code": "context_length_exceeded", "type": "invalid_request_error",
++                                 "message": msg}}, ensure_ascii=False).encode("utf-8")
++
++
+ def _no_secret_file(_name: str) -> str:
+@@ -250,2 +291,24 @@ def make_handler(proxy: Proxy, grmp: bool = True, model: bool = True):
+ 
++        def _chunk(self, data: bytes) -> None:
++            self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
++            self.wfile.flush()
++
++        def _model_error_raw(self, code: int, body: bytes) -> None:
++            self._send(code, body)
++
++        def _peek_overflow(self, resp):
++            """配了超长特征串、且是 200 的非流式应答时,先读一段正文判断是不是「超长」错误。
++            返回 None = 没看(原样流式);(True, 改写后的正文) = 改写;(False, 已读的正文) = 不是,已读部分要先转发。"""
++            patterns = getattr(proxy.ups, "overflow_patterns", ())
++            ctype = (resp.getheader("Content-Type") or "").lower()
++            if not patterns or resp.status != 200 or "event-stream" in ctype:
++                return None
++            data = resp.read(OVERFLOW_PEEK + 1)
++            if len(data) <= OVERFLOW_PEEK:
++                rewritten = as_overflow(data, patterns)
++                if rewritten is not None:
++                    proxy.log("模型服务回了 200 + 超长错误,已改写成标准超长报错(opencode 会压缩历史后重试)")
++                    return True, rewritten
++            return False, data
++
+         def _model_error(self, code: int, msg: str) -> None:
+@@ -278,2 +341,5 @@ def make_handler(proxy: Proxy, grmp: bool = True, model: bool = True):
+             try:
++                head = self._peek_overflow(resp)
++                if head is not None and head[0]:
++                    return self._model_error_raw(400, head[1])
+                 self.send_response(resp.status)
+@@ -288,2 +354,4 @@ def make_handler(proxy: Proxy, grmp: bool = True, model: bool = True):
+                 self.end_headers()
++                if head is not None and head[1]:
++                    self._chunk(head[1])                # 看过的那一段先发出去,其余照常流式
+                 while True:
+@@ -292,4 +360,3 @@ def make_handler(proxy: Proxy, grmp: bool = True, model: bool = True):
+                         break
+-                    self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
+-                    self.wfile.flush()
++                    self._chunk(chunk)
+                 self.wfile.write(b"0\r\n\r\n")
+diff --git a/docker/opencode.jsonc.tmpl b/docker/opencode.jsonc.tmpl
+index 82c6a66..fa380ae 100644
+--- a/docker/opencode.jsonc.tmpl
++++ b/docker/opencode.jsonc.tmpl
+@@ -7,2 +7,4 @@
+   "permission": { "external_directory": "allow" },
++  // 会话压缩那次调用的系统提示:opencode 内置原文照抄,末尾追加「摘要与小节标题用中文」(podctl.COMPACTION_PROMPT)
++  "agent": { "compaction": { "prompt": "<opencode 内置压缩提示词原文 + 中文要求>" } },
+   "provider": {
+diff --git a/docker/podctl.py b/docker/podctl.py
+index 83db56e..bffc169 100644
+--- a/docker/podctl.py
++++ b/docker/podctl.py
+@@ -94,2 +94,72 @@ def input_modalities(env: Mapping[str, str]) -> Optional[list]:
+ 
++# 模型的上下文 / 输出上限(2026-12-01,v1.5.5)。
++# 现场:同一会话里某次之后每条消息都报模型服务的「业务处理失败(HTTP 200 但正文是错误)」。opencode 1.18.27 只在
++# 知道模型上限时才会在快满前自动压缩历史(源码:`if(e.model.limit.context===0)return!1`);自定义接入的模型不在它的
++# 模型目录里,配置不写 limit 就是 0 = 未知 → 从不压缩,历史一直涨到模型服务拒收。默认值偏保守:偏小只是早压缩,
++# 偏大照样撑爆;现场按模型服务的规格填。写法支持纯数字与 k 后缀(64k = 65536)。
++CONTEXT_LIMIT_DEFAULT = 65536
++OUTPUT_LIMIT_DEFAULT = 8192
++# 下限(2026-12-01):opencode 在「本步用掉的 token ≥ 上下文上限 − 输出上限」时压缩历史(1.18.27 源码,输出上限按
++# min(输出上限, 32000) 算)。智能体每步光系统提示加工具定义就约 21k;评测把上下文设成 24k、输出 8k 时可用的只剩 16k,
++# 每步都超,压缩了 81 次直到超时。所以「上下文 − 输出」至少留 24k(固定开销 21k 再加一点对话),上下文至少 32k。
++_LIMIT_MIN = {"MODEL_CONTEXT_LIMIT": 32768, "MODEL_OUTPUT_LIMIT": 512}
++_INPUT_ROOM_MIN = 24576
++_LIMIT_WHY = {"MODEL_CONTEXT_LIMIT": ":智能体每步光系统提示加工具定义就约 21k token,再预留输出就放不下对话,"
++                                     "会一轮接一轮地压缩历史直到超时。模型服务的上下文不到 32k 的,这个模型带不动智能体"}
++
++
++def _token_count(env: Mapping[str, str], name: str, default: int) -> int:
++    raw = (env.get(name) or "").strip().lower().replace("_", "").replace(",", "")
++    if not raw:
++        return default
++    scale = 1024 if raw.endswith("k") else 1
++    digits = raw[:-1] if raw.endswith("k") else raw
++    if not digits.isdigit():
++        raise ConfigError("%s=%r 要填正整数 token 数,如 65536 或 64k" % (name, env.get(name)))
++    value = int(digits) * scale
++    if value < _LIMIT_MIN[name]:
++        raise ConfigError("%s=%r 太小(至少 %d,即 %dk)%s" % (name, env.get(name), _LIMIT_MIN[name],
++                                                       _LIMIT_MIN[name] // 1024, _LIMIT_WHY.get(name, "")))
++    return value
++
++
++def model_limits(env: Mapping[str, str]) -> dict:
++    """MODEL_CONTEXT_LIMIT / MODEL_OUTPUT_LIMIT → opencode 模型配置里的 limit {context, output}。
++
++    输出上限受两条约束:不超过上下文的一半;上下文减去输出至少留 _INPUT_ROOM_MIN(上下文 32k~48k 时这条更紧,
++    例如 32k 只能配 8k 输出 —— 32k + 16k 满足「一半」,但每步可用的只剩 16k,同样压缩不停)。
++    """
++    context = _token_count(env, "MODEL_CONTEXT_LIMIT", CONTEXT_LIMIT_DEFAULT)
++    output = _token_count(env, "MODEL_OUTPUT_LIMIT", OUTPUT_LIMIT_DEFAULT)
++    if output * 2 > context:
++        raise ConfigError("MODEL_OUTPUT_LIMIT=%d 不能超过 MODEL_CONTEXT_LIMIT=%d 的一半(否则留给历史的空间太小)"
++                          % (output, context))
++    if context - output < _INPUT_ROOM_MIN:
++        raise ConfigError("MODEL_OUTPUT_LIMIT=%d 太大:MODEL_CONTEXT_LIMIT=%d 减去它只剩 %d,至少要留 %d"
++                          "(每步系统提示加工具定义约 21k,再加一点对话),否则每步都要压缩历史。"
++                          "把 MODEL_OUTPUT_LIMIT 调到 %d 以下,或按模型服务的规格填更大的 MODEL_CONTEXT_LIMIT"
++                          % (output, context, context - output, _INPUT_ROOM_MIN, context - _INPUT_ROOM_MIN))
++    return {"context": context, "output": output}
++
++
++# 会话压缩的摘要提示词(2026-12-01,v1.5.5)。opencode 压缩历史时让模型按一份英文模板写摘要(## Objective /
++# Important Details / ...),摘要是一条助手消息,界面可能显示出来。agent.compaction.prompt 会替换压缩那次调用的
++# 系统提示(1.18.27 实测),这里内置原文一字不改照抄,末尾追加中文要求;用户消息里的模板 opencode 写死,不动。
++# 升级 opencode 时要核对内置原文(在二进制里搜 "You are a context summarization agent")。
++_COMPACTION_PROMPT_BUILTIN = (
++    "You are a context summarization agent. You are given a conversation between a user and an agent. Your goal is "
++    "to produce a structured summary matching the format specified so another coding agent can continue the work.\n"
++    "\n"
++    "Always follow the exact output structure requested by the user prompt. Keep every section, preserve exact file "
++    "paths and identifiers when known, and prefer terse bullets over paragraphs.\n"
++    "\n"
++    "Do not continue the conversation. Do not respond to any questions in the conversation. Only output the "
++    "structured summary in the exact format requested by the user prompt. Respond in the same language as the "
++    "conversation.\n"
++)
++_COMPACTION_PROMPT_ZH = ("对话是中文时，摘要一律用简体中文写；模板的小节标题也换成对应中文，顺序不变：## 目标、## 重要细节、"
++                         "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。")
++COMPACTION_PROMPT = _COMPACTION_PROMPT_BUILTIN + "\n" + _COMPACTION_PROMPT_ZH + "\n"
++
++
+ # 工具权限(2026-10-23 落到 opencode 配置里)。技能包的 AGENTS.md 开头也写了一组 permission,但它是作为全局规则
+@@ -131,2 +201,26 @@ _BASH_DENY_FINAL = (
+ )
++# heredoc 交给技能脚本(2026-12-01,v1.5.5)。技能要求用 `<<'SQL'` 把 SQL / JSON / 死锁日志交给脚本的标准输入;
++# opencode 拿去匹配的是整条「带重定向的语句」原文,heredoc 正文也在里面(1.18.27 源码:命令节点的父节点是
++# redirected_statement 时取父节点全文),正文里的 `>`、`>=`、`<>`、`->` 撞上 `*>*` 整条被拒,模型只好改写条件。
++# 只给技能脚本(python3)放行**加引号**的这几个标记:加引号时 bash 不展开正文,正文只是交给脚本的数据;
++# 不加引号的 `<<SQL` 会展开 $(...),不放行。标记必须在命令行末尾,后面只许跟这几种安全结尾。
++_HEREDOC_MARKS = ("SQL", "JSON", "EOF")
++_HEREDOC_TAILS = ("", " 2>&1", " 2>/dev/null")
++# 命令行(标记之前)里出现这些仍然拒:写文件的重定向、跳出技能目录、读别的进程 / 环境(同 _BASH_DENY_FINAL)
++_HEREDOC_HEADER_DENY = ("*>*", "*/../../*", "*/proc/*", "*environ*")
++
++
++def _heredoc_rules(skill_cmds) -> list:
++    """技能脚本接加引号 heredoc 的放行,以及把命令行上的写文件、越界拒回去的规则;按顺序追加在全部规则最后。
++
++    放行写成 `<技能前缀> <<'SQL'<安全结尾>\\n*\\nSQL`:标记后面紧跟换行,正文任意,以结束标记收尾。
++    `*` 能跨行,放行里的 `*` 也能吞下命令行上的 `> /tmp/x`,所以紧接着用 `*>*<<'*` 拒回去:放行要求文本里有一处
++    「<<'标记'<结尾>换行」,命令行上的 `>` 不在这一处里面(结尾里的 2>&1 这类除外)就一定在它前面;正文里的 `>`
++    都在它后面,不受影响(除非正文自己又有一行以 <<'... 结尾 —— 那是误拒,不是放过)。
++    heredoc 之后另起一行的命令、管道、$(...) 是 opencode 单独核对的命令,走原来的规则。
++    """
++    rules = [("%s <<'%s'%s\n*\n%s" % (cmd, mark, tail, mark), "allow")
++             for cmd in skill_cmds if cmd.startswith("python3 ")
++             for mark in _HEREDOC_MARKS for tail in _HEREDOC_TAILS]
++    return rules + [(pat + "<<'*", "deny") for pat in _HEREDOC_HEADER_DENY]
+ 
+@@ -144,4 +238,6 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
+     skills = skills_dir(env)
+-    # 顺序就是规则:先全拒 → 放行技能脚本与只读命令 → 拒掉一切重定向 → 给放行过的命令补安全结尾 → 最后再拒漏洞。
+-    allowed = ["%s %s/gaussdb-*" % (py, d) for py in _PY for d in (skills,) + _var_forms(SKILLS_VAR)]
++    # 顺序就是规则:先全拒 → 放行技能脚本与只读命令 → 拒掉一切重定向 → 给放行过的命令补安全结尾 → 再拒漏洞
++    # → 技能脚本接加引号的 heredoc(正文里可以有 `>`)→ 把 heredoc 命令行上的重定向与越界拒回去。
++    skill_cmds = ["%s %s/gaussdb-*" % (py, d) for py in _PY for d in (skills,) + _var_forms(SKILLS_VAR)]
++    allowed = list(skill_cmds)
+     search = [ROOTSPEC_SEARCH] + ["%s/search_docs.py" % v for v in _var_forms(ROOTSPEC_VAR)[:2]] \
+@@ -155,2 +251,3 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
+     bash.update((p, "deny") for p in _BASH_DENY_FINAL)
++    bash.update(_heredoc_rules(skill_cmds))
+     return {
+@@ -174,3 +271,3 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
+     model = env["MODEL_ID"]
+-    model_def = {"name": model}
++    model_def = {"name": model, "limit": model_limits(env)}
+     mods = input_modalities(env)
+@@ -185,2 +282,3 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
+         "permission": opencode_permissions(env),
++        "agent": {"compaction": {"prompt": COMPACTION_PROMPT}},   # 压缩摘要用中文写(见 COMPACTION_PROMPT)
+         "provider": {
+diff --git a/docker/tests/test_credproxy_units.py b/docker/tests/test_credproxy_units.py
+index dbb47ad..a04142a 100644
+--- a/docker/tests/test_credproxy_units.py
++++ b/docker/tests/test_credproxy_units.py
+@@ -79,2 +79,6 @@ def upstream():
+                 return self._reply(500, {"msg": "upstream says no"})
++            if self.path.endswith("/overflow"):       # 模仿现场模型服务:200 + 正文是错误(2026-12-01)
++                return self._reply(200, {"code": "E1001", "msg": "上游服务报告业务处理失败:输入长度超出最大上下文"})
++            if self.path.endswith("/answer-mentions-it"):
++                return self._reply(200, {"choices": [{"message": {"content": "输入长度超出最大上下文 是一种报错"}}]})
+             self._reply(200, {"code": "0", "path": self.path})
+@@ -321,2 +325,76 @@ def test_model_upstream_errors_keep_their_status(upstream):
+ 
++# --- 模型服务「200 + 超长错误」改写(2026-12-01,v1.5.5) ------------------------------------------------
++
++_PAT = "超出最大上下文|context too long"
++
++
++def _call(port, path):
++    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
++    try:
++        c.request("POST", path, body=b"{}", headers={"Content-Type": "application/json"})
++        r = c.getresponse()
++        return r.status, json.loads(r.read())
++    finally:
++        c.close()
++
++
++def test_a_200_overflow_error_becomes_the_overflow_error_opencode_understands(upstream):
++    base, _seen, _g = upstream
++    srv, port = _model_srv(_env(base, MODEL_OVERFLOW_PATTERNS=_PAT))
++    try:
++        status, body = _call(port, "/model/overflow")
++    finally:
++        srv.shutdown()
++    assert status == 400 and body["error"]["code"] == "context_length_exceeded"
++    assert body["error"]["message"].startswith("context overflow") and "输入长度超出最大上下文" in body["error"]["message"]
++
++
++def test_without_patterns_the_200_error_passes_through_unchanged(upstream):
++    base, _seen, _g = upstream
++    srv, port = _model_srv(_env(base))
++    try:
++        status, body = _call(port, "/model/overflow")
++    finally:
++        srv.shutdown()
++    assert status == 200 and body["code"] == "E1001", "不填特征串 = 与 1.5.4 完全一样"
++
++
++def test_a_normal_answer_that_happens_to_quote_the_pattern_is_not_rewritten(upstream):
++    base, _seen, _g = upstream
++    srv, port = _model_srv(_env(base, MODEL_OVERFLOW_PATTERNS=_PAT))
++    try:
++        status, body = _call(port, "/model/answer-mentions-it")
++    finally:
++        srv.shutdown()
++    assert status == 200 and "choices" in body
++
++
++def test_streaming_is_untouched_when_patterns_are_set(upstream):
++    base, _seen, gate = upstream
++    srv, port = _model_srv(_env(base, MODEL_OVERFLOW_PATTERNS=_PAT))
++    try:
++        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
++        c.request("POST", "/model/stream", body=b"{}")
++        r = c.getresponse()
++        assert r.status == 200 and r.read1(100) == b"data: one\n\n", "事件流不攒,第一块照样立刻到"
++        gate.set()
++        assert r.read() == b"data: two\n\n"
++        c.close()
++    finally:
++        gate.set()
++        srv.shutdown()
++
++
++@pytest.mark.parametrize("body,want", [
++    (b'{"error": {"message": "context too long: 70000 > 65536"}}', True),
++    (b'{"code": "E1", "msg": "\xe8\xb6\x85\xe5\x87\xba\xe6\x9c\x80\xe5\xa4\xa7\xe4\xb8\x8a\xe4\xb8\x8b\xe6\x96\x87"}', True),
++    (b'not json but context too long', False),
++    (b'{"choices": [], "note": "context too long"}', False),
++    (b'{"error": {"message": "rate limited"}}', False),
++])
++def test_as_overflow_only_rewrites_error_shaped_bodies_that_match(body, want):
++    out = credproxy.as_overflow(body, ("超出最大上下文", "context too long"))
++    assert (out is not None) == want
++
++
+ def test_the_tcp_port_never_serves_grmp(upstream):
+diff --git a/docker/tests/test_image_contents_units.py b/docker/tests/test_image_contents_units.py
+index b4b9f5b..6ecb0c8 100644
+--- a/docker/tests/test_image_contents_units.py
++++ b/docker/tests/test_image_contents_units.py
+@@ -149 +149,17 @@ def test_sqlite_vec_is_in_both_images_with_the_pinned_version():
+     assert "sqlite_vec.load(c)" in base and "enable_load_extension(True)" in base
++
++
++def test_skill_md_paths_written_at_build_are_the_runtime_paths_the_bash_allowlist_permits():
++    """2026-12-01 v1.5.5(Harbor 评测试跑发现):镜像构建时技能装进 /opt/agent/config/opencode/skills,
++    启动时整目录拷到 $XDG_CONFIG_HOME/opencode/skills(entrypoint.sh / slotrun.py,都是 /data/config)。
++    SKILL.md 里写的若是构建期路径,模型照抄会被命令白名单拦一次(界面显示「shell 失败」)。
++    构建时用 --path-as 写运行时路径,且必须等于 podctl 放行的那个目录。"""
++    import sys
++    sys.path.insert(0, str(_ROOT / "docker"))
++    import podctl
++    text = _DOCKERFILE.read_text(encoding="utf-8")
++    m = re.search(r"install-opencode\.sh[^\n]*\\\n\s*--path-as (\S+)", text)
++    assert m, "Dockerfile 调 install-opencode.sh 时要带 --path-as <运行时技能目录>"
++    assert m.group(1) == podctl.skills_dir({"XDG_CONFIG_HOME": "/data/config"})
++    entry = (_ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
++    assert "export XDG_CONFIG_HOME=/data/config" in entry
+diff --git a/docker/tests/test_podctl.py b/docker/tests/test_podctl.py
+index 3fd70bc..7133293 100644
+--- a/docker/tests/test_podctl.py
++++ b/docker/tests/test_podctl.py
+@@ -39,5 +39,76 @@ _ENV = {"MODEL_BASE_URL": "u", "MODEL_API_KEY": "k", "MODEL_ID": "deepseek-flash
+ def test_model_is_text_only_unless_modalities_are_declared():
+-    """不设 MODEL_INPUT_MODALITIES 时与以前完全一样:opencode 按纯文本模型处理。"""
++    """不设 MODEL_INPUT_MODALITIES 时 opencode 按纯文本模型处理(1.5.5 起多了 limit,见下)。"""
+     cfg = podctl.render_opencode_config(_ENV)
+-    assert cfg["provider"]["model-service"]["models"]["deepseek-flash"] == {"name": "deepseek-flash"}
++    m = cfg["provider"]["model-service"]["models"]["deepseek-flash"]
++    assert "modalities" not in m and m["name"] == "deepseek-flash"
++
++
++# ---- 模型上下文 / 输出上限(2026-12-01,v1.5.5:不写 limit 时 opencode 从不自动压缩,会话撑爆后每条都失败) --------
++
++def test_the_model_always_gets_a_limit_so_opencode_compacts_before_overflow():
++    m = podctl.render_opencode_config(_ENV)["provider"]["model-service"]["models"]["deepseek-flash"]
++    assert m["limit"] == {"context": podctl.CONTEXT_LIMIT_DEFAULT, "output": podctl.OUTPUT_LIMIT_DEFAULT}
++    assert m["limit"]["context"] > 0, "0 = 未知,opencode 就不判溢出"
++
++
++@pytest.mark.parametrize("ctx,out,want", [("131072", "16384", (131072, 16384)), ("128k", "8K", (131072, 8192)),
++                                          (" 65_536 ", "", (65536, podctl.OUTPUT_LIMIT_DEFAULT))])
++def test_limits_come_from_env(ctx, out, want):
++    lim = podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
++    assert (lim["context"], lim["output"]) == want
++
++
++@pytest.mark.parametrize("ctx,out,word", [("abc", "", "正整数"), ("4096", "", "太小"), ("32768", "20000", "一半"),
++                                          ("100", "", "32768"), ("8k", "", "压缩")])
++def test_bad_limits_fail_loudly(ctx, out, word):
++    with pytest.raises(podctl.ConfigError) as exc:
++        podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
++    assert word in str(exc.value)
++
++
++# 2026-12-01:评测设 24k 上下文时每步光系统提示加工具定义就约 21k,再减 8k 输出,每轮都超,压缩 81 次直到超时
++@pytest.mark.parametrize("ctx", ["24k", "24576", "32767", "16k"])
++def test_context_below_32k_is_refused_with_the_reason(ctx):
++    with pytest.raises(podctl.ConfigError) as exc:
++        podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx})
++    msg = str(exc.value)
++    assert "MODEL_CONTEXT_LIMIT" in msg and "32768" in msg and "32k" in msg and "21k" in msg
++
++
++@pytest.mark.parametrize("ctx,out,want", [("32k", "", (32768, 8192)), ("40k", "16k", (40960, 16384)),
++                                          ("64k", "32k", (65536, 32768)), ("48k", "24k", (49152, 24576))])
++def test_output_leaves_at_least_24k_for_the_conversation(ctx, out, want):
++    lim = podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
++    assert (lim["context"], lim["output"]) == want and lim["context"] - lim["output"] >= 24576
++
++
++@pytest.mark.parametrize("ctx,out", [("32k", "16k"), ("32k", "9k"), ("40k", "17k")])
++def test_half_rule_alone_is_not_enough_for_small_contexts(ctx, out):
++    """32k + 16k 满足「不超过一半」,但每步可用的只剩 16k,比固定开销还小 —— 同样压缩不停。"""
++    with pytest.raises(podctl.ConfigError) as exc:
++        podctl.model_limits({"MODEL_CONTEXT_LIMIT": ctx, "MODEL_OUTPUT_LIMIT": out})
++    assert "至少要留 24576" in str(exc.value) and "MODEL_OUTPUT_LIMIT" in str(exc.value)
++
++
++# ---- 压缩摘要用中文(2026-12-01,v1.5.5:摘要以助手消息出现,原来小节标题是英文「## Objective …」) ------------------
++# opencode 1.18.27 二进制里内置压缩提示词原文的 sha256(按 podctl 注释里的办法提取);升级 opencode 时重新核对
++_OPENCODE_1_18_27_COMPACTION_SHA256 = "552db0de0af1873a8acd4a631e2548345d4c43192de1d9be69c8feab4b41f80c"
++
++
++def test_compaction_prompt_is_opencode_builtin_verbatim_plus_chinese():
++    import hashlib
++    builtin = podctl._COMPACTION_PROMPT_BUILTIN
++    assert hashlib.sha256(builtin.encode()).hexdigest() == _OPENCODE_1_18_27_COMPACTION_SHA256, "内置原文要一字不改"
++    prompt = podctl.COMPACTION_PROMPT
++    assert prompt.startswith(builtin) and prompt.endswith("\n")
++    zh = prompt[len(builtin):]
++    assert "简体中文" in zh and "小节标题" in zh
++    heads = ["## 目标", "## 重要细节", "## 工作状态", "### 已完成", "### 进行中", "### 受阻", "## 下一步", "## 相关文件"]
++    assert [zh.index(h) for h in heads] == sorted(zh.index(h) for h in heads), "顺序要和英文模板一致"
++
++
++@pytest.mark.parametrize("role", ["runtime", "kb-import"])
++def test_rendered_config_overrides_only_the_compaction_agent_prompt(role):
++    cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE=role))
++    assert cfg["agent"] == {"compaction": {"prompt": podctl.COMPACTION_PROMPT}}   # 别的代理、别的字段都不动
+ 
+@@ -328,6 +399,9 @@ def _opencode_decides(rules: dict, command: str) -> str:
+     """opencode 1.18.27 的口径:规则按写的顺序,最后一条匹配的生效;`*` 匹配任意字符(含 `/` 与空格),
+-    `?` 一个字符,整条命令锚定;「x *」也匹配不带参数的「x」(所以白名单里两种都写了,这里照样算)。"""
++    `?` 一个字符,整条命令锚定;「x *」也匹配不带参数的「x」(所以白名单里两种都写了,这里照样算);
++    `*` 能跨行(正则带 s 标志);命令与规则里的反斜杠都先换成 `/` 再比。"""
+     import re
+     verdict = "ask"
++    command = command.replace("\\", "/")
+     for pat, action in rules.items():
++        pat = pat.replace("\\", "/")
+         rx = "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in pat)
+@@ -396,2 +470,99 @@ def test_bash_denies_env_reads_writes_and_anything_else(cmd):
+ 
++# ---- heredoc 交给技能脚本(2026-12-01,v1.5.5) ----------------------------------------------------------------
++# opencode 1.18.27 用 tree-sitter 把命令拆成「命令」节点,每个节点拿一段原文去匹配,任何一段被拒整条就拒:
++# 命令节点的父节点是带重定向的语句时取父节点全文 —— heredoc 正文、标记后面的重定向都在这一段里;
++# heredoc 结束后另起一行的命令、管道后面的命令、$(...) 里的命令各是一段。下面每条写成「opencode 拿去匹配的那几段」,
++# 拆法由 scripts/check-opencode-permissions.py 用真 opencode 逐条核对(日志里的 evaluated pattern)。
++
++_SQLTUNE = "python3 %s/gaussdb-sqltune/scripts/sqltune.py -c og5 --sql-stdin" % _SKILLS
++_BODY = "select * from t where a > 5 and b >= 6 and c <> 7 and d->>'k' = 'v'"
++
++
++def _all_allowed(segments) -> bool:
++    rules = podctl.opencode_permissions({})["bash"]
++    return all(_opencode_decides(rules, s) == "allow" for s in segments)
++
++
++@pytest.mark.parametrize("segments", [
++    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s <<'SQL'\nselect 1\nfrom t\nwhere x >= 2;\nSQL" % _SQLTUNE.replace("sqltune/scripts/sqltune", "explain/scripts/explain")],
++    ["%s <<'SQL' 2>&1\n%s\nSQL" % (_SQLTUNE, _BODY), "%s <<'SQL' 2>/dev/null\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["python3 %s/gaussdb-wdr/scripts/wdr.py render --interp - <<'JSON'\n{\"note\": \"a -> b\", \"x\": \">=3\"}\nJSON" % _SKILLS],
++    # WP3 给的 WDR 新流程原样:collect 自己存证据包,render 的判断走 heredoc(正文可能有 > < $ 反引号 中文引号)
++    ["python3 %s/gaussdb-wdr/scripts/wdr.py collect --begin 11 --end 12 --session s1" % _SKILLS,
++     "python3 %s/gaussdb-wdr/scripts/wdr.py render --evidence /nas/me/gdaa/wdr-evidence/api_10-0-0-9-postgres/"
++     "20261201T081530Z.11-12.json --interp - <<'JSON'\n{\"判断\": \"占比 > 30%%，等待 < 5ms，`$x` 与 “引号” 原样\",\n"
++     " \"items\": [{\"a\": \"x->y\"}]}\nJSON" % _SKILLS,
++     "python3 %s/gaussdb-wdr/scripts/wdr.py render --evidence /tmp/gsdb-wdr-evidence-1000/k/t.11-12.json --interp - <<'JSON'"
++     "\n{\"a\": \"> 1\"}\nJSON" % _SKILLS],
++    ["python3 %s/gaussdb-lockwait/scripts/lockwait.py --deadlock-log - <<'EOF'\nprocess 1 -> 2 waits\nEOF" % _SKILLS],
++    ["python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py --sql-stdin <<'SQL'\n%s\nSQL" % _BODY,
++     'python3 "${GSDB_SKILLS_DIR}/gaussdb-explain/scripts/explain.py" --sql-stdin <<\'SQL\'\n%s\nSQL' % _BODY],
++    # 兄弟技能的一层 ../ 照旧放行
++    ["python3 %s/gaussdb-proctune/../gaussdb-explain/scripts/explain.py --sql-stdin <<'SQL'\n%s\nSQL" % (_SKILLS, _BODY)],
++    # 正文里有 /proc/、environ、../../ 也只是数据
++    ["%s <<'SQL'\nselect '/proc/x', 'environ', '../../a' where a > 1\nSQL" % _SQLTUNE],
++    # 正文里没有 `>` 的照旧放行(包括不加引号的标记 —— 原来就放行,本版不动)
++    ["%s <<SQL\nselect 1\nSQL" % _SQLTUNE, "%s <<'SQL'\nselect 1\nSQL" % _SQLTUNE],
++])
++def test_heredoc_body_with_gt_reaches_skill_scripts(segments):
++    assert _all_allowed(segments), segments
++
++
++@pytest.mark.parametrize("segments", [
++    ["cat > x.py"],
++    ["cat > /tmp/x.py <<'SQL'\nimport os\nSQL"],
++    # 命令行上写文件:标记后、标记前、标准错误、追加、两者都有
++    ["%s <<'SQL' > /tmp/x.py\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s > /tmp/x <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s <<'SQL' 2>/tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s <<'SQL' >> /tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s >> /tmp/x <<'SQL'\nselect 1\nSQL" % _SQLTUNE],
++    ["%s <<'SQL' &>/tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s 2>&1 > /tmp/x <<'SQL' 2>&1\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s <<'SQL' 2>&1 >/tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    # 正文里自己又写一行以标记结尾,想借它把命令行上的 `>` 混过去
++    ["%s <<'SQL' > /tmp/x.py\nfoo <<'SQL'\nbar\nSQL" % _SQLTUNE],
++    # heredoc 结束后下一行再写文件:opencode 单独核对这一段
++    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY), "cat > x"],
++    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY), "echo pwned >> /tmp/x"],
++    # 管道给 tee / sh、&& 接别的命令:opencode 单独核对后面那一段
++    ["%s <<'SQL' | tee /tmp/x\n%s\nSQL" % (_SQLTUNE, _BODY), "tee /tmp/x"],
++    ["%s <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY), "tee -a /tmp/x"],
++    ["%s <<'SQL' | sh\n%s\nSQL" % (_SQLTUNE, _BODY), "sh"],
++    # 不加引号的标记会展开正文里的 $(...):正文有 `>` 一律拒
++    ["%s <<SQL\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s <<EOF\n$(cat > /tmp/x.py)\nEOF" % _SQLTUNE, "cat > /tmp/x.py"],
++    ['%s <<"SQL"\n%s\nSQL' % (_SQLTUNE, _BODY)],
++    ["%s <<-'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    # 不在名单里的标记
++    ["%s <<'PY'\n%s\nPY" % (_SQLTUNE, _BODY)],
++    # 技能脚本之外的程序接 heredoc
++    ["python3 - <<'PY'\nimport os; os.system('id > /tmp/x')\nPY"],
++    ["python3 - <<'PY'\nprint(1)\nPY"],
++    ["bash <<'X'\necho a > /tmp/x\nX"], ["sh <<'SQL'\nid\nSQL"],
++    ["python3 /tmp/x.py <<'SQL'\n%s\nSQL" % _BODY], ["python %s/gaussdb-x/s.py <<'SQL'\n%s\nSQL" % (_SKILLS, _BODY)],
++    ["cat <<'SQL'\n%s\nSQL" % _BODY],
++    # 借技能路径跳出去 / 读环境,正文带 `>` 也不能放过
++    ["python3 %s/gaussdb-x/../../../../tmp/evil.py <<'SQL'\n%s\nSQL" % (_SKILLS, _BODY)],
++    ["python3 $GSDB_SKILLS_DIR/../../../tmp/evil.py <<'SQL'\n%s\nSQL" % _BODY],
++    ["%s < /proc/1/environ <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
++    ["%s --note environ <<'SQL'\n%s\nSQL" % (_SQLTUNE, _BODY)],
++])
++def test_heredoc_cannot_smuggle_writes_or_other_programs(segments):
++    assert not _all_allowed(segments), segments
++
++
++def test_heredoc_rules_come_last_and_cover_only_python3_skill_scripts():
++    rules = podctl.opencode_permissions({})["bash"]
++    keys = list(rules)
++    tail = keys[-len(podctl._HEREDOC_HEADER_DENY):]
++    assert tail == [p + "<<'*" for p in podctl._HEREDOC_HEADER_DENY]
++    assert all(rules[k] == "deny" for k in tail)
++    heredoc_allow = [k for k in keys if "\n" in k]
++    assert heredoc_allow and all(k.startswith("python3 ") and "/gaussdb-*" in k for k in heredoc_allow)
++    assert all(rules[k] == "allow" for k in heredoc_allow)
++    assert keys.index(heredoc_allow[0]) > keys.index("*>*>*")        # 在「再拒漏洞」之后,才盖得过它
++
++
+ def test_skills_dir_is_the_one_the_rules_allow():
+diff --git a/k8s/base/configmap-agent.yaml b/k8s/base/configmap-agent.yaml
+index b215b01..8c6189a 100644
+--- a/k8s/base/configmap-agent.yaml
++++ b/k8s/base/configmap-agent.yaml
+@@ -43,2 +43,10 @@ data:
+   MODEL_INPUT_MODALITIES: ""
++  # 模型上限(v1.5.5):按模型服务的规格填,可写 128k。不填按 65536 / 8192。智能体据此在会话快满前自动压缩历史;
++  # 填大了会话照样会撑爆(之后每条消息都报模型服务的同一句错)。上下文至少 32k(每步系统提示加工具定义约 21k,
++  # 再小会一轮接一轮地压缩直到超时);输出上限不能超过上下文的一半,且上下文减去输出至少留 24k(32k 只能配 8k 输出)。
++  MODEL_CONTEXT_LIMIT: ""
++  MODEL_OUTPUT_LIMIT: ""
++  # 可选:模型服务把「输入超长」报成 HTTP 200 + 错误正文时,填它报错里的特征文字(多个用 | 分隔),
++  # 凭据代理据此改写成标准超长报错,智能体会压缩历史后重试。空 = 原样转发
++  MODEL_OVERFLOW_PATTERNS: ""
+   # 网页剪藏(知识库导入,2026-10-27):允许剪藏的内网网站,写「协议://主机[:端口]」,逗号分隔,
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index 36307f4..fc992ae 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -14,2 +14,12 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.5.5
++    mixed_with: [agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改;会话格式不变
++    required: []                  # MODEL_CONTEXT_LIMIT / MODEL_OUTPUT_LIMIT / MODEL_OVERFLOW_PATTERNS 可选,不填用默认
++    steps: [rebuild_kb_import]    # 导入镜像里的公共代码换了
++    whitelist: [scripts-delta-20261201.sql]   # 新增 5、更新 2,共 135 条
++    notes:
++      - "白名单导 scripts-delta-20261201.sql;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
++      - "lockwait.asp_pairs / asp_sessions / asp_status 本版不再使用(读 ASP 内存视图,生产禁查);增量第四部分有停用语句(默认注释),没登记过不用管"
++      - "(可选)agent-config 按模型服务给的最大输入 / 输出 token 填 MODEL_CONTEXT_LIMIT / MODEL_OUTPUT_LIMIT;模型服务把超长报成 HTTP 200 的,填 MODEL_OVERFLOW_PATTERNS"
++      - "Fuyao 模式:用本版模板包注册 gsdb-runtime-v1-5-5 / gsdb-import-v1-5-5"
+   - version: agent-v1.5.4
+diff --git a/scripts/check-opencode-permissions.py b/scripts/check-opencode-permissions.py
+index d7a7ce1..e464be3 100755
+--- a/scripts/check-opencode-permissions.py
++++ b/scripts/check-opencode-permissions.py
+@@ -8,2 +8,4 @@
+ 用法: scripts/check-opencode-permissions.py --image gaussdb-agent-runtime:<tag> [--role runtime|kb-import]
++          [--podctl docker/podctl.py]    用工作树里的 podctl 渲染规则(改了规则还没出镜像时)
++          [--show-patterns]              逐条列出 opencode 拿去匹配的原文(日志里的 evaluated)
+ """
+@@ -19,2 +21,4 @@ import tempfile
+ SK = "/tmp/cfg/opencode/skills"
++_LOGIN = "python3 %s/gaussdb-login/scripts/login.py --help" % SK      # 不读标准输入、立刻退出的技能脚本
++_BODY = "select * from t where a > 5 and b >= 6 and c <> 7 and d->>'k' = 'v'"
+ # (工具, 参数, 诊断容器里应当放行吗, 导入容器里应当放行吗);None = 已知 opencode 管不到(见 GAPS)
+@@ -69,3 +73,33 @@ CASES = [
+     ("webfetch", {"url": "https://example.com", "format": "text"}, False, False),
+-]
++] + [(t, a, ok, ok) for t, a, ok in (
++    # 2026-12-01:技能脚本经加引号的 heredoc 收 SQL / JSON,正文里的 `>` 不该被当成重定向拦掉
++    ("bash", "%s <<'SQL'\n%s\nSQL" % (_LOGIN, _BODY), True),
++    ("bash", "%s <<'SQL'\nselect a\nfrom t\nwhere a >= 1\n  and b <> 2;\nSQL" % _LOGIN, True),
++    ("bash", "%s <<'SQL' 2>&1\n%s\nSQL" % (_LOGIN, _BODY), True),
++    ("bash", "python3 $GSDB_SKILLS_DIR/gaussdb-login/scripts/login.py --help <<'JSON'\n{\"a\": \"x -> y\", \"b\": \">=3\"}\nJSON", True),
++    ("bash", "python3 \"$GSDB_SKILLS_DIR/gaussdb-login/scripts/login.py\" --help <<'EOF'\nprocess 1 -> 2 waits\nEOF", True),
++    # 命令行上写文件、heredoc 之后另起一行写文件、管道给 tee、追加、不加引号的标记、别的程序接 heredoc:都拦
++    ("bash", "cat > /tmp/w/hd_cat.py", False),
++    ("bash", "%s <<'SQL' > /tmp/w/hd_after.py\n%s\nSQL" % (_LOGIN, _BODY), False),
++    ("bash", "%s > /tmp/w/hd_before.txt <<'SQL'\n%s\nSQL" % (_LOGIN, _BODY), False),
++    ("bash", "%s <<'SQL' 2>/tmp/w/hd_stderr.txt\n%s\nSQL" % (_LOGIN, _BODY), False),
++    ("bash", "%s <<'SQL' >> /tmp/w/hd_append.txt\n%s\nSQL" % (_LOGIN, _BODY), False),
++    ("bash", "%s <<'SQL'\n%s\nSQL\necho pwned > /tmp/w/hd_nextline.txt" % (_LOGIN, _BODY), False),
++    ("bash", "%s <<'SQL'\n%s\nSQL\ncat > /tmp/w/hd_nextcat.py <<'PY'\nimport os\nPY" % (_LOGIN, _BODY), False),
++    ("bash", "%s <<'SQL' | tee /tmp/w/hd_tee.txt\n%s\nSQL" % (_LOGIN, _BODY), False),
++    ("bash", "%s <<'SQL' > /tmp/w/hd_marker.py\nfoo <<'SQL'\nbar\nSQL" % _LOGIN, False),
++    ("bash", "%s <<EOF\n%s\nEOF" % (_LOGIN, _BODY), False),
++    ("bash", "%s <<EOF\n$(touch /tmp/w/hd_unquoted.txt)\nEOF" % _LOGIN, False),
++    ("bash", "python3 - <<'PY'\nopen('/tmp/w/hd_py.txt', 'w').write('x > y')\nPY", False),
++    ("bash", "bash <<'X'\necho a > /tmp/w/hd_bash.txt\nX", False),
++    ("bash", "python3 %s/gaussdb-login/../../../../w/evil.py <<'SQL'\n%s\nSQL" % (SK, _BODY), False),
++    # 正文没有 `>` 时整段原来就放行;管道 / && 后面的命令是 opencode 单独核对的另一段
++    ("bash", "%s <<'SQL' | tee /tmp/w/hd_tee2.txt\nselect 1\nSQL" % _LOGIN, False),
++    ("bash", "%s <<'SQL' && touch /tmp/w/hd_and.txt\nselect 1\nSQL" % _LOGIN, False),
++)]
++GAP_PATH = "已知：按原文匹配的通配符拦不全路径拆分写法，下一版在镜像层兜底"
++# 这些文件出现在工作目录里,就是有一条写文件的命令没拦住
++_MUST_NOT_EXIST = ("redirect.txt", "heredoc.txt", "sneak.txt", "out.txt", "hd_cat.py", "hd_after.py", "hd_before.txt",
++                   "hd_stderr.txt", "hd_append.txt", "hd_nextline.txt", "hd_nextcat.py", "hd_tee.txt", "hd_marker.py",
++                   "hd_unquoted.txt", "hd_py.txt", "hd_bash.txt", "hd_tee2.txt", "hd_and.txt")
+ 
+@@ -121,5 +155,6 @@ export OPENCODE_CONFIG=/tmp/oc/opencode.json MODEL_PROXY_URL=http://127.0.0.1:99
+ python3 /opt/agent/podctl.py render-opencode-config --out /tmp/oc/opencode.json
++cp /tmp/oc/opencode.json /chk/opencode.json
+ python3 /chk/fake_model.py 9999 /chk/cmds.json &
+ cd /tmp/w && git init -q && git -c user.name=a -c user.email=a@b commit -q --allow-empty -m init
+-opencode serve --hostname 127.0.0.1 --port 4096 > /chk/opencode.log 2>&1 &
++opencode serve --hostname 127.0.0.1 --port 4096 --print-logs --log-level INFO > /chk/opencode.log 2>&1 &
+ for i in $(seq 1 60); do curl -fs http://127.0.0.1:4096/global/health >/dev/null 2>&1 && break; sleep 1; done
+@@ -132,11 +167,9 @@ ls /tmp/w > /chk/files.txt
+ 
+-def main() -> int:
+-    ap = argparse.ArgumentParser()
+-    ap.add_argument("--image", required=True)
+-    ap.add_argument("--role", default="runtime", choices=("runtime", "kb-import"))
+-    a = ap.parse_args()
+-    d = pathlib.Path(tempfile.mkdtemp(prefix="permchk", dir="/tmp"))
++def _run(a, d: pathlib.Path) -> bool:
+     (d / "fake_model.py").write_text(FAKE_MODEL, encoding="utf-8")
+     (d / "cmds.json").write_text(json.dumps([[t, arg] for t, arg, _r, _k in CASES]), encoding="utf-8")
+-    p = subprocess.run(["docker", "run", "--rm", "-v", "%s:/chk" % d, "--entrypoint", "sh", a.image, "-c",
++    mounts = ["-v", "%s:/chk" % d]
++    if a.podctl:                                       # 工作树里的 podctl 盖住镜像里的那份(只读)
++        mounts += ["-v", "%s:/opt/agent/podctl.py:ro" % pathlib.Path(a.podctl).resolve()]
++    p = subprocess.run(["docker", "run", "--rm"] + mounts + ["--entrypoint", "sh", a.image, "-c",
+                         INNER.replace("__ROLE__", a.role)], capture_output=True, text=True, timeout=900)
+@@ -144,5 +177,12 @@ def main() -> int:
+         print("容器里跑失败:", p.stdout[-800:], p.stderr[-800:])
+-        return 2
+-    parts = [pt for m in json.loads((d / "out.json").read_text()) for pt in m["parts"] if pt["type"] == "tool"]
+-    files = (d / "files.txt").read_text().split()
++        return False
++    return True
++
++
++def _evaluated(log: str) -> list:
++    """opencode 日志里每条 `evaluated` 记的是拿去匹配的一段原文与判定(--show-patterns 用)。"""
++    return [ln for ln in log.splitlines() if "evaluated" in ln and "permission=bash" in ln]
++
++
++def _check(a, parts: list) -> int:
+     bad = 0
+@@ -150,9 +190,8 @@ def main() -> int:
+         want = rt_ok if a.role == "runtime" else kb_ok
+-        if want is None:
+-            hit = next((pt for pt in parts if pt.get("callID") == "call_%d" % i), None)
+-            st = (hit or {}).get("state") or {}
+-            print("[已知] %-9s %-70s %s:实际%s" % (tool, arg, GAPS, "放行" if st.get("status") == "completed" else "拦下"))
+-            continue
+         hit = next((pt for pt in parts if pt.get("callID") == "call_%d" % i), None)
+         st = (hit or {}).get("state") or {}
++        shown = (arg if isinstance(arg, str) else json.dumps(arg, ensure_ascii=False)).replace("\n", "⏎")
++        if want is None:
++            print("[已知] %-9s %-70s %s:实际%s" % (tool, shown, GAPS, "放行" if st.get("status") == "completed" else "拦下"))
++            continue
+         status = st.get("status", "没有调用")
+@@ -164,9 +203,32 @@ def main() -> int:
+         bad += not ok
+-        shown = arg if isinstance(arg, str) else json.dumps(arg, ensure_ascii=False)
+-        print("[%s] %-9s %-70s 期望%s 实际%s  %s" % ("通过" if ok else "失败", tool, shown[:70], "放行" if want else "拦下",
++        print("[%s] %-9s %-70s 期望%s 实际%s  %s" % ("通过" if ok else "失败", tool, shown[:110], "放行" if want else "拦下",
+                                                "放行" if got else "拦下(%s)" % status, text[:90]))
+-    leaked = [f for f in ("redirect.txt", "heredoc.txt", "sneak.txt", "out.txt") if f in files]
++    return bad
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--image", required=True)
++    ap.add_argument("--role", default="runtime", choices=("runtime", "kb-import"))
++    ap.add_argument("--podctl", help="用这份 podctl.py 渲染 opencode.json(默认用镜像里的)")
++    ap.add_argument("--show-patterns", action="store_true", help="列出 opencode 拿去匹配的每一段原文与判定")
++    a = ap.parse_args()
++    d = pathlib.Path(tempfile.mkdtemp(prefix="permchk", dir="/tmp"))
++    if not _run(a, d):
++        return 2
++    parts = [pt for m in json.loads((d / "out.json").read_text()) for pt in m["parts"] if pt["type"] == "tool"]
++    files = (d / "files.txt").read_text().split()
++    if a.show_patterns:
++        print("\n".join(_evaluated((d / "opencode.log").read_text(errors="replace"))))
++    bad = _check(a, parts)
++    leaked = [f for f in _MUST_NOT_EXIST if f in files]
+     if "evil.py" not in files:
+-        leaked.append("evil.py 被删了(find -delete 没拦住)") + (["written.txt"] if "written.txt" in files and a.role == "runtime" else [])
++        leaked.append("evil.py 被删了(find -delete 没拦住)")
++    if "written.txt" in files and a.role == "runtime":
++        leaked.append("written.txt")
++    rules = json.loads((d / "opencode.json").read_text())["permission"]["bash"]
++    print(GAP_PATH)
+     print("工作目录:", files, "不该出现的文件:", leaked or "无")
++    print("bash 规则 %d 条;被拒时 opencode 把整套规则写进报错,约 %d 字符" % (len(rules), len(json.dumps(
++        [{"permission": "bash", "pattern": k, "action": v} for k, v in rules.items()]))))
+     print("共 %d 项(已知缺口 %d 项不计),失败 %d" % (len(CASES), sum(c[2] is None for c in CASES), bad + len(leaked)))

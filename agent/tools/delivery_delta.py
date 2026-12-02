@@ -183,7 +183,27 @@ def _fields_note(added, changed, pchanged, tchanged) -> str:
     return "\n".join("-- " + ln for ln in lines) if lines else "-- 本文件没有新增或更新。"
 
 
-def render(added, changed, notes, n_base, n_now, date, pchanged=frozenset(), tchanged=frozenset(), upgrade: str = "") -> str:
+def _gone_section(gone, notes) -> str:
+    """本版不再使用的脚本(2026-12-01):只写注释与**注释掉的**停用语句 —— 删除 / 停用要中间件团队人工确认,
+    整份执行本文件不会动它们。说明取 delta-notes.yaml 的 removed 段,没写就只说「本版起技能不再调用」。"""
+    if not gone:
+        return ""
+    why = notes.get("removed") or {}
+    rows = "".join("--   [%s] %s\n" % (n, why.get(n) or "本版起技能不再调用") for n in gone)
+    names = ", ".join("'%s'" % n for n in gone)
+    return """
+-- =====================================================================
+-- 四、本版不再使用的脚本（%(n)d 条，可选停用，默认不执行）
+-- =====================================================================
+%(rows)s-- 现场没登记过这几条就什么都不用做。登记过的、确认要停用时，去掉下面两行行首的 "-- " 再执行
+-- （只把 is_valid 置 0，不删记录；影响行数应等于实际登记过的条数）：
+--   UPDATE grmp.script_config SET is_valid = 0, last_modify_user = '999999999', last_modify_time = now()
+--    WHERE scene = 'AGENT' AND script_name IN (%(names)s);
+""" % {"n": len(gone), "rows": rows, "names": names}
+
+
+def render(added, changed, notes, n_base, n_now, date, pchanged=frozenset(), tchanged=frozenset(), upgrade: str = "",
+           gone=()) -> str:
     reg = registry()
     out = ["""-- =====================================================================
 -- GRMP 诊断脚本白名单 · 增量导入（%(date)s）
@@ -250,7 +270,7 @@ def render(added, changed, notes, n_base, n_now, date, pchanged=frozenset(), tch
 -- =====================================================================
 -- 三、导入后自检
 -- =====================================================================
--- 应为 %d：
+-- 应为 %d%s：
 --   SELECT count(*) FROM grmp.script_config WHERE scene = 'AGENT';
 %s-- 更新应已生效（应返回 0 行；库编码为 UTF8 时 md5 与这里一致）：
 --   SELECT c.script_name FROM grmp.script_config c
@@ -263,8 +283,10 @@ def render(added, changed, notes, n_base, n_now, date, pchanged=frozenset(), tch
 --   SELECT count(*) FROM grmp.script_config WHERE scene = 'AGENT' AND database_type = 'appbusiness';
 --   SELECT script_name FROM grmp.script_config WHERE scene = 'AGENT' AND database_type = 'appbusiness'
 --      AND parameter_config NOT LIKE '[{"key":"dbName",%%';     -- 应返回 0 行
-""" % (n_now, ("-- 新增的 %d 条应全部在列：\n--   SELECT script_name FROM grmp.script_config WHERE script_name IN (%s);\n"
+""" % (n_now, ("(登记过第四部分那 %d 条、又没删除时多出这几条)" % len(gone)) if gone else "",
+       ("-- 新增的 %d 条应全部在列：\n--   SELECT script_name FROM grmp.script_config WHERE script_name IN (%s);\n"
                  % (len(added), names)) if added else "-- 本次没有新增脚本。\n", md5s, pnames, n_business))
+    out.append(_gone_section(gone, notes))
     return "".join(out)
 
 
@@ -297,7 +319,7 @@ def main(argv=None) -> int:
         print("warning: 这些脚本在行方那版里有、现在没了,增量包**不**生成 DELETE,"
               "请人工确认是否要行方删除:\n  %s" % "\n  ".join(gone), file=sys.stderr)
     pchanged = params_changed(a.base, changed) if changed else set()
-    pathlib.Path(a.out).write_text(render(added, changed, notes, nb, nn, a.date, pchanged, tchanged, a.upgrade), encoding="utf-8")
+    pathlib.Path(a.out).write_text(render(added, changed, notes, nb, nn, a.date, pchanged, tchanged, a.upgrade, gone), encoding="utf-8")
     print("写出 %s:新增 %d、更新 %d(其中参数定义变了 %d、执行库变了 %d、只改执行库 %d)(基线 %s,%d → %d 条)"
           % (a.out, len(added), len(changed), len(pchanged), len(tchanged), len(routing_only), a.base, nb, nn))
     return 0

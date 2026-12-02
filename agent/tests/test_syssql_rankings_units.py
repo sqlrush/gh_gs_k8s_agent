@@ -61,7 +61,7 @@ def test_slowsql_drops_system_sql_keeps_the_list_full_and_says_so():
     assert r.calls[0][1]["limit"] == 3 + slowsql.syssql.SCREEN_MARGIN, "要多取余量"
     assert ("sqlfetch.from_statement", {"sid": 3}) in r.calls, "180 字截断的那条要补全文再判"
     assert screening.excluded_ids == ["1", "3"]
-    assert "已排除 2 条非业务 SQL" in screening.note() and "52.5 秒" in screening.note()
+    assert screening.note() == "另有 2 条系统 SQL 未列入(合计 53 秒)。"     # 2026-12-01 v1.5.5 N5:一行,不列 sql_id
 
 
 def test_slowsql_include_system_keeps_everything():
@@ -79,8 +79,10 @@ def test_slowsql_markdown_carries_the_note_but_does_not_invite_system_sql(monkey
     monkeypatch.setattr(slowsql.cli, "apply_session_arg", lambda args: None)
     assert slowsql.main(["-c", "x"]) == 0
     out = capsys.readouterr().out
-    assert "已排除 1 条非业务 SQL" in out and "include-system" not in out
+    assert "另有 1 条系统 SQL 未列入" in out and "include-system" not in out
     assert "summary_statio_all_indexes" not in out
+    # 2026-12-01 v1.5.5(噪音报告 N5):这一行在榜单**之后**,不在榜首
+    assert out.index("另有 1 条系统 SQL 未列入") > out.index("| SQL_ID |") and "榜上只列业务 SQL" not in out
 
 
 def test_slowsql_says_the_ranking_was_all_system_sql_not_that_stats_are_off(monkeypatch, capsys):
@@ -89,7 +91,8 @@ def test_slowsql_says_the_ranking_was_all_system_sql_not_that_stats_are_off(monk
     monkeypatch.setattr(slowsql.cli, "apply_session_arg", lambda args: None)
     assert slowsql.main(["-c", "x"]) == 0
     out = capsys.readouterr().out
-    assert "平均耗时超过 1000 ms 的 1 条全是非业务 SQL(内核、数据字典、会话设置、运维管理等),没有业务语句" in out and "enable_stmt_track" not in out
+    assert ("平均耗时超过 1000 ms 的 1 条全是非业务 SQL(内核、数据字典、会话设置、运维管理、审计日志查询、COPY 等),"
+            "没有业务语句") in out and "enable_stmt_track" not in out
 
 
 def _drow(sid, query, total):
@@ -135,6 +138,8 @@ def test_topsql_cumulative_json_keeps_its_shape_and_archives_the_exclusion(monke
     assert topsql.main(["-c", "x", "--format", "json", "--limit", "2"]) == 0
     cap = capsys.readouterr()
     assert [r["sql_id"] for r in json.loads(cap.out)] == ["2", "3"], "stdout 仍是行列表"
-    assert "已排除 1 条非业务 SQL" in cap.err
+    assert "另有 1 条系统 SQL 未列入" in cap.err
     saved = [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.rglob("*.json")]
-    assert any(isinstance(d, dict) and (d.get("system_sql") or {}).get("excluded") == ["1"] for d in saved)
+    # sql_id 清单只进 JSON(存档的 system_sql.excluded),补取次数也在(2026-12-01 v1.5.5)
+    assert any(isinstance(d, dict) and (d.get("system_sql") or {}).get("excluded") == ["1"]
+               and "lookups" in d["system_sql"] for d in saved)

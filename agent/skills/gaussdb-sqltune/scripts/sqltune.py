@@ -500,14 +500,17 @@ def kb_items(tr: TuneResult) -> list:
 
 
 def kb_section(tr: TuneResult) -> tuple:
-    """「本行知识库参照」小节 + JSON;知识库任何问题都降级成「未接入(原因)」,不影响调优报告。"""
+    """「本行知识库参照」小节 + JSON;知识库任何问题都降级,不影响调优报告。
+
+    未接入时整节不出(2026-12-01 v1.5.5 降噪 N3:每份报告都带一句「知识库未接入」是噪音;
+    未接入改由登录输出与部署自检各说一次),JSON 照旧给 status.attached=false 与原因。"""
     try:
         from common.kb import query as kbquery
-        from common.kbsection import current_alias
+        from common.kbsection import current_alias, report_text
     except ImportError as exc:
-        text = f"## 本行知识库参照\n> 知识库未接入(common/kb 未安装:{exc})\n\n"
-        return text, {"status": {"attached": False, "reason": f"common/kb 未安装:{exc}"}, "items": []}
-    return kbquery.section_for(kb_items(tr), alias=current_alias())
+        return "", {"status": {"attached": False, "reason": f"common/kb 未安装:{exc}"}, "items": []}
+    text, d = kbquery.section_for(kb_items(tr), alias=current_alias())
+    return report_text(text, d), d
 
 
 def _substitution_section(sub: SubstituteResult) -> str:

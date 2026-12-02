@@ -5,6 +5,8 @@
   "share": "disabled",
   "autoupdate": false,
   "permission": { "external_directory": "allow" },
+  // 会话压缩那次调用的系统提示:opencode 内置原文照抄,末尾追加「摘要与小节标题用中文」(podctl.COMPACTION_PROMPT)
+  "agent": { "compaction": { "prompt": "<opencode 内置压缩提示词原文 + 中文要求>" } },
   "provider": {
     "model-service": {
       "npm": "@ai-sdk/openai-compatible",
