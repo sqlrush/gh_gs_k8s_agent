@@ -32,7 +32,7 @@ source: "tickets.xlsx#row=2"
 # 偶现单条update慢
 
 - id: ITSM-018823
-- system: CBST
+- system: DEMOA
 - occurred_at: 2025-02-24
 
 ## 问题描述
@@ -45,7 +45,7 @@ source: "tickets.xlsx#row=2"
 
 ## 解决方案
 
-针对cbst.cosp_asyn_task_dtl小表,调大autovacuum_vacuum_threshold减少vacuum频率。
+针对demoa.async_task_dtl小表,调大autovacuum_vacuum_threshold减少vacuum频率。
 """
 
 
@@ -59,10 +59,10 @@ def _inbox(tmp_path):
 def _candidate(**over):
     c = {
         "schema": 1, "item_id": "ITSM-018823",
-        "case": {"title": "偶现单条update慢", "system": "CBST", "instance": "未知", "occurred_at": "2025-02-24",
+        "case": {"title": "偶现单条update慢", "system": "DEMOA", "instance": "未知", "occurred_at": "2025-02-24",
                  "engine": "gaussdb", "severity": "S2", "primary_factor": "autovacuum 尾部回收持8级锁与DML互相cancel",
                  "secondary_factors": [], "conclusion": "已确认",
-                 "objects": ["cbst.cosp_asyn_task_dtl", "autovacuum_vacuum_threshold"],
+                 "objects": ["demoa.async_task_dtl", "autovacuum_vacuum_threshold"],
                  "signals": ["单条update偶发秒级", "autovacuum频繁触发"], "rules": [],
                  "sections": {"现场": "业务偶现单条update走索引执行耗时3s。",
                               "判断": "表尾部空页回收持有8级锁,与DML互相cancel。",
@@ -70,7 +70,7 @@ def _candidate(**over):
                               "复发标志": "单条update偶发3s且autovacuum次数异常高。"}},
         "quotes": {"现场": "业务偶现单条update走索引执行耗时3s",
                    "primary_factor": "表尾部空页回收持有8级锁,与DML互相cancel", "处置": "调大autovacuum_vacuum_threshold"},
-        "entities": [{"kind": "object", "name": "cbst.cosp_asyn_task_dtl", "quote": "cbst.cosp_asyn_task_dtl"},
+        "entities": [{"kind": "object", "name": "demoa.async_task_dtl", "quote": "demoa.async_task_dtl"},
                      {"kind": "guc", "name": "autovacuum_vacuum_threshold", "quote": "autovacuum_vacuum_threshold"}],
         "edges": [{"src": {"kind": "symptom", "name": "单条update偶发秒级"}, "rel": "caused_by",
                    "dst": {"kind": "rootcause", "name": "autovacuum尾部回收持8级锁"}, "quote": "持有8级锁", "confidence": 0.8},
@@ -90,8 +90,8 @@ def test_quote_found_ignores_whitespace_but_not_content():
 
 
 def test_case_id_for_is_deterministic_and_filename_safe():
-    cid = kb_cases.case_id_for({"severity": "S2", "occurred_at": "2025-02-24", "system": "CBST", "title": "偶现 update/慢:3s"})
-    assert cid == "S2-20250224-CBST-偶现update慢3s"
+    cid = kb_cases.case_id_for({"severity": "S2", "occurred_at": "2025-02-24", "system": "DEMOA", "title": "偶现 update/慢:3s"})
+    assert cid == "S2-20250224-DEMOA-偶现update慢3s"
     assert kbcases.CASE_ID_RE.match(cid)
 
 
@@ -139,7 +139,7 @@ def test_review_builds_numbered_list_with_defaults(tmp_path):
     assert [e["n"] for e in entries] == list(range(1, len(entries) + 1))
     edges = [e for e in entries if e["kind"] == "edge"]
     assert all(e["default"] == "ask" for e in edges) and all("无默认" in e["text"] for e in edges)
-    assert entries[0]["case_id"] == "S2-20250224-CBST-偶现单条update慢"
+    assert entries[0]["case_id"] == "S2-20250224-DEMOA-偶现单条update慢"
     md = kb_cases.render_review("q1", entries, errors)
     assert "# 导入确认:q1(1 案例" in md and "  1. [案例]" in md and "全部接受(边除外)" in md
 
@@ -161,11 +161,11 @@ def test_review_entity_without_quote_defaults_to_reject(tmp_path):
 
 def test_review_suggests_merge_with_similar_known_entity(tmp_path):
     kb = _inbox(tmp_path)
-    (kb / "graph" / "canonical.yaml").write_text("object:cbst.cosp_asyn_task_dtl: [异步任务明细表]\n", encoding="utf-8")
-    c = _candidate(entities=[{"kind": "object", "name": "cbst.cosp_asyn_task_dt", "quote": "cbst.cosp_asyn_task_dtl"}])
+    (kb / "graph" / "canonical.yaml").write_text("object:demoa.async_task_dtl: [异步任务明细表]\n", encoding="utf-8")
+    c = _candidate(entities=[{"kind": "object", "name": "demoa.async_task_dt", "quote": "demoa.async_task_dtl"}])
     entries, _ = kb_cases.review_candidates(kb, "q1", [c])
     merges = [e for e in entries if e["kind"] == "merge"]
-    assert merges and merges[0]["payload"]["into"] == "object:cbst.cosp_asyn_task_dtl" and merges[0]["default"] == "ask"
+    assert merges and merges[0]["payload"]["into"] == "object:demoa.async_task_dtl" and merges[0]["default"] == "ask"
 
 
 def test_review_requires_scene_quote(tmp_path):
@@ -189,8 +189,8 @@ def test_review_confirmed_conclusion_needs_root_cause_quote_but_guess_does_not(t
 
 def test_review_refuses_duplicate_case_id(tmp_path):
     kb = _inbox(tmp_path)
-    cid = "S2-20250224-CBST-偶现单条update慢"
-    (kb / "cases" / f"{cid}.md").write_text(f"---\nid: {cid}\ntitle: t\nsystem: CBST\noccurred_at: 2025-02-24\n"
+    cid = "S2-20250224-DEMOA-偶现单条update慢"
+    (kb / "cases" / f"{cid}.md").write_text(f"---\nid: {cid}\ntitle: t\nsystem: DEMOA\noccurred_at: 2025-02-24\n"
                                              "conclusion: 已确认\nsource: s#x\n---\n## 现场\na\n## 判断\nb\n## 处置\nc\n",
                                              encoding="utf-8")
     _, errors = kb_cases.review_candidates(kb, "q1", [_candidate()])
@@ -210,11 +210,11 @@ def test_apply_accepts_edges_only_when_told(tmp_path):
     kb = _inbox(tmp_path)
     rc = _run_review_and_apply(kb, [_candidate()], ["--all-but-edges", "--user", "12345"])
     assert rc == 0
-    cid = "S2-20250224-CBST-偶现单条update慢"
+    cid = "S2-20250224-DEMOA-偶现单条update慢"
     case_md = (kb / "cases" / f"{cid}.md").read_text(encoding="utf-8")
     case, errors = kbcases.parse_case(case_md, kb / "cases" / f"{cid}.md")
     assert errors == [] and case.confidence == 1.0 and case.entered_by == "12345"
-    assert case.objects == ("cbst.cosp_asyn_task_dtl", "autovacuum_vacuum_threshold")
+    assert case.objects == ("demoa.async_task_dtl", "autovacuum_vacuum_threshold")
     triples, findings = gf.load_triples(kb, case_ids=[cid])
     rels = {(t.rel, t.status, t.confidence) for t in triples}
     assert ("exhibits", "accepted", 1.0) in rels
@@ -241,8 +241,8 @@ def test_apply_explicit_accept_makes_edge_confirmed_and_reject_drops(tmp_path):
 
 def test_apply_edit_and_merge(tmp_path):
     kb = _inbox(tmp_path)
-    (kb / "graph" / "canonical.yaml").write_text("object:cbst.cosp_asyn_task_dtl: [异步任务明细表]\n", encoding="utf-8")
-    c = _candidate(entities=[{"kind": "object", "name": "cbst.cosp_asyn_task_dt", "quote": "cbst.cosp_asyn_task_dtl"}])
+    (kb / "graph" / "canonical.yaml").write_text("object:demoa.async_task_dtl: [异步任务明细表]\n", encoding="utf-8")
+    c = _candidate(entities=[{"kind": "object", "name": "demoa.async_task_dt", "quote": "demoa.async_task_dtl"}])
     (kb / "inbox" / "q1" / "candidates.json").write_text(json.dumps([c], ensure_ascii=False), encoding="utf-8")
     kbmain.main(["review", "q1", "--kb", str(kb)])
     review = json.loads((kb / "inbox" / "q1" / "review.json").read_text(encoding="utf-8"))
@@ -250,11 +250,11 @@ def test_apply_edit_and_merge(tmp_path):
     merge_n = next(e["n"] for e in review["entries"] if e["kind"] == "merge")
     rc = kbmain.main(["apply", "q1", "--kb", str(kb), "--all-but-edges", "--edit", f"{sev_n}:S1", "--accept", str(merge_n)])
     assert rc == 0
-    cid = "S2-20250224-CBST-偶现单条update慢"       # ID 在 review 时定下,改级别不改 ID
+    cid = "S2-20250224-DEMOA-偶现单条update慢"       # ID 在 review 时定下,改级别不改 ID
     case, _ = kbcases.parse_case((kb / "cases" / f"{cid}.md").read_text(encoding="utf-8"), kb / "cases" / f"{cid}.md")
     assert case.severity == "S1"
     canon = yaml.safe_load((kb / "graph" / "canonical.yaml").read_text(encoding="utf-8"))
-    assert "cbst.cosp_asyn_task_dt" in canon["object:cbst.cosp_asyn_task_dtl"]
+    assert "demoa.async_task_dt" in canon["object:demoa.async_task_dtl"]
 
 
 def test_apply_refuses_when_review_has_errors(tmp_path):

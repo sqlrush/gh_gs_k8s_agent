@@ -24,7 +24,9 @@
 | `MODEL_INPUT_MODALITIES` | 要看图时是 | 模型能接收的输入，逗号分隔：`text,image`（可选项 `text` / `image` / `audio` / `video` / `pdf`，`text` 自动带上） | ConfigMap | 不设 = 纯文本：opencode 的 read 不把图片交给模型，报「this model does not support image input」——知识库导入读照片 / 截图要设 `text,image`。只在模型服务确实支持图片时设；写了不认识的项 Pod 启动即失败并列出可选项 |
 | `KB_CLIP_ORIGINS` | 要用网页剪藏时是 | 允许剪藏的内网网站，`协议://主机[:端口]`，逗号分隔 | ConfigMap（agent-config） | 空 = 关闭剪藏。网关（映射成 `GATEWAY_KB_CLIP_ORIGINS`，剪藏页只收这些网站交来的内容）与导入容器（`kb.py clip status`）读同一份；格式写错网关拒绝启动并指出哪一项 |
 | `KB_CLIP_MAX_MB` | 否 | 单次剪藏（网页 + 页内图片）总大小上限，默认 `30`，最大 `45` | ConfigMap（agent-config） | 网关映射成 `GATEWAY_KB_CLIP_MAX_MB`；导入容器的剪藏接收按同一个数校验 |
-| `KB_CLIP_RECEIVER` | 模板内置 | 导入容器 `1` | 模板 | entrypoint 据此在 4095 拉起剪藏接收（`podctl serve-clip`，`docker/clipd.py`）；诊断容器没有这个端口 |
+| `KB_CLIP_RECEIVER` | 模板内置 | 导入容器 `1` | 模板 | entrypoint 据此在 4095 拉起剪藏接收（`podctl serve-clip`，`docker/clipd.py`）；诊断容器没有这个端口。v1.5.6 起同一个端口还收界面上传（与剪藏开没开无关） |
+| `KB_UPLOAD_MAX_MB` | 否 | 界面上传单个文件的上限，默认 `512`，范围 1–4096 | ConfigMap（agent-config，可不配） | 导入环境的上传接收（`docker/kbupload.py`）按它校验；写完磁盘还要剩 1 GB |
+| `GSDB_KB_UPLOAD_PAGE` | 模板内置 / 网关下发 | 导入环境 `/kb-import/upload` | 模板（K8s）、网关（Fuyao） | 有它 `kb.py health` 才在「收件目录」下写出「上传入口」；只装技能包、没有网关的环境不设 |
 | `MODEL_PROXY_URL` | 模板内置 | `http://127.0.0.1:4099/model` | 模板 | opencode 经它访问模型（凭据代理）。不设时退回旧做法：`MODEL_BASE_URL` + `MODEL_API_KEY` 直接写进 `opencode.json`（只给不用 K8s 的单机演示） |
 | `GRMP_PROXY_SOCKET` | 模板内置 | `/run/credproxy/credproxy.sock` | 模板 | 技能脚本经这个套接字调中间件，不再要求本容器有 `GRMP_AUTH_TOKEN` |
 | `AGENT_ROLE` | 镜像内置 | runtime 镜像 `runtime`（默认）/ kb-import 镜像 `kb-import` | 镜像 | 决定 opencode 的工具权限（见下文「工具权限」）。平台不要覆盖 |
@@ -40,9 +42,13 @@ entrypoint 自己设置、平台**不要**覆盖的：`XDG_DATA_HOME=$NAS_ME/xdg
 | 容器路径 | 来源 | 权限 | 内容 |
 |---|---|---|---|
 | `/nas/me` | NAS PVC，`subPath: users/<工号>`（kb-import 用 `admins/<工号>`） | 读写 | `xdg-data/opencode/opencode.db`（会话、对话、压缩摘要）、`xdg-state/`、`workspace/`（上传文件、报告）、`gdaa/`（登录会话、每次启动重生成的 `config.yaml`）、`backup/`（退出备份，3 份）、`.owner` |
-| `/nas/kb` | NAS PVC，`subPath: kb` | runtime **只读**；kb-import 读写 | 知识库文件；`inbox/uploads/` 是管理员上传待导入文件的收件目录（网关写入） |
+| `/nas/kb` | NAS PVC，`subPath: kb` | runtime **只读**；kb-import 读写 | 知识库文件；`inbox/uploads/` 是管理员上传待导入文件的收件目录（经网关的上传页写入） |
 
-用户上传的文件由**网关**直接写进 NAS（普通用户 `users/<工号>/workspace/uploads/`，管理员另有 `kb/inbox/uploads/`），Pod 只读到结果；镜像不提供上传接口。
+**知识库管理员上传待导入的文件（v1.5.6）**：网关的上传页 `/kb-import/upload`（导入环境对话页右下角有「上传文件」按钮）把文件
+分片转给本人导入环境的 4095（`docker/clipd.py` → `docker/kbupload.py`），由导入环境以 uid 1000 写进 `$GSDB_KB_INBOX`。
+K8s 模式下收件目录就在 NAS 上；Fuyao 模式下在沙箱本地盘（`/data/kb/inbox/uploads`），随沙箱的知识库发布回 NAS。
+平台**不必**再自己往 NAS 的 `kb/inbox/uploads/` 写文件（Fuyao 沙箱里的知识库是本地副本，平台写进 NAS 的进不去）。
+opencode 对话框里的「+」只是给消息附图片 / PDF，不落盘。普通用户的上传目录 `users/<工号>/workspace/uploads/` 不变（镜像不提供接口）。
 | `/data` | emptyDir | 读写 | 渲染出的配置、`HOME`、`env.sh`；随 Pod 消失 |
 
 NAS 目录对 uid 1000 可写（镜像以 `agent`，uid 1000 运行）。NFS 要求见 spec §4：`nfsvers=4.1`、`hard`、`local_lock=all`。

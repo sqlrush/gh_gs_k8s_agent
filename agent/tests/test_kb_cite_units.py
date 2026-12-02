@@ -18,14 +18,14 @@ spec.loader.exec_module(kbmain)
 
 import kb_cite  # noqa: E402
 
-CID = "S2-20250120-CBST-联机交易超时"
+CID = "S2-20250120-DEMOA-联机交易超时"
 
 
 def _kb(tmp_path):
     for sub in ("cases", "rules", "archive"):
         (tmp_path / sub).mkdir()
     (tmp_path / "cases" / f"{CID}.md").write_text(
-        f"---\nid: {CID}\ntitle: 联机交易超时\nsystem: CBST\noccurred_at: 2025-01-20\nconclusion: 已确认\nsource: s#x\n---\n"
+        f"---\nid: {CID}\ntitle: 联机交易超时\nsystem: DEMOA\noccurred_at: 2025-01-20\nconclusion: 已确认\nsource: s#x\n---\n"
         "## 现场\na\n## 判断\nb\n## 处置\nc\n", encoding="utf-8")
     (tmp_path / "rules" / "guc.yaml").write_text(
         "- id: GS-GUC-001\n  severity: warn\n  check: advisory\n  rule: 全局参数不因单次指标调整\n", encoding="utf-8")
@@ -35,7 +35,7 @@ def _kb(tmp_path):
 
 
 def test_extract_ids_keeps_order_dedupes_and_ignores_non_ids():
-    text = ("依据 GS-GUC-001 与案例 S2-20250120-CBST-联机交易超时(已确认);等待事件 LWLock:WALWriteLock、"
+    text = ("依据 GS-GUC-001 与案例 S2-20250120-DEMOA-联机交易超时(已确认);等待事件 LWLock:WALWriteLock、"
             "GUC lockwait_timeout 不是 ID。另见 GS-GUC-001。")
     assert kb_cite.extract_ids(text) == [("clause", "GS-GUC-001"), ("case", CID)]
 
@@ -55,10 +55,10 @@ def test_extract_ids_ignores_the_blue_marking_tag():
 
 def test_check_exact_prefix_archived_and_fabricated(tmp_path):
     kb = _kb(tmp_path)
-    text = f"{CID};S2-20250120-CBST-…;GS-GUC-001;GS-IDX-009;GS-VAC-002;S3-20250101-XYZ-不存在"
+    text = f"{CID};S2-20250120-DEMOA-…;GS-GUC-001;GS-IDX-009;GS-VAC-002;S3-20250101-XYZ-不存在"
     by = {c.token: c for c in kb_cite.check(text, kb)}
     assert by[CID].status == "存在" and by[CID].resolved == CID
-    assert by["S2-20250120-CBST-…"].status == "前缀匹配" and by["S2-20250120-CBST-…"].resolved == CID
+    assert by["S2-20250120-DEMOA-…"].status == "前缀匹配" and by["S2-20250120-DEMOA-…"].resolved == CID
     assert by["GS-GUC-001"].status == "存在"
     assert by["GS-IDX-009"].status == "已废止"
     assert by["GS-VAC-002"].status == "未找到" and by["GS-VAC-002"].note == "疑似编造"
@@ -67,17 +67,17 @@ def test_check_exact_prefix_archived_and_fabricated(tmp_path):
 
 def test_prefix_that_matches_several_cases_is_flagged_not_resolved(tmp_path):
     kb = _kb(tmp_path)
-    other = "S2-20250120-CBST-批量对账失败"
+    other = "S2-20250120-DEMOA-批量对账失败"
     (kb / "cases" / f"{other}.md").write_text(
         (kb / "cases" / f"{CID}.md").read_text(encoding="utf-8").replace(CID, other).replace("联机交易超时", "批量对账失败"),
         encoding="utf-8")
-    cite = kb_cite.check("见 S2-20250120-CBST-…", kb)[0]
+    cite = kb_cite.check("见 S2-20250120-DEMOA-…", kb)[0]
     assert cite.status == "不唯一" and CID in cite.note and other in cite.note
 
 
 def test_cmd_exit_codes_and_render(tmp_path, capsys):
     kb = _kb(tmp_path)
-    assert kbmain.main(["cite-check", "--kb", str(kb), "--text", "依据 GS-GUC-001 与 S2-20250120-CBST-…"]) == 0
+    assert kbmain.main(["cite-check", "--kb", str(kb), "--text", "依据 GS-GUC-001 与 S2-20250120-DEMOA-…"]) == 0
     out = capsys.readouterr().out
     assert "✓ GS-GUC-001" in out and f"前缀匹配 → {CID}" in out and "2 个在库" in out
     assert kbmain.main(["cite-check", "--kb", str(kb), "--text", "依据 GS-VAC-002 和 GS-IDX-009"]) == 2

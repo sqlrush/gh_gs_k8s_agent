@@ -26,7 +26,7 @@ def test_system_schema_procs_are_skipped(schema):
     assert sysprocs.verdict(schema, "some_proc").is_system
 
 
-@pytest.mark.parametrize("schema", ["public", "cbst", "gmag", "app1", "gaussdb"])
+@pytest.mark.parametrize("schema", ["public", "demoa", "gmag", "app1", "gaussdb"])
 def test_user_procs_are_analyzed(schema):
     """public 也是用户的 —— 它 oid 虽小,却是用户建对象的地方。"""
     assert not sysprocs.verdict(schema, "p_settle").is_system

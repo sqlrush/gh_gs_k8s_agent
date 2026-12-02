@@ -97,7 +97,7 @@ out=$(X smoke-ki "python3 $S/gaussdb-kb-import/scripts/kb.py index --kb /nas/kb 
 check "kb-import 建出 index/store.sqlite,检索切到向量库模式"     'has "store.sqlite" && has "模式:向量库"'
 
 # 入库前标准化:只在导入镜像里;runtime 里必须没有,否则模型会引导用户去跑写知识库的命令
-out=$(X smoke-ki "printf '%s\n' '# 偶现单条 update 慢' '2026-01-08 CBST 库,单条 update 耗时 3s。' > /tmp/t.txt; python3 $S/gaussdb-kb-init/scripts/kb_init.py scan /tmp/t.txt --kb /nas/kb; echo rc=\$?")
+out=$(X smoke-ki "printf '%s\n' '# 偶现单条 update 慢' '2026-01-08 DEMOA 库,单条 update 耗时 3s。' > /tmp/t.txt; python3 $S/gaussdb-kb-init/scripts/kb_init.py scan /tmp/t.txt --kb /nas/kb; echo rc=\$?")
 check "kb-init 能建批次并开工作单(退出 2 = 草稿待写)"            'has "工作单" && has "rc=2"'
 # 看图:HEIC 是手机直出格式,read 打不开;scan 要转出 jpg 副本、工作单指向副本(2026-10-22)
 out=$(X smoke-ki "mkdir -p /tmp/img && python3 -c \"

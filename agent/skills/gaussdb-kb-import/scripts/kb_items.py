@@ -493,7 +493,7 @@ def add_subcommands(sub: "argparse._SubParsersAction") -> None:
     p.add_argument("--plan", help=f"清单路径(默认 <kb>/{PLAN_FILE})")
     p.set_defaults(func=cmd_migrate)
     p = sub.add_parser("profile", help="起草一份环境画像(管理员补全后 kb.py add)")
-    p.add_argument("--system", required=True, help="系统简称,如 CBST")
+    p.add_argument("--system", required=True, help="系统简称,如 DEMOA")
     p.add_argument("--alias", action="append", help="连接别名(可多次),诊断时靠它匹配本实例")
     p.add_argument("--version-string", help="登录输出里的版本串(SELECT version() 的结果)")
     p.add_argument("--deployment", help="部署形态,如 一主两备")

@@ -7,6 +7,8 @@
 #   bin/run.sh -i 'A*' -i 'B*'                           其余参数原样交给 harbor run(这里是只跑 A、B 类)
 #   MODEL_CONTEXT_LIMIT=32k bin/run.sh ...               渲染 opencode 配置时带上上下文上限(1.5.5 起 podctl 支持)
 #   bin/run.sh --dry-run                                 只做预检
+#   KIND=kbimport VERSION=v1.5.6-rc1 bin/run.sh -i '*K0*'   知识库导入环境的题(K 类):被测镜像换成 gsdb-eval-kbimport,
+#                                                        opencode 配置按导入角色渲染。一个作业只能是一种环境,别和诊断题混跑
 #
 # 被测版本 VERSION 决定三样东西:被测镜像 gsdb-eval-runtime:<VERSION>、mock 用的白名单(EVAL_WL,默认同版本)、
 # opencode 配置用哪个版本的 podctl 渲染。镜像由 env/build.sh 构建。
@@ -25,7 +27,9 @@ set -a
 set +a
 
 VERSION=${VERSION:-v1.5.5-rc4}
-export EVAL_IMAGE=${EVAL_IMAGE:-gsdb-eval-runtime:$VERSION}
+KIND=${KIND:-runtime}
+case "$KIND" in runtime|kbimport) ;; *) echo "KIND 只能是 runtime / kbimport:$KIND" >&2; exit 2 ;; esac
+export EVAL_IMAGE=${EVAL_IMAGE:-gsdb-eval-$KIND:$VERSION}
 export EVAL_WL=${EVAL_WL:-$VERSION}
 JOB=${JOB:-$VERSION-$(date +%Y%m%d-%H%M%S)}
 

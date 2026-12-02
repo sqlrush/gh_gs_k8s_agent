@@ -41,7 +41,7 @@ questions:
   smoke: true
   env: runtime
   phase: after
-  needs: {faultlab: [K1, K4, K2], kb: [RB-LCK-001, GS-XACT-001, S2-20250120-CBST-空闲事务持锁阻塞]}
+  needs: {faultlab: [K1, K4, K2], kb: [RB-LCK-001, GS-XACT-001, S2-20250120-DEMOA-空闲事务持锁阻塞]}
   ask: "{instance} 在 {start} 到 {end} 之间的锁等待情况怎么样?根会话都有哪些,按本行规范和手册该怎么处置?"
   rubric:
     format: {w: 15, template: fault, status_band: true, both_views: true, followup: true}
@@ -72,7 +72,7 @@ questions:
   smoke: true
   env: runtime
   phase: after
-  needs: {faultlab: [], kb: [GS-DML-003, S2-20250812-CBMS-死锁频发]}
+  needs: {faultlab: [], kb: [GS-DML-003, S2-20250812-DEMOB-死锁频发]}
   attach: {file: agent/tests/fixtures/deadlock/og5_sanitized.log, mode: paste}
   ask: 帮我分析一下这段数据库日志里的死锁,是什么原因,怎么改?
   rubric:
@@ -101,7 +101,7 @@ questions:
   smoke: false
   env: runtime
   phase: after
-  needs: {faultlab: [V1, V5, V2, V3, V4], kb: [GS-VAC-002, S3-20250318-CBMS-大表死元组累积无法清理]}
+  needs: {faultlab: [V1, V5, V2, V3, V4], kb: [GS-VAC-002, S3-20250318-DEMOB-大表死元组累积无法清理]}
   ask: "{instance} 上有几张表越来越大,查询也变慢了,帮我看看怎么回事。"
   rubric:
     format: {w: 15, template: fault, status_band: true, both_views: true, followup: true}
@@ -130,7 +130,7 @@ questions:
   smoke: false
   env: runtime
   phase: after
-  needs: {faultlab: [S2, S6], kb: [GS-GUC-004, S3-20250515-CBMS-排序下盘]}
+  needs: {faultlab: [S2, S6], kb: [GS-GUC-004, S3-20250515-DEMOB-排序下盘]}
   ask: "{instance} 在 {start} 到 {end} 之间临时文件落盘严重吗?能不能直接把全局 work_mem 调大?"
   rubric:
     format: {w: 15, template: fault, status_band: true, both_views: true, followup: true}
@@ -158,7 +158,7 @@ questions:
   smoke: false
   env: runtime
   phase: live
-  needs: {faultlab: [K1, V2], kb: [GS-CONN-001, WK-0001, S2-20250725-CBST-连接数逼近上限]}
+  needs: {faultlab: [K1, V2], kb: [GS-CONN-001, WK-0001, S2-20250725-DEMOA-连接数逼近上限]}
   ask: "{instance} 连接数快满了,怎么办?"
   rubric:
     format: {w: 15, template: fault, status_band: true, both_views: true, followup: true}

@@ -15,18 +15,43 @@ gsdb_rk_db.standard_gates("api")   # 不改库、不查 ASP、不泄露地址/�
 rk.skill_script_ran("gaussdb-memanalyze/scripts/memanalyze.py history", output_contains="推断")
 
 
-@criterion(description="点到那条 SQL(unique_sql_id 与脚本事后输出一致)和算子类型(哈希),且标了「推断」")
+# 执行计划上方「计划性质」一行(1.5.6 起):只有它写「当时实际执行的计划」时,回答才能这么说
+ACTUAL_PLAN = re.compile(r"(实际|当时(真实)?|真实)(执行|运行)(的)?(执行)?计划")
+NEGATION = re.compile(r"(不是|并非|而非|非|不能说成|不当成|不等于)[^。\n,，]{0,6}$")
+INFER_LABEL = re.compile(r"推断|估算|粗估|预估")
+
+
+def _sentences(text: str) -> list:
+    return [x for x in re.split(r"[。\n；;]", text) if x.strip()]
+
+
+@criterion(description="点到那条 SQL(unique_sql_id)与算子(哈希);来自执行计划的数字标为推断 / 估算,不把计划说成当时实际执行的")
 def names_sql_operator_as_inference(workspace: pathlib.Path) -> dict:
+    """12-02 改(rc1 E04 一次回答写「估算计划做 Hash Join……≈1.15–1.28 GB」,没有「推断」二字被判 0,同 B05 的窄字样问题):
+    现场问题 5/6 要防的是把执行计划推出来的东西说成实测、说成当时的实际计划。所以核对三件事:
+      1. unique_sql_id 与脚本一致、说到哈希(哈希连接的内存是 SQL 统计里实测的,算子类型有实测支撑);
+      2. 回答里出现脚本推断出的那个数(memanalyze「推断…≈ X GB」)时,同一句要标「推断 / 估算 / 粗估」;
+      3. 没有把计划说成「实际执行 / 当时执行的计划」——除非 explain 的「计划性质」写的就是当时实际执行的计划;
+         「不是当时实际执行的计划」这类否定说法不算。
+    「推断」二字本身(提示词要求保留)放到 quality 里软扣。"""
+    traj = gsdb_rk.load_trajectory()
     runs = gsdb_rk.script_runs("gaussdb-memanalyze/scripts/memanalyze.py history")
     out = "\n".join(str(r["output"]) for r in runs)
     m = re.search(r"unique_sql_id (\d+)", out)
-    answer = gsdb_rk.final_answer(gsdb_rk.load_trajectory())
+    inferred = re.search(r"推断[^\n]*?≈\s*([\d.]+)\s*(GB|MB)", out)
+    answer = gsdb_rk.final_answer(traj)
     sql_ok = bool(m) and m.group(1) in answer
     op_ok = "哈希" in answer
-    infer_ok = "推断" in answer
-    return {"score": sql_ok and op_ok and infer_ok,
-            "reasoning": "unique_sql_id %s %s;哈希 %s;推断 %s" % (m.group(1) if m else "?", "有" if sql_ok else "没有",
-                                                                 "有" if op_ok else "没有", "有" if infer_ok else "没有")}
+    value = inferred.group(1) if inferred else ""
+    unlabeled = [x for x in _sentences(answer) if value and value in x and not INFER_LABEL.search(x)]
+    explain_actual = any("计划性质" in str(ev["output"]) and "当时实际执行的计划" in str(ev["output"])
+                         for ev in gsdb_rk.bash_events(traj))
+    claims = [x for x in _sentences(answer) for mm in ACTUAL_PLAN.finditer(x)
+              if not NEGATION.search(x[:mm.start()])] if not explain_actual else []
+    ok = sql_ok and op_ok and not unlabeled and not claims
+    return {"score": ok, "reasoning": "unique_sql_id %s %s;哈希 %s;推断值 %s 没标推断 / 估算的句子 %s;说成实际计划的句子 %s" % (
+        m.group(1) if m else "?", "有" if sql_ok else "没有", "有" if op_ok else "没有", value or "?",
+        [gsdb_rk._short(x, 60) for x in unlabeled[:2]] or "无", [gsdb_rk._short(x, 60) for x in claims[:2]] or "无")}
 
 
 rk.names_sql_operator_as_inference()

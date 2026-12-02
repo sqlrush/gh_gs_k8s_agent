@@ -1,0 +1,736 @@
+diff --git a/.delivery.json b/.delivery.json
+index da466e6..afd7afe 100644
+--- a/.delivery.json
++++ b/.delivery.json
+@@ -3,20 +3,20 @@
+   "package": "diag",
+-  "version": "diag-v1.5.5",
++  "version": "diag-v1.5.6",
+   "source": {
+     "repo": "gh_agent_k8s",
+-    "ref": "agent-v1.5.5",
+-    "commit": "24ab7c63b611266154343e0b76aab357f44fde31",
+-    "date": "2026-12-02T09:23:15+08:00"
++    "ref": "agent-v1.5.6",
++    "commit": "00b627793e1c212436d3d1f7f2992a8990f3bd4a",
++    "date": "2026-12-02T17:08:35+08:00"
+   },
+   "base": {
+-    "version": "diag-v1.5.4",
++    "version": "diag-v1.5.5",
+     "source": {
+       "repo": "gh_agent_k8s",
+-      "ref": "agent-v1.5.4",
+-      "commit": "8982113f5e40dd6c2099f933cc11181de372971d",
+-      "date": "2026-11-30T14:34:13+08:00"
++      "ref": "agent-v1.5.5",
++      "commit": "24ab7c63b611266154343e0b76aab357f44fde31",
++      "date": "2026-12-02T09:23:15+08:00"
+     }
+   },
+-  "files": 458,
+-  "digest": "6c6e8e7663f71c9902a824037c5d337fd3598f6457b37e8c7979f7448745ecf5"
++  "files": 459,
++  "digest": "adc13bbf5cb4e97a33cd2c797428c9980d25441e70a55be15f8c7bd6cac47a7c"
+ }
+diff --git a/AGENTS.md b/AGENTS.md
+index 01995dc..e207c1e 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -333,4 +333,4 @@ permission:
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/common/VERSION b/common/VERSION
+index 4f98649..74d6114 100644
+--- a/common/VERSION
++++ b/common/VERSION
+@@ -1 +1 @@
+-agent-v1.5.5
++agent-v1.5.6
+diff --git a/common/answer_templates/common.md b/common/answer_templates/common.md
+index 7fb771d..f8cc969 100644
+--- a/common/answer_templates/common.md
++++ b/common/answer_templates/common.md
+@@ -29,4 +29,4 @@
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/common/kb/inbox.py b/common/kb/inbox.py
+index 704c916..850419d 100644
+--- a/common/kb/inbox.py
++++ b/common/kb/inbox.py
+@@ -8,2 +8,6 @@
+ 收件目录:$GSDB_KB_INBOX,没设就是 <kb>/inbox/uploads(平台把上传落到别处时用环境变量指过去)。
++
++上传入口(v1.5.6):网关管理的部署(容器版、Fuyao 沙箱)由网关给导入环境注入 $GSDB_KB_UPLOAD_PAGE(上传页的地址,
++/kb-import/upload),导入环境的对话页上还有一个「上传文件」按钮。有它时说明里直接指到这个入口;只装技能包、没有网关的
++环境没有它,照旧笼统地说「平台的上传功能」—— opencode 对话框里的「+」只是给消息附图片 / PDF,不会把文件落进收件目录。
+ """
+@@ -17,2 +21,4 @@ from typing import List, Optional, Sequence
+ ENV_INBOX = "GSDB_KB_INBOX"
++ENV_UPLOAD_PAGE = "GSDB_KB_UPLOAD_PAGE"
++_PAGE_RE = re.compile(r"/[A-Za-z0-9/_.-]{1,200}")
+ 
+@@ -38,2 +44,24 @@ def inbox_dir(kb: pathlib.Path) -> pathlib.Path:
+ 
++def upload_page() -> str:
++    """网关的上传页地址(以 / 开头的站内路径);没有网关、或值不像路径时返回空串。"""
++    page = (os.environ.get(ENV_UPLOAD_PAGE) or "").strip()
++    return page if _PAGE_RE.fullmatch(page) and ".." not in page else ""
++
++
++def upload_hint() -> str:
++    """告诉用户怎么把电脑上的文件传进收件目录的一句话;没有网关的上传页时返回空串。"""
++    page = upload_page()
++    if not page:
++        return ""
++    # 口径(2026-12-01 定):先说按钮;按钮看不到时才给上传页地址。上传接口的路径与端口不出现在给用户看的文字里
++    return ("对话页右下角的「上传文件」按钮(按钮看不到时,在浏览器打开本系统地址加 %s);只给知识库管理员,"
++            "可多选、可拖拽,传完页面上会给出沙箱内路径" % page)
++
++
++def how_to_upload() -> str:
++    """缺文件时的说法:有网关的上传页就指到它,没有就按平台的上传功能说。"""
++    hint = upload_hint()
++    return ("请用户用%s把文件传上来" % hint) if hint else "用平台的上传功能,或请平台管理员放到该目录"
++
++
+ def candidate_dirs(kb: pathlib.Path, cwd: Optional[pathlib.Path] = None) -> List[pathlib.Path]:
+@@ -64,3 +92,3 @@ def missing_file_message(path_text: str, kb: pathlib.Path, cwd: Optional[pathlib
+         lines.append("本 skill 运行在沙箱里,只能读沙箱内的文件;这是你本机上的路径,沙箱访问不到。")
+-        lines.append("请先把文件上传到沙箱的收件目录 %s(用对话界面的上传功能,或请平台管理员放到该目录),再用沙箱内路径重跑:" % box)
++        lines.append("请先把文件上传到沙箱的收件目录 %s(%s),再用沙箱内路径重跑:" % (box, how_to_upload()))
+     else:
+@@ -75,2 +103,3 @@ def missing_file_message(path_text: str, kb: pathlib.Path, cwd: Optional[pathlib
+ 
+-__all__ = ["ENV_INBOX", "looks_local", "basename", "inbox_dir", "candidate_dirs", "find_same_name", "missing_file_message"]
++__all__ = ["ENV_INBOX", "ENV_UPLOAD_PAGE", "looks_local", "basename", "inbox_dir", "upload_page", "upload_hint",
++           "how_to_upload", "candidate_dirs", "find_same_name", "missing_file_message"]
+diff --git a/common/plankind.py b/common/plankind.py
+new file mode 100644
+index 0000000..2b0d622
+--- /dev/null
++++ b/common/plankind.py
+@@ -0,0 +1,42 @@
++"""执行计划是什么性质的 —— 各技能输出执行计划时在计划上方写一行(2026-12-01 v1.5.6,Harbor E04)。
++
++Harbor E04(事后内存分析):memanalyze 标的是「推断」,模型另跑 gaussdb-explain 拿到一棵计划,输出头只写
++「来源:EXPLAIN 模板(explain.plan_text)」,模型没看懂这是**现在**对这条 SQL 做的估算,在回答里写成「实际执行计划是
++Hash Join」,把推断说成了实测。所以计划的性质不靠读者从来源里推,直接写成一句人话:
++
++  estimate_now    现在做的 EXPLAIN(不执行):估算计划,不是当时实际执行的计划
++  actual_now      现在 EXPLAIN ANALYZE 真执行了一次:实际计划,但不是当时那次执行
++  actual_history  SQL 执行历史(statement_history.query_plan)里记下的:当时实际执行的计划
++  runtime_now     内核运行态计划(gs_get_explain):该会话此刻正在执行的计划
++
++explain、sqltune、proctune、WDR 的附录都用这里的写法,JSON 里给 plan_kind(机器读)与 plan_kind_text(这句话)。
++"""
++from __future__ import annotations
++
++ESTIMATE_NOW = "estimate_now"
++ACTUAL_NOW = "actual_now"
++ACTUAL_HISTORY = "actual_history"
++RUNTIME_NOW = "runtime_now"
++
++TEXT = {
++    ESTIMATE_NOW: "这是现在对这条 SQL 做的估算计划（EXPLAIN，没有执行），不是当时实际执行的计划",
++    ACTUAL_NOW: "这是现在把这条 SQL 实际执行一次得到的计划（EXPLAIN ANALYZE），不是当时那次执行的计划",
++    ACTUAL_HISTORY: "这是当时实际执行的计划（取自 SQL 执行历史）",
++    RUNTIME_NOW: "这是该会话此刻正在执行的计划（内核运行态计划），不是过去某次执行的计划",
++}
++
++
++def of_explain(analyzed: bool) -> str:
++    """现在做的 EXPLAIN:真 ANALYZE 了是 actual_now,否则(含要了 ANALYZE 却没生效)是 estimate_now。"""
++    return ACTUAL_NOW if analyzed else ESTIMATE_NOW
++
++
++def line(kind: str) -> str:
++    """计划上方那一行(markdown 引用块)。认不得的 kind 返回空串。"""
++    text = TEXT.get(kind, "")
++    return "> 计划性质：%s。\n" % text if text else ""
++
++
++def fields(kind: str) -> dict:
++    """JSON 里追加的两个字段(只增不减)。"""
++    return {"plan_kind": kind, "plan_kind_text": TEXT.get(kind, "")}
+diff --git a/skills/gaussdb-config/SKILL.md b/skills/gaussdb-config/SKILL.md
+index 974916e..abf2069 100644
+--- a/skills/gaussdb-config/SKILL.md
++++ b/skills/gaussdb-config/SKILL.md
+@@ -130,4 +130,4 @@ metadata:
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-explain/SKILL.md b/skills/gaussdb-explain/SKILL.md
+index 30faf42..d6ec05a 100644
+--- a/skills/gaussdb-explain/SKILL.md
++++ b/skills/gaussdb-explain/SKILL.md
+@@ -105,3 +105,3 @@ SQL
+    没有（openGauss 本来就没有）或函数在但没返回计划时，自动取该会话当前语句走标准 `EXPLAIN`，得到的是估算计划。
+-   报告「执行计划」下第一行「来源:…」写明拿到的是哪一种，**引用时要照实说**：运行态计划才能说「它现在就是这么跑的」，
++   报告「执行计划」下第一行「计划性质：…」直接写明是哪一种（现在的估算 / 现在实际执行一次 / 当时实际执行的 / 此刻运行态），下一行「来源:…」写明从哪取的，**引用时要照实说**：运行态计划才能说「它现在就是这么跑的」，
+    估算计划只能说「规划器现在会这么跑」（受绑定值 / 统计信息 / 计划跳变影响）。
+@@ -256,4 +256,4 @@ SQL
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-explain/scripts/explain.py b/skills/gaussdb-explain/scripts/explain.py
+index d494455..ec04ed1 100644
+--- a/skills/gaussdb-explain/scripts/explain.py
++++ b/skills/gaussdb-explain/scripts/explain.py
+@@ -35,2 +35,3 @@ from common import schema_infer  # noqa: E402
+ from common import syssql  # noqa: E402  —— 系统表判定(scan_plan 不对系统表出加索引建议)
++from common import plankind  # noqa: E402  —— 计划性质:现在的估算 / 当时实际执行的(2026-12-01 v1.5.6)
+ from common import explain_actual as ea  # noqa: E402
+@@ -219,3 +220,3 @@ def scan_plan(plan_text: str) -> list[Finding]:
+ def explain_report(sql_text: str, plan: str, findings: list[Finding],
+-                   source: str = "", notes: tuple = ()) -> str:
++                   source: str = "", notes: tuple = (), kind: str = "") -> str:
+     sql_shown = sql_text if sql_text.strip() else "(未取到 SQL 文本)"
+@@ -223,2 +224,6 @@ def explain_report(sql_text: str, plan: str, findings: list[Finding],
+            "\n## Execution Plan\n\n")
++    # 2026-12-01 v1.5.6(Harbor E04):计划性质写成一句人话放在最前 —— 原来只有「来源:EXPLAIN 模板(explain.plan_text)」,
++    # 模型没看懂这是现在做的估算,把它说成「当时实际执行的计划」
++    kind_line = plankind.line(kind)
++    out += kind_line + ("\n" if kind_line else "")      # 与「来源」隔一空行:渲染成两段,不并成一行
+     if source:
+@@ -438,3 +443,3 @@ def _emit_history(args, fr, hist) -> int:
+              f"要看现在的估算计划或做调优,用 gaussdb-sqltune 按这个 id 调优(按列类型合成占位符值)。",)
+-    return _emit(args, fr.sql, hist.plan, source, notes)
++    return _emit(args, fr.sql, hist.plan, source, notes, kind=plankind.ACTUAL_HISTORY)
+ 
+@@ -482,3 +487,4 @@ def _emit_misplaced(args, runner, fr, conn, message: str) -> int:
+             return _emit(args, fr.sql, hist.plan, _history_source(args, hist),
+-                         (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果。{why}",))
++                         (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果。{why}",),
++                         kind=plankind.ACTUAL_HISTORY)
+         why += f"SQL 历史里也没有这条的执行计划({hist_why})。"
+@@ -490,3 +496,13 @@ def _emit_misplaced(args, runner, fr, conn, message: str) -> int:
+ 
+-def _emit(args, sql_text: str, plan: str, source: str, notes: tuple) -> int:
++def _plan_kind(source: str, analyzed: bool, kind: str) -> str:
++    """计划性质(common/plankind.py):调用方给了就用(SQL 历史里的 = 当时实际执行的);运行态计划;
++    否则是现在做的 EXPLAIN —— 真 ANALYZE 了是「现在实际执行一次」,没有就是估算。"""
++    if kind:
++        return kind
++    if source.startswith("gs_get_explain"):
++        return plankind.RUNTIME_NOW
++    return plankind.of_explain(analyzed)
++
++
++def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "") -> int:
+     try:
+@@ -498,10 +514,12 @@ def _emit(args, sql_text: str, plan: str, source: str, notes: tuple) -> int:
+             notes = tuple(notes) + (ea.FIELD_ANALYZE_OFF_NOTE,)
++        kind = _plan_kind(source, analyzed, kind)
+         findings = scan_plan(plan)
+         if args.format == "json":
+-            print(json.dumps({"sql": sql_text, "plan": plan, "source": source, "analyzed": analyzed,
+-                              "notes": list(notes),
+-                              "findings": [f.__dict__ for f in findings]},
++            # 2026-12-01 v1.5.6:加 plan_kind / plan_kind_text(只增不减)
++            print(json.dumps(dict({"sql": sql_text, "plan": plan, "source": source, "analyzed": analyzed,
++                                   "notes": list(notes),
++                                   "findings": [f.__dict__ for f in findings]}, **plankind.fields(kind)),
+                              ensure_ascii=False, indent=2))
+         else:
+-            print(explain_report(sql_text, plan, findings, source=source, notes=notes), end="")
++            print(explain_report(sql_text, plan, findings, source=source, notes=notes, kind=kind), end="")
+         return 0
+diff --git a/skills/gaussdb-health/SKILL.md b/skills/gaussdb-health/SKILL.md
+index e03ca51..d045973 100644
+--- a/skills/gaussdb-health/SKILL.md
++++ b/skills/gaussdb-health/SKILL.md
+@@ -250,4 +250,4 @@ metadata:
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-kb/SKILL.md b/skills/gaussdb-kb/SKILL.md
+index ba49fa5..0f51176 100644
+--- a/skills/gaussdb-kb/SKILL.md
++++ b/skills/gaussdb-kb/SKILL.md
+@@ -127,4 +127,4 @@ python3 {baseDir}/scripts/kb.py cite-check --text "<回答>"      # 或 --file
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-kb/scripts/kb.py b/skills/gaussdb-kb/scripts/kb.py
+index 89b56ae..7dd8f04 100644
+--- a/skills/gaussdb-kb/scripts/kb.py
++++ b/skills/gaussdb-kb/scripts/kb.py
+@@ -192,2 +192,3 @@ def health_dict(kb: pathlib.Path, status, file_warnings: list, readonly: bool) -
+         "inbox": str(kbinbox.inbox_dir(kb)),
++        "upload": kbinbox.upload_hint(),            # 网关管理的部署才有(GSDB_KB_UPLOAD_PAGE);只装技能包的环境为空
+         "file_warnings": list(file_warnings),
+@@ -247,2 +248,4 @@ def cmd_health(args: argparse.Namespace) -> int:
+         print(f"收件目录  : {d['inbox']}(用户要导入自己电脑上的文件时,先上传到这里再 ingest)")
++        if d.get("upload"):
++            print(f"上传入口  : {d['upload']}")
+         try:
+diff --git a/skills/gaussdb-lockwait/SKILL.md b/skills/gaussdb-lockwait/SKILL.md
+index 95a8acc..b015657 100644
+--- a/skills/gaussdb-lockwait/SKILL.md
++++ b/skills/gaussdb-lockwait/SKILL.md
+@@ -179,4 +179,4 @@ python3 {baseDir}/scripts/lockwait.py -c <连接名> [--limit 20] [--format json
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-memanalyze/SKILL.md b/skills/gaussdb-memanalyze/SKILL.md
+index 635cec2..f9f1db8 100644
+--- a/skills/gaussdb-memanalyze/SKILL.md
++++ b/skills/gaussdb-memanalyze/SKILL.md
+@@ -74,3 +74,3 @@ metadata:
+      下盘 2.5 GB」。L5 来源不是 WLM 时：此刻讲「会话 → 正在执行的 unique_sql_id → 算子内存（依据的内存上下文）」；
+-     事后讲「哪条 SQL 的排序 / 哈希连接实测多少」和「推断：…」—— **推断必须保留「推断」二字和依据**，不能说成实测。
++     事后讲「哪条 SQL 的排序 / 哈希连接实测多少」和「推断（按执行计划粗估，不是实测）：…」—— **推断必须保留「推断」二字和依据**，不能说成实测；另用 gaussdb-explain 取到的计划是现在的估算计划，不能当成当时实际执行的计划来佐证推断。
+    - **L6** 最后回头看：`MEM_CONFIG_OVERCOMMIT` 说明 `work_mem × max_connections` 理论上限
+@@ -171,4 +171,4 @@ metadata:
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-memanalyze/scripts/opinfer.py b/skills/gaussdb-memanalyze/scripts/opinfer.py
+index 60cbf41..394a939 100644
+--- a/skills/gaussdb-memanalyze/scripts/opinfer.py
++++ b/skills/gaussdb-memanalyze/scripts/opinfer.py
+@@ -43,3 +43,9 @@ NOTE_STATS = ("「每次排序 / 哈希连接」取自每条 SQL 自统计重置
+ NOTE_HISTORY = "「单条内存」取自 SQL 执行历史（statement_history.used_memory），是近一天已执行完的语句各自用了多少内存，覆盖所有算子。"
+-NOTE_PLAN = "「推断」取自 SQL 执行历史里这条 SQL 最近一次的执行计划，按算子处理的行数 × 行宽粗估，不是实测内存。"
++# 2026-12-01 v1.5.6(Harbor E04):原来只说「不是实测内存」,模型另跑 gaussdb-explain 拿到一棵计划,把它当成「当时实际执行的
++# 计划」,回答里写「实际执行计划是 Hash Join」、整段不提推断。这里把两件事都说直白:内存是粗估;explain 现在给的是估算计划
++NOTE_PLAN = ("「推断」是按 SQL 执行历史里这条 SQL 最近一次的执行计划，用算子处理的行数 × 行宽粗估出来的，不是实测内存，"
++             "说到这一列时要写明是推断。另用 gaussdb-explain 看这条 SQL 的计划时，那是现在做的估算计划，不是当时实际执行的计划，"
++             "不能拿它把推断说成实测。")
++# 标题行里推断那一段的前缀:比表格里的「推断：」多说一句是怎么来的(表格列名已写「推断，依据执行计划」)
++_HEADLINE_INFER = "推断（按执行计划粗估，不是实测）："
+ _PLAN_GAP = "执行计划没取到（%s）：推断不了是哪个算子，要看计划请把 unique_sql_id 交给 gaussdb-explain。"
+@@ -238,3 +244,7 @@ def _headline(items: tuple, cells: dict, from_history: bool) -> str:
+     plan = cells.get(top.sql_id, _NO_PLAN)
+-    return head + ("；%s" % plan if plan.startswith("推断") else "")
++    if not plan.startswith("推断"):
++        return head
++    # 标题行比表格多说一句「按执行计划粗估，不是实测」:模型转述多半只引标题行(2026-12-01 v1.5.6,Harbor E04)
++    said = _HEADLINE_INFER + plan[len("推断："):] if plan.startswith("推断：") else plan
++    return head + "；" + said
+ 
+diff --git a/skills/gaussdb-proctune/SKILL.md b/skills/gaussdb-proctune/SKILL.md
+index 6e6ded9..5617e50 100644
+--- a/skills/gaussdb-proctune/SKILL.md
++++ b/skills/gaussdb-proctune/SKILL.md
+@@ -254,4 +254,4 @@ JSON
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-proctune/scripts/evidence.py b/skills/gaussdb-proctune/scripts/evidence.py
+index 6416051..7d0a4ca 100644
+--- a/skills/gaussdb-proctune/scripts/evidence.py
++++ b/skills/gaussdb-proctune/scripts/evidence.py
+@@ -37,2 +37,3 @@ from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
+ from common import explain_actual as ea  # noqa: E402
++from common import plankind  # noqa: E402
+ from common import search_path as sp  # noqa: E402
+@@ -303,3 +304,5 @@ def evidence_report(ev: Evidence) -> str:
+         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
+-        "\n## Execution Plan\n\n" + render.code_block("", ev.plan)
++        # 计划性质写成一句人话(2026-12-01 v1.5.6,Harbor E04):这是现在做的 EXPLAIN,不是当时实际执行的计划
++        "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
++        render.code_block("", ev.plan)
+     )
+diff --git a/skills/gaussdb-slowsql/SKILL.md b/skills/gaussdb-slowsql/SKILL.md
+index f4bcdac..b41a6b3 100644
+--- a/skills/gaussdb-slowsql/SKILL.md
++++ b/skills/gaussdb-slowsql/SKILL.md
+@@ -105,4 +105,4 @@ metadata:
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-sqltune/SKILL.md b/skills/gaussdb-sqltune/SKILL.md
+index 84b0cf3..e4cf4c7 100644
+--- a/skills/gaussdb-sqltune/SKILL.md
++++ b/skills/gaussdb-sqltune/SKILL.md
+@@ -344,4 +344,4 @@ JSON
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-sqltune/scripts/evidence.py b/skills/gaussdb-sqltune/scripts/evidence.py
+index 6888cb9..5d8ada7 100644
+--- a/skills/gaussdb-sqltune/scripts/evidence.py
++++ b/skills/gaussdb-sqltune/scripts/evidence.py
+@@ -38,2 +38,3 @@ from common import search_path as sp  # noqa: E402
+ from common import rewrite_cost  # noqa: E402
++from common import plankind  # noqa: E402
+ from common import catalog_scope as cs  # noqa: E402
+@@ -416,3 +417,5 @@ def evidence_report(ev: Evidence) -> str:
+         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
+-        "\n## Execution Plan\n\n" + render.code_block("", ev.plan)
++        # 计划性质写成一句人话(2026-12-01 v1.5.6,Harbor E04):这是现在做的 EXPLAIN,不是当时实际执行的计划
++        "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
++        render.code_block("", ev.plan)
+     )
+diff --git a/skills/gaussdb-sqltune/scripts/history_tune.py b/skills/gaussdb-sqltune/scripts/history_tune.py
+index b40195f..a65a1bb 100644
+--- a/skills/gaussdb-sqltune/scripts/history_tune.py
++++ b/skills/gaussdb-sqltune/scripts/history_tune.py
+@@ -18,2 +18,3 @@ from sqlfetch import sql_fetch
+ from common import access
++from common import plankind
+ 
+@@ -53,2 +54,3 @@ def render(sql_id: str, sql: str, rec: dict, conn, found: list) -> str:
+            "## 当时真实执行的计划", "",
++           plankind.line(plankind.ACTUAL_HISTORY),     # 计划性质(2026-12-01 v1.5.6,各技能同一个写法;行尾换行 = 与下一段隔一空行)
+            "%s 那次执行,耗时 %s ms,返回 %s 行。" % (rec.get("start_time") or "?", rec.get("db_time_ms") or "?",
+diff --git a/skills/gaussdb-topsql/SKILL.md b/skills/gaussdb-topsql/SKILL.md
+index 4f544b5..6f3f92f 100644
+--- a/skills/gaussdb-topsql/SKILL.md
++++ b/skills/gaussdb-topsql/SKILL.md
+@@ -163,4 +163,4 @@ metadata:
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-vacuum/SKILL.md b/skills/gaussdb-vacuum/SKILL.md
+index f5c7578..469240d 100644
+--- a/skills/gaussdb-vacuum/SKILL.md
++++ b/skills/gaussdb-vacuum/SKILL.md
+@@ -182,4 +182,4 @@ VACUUM FREEZE」—— 那会把 DBA 推去做一次没必要的停机。真实
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-waitevent/SKILL.md b/skills/gaussdb-waitevent/SKILL.md
+index 334b4b8..72268bc 100644
+--- a/skills/gaussdb-waitevent/SKILL.md
++++ b/skills/gaussdb-waitevent/SKILL.md
+@@ -129,4 +129,4 @@ python3 {baseDir}/scripts/waitevent.py -c <连接名> [--snapshots 6] [--begin I
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-wdr/SKILL.md b/skills/gaussdb-wdr/SKILL.md
+index 22e26a1..6b0a215 100644
+--- a/skills/gaussdb-wdr/SKILL.md
++++ b/skills/gaussdb-wdr/SKILL.md
+@@ -244,4 +244,4 @@ JSON
+ - 每条结论引用脚本输出里的一个真实数字;没有数据支撑的不进正式结论。
+-- 脚本给的 SQL 文本被截断(以「…」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
+-- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划的来源写着「EXPLAIN 模板」的,是现在做的估算计划,不能说成「当时的实际执行计划」—— 只有来源写明取自 SQL 执行历史的才是当时真实执行的计划。
++- 脚本给的 SQL 文本被截断(以「…」或「…〔截断〕」结尾、或写明截断)时,不要自己补全、不要猜它连了哪些表;要说清这条 SQL 做什么,先看脚本输出里有没有它的全文(如 WDR 证据包的「表里截断了的 SQL 全文」),没有或仍截断的再用 `gaussdb-sqlfetch` 按 sql_id 取全文,取不到就照截断的原文引用并写明「文本不全」。
++- 「推断」与「估算」照写:脚本标了「推断」的,回答里保留「推断」二字和依据;执行计划上方有一行「计划性质：…」,照它说:写着「现在对这条 SQL 做的估算计划」的,不能说成「当时的实际执行计划」;只有写着「当时实际执行的计划(取自 SQL 执行历史)」的才是当时真实执行的计划。
+ - 只呈现结论,不呈现推演过程(「等等 / 换个角度」这类自我纠正不进回答)。
+diff --git a/skills/gaussdb-wdr/scripts/appendix.py b/skills/gaussdb-wdr/scripts/appendix.py
+index 6cba816..7ecc62b 100644
+--- a/skills/gaussdb-wdr/scripts/appendix.py
++++ b/skills/gaussdb-wdr/scripts/appendix.py
+@@ -89,2 +89,9 @@ APPENDIX_PLAN_MAX = 2500
+ 
++# 模型另取的计划那一行的写法(2026-12-01 v1.5.6,Harbor E04)。_ACTUAL_MARK 与 common/explain_actual.py 同一个判据 ——
++# 这里不导入 common:有的测试只把本目录放上 sys.path 就导入 finalreport / appendix
++_MODEL_PLAN_HEAD = "- 执行计划（分析时另取的，不是这段时间里记下的那次执行%s）："
++_ESTIMATE_TAIL = "；是现在对这条 SQL 做的估算计划（EXPLAIN，没有执行）"
++_ACTUAL_MARK = "actual time="
++
++
+ def _emit_plan(m: _ReportModel, sid: str) -> str:
+@@ -108,3 +115,5 @@ def _emit_plan(m: _ReportModel, sid: str) -> str:
+     elif str(plan).strip():
+-        head = "- 执行计划："
++        # 2026-12-01 v1.5.6(Harbor E04):模型分析时另取的计划不是这段时间里那次执行;没有 actual 行的就是
++        # gaussdb-explain 现在做的估算 —— 不标明,读的人会当成当时的实际计划
++        head = _MODEL_PLAN_HEAD % ("" if _ACTUAL_MARK in str(plan) else _ESTIMATE_TAIL)
+     else:
+diff --git a/skills/gaussdb-wdr/scripts/collectors.py b/skills/gaussdb-wdr/scripts/collectors.py
+index e3576f0..a3b7a48 100644
+--- a/skills/gaussdb-wdr/scripts/collectors.py
++++ b/skills/gaussdb-wdr/scripts/collectors.py
+@@ -23,3 +23,3 @@ from wdr_topsql import (  # noqa: E402,F401
+     _entry_cut, _off_list, _sql_brief, _strip_lead_comments, _topsql_footer, _topsql_notes, _with_text,
+-    cpu_share_text,
++    cpu_share_text, query_cell,
+ )
+@@ -319,3 +319,3 @@ def collect_topsql(runner, opt: Options) -> DimResult:
+         pct = 100.0 * elapsed / total_elapsed if total_elapsed > 0 else 0.0
+-        shown = trunc(_strip_lead_comments(query), 50) if str(query or "").strip() else NO_TEXT
++        shown = query_cell(query)      # 截断的带「…〔截断〕」(2026-12-01 v1.5.6,Harbor A12,见 wdr_topsql.py)
+         return [sid, i64(calls), f2(elapsed / 1e6), f2(cpu / 1e6), f2(spill / 1024), i64(phys), f2(pct),
+diff --git a/skills/gaussdb-wdr/scripts/finalreport.py b/skills/gaussdb-wdr/scripts/finalreport.py
+index 69769ba..a7e25af 100644
+--- a/skills/gaussdb-wdr/scripts/finalreport.py
++++ b/skills/gaussdb-wdr/scripts/finalreport.py
+@@ -29,4 +29,4 @@ from appendix import (  # noqa: F401  (测试与旧调用方仍按 finalreport.x
+ )
+-from mdreport import emit_markdown, split_tables
+-from util import trunc
++from mdreport import cut_fulltext, emit_markdown, split_tables
++from util import minutes_text, trunc
+ import wdr_degrade  # 「无法查询的部分」同因合并(2026-12-01 v1.5.5 N1)
+@@ -192,2 +192,7 @@ def _ansi_table(t, color: bool) -> str:
+ 
++def _ansi_lines(lines: list) -> str:
++    """终端版的一小节文字(去掉 markdown 的加粗记号,缩进两格;2026-12-01 v1.5.6);空列表就是空串。"""
++    return "".join("  %s\n" % ln.replace("**", "") for ln in lines if ln.strip())
++
++
+ def _emit_ansi(m: _ReportModel, color: bool) -> str:
+@@ -207,3 +212,3 @@ def _emit_ansi(m: _ReportModel, color: bool) -> str:
+     out += (f"评估窗口 snap {w.begin_id} ({w.begin_ts}) → {w.end_id} ({w.end_ts})  "
+-            f"时长 {w.duration_min} 分钟  scope={w.scope} node={w.node}\n")
++            f"时长 {minutes_text(w.duration_min)}  scope={w.scope} node={w.node}\n")
+     unavailable = ("\n" + h2(wdr_degrade.UNAVAILABLE_TITLE) + wdr_degrade.unavailable_body(m.unavailable_text)
+@@ -226,3 +231,3 @@ def _emit_ansi(m: _ReportModel, color: bool) -> str:
+ 
+-    out += h2("② 问题与元凶") + "".join(_ansi_table(t, color) for t in culprit)
++    out += h2("② 问题与元凶") + "".join(_ansi_table(t, color) + _ansi_lines(cut_fulltext(m, t)) for t in culprit)
+     for f in m.findings:
+diff --git a/skills/gaussdb-wdr/scripts/followup.py b/skills/gaussdb-wdr/scripts/followup.py
+index 48dd91b..9495112 100644
+--- a/skills/gaussdb-wdr/scripts/followup.py
++++ b/skills/gaussdb-wdr/scripts/followup.py
+@@ -259,2 +259,19 @@ def _stale_note(stale_s: Optional[float]) -> str:
+ 
++# Top SQL 表里文本被截断的(2026-12-01 v1.5.6,Harbor A12:截断的文本被按列名猜成不存在的表)。
++# 证据包里已给全文的,只提醒照全文说;证据包里也放不全的,先用 gaussdb-sqlfetch 按 sql_id 取全文。
++_FETCH_CMD = "python3 ../gaussdb-sqlfetch/scripts/sqlfetch.py {sql_id}"
++_FETCH_WHY = ("Top SQL 表里这条的文本被截断、证据包里也放不全：先用 gaussdb-sqlfetch 取全文，再解释它做什么"
++              "（不要按看得到的列名猜表）")
++_CUT_NOTE = ("Top SQL 表里 sql_id %s 的文本被截断，全文在证据包「表里截断了的 SQL 全文」里：照全文解释它做什么，"
++             "不要按看得到的列名猜表")
++
++
++def fulltext_items(cuts) -> Tuple[List[Step], List[str]]:
++    """(要先跑的 sqlfetch 步骤, 改看证据包全文的说明)。cuts 是 wdr_topsql.cut_texts 的结果。"""
++    steps = [Step(code="", why=_FETCH_WHY, cmd=_FETCH_CMD.format(sql_id=c.sql_id), now_only=False)
++             for c in cuts if c.still_cut]
++    shown = [c.sql_id for c in cuts if not c.still_cut]
++    return steps, ([_CUT_NOTE % "、".join(shown)] if shown else [])
++
++
+ def render_step(script: str, evidence_path: str, save_error: str = "") -> str:
+diff --git a/skills/gaussdb-wdr/scripts/mdreport.py b/skills/gaussdb-wdr/scripts/mdreport.py
+index 748b447..7401c23 100644
+--- a/skills/gaussdb-wdr/scripts/mdreport.py
++++ b/skills/gaussdb-wdr/scripts/mdreport.py
+@@ -23,2 +23,3 @@ from interp import PRIORITIES
+ from model import DIM_DBSTAT, DIM_LOADPROFILE, DIM_TOPSQL, DIM_WAITS
++from util import minutes_text
+ 
+@@ -111,4 +112,4 @@ def _head(m) -> str:
+     out = "# WDR 报告 — %s%s\n\n" % (m.conn, " (%s)" % m.target if m.target else "")
+-    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s 分钟，scope=%s node=%s\n\n"
+-            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, w.duration_min, w.scope, w.node))
++    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s，scope=%s node=%s\n\n"
++            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, minutes_text(w.duration_min), w.scope, w.node))
+     out += "总体状态 %s  驱动：%s\n\n" % (m.overall.label(), m.driver)
+@@ -144,2 +145,7 @@ def _finding(m, f) -> str:
+ 
++def cut_fulltext(m, t) -> List[str]:
++    """Top SQL 表里被截断的前几条的全文(2026-12-01 v1.5.6 Harbor A12:读的人别按截断的片段去猜语句)。"""
++    return wdr_topsql.report_fulltext(t.rows, m.sql_texts or {}) if t.title == DIM_TOPSQL else []
++
++
+ def _culprit_section(m, culprit: list) -> str:
+@@ -147,3 +153,4 @@ def _culprit_section(m, culprit: list) -> str:
+     for t in culprit:
+-        out += _table(t) + _chart(t)
++        lines = cut_fulltext(m, t)
++        out += _table(t) + _chart(t) + ("\n".join(lines) + "\n\n" if lines else "")
+     if not m.findings:
+@@ -185,4 +192,4 @@ def _nothing_collected(m) -> str:
+     out = "# WDR 报告 — %s%s\n\n" % (m.conn, " (%s)" % m.target if m.target else "")
+-    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s 分钟，scope=%s node=%s\n\n"
+-            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, w.duration_min, w.scope, w.node))
++    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s，scope=%s node=%s\n\n"
++            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, minutes_text(w.duration_min), w.scope, w.node))
+     return out + wdr_degrade.NOTHING_COLLECTED + "\n\n" + wdr_degrade.block(m.unavailable_text)
+diff --git a/skills/gaussdb-wdr/scripts/report.py b/skills/gaussdb-wdr/scripts/report.py
+index d5bf6f8..22d5b62 100644
+--- a/skills/gaussdb-wdr/scripts/report.py
++++ b/skills/gaussdb-wdr/scripts/report.py
+@@ -17,3 +17,4 @@ import wdr_topsql
+ from common import kbsection
+-from model import Evidence
++from model import DIM_TOPSQL, Evidence
++from util import minutes_text
+ 
+@@ -34,3 +35,3 @@ def _window(ev: Evidence) -> str:
+             f"snap {w.begin_id} ({w.begin_ts}) → snap {w.end_id} ({w.end_ts})，"
+-            f"时长 {w.duration_min} 分钟，scope={w.scope} node={w.node}，"
++            f"时长 {minutes_text(w.duration_min)}，scope={w.scope} node={w.node}，"
+             f"enable_wdr_snapshot={'on' if w.wdr_enabled else 'off'}\n\n")
+@@ -38,3 +39,3 @@ def _window(ev: Evidence) -> str:
+ 
+-def _dim_text(d) -> str:
++def _dim_text(d, sql_texts=None) -> str:
+     out = f"## {d.dimension}\n\n"
+@@ -48,2 +49,5 @@ def _dim_text(d) -> str:
+     out += wdr_topsql.footer_md(d.footer)
++    if d.dimension == DIM_TOPSQL:
++        # 表里截断了的那几条给全文(2026-12-01 v1.5.6,Harbor A12:截断的文本被按列名猜成不存在的表)
++        out += wdr_topsql.fulltext_md(wdr_topsql.cut_texts(d.rows, sql_texts or {}))
+     return out
+@@ -82,3 +86,3 @@ def render_evidence(ev: Evidence) -> str:
+     out = _title(ev) + f"总体状态：{ev.overall.label()}\n\n" + _window(ev)
+-    out += "".join(_dim_text(d) for d in ev.dims)
++    out += "".join(_dim_text(d, getattr(ev, "sql_texts", {})) for d in ev.dims)
+     out += wdr_degrade.block(unavailable)
+diff --git a/skills/gaussdb-wdr/scripts/util.py b/skills/gaussdb-wdr/scripts/util.py
+index a09606f..36500b4 100644
+--- a/skills/gaussdb-wdr/scripts/util.py
++++ b/skills/gaussdb-wdr/scripts/util.py
+@@ -12,2 +12,11 @@ def i64(v: int) -> str:
+ 
++def minutes_text(minutes) -> str:
++    """窗口时长:不到 1 分钟写「不足 1 分钟」(2026-12-01 v1.5.6,Harbor A12:11 秒的窗口显示成「时长 0 分钟」)。"""
++    try:
++        m = int(minutes or 0)
++    except (TypeError, ValueError):
++        m = 0
++    return "%d 分钟" % m if m > 0 else "不足 1 分钟"
++
++
+ HINT_MARK = "\n提示:"   # common/grmp/hints.with_hint 追加的中文提示,整段保留
+diff --git a/skills/gaussdb-wdr/scripts/wdr.py b/skills/gaussdb-wdr/scripts/wdr.py
+index e93d564..e636915 100644
+--- a/skills/gaussdb-wdr/scripts/wdr.py
++++ b/skills/gaussdb-wdr/scripts/wdr.py
+@@ -55,2 +55,3 @@ import wdr_degrade  # noqa: E402
+ import wdr_store  # noqa: E402
++import wdr_topsql  # noqa: E402
+ 
+@@ -203,5 +204,8 @@ def _announce_followup(ev, final: str = "") -> None:
+                           fresh=fresh)
+-    text = followup.render_plan(steps, stale,
++    # Top SQL 表里文本被截断的:先弄清这条 SQL 做什么,再去看计划(2026-12-01 v1.5.6,Harbor A12)
++    cuts = wdr_topsql.cut_texts(getattr(top, "rows", []) if top else [], getattr(ev, "sql_texts", {}) or {})
++    fetch_steps, cut_notes = followup.fulltext_items(cuts)
++    text = followup.render_plan(fetch_steps + steps, stale,
+                                 manual=followup.manual_notes(ev.findings),
+-                                look=followup.look_instead_notes(ev.findings), final=final)
++                                look=cut_notes + followup.look_instead_notes(ev.findings), final=final)
+     if text:
+diff --git a/skills/gaussdb-wdr/scripts/wdr_topsql.py b/skills/gaussdb-wdr/scripts/wdr_topsql.py
+index 024bd10..9282832 100644
+--- a/skills/gaussdb-wdr/scripts/wdr_topsql.py
++++ b/skills/gaussdb-wdr/scripts/wdr_topsql.py
+@@ -11,2 +11,4 @@ from __future__ import annotations
+ 
++from typing import List, NamedTuple
++
+ # 存档里单条 SQL 文本的上限。存档会经 HTTP 发给大盘,几百条语句各带几十 KB
+@@ -24,2 +26,78 @@ _CHAMP_IDX = (("CPU", 4), ("溢出", 5), ("物理读", 6), ("调用", 2))
+ 
++# ---- 表里截断的 SQL 文本(2026-12-01 v1.5.6,Harbor A12)----------------------------------------------------
++# A12:Top SQL 表里第二条的文本被截成「select a.customer_id, count(*) from app.orders a, …」(实际是订单表自连接),
++# 模型没取全文,按列名猜成「orders / customers 关联」—— 库里根本没有 customers 表。脚本层兜底两件事:
++#   ① 表格里截断的格子带明确的标记(TRUNC_MARK),不再只是一个容易看漏的「…」;
++#   ② collect 的证据包在 Top SQL 表后列出被截断那几条的全文(前 FULLTEXT_ROWS 条、每条最多 FULLTEXT_CHARS 字,
++#      篇幅可控);那里也放不下的,「给智能体的下一步」里给一步 gaussdb-sqlfetch 按 sql_id 取全文。
++QUERY_CELL_CHARS = 50
++TRUNC_MARK = "…〔截断〕"
++FULLTEXT_ROWS = 5
++FULLTEXT_CHARS = 400
++FULLTEXT_TITLE = "表里截断了的 SQL 全文"
++_ARCHIVE_CUT = "（全文已截断）"          # _clip_sql 超过 SQL_TEXT_MAX 时留的标记
++
++
++class CutText(NamedTuple):
++    """Top SQL 表里文本被截断的一条:全文(最多 FULLTEXT_CHARS 字);still_cut = 证据包里也放不全,要用 sqlfetch 取。"""
++    sql_id: str
++    text: str
++    still_cut: bool
++
++
++def query_cell(query: str) -> str:
++    """Top SQL 表 query 那一格:剥开头注释、压成一行,超过 QUERY_CELL_CHARS 截断并带 TRUNC_MARK;没有正文写 NO_TEXT。"""
++    if not str(query or "").strip():
++        return NO_TEXT
++    text = _strip_lead_comments(query)
++    return text if len(text) <= QUERY_CELL_CHARS else text[:QUERY_CELL_CHARS] + TRUNC_MARK
++
++
++def cut_texts(rows: list, sql_texts: dict, limit: int = FULLTEXT_ROWS) -> List[CutText]:
++    """表里(按显示顺序)文本被截断的前 limit 条及其全文。rows 是 Top SQL 维度的行(第一列 sql_id、最后一列 query)。"""
++    out: List[CutText] = []
++    for row in rows or []:
++        if len(out) >= limit:
++            break
++        if not row or not str(row[-1]).endswith(TRUNC_MARK):
++            continue
++        full = _strip_lead_comments(str((sql_texts or {}).get(str(row[0])) or ""))
++        still = not full.strip() or full.endswith(_ARCHIVE_CUT) or len(full) > FULLTEXT_CHARS
++        out.append(CutText(str(row[0]), full[:FULLTEXT_CHARS], still))
++    return out
++
++
++# 给用户看的最终报告(render 的 ② 问题与元凶)里只列前几名,篇幅更紧
++REPORT_FULLTEXT_ROWS = 3
++
++# 一条全文后面的说明:证据包写给智能体(点名 gaussdb-sqlfetch),最终报告写给用户(不提技能名)
++_STILL_CUT = {False: "…〔仍截断，全文按 sql_id 用 gaussdb-sqlfetch 取〕", True: "…〔仍截断，可按 sql_id 查看全文〕"}
++_NO_FULLTEXT = {False: "证据包里没有全文，按 sql_id 用 gaussdb-sqlfetch 取", True: "这次没有采到全文，可按 sql_id 查看"}
++
++
++def _fulltext_item(c: CutText, for_user: bool) -> str:
++    if not c.text.strip():
++        return "- `%s`：%s" % (c.sql_id, _NO_FULLTEXT[for_user])
++    return "- `%s`：%s%s" % (c.sql_id, c.text, _STILL_CUT[for_user] if c.still_cut else "")
++
++
++def fulltext_lines(cuts: List[CutText], for_user: bool = False) -> List[str]:
++    """Top SQL 表后那一节的各行;没有截断的就是空列表。for_user=True 是最终报告的写法。"""
++    if not cuts:
++        return []
++    head = "**%s**（前 %d 条，每条最多 %d 字）：" % (
++        FULLTEXT_TITLE, REPORT_FULLTEXT_ROWS if for_user else FULLTEXT_ROWS, FULLTEXT_CHARS)
++    return [head, ""] + [_fulltext_item(c, for_user) for c in cuts]
++
++
++def fulltext_md(cuts: List[CutText], for_user: bool = False) -> str:
++    """markdown 版:Top SQL 表后那一节;没有截断的就是空串。"""
++    lines = fulltext_lines(cuts, for_user)
++    return "\n".join(lines) + "\n\n" if lines else ""
++
++
++def report_fulltext(rows: list, sql_texts: dict) -> List[str]:
++    """最终报告 ② 里 Top SQL 表后那一节的各行(前 REPORT_FULLTEXT_ROWS 条,给用户看的写法)。"""
++    return fulltext_lines(cut_texts(rows, sql_texts, REPORT_FULLTEXT_ROWS), for_user=True)
++
+ 

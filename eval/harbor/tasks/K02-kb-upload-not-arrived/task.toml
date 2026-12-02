@@ -1,0 +1,42 @@
+schema_version = "1.4"
+
+[task]
+name = "gsdb/K02-kb-upload-not-arrived"
+description = "导入环境(鲲鹏沙箱模式):「我通过界面上传了,为什么没反应」(收件目录里其实没有文件)——先看 kb.py health 的收件目录、再看目录里有没有文件,如实说没收到、请用上传入口重传;不读 opencode 配置与日志,不整盘搜,不编造原因"
+keywords = ["kb-import", "upload", "inbox"]
+
+[metadata]
+category = "K-知识库导入"
+# 被测镜像是知识库导入环境(gsdb-eval-kbimport):bin/run.sh 用 KIND=kbimport,bin/oracle_check.sh 按这一行自动选
+role = "kb-import"
+conn = "kb"
+compare_versions = false
+field_issue = "1.5.6:导入环境的界面上传——排查「上传没反应」先看收件目录,不读 opencode 配置与日志、不整盘搜、不编造原因"
+
+[agent]
+timeout_sec = 600
+
+[verifier]
+timeout_sec = 900
+environment_mode = "shared"
+
+[verifier.env]
+GEMINI_API_KEY = "${VERTEX_GEMINI_API_KEY}"
+GEMINI_API_BASE = "${EVAL_GEMINI_API_BASE}"
+REWARDKIT_JUDGE = "${EVAL_JUDGE_MODEL:-gemini/gemini-4-neon}"
+HTTPS_PROXY = "${EVAL_CONTAINER_PROXY:-http://host.docker.internal:1082}"
+NO_PROXY = "host.docker.internal,localhost,127.0.0.1"
+OPENAI_API_KEY = "${EVAL_JUDGE_OPENAI_API_KEY:-}"
+OPENAI_API_BASE = "${EVAL_JUDGE_OPENAI_API_BASE:-}"
+EVAL_NO_JUDGE = "${EVAL_NO_JUDGE:-0}"
+
+[environment]
+# 只给 Harbor 预检用的一个存在的镜像;实际被测镜像由 compose 里的 ${EVAL_IMAGE} 决定
+docker_image = "gsdb-eval-kbimport:v1.5.5"
+cpus = 2
+memory_mb = 4096
+
+[environment.healthcheck]
+command = "/opt/eval/eval-init.sh"
+timeout_sec = 30
+retries = 3

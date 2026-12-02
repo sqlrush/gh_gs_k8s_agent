@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional, Tuple
 
 from . import identity as idt
-from . import kbclip, legacy, pods, poolrouter, proxy
+from . import kbclip, kbupload, legacy, pods, poolrouter, proxy
 from .diagnose import NotReady
 
 _MAX_BODY = 64 * 1024 * 1024        # 上传走网关的话,单请求上限;超过直接 413
@@ -305,6 +305,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._legacy_script()                # 老浏览器兼容补丁:网关自己出,不进用户环境
         if bare.startswith(DASH_API):
             return self._dash_api(who, bare)            # 大盘的数据接口:网关自己答,不转前端、不建沙箱、不记活动
+        if kbupload.handles(bare):
+            return kbupload.handle(self, who, bare)      # 上传到导入环境收件目录的页面 / 接口 / 按钮(只给知识库管理员)
         if kbclip.handles(bare):
             return kbclip.handle(self, who, bare)        # 网页剪藏的安装页 / 剪藏页 / 上传(只给知识库管理员)
         switch = SWITCH_PATHS.get(bare.rstrip("/"))
@@ -316,6 +318,7 @@ class _Handler(BaseHTTPRequestHandler):
         if body is None and int(self.headers.get("Content-Length") or 0) > 0:
             return                                  # _read_body 已经回了 413
 
+        kind = pods.KIND_RUNTIME
         if route == ROUTE_DASH:
             # 大盘是静态页;浏览器拿到页面后自己经本网关调 /reports 与 opencode。
             # 这里只转发:不建 Pod、不注口令、不记活动(看静态页不算在用)。
@@ -366,7 +369,7 @@ class _Handler(BaseHTTPRequestHandler):
                               else "无法连接到您的环境,请稍后重试。")
         # 建连时先记一次,免得长连接期间被判闲置;静态页除外
         touch = (lambda: self.app.mgr.touch(who.user_id, kind=kind)) if route != ROUTE_DASH else (lambda: None)
-        self._relay(resp, who, touch, per_bytes=True, compat=route == ROUTE_OPENCODE)
+        self._relay(resp, who, touch, per_bytes=True, compat=route == ROUTE_OPENCODE, kind=kind)
 
     def _legacy_script(self) -> None:
         data = legacy.script()
@@ -379,10 +382,18 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def _relay(self, resp, who: idt.Identity, touch, per_bytes: bool, compat: bool = False) -> None:
-        """compat:对话路由上的页面要不要注入老浏览器兼容补丁(见 legacy.py;只改 GET 200 的未压缩 HTML)。"""
+    def _page_tags(self, kind: str) -> tuple:
+        """对话页要插的脚本引用:老浏览器兼容补丁(开关 GATEWAY_LEGACY_COMPAT);导入环境另有「上传文件」按钮。"""
+        tags = (legacy.TAG,) if self.app.cfg.legacy_compat else ()
+        return tags + ((kbupload.BUTTON_TAG,) if kind == pods.KIND_KB_IMPORT else ())
+
+    def _relay(self, resp, who: idt.Identity, touch, per_bytes: bool, compat: bool = False,
+               kind: str = pods.KIND_RUNTIME) -> None:
+        """compat:对话路由上的页面要不要注入脚本引用(见 legacy.py;只改 GET 200 的未压缩 HTML)。
+        kind:这个页面来自哪个环境 —— 导入环境的对话页多一个「上传文件」按钮(kbupload.py)。"""
         prefix = b""
-        if compat and self.app.cfg.legacy_compat and legacy.applies(
+        tags = self._page_tags(kind) if compat else ()
+        if tags and legacy.applies(
                 self.command, resp.status, resp.getheader("Content-Type"), resp.getheader("Content-Encoding")):
             prefix = resp.read(legacy.MAX_HTML + 1)       # 对话页入口约 3 KB;整页读进来才能改
             if len(prefix) <= legacy.MAX_HTML:
@@ -392,7 +403,7 @@ class _Handler(BaseHTTPRequestHandler):
                 except pods.EnvironmentGone:
                     pass                                  # 页面已经取到了,照样给出去
                 # _complete 去掉上游的 Content-Length / Transfer-Encoding,按改过的长度重写
-                return self._complete(resp.status, resp.getheaders(), legacy.inject(prefix))
+                return self._complete(resp.status, resp.getheaders(), legacy.inject(prefix, tags))
             # 超过上限的页面不改:已经读出来的这段先发,其余照常转发
         self.send_response(resp.status)
         for k, v in proxy.response_headers(resp.getheaders()):
@@ -499,7 +510,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if attempt == 0:
                         continue
                 return self._complete(503, resp.getheaders(), data)
-            return self._relay(resp, who, lambda: None, per_bytes=False, compat=route == ROUTE_OPENCODE)
+            return self._relay(resp, who, lambda: None, per_bytes=False, compat=route == ROUTE_OPENCODE, kind=kind)
 
     def _json_retry(self, code: int, payload: dict, retry_after: int) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

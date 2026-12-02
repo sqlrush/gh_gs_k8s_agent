@@ -190,6 +190,7 @@ def health_dict(kb: pathlib.Path, status, file_warnings: list, readonly: bool) -
         "status": dict(status.__dict__),
         "readonly": readonly,
         "inbox": str(kbinbox.inbox_dir(kb)),
+        "upload": kbinbox.upload_hint(),            # 网关管理的部署才有(GSDB_KB_UPLOAD_PAGE);只装技能包的环境为空
         "file_warnings": list(file_warnings),
         "index_state": indexer.read_state(kb) or {},
         "pending": _pending(kb),
@@ -245,6 +246,8 @@ def cmd_health(args: argparse.Namespace) -> int:
         if readonly:
             print("知识库只读  : 是(本环境不能导入;由知识库管理员在导入环境维护)")
         print(f"收件目录  : {d['inbox']}(用户要导入自己电脑上的文件时,先上传到这里再 ingest)")
+        if d.get("upload"):
+            print(f"上传入口  : {d['upload']}")
         try:
             legacy = kbconfig.load(kb).store.legacy_pg
         except kbconfig.KbConfigError:

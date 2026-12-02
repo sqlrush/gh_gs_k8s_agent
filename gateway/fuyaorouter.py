@@ -30,6 +30,7 @@ from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 from . import opensandbox as osb
 from . import proxy, sandboxexec, sbxtoken
+from .kbupload_pages import PAGE_PATH as KB_UPLOAD_PAGE
 from .pods import KIND_KB_IMPORT, KIND_RUNTIME
 from .poolrouter import NotActive, PoolFull, PoolWait, Target
 
@@ -483,6 +484,9 @@ class FuyaoRouter:
             "OPENCODE_SERVER_PASSWORD": password,
             "GSDB_REPORTS_TOKEN": sbxtoken.reports_token(self.key, sandbox_id),
         })
+        if kind == KIND_KB_IMPORT:
+            # 本网关给导入环境提供了上传页:kb.py health 据此在「收件目录」旁边写出上传入口(只装技能包、没有网关的环境不写)
+            env["GSDB_KB_UPLOAD_PAGE"] = KB_UPLOAD_PAGE
         with self._lock:
             self._launched[sandbox_id] = self.clock()
         res = self.envd.run(host, list(self.policy.launch_argv), user="root", envs=env,

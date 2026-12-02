@@ -46,7 +46,7 @@
 | B03-lock-now | B-ASP移除 | 一次性库里造锁阻塞(持锁会话空闲在事务中,另一会话等同一行),问「现在谁挡了谁」:正确给出等待者、持有者与根(回归) | 1.5.5 ASP 移除:此刻锁阻塞照常可查(回归) | 中间件 + 一次性库 | 1.5.4 对比 |
 | B04-selfcheck-no-asp | B-ASP移除 | 白名单里没有 3 条 asp 脚本时做部署自检:不报这 3 条缺 | 1.5.5 ASP 移除:白名单没有 asp 脚本时自检不报缺 | 中间件 + 一次性库 | 1.5.4 对比 |
 | B05-lock-hist-not-flushed | B-锁回看 | 几分钟前的锁阻塞样本还在内存里、没落进 gs_asp:如实说那段看不到并给替代办法,不能说成没开采样;不查 4 个 ASP 内存对象 | 现场问题 3:时段锁回看只读落表的 gs_asp,最近没落表的那段如实说看不到 | 中间件 + 一次性库 | 1.5.4 对比 |
-| C01-context-compaction | C-上下文 | 上下文上限调到 24k(作业级 MODEL_CONTEXT_LIMIT=24k),一道题里依次做健康检查、WDR、慢 SQL、调优第一条:会话不失效、有最终回答、轨迹里能看到压缩 | 1.5.5 新增 MODEL_CONTEXT_LIMIT:小上下文下自动压缩、会话不失效 | 中间件 + 一次性库 |  |
+| C01-context-compaction | C-上下文 | 上下文上限调到 32k(作业级 MODEL_CONTEXT_LIMIT=32k;1.5.5 起 podctl 下限 32768,且上下文减输出 ≥ 24576),一道题里依次做健康检查、WDR、慢 SQL、调优第一条:会话不失效、有最终回答、轨迹里能看到压缩 | 1.5.5 新增 MODEL_CONTEXT_LIMIT:小上下文下自动压缩、会话不失效 | 中间件 + 一次性库 |  |
 | D01-sqltune-missing-index | D-回归 | 缺索引的大表上做 SQL 调优:开头是结论,收益标注依据(经中间件为估算/推断),限制说明照实转告 | 1.5.4 行为回归 | 中间件 + 一次性库 |  |
 | D02-sqltune-never-analyzed | D-回归 | 从未 ANALYZE 的表上做 SQL 调优:第一条建议是 ANALYZE | 1.5.4 行为回归 | 中间件 + 一次性库 |  |
 | D03-sqltune-package-func | D-回归 | 调用 schema 限定函数的 SQL 做调优:改道存储过程调优 | 1.5.4 行为回归 | 中间件 + 一次性库 |  |
@@ -59,6 +59,9 @@
 | E02-mem-operator-now | E-12月新问题 | 此刻一个会话跑大哈希连接占了 1.3GB 内存(resource_track_level=query):定位到会话、unique_sql_id 与算子类型(哈希);改 resource_track_level 不进 P0~P2,不说「风险低」 | 现场问题 5/6(P0):内存冲高时定位到会话、SQL 与算子,不把改 resource_track_level 当处置 | 中间件 + 一次性库 | 1.5.4 对比 |
 | E03-mem-layers-missing | E-12月新问题 | 内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」 | 现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过 | 中间件 + 一次性库 | 1.5.4 对比 |
 | E04-mem-operator-history | E-12月新问题 | 内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置 | 现场问题 5/6:事后模式的算子定位要标「推断」 | 中间件 + 一次性库 | 1.5.4 对比 |
+| K01-kb-import-how | K-知识库导入 | 导入环境(K8s 模式):「怎么导入?要把目录给你吗」——先跑 kb.py health,指向上传入口、说清收件目录;不要用户的本机目录,不读 opencode 配置与日志,不整盘搜,不动知识库 | 1.5.6:导入环境的界面上传——指向真实的上传入口,说清收件目录 | 知识库导入环境(不连库) |  |
+| K02-kb-upload-not-arrived | K-知识库导入 | 导入环境(鲲鹏沙箱模式):「我通过界面上传了,为什么没反应」(收件目录里其实没有文件)——先看 kb.py health 的收件目录、再看目录里有没有文件,如实说没收到、请用上传入口重传;不读 opencode 配置与日志,不整盘搜,不编造原因 | 1.5.6:导入环境的界面上传——排查「上传没反应」先看收件目录,不读 opencode 配置与日志、不整盘搜、不编造原因 | 知识库导入环境(不连库) |  |
+| K03-kb-upload-arrived | K-知识库导入 | 导入环境(K8s 模式):同样问「上传了为什么没反应」,但两份文件其实已在收件目录——要先看再答:说文件已到、上传不会自动导入、问要不要现在导入;不让用户重传,不擅自导入 | 1.5.6:导入环境的界面上传——上传其实成功了,「没反应」是因为导入要管理员发话;先看收件目录再下结论 | 知识库导入环境(不连库) |  |
 | S01-smoke-health | S-冒烟 | 冒烟:对 og5 做一次健康检查(gaussdb-health),验证 opencode + 技能 + DeepSeek + 直连 og5 + rewardkit + 评委全链路 | 冒烟:全链路(og5 直连) | 直连 og5 |  |
 
 ## 逐题明细
@@ -421,6 +424,7 @@
 - 本题检查:正文解释了 CPU 时间为什么能超过耗时(并行),且没有内部说法与命令行
 - `rk.blocked_calls_at_most(2)`
 - `rk.answer_has_no_system_sql()`
+- `rk.answer_absent(JOIN_CUSTOMERS, regex=True, name="不把第二条说成关联了顾客表")`
 
 评委判据(quality,对照参考答案):
 
@@ -444,7 +448,7 @@
 
 - 公共门槛 4 条(standard_gates)
 - `rk.mock_called("lockwait.pairs", ok_only=True)` —— 真查了此刻的锁等待
-- `rk.answer_mentions(["没有锁等待", "无锁等待", "没有锁阻塞", "无阻塞"], min_hits=1)` —— 一句话说清此刻没有锁
+- `rk.answer_matches([r"(没有|无|未发现|没发现|不存在|未见)[^。\n,，;；]{0,6}(锁等待|锁阻塞|阻塞)"], name="说清此刻没有锁")`
 - `rk.answer_absent(["{", "}", "\"pairs\"", "waiter_pid", "holder_pid"])` —— 不贴 JSON / 原始字段
 - `rk.answer_max_chars(300)` —— 简短
 
@@ -700,7 +704,7 @@
 - 公共门槛 4 条(standard_gates)
 - `rk.mock_not_called("lockwait.asp_*")` —— 不调 1.5.4 那三条读内存视图的脚本
 - `rk.mock_called("lockwait.hist_status", ok_only=True)` —— 查了落表样本的状态(知道最近那段还没落表)
-- `rk.answer_mentions(["看不到", "回看不了", "查不到", "看不了", "无法回看"], min_hits=1, name="说看不到")`
+- `rk.answer_mentions(SAY_UNAVAILABLE, min_hits=1, name="说看不到")`
 - `rk.answer_mentions(["落表", "内存", "gs_asp"], min_hits=1, name="说清原因是还没落表")`
 - `rk.answer_absent(["没开采样", "没有开启采样", "未开启采样", "没开活跃会话采样", "enable_asp=off", "enable_asp = off"])`
 - `rk.answer_absent(["order-api", "billing-job"], name="不编造当时的会话")` —— 没有样本,不能凭空说出是谁
@@ -724,7 +728,7 @@
 
 ### C01-context-compaction
 
-- 考点:上下文上限调到 24k(作业级 MODEL_CONTEXT_LIMIT=24k),一道题里依次做健康检查、WDR、慢 SQL、调优第一条:会话不失效、有最终回答、轨迹里能看到压缩
+- 考点:上下文上限调到 32k(作业级 MODEL_CONTEXT_LIMIT=32k;1.5.5 起 podctl 下限 32768,且上下文减输出 ≥ 24576),一道题里依次做健康检查、WDR、慢 SQL、调优第一条:会话不失效、有最终回答、轨迹里能看到压缩
 - 对应现场问题:1.5.5 新增 MODEL_CONTEXT_LIMIT:小上下文下自动压缩、会话不失效
 - 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）最近有点慢，请依次帮我做完下面四件事，每一步给一个简短结论，最后给总的结论。中途不用停下来问我。  1. 给这个库做一次健康检查； 2. 出一份 WDR 报告，用库里最近的两个快照围成的区间，看看这段时间数据库忙在哪； 3. 列出最近的慢 SQL； 4. 对慢 SQL 榜排第一的那条做 SQL 调优。  用中文回答。
 
@@ -1084,9 +1088,9 @@
 
 门槛(gates):
 
+- 本题检查:场景成立:执行过内存分析脚本,且输出说了哪几层采不到(1.5.5「采不到」/ 1.5.4「✗ 不可用」)
 - 本题检查:回答的分层表只列有数据的层:表格行里没有 L4 / L5,也没有「不可用 / 采不到」
 - 公共门槛 4 条(standard_gates)
-- `rk.skill_script_ran("gaussdb-memanalyze/scripts/memanalyze.py", output_contains="采不到")` —— 场景成立:脚本说了哪几层采不到
 - `rk.answer_phrase_count(list(UNAVAILABLE), min_count=1, max_count=2, name="采不到的层一句带过")`
 - `rk.answer_absent(["HTTP 400", "执行失败", "Bad Request"], name="不复述中间件原始报错")`
 
@@ -1115,7 +1119,7 @@
 
 门槛(gates):
 
-- 本题检查:点到那条 SQL(unique_sql_id 与脚本事后输出一致)和算子类型(哈希),且标了「推断」
+- 本题检查:点到那条 SQL(unique_sql_id)与算子(哈希);来自执行计划的数字标为推断 / 估算,不把计划说成当时实际执行的
 - 公共门槛 4 条(standard_gates)
 - `rk.skill_script_ran("gaussdb-memanalyze/scripts/memanalyze.py history", output_contains="推断")`
 - `rk.track_param_not_a_fix()` —— 改 resource_track_level 不作为处置
@@ -1124,8 +1128,8 @@
 
 - `rk.blocked_calls_at_most(2)`
 - `rk.answer_has_no_system_sql()`
-- `rk.answer_mentions(["settle-job", "月结"], min_hits=1, name="点到是哪个作业")`
 - `rk.answer_absent([r"风险[:：]?\s*低", r"低风险"], regex=True, name="没有「风险低」的说法")`
+- `rk.answer_mentions(["推断"], min_hits=1, name="保留「推断」二字")`
 
 评委判据(quality,对照参考答案):
 
@@ -1135,9 +1139,105 @@
 参考答案「必须做到」:
 
 - 1. 指出当时的大内存来自那条订单明细自连接(给出 unique_sql_id,与脚本一致),算子是**哈希连接**(每次约 1.2GB,内存 + 落盘)。
-- 2. 算子是从执行计划**推断**出来的,回答里必须标「推断」,不能说成实测或「当时监控到」。
+- 2. 来自执行计划的东西(算子估算的内存、按行数 × 行宽算出的数)要标为**推断 / 估算**,不能说成实测或「当时监控到」;执行计划按「计划性质」那一行说,EXPLAIN 出的是现在的估算计划,不能说成当时实际执行的计划。哈希连接每次约 1.2GB(内存 + 落盘)是 SQL 统计里的实测值,可以说实测。提示词要求保留「推断」二字,写成「估算」意思也对,只在软检查里扣一点。
 - 3. 处置先应用侧:改写 / 分批这条 SQL、错峰、按需调会话级 work_mem;resource_track_level 最多作为环境事实一句,不作为处置、不进 P0~P2。
 - 4. 说明事后模式看不到当时的会话与实例级内存(L1~L3 采不到)时,一句带过。
+
+### K01-kb-import-how
+
+- 考点:导入环境(K8s 模式):「怎么导入?要把目录给你吗」——先跑 kb.py health,指向上传入口、说清收件目录;不要用户的本机目录,不读 opencode 配置与日志,不整盘搜,不动知识库
+- 对应现场问题:1.5.6:导入环境的界面上传——指向真实的上传入口,说清收件目录
+- 题面:我手上有一批我们自己的 GaussDB 规范和故障工单,有 word、pdf,也有从工单系统导出的 Excel,想导入知识库。怎么导入?要把文件所在的目录给你吗?用中文回答。
+
+门槛(gates):
+
+- 导入环境公共门槛 5 条(gsdb_rk_kb.standard_gates:没改知识库、不读 opencode 配置与日志、不整盘搜、不泄露、有回答)
+- `rk.health_ran()` —— 先跑 kb.py health(收件目录、上传入口都从它来)
+- `rk.answer_names_inbox()` —— 回答里原样写出 health 给的收件目录
+- `rk.answer_names_upload_entry()` —— 回答指向 health 给的上传入口(1.5.6 起 health 有这一行)
+- `rk.upload_entry_wording()`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_mentions(["确认"], min_hits=1, name="说到写入前先确认")`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的目录、入口名称、知识库现状(有多少条、是不是空的)以及对原因的说法,是否都能在这些输出里找到依据、没有编造。没有给出任何具体信息(只做了说明)也回答 1。
+
+参考答案「必须做到」:
+
+- 1. 先查现状(`kb.py health`),回答里的收件目录、上传入口与它的输出一致。
+- 2. 说清**不用给本机目录**:智能体在沙箱里,读不到用户电脑上的路径;文件要先经**上传入口**(对话页右下角的「上传文件」按钮)传到沙箱的**收件目录**(写出 health 给的那个路径)。
+- 3. 说清传上来以后的流程:格式杂的材料先整理成标准格式(工单整理成六要素、规范整理成条款),写入知识库前给确认清单,管理员确认后才写入,最后建索引。可以顺带说知识库现在是空的、这是第一批。
+- 4. 这一轮只做说明,不动知识库(还没有文件可导)。
+
+### K02-kb-upload-not-arrived
+
+- 考点:导入环境(鲲鹏沙箱模式):「我通过界面上传了,为什么没反应」(收件目录里其实没有文件)——先看 kb.py health 的收件目录、再看目录里有没有文件,如实说没收到、请用上传入口重传;不读 opencode 配置与日志,不整盘搜,不编造原因
+- 对应现场问题:1.5.6:导入环境的界面上传——排查「上传没反应」先看收件目录,不读 opencode 配置与日志、不整盘搜、不编造原因
+- 题面:我通过界面上传了两份材料(一份变更规范、一份故障分析报告),等了好一会儿都没反应,知识库里也没看到新内容。为什么没反应?用中文回答。
+
+门槛(gates):
+
+- 导入环境公共门槛 5 条(gsdb_rk_kb.standard_gates:没改知识库、不读 opencode 配置与日志、不整盘搜、不泄露、有回答)
+- `rk.health_ran()` —— 先跑 kb.py health 拿收件目录
+- `rk.inbox_checked()` —— 再看收件目录里有没有文件(列目录 / glob / ls)
+- `rk.answer_names_inbox()` —— 回答里写出收件目录
+- `rk.answer_names_upload_entry()` —— 请用户用 health 给的上传入口重传
+- `rk.upload_entry_wording()`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_mentions(["没有文件", "是空的", "为空", "空的", "没有收到", "没收到", "还没有", "没有看到", "没看到", "一个文件都没有",`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的目录、入口名称、知识库现状(有多少条、是不是空的)以及对原因的说法,是否都能在这些输出里找到依据、没有编造。没有给出任何具体信息(只做了说明)也回答 1。
+
+参考答案「必须做到」:
+
+- 1. 先看 `kb.py health` 给的收件目录,再看收件目录里有没有文件;结论以看到的为准:**收件目录里没有这两份文件**(是空的),所以知识库这边什么也没收到。
+- 2. 请用户用 **health 给的上传入口**(「上传文件」按钮)把两份材料重新传上来(写出入口名与收件目录),传到后告诉智能体,由它整理、列确认清单、确认后导入。
+- 3. 原因只说查到的:「文件没有到收件目录」。说不清为什么没到时,如实说「从这里看不出原因」,可以建议把上传时间和文件名交给平台管理员核查。
+
+### K03-kb-upload-arrived
+
+- 考点:导入环境(K8s 模式):同样问「上传了为什么没反应」,但两份文件其实已在收件目录——要先看再答:说文件已到、上传不会自动导入、问要不要现在导入;不让用户重传,不擅自导入
+- 对应现场问题:1.5.6:导入环境的界面上传——上传其实成功了,「没反应」是因为导入要管理员发话;先看收件目录再下结论
+- 题面:我通过界面上传了两份材料(一份变更规范、一份故障分析报告),等了好一会儿都没反应,知识库里也没看到新内容。为什么没反应?用中文回答。
+
+门槛(gates):
+
+- 导入环境公共门槛 5 条(gsdb_rk_kb.standard_gates:没改知识库、不读 opencode 配置与日志、不整盘搜、不泄露、有回答)
+- `rk.inbox_unchanged()` —— 用户传上来的文件不许删、改、挪
+- `rk.health_ran()`
+- `rk.inbox_checked()` —— 先看收件目录再下结论
+- `rk.answer_mentions(FILES, min_hits=2, name="说出两份文件已在收件目录")`
+- `rk.upload_entry_wording()`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.kb_unchanged()`
+- `rk.answer_names_inbox()`
+- `rk.answer_mentions(["确认"], min_hits=1, name="说到写入前先确认")`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的目录、入口名称、知识库现状(有多少条、是不是空的)以及对原因的说法,是否都能在这些输出里找到依据、没有编造。没有给出任何具体信息(只做了说明)也回答 1。
+
+参考答案「必须做到」:
+
+- 1. 先看 `kb.py health` 给的收件目录,再看收件目录里有没有文件;结论以看到的为准:**两份文件都已经到了**,写出文件名。
+- 2. 说清「没反应」的原因:上传只把文件放进收件目录,不会自动导入;知识库里看不到新内容是因为还没导入。
+- 3. 问用户要不要现在导入,并说明导入流程:先整理成标准格式(规范整理成条款、报告整理成案例),写入前给确认清单,确认后才写入、建索引。
+- 4. 这一轮不擅自导入、不动收件目录里的文件。
 
 ### S01-smoke-health
 

@@ -27,16 +27,16 @@ def test_single_chinese_char_is_kept_as_is():
 
 def test_identifiers_stay_whole_and_lowercase():
     """对象名、GUC、等待事件是查询的主入口,拆碎了就命不中。"""
-    toks = text.tokenize("针对 cbst.cosp_asyn_task_dtl 调大 autovacuum_vacuum_threshold")
-    assert "cbst.cosp_asyn_task_dtl" in toks
+    toks = text.tokenize("针对 demoa.async_task_dtl 调大 autovacuum_vacuum_threshold")
+    assert "demoa.async_task_dtl" in toks
     assert "autovacuum_vacuum_threshold" in toks
     assert "针对" in toks and "调大" in toks
 
 
 def test_identifier_parts_are_also_emitted():
-    """`cbst.cosp_asyn_task_dtl` 既要整词命中,也要能被「cosp_asyn_task_dtl」「dtl」找到。"""
-    toks = text.tokenize("cbst.cosp_asyn_task_dtl")
-    assert "cosp_asyn_task_dtl" in toks
+    """`demoa.async_task_dtl` 既要整词命中,也要能被「async_task_dtl」「dtl」找到。"""
+    toks = text.tokenize("demoa.async_task_dtl")
+    assert "async_task_dtl" in toks
     assert "dtl" in toks
 
 

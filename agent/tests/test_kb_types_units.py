@@ -44,8 +44,8 @@ def test_a_complete_runbook_parses_clean(tmp_path):
     ("product", "PD-0001", "title: x\ntopics: [lock]\nsource: s\nproduct: openGauss\n", "缺少 versions"),
     ("product", "PD-0001", "title: x\ntopics: [lock]\nsource: s\nproduct: Oracle\nversions: '*'\n", "product `Oracle` 非法"),
     ("defect", "KD-0001", "title: x\ntopics: [wait]\nsource: s\n", "缺少 affected_versions"),
-    ("baseline", "BL-CBST-QPS", "title: x\ntopics: [conn]\nsystem: CBST\n", "缺少 metric"),
-    ("profile", "EP-CBST", "title: x\n", "缺少 system"),
+    ("baseline", "BL-DEMOA-QPS", "title: x\ntopics: [conn]\nsystem: DEMOA\n", "缺少 metric"),
+    ("profile", "EP-DEMOA", "title: x\n", "缺少 system"),
     ("wiki", "WK-1", "title: x\ntopics: [conn]\nsource: s\n", "不符合"),
 ])
 def test_hard_requirements_are_errors(tmp_path, code, item_id, front, needle):
@@ -71,7 +71,7 @@ def test_missing_summary_is_an_error_and_long_summary_a_warning(tmp_path):
 
 @pytest.mark.parametrize("leak", ["主库 10.0.0.9", "db01.bank.local:5432", "password: x"])
 def test_profile_refuses_addresses_and_passwords(tmp_path, leak):
-    p = _write(tmp_path, "profile", "EP-CBST", "title: x\nsystem: CBST\n", f"## 摘要\nCBST。\n## 部署拓扑\n{leak}\n")
+    p = _write(tmp_path, "profile", "EP-DEMOA", "title: x\nsystem: DEMOA\n", f"## 摘要\nDEMOA。\n## 部署拓扑\n{leak}\n")
     _i, errors, _w = kbtypes.parse_item(p.read_text(encoding="utf-8"), p, "profile")
     assert any("只能写连接别名" in e for e in errors)
 
@@ -88,8 +88,8 @@ def test_next_id_never_reuses_an_alias(tmp_path):
     _write(tmp_path, "wiki", "WK-0003", "title: a\ntopics: [conn]\nsource: s\naliases: [WK-0007]\n")
     assert kbtypes.next_id(tmp_path, "wiki") == "WK-0008", "旧 ID WK-0007 被引用过,不得复用"
     assert kbtypes.next_id(tmp_path, "runbook", "lck") == "RB-LCK-001"
-    assert kbtypes.next_id(tmp_path, "profile", "cbst") == "EP-CBST"
-    assert kbtypes.next_id(tmp_path, "baseline", "CBST/active sessions") == "BL-CBST-ACTIVE_SESSIONS"
+    assert kbtypes.next_id(tmp_path, "profile", "demoa") == "EP-DEMOA"
+    assert kbtypes.next_id(tmp_path, "baseline", "DEMOA/active sessions") == "BL-DEMOA-ACTIVE_SESSIONS"
 
 
 # ---------------------------------------------------------------- 专题
@@ -145,13 +145,13 @@ def test_family(text, want):
     assert kbv.family(text) == want
 
 
-PROFILE = {"system": "CBST", "product": "GaussDB 集中式", "version": "505.2.0", "aliases": ["og5"]}
+PROFILE = {"system": "DEMOA", "product": "GaussDB 集中式", "version": "505.2.0", "aliases": ["og5"]}
 
 
 def test_judge_three_states():
     assert kbv.judge({}, PROFILE).state == kbv.APPLICABLE, "没声明边界的条目不打标签"
     assert kbv.judge({"product": "openGauss", "versions": "5.*"}, PROFILE).state == kbv.NOT_APPLICABLE
-    assert kbv.judge({"applies": {"systems": ["CBMS"]}}, PROFILE).state == kbv.NOT_APPLICABLE
+    assert kbv.judge({"applies": {"systems": ["DEMOB"]}}, PROFILE).state == kbv.NOT_APPLICABLE
     assert kbv.judge({"applies": {"versions": ">= 503"}}, PROFILE).state == kbv.APPLICABLE
     assert kbv.judge({"applies": {"versions": ">= 503"}}, None).state == kbv.UNKNOWN
     assert kbv.judge({"applies": {"versions": "最新"}}, PROFILE).state == kbv.UNKNOWN

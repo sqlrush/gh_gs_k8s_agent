@@ -28,11 +28,11 @@ spec.loader.exec_module(kbmain)
 
 DRAFT = {
     "item_id": "ITSM-2025-000910", "title": "高并发批量开户 insert 等待序列取号",
-    "occurred_at": "2025-09-10", "system": "CBST", "severity": "S2", "conclusion": "已确认",
-    "objects": ["cbst.seq_acct_no"], "signals": ["insert 等待集中在序列取号"],
+    "occurred_at": "2025-09-10", "system": "DEMOA", "severity": "S2", "conclusion": "已确认",
+    "objects": ["demoa.seq_acct_no"], "signals": ["insert 等待集中在序列取号"],
     "现场": "批量开户高峰期 insert 集中等待，平均耗时从 5ms 涨到 80ms。",
-    "判断": "cbst.seq_acct_no 的 CACHE 为 1，每次取号都要回写系统表，高并发下串行化。",
-    "处置": "将 cbst.seq_acct_no 的 CACHE 改为 1000（本行口径不低于 500）。",
+    "判断": "demoa.seq_acct_no 的 CACHE 为 1，每次取号都要回写系统表，高并发下串行化。",
+    "处置": "将 demoa.seq_acct_no 的 CACHE 改为 1000（本行口径不低于 500）。",
     "复发标志": "insert 等待集中在序列取号，且该序列 CACHE=1。",
 }
 # kb-init 写的出处指向**原件**
@@ -56,7 +56,7 @@ def test_split_lifts_the_original_ticket_id_and_source_from_a_std_block(tmp_path
     it = items[0]
     assert it.id == "ITSM-2025-000910"                       # 不是 示例案例-tickets
     assert it.locator == "工单导出-2025Q3.csv#row=2"          # 不是我们的中间文件
-    assert it.fields["system"] == "CBST" and it.fields["occurred_at"] == "2025-09-10"
+    assert it.fields["system"] == "DEMOA" and it.fields["occurred_at"] == "2025-09-10"
     assert it.fields["severity"] == "S2" and it.fields["conclusion"] == "已确认"
     assert it.fields["ingested_from"] == "示例案例-tickets.md#item=1"   # 中间环节仍可追
 
@@ -98,7 +98,7 @@ def test_written_item_cites_the_customers_file_not_our_intermediate_one(tmp_path
         paths[0].read_text(encoding="utf-8"))
     assert meta["source"] == "工单导出-2025Q3.csv#row=2"
     assert meta["ingested_from"] == "示例案例-tickets.md#item=1"
-    assert meta["system"] == "CBST" and meta["occurred_at"] == "2025-09-10"
+    assert meta["system"] == "DEMOA" and meta["occurred_at"] == "2025-09-10"
     # 这一条就是缺陷本身:案例的 source 取自 item frontmatter
     assert kb_cases._source_of(paths[0]) == "工单导出-2025Q3.csv#row=2"
 
@@ -126,15 +126,15 @@ def test_propose_hands_the_model_the_fields_kb_init_already_settled(tmp_path):
     work = json.loads((kb / "inbox" / slug / "work" / "001.json").read_text(encoding="utf-8"))
     assert work["item_id"] == "ITSM-2025-000910"
     known = work["known"]
-    assert known["system"] == "CBST" and known["occurred_at"] == "2025-09-10"
+    assert known["system"] == "DEMOA" and known["occurred_at"] == "2025-09-10"
     assert known["severity"] == "S2" and known["conclusion"] == "已确认"
     assert any("known" in r for r in work["rules"])            # 规则里说清「以 known 为准」
 
 
 def _candidate(**case_over):
-    case = {"title": DRAFT["title"], "system": "CBST", "instance": "未知", "occurred_at": "2025-09-10",
+    case = {"title": DRAFT["title"], "system": "DEMOA", "instance": "未知", "occurred_at": "2025-09-10",
             "engine": "gaussdb", "severity": "S2", "primary_factor": "CACHE 为 1 导致取号串行化",
-            "secondary_factors": [], "conclusion": "已确认", "objects": ["cbst.seq_acct_no"],
+            "secondary_factors": [], "conclusion": "已确认", "objects": ["demoa.seq_acct_no"],
             "signals": ["insert 等待集中在序列取号"], "rules": [],
             "sections": {"现场": DRAFT["现场"], "判断": DRAFT["判断"],
                          "处置": DRAFT["处置"], "复发标志": DRAFT["复发标志"]}}
@@ -154,7 +154,7 @@ def test_review_passes_when_the_candidate_agrees_with_the_standardized_doc(tmp_p
 
 @pytest.mark.parametrize("field, bad, shown", [
     ("occurred_at", "2025-09-11", "2025-09-10"),
-    ("system", "CBMS", "CBST"),
+    ("system", "DEMOB", "DEMOA"),
     ("severity", "S1", "S2"),
     ("conclusion", "推测", "已确认"),
 ])

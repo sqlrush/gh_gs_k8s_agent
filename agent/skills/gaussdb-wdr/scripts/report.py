@@ -15,7 +15,8 @@ import render
 import wdr_degrade
 import wdr_topsql
 from common import kbsection
-from model import Evidence
+from model import DIM_TOPSQL, Evidence
+from util import minutes_text
 
 
 def render_evidence_json(ev: Evidence) -> str:
@@ -32,11 +33,11 @@ def _window(ev: Evidence) -> str:
         return f"## Report Window\n\nsnap {w.begin_id} → snap {w.end_id}（快照时间读不到）\n\n"
     return ("## Report Window\n\n"
             f"snap {w.begin_id} ({w.begin_ts}) → snap {w.end_id} ({w.end_ts})，"
-            f"时长 {w.duration_min} 分钟，scope={w.scope} node={w.node}，"
+            f"时长 {minutes_text(w.duration_min)}，scope={w.scope} node={w.node}，"
             f"enable_wdr_snapshot={'on' if w.wdr_enabled else 'off'}\n\n")
 
 
-def _dim_text(d) -> str:
+def _dim_text(d, sql_texts=None) -> str:
     out = f"## {d.dimension}\n\n"
     if not d.available:
         return out + "> 不可用" + wdr_degrade.UNAVAILABLE_REF + "\n\n"
@@ -46,6 +47,9 @@ def _dim_text(d) -> str:
         out += render.table(d.headers, d.rows) + "\n"
     # 表后几行(排除口径、审计那一句,2026-12-01 v1.5.5):放在表格之后,不占标题,一句一行
     out += wdr_topsql.footer_md(d.footer)
+    if d.dimension == DIM_TOPSQL:
+        # 表里截断了的那几条给全文(2026-12-01 v1.5.6,Harbor A12:截断的文本被按列名猜成不存在的表)
+        out += wdr_topsql.fulltext_md(wdr_topsql.cut_texts(d.rows, sql_texts or {}))
     return out
 
 
@@ -80,7 +84,7 @@ def render_evidence(ev: Evidence) -> str:
         return (_title(ev) + wdr_degrade.NOTHING_COLLECTED + "\n\n" + _window(ev)
                 + wdr_degrade.block(unavailable))
     out = _title(ev) + f"总体状态：{ev.overall.label()}\n\n" + _window(ev)
-    out += "".join(_dim_text(d) for d in ev.dims)
+    out += "".join(_dim_text(d, getattr(ev, "sql_texts", {})) for d in ev.dims)
     out += wdr_degrade.block(unavailable)
     out += _findings(ev)
     # 本行知识库对每条发现怎么说:写 interp.json 的根因与建议时以它为首选依据(引用带 ID)。

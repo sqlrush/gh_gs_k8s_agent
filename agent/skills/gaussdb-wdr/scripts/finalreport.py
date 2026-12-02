@@ -27,8 +27,8 @@ from appendix import (  # noqa: F401  (测试与旧调用方仍按 finalreport.x
     APPENDIX_PLAN_MAX, APPENDIX_SQL_MAX, _NOT_COVERED, _emit_next_steps, _emit_plan,
     _emit_quarantine_md, _emit_sql_appendix,
 )
-from mdreport import emit_markdown, split_tables
-from util import trunc
+from mdreport import cut_fulltext, emit_markdown, split_tables
+from util import minutes_text, trunc
 import wdr_degrade  # 「无法查询的部分」同因合并(2026-12-01 v1.5.5 N1)
 
 # Top-down presentation order in 全景分析 (global load → waits → SQL → ...).
@@ -190,6 +190,11 @@ def _ansi_table(t, color: bool) -> str:
     return out + "".join("  %s\n" % line for line in (getattr(t, "footer", "") or "").splitlines() if line.strip())
 
 
+def _ansi_lines(lines: list) -> str:
+    """终端版的一小节文字(去掉 markdown 的加粗记号,缩进两格;2026-12-01 v1.5.6);空列表就是空串。"""
+    return "".join("  %s\n" % ln.replace("**", "") for ln in lines if ln.strip())
+
+
 def _emit_ansi(m: _ReportModel, color: bool) -> str:
     """终端版:段落与 markdown 版相同(① 负载画像 → ② 问题与元凶 → ③ 解决方案 → ④ 总结 → 附录),只是配色与表格样式不同。"""
     w = m.window
@@ -205,7 +210,7 @@ def _emit_ansi(m: _ReportModel, color: bool) -> str:
         title += f" ({m.target})"
     out = colorize(title, ANSI_BOLD, color) + "\n"
     out += (f"评估窗口 snap {w.begin_id} ({w.begin_ts}) → {w.end_id} ({w.end_ts})  "
-            f"时长 {w.duration_min} 分钟  scope={w.scope} node={w.node}\n")
+            f"时长 {minutes_text(w.duration_min)}  scope={w.scope} node={w.node}\n")
     unavailable = ("\n" + h2(wdr_degrade.UNAVAILABLE_TITLE) + wdr_degrade.unavailable_body(m.unavailable_text)
                    if m.unavailable_text else "")
     if m.nothing_collected:          # 一维都没取到:实例级一句话 + 无法查询的部分(2026-12-01 v1.5.5 N1)
@@ -224,7 +229,7 @@ def _emit_ansi(m: _ReportModel, color: bool) -> str:
             out += f"  {label}  {text}\n"
     out += "".join(_ansi_table(t, color) for t in load)
 
-    out += h2("② 问题与元凶") + "".join(_ansi_table(t, color) for t in culprit)
+    out += h2("② 问题与元凶") + "".join(_ansi_table(t, color) + _ansi_lines(cut_fulltext(m, t)) for t in culprit)
     for f in m.findings:
         out += f"{sev_col(f.sev, f.sev.label())} {f.code} · {f.dim}\n"
         out += f"  证据  {f.evidence_line}\n"

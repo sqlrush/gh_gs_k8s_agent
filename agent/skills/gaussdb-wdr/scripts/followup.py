@@ -257,6 +257,23 @@ def _stale_note(stale_s: Optional[float]) -> str:
     return _STALE_NOTE % int(stale_s // 60) if stale_s > STALE_AFTER_S else ""
 
 
+# Top SQL 表里文本被截断的(2026-12-01 v1.5.6,Harbor A12:截断的文本被按列名猜成不存在的表)。
+# 证据包里已给全文的,只提醒照全文说;证据包里也放不全的,先用 gaussdb-sqlfetch 按 sql_id 取全文。
+_FETCH_CMD = "python3 ../gaussdb-sqlfetch/scripts/sqlfetch.py {sql_id}"
+_FETCH_WHY = ("Top SQL 表里这条的文本被截断、证据包里也放不全：先用 gaussdb-sqlfetch 取全文，再解释它做什么"
+              "（不要按看得到的列名猜表）")
+_CUT_NOTE = ("Top SQL 表里 sql_id %s 的文本被截断，全文在证据包「表里截断了的 SQL 全文」里：照全文解释它做什么，"
+             "不要按看得到的列名猜表")
+
+
+def fulltext_items(cuts) -> Tuple[List[Step], List[str]]:
+    """(要先跑的 sqlfetch 步骤, 改看证据包全文的说明)。cuts 是 wdr_topsql.cut_texts 的结果。"""
+    steps = [Step(code="", why=_FETCH_WHY, cmd=_FETCH_CMD.format(sql_id=c.sql_id), now_only=False)
+             for c in cuts if c.still_cut]
+    shown = [c.sql_id for c in cuts if not c.still_cut]
+    return steps, ([_CUT_NOTE % "、".join(shown)] if shown else [])
+
+
 def render_step(script: str, evidence_path: str, save_error: str = "") -> str:
     """区块最后一项:渲染报告的确切命令(2026-12-01 v1.5.5,Harbor 试跑缺陷 A)。
 

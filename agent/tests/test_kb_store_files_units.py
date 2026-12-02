@@ -10,19 +10,19 @@ sys.path.insert(0, str(_ROOT))
 
 from common.kb import store as spg, store_files as sf, text as kbtext  # noqa: E402
 
-CASE_ID = "S1-20250224-CBST-偶现单条update慢"
-CASE2_ID = "S2-20250420-CBMS-ProcArrayLock等待"
+CASE_ID = "S1-20250224-DEMOA-偶现单条update慢"
+CASE2_ID = "S2-20250420-DEMOB-ProcArrayLock等待"
 CASE = f"""---
 id: {CASE_ID}
 title: 偶现单条 update 走索引耗时 3s
-system: CBST
+system: DEMOA
 occurred_at: 2025-02-24
 engine: gaussdb
 severity: S1
 primary_factor: autovacuum 尾部空页回收持 8 级锁与 DML 互相 cancel
 conclusion: 已确认
 source: sources/report.v1.docx#前言
-objects: [cbst.cosp_asyn_task_dtl, autovacuum_vacuum_threshold]
+objects: [demoa.async_task_dtl, autovacuum_vacuum_threshold]
 signals: [单条 update 偶发秒级, autovacuum 频繁触发]
 rules: [GS-VAC-002]
 ---
@@ -31,18 +31,18 @@ rules: [GS-VAC-002]
 ## 判断
 autovacuum 检测到表尾部空页时触发 page 回收,持 8 级锁,与 DML 互相 cancel。
 ## 处置
-针对 cbst.cosp_asyn_task_dtl 小表调大 autovacuum_vacuum_threshold。
+针对 demoa.async_task_dtl 小表调大 autovacuum_vacuum_threshold。
 ## 复发标志
 单条 update 偶发 3s 且该表 autovacuum 次数异常高。
 """
 CASE2 = f"""---
 id: {CASE2_ID}
 title: 高并发下 ProcArrayLock 等待
-system: CBMS
+system: DEMOB
 occurred_at: 2025-04-20
 conclusion: 推测
 source: sources/t2.md#1
-objects: [cbms.acct_bal]
+objects: [demob.acct_bal]
 signals: [ProcArrayLock 等待占比高]
 ---
 ## 现场
@@ -109,7 +109,7 @@ TRIPLES = f"""
 # 条款约束对象
 - src: {{kind: clause, name: GS-VAC-002, canonical: "clause:GS-VAC-002"}}
   rel: constrains
-  dst: {{kind: object, name: cbst.cosp_asyn_task_dtl}}
+  dst: {{kind: object, name: demoa.async_task_dtl}}
   confidence: 1.0
   source: rules/vacuum.yaml
 """
@@ -142,7 +142,7 @@ def _kb(tmp_path: pathlib.Path) -> pathlib.Path:
     (tmp_path / "VERSION").write_text("2026.09\n", encoding="utf-8")
     (tmp_path / "cases" / f"{CASE_ID}.md").write_text(CASE, encoding="utf-8")
     (tmp_path / "cases" / f"{CASE2_ID}.md").write_text(CASE2, encoding="utf-8")
-    (tmp_path / "graph" / "cbst.yaml").write_text(TRIPLES, encoding="utf-8")
+    (tmp_path / "graph" / "demoa.yaml").write_text(TRIPLES, encoding="utf-8")
     (tmp_path / "rules" / "vacuum.yaml").write_text(RULES, encoding="utf-8")
     (tmp_path / "guides" / "vacuum.md").write_text(GUIDE, encoding="utf-8")
     (tmp_path / "inbox" / "tickets-q1" / "items" / "T-100.md").write_text(
@@ -180,7 +180,7 @@ def test_empty_kb_has_no_index(tmp_path):
 
 def test_lexical_search_hits_case_by_strong_token(tmp_path):
     fs = sf.FileStore.load(_kb(tmp_path))
-    hits = fs.search_chunks_lexical(_q("cbst.cosp_asyn_task_dtl autovacuum 次数异常高"), k=30)
+    hits = fs.search_chunks_lexical(_q("demoa.async_task_dtl autovacuum 次数异常高"), k=30)
     assert hits and hits[0].doc_id == f"case:{CASE_ID}"
     h = hits[0]
     assert isinstance(h, spg.Hit) and h.kind == "case" and h.id.startswith(h.doc_id + "#")
@@ -228,7 +228,7 @@ def test_vector_search_is_empty_in_file_mode(tmp_path):
 def test_doc_sections_strip_breadcrumb(tmp_path):
     fs = sf.FileStore.load(_kb(tmp_path))
     secs = fs.doc_sections(f"case:{CASE_ID}")
-    assert secs["处置"].startswith("针对 cbst.cosp_asyn_task_dtl")
+    assert secs["处置"].startswith("针对 demoa.async_task_dtl")
     assert "›" not in secs["处置"] and "复发标志" in secs
     assert fs.doc_sections("case:不存在") == {}
 
@@ -288,7 +288,7 @@ def test_file_graph_paths_lower_min_confidence_still_excludes_candidates(tmp_pat
 
 def _set_candidate_edge(kb: pathlib.Path, confidence: str, status: str) -> None:
     """把夹具里那条 现象 -caused_by-> 网络抖动 的候选边改成给定的置信度与状态(模拟手工改 graph/*.yaml)。"""
-    path = kb / "graph" / "cbst.yaml"
+    path = kb / "graph" / "demoa.yaml"
     text = path.read_text(encoding="utf-8")
     old = "  confidence: 0.6\n  status: candidate\n"
     assert text.count(old) == 1
@@ -325,20 +325,20 @@ def test_candidate_constrains_edge_does_not_add_a_clause(tmp_path):
     (kb / "graph" / "extra.yaml").write_text(
         "- src: {kind: clause, name: GS-VAC-009, canonical: \"clause:GS-VAC-009\"}\n"
         "  rel: constrains\n"
-        "  dst: {kind: object, name: cbst.other_tbl}\n"
+        "  dst: {kind: object, name: demoa.other_tbl}\n"
         "  confidence: 1.0\n"
         "  status: candidate\n"
         "  source: rules/vacuum.yaml\n", encoding="utf-8")
     g = sf.FileStore.load(kb).graph
-    assert g.clauses_for(["object:cbst.other_tbl"]) == {}
-    assert g.clauses_for(["object:cbst.cosp_asyn_task_dtl"]) == {
-        "object:cbst.cosp_asyn_task_dtl": ["clause:GS-VAC-002"]}
+    assert g.clauses_for(["object:demoa.other_tbl"]) == {}
+    assert g.clauses_for(["object:demoa.async_task_dtl"]) == {
+        "object:demoa.async_task_dtl": ["clause:GS-VAC-002"]}
 
 
 def test_file_graph_clauses_for_and_counts(tmp_path):
     g = sf.FileStore.load(_kb(tmp_path)).graph
-    assert g.clauses_for(["object:cbst.cosp_asyn_task_dtl", "object:nope"]) == {
-        "object:cbst.cosp_asyn_task_dtl": ["clause:GS-VAC-002"]}
+    assert g.clauses_for(["object:demoa.async_task_dtl", "object:nope"]) == {
+        "object:demoa.async_task_dtl": ["clause:GS-VAC-002"]}
     assert g.clauses_for([]) == {}
     c = g.counts()
     # confidence < 1 的只有两条:那条候选边(0.6)和「推测」案例自带的 involves 边(0.6)
@@ -349,7 +349,7 @@ def test_file_graph_clauses_for_and_counts(tmp_path):
 
 def test_file_store_without_graph_dir_has_empty_graph(tmp_path):
     kb = _kb(tmp_path)
-    (kb / "graph" / "cbst.yaml").unlink()
+    (kb / "graph" / "demoa.yaml").unlink()
     fs = sf.FileStore.load(kb)
     assert fs.graph.paths(["symptom:单条_update_偶发秒级"], today="2026-09-05") == []
     assert fs.graph.counts()["edges.confirmed"] >= 0                   # 案例自带的 involves 边仍在

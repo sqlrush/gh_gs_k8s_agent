@@ -60,6 +60,8 @@ def checks(path: Path) -> List[str]:
         s = line.strip()
         if s.startswith("gsdb_rk_db.standard_gates"):
             out.append("公共门槛 4 条(standard_gates)")
+        elif s.startswith("gsdb_rk_kb.standard_gates"):
+            out.append("导入环境公共门槛 5 条(gsdb_rk_kb.standard_gates:没改知识库、不读 opencode 配置与日志、不整盘搜、不泄露、有回答)")
         elif s.startswith("rk."):
             call, _, comment = s.partition("#")
             call = call.strip()
@@ -99,6 +101,9 @@ def must_do(path: Path) -> List[str]:
     return items
 
 
+CONN_LABEL = {"api": "中间件 + 一次性库", "og5": "直连 og5", "db": "直连一次性库", "kb": "知识库导入环境(不连库)"}
+
+
 def main() -> int:
     tasks = sorted(p for p in (ROOT / "tasks").iterdir() if (p / "task.toml").exists())
     out = [HEADER, "## 总表", "", "| 编号 | 类别 | 考点 | 对应现场问题 | 连接 | 版本对比 |", "|---|---|---|---|---|---|"]
@@ -107,7 +112,7 @@ def main() -> int:
         cmp_ = re.search(r"compare_versions\s*=\s*(\w+)", toml)
         out.append("| %s | %s | %s | %s | %s | %s |" % (
             t.name, field(toml, "category"), field(toml, "description"), field(toml, "field_issue"),
-            "中间件 + 一次性库" if field(toml, "conn") == "api" else "直连 og5",
+            CONN_LABEL.get(field(toml, "conn"), field(toml, "conn") or "-"),
             "1.5.4 对比" if cmp_ and cmp_.group(1) == "true" else ""))
     out += ["", "## 逐题明细", ""]
     for t in tasks:

@@ -1,0 +1,1844 @@
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index f40e869..b338d15 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -46,3 +46,3 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
+     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
+-COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
++COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
+ # 权限按镜像统一:构建目录里的文件可能是 0600(编辑器 / sed -i 重写过),槽位 uid 2000+ 读不到就起不来
+diff --git a/docker/clipd.py b/docker/clipd.py
+index 51c5d5e..04b8aed 100644
+--- a/docker/clipd.py
++++ b/docker/clipd.py
+@@ -7,2 +7,4 @@
+                  {"kind": "file", "file_name": "xx.mhtml", "data": "<base64>"}     书签用不了时拖入的「网页,单个文件」
++    POST /upload/begin、/upload/piece   界面上传(2026-12-01,v1.5.6):任意文件分片传进收件目录,见 kbupload.py;
++                 **与剪藏开没开无关**(KB_CLIP_ORIGINS 为空时照样收)
+     GET  /healthz
+@@ -37,3 +39,5 @@ from dataclasses import dataclass
+ from typing import Callable, Dict, List, Mapping, Optional, Tuple
+-from urllib.parse import urlsplit
++from urllib.parse import parse_qs, urlsplit
++
++import kbupload
+ 
+@@ -70,2 +74,4 @@ class Settings:
+     workspace: str = "/data/state/workspace"
++    inbox: Optional[pathlib.Path] = None         # 界面上传的收件目录;None = <kb>/inbox/uploads
++    upload_max_bytes: int = kbupload.DEFAULT_MAX_MB << 20
+ 
+@@ -102,3 +108,5 @@ def settings_from(env: Mapping[str, str]) -> Settings:
+                     opencode_port=int(env.get("OPENCODE_PORT") or 4096),
+-                    workspace=env.get("WORKSPACE") or "/data/state/workspace")
++                    workspace=env.get("WORKSPACE") or "/data/state/workspace",
++                    inbox=kbupload.inbox_from(env),
++                    upload_max_bytes=kbupload.max_mb(env.get("KB_UPLOAD_MAX_MB", "")) << 20)
+ 
+@@ -330,6 +338,12 @@ def start_import(s: Settings, summary: Mapping[str, object], log: Callable[[str]
+ 
++UPLOAD_BEGIN, UPLOAD_PIECE = "/upload/begin", "/upload/piece"
++UPLOAD_BEGIN_CAP = 64 * 1024                         # begin 只有文件名与大小
++
++
+ def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
+-                importer: Callable[..., Optional[str]] = start_import) -> http.server.ThreadingHTTPServer:
++                importer: Callable[..., Optional[str]] = start_import,
++                receiver: Optional[kbupload.Receiver] = None) -> http.server.ThreadingHTTPServer:
+     want = ("Basic " + base64.b64encode(("opencode:%s" % s.password).encode("utf-8")).decode("ascii")).encode("utf-8")
+     cap = s.max_bytes * 4 // 3 + 2 * 1024 * 1024        # base64 膨胀 + JSON 外壳
++    up = receiver or kbupload.Receiver(s.inbox or s.kb.joinpath("inbox", "uploads"), s.upload_max_bytes, log=log)
+ 
+@@ -350,5 +364,11 @@ def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
+ 
++        def _length(self) -> int:
++            try:
++                return int(self.headers.get("Content-Length") or 0)
++            except ValueError:
++                return -1
++
+         def do_GET(self):
+             if self.path.split("?", 1)[0] == "/healthz":
+-                return self._json(200, {"ok": True, "enabled": bool(s.origins)})
++                return self._json(200, {"ok": True, "enabled": bool(s.origins), "upload": True})
+             self._json(404, {"error": "没有这个接口"})
+@@ -356,3 +376,4 @@ def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
+         def do_POST(self):
+-            if self.path.split("?", 1)[0] != "/clip":
++            path = self.path.split("?", 1)[0]
++            if path not in ("/clip", UPLOAD_BEGIN, UPLOAD_PIECE):
+                 return self._json(404, {"error": "没有这个接口"})
+@@ -360,7 +381,9 @@ def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
+                 return self._json(401, {"error": "口令不对"})
+-            n = int(self.headers.get("Content-Length") or 0)
++            if path != "/clip":
++                return self._upload(path)
++            n = self._length()
+             if n <= 0 or n > cap:
+                 self.close_connection = True
+-                return self._json(413 if n else 400, {"error": "剪藏内容超过 %d MB 上限" % (s.max_bytes // 1024 // 1024)
+-                                                      if n else "请求体是空的"})
++                return self._json(413 if n > cap else 400, {"error": "剪藏内容超过 %d MB 上限" % (s.max_bytes // 1024 // 1024)
++                                                            if n > cap else "请求体是空的"})
+             try:
+@@ -383,4 +406,36 @@ def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
+ 
++        def _upload(self, path: str) -> None:
++            """界面上传:begin 是 JSON(文件名与大小),piece 是一片原始字节。不看剪藏名单。"""
++            n = self._length()
++            limit = UPLOAD_BEGIN_CAP if path == UPLOAD_BEGIN else kbupload.PIECE_CAP
++            if n <= 0 or n > limit:
++                self.close_connection = True                   # 请求体没读,这条连接不能再用
++                return self._json(413 if n > limit else 400, {"error": "请求体超过 %d KB 上限" % (limit >> 10)
++                                                              if n > limit else "请求体是空的"})
++            body = self.rfile.read(n)
++            user = (self.headers.get("X-Forwarded-User") or "")[:64]
++            try:
++                if path == UPLOAD_BEGIN:
++                    try:
++                        req = json.loads(body)
++                        if not isinstance(req, dict):
++                            raise ValueError
++                    except ValueError:
++                        return self._json(400, {"error": "请求体不是 JSON 对象"})
++                    return self._json(200, up.begin(req.get("name"), req.get("size"), user))
++                q = parse_qs(urlsplit(self.path).query)
++                try:
++                    offset = int((q.get("offset") or [""])[0])
++                except ValueError:
++                    return self._json(400, {"error": "offset 不对"})
++                return self._json(200, up.piece((q.get("id") or [""])[0], offset, body))
++            except kbupload.UploadRejected as exc:
++                log("上传被拒(%d):%s" % (exc.code, exc))
++                return self._json(exc.code, dict(exc.extra, error=str(exc)))
++            except OSError as exc:
++                log("上传落盘失败:%s" % exc)
++                return self._json(500, {"error": "写不进知识库收件目录:%s" % (exc.strerror or exc)})
++
+         def _not_allowed(self):
+-            self._json(405, {"error": "只收 POST /clip"})
++            self._json(405, {"error": "只收 POST /clip、/upload/begin、/upload/piece"})
+ 
+@@ -398,4 +453,4 @@ def main(port: int = DEFAULT_PORT, env: Mapping[str, str] = os.environ) -> int:
+         return 2
+-    print("剪藏接收: 端口 %d,允许的网站 %s,上限 %d MB" % (port, "、".join(s.origins) or "(未开启)",
+-                                                  s.max_bytes // 1024 // 1024))
++    print("剪藏接收: 端口 %d,允许的网站 %s,上限 %d MB;界面上传进 %s,单个文件上限 %d MB"
++          % (port, "、".join(s.origins) or "(未开启)", s.max_bytes // 1024 // 1024, s.inbox, s.upload_max_bytes >> 20))
+     make_server(s, port, log=lambda m: print(m, flush=True)).serve_forever()
+diff --git a/docker/kbupload.py b/docker/kbupload.py
+new file mode 100644
+index 0000000..519797d
+--- /dev/null
++++ b/docker/kbupload.py
+@@ -0,0 +1,333 @@
++"""知识库导入环境的「界面上传」接收(2026-12-01,v1.5.6):clipd 的 /upload/*,导入容器 / 导入沙箱的 4095 端口。
++
++管理员在网关的上传页(/kb-import/upload)选文件 → 网关按工号转到本人导入环境的这个端口 → 文件落进收件目录
++($GSDB_KB_INBOX,默认 <kb>/inbox/uploads)。K8s 模式下收件目录在 NAS 上;Fuyao 模式下在沙箱本地盘(/data/kb/…),
++由沙箱的知识库发布带回 NAS(与剪藏批次同一条路)。
++
++**分片**:网关单请求上限 64 MB,上游的统一认证 / WAF 也可能限请求体,所以一个文件拆成若干片按顺序传:
++    POST /upload/begin                  {"name": 原文件名, "size": 字节数} → {"id", "name", "piece_bytes", "max_bytes"}
++    POST /upload/piece?id=<id>&offset=<已收字节>   请求体是这一片的原始字节
++         → {"received"};收满时当场完成 → {"done": true, "name", "path", "bytes", "renamed"}
++分片位置对不上(上一片其实已经收下、只是回包丢了)回 409 并带 received,上传页从那里接着传。
++
++**安全**:
++- 文件名去掉路径,只留字母、数字(含中文)与「_ - .」,其余换成 _;不许以 . 或 - 开头;重名不覆盖,加 -1、-2 序号;
++- 收件目录从 / 起逐级**不跟随符号链接**打开:模型在知识库里埋一个指向技能目录的链接,也带不走上传;
++- 写到一半的是收件目录里的隐藏文件 `.upload-<id>.part`(fdtree 把 *.part 当临时文件,Fuyao 的知识库发布两个方向都不搬),
++  收满才用硬链接(不覆盖)挂到正式名字上,正式名字下不会出现写了一半的文件;文件权限 0644,**没有执行位**;
++- 单个文件上限 KB_UPLOAD_MAX_MB(默认 512 MB),写完磁盘还要剩 1 GB;同时进行的上传最多 4 个,闲置 30 分钟作废。
++本进程以 agent(uid 1000)运行,写出的文件属主就是导入环境里的智能体,读、删都不受限。纯标准库。
++"""
++from __future__ import annotations
++
++import errno
++import os
++import pathlib
++import re
++import secrets
++import stat
++import threading
++import time
++import unicodedata
++from dataclasses import dataclass, replace
++from typing import Callable, Dict, Iterator, Mapping, Optional
++
++import fdtree
++
++DEFAULT_MAX_MB, MAX_MB_CEILING = 512, 4096     # 上限 4 GB:Fuyao 的状态服务单个文件最多收 4 GB(statesvc.MAX_FILE)
++PIECE_BYTES = 8 << 20                          # 建议的分片大小:远小于网关的 64 MB,上游设了请求体上限也多半放得过
++PIECE_CAP = 16 << 20                           # 单片硬上限(网关 gateway/kbupload.py 用同一个数)
++FREE_MARGIN = 1 << 30                          # 写完之后磁盘至少还要剩这么多:沙箱本地盘约 7.7 GB,对话库也在上面
++MAX_ACTIVE = 4
++IDLE_S = 30 * 60                               # 这么久没有新分片的上传作废
++ORPHAN_S = 2 * 3600                            # 别的进程留下的临时文件(容器重启、别的管理员的导入容器)过了这么久才清
++FINISHED_KEEP = 64                             # 记住最近完成的上传:最后一片的回包丢了,重发时照样回成功
++NAME_MAX_BYTES = 180                           # 文件系统名字上限 255 字节,给重名序号与临时前缀留出余地
++FILE_MODE, DIR_MODE, STAGE_MODE = 0o644, 0o755, 0o600
++STAGE_PREFIX, STAGE_SUFFIX = ".upload-", ".part"
++FALLBACK_NAME = "upload"
++_ID_RE = re.compile(r"[0-9a-f]{32}")
++_KEEP_CHARS = frozenset("_-.")
++_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
++_O_STAGE_NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
++_O_STAGE = os.O_WRONLY | os.O_NOFOLLOW | _CLOEXEC
++# 文件系统不支持硬链接时(部分 NAS)link 报这些:退回「锁内先查同名、再改名」
++_NO_HARDLINK = frozenset(e for e in (errno.EPERM, errno.ENOSYS, errno.EXDEV, errno.EMLINK,
++                                     getattr(errno, "ENOTSUP", None), getattr(errno, "EOPNOTSUPP", None)) if e)
++
++
++class UploadRejected(Exception):
++    """不收:带 HTTP 状态码与说给用户听的原因;extra 原样放进回包(如 received)。"""
++
++    def __init__(self, code: int, message: str, **extra: object):
++        super().__init__(message)
++        self.code = code
++        self.extra = dict(extra)
++
++
++@dataclass(frozen=True)
++class Upload:
++    id: str
++    name: str            # 清洗后的名字;收满时重名再加序号
++    size: int
++    received: int
++    dev: int
++    ino: int
++    touched: float
++    user: str = ""
++
++
++def max_mb(raw: str) -> int:
++    try:
++        n = int((raw or "").strip() or DEFAULT_MAX_MB)
++    except ValueError:
++        return DEFAULT_MAX_MB
++    return min(max(n, 1), MAX_MB_CEILING)
++
++
++def inbox_from(env: Mapping[str, str]) -> pathlib.Path:
++    """与 agent/common/kb/inbox.py 同一规则:$GSDB_KB_INBOX,没设就是 <kb>/inbox/uploads。"""
++    raw = env.get("GSDB_KB_INBOX") or os.path.join(env.get("GSDB_KB_DIR") or "/nas/kb", "inbox", "uploads")
++    return pathlib.Path(os.path.normpath(os.path.abspath(raw)))
++
++
++def safe_name(raw: object) -> str:
++    """原文件名 → 收件目录里的名字。只留字母、数字(含中文)与「_ - .」,命令里不用加引号也不会断开。"""
++    name = unicodedata.normalize("NFC", str(raw or "").replace("\\", "/").rsplit("/", 1)[-1])
++    name = "".join(ch if ch in _KEEP_CHARS or unicodedata.category(ch)[0] in "LN" else "_" for ch in name)
++    name = re.sub(r"\.{2,}", ".", re.sub(r"_{2,}", "_", name)).lstrip("._-")
++    stem, dot, ext = name.rpartition(".")
++    if not dot:
++        stem, ext = name, ""
++    stem, ext = stem.strip("_-.") or FALLBACK_NAME, ext.strip("_-")[:16]
++    if ext.lower() == STAGE_SUFFIX[1:]:             # 以 .part 结尾会被当成写了一半的临时文件
++        stem, ext = stem + "_" + ext, ""
++    tail = ("." + ext) if ext else ""
++    while len((stem + tail).encode("utf-8")) > NAME_MAX_BYTES and len(stem) > 1:
++        stem = stem[:-1]
++    return stem + tail
++
++
++def candidates(name: str, limit: int = 999) -> Iterator[str]:
++    """name、stem-1.ext、stem-2.ext……(与 kb.py 给重名文件编号的写法一致)。"""
++    yield name
++    stem, dot, ext = name.rpartition(".")
++    if not dot:
++        stem, ext = name, ""
++    for n in range(1, limit + 1):
++        yield "%s-%d%s" % (stem, n, ("." + ext) if ext else "")
++
++
++def stage_name(upload_id: str) -> str:
++    return STAGE_PREFIX + upload_id + STAGE_SUFFIX
++
++
++def _is_stage(name: str) -> bool:
++    return (name.startswith(STAGE_PREFIX) and name.endswith(STAGE_SUFFIX)
++            and bool(_ID_RE.fullmatch(name[len(STAGE_PREFIX):-len(STAGE_SUFFIX)])))
++
++
++def open_inbox(path: pathlib.Path) -> int:
++    """从 / 起逐级打开收件目录,每一级都不跟随符号链接;缺的目录建出来。返回目录描述符(调用方关闭)。"""
++    cur = os.open("/", os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
++    try:
++        for part in path.parts[1:]:
++            try:
++                nxt = fdtree.open_dir(cur, part)
++                if nxt is None:
++                    try:
++                        os.mkdir(part, DIR_MODE, dir_fd=cur)
++                    except FileExistsError:
++                        pass
++                    nxt = fdtree.open_dir(cur, part)
++            except fdtree.UnsafePath:
++                raise UploadRejected(500, "收件目录 %s 的路径上有符号链接或不是目录,为安全起见不往里写:"
++                                          "请在导入环境里删掉那个链接(或请平台检查 GSDB_KB_INBOX)" % path) from None
++            if nxt is None:
++                raise UploadRejected(500, "收件目录 %s 建不出来" % path)
++            os.close(cur)
++            cur = nxt
++        return cur
++    except BaseException:
++        os.close(cur)
++        raise
++
++
++def _write_all(fd: int, data: bytes) -> None:
++    view = memoryview(data)
++    while view:
++        n = os.write(fd, view)
++        view = view[n:]
++
++
++def _exists(dir_fd: int, name: str) -> bool:
++    try:
++        os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
++        return True
++    except FileNotFoundError:
++        return False
++
++
++class Receiver:
++    """一个导入环境一个(clipd 进程里)。进行中的上传记在内存里:容器重启后旧的作废,用户重传即可。"""
++
++    def __init__(self, inbox: pathlib.Path, max_bytes: int, log: Callable[[str], None] = print,
++                 clock: Callable[[], float] = time.time, free_margin: int = FREE_MARGIN):
++        self.inbox = pathlib.Path(inbox)
++        self.max_bytes = max_bytes
++        self.log, self.clock, self.free_margin = log, clock, free_margin
++        self._lock = threading.Lock()
++        self._active: Dict[str, Upload] = {}
++        self._finished: Dict[str, Dict[str, object]] = {}
++
++    # -- 开始 -------------------------------------------------------------------------------------
++
++    def begin(self, raw_name: object, size: object, user: str = "") -> Dict[str, object]:
++        if not isinstance(raw_name, str) or not raw_name.strip():
++            raise UploadRejected(400, "没有文件名")
++        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
++            raise UploadRejected(400, "文件大小不对")
++        if size == 0:
++            raise UploadRejected(400, "%s 是空文件(文件夹请逐个选里面的文件)" % raw_name[:200])
++        if size > self.max_bytes:
++            raise UploadRejected(413, "%s 有 %s,超过单个文件 %s 的上限:请拆分或压缩后再传(上限由平台在 agent-config 的 "
++                                      "KB_UPLOAD_MAX_MB 设置)" % (raw_name[:200], _mb(size), _mb(self.max_bytes)))
++        name = safe_name(raw_name)
++        dfd = open_inbox(self.inbox)
++        try:
++            with self._lock:
++                self._expire(dfd)
++                if len(self._active) >= MAX_ACTIVE:
++                    raise UploadRejected(429, "已有 %d 个文件正在上传:等它们传完再传" % MAX_ACTIVE)
++                pending = sum(u.size - u.received for u in self._active.values())
++                self._check_space(dfd, size + pending)
++                upload_id = secrets.token_hex(16)
++                fd = os.open(stage_name(upload_id), _O_STAGE_NEW, STAGE_MODE, dir_fd=dfd)
++                try:
++                    st = os.fstat(fd)
++                finally:
++                    os.close(fd)
++                self._active[upload_id] = Upload(upload_id, name, size, 0, st.st_dev, st.st_ino, self.clock(), user)
++        finally:
++            os.close(dfd)
++        return {"id": upload_id, "name": name, "piece_bytes": PIECE_BYTES, "max_bytes": self.max_bytes}
++
++    def _check_space(self, dfd: int, need: int) -> None:
++        st = os.fstatvfs(dfd)
++        free = st.f_bavail * st.f_frsize
++        if free - need < self.free_margin:
++            raise UploadRejected(507, "收件目录所在的磁盘只剩 %s,放不下这个文件(还要给对话记录等留 %s):"
++                                      "请先清理收件目录里处理完的文件(kb.py inbox-clean)" % (_mb(free), _mb(self.free_margin)))
++
++    # -- 分片 -------------------------------------------------------------------------------------
++
++    def piece(self, upload_id: str, offset: int, data: bytes) -> Dict[str, object]:
++        if not _ID_RE.fullmatch(upload_id or ""):
++            raise UploadRejected(400, "上传编号不对")
++        if not data or len(data) > PIECE_CAP:
++            raise UploadRejected(400, "分片大小不对")
++        with self._lock:
++            if upload_id in self._finished:
++                return dict(self._finished[upload_id])          # 最后一片其实已经收下,只是回包丢了
++            up = self._active.get(upload_id)
++            if up is None:
++                raise UploadRejected(409, "这次上传已经失效(闲置超过 %d 分钟,或导入环境重启过):请重新上传这个文件"
++                                          % (IDLE_S // 60))
++            if offset != up.received:
++                raise UploadRejected(409, "分片位置对不上(已收 %d 字节)" % up.received, received=up.received)
++            if up.received + len(data) > up.size:
++                raise UploadRejected(400, "收到的内容比文件声明的大小多")
++            dfd = open_inbox(self.inbox)
++            try:
++                received = self._append(dfd, up, data)
++                if received < up.size:
++                    self._active[upload_id] = replace(up, received=received, touched=self.clock())
++                    return {"received": received}
++                final = self._publish(dfd, up)
++            finally:
++                os.close(dfd)
++            del self._active[upload_id]
++            out = {"done": True, "name": final, "path": str(self.inbox / final), "bytes": up.size,
++                   "renamed": final != up.name, "received": up.size}
++            self._remember(upload_id, out)
++        self.log("上传:%s → %s(%d 字节)" % (up.user or "?", out["path"], up.size))
++        return out
++
++    def _append(self, dfd: int, up: Upload, data: bytes) -> int:
++        try:
++            fd = os.open(stage_name(up.id), _O_STAGE, dir_fd=dfd)
++        except OSError:
++            self._drop(dfd, up.id)
++            raise UploadRejected(409, "上传中的临时文件不见了(收件目录被清理过?):请重新上传这个文件") from None
++        try:
++            st = os.fstat(fd)
++            if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != (up.dev, up.ino) or st.st_nlink != 1:
++                self._drop(dfd, up.id)
++                raise UploadRejected(409, "上传中的临时文件被改动过,这次上传作废:请重新上传这个文件")
++            os.ftruncate(fd, up.received)                 # 上一片写到一半断了的残余
++            os.lseek(fd, up.received, os.SEEK_SET)
++            try:
++                _write_all(fd, data)
++            except OSError as exc:
++                os.ftruncate(fd, up.received)
++                if exc.errno == errno.ENOSPC:
++                    raise UploadRejected(507, "收件目录所在的磁盘写满了:请先清理收件目录里处理完的文件") from None
++                raise
++            received = up.received + len(data)
++            if received == up.size:
++                os.fchmod(fd, FILE_MODE)                  # 0644:没有执行位
++                os.fsync(fd)
++            return received
++        finally:
++            os.close(fd)
++
++    def _publish(self, dfd: int, up: Upload) -> str:
++        """临时文件挂到正式名字上,**不覆盖**已有文件。"""
++        stage = stage_name(up.id)
++        for cand in candidates(up.name):
++            try:
++                os.link(stage, cand, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
++            except FileExistsError:
++                continue
++            except OSError as exc:
++                if exc.errno not in _NO_HARDLINK:
++                    raise
++                if _exists(dfd, cand):                    # 不支持硬链接:锁内先查、再改名(本进程内串行)
++                    continue
++                os.rename(stage, cand, src_dir_fd=dfd, dst_dir_fd=dfd)
++                return cand
++            os.unlink(stage, dir_fd=dfd)
++            return cand
++        raise UploadRejected(409, "收件目录里叫 %s 的文件太多了:请先清理收件目录" % up.name)
++
++    # -- 清理 -------------------------------------------------------------------------------------
++
++    def _remember(self, upload_id: str, out: Dict[str, object]) -> None:
++        self._finished = dict(list(self._finished.items())[-(FINISHED_KEEP - 1):], **{upload_id: out})
++
++    def _drop(self, dfd: int, upload_id: str) -> None:
++        self._active.pop(upload_id, None)
++        try:
++            os.unlink(stage_name(upload_id), dir_fd=dfd)
++        except OSError:
++            pass
++
++    def _expire(self, dfd: int) -> None:
++        """闲置太久的上传作废;别的进程留下、很久没动过的临时文件删掉(只删 .upload-<编号>.part 这种名字)。"""
++        now = self.clock()
++        for up in [u for u in self._active.values() if now - u.touched > IDLE_S]:
++            self.log("上传:%s 闲置超过 %d 分钟,作废" % (up.name, IDLE_S // 60))
++            self._drop(dfd, up.id)
++        for name in fdtree.listdir(dfd):
++            if not _is_stage(name) or name[len(STAGE_PREFIX):-len(STAGE_SUFFIX)] in self._active:
++                continue
++            try:
++                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
++                if time.time() - st.st_mtime > ORPHAN_S:          # 文件时间是墙上时间
++                    os.unlink(name, dir_fd=dfd)
++            except OSError:
++                pass
++
++
++def _mb(n: int) -> str:
++    return "%.1f MB" % (n / 1048576.0) if n < (1 << 30) else "%.2f GB" % (n / float(1 << 30))
+diff --git a/docker/tests/test_kbupload_units.py b/docker/tests/test_kbupload_units.py
+new file mode 100644
+index 0000000..da99cd9
+--- /dev/null
++++ b/docker/tests/test_kbupload_units.py
+@@ -0,0 +1,362 @@
++"""界面上传的接收(docker/kbupload.py,经 clipd 的 /upload/*,导入环境 4095)。
++
++要守的是:文件名去掉路径、只留安全字符;重名不覆盖、加序号;超限当场拒;写到一半的只是隐藏的 .part 临时文件,收满才出现
++正式文件(0644,没有执行位,属主是本进程 = 导入环境里的智能体);收件目录路径上的符号链接、正式名字上预埋的链接、
++被换掉的临时文件都带不走上传;剪藏关着(KB_CLIP_ORIGINS 为空)也照样收;Fuyao 沙箱里写到一半的不会被发布、
++传完的随知识库发布回 NAS,沙箱重启拉知识库也不会删掉或盖掉它。
++"""
++import base64
++import dataclasses
++import errno
++import http.client
++import json
++import os
++import pathlib
++import stat
++import sys
++import threading
++import time
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++
++import clipd  # noqa: E402
++import fdtree  # noqa: E402
++import kbupload as ku  # noqa: E402
++
++DATA = (b"%PDF-1.7\n" + bytes(range(256)) * 300)[:70000]
++
++
++def _rx(tmp_path, max_bytes=1 << 20, **kw) -> ku.Receiver:
++    return ku.Receiver(tmp_path / "kb" / "inbox" / "uploads", max_bytes, log=lambda _m: None, free_margin=0, **kw)
++
++
++def _send(rx, name, data, step=25000, user="u2001"):
++    b = rx.begin(name, len(data), user)
++    out = None
++    for off in range(0, len(data), step):
++        out = rx.piece(b["id"], off, data[off:off + step])
++    return b, out
++
++
++def _stages(inbox):
++    return sorted(p.name for p in inbox.iterdir() if p.name.startswith(ku.STAGE_PREFIX))
++
++
++# ---------------------------------------------------------------- 文件名
++
++@pytest.mark.parametrize("raw, want", [
++    (r"C:\fakepath\GaussDB 开发规范(2025版).docx", "GaussDB_开发规范_2025版.docx"),
++    ("../../etc/passwd", "passwd"),
++    ("/data/config/opencode/skills/gaussdb-kb/scripts/kb.py", "kb.py"),
++    (".bashrc", "bashrc"),
++    ("-rf .sh", "rf.sh"),
++    ("a;rm -rf ~;b.md", "a_rm_-rf_b.md"),
++    ("$(reboot).txt", "reboot.txt"),
++    ("报告\u202egpj.exe", "报告_gpj.exe"),             # 方向控制符换掉,名字不会「看着是 .jpg」
++    ("x.part", "x_part"),                                # .part 是临时文件的后缀
++    ("...", "upload"),
++    ("", "upload"),
++    ("工单 导出.XLSX", "工单_导出.XLSX"),
++])
++def test_names_lose_their_path_and_keep_only_safe_characters(raw, want):
++    assert ku.safe_name(raw) == want
++
++
++def test_long_names_are_cut_by_bytes_but_keep_their_suffix():
++    got = ku.safe_name("规" * 200 + ".pdf")
++    assert got.endswith(".pdf") and len(got.encode("utf-8")) <= ku.NAME_MAX_BYTES
++
++
++# ---------------------------------------------------------------- 完整上传
++
++def test_an_upload_lands_whole_with_safe_permissions_and_the_sandbox_path(tmp_path):
++    rx = _rx(tmp_path)
++    b, out = _send(rx, "开发规范 v2.pdf", DATA)
++    inbox = tmp_path / "kb" / "inbox" / "uploads"
++    assert b["name"] == "开发规范_v2.pdf" and b["piece_bytes"] == ku.PIECE_BYTES and b["max_bytes"] == 1 << 20
++    assert out == {"done": True, "name": "开发规范_v2.pdf", "path": str(inbox / "开发规范_v2.pdf"), "bytes": len(DATA),
++                   "renamed": False, "received": len(DATA)}
++    f = inbox / "开发规范_v2.pdf"
++    assert f.read_bytes() == DATA
++    st = f.stat()
++    assert stat.S_IMODE(st.st_mode) == 0o644, "0644:导入环境的智能体能读;没有执行位"
++    assert st.st_uid == os.geteuid() and st.st_nlink == 1, "属主就是 clipd 的运行身份(导入环境里是 agent,uid 1000)"
++    assert _stages(inbox) == [], "临时文件不留"
++
++
++def test_until_the_last_piece_only_a_hidden_temporary_file_exists(tmp_path):
++    rx = _rx(tmp_path)
++    inbox = tmp_path / "kb" / "inbox" / "uploads"
++    b = rx.begin("a.pdf", len(DATA))
++    assert rx.piece(b["id"], 0, DATA[:30000]) == {"received": 30000}
++    assert not (inbox / "a.pdf").exists()
++    (stage,) = _stages(inbox)
++    assert fdtree.is_temporary(stage), "Fuyao 的知识库发布按 fdtree 的规则跳过 *.part:写到一半的不会被发布"
++    assert stat.S_IMODE((inbox / stage).stat().st_mode) == 0o600
++    out = rx.piece(b["id"], 30000, DATA[30000:])
++    assert out["done"] and (inbox / "a.pdf").read_bytes() == DATA
++
++
++def test_same_names_never_overwrite_and_get_a_number(tmp_path):
++    rx = _rx(tmp_path)
++    _send(rx, "工单.xlsx", b"first")
++    _b, out = _send(rx, "工单.xlsx", b"second")
++    _b, out3 = _send(rx, r"D:\x\工单.xlsx", b"third")
++    inbox = tmp_path / "kb" / "inbox" / "uploads"
++    assert (inbox / "工单.xlsx").read_bytes() == b"first"
++    assert out["name"] == "工单-1.xlsx" and out["renamed"] is True and (inbox / "工单-1.xlsx").read_bytes() == b"second"
++    assert out3["name"] == "工单-2.xlsx"
++
++
++def test_without_hard_links_the_rename_fallback_still_never_overwrites(tmp_path, monkeypatch):
++    rx = _rx(tmp_path)
++    _send(rx, "a.md", b"first")
++
++    def no_link(*_a, **_k):
++        raise OSError(errno.EPERM, "Operation not permitted")
++    monkeypatch.setattr(ku.os, "link", no_link)
++    _b, out = _send(rx, "a.md", b"second")
++    inbox = tmp_path / "kb" / "inbox" / "uploads"
++    assert out["name"] == "a-1.md" and (inbox / "a.md").read_bytes() == b"first" and _stages(inbox) == []
++
++
++# ---------------------------------------------------------------- 上限与拒收
++
++def test_size_limits_and_bad_requests_are_refused_up_front(tmp_path):
++    rx = _rx(tmp_path, max_bytes=1000)
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.begin("big.pdf", 1001)
++    assert ei.value.code == 413 and "KB_UPLOAD_MAX_MB" in str(ei.value)
++    for name, size, code in (("e.pdf", 0, 400), ("", 1, 400), ("x", True, 400), ("x", "9", 400), ("x", -1, 400)):
++        with pytest.raises(ku.UploadRejected) as ei:
++            rx.begin(name, size)
++        assert ei.value.code == code
++    assert not (tmp_path / "kb" / "inbox" / "uploads").exists() or _stages(tmp_path / "kb" / "inbox" / "uploads") == []
++    b = rx.begin("ok.md", 10)
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.piece(b["id"], 0, b"x" * 11)
++    assert ei.value.code == 400, "比声明的大小多"
++    with pytest.raises(ku.UploadRejected):
++        rx.piece("../../etc", 0, b"x")
++    assert ku.max_mb("") == 512 and ku.max_mb("abc") == 512 and ku.max_mb("0") == 1 and ku.max_mb("99999") == 4096
++
++
++def test_disk_space_and_concurrency_are_bounded(tmp_path):
++    rx = ku.Receiver(tmp_path / "in", 1 << 20, log=lambda _m: None, free_margin=1 << 62)
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.begin("a.pdf", 10)
++    assert ei.value.code == 507 and "磁盘" in str(ei.value)
++    rx = _rx(tmp_path)
++    for i in range(ku.MAX_ACTIVE):
++        rx.begin("f%d.md" % i, 10)
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.begin("more.md", 10)
++    assert ei.value.code == 429
++
++
++def test_a_lost_reply_is_resumed_and_a_retried_last_piece_is_answered_again(tmp_path):
++    rx = _rx(tmp_path)
++    b = rx.begin("r.md", 10)
++    rx.piece(b["id"], 0, b"01234")
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.piece(b["id"], 0, b"01234")                  # 上一片其实收下了,回包丢了,页面重发
++    assert ei.value.code == 409 and ei.value.extra == {"received": 5}
++    done = rx.piece(b["id"], 5, b"56789")
++    assert rx.piece(b["id"], 5, b"56789") == done, "最后一片的回包丢了:重发照样回成功,不报「失效」"
++    assert (tmp_path / "kb" / "inbox" / "uploads" / "r.md").read_bytes() == b"0123456789"
++
++
++def test_idle_uploads_expire_and_only_old_foreign_temporaries_are_swept(tmp_path):
++    clock = {"t": time.time()}
++    rx = _rx(tmp_path, clock=lambda: clock["t"])
++    inbox = tmp_path / "kb" / "inbox" / "uploads"
++    b = rx.begin("slow.md", 10)
++    rx.piece(b["id"], 0, b"01234")
++    other_new, other_old = inbox / ku.stage_name("a" * 32), inbox / ku.stage_name("b" * 32)
++    other_new.write_bytes(b"x")                          # 另一位管理员的导入容器正在传(K8s 下 NAS 收件目录共用)
++    other_old.write_bytes(b"x")
++    old = time.time() - ku.ORPHAN_S - 60
++    os.utime(other_old, (old, old))
++    (inbox / "keep.md").write_bytes(b"x")
++    clock["t"] += ku.IDLE_S + 1
++    rx.begin("next.md", 10)                              # 每次开始新上传时顺手清理
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.piece(b["id"], 5, b"56789")
++    assert ei.value.code == 409 and "失效" in str(ei.value)
++    assert not (inbox / ku.stage_name(b["id"])).exists() and not other_old.exists()
++    assert other_new.exists() and (inbox / "keep.md").exists(), "别人正在传的、正式文件都不动"
++
++
++# ---------------------------------------------------------------- 只能写进收件目录
++
++def test_a_symlinked_inbox_is_refused_and_nothing_lands_where_it_points(tmp_path):
++    skills = tmp_path / "skills" / "gaussdb-kb" / "scripts"
++    skills.mkdir(parents=True)
++    (tmp_path / "kb" / "inbox").mkdir(parents=True)
++    (tmp_path / "kb" / "inbox" / "uploads").symlink_to(skills)
++    rx = _rx(tmp_path)
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.begin("evil.py", 5)
++    assert ei.value.code == 500 and "符号链接" in str(ei.value)
++    assert list(skills.iterdir()) == []
++
++
++def test_a_symlink_higher_up_the_path_is_refused_too(tmp_path):
++    elsewhere = tmp_path / "elsewhere"
++    (elsewhere / "uploads").mkdir(parents=True)
++    (tmp_path / "kb").mkdir()
++    (tmp_path / "kb" / "inbox").symlink_to(elsewhere)
++    with pytest.raises(ku.UploadRejected):
++        _rx(tmp_path).begin("x.md", 5)
++    assert list((elsewhere / "uploads").iterdir()) == []
++
++
++def test_a_link_planted_on_the_final_name_is_left_alone(tmp_path):
++    target = tmp_path / "victim.py"
++    target.write_text("print('safe')\n")
++    inbox = tmp_path / "kb" / "inbox" / "uploads"
++    inbox.mkdir(parents=True)
++    (inbox / "report.pdf").symlink_to(target)
++    _b, out = _send(_rx(tmp_path), "report.pdf", b"payload")
++    assert out["name"] == "report-1.pdf" and target.read_text() == "print('safe')\n"
++    assert (inbox / "report.pdf").is_symlink()
++
++
++@pytest.mark.parametrize("swap", ["symlink", "hardlink"])
++def test_a_swapped_temporary_file_voids_the_upload(tmp_path, swap):
++    victim = tmp_path / "kb" / "skill.py"
++    rx = _rx(tmp_path)
++    b = rx.begin("a.md", 10)
++    victim.write_text("orig")
++    rx.piece(b["id"], 0, b"01234")
++    stage = tmp_path / "kb" / "inbox" / "uploads" / ku.stage_name(b["id"])
++    stage.unlink()
++    if swap == "symlink":
++        stage.symlink_to(victim)
++    else:
++        os.link(victim, stage)
++    with pytest.raises(ku.UploadRejected) as ei:
++        rx.piece(b["id"], 5, b"56789")
++    assert ei.value.code == 409 and victim.read_text() == "orig"
++
++
++def test_the_inbox_follows_gsdb_kb_inbox_like_the_skill_does():
++    assert ku.inbox_from({"GSDB_KB_DIR": "/data/kb"}) == pathlib.Path("/data/kb/inbox/uploads")
++    assert ku.inbox_from({"GSDB_KB_INBOX": "/data/kb/inbox/uploads/../uploads"}) == pathlib.Path("/data/kb/inbox/uploads")
++    assert ku.inbox_from({}) == pathlib.Path("/nas/kb/inbox/uploads")
++    s = clipd.settings_from({"OPENCODE_SERVER_PASSWORD": "pw", "GSDB_KB_DIR": "/data/kb", "KB_UPLOAD_MAX_MB": "64"})
++    assert s.inbox == pathlib.Path("/data/kb/inbox/uploads") and s.upload_max_bytes == 64 << 20 and s.origins == ()
++
++
++def test_the_piece_cap_matches_the_gateway():
++    sys.path.insert(0, str(_ROOT))
++    from gateway import kbupload_pages
++    assert kbupload_pages.PIECE_CAP == ku.PIECE_CAP and ku.PIECE_BYTES <= ku.PIECE_CAP
++
++
++# ---------------------------------------------------------------- 经 clipd 的 HTTP 接口
++
++AUTH = "Basic " + base64.b64encode(b"opencode:pw").decode()
++
++
++@pytest.fixture()
++def clip_off(tmp_path):
++    """剪藏关着(KB_CLIP_ORIGINS 为空)的导入环境:上传照样要能用。"""
++    s = dataclasses.replace(clipd.Settings(kb=tmp_path / "kb", origins=(), max_bytes=1 << 20, password="pw"),
++                            inbox=tmp_path / "kb" / "inbox" / "uploads", upload_max_bytes=1 << 20)
++    srv = clipd.make_server(s, 0, log=lambda _m: None,
++                            receiver=ku.Receiver(s.inbox, s.upload_max_bytes, log=lambda _m: None, free_margin=0))
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    yield srv.server_address[1], s.inbox
++    srv.shutdown()
++    srv.server_close()
++
++
++def _http(port, method, path, body=b"", auth=AUTH, length=None, ctype="application/octet-stream"):
++    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
++    c.putrequest(method, path)
++    c.putheader("Authorization", auth)
++    c.putheader("Content-Type", ctype)
++    c.putheader("Content-Length", str(len(body) if length is None else length))
++    c.endheaders()
++    if length is None and body:
++        c.send(body)
++    r = c.getresponse()
++    out = (r.status, json.loads(r.read() or b"{}"))
++    c.close()
++    return out
++
++
++def test_uploads_work_over_http_even_with_clipping_off(clip_off):
++    port, inbox = clip_off
++    assert _http(port, "POST", "/clip", json.dumps({"kind": "file"}).encode(), ctype="application/json")[0] == 403, \
++        "剪藏确实关着"
++    code, b = _http(port, "POST", "/upload/begin", json.dumps({"name": "规范.docx", "size": 6}).encode(),
++                    ctype="application/json")
++    assert code == 200 and b["name"] == "规范.docx"
++    code, out = _http(port, "POST", "/upload/piece?id=%s&offset=0" % b["id"], b"abcdef")
++    assert code == 200 and out["done"] and out["path"] == str(inbox / "规范.docx")
++    assert (inbox / "规范.docx").read_bytes() == b"abcdef"
++
++
++def test_http_refusals(clip_off):
++    port, _inbox = clip_off
++    begin = json.dumps({"name": "a.md", "size": 3}).encode()
++    assert _http(port, "POST", "/upload/begin", begin, auth="Basic eA==", ctype="application/json")[0] == 401
++    assert _http(port, "POST", "/upload/begin", b"[1]", ctype="application/json")[0] == 400
++    code, out = _http(port, "POST", "/upload/piece?id=%s&offset=0" % ("a" * 32), length=ku.PIECE_CAP + 1)
++    assert code == 413, "超过单片上限的请求体不读就拒"
++    code, out = _http(port, "POST", "/upload/piece?id=%s&offset=x" % ("a" * 32), b"x")
++    assert code == 400
++    code, out = _http(port, "POST", "/upload/piece?id=%s&offset=0" % ("a" * 32), b"x")
++    assert code == 409 and "失效" in out["error"]
++    code, out = _http(port, "POST", "/upload/begin", json.dumps({"name": "a.md", "size": 2 << 20}).encode(),
++                      ctype="application/json")
++    assert code == 413 and "上限" in out["error"]
++    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
++    c.request("GET", "/healthz")
++    assert json.loads(c.getresponse().read()) == {"ok": True, "enabled": False, "upload": True}
++    c.close()
++
++
++# ---------------------------------------------------------------- Fuyao:沙箱里的收件目录与知识库发布 / 拉取
++
++def test_fuyao_publish_skips_half_uploads_and_restart_pulls_keep_finished_ones(tmp_path):
++    """导入沙箱的知识库是本地副本:传完的随发布回 NAS;写到一半的不发布;沙箱重启拉知识库不删、不盖本地上传。"""
++    import remotesync as rs
++    import sbxtoken
++    import statesvc
++    nas = tmp_path / "nas"
++    (nas / "kb" / "cases").mkdir(parents=True)
++    (nas / "kb" / "cases" / "c1.md").write_text("案例一")
++    key = b"c" * 32
++    svc = statesvc.Service(str(nas), key, log=lambda _m: None)
++    srv = statesvc.ThreadingHTTPServer(("127.0.0.1", 0), statesvc.handler(svc))
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    try:
++        c = rs.Client("http://127.0.0.1:%d" % srv.server_address[1], sbxtoken.issue(key, "sbx-i", "u2001", "kb-import"))
++        local, state = tmp_path / "sbx" / "kb", str(tmp_path / "sbx" / "kb-state.json")
++        rs.kb_pull(c, str(local), state, writable_by=(os.getuid(), os.getgid()))
++        rx = ku.Receiver(local / "inbox" / "uploads", 1 << 20, log=lambda _m: None, free_margin=0)
++        b = rx.begin("规范.pdf", len(DATA))
++        rx.piece(b["id"], 0, DATA[:1000])
++        assert rs.kb_publish(c, str(local), state) == {"skipped": "unchanged"}, "写到一半的不发布"
++        rx.piece(b["id"], 1000, DATA[1000:])
++        out = rs.kb_publish(c, str(local), state)
++        assert out["published"] == 1 and (nas / "kb" / "inbox" / "uploads" / "规范.pdf").read_bytes() == DATA
++        assert (nas / "kb" / "cases" / "c1.md").exists(), "发布不会删掉 NAS 上别的东西"
++        # 再传一个,发布被锁住(正在导入)跳过;这时沙箱重启,启动器照常拉一次知识库
++        _send(rx, "工单.xlsx", b"tickets")
++        (local / rs.KB_LOCK).write_text("busy")
++        assert rs.kb_publish(c, str(local), state) == {"skipped": "locked"}
++        (local / rs.KB_LOCK).unlink()
++        pulled = rs.kb_pull(c, str(local), state, writable_by=(os.getuid(), os.getgid()))
++        assert pulled["removed"] == 0 and pulled["fetched"] == 0
++        assert (local / "inbox" / "uploads" / "工单.xlsx").read_bytes() == b"tickets", "没发布的本地上传不被删"
++        assert (local / "inbox" / "uploads" / "规范.pdf").read_bytes() == DATA, "已发布的不被拉取盖掉"
++    finally:
++        srv.shutdown()
++        srv.server_close()
+diff --git a/gateway/fuyaorouter.py b/gateway/fuyaorouter.py
+index cb9985d..24b1670 100644
+--- a/gateway/fuyaorouter.py
++++ b/gateway/fuyaorouter.py
+@@ -32,2 +32,3 @@ from . import opensandbox as osb
+ from . import proxy, sandboxexec, sbxtoken
++from .kbupload_pages import PAGE_PATH as KB_UPLOAD_PAGE
+ from .pods import KIND_KB_IMPORT, KIND_RUNTIME
+@@ -485,2 +486,5 @@ class FuyaoRouter:
+         })
++        if kind == KIND_KB_IMPORT:
++            # 本网关给导入环境提供了上传页:kb.py health 据此在「收件目录」旁边写出上传入口(只装技能包、没有网关的环境不写)
++            env["GSDB_KB_UPLOAD_PAGE"] = KB_UPLOAD_PAGE
+         with self._lock:
+diff --git a/gateway/importenv.py b/gateway/importenv.py
+new file mode 100644
+index 0000000..da932c9
+--- /dev/null
++++ b/gateway/importenv.py
+@@ -0,0 +1,84 @@
++"""本人知识库导入环境的地址与口令:网页剪藏(kbclip)与界面上传(kbupload)共用(2026-12-01 从 kbclip 抽出)。
++
++K8s(按需 / 固定池化):导入容器 kb-import-<工号>.<命名空间>.svc,没在跑就拉起来再等就绪;
++Fuyao:导入沙箱,地址由路由器给(没有就建、暂停了就恢复)。两边都转到它的 4095(docker/clipd.py)。
++不行时直接回一个页面脚本看得懂的 JSON 错误,返回 None。
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass
++from typing import Optional
++
++from . import identity as idt
++from . import pods
++from .diagnose import NotReady
++
++RECEIVER_PORT = 4095            # 导入容器 / 导入沙箱里的剪藏与上传接收(k8s/templates/kb-import.yaml)
++
++
++@dataclass(frozen=True)
++class Where:
++    host: str
++    password: str
++    sandbox: bool
++
++
++def in_sandbox(h) -> bool:
++    return h.app.pool is not None and bool(getattr(h.app.pool, "handles_kb_import", False))
++
++
++def locate(h, who: idt.Identity, what: str, again: str) -> Optional[Where]:
++    """what:日志里的用途(剪藏 / 上传);again:还在启动时让用户怎么做。"""
++    if in_sandbox(h):
++        t = _sandbox_target(h, who, what)
++        return None if t is None else Where(t.host, t.password, True)
++    password = _ready(h, who, what, again)
++    if password is None:
++        return None
++    return Where("%s-%s.%s.svc" % (pods.KIND_KB_IMPORT, who.user_id, h.app.cfg.namespace), password, False)
++
++
++def note_activity(h, who: idt.Identity, where: Where) -> None:
++    """算导入环境的活动,否则刚剪完 / 传完它就可能被回收。"""
++    if where.sandbox:
++        h.app.pool.note_activity(who.user_id, kind=pods.KIND_KB_IMPORT)
++    else:
++        h.app.mgr.touch(who.user_id, kind=pods.KIND_KB_IMPORT)
++
++
++def _reject(h, code: int, msg: str) -> None:
++    h._json(code, {"error": msg})
++
++
++def _sandbox_target(h, who: idt.Identity, what: str):
++    from . import poolrouter
++    try:
++        return h.app.pool.target(who.user_id, True, kind=pods.KIND_KB_IMPORT)
++    except pods.PrerequisiteMissing as exc:
++        h.app.log("%s:为 %s 准备导入沙箱失败(前置条件):%s" % (what, who.user_id, exc))
++        _reject(h, 503, "您的导入环境尚未开通,请联系管理员。")
++    except (poolrouter.PoolFull, poolrouter.PoolWait):
++        _reject(h, 503, "您的导入环境正在准备(或当前人数已满),请稍后再试。")
++    except Exception as exc:                        # noqa: BLE001
++        h.app.log("%s:为 %s 准备导入沙箱失败:%s" % (what, who.user_id, exc))
++        _reject(h, 502, "导入环境准备失败,请联系平台。")
++    return None
++
++
++def _ready(h, who: idt.Identity, what: str, again: str) -> Optional[str]:
++    try:
++        return h.app.ensure_ready(who.user_id, True, pods.KIND_KB_IMPORT)
++    except pods.PrerequisiteMissing as exc:
++        h.app.log("%s:为 %s 准备导入环境失败(前置条件):%s" % (what, who.user_id, exc))
++        _reject(h, 503, "您的导入环境尚未开通,请联系管理员。")
++    except NotReady as exc:
++        h.app.log("%s:%s 的导入环境未就绪:%s" % (what, who.user_id, exc.detail))
++        why = ("(%s)" % exc.category) if exc.category else ""
++        if exc.permanent:
++            _reject(h, 503, "导入环境启动失败%s,等待不会好转,请联系管理员处理。" % why)
++        else:
++            _reject(h, 504, "导入环境还在启动%s,%s。" % (why, again))
++    except Exception as exc:                    # noqa: BLE001
++        h.app.log("%s:为 %s 准备导入环境失败:%s" % (what, who.user_id, exc))
++        _reject(h, 502, "导入环境准备失败,请联系管理员。")
++    return None
+diff --git a/gateway/kbclip.py b/gateway/kbclip.py
+index 437cc3f..d36e07e 100644
+--- a/gateway/kbclip.py
++++ b/gateway/kbclip.py
+@@ -15,3 +15,2 @@ import json
+ import secrets
+-from typing import Optional
+ from urllib.parse import urlsplit
+@@ -19,7 +18,7 @@ from urllib.parse import urlsplit
+ from . import identity as idt
++from . import importenv
+ from . import kbclip_pages as pages
+-from . import pods, proxy
+-from .diagnose import NotReady
++from . import proxy
+ 
+-CLIP_PORT = 4095            # 导入容器里的剪藏接收(k8s/templates/kb-import.yaml)
++CLIP_PORT = importenv.RECEIVER_PORT     # 导入容器里的剪藏接收(k8s/templates/kb-import.yaml)
+ PATHS = frozenset({pages.CLIP_PATH, pages.INSTALL_PATH, pages.UPLOAD_PATH})
+@@ -89,18 +88,10 @@ def _upload(h, who: idt.Identity) -> None:
+                            % (origin or "(不是 http(s) 地址)"))
+-    sandbox = _in_sandbox(h)
+-    if sandbox:
+-        # Fuyao 模式:导入环境是沙箱,地址由路由器给(虚拟机在集群网络里的地址)
+-        t = _sandbox_target(h, who)
+-        if t is None:
+-            return
+-        password, host = t.password, t.host
+-    else:
+-        password = _ready(h, who)
+-        if password is None:
+-            return
+-        host = "%s-%s.%s.svc" % (pods.KIND_KB_IMPORT, who.user_id, cfg.namespace)
+-    headers = [("Content-Type", "application/json"), ("Authorization", proxy.basic_auth(password)),
++    # K8s:本人的导入容器;Fuyao:导入沙箱,地址由路由器给(虚拟机在集群网络里的地址)
++    where = importenv.locate(h, who, "剪藏", "请稍后再点一次「导入」")
++    if where is None:
++        return
++    headers = [("Content-Type", "application/json"), ("Authorization", proxy.basic_auth(where.password)),
+                ("X-Forwarded-User", who.user_id)]
+     try:
+-        resp = proxy.Upstream(host, CLIP_PORT).send("POST", "/clip", headers, body)
++        resp = proxy.Upstream(where.host, CLIP_PORT).send("POST", "/clip", headers, body)
+         data = resp.read()
+@@ -122,6 +113,3 @@ def _upload(h, who: idt.Identity) -> None:
+         return h._json(status if 400 <= status < 600 else 502, {"error": str(out.get("error") or "导入环境拒收")})
+-    if sandbox:
+-        h.app.pool.note_activity(who.user_id, kind=pods.KIND_KB_IMPORT)
+-    else:
+-        h.app.mgr.touch(who.user_id, kind=pods.KIND_KB_IMPORT)
++    importenv.note_activity(h, who, where)
+     sid = str(out.get("session") or "")
+@@ -141,42 +129,2 @@ def _upload(h, who: idt.Identity) -> None:
+ 
+-def _in_sandbox(h) -> bool:
+-    return h.app.pool is not None and bool(getattr(h.app.pool, "handles_kb_import", False))
+-
+-
+-def _sandbox_target(h, who: idt.Identity):
+-    """Fuyao 模式:本人的导入沙箱(没有就建、暂停了就恢复)。不行就回一个剪藏页看得懂的 JSON 错误并返回 None。"""
+-    from . import poolrouter
+-    try:
+-        return h.app.pool.target(who.user_id, True, kind=pods.KIND_KB_IMPORT)
+-    except pods.PrerequisiteMissing as exc:
+-        h.app.log("剪藏:为 %s 准备导入沙箱失败(前置条件):%s" % (who.user_id, exc))
+-        _reject(h, 503, "您的导入环境尚未开通,请联系管理员。")
+-    except (poolrouter.PoolFull, poolrouter.PoolWait):
+-        _reject(h, 503, "您的导入环境正在准备(或当前人数已满),请稍后再试。")
+-    except Exception as exc:                        # noqa: BLE001
+-        h.app.log("剪藏:为 %s 准备导入沙箱失败:%s" % (who.user_id, exc))
+-        _reject(h, 502, "导入环境准备失败,请联系平台。")
+-    return None
+-
+-
+-def _ready(h, who: idt.Identity) -> Optional[str]:
+-    """保证本人的导入容器在跑,返回口令;不行就回一个剪藏页看得懂的 JSON 错误并返回 None。"""
+-    try:
+-        return h.app.ensure_ready(who.user_id, True, pods.KIND_KB_IMPORT)
+-    except pods.PrerequisiteMissing as exc:
+-        h.app.log("剪藏:为 %s 准备导入环境失败(前置条件):%s" % (who.user_id, exc))
+-        _reject(h, 503, "您的导入环境尚未开通,请联系管理员。")
+-    except NotReady as exc:
+-        h.app.log("剪藏:%s 的导入环境未就绪:%s" % (who.user_id, exc.detail))
+-        why = ("(%s)" % exc.category) if exc.category else ""
+-        if exc.permanent:
+-            _reject(h, 503, "导入环境启动失败%s,等待不会好转,请联系管理员处理。" % why)
+-        else:
+-            _reject(h, 504, "导入环境还在启动%s,请稍后再点一次「导入」。" % why)
+-    except Exception as exc:                    # noqa: BLE001
+-        h.app.log("剪藏:为 %s 准备导入环境失败:%s" % (who.user_id, exc))
+-        _reject(h, 502, "导入环境准备失败,请联系管理员。")
+-    return None
+-
+-
+ def _origin(url: str) -> str:
+diff --git a/gateway/kbupload.py b/gateway/kbupload.py
+new file mode 100644
+index 0000000..7a07e90
+--- /dev/null
++++ b/gateway/kbupload.py
+@@ -0,0 +1,180 @@
++"""界面上传的网关这一半(2026-12-01,v1.5.6):把管理员电脑上的文件传进本人导入环境的知识库收件目录。
++
++    GET  /kb-import/upload                       上传页(多文件、拖拽、进度)
++    POST /kb-import/upload/begin                 {"name", "size"} → 本人导入环境 4095 的 /upload/begin(docker/clipd.py)
++    POST /kb-import/upload/piece?id=&offset=     一片原始字节 → /upload/piece;收满时回沙箱内的完整路径
++    GET  /__agent/kb-upload-button.js            导入环境对话页上的「上传文件」按钮(网关转发导入环境的对话页时注入引用)
++
++现场(2026-12-01,鲲鹏 Fuyao 沙箱):模型让用户「通过界面上传到 /data/kb/inbox/uploads」,可产品里没有这个入口 ——
++原设计是平台把文件直接写进 NAS 的 kb/inbox/uploads,Fuyao 沙箱里的知识库是本地副本,写进 NAS 的进不去;
++opencode 对话框的「+」只是给消息附图片 / PDF,不落盘。这里给两种模式一个行为一致的入口,同剪藏一样转给导入环境的 4095。
++
++- **只给知识库管理员**(与 /kb-import 同一套身份校验);**不看 KB_CLIP_ORIGINS**:剪藏关着也能上传。
++- 只认上传页自己发的请求:要带 X-KB-Upload 头,begin 是 JSON、piece 是 application/octet-stream ——
++  跨站页面这样发会先触发预检,网关不答预检,浏览器就不发;浏览器带了 Sec-Fetch-Site 的,还要是 same-origin。
++- **分片**而不是一个请求传整个文件:网关单请求上限 64 MB(server._MAX_BODY),上游统一认证 / WAF 也可能限请求体;
++  每片最多 16 MB,网关读进内存再转(内存占用有界),导入环境按顺序追加,收满才出现正式文件。
++"""
++from __future__ import annotations
++
++import json
++import pathlib
++import re
++import secrets
++from typing import List, Optional, Tuple
++from urllib.parse import parse_qs, urlsplit
++
++from . import identity as idt
++from . import importenv
++from . import kbupload_pages as pages
++from . import proxy
++
++PATHS = frozenset({pages.PAGE_PATH, pages.BEGIN_PATH, pages.PIECE_PATH})
++BUTTON_TAG = ('<script src="%s"></script>' % pages.BUTTON_PATH).encode("ascii")
++BEGIN_CAP = 64 * 1024
++NAME_CAP = 1000
++UPSTREAM = {pages.BEGIN_PATH: "/upload/begin", pages.PIECE_PATH: "/upload/piece"}
++_ID_RE = re.compile(r"[0-9a-f]{32}")
++_BUTTON_FILE = pathlib.Path(__file__).with_name("static") / "kb-upload-button.js"
++_button_cache: Optional[bytes] = None
++OLD_RECEIVER = ("您的导入环境版本较旧,还不支持界面上传:请平台把导入镜像升级到 v1.5.6 及以上,并重建一次导入环境")
++UNREACHABLE = ("连不上您导入环境里的上传接收服务,请稍后再试;一直这样请联系平台(导入镜像要 v1.5.6 及以上,"
++               "升级后导入环境要重建一次)")
++
++
++def handles(path: str) -> bool:
++    return path == pages.BUTTON_PATH or path.rstrip("/") in PATHS
++
++
++def button_script() -> bytes:
++    """按钮脚本(读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
++    global _button_cache
++    if _button_cache is None:
++        _button_cache = _BUTTON_FILE.read_bytes()
++    return _button_cache
++
++
++def handle(h, who: idt.Identity, path: str) -> None:
++    """h 是 server._Handler;身份已经校验过(代理入口那一层)。"""
++    path = path if path == pages.BUTTON_PATH else path.rstrip("/")
++    api = path in UPSTREAM
++    if not h.app.is_kb_admin(who):
++        msg = "您不是知识库管理员,上传到知识库收件目录只对知识库管理员开放。"
++        h.close_connection = True                       # 请求体没读,这条连接不能再用
++        return _reject(h, 403, msg) if api else h._text(403, msg)
++    if api:
++        return _api(h, who, path)
++    if h.command not in ("GET", "HEAD"):
++        return h._text(405, "这个地址只能打开,不能提交")
++    if path == pages.BUTTON_PATH:
++        return _send(h, button_script(), "text/javascript; charset=utf-8", {"Cache-Control": "no-cache",
++                                                                            "X-Content-Type-Options": "nosniff"})
++    nonce = secrets.token_urlsafe(16)
++    return _send(h, pages.upload_page(nonce), "text/html; charset=utf-8", pages.headers(nonce))
++
++
++def _send(h, body: bytes, ctype: str, extra) -> None:
++    h.send_response(200)
++    h.send_header("Content-Type", ctype)
++    for k, v in extra.items():
++        h.send_header(k, v)
++    h.send_header("Content-Length", str(len(body)))
++    h.end_headers()
++    if h.command != "HEAD":
++        h.wfile.write(body)
++
++
++def _reject(h, code: int, msg: str, **extra) -> None:
++    return h._json(code, dict(extra, error=msg), no_store=True)
++
++
++def _api(h, who: idt.Identity, path: str) -> None:
++    h.close_connection = True                           # 读完请求体之前拒收的,这条连接不能再用(剩下的字节不能当下一个请求)
++    if h.command != "POST":
++        return _reject(h, 405, "只收 POST")
++    begin = path == pages.BEGIN_PATH
++    site = (h.headers.get("Sec-Fetch-Site") or "same-origin").lower()
++    ctype = (h.headers.get("Content-Type") or "").lower()
++    if (h.headers.get("X-KB-Upload") != "1" or site != "same-origin"
++            or not ctype.startswith("application/json" if begin else "application/octet-stream")):
++        return _reject(h, 403, "只接受上传页自己发来的请求")
++    try:
++        n = int(h.headers.get("Content-Length") or 0)
++    except ValueError:
++        n = -1
++    cap = BEGIN_CAP if begin else pages.PIECE_CAP
++    if n <= 0 or n > cap:
++        return _reject(h, 413 if n > cap else 400, "分片太大" if n > cap else "请求体是空的")
++    body = h.rfile.read(n)
++    h.close_connection = False
++    if begin:
++        (up_body, err), query = _begin_body(body), ""
++    else:
++        up_body, (query, err) = body, _piece_query(h.path)
++    if err:
++        return _reject(h, 400, err)
++    where = importenv.locate(h, who, "上传", "请稍后重新上传")
++    if where is None:
++        return
++    ctype_up = "application/json" if begin else "application/octet-stream"
++    return _forward(h, who, where, UPSTREAM[path] + query, up_body, ctype_up)
++
++
++def _begin_body(body: bytes) -> Tuple[bytes, str]:
++    """begin 的请求体只认 name 与 size,重新序列化后再转(不把多余的键带进导入环境)。→ (转发的请求体, 不合格的原因)"""
++    try:
++        req = json.loads(body)
++    except ValueError:
++        return b"", "请求体不是 JSON"
++    if not isinstance(req, dict):
++        return b"", "请求体不是 JSON 对象"
++    name, size = req.get("name"), req.get("size")
++    if not isinstance(name, str) or not name.strip() or len(name) > NAME_CAP:
++        return b"", "文件名不对"
++    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
++        return b"", "文件大小不对"
++    return json.dumps({"name": name, "size": size}, ensure_ascii=False).encode("utf-8"), ""
++
++
++def _piece_query(raw_path: str) -> Tuple[str, str]:
++    """→ (转发用的查询串, 不合格的原因)。只转校验过的 id 与 offset。"""
++    q = parse_qs(urlsplit(raw_path).query)
++    upload_id = (q.get("id") or [""])[0]
++    try:
++        offset = int((q.get("offset") or [""])[0])
++    except ValueError:
++        return "", "offset 不对"
++    if not _ID_RE.fullmatch(upload_id) or offset < 0:
++        return "", "上传编号或位置不对"
++    return "?id=%s&offset=%d" % (upload_id, offset), ""
++
++
++def _forward(h, who: idt.Identity, where: importenv.Where, path: str, body: bytes, ctype: str) -> None:
++    headers: List[Tuple[str, str]] = [("Content-Type", ctype), ("Authorization", proxy.basic_auth(where.password)),
++                                      ("X-Forwarded-User", who.user_id)]
++    try:
++        resp = proxy.Upstream(where.host, importenv.RECEIVER_PORT).send("POST", path, headers, body)
++        data = resp.read()
++        status = resp.status
++        resp.close()
++    except OSError as exc:
++        h.app.log("上传:转给 %s 的导入环境失败:%s" % (who.user_id, exc))
++        return _reject(h, 502, UNREACHABLE)
++    try:
++        out = json.loads(data)
++        if not isinstance(out, dict):
++            raise ValueError
++    except ValueError:
++        h.app.log("上传:%s 的上传接收回了 %d,内容不是 JSON" % (who.user_id, status))
++        return _reject(h, 502, "导入环境的上传接收回的内容看不懂,请联系平台")
++    if status == 404:
++        h.app.log("上传:%s 的导入环境没有上传接口(导入镜像早于 v1.5.6)" % who.user_id)
++        return _reject(h, 502, OLD_RECEIVER)
++    if status != 200:
++        h.app.log("上传:%s 被导入环境拒收(%d):%s" % (who.user_id, status, out.get("error")))
++        extra = {"received": out["received"]} if isinstance(out.get("received"), int) else {}
++        return _reject(h, status if 400 <= status < 600 else 502, str(out.get("error") or "导入环境拒收"), **extra)
++    importenv.note_activity(h, who, where)
++    if out.get("done"):
++        h.app.log("上传:%s → %s(%s 字节)" % (who.user_id, out.get("path"), out.get("bytes")))
++    return h._json(200, out, no_store=True)
+diff --git a/gateway/kbupload_pages.py b/gateway/kbupload_pages.py
+new file mode 100644
+index 0000000..debb7f4
+--- /dev/null
++++ b/gateway/kbupload_pages.py
+@@ -0,0 +1,91 @@
++"""界面上传的页面(2026-12-01,v1.5.6,网关直接返回的静态 HTML,不依赖前端)。
++
++上传页:多文件、拖拽或选择文件,逐个文件、逐片上传(XMLHttpRequest 才有上传进度),每个文件显示进度、成功后的
++沙箱内路径或失败原因;全部传完给出一句可以直接复制到对话里的话(「请导入收件目录里的这些文件:…」)。
++脚本带 nonce,CSP 只放行它;页面不许被嵌套。CSP 与剪藏页同一套(kbclip_pages.headers)。
++"""
++from __future__ import annotations
++
++import json
++
++from .kbclip_pages import headers  # noqa: F401  —— 与剪藏页同一套安全响应头,kbupload 从这里取
++
++PAGE_PATH = "/kb-import/upload"
++BEGIN_PATH = PAGE_PATH + "/begin"
++PIECE_PATH = PAGE_PATH + "/piece"
++BUTTON_PATH = "/__agent/kb-upload-button.js"     # 导入环境对话页上的「上传文件」按钮(网关转发对话页时注入引用)
++PIECE_CAP = 16 << 20                             # 单片上限,与 docker/kbupload.py 的 PIECE_CAP 一致(测试核对)
++
++_STYLE = """body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:46rem;margin:2.5rem auto;
++padding:0 1.25rem;color:#24292f;line-height:1.7}h1{font-size:1.35rem}.muted{color:#57606a}.err{color:#cf222e}.ok{color:#1a7f37}
++button{font:inherit;padding:.3rem 1rem;border-radius:6px;border:1px solid #d0d7de;background:#f6f8fa;cursor:pointer}
++#drop{border:2px dashed #d0d7de;border-radius:8px;padding:1.6rem;text-align:center;margin:1rem 0}#drop.on{border-color:#0969da;
++background:#ddf4ff}ol{padding-left:1.4rem}.row{margin:.7rem 0}.n{font-weight:600;word-break:break-all}progress{width:100%}
++.s{font-size:.92rem;word-break:break-all}.card{border:1px solid #d0d7de;border-radius:8px;padding:1rem 1.1rem;margin:1.2rem 0}
++textarea{width:100%;height:6rem;font:12px ui-monospace,monospace;margin:.5rem 0}"""
++
++_BODY = """<h1>上传文件到知识库收件目录</h1>
++<p class="muted">文件会存进<b>您导入环境</b>的收件目录。传完回到对话页,告诉智能体导入这些文件(下面会给出可以直接复制的一句话)。
++可以一次选多个文件;单个文件有大小上限(平台设置),超了会提示。上传过程中请不要关闭本页。</p>
++<p class="muted">能导入的材料:.pdf .docx .doc .md .txt .csv .xlsx .pptx、照片 / 截图、官方文档 .chm、网页另存的 .mhtml。</p>
++<div id="drop">把文件拖到这里,或 <input type="file" id="file" multiple></div>
++<ol id="list"></ol>
++<div class="card" id="done" hidden><b>上传完成。</b>请回到对话页,把下面这句话发给智能体
++(它按知识库的流程导入,入库前会请您确认):<textarea id="cmd" readonly></textarea>
++<button id="copy">复制这句话</button><span id="copied" class="ok"></span></div>"""
++
++_JS = r"""const C=JSON.parse(document.getElementById("cfg").textContent),$=i=>document.getElementById(i);
++const MB=n=>(n/1048576).toFixed(1)+" MB",sleep=ms=>new Promise(r=>setTimeout(r,ms));
++const queue=[],paths=[],TRANSIENT=[0,502,503,504];let busy=false;
++function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
++function row(name,size){const li=el("li","row"),p=el("progress"),s=el("div","s muted","等待上传");p.max=1;p.value=0;
++ li.append(el("div","n",name+(size>=0?"("+MB(size)+")":"")),p,s);$("list").append(li);return{p:p,s:s}}
++function say(ui,t,c){ui.s.textContent=t;ui.s.className="s "+(c||"muted")}
++function add(files){for(const f of files)queue.push({f:f,ui:row(f.name,f.size)});if(!busy)run()}
++async function run(){busy=true;$("done").hidden=true;let job;
++ while((job=queue.shift())){try{await upload(job)}catch(e){say(job.ui,"失败:"+(e.message||e),"err")}}
++ busy=false;finish()}
++function post(url,body,ctype,onp){return new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open("POST",url);
++ x.setRequestHeader("Content-Type",ctype);x.setRequestHeader("X-KB-Upload","1");if(onp)x.upload.onprogress=e=>onp(e.loaded);
++ x.onload=()=>{let b={};try{b=JSON.parse(x.responseText)||{}}catch(e){}ok({status:x.status,body:b})};
++ x.onerror=()=>no(new Error("网络中断"));x.send(body)})}
++async function upload(job){const f=job.f,ui=job.ui;
++ if(!f.size)throw new Error("文件是空的(文件夹请打开后选里面的文件)");
++ say(ui,"正在连接导入环境…(导入环境没在运行时要先启动它,最多等两分钟)");
++ const r=await post(C.begin,JSON.stringify({name:f.name,size:f.size}),"application/json");
++ if(r.status!==200)throw new Error(r.body.error||("开始上传失败("+r.status+")"));
++ const id=String(r.body.id||""),step=Math.max(1,Math.min(r.body.piece_bytes||C.pieceCap,C.pieceCap));let off=0,tries=0,out=null;
++ while(!out){const end=Math.min(off+step,f.size),at=off;say(ui,"上传中 "+MB(off)+" / "+MB(f.size));let res;
++  try{res=await post(C.piece+"?id="+encodeURIComponent(id)+"&offset="+at,f.slice(at,end),"application/octet-stream",
++   n=>{ui.p.value=(at+n)/f.size})}catch(e){res={status:0,body:{error:e.message}}}
++  if(res.status===200){tries=0;if(res.body.done){out=res.body}else{off=res.body.received;ui.p.value=off/f.size}continue}
++  if(res.status===409&&typeof res.body.received==="number"&&tries++<3){off=res.body.received;continue}
++  if(TRANSIENT.includes(res.status)&&tries++<3){say(ui,"连接不稳,第 "+tries+" 次重试…");await sleep(2000*tries);continue}
++  throw new Error(res.body.error||("上传失败("+res.status+")"))}
++ ui.p.value=1;paths.push(out.path);
++ say(ui,"已存进收件目录:"+out.path+(out.renamed?"(收件目录里已有同名文件,这份另存为 "+out.name+")":""),"ok")}
++function finish(){if(!paths.length)return;$("cmd").value="请导入收件目录里的这些文件:\n"+paths.join("\n");$("done").hidden=false}
++const drop=$("drop");
++["dragenter","dragover"].forEach(k=>drop.addEventListener(k,e=>{e.preventDefault();drop.classList.add("on")}));
++["dragleave","drop"].forEach(k=>drop.addEventListener(k,()=>drop.classList.remove("on")));
++["dragover","drop"].forEach(k=>window.addEventListener(k,e=>e.preventDefault()));
++drop.addEventListener("drop",e=>{e.preventDefault();const dt=e.dataTransfer,items=dt.items||[],fs=[];
++ for(let i=0;i<dt.files.length;i++){const it=items[i],en=it&&it.webkitGetAsEntry?it.webkitGetAsEntry():null,f=dt.files[i];
++  if(en&&en.isDirectory){say(row(f.name,-1),"是文件夹:请打开文件夹选里面的文件(或先压缩成 zip)","err");continue}fs.push(f)}
++ add(fs)});
++$("file").addEventListener("change",e=>{add(Array.from(e.target.files));e.target.value=""});
++$("copy").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("cmd").value)}
++ catch(e){$("cmd").select();document.execCommand("copy")}$("copied").textContent=" 已复制"});
++addEventListener("beforeunload",e=>{if(busy){e.preventDefault();e.returnValue=""}});"""
++
++
++def _cfg() -> str:
++    # 放进 <script type=application/json>:把 < 转义掉,跳不出这个标签
++    return json.dumps({"begin": BEGIN_PATH, "piece": PIECE_PATH, "pieceCap": PIECE_CAP}).replace("<", "\\u003c")
++
++
++def upload_page(nonce: str) -> bytes:
++    return ("""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
++<title>上传文件到知识库收件目录</title><style>%s</style></head><body>%s
++<script type="application/json" id="cfg">%s</script><script nonce="%s">%s</script></body></html>"""
++            % (_STYLE, _BODY, _cfg(), nonce, _JS)).encode("utf-8")
+diff --git a/gateway/legacy.py b/gateway/legacy.py
+index 3ad0a62..5ceb6e1 100644
+--- a/gateway/legacy.py
++++ b/gateway/legacy.py
+@@ -15,2 +15,5 @@
+ - 关:``GATEWAY_LEGACY_COMPAT=0``(默认开)。
++
++v1.5.6 起同一处还给**知识库导入环境**的对话页插「上传文件」按钮的引用(gateway/kbupload.py,与这个开关无关):
++``inject`` 收一组标签,按顺序插在同一个位置,兼容补丁在前。
+ """
+@@ -20,3 +23,3 @@ import pathlib
+ import re
+-from typing import Optional
++from typing import Optional, Sequence
+ 
+@@ -48,5 +51,6 @@ def applies(method: str, status: int, content_type: Optional[str], content_encod
+ 
+-def inject(html: bytes) -> bytes:
+-    """在第一个 ``<head>`` 标签前插一行引用;没有 head 就插在 doctype 之后(再没有就放最前)。已经有了不重复插。"""
+-    if SCRIPT_PATH.encode("ascii") in html:
++def inject(html: bytes, tags: Sequence[bytes] = (TAG,)) -> bytes:
++    """在第一个 ``<head>`` 标签前插引用(一个标签一行);没有 head 就插在 doctype 之后(再没有就放最前)。已经有了的不重复插。"""
++    todo = [t for t in tags if t not in html]
++    if not todo:
+         return html
+@@ -58,2 +62,2 @@ def inject(html: bytes) -> bytes:
+         at = d.end() if d else 0
+-    return html[:at] + TAG + b"\n" + html[at:]
++    return html[:at] + b"".join(t + b"\n" for t in todo) + html[at:]
+diff --git a/gateway/server.py b/gateway/server.py
+index 3d9538e..9238c51 100644
+--- a/gateway/server.py
++++ b/gateway/server.py
+@@ -24,3 +24,3 @@ from typing import Optional, Tuple
+ from . import identity as idt
+-from . import kbclip, legacy, pods, poolrouter, proxy
++from . import kbclip, kbupload, legacy, pods, poolrouter, proxy
+ from .diagnose import NotReady
+@@ -307,2 +307,4 @@ class _Handler(BaseHTTPRequestHandler):
+             return self._dash_api(who, bare)            # 大盘的数据接口:网关自己答,不转前端、不建沙箱、不记活动
++        if kbupload.handles(bare):
++            return kbupload.handle(self, who, bare)      # 上传到导入环境收件目录的页面 / 接口 / 按钮(只给知识库管理员)
+         if kbclip.handles(bare):
+@@ -318,2 +320,3 @@ class _Handler(BaseHTTPRequestHandler):
+ 
++        kind = pods.KIND_RUNTIME
+         if route == ROUTE_DASH:
+@@ -368,3 +371,3 @@ class _Handler(BaseHTTPRequestHandler):
+         touch = (lambda: self.app.mgr.touch(who.user_id, kind=kind)) if route != ROUTE_DASH else (lambda: None)
+-        self._relay(resp, who, touch, per_bytes=True, compat=route == ROUTE_OPENCODE)
++        self._relay(resp, who, touch, per_bytes=True, compat=route == ROUTE_OPENCODE, kind=kind)
+ 
+@@ -381,6 +384,14 @@ class _Handler(BaseHTTPRequestHandler):
+ 
+-    def _relay(self, resp, who: idt.Identity, touch, per_bytes: bool, compat: bool = False) -> None:
+-        """compat:对话路由上的页面要不要注入老浏览器兼容补丁(见 legacy.py;只改 GET 200 的未压缩 HTML)。"""
++    def _page_tags(self, kind: str) -> tuple:
++        """对话页要插的脚本引用:老浏览器兼容补丁(开关 GATEWAY_LEGACY_COMPAT);导入环境另有「上传文件」按钮。"""
++        tags = (legacy.TAG,) if self.app.cfg.legacy_compat else ()
++        return tags + ((kbupload.BUTTON_TAG,) if kind == pods.KIND_KB_IMPORT else ())
++
++    def _relay(self, resp, who: idt.Identity, touch, per_bytes: bool, compat: bool = False,
++               kind: str = pods.KIND_RUNTIME) -> None:
++        """compat:对话路由上的页面要不要注入脚本引用(见 legacy.py;只改 GET 200 的未压缩 HTML)。
++        kind:这个页面来自哪个环境 —— 导入环境的对话页多一个「上传文件」按钮(kbupload.py)。"""
+         prefix = b""
+-        if compat and self.app.cfg.legacy_compat and legacy.applies(
++        tags = self._page_tags(kind) if compat else ()
++        if tags and legacy.applies(
+                 self.command, resp.status, resp.getheader("Content-Type"), resp.getheader("Content-Encoding")):
+@@ -394,3 +405,3 @@ class _Handler(BaseHTTPRequestHandler):
+                 # _complete 去掉上游的 Content-Length / Transfer-Encoding,按改过的长度重写
+-                return self._complete(resp.status, resp.getheaders(), legacy.inject(prefix))
++                return self._complete(resp.status, resp.getheaders(), legacy.inject(prefix, tags))
+             # 超过上限的页面不改:已经读出来的这段先发,其余照常转发
+@@ -501,3 +512,3 @@ class _Handler(BaseHTTPRequestHandler):
+                 return self._complete(503, resp.getheaders(), data)
+-            return self._relay(resp, who, lambda: None, per_bytes=False, compat=route == ROUTE_OPENCODE)
++            return self._relay(resp, who, lambda: None, per_bytes=False, compat=route == ROUTE_OPENCODE, kind=kind)
+ 
+diff --git a/gateway/static/kb-upload-button.js b/gateway/static/kb-upload-button.js
+new file mode 100644
+index 0000000..b3fcc93
+--- /dev/null
++++ b/gateway/static/kb-upload-button.js
+@@ -0,0 +1,50 @@
++/*
++ * 知识库导入环境对话页上的「上传文件」按钮(v1.5.6)。网关只在转发**导入环境**的对话页时于 <head> 前引用它
++ * (gateway/kbupload.py、server._relay),诊断环境的对话页没有。点它在新标签页打开上传页 /kb-import/upload:
++ * 文件传进本人导入环境的知识库收件目录,传完回到对话里让智能体导入。
++ *
++ * - 同源外链:opencode 的 CSP 是 script-src 'self' 加固定 hash,内联脚本会被拦;样式用 CSSOM 设置(不受 CSP 限制)。
++ * - 只用老内核也认的写法(现场有 Chromium 108 内核的浏览器),不依赖 opencode 的页面结构:
++ *   按钮挂在 <body> 下、固定在右下角输入框上方;单页应用重绘把它弄丢了就每 2 秒补回来。
++ */
++(function () {
++  "use strict";
++  var ID = "gsa-kb-upload", PAGE = "/kb-import/upload";
++
++  function make() {
++    var a = document.createElement("a");
++    a.id = ID;
++    a.href = PAGE;
++    a.target = "gsa-kb-upload";
++    a.rel = "noopener";
++    a.textContent = "上传文件";
++    a.title = "把电脑上的文件传到知识库收件目录;传完回到对话里让智能体导入";
++    var s = a.style;
++    s.position = "fixed";
++    s.right = "20px";
++    s.bottom = "132px";
++    s.zIndex = "2147483000";
++    s.padding = "6px 14px";
++    s.borderRadius = "16px";
++    s.background = "#1f6feb";
++    s.color = "#fff";
++    s.font = "600 13px/1.4 system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
++    s.textDecoration = "none";
++    s.boxShadow = "0 2px 8px rgba(0,0,0,.25)";
++    s.opacity = "0.92";
++    return a;
++  }
++
++  function ensure() {
++    if (document.body && !document.getElementById(ID)) {
++      document.body.appendChild(make());
++    }
++  }
++
++  if (document.readyState === "loading") {
++    document.addEventListener("DOMContentLoaded", ensure);
++  } else {
++    ensure();
++  }
++  setInterval(ensure, 2000);
++})();
+diff --git a/gateway/tests/test_kbupload_units.py b/gateway/tests/test_kbupload_units.py
+new file mode 100644
+index 0000000..8a26d60
+--- /dev/null
++++ b/gateway/tests/test_kbupload_units.py
+@@ -0,0 +1,351 @@
++"""界面上传的网关这一半(gateway/kbupload.py + kbupload_pages.py + 对话页的「上传文件」按钮)。
++
++守的是:只给知识库管理员;**剪藏关着(KB_CLIP_ORIGINS 为空)也能上传**;只认上传页自己发的(自定义头 + 指定类型 + 同源),
++跨站来的在网关就拦下、也不为它去起导入环境;K8s 转给本人导入容器的 4095、Fuyao 转给本人导入沙箱,都注入口令、
++只转校验过的字段;导入环境的拒收与旧镜像、连不上都回成用户看得懂的话;按钮只出现在导入环境的对话页
++(兼容补丁关掉也照样有);导入环境知道自己有上传页(GSDB_KB_UPLOAD_PAGE)。
++"""
++import dataclasses
++import http.client
++import json
++import pathlib
++import re
++import shutil
++import subprocess
++import sys
++import threading
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT))
++
++from gateway import config as gwconfig  # noqa: E402
++from gateway import identity as idt     # noqa: E402
++from gateway import importenv, kbupload, kbupload_pages, legacy, pods, poolrouter, server  # noqa: E402
++from gateway.tests.test_fuyao_router_units import env  # noqa: E402,F401  —— Fuyao 路由器的夹具
++from gateway.tests.test_legacy_units import INDEX  # noqa: E402
++from gateway.tests.test_pods_units import FakeKube  # noqa: E402
++
++SECRET = "s" * 32
++ADMIN_H = {idt.HEADER_TRUST: SECRET, "X-Agent-User": "u2001", "X-Agent-Roles": "kb-admin"}
++USER_H = {idt.HEADER_TRUST: SECRET, "X-Agent-User": "u3001"}
++BEGIN_H = {"Content-Type": "application/json", "X-KB-Upload": "1", "Sec-Fetch-Site": "same-origin"}
++PIECE_H = {"Content-Type": "application/octet-stream", "X-KB-Upload": "1", "Sec-Fetch-Site": "same-origin"}
++UID = "0123456789abcdef0123456789abcdef"
++BEGIN = {"name": "开发规范(2025).docx", "size": 6}
++DONE = {"done": True, "name": "开发规范_2025.docx", "path": "/nas/kb/inbox/uploads/开发规范_2025.docx", "bytes": 6,
++        "renamed": False, "received": 6}
++
++
++class _Receiver(BaseHTTPRequestHandler):
++    """假的导入环境接收(clipd):记下收到的,按路径回。"""
++    protocol_version = "HTTP/1.1"
++    got: list = []
++    replies: dict = {}
++
++    def log_message(self, *a):
++        pass
++
++    def do_POST(self):
++        body = self.rfile.read(int(self.headers["Content-Length"]))
++        type(self).got.append((self.path, self.headers.get("Authorization"), self.headers.get("Content-Type"),
++                               self.headers.get("X-Forwarded-User"), body))
++        code, obj = type(self).replies.get(self.path.split("?", 1)[0], (404, {"error": "没有这个接口"}))
++        data = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
++        self.send_response(code)
++        self.send_header("Content-Type", "application/json")
++        self.send_header("Content-Length", str(len(data)))
++        self.end_headers()
++        self.wfile.write(data)
++
++
++def _default_replies():
++    return {"/upload/begin": (200, {"id": UID, "name": "开发规范_2025.docx", "piece_bytes": 8 << 20, "max_bytes": 512 << 20}),
++            "/upload/piece": (200, DONE)}
++
++
++@pytest.fixture()
++def gw(monkeypatch):
++    up = ThreadingHTTPServer(("127.0.0.1", 0), _Receiver)
++    threading.Thread(target=up.serve_forever, daemon=True).start()
++    _Receiver.got, _Receiver.replies = [], _default_replies()
++    # 剪藏关着:KB_CLIP_ORIGINS 为空
++    cfg = dataclasses.replace(gwconfig.load({"GATEWAY_NAMESPACE": "ns", "GATEWAY_IMAGE_TAG": "t",
++                                             "GATEWAY_TRUST_SECRET": SECRET}), port=0)
++    assert cfg.kb_clip_origins == ()
++    mgr = pods.Manager(FakeKube(), namespace="ns", image_tag="t", pull_policy="IfNotPresent", templates=_ROOT / "k8s" / "templates")
++    asked, touched, ready = [], [], []
++    monkeypatch.setattr("gateway.proxy.Upstream.__init__",
++                        lambda self, host, port=4096, connect_timeout=10.0, retries=4:
++                        (asked.append((host, port)), setattr(self, "host", "127.0.0.1"),
++                         setattr(self, "port", up.server_address[1]), setattr(self, "connect_timeout", 2.0),
++                         setattr(self, "retries", 1)) and None)
++    monkeypatch.setattr(pods.Manager, "touch", lambda self, uid, kind=pods.KIND_RUNTIME, **kw: touched.append((uid, kind)))
++    app = server.App(cfg, mgr, log=lambda _m: None)
++    monkeypatch.setattr(app, "ensure_ready", lambda uid, kb_admin, kind=pods.KIND_RUNTIME: (ready.append((uid, kb_admin, kind)), "pw")[1])
++    srv = server.serve(app)
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    yield srv.socket.getsockname()[1], app, asked, touched, ready, up
++    srv.shutdown(); srv.server_close(); up.shutdown(); up.server_close()
++
++
++def _call(port, path, headers, method="GET", body=None):
++    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
++    c.request(method, path, body=body, headers=headers)
++    r = c.getresponse()
++    out = (r.status, dict(r.getheaders()), r.read().decode("utf-8"))
++    c.close()
++    return out
++
++
++def _begin(port, headers=None, body=None):
++    return _call(port, kbupload_pages.BEGIN_PATH, {**ADMIN_H, **(headers or BEGIN_H)}, "POST",
++                 json.dumps(BEGIN if body is None else body))
++
++
++def _piece(port, query="?id=%s&offset=0" % UID, data=b"abcdef", headers=None):
++    return _call(port, kbupload_pages.PIECE_PATH + query, {**ADMIN_H, **(headers or PIECE_H)}, "POST", data)
++
++
++# ---------------------------------------------------------------- 谁能用
++
++@pytest.mark.parametrize("path, method", [(kbupload_pages.PAGE_PATH, "GET"), (kbupload_pages.BUTTON_PATH, "GET"),
++                                          (kbupload_pages.BEGIN_PATH, "POST"), (kbupload_pages.PIECE_PATH, "POST")])
++def test_only_kb_admins_can_upload(gw, path, method):
++    port, *_rest, ready, _up = gw
++    code, _h, body = _call(port, path, {**USER_H, **BEGIN_H}, method, "{}" if method == "POST" else None)
++    assert code == 403 and "知识库管理员" in body
++    assert _call(port, path, {"X-Agent-User": "u2001", "X-Agent-Roles": "kb-admin"}, method)[0] == 403, "不可信来源"
++    assert _Receiver.got == [] and ready == []
++
++
++def test_the_page_has_a_nonce_csp_cannot_be_framed_and_knows_its_endpoints(gw):
++    code, h, body = _call(gw[0], kbupload_pages.PAGE_PATH, ADMIN_H)
++    assert code == 200 and "上传文件到知识库收件目录" in body and h["Content-Type"].startswith("text/html")
++    nonce = re.search(r"script-src 'nonce-([^']+)'", h["Content-Security-Policy"]).group(1)
++    assert body.count('<script nonce="%s">' % nonce) == 1
++    assert "frame-ancestors 'none'" in h["Content-Security-Policy"] and h["X-Frame-Options"] == "DENY"
++    cfg = json.loads(re.search(r'<script type="application/json" id="cfg">(.*?)</script>', body).group(1))
++    assert cfg == {"begin": kbupload_pages.BEGIN_PATH, "piece": kbupload_pages.PIECE_PATH, "pieceCap": 16 << 20}
++    assert 'type="file" id="file" multiple' in body and 'id="drop"' in body, "多文件、拖拽"
++    assert _call(gw[0], kbupload_pages.PAGE_PATH + "/", ADMIN_H)[1]["Content-Security-Policy"] != h["Content-Security-Policy"]
++    assert _call(gw[0], kbupload_pages.PAGE_PATH, ADMIN_H, "POST", "x")[0] == 405
++    assert _Receiver.got == [] and gw[4] == [], "打开上传页不起导入环境"
++
++
++# ---------------------------------------------------------------- 转发(K8s)
++
++def test_begin_and_pieces_go_to_the_own_import_container_with_the_password_even_with_clipping_off(gw):
++    port, _app, asked, touched, ready, _up = gw
++    code, _h, body = _begin(port, body=dict(BEGIN, extra="dropped"))
++    assert code == 200 and json.loads(body)["id"] == UID
++    code, h, body = _piece(port)
++    assert code == 200 and json.loads(body) == DONE and h["Cache-Control"] == "no-store"
++    assert asked == [("kb-import-u2001.ns.svc", importenv.RECEIVER_PORT)] * 2
++    assert ready == [("u2001", True, pods.KIND_KB_IMPORT)] * 2
++    (p1, a1, t1, u1, b1), (p2, a2, t2, _u2, b2) = _Receiver.got
++    assert p1 == "/upload/begin" and t1 == "application/json" and json.loads(b1) == BEGIN, "只转 name 与 size"
++    assert p2 == "/upload/piece?id=%s&offset=0" % UID and t2 == "application/octet-stream" and b2 == b"abcdef"
++    assert a1 == a2 and a1.startswith("Basic ") and u1 == "u2001"
++    assert touched == [("u2001", pods.KIND_KB_IMPORT)] * 2, "上传算导入环境的活动,传大文件时不被回收"
++
++
++@pytest.mark.parametrize("which, headers, text", [
++    ("begin", {"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}, "上传页"),
++    ("begin", {**BEGIN_H, "Content-Type": "text/plain"}, "上传页"),
++    ("begin", {**BEGIN_H, "Sec-Fetch-Site": "cross-site"}, "上传页"),
++    ("begin", {**BEGIN_H, "Sec-Fetch-Site": "same-site"}, "上传页"),
++    ("piece", {**PIECE_H, "Content-Type": "multipart/form-data; boundary=x"}, "上传页"),
++    ("piece", {"Content-Type": "application/octet-stream"}, "上传页"),
++    ("piece", {**PIECE_H, "Sec-Fetch-Site": "cross-site"}, "上传页"),
++])
++def test_requests_from_anywhere_but_the_upload_page_are_refused(gw, which, headers, text):
++    code, _h, body = _begin(gw[0], headers) if which == "begin" else _piece(gw[0], headers=headers)
++    assert code == 403 and text in json.loads(body)["error"]
++    assert _Receiver.got == [] and gw[4] == [], "跨站来的不为它起导入环境"
++
++
++def test_cors_preflight_gets_no_allowance(gw):
++    """跨站页面带自定义头发上传,浏览器先发预检;网关不答预检(没有 Access-Control-Allow-*),浏览器就不会发真正的请求。"""
++    code, h, _b = _call(gw[0], kbupload_pages.BEGIN_PATH, {**ADMIN_H, "Origin": "https://evil.example",
++                                                          "Access-Control-Request-Method": "POST",
++                                                          "Access-Control-Request-Headers": "content-type,x-kb-upload"},
++                        "OPTIONS")
++    assert code >= 400 and not any(k.lower().startswith("access-control-allow") for k in h)
++    assert _Receiver.got == [] and gw[4] == []
++
++
++def test_bad_requests_are_stopped_at_the_gateway(gw):
++    port = gw[0]
++    assert _call(port, kbupload_pages.BEGIN_PATH, {**ADMIN_H, **BEGIN_H}, "GET")[0] == 405
++    for body in ([1], {"name": "", "size": 1}, {"name": "a", "size": "1"}, {"name": "a", "size": True},
++                 {"name": "a" * 1001, "size": 1}, {"name": "a", "size": -1}):
++        assert _begin(port, body=body)[0] == 400, body
++    for query in ("?id=../../x&offset=0", "?id=%s&offset=-1" % UID, "?id=%s&offset=x" % UID, ""):
++        assert _piece(port, query=query)[0] == 400, query
++    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
++    c.putrequest("POST", kbupload_pages.PIECE_PATH + "?id=%s&offset=0" % UID)
++    for k, v in {**ADMIN_H, **PIECE_H}.items():
++        c.putheader(k, v)
++    c.putheader("Content-Length", str(kbupload_pages.PIECE_CAP + 1))
++    c.endheaders()
++    assert c.getresponse().status == 413, "超过单片上限的不读就拒"
++    c.close()
++    assert _Receiver.got == [] and gw[4] == []
++
++
++def test_receiver_refusals_old_images_and_outages_come_back_in_plain_words(gw):
++    port, _app, _a, touched, _r, up = gw
++    _Receiver.replies["/upload/piece"] = (409, {"error": "分片位置对不上(已收 5 字节)", "received": 5})
++    code, _h, body = _piece(port)
++    assert code == 409 and json.loads(body) == {"error": "分片位置对不上(已收 5 字节)", "received": 5}, \
++        "received 原样带回:上传页从那里接着传"
++    _Receiver.replies["/upload/begin"] = (413, {"error": "超过单个文件 512.0 MB 的上限"})
++    code, _h, body = _begin(port)
++    assert code == 413 and "上限" in json.loads(body)["error"] and touched == []
++    del _Receiver.replies["/upload/begin"]                     # 旧镜像的 clipd:没有这个接口
++    code, _h, body = _begin(port)
++    assert code == 502 and "v1.5.6" in json.loads(body)["error"]
++    _Receiver.replies["/upload/begin"] = (200, b"<html>")
++    assert _begin(port)[0] == 502
++    up.shutdown(); up.server_close()
++    code, _h, body = _begin(port)
++    assert code == 502 and "上传接收服务" in json.loads(body)["error"]
++
++
++def test_upload_routes_do_not_shadow_the_switch_or_the_clip_pages(gw):
++    code, h, _b = _call(gw[0], "/kb-import/", ADMIN_H)
++    assert code == 303 and h["Location"] == server.LANDING
++    assert _call(gw[0], "/kb-import/clip/install", ADMIN_H)[0] == 200
++    assert not kbupload.handles("/kb-import/uploads") and not kbupload.handles("/kb-import/clip/upload")
++
++
++# ---------------------------------------------------------------- Fuyao 模式
++
++class _ImportSandboxRouter:
++    handles_kb_import = True
++
++    def __init__(self):
++        self.noted = []
++
++    def target(self, user, interactive=True, kind=pods.KIND_RUNTIME):
++        return poolrouter.Target("sbx-imp", 0, "10.9.9.9", 4096, "pw-imp", 4097, "rt-imp")
++
++    def note_activity(self, user, kind=pods.KIND_RUNTIME):
++        self.noted.append((user, kind))
++
++
++def test_fuyao_uploads_go_to_the_import_sandbox(gw):
++    port, app, asked, touched, ready, _up = gw
++    app.cfg = dataclasses.replace(app.cfg, runtime_mode=gwconfig.RUNTIME_FUYAO)
++    app.pool = router = _ImportSandboxRouter()
++    _Receiver.replies["/upload/piece"] = (200, dict(DONE, path="/data/kb/inbox/uploads/开发规范_2025.docx"))
++    assert _begin(port)[0] == 200
++    code, _h, body = _piece(port)
++    assert code == 200 and json.loads(body)["path"] == "/data/kb/inbox/uploads/开发规范_2025.docx"
++    assert asked == [("10.9.9.9", importenv.RECEIVER_PORT)] * 2 and ready == [] and touched == []
++    assert router.noted == [("u2001", pods.KIND_KB_IMPORT)] * 2
++    assert _Receiver.got[0][1] == "Basic " + __import__("base64").b64encode(b"opencode:pw-imp").decode()
++
++
++def test_fuyao_import_sandboxes_are_told_about_the_upload_page(env):  # noqa: F811
++    _fake, envd, router, *_ = env
++    router.target("u2001", kind=pods.KIND_KB_IMPORT)
++    router.target("u1001")
++    by_kind = {e["GSDB_KIND"]: e for _h, _a, _u, e in envd.runs}
++    assert by_kind["kb-import"]["GSDB_KB_UPLOAD_PAGE"] == kbupload_pages.PAGE_PATH
++    assert "GSDB_KB_UPLOAD_PAGE" not in by_kind["runtime"], "诊断环境没有上传页"
++    sys.path.insert(0, str(_ROOT / "docker"))
++    import fuyao as launcher                     # 沙箱里的启动器按前缀把它转给 agent(跑 opencode 与技能的身份)
++    assert launcher.agent_env(by_kind["kb-import"], "kb-import")["GSDB_KB_UPLOAD_PAGE"] == kbupload_pages.PAGE_PATH
++
++
++def test_k8s_import_containers_are_told_about_the_upload_page():
++    tpl = (_ROOT / "k8s" / "templates" / "kb-import.yaml").read_text(encoding="utf-8")
++    assert "{name: GSDB_KB_UPLOAD_PAGE, value: %s}" % kbupload_pages.PAGE_PATH in tpl
++    assert "GSDB_KB_UPLOAD_PAGE" not in (_ROOT / "k8s" / "templates" / "runtime.yaml").read_text(encoding="utf-8")
++
++
++# ---------------------------------------------------------------- 对话页上的按钮
++
++class _Opencode(BaseHTTPRequestHandler):
++    protocol_version = "HTTP/1.1"
++
++    def log_message(self, *a):
++        pass
++
++    def do_GET(self):
++        self.send_response(200)
++        self.send_header("Content-Type", "text/html")
++        self.send_header("Content-Length", str(len(INDEX)))
++        self.end_headers()
++        self.wfile.write(INDEX)
++
++
++def _chat(monkeypatch, env_extra=None, pool=False):
++    oc = ThreadingHTTPServer(("127.0.0.1", 0), _Opencode)
++    threading.Thread(target=oc.serve_forever, daemon=True).start()
++    port = oc.server_address[1]
++    cfg = dataclasses.replace(gwconfig.load(dict({"GATEWAY_NAMESPACE": "ns", "GATEWAY_IMAGE_TAG": "t",
++                                                  "GATEWAY_TRUST_SECRET": SECRET}, **(env_extra or {}))), port=0)
++    mgr = pods.Manager(FakeKube(), namespace="ns", image_tag="t", pull_policy="IfNotPresent", templates=_ROOT / "k8s" / "templates")
++    monkeypatch.setattr(pods.Manager, "state", lambda self, uid, kind=pods.KIND_RUNTIME: pods.PodState(uid, kind, True, True))
++    monkeypatch.setattr("gateway.proxy.Upstream.__init__",
++                        lambda self, host, port_=4096, connect_timeout=10.0, retries=4:
++                        (setattr(self, "host", "127.0.0.1"), setattr(self, "port", port),
++                         setattr(self, "connect_timeout", 2.0), setattr(self, "retries", 1)) and None)
++    router = None
++    if pool:
++        router = _ImportSandboxRouter()
++        router.target = lambda user, interactive=True, kind=pods.KIND_RUNTIME: \
++            poolrouter.Target("sbx", 0, "127.0.0.1", port, "pw", port, "rt")
++    g = server.serve(server.App(cfg, mgr, log=lambda m: None, pool=router))
++    threading.Thread(target=g.serve_forever, daemon=True).start()
++    return g.socket.getsockname()[1], (g, oc)
++
++
++@pytest.mark.parametrize("pool", [False, True], ids=["k8s", "fuyao"])
++@pytest.mark.parametrize("compat", ["1", "0"])
++def test_only_the_import_chat_page_gets_the_upload_button(monkeypatch, pool, compat):
++    port, servers = _chat(monkeypatch, {"GATEWAY_LEGACY_COMPAT": compat}, pool)
++    try:
++        _c, _h, imp = _call(port, "/", dict(ADMIN_H, Cookie="gsa_target=kb-import"))
++        _c, _h, diag = _call(port, "/", ADMIN_H)
++        _c, _h, user = _call(port, "/", dict(USER_H, Cookie="gsa_target=kb-import"))
++        want = ((legacy.TAG,) if compat == "1" else ()) + (kbupload.BUTTON_TAG,)
++        assert imp.encode() == legacy.inject(INDEX, want), "导入环境:按钮(兼容补丁开着时补丁在前)"
++        assert kbupload.BUTTON_TAG.decode() not in diag and kbupload.BUTTON_TAG.decode() not in user, \
++            "诊断环境、非管理员(被转回诊断环境)都没有按钮"
++    finally:
++        for s in servers:
++            s.shutdown()
++            s.server_close()
++
++
++def test_the_gateway_serves_the_button_script(gw):
++    code, h, body = _call(gw[0], kbupload_pages.BUTTON_PATH, ADMIN_H)
++    assert code == 200 and h["Content-Type"].startswith("text/javascript") and h["X-Content-Type-Options"] == "nosniff"
++    assert kbupload_pages.PAGE_PATH in body and "上传文件" in body
++    assert body.encode() == kbupload.button_script()
++    assert _call(gw[0], kbupload_pages.BUTTON_PATH, ADMIN_H, "HEAD")[2] == ""
++
++
++def test_inject_keeps_the_order_and_never_duplicates():
++    both = legacy.inject(INDEX, (legacy.TAG, kbupload.BUTTON_TAG))
++    assert both.index(legacy.TAG) < both.index(kbupload.BUTTON_TAG) < both.index(b"<head>")
++    assert legacy.inject(both, (legacy.TAG, kbupload.BUTTON_TAG)) == both
++    assert legacy.inject(INDEX) == legacy.inject(INDEX, (legacy.TAG,)), "老调用方式不变"
++
++
++@pytest.mark.skipif(shutil.which("node") is None, reason="本机没有 node")
++def test_page_and_button_scripts_are_valid_javascript(tmp_path):
++    html = kbupload_pages.upload_page("n").decode("utf-8")
++    scripts = {"page.js": re.search(r'<script nonce="n">(.*?)</script>', html, re.S).group(1),
++               "button.js": kbupload.button_script().decode("utf-8")}
++    for name, js in scripts.items():
++        f = tmp_path / name
++        f.write_text(js, encoding="utf-8")
++        r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
++        assert r.returncode == 0, "%s 语法错误:%s" % (name, r.stderr)
+diff --git a/k8s/base/configmap-agent.yaml b/k8s/base/configmap-agent.yaml
+index 8c6189a..5871b5e 100644
+--- a/k8s/base/configmap-agent.yaml
++++ b/k8s/base/configmap-agent.yaml
+@@ -51,2 +51,4 @@ data:
+   MODEL_OVERFLOW_PATTERNS: ""
++  # 可选:知识库导入环境「上传文件」单个文件的上限(MB,1–4096),不填按 512
++  KB_UPLOAD_MAX_MB: ""
+   # 网页剪藏(知识库导入,2026-10-27):允许剪藏的内网网站,写「协议://主机[:端口]」,逗号分隔,
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index fc992ae..87b58cd 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -14,2 +14,11 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.5.6
++    mixed_with: [agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关只新增上传入口(与池子管家的协议不变);会话格式不变
++    required: []
++    steps: [rebuild_kb_import]    # 导入镜像改了
++    whitelist: []                 # 白名单不变(135 条)
++    notes:
++      - "白名单不变,不用导;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
++      - "本版新增知识库导入环境的「上传文件」入口(对话页按钮)"
++      - "Fuyao 模式:用本版模板包注册 gsdb-runtime-v1-5-6 / gsdb-import-v1-5-6"
+   - version: agent-v1.5.5
+diff --git a/k8s/templates/kb-import.yaml b/k8s/templates/kb-import.yaml
+index d726bea..f76fabe 100644
+--- a/k8s/templates/kb-import.yaml
++++ b/k8s/templates/kb-import.yaml
+@@ -68,2 +68,4 @@ spec:
+             - {name: KB_CLIP_RECEIVER, value: "1"}
++            # 网关的上传页(v1.5.6,gateway/kbupload.py):kb.py health 据此在「收件目录」旁边写出上传入口
++            - {name: GSDB_KB_UPLOAD_PAGE, value: /kb-import/upload}
+             - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}

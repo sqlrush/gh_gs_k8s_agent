@@ -84,22 +84,22 @@ def _session(tmp_path, pg, graph=None, embedder=None, thresholds=None):
     return query.KbSession(cfg, pg, graph, embedder)
 
 
-CASE_ID = "S1-20250224-CBST-偶现单条update慢"
+CASE_ID = "S1-20250224-DEMOA-偶现单条update慢"
 
 # 文件模式用的最小知识库:一个案例、一条条款、三条已确认边(现象 → 根因 → 处置)。
 _FILE_CASE = f"""---
 id: {CASE_ID}
 title: 偶现单条 update 走索引耗时 3s
-system: CBST
+system: DEMOA
 occurred_at: 2025-02-24
 conclusion: 已确认
 source: sources/report.v1.docx#前言
-objects: [cbst.cosp_asyn_task_dtl]
+objects: [demoa.async_task_dtl]
 signals: [autovacuum 频繁触发]
 rules: [GS-VAC-002]
 ---
 ## 现场
-业务偶现单条 update 耗时 3s,cbst.cosp_asyn_task_dtl 的 autovacuum 次数异常高。
+业务偶现单条 update 耗时 3s,demoa.async_task_dtl 的 autovacuum 次数异常高。
 ## 判断
 autovacuum 持 8 级锁。
 ## 处置
@@ -141,17 +141,17 @@ def _file_kb(tmp_path, kb_yaml="embeddings: {source: none}\n"):
         (tmp_path / sub).mkdir(parents=True, exist_ok=True)
     (tmp_path / "VERSION").write_text("2026.09\n", encoding="utf-8")
     (tmp_path / "cases" / f"{CASE_ID}.md").write_text(_FILE_CASE, encoding="utf-8")
-    (tmp_path / "graph" / "cbst.yaml").write_text(_FILE_TRIPLES, encoding="utf-8")
+    (tmp_path / "graph" / "demoa.yaml").write_text(_FILE_TRIPLES, encoding="utf-8")
     (tmp_path / "rules" / "vacuum.yaml").write_text(_FILE_RULES, encoding="utf-8")
     (tmp_path / "kb.yaml").write_text(kb_yaml, encoding="utf-8")
     return tmp_path
 
 
 def _rich_pg():
-    # 假命中的正文必须真含查询里的强 token(autovacuum / cbst.cosp_asyn_task_dtl):相关度门槛会核对。
+    # 假命中的正文必须真含查询里的强 token(autovacuum / demoa.async_task_dtl):相关度门槛会核对。
     return FakePg(
         lex=[_hit("case:%s#1" % CASE_ID, "case:" + CASE_ID, "case", 0.30,
-                  "偶现 update › 现场\n业务偶现单条update耗时3s,autovacuum 频繁触发 cbst.cosp_asyn_task_dtl",
+                  "偶现 update › 现场\n业务偶现单条update耗时3s,autovacuum 频繁触发 demoa.async_task_dtl",
                   "偶现单条 update 慢", meta={"conclusion": "已确认", "occurred_at": "2025-02-24"}),
              _hit("rule:GS-VAC-002#0", "rule:GS-VAC-002", "rule", 0.20, "GS-VAC-002 小表 autovacuum 次数异常高时按表级调大阈值",
                   "小表 autovacuum 阈值", meta={"severity": "warn"}, source="《运维规范》v5 §6.2"),
@@ -190,8 +190,8 @@ def test_rrf_keeps_raw_scores_per_source():
 
 
 def test_identifiers_in_picks_objects_and_gucs():
-    ids = query.identifiers_in("XACT_LONG 长事务 cbst.cosp_asyn_task_dtl autovacuum_vacuum_threshold LWLock:WALWriteLock 3s")
-    assert "cbst.cosp_asyn_task_dtl" in ids and "autovacuum_vacuum_threshold" in ids and "lwlock:walwritelock" in ids
+    ids = query.identifiers_in("XACT_LONG 长事务 demoa.async_task_dtl autovacuum_vacuum_threshold LWLock:WALWriteLock 3s")
+    assert "demoa.async_task_dtl" in ids and "autovacuum_vacuum_threshold" in ids and "lwlock:walwritelock" in ids
     assert "3s" not in ids
 
 
@@ -199,7 +199,7 @@ def test_identifiers_in_picks_objects_and_gucs():
 
 def test_search_returns_clause_case_and_path(tmp_path):
     sess = _session(tmp_path, _rich_pg(), FakeGraph([_path()]), FakeEmbedder())
-    refs = sess.search("VAC_FREQ", "🟠 VAC_FREQ", "VAC_FREQ autovacuum 次数异常高 cbst.cosp_asyn_task_dtl")
+    refs = sess.search("VAC_FREQ", "🟠 VAC_FREQ", "VAC_FREQ autovacuum 次数异常高 demoa.async_task_dtl")
     assert [c.short_id for c in refs.clauses] == ["GS-VAC-002"]
     assert [c.short_id for c in refs.cases] == [CASE_ID]
     assert refs.cases[0].sections["处置"].startswith("针对小表")
@@ -231,7 +231,7 @@ def test_search_drops_hits_that_share_no_strong_token(tmp_path):
 def test_relevance_counts_strong_tokens_and_coverage():
     r = query.relevance(["wait_lwlock_heavy", "等待", "占", "autovacuum"], "锁等待超过 30 秒 autovacuum 频繁")
     assert r.strong == 1 and r.matched == 2 and r.coverage == pytest.approx(0.5)
-    assert query.is_strong_token("wait_lwlock_heavy") and query.is_strong_token("cbst.cosp_asyn_task_dtl")
+    assert query.is_strong_token("wait_lwlock_heavy") and query.is_strong_token("demoa.async_task_dtl")
     assert query.is_strong_token("autovacuum")
     for weak in ("等待", "30", "stat", "user", "tables", "database", "time"):
         assert not query.is_strong_token(weak), weak
@@ -272,9 +272,9 @@ def test_graph_failure_degrades_not_raises(tmp_path):
 
 def test_graph_clauses_for_objects_added_even_without_lexical_hit(tmp_path):
     pg = _rich_pg(); pg.lex = []; pg.vec = []
-    graph = FakeGraph(clauses={"object:cbst.cosp_asyn_task_dtl": ["clause:GS-VAC-002"]})
+    graph = FakeGraph(clauses={"object:demoa.async_task_dtl": ["clause:GS-VAC-002"]})
     sess = _session(tmp_path, pg, graph, None)
-    refs = sess.search("k", "l", "VAC_FREQ cbst.cosp_asyn_task_dtl")
+    refs = sess.search("k", "l", "VAC_FREQ demoa.async_task_dtl")
     assert [c.short_id for c in refs.clauses] == ["GS-VAC-002"]
 
 
@@ -285,7 +285,7 @@ def _finding(code="VAC_FREQ", sev=Severity.WARN):
         return Finding(dimension="index", code=code, severity=sev, metric="未使用索引", value="3",
                        threshold="0", evidence="idx_order_ts 自上次统计以来 idx_scan = 0")
     return Finding(dimension="vacuum", code=code, severity=sev, metric="autovacuum 次数/h", value="37",
-                   threshold="20", evidence="cbst.cosp_asyn_task_dtl autovacuum 次数异常高")
+                   threshold="20", evidence="demoa.async_task_dtl autovacuum 次数异常高")
 
 
 def test_from_findings_uses_session_and_labels(tmp_path):
@@ -313,7 +313,7 @@ def test_open_without_store_falls_back_to_file_mode(tmp_path):
         assert st.attached and st.mode == "文件" and "还没建索引" in st.reason
         assert st.counts["docs.case"] == 1 and st.counts["docs.rule"] == 1
         assert st.vector.startswith("未启用") and st.graph.startswith("图文件") and "条已确认边" in st.graph
-        refs = sess.search("VAC_FREQ", "🟠 VAC_FREQ", "VAC_FREQ autovacuum 次数异常高 cbst.cosp_asyn_task_dtl")
+        refs = sess.search("VAC_FREQ", "🟠 VAC_FREQ", "VAC_FREQ autovacuum 次数异常高 demoa.async_task_dtl")
         assert [c.short_id for c in refs.cases] == [CASE_ID]
         assert [c.short_id for c in refs.clauses] == ["GS-VAC-002"]
         assert refs.cases[0].sections["处置"].startswith("针对小表")
@@ -341,7 +341,7 @@ def test_open_falls_back_to_files_when_the_index_file_is_broken(tmp_path):
     sess = query.KbSession.open(kb)
     try:
         assert sess.attached and sess.mode == "文件" and "打不开索引文件" in sess.status().reason
-        assert sess.search("k", "l", "autovacuum 次数异常高 cbst.cosp_asyn_task_dtl").cases
+        assert sess.search("k", "l", "autovacuum 次数异常高 demoa.async_task_dtl").cases
     finally:
         sess.close()
 

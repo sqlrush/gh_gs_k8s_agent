@@ -20,7 +20,7 @@ from common.kb import initstd  # noqa: E402
 
 DRAFT = {
     "item_id": "ITSM-2026-000108", "title": "跑批 CPU 冲高",
-    "occurred_at": "2026年01月08日", "system": "F-CIIS", "severity": "S2", "conclusion": "已确认",
+    "occurred_at": "2026年01月08日", "system": "DEMOC", "severity": "S2", "conclusion": "已确认",
     "现场": "跑批过程中 CPU 占用 80% 以上，持续 20 分钟。",
     "判断": "库中存在长事务，死行无法回收，可见性判断吃 CPU。",
     "处置": "查杀长事务；降低跑批并发。",
@@ -113,12 +113,12 @@ def test_scan_of_a_table_prefills_what_the_columns_already_say(tmp_path):
     kb = _kb(tmp_path)
     csv = tmp_path / "工单导出.csv"
     csv.write_text("工单号,系统,发生时间,级别,问题描述,根因,解决方案\n"
-                   "T-1,CBST,2025-02-24,S2,单条 update 偶发 3s,autovacuum 持锁,调大阈值\n"
-                   "T-2,CBMS,2025-03-01,S3,报表慢,统计信息过期,手动 analyze\n", encoding="utf-8")
+                   "T-1,DEMOA,2025-02-24,S2,单条 update 偶发 3s,autovacuum 持锁,调大阈值\n"
+                   "T-2,DEMOB,2025-03-01,S3,报表慢,统计信息过期,手动 analyze\n", encoding="utf-8")
     assert _run(["scan", str(csv), "--batch", "q1"], kb) == 2
     work = _work(kb, "q1")
     assert len(work) == 2                              # 一行一单
-    assert work[0]["known"]["system"] == "CBST" and work[0]["known"]["occurred_at"] == "2025-02-24"
+    assert work[0]["known"]["system"] == "DEMOA" and work[0]["known"]["occurred_at"] == "2025-02-24"
     assert "单条 update 偶发 3s" in work[0]["suggest"]["现场"]
     assert work[0]["source"].endswith("#row=2")        # 出处能指回具体哪一行
 
@@ -162,7 +162,7 @@ def test_render_turns_drafts_into_the_unified_format(tmp_path, capsys):
     text = std[0].read_text(encoding="utf-8")
     assert initstd.validate_std(text) == []
     fm, sections = initstd.parse_std(text)
-    assert fm["occurred_at"] == "2026-01-08" and fm["system"] == "F-CIIS"
+    assert fm["occurred_at"] == "2026-01-08" and fm["system"] == "DEMOC"
     assert fm["source_file"] == "a.txt" and fm["extracted_by"] == "script"
     assert sections["处置"].startswith("查杀长事务")
     assert "kb.py ingest" in capsys.readouterr().out       # 告诉模型下一步

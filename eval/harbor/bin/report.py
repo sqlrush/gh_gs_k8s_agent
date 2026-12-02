@@ -237,7 +237,9 @@ def render_md(records: List[Dict[str, Any]], agg: Dict[str, Any], notes: str, ti
             g["passes"], g["n"],
             "✓" if g["pass_any"] else "✗", "✓" if g["pass_all"] else "✗",
             _fmt(g["mean_answer_chars"]), _fmt(g["mean_skill_bytes"]), _fmt(g["judge_agreement"])))
-    if len(versions) > 1:
+    tasks_by_version = {v: {g["task"] for g in rows if g["version"] == v} for v in versions}
+    shared = set.intersection(*tasks_by_version.values()) if versions else set()
+    if len(versions) > 1 and shared:            # 两个版本跑的是不同的题(如诊断题在 rc1、导入题在 rc2)时不出对比表
         by = {(g["task"], g["version"]): g for g in rows}
         # 新版在后:版本名排序后 v1.5.4 在前,作为基线
         base, new = versions[0], versions[-1]

@@ -2,6 +2,7 @@
 # 题目自检(不调模型、不调评委,零费用):起这道题的环境 → 跑「标准解」→ 用验证器的程序化部分打分。
 #
 #   bin/oracle_check.sh B01-lock-hist [v1.5.5-rc3]     版本默认 v1.5.5-rc3
+#   知识库导入环境的题(task.toml 里 [metadata] role = "kb-import")自动用 gsdb-eval-kbimport:<版本>,其余用 gsdb-eval-runtime
 #   KEEP=1 bin/oracle_check.sh …                       跑完不拆环境(排查夹具用,之后自己 docker compose -p … down -v)
 #   ENV_ONLY=1 bin/oracle_check.sh … v1.5.4            只起环境、跑 eval-init,看能不能起来
 #
@@ -19,7 +20,10 @@ TD="$ROOT/tasks/$TASK"
 [ -d "$TD" ] || { echo "没有题目 $TD" >&2; exit 2; }
 CRED_DIR=${EVAL_CRED_DIR:-$HOME/.config/gsdb-eval}
 
-export EVAL_IMAGE=gsdb-eval-runtime:$VERSION EVAL_WL=${EVAL_WL:-$VERSION}
+KIND=runtime
+grep -qE '^role[[:space:]]*=[[:space:]]*"kb-import"' "$TD/task.toml" && KIND=kbimport
+export EVAL_IMAGE=gsdb-eval-$KIND:$VERSION EVAL_WL=${EVAL_WL:-$VERSION}
+docker image inspect "$EVAL_IMAGE" >/dev/null 2>&1 || { echo "没有镜像 $EVAL_IMAGE,先 env/build.sh $KIND $VERSION" >&2; exit 2; }
 EVAL_GRMP_TOKEN=$(openssl rand -hex 16); EVAL_DB_PASSWORD="Ev@l$(openssl rand -hex 8)Z9"
 export EVAL_GRMP_TOKEN EVAL_DB_PASSWORD
 set -a; . "$CRED_DIR/og5.env"; set +a           # og5 题的 eval-init 与审计核对要用

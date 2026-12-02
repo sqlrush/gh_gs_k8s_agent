@@ -29,18 +29,18 @@ from common.kb import query as kbquery  # noqa: E402
 from common.kb import render as kbrender  # noqa: E402
 
 TYPED = {
-    "profiles/EP-CBST.md": """---
-id: EP-CBST
+    "profiles/EP-DEMOA.md": """---
+id: EP-DEMOA
 type: profile
-title: CBST 核心账务
-system: CBST
+title: DEMOA 核心账务
+system: DEMOA
 aliases: [og5]
 product: GaussDB 集中式
 version: 505.2.0
 deployment: 一主两备
 ---
 ## 摘要
-CBST:GaussDB 集中式 505.2,一主两备。
+DEMOA:GaussDB 集中式 505.2,一主两备。
 ## 批量窗口
 22:00–02:00 日终批量。
 """,
@@ -83,16 +83,16 @@ versions: 505.*
 ## 摘要
 GaussDB 505 锁等待超过 30 秒用 pg_locks 与 pg_thread_wait_status 定位根会话。
 """,
-    "baselines/BL-CBMS-ACTIVE_SESSIONS.md": """---
-id: BL-CBMS-ACTIVE_SESSIONS
+    "baselines/BL-DEMOB-ACTIVE_SESSIONS.md": """---
+id: BL-DEMOB-ACTIVE_SESSIONS
 type: baseline
-title: CBMS 活跃会话数
+title: DEMOB 活跃会话数
 topics: [conn]
-system: CBMS
+system: DEMOB
 metric: active_sessions
 ---
 ## 摘要
-CBMS 锁等待超过 30 秒时活跃会话平时 30–60。
+DEMOB 锁等待超过 30 秒时活跃会话平时 30–60。
 ## 正常表现
 平时 30–60。
 """,
@@ -137,7 +137,7 @@ def run(capsys, *argv):
 def test_l0_counts_types_lists_environment_and_stays_small(kb):
     text = kblayers.render_l0(kb, kbcat.load(kb), "2026.09")
     assert "| 公司内部规范 | 12 |" in text and "| 已知缺陷与版本例外 | 0 —— 未登记 |" in text
-    assert "| CBST | GaussDB 集中式 505.2.0 | 一主两备 | og5 | 22:00–02:00 日终批量。 | EP-CBST |" in text
+    assert "| DEMOA | GaussDB 集中式 505.2.0 | 一主两备 | og5 | 22:00–02:00 日终批量。 | EP-DEMOA |" in text
     assert "`kb.py topic lock`" in text and len(text) <= kblayers.L0_LIMIT
 
 
@@ -180,7 +180,7 @@ def test_write_layers_removes_only_generated_stale_files(kb):
 
 def test_overview_topic_show_evidence(kb, capsys):
     rc, out = run(capsys, "overview", "--kb", str(kb), "--alias", "og5")
-    assert rc == 0 and "知识库总索引(L0)" in out and "本实例(og5):EP-CBST" in out
+    assert rc == 0 and "知识库总索引(L0)" in out and "本实例(og5):EP-DEMOA" in out
     rc, out = run(capsys, "topic", "锁等待", "--kb", str(kb))          # 同义词也能进专题
     assert rc == 0 and "锁与阻塞(L1 专题导航" in out
     rc, out = run(capsys, "show", "PD-0001", "--kb", str(kb), "--alias", "og5")
@@ -222,11 +222,11 @@ def test_add_rejects_invalid_and_assigns_ids(kb, capsys, tmp_path):
     good.write_text("---\nid: auto\ntype: runbook\ntitle: 杀会话前确认\ntopics: [lock]\nsource: s\n---\n## 摘要\n先确认。\n",
                     encoding="utf-8")
     bad = tmp_path / "b.md"
-    bad.write_text("---\nid: auto\ntype: profile\ntitle: x\nsystem: CBMS\n---\n## 摘要\n主库 10.1.2.3\n", encoding="utf-8")
+    bad.write_text("---\nid: auto\ntype: profile\ntitle: x\nsystem: DEMOB\n---\n## 摘要\n主库 10.1.2.3\n", encoding="utf-8")
     rc, out = run(capsys, "add", str(good), str(bad), "--kb", str(kb), "--move")
     assert rc == 2 and "runbooks/RB-LCK-002.md" in out and "[拒收]" in out and "只能写连接别名" in out
     assert not good.exists() and bad.exists(), "--move 只删入库成功的草稿"
-    assert not (kb / "profiles" / "EP-CBMS.md").exists()
+    assert not (kb / "profiles" / "EP-DEMOB.md").exists()
 
 
 def test_retype_keeps_the_old_id_reachable(kb, capsys):
@@ -262,9 +262,9 @@ def test_migrate_plan_then_apply(kb, capsys):
 
 
 def test_profile_draft_parses_the_login_version_string(kb, capsys):
-    rc, out = run(capsys, "profile", "--system", "CBMS", "--alias", "og7", "--kb", str(kb),
+    rc, out = run(capsys, "profile", "--system", "DEMOB", "--alias", "og7", "--kb", str(kb),
                   "--version-string", "PostgreSQL 9.2.4 (GaussDB Kernel 505.2.0 build 1a2b) compiled at 2025")
-    text = (kb / "inbox" / "drafts" / "EP-CBMS.md").read_text(encoding="utf-8")
+    text = (kb / "inbox" / "drafts" / "EP-DEMOB.md").read_text(encoding="utf-8")
     assert rc == 0 and "version: 505.2.0" in text and "product: GaussDB 集中式" in text and "og7" in text
 
 
@@ -276,10 +276,10 @@ def test_index_and_validate_cover_typed_items(kb, capsys):
     assert rc == 0, out
     assert "没写「区分证据」" not in out, "样例库三组反例都写了区分证据"
     assert "approval" in out, "条款没写审批 / 生效版本要汇总提示"
-    case = kb / "cases" / "S2-20250915-CBMS-exchange分区锁等待.md"
+    case = kb / "cases" / "S2-20250915-DEMOB-exchange分区锁等待.md"
     case.write_text(case.read_text(encoding="utf-8").split("## 区分证据")[0], encoding="utf-8")
     rc, out = run(capsys, "validate", "--kb", str(kb))
-    assert "S2-20250915-CBMS-exchange分区锁等待 没写「区分证据」" in out
+    assert "S2-20250915-DEMOB-exchange分区锁等待 没写「区分证据」" in out
 
 
 # ---------------------------------------------------------------- 检索输出
@@ -287,13 +287,13 @@ def test_index_and_validate_cover_typed_items(kb, capsys):
 def test_query_section_has_l0_hints_and_applicability(kb):
     res = kbquery.from_text("锁等待超过 30 秒怎么处置", kb_dir=kb, alias="og5")
     out = kbrender.render_section(res)
-    assert "> 本实例(og5):EP-CBST" in out and "> 已登记:规范 12 · 案例 27 · 画像 1" in out
+    assert "> 本实例(og5):EP-DEMOA" in out and "> 已登记:规范 12 · 案例 27 · 画像 1" in out
     assert "- 专题:锁与阻塞(`kb.py topic lock`)" in out
     assert "**处置手册** RB-LCK-001《终止阻塞根会话》(已验证)" in out
     prods = [ln for ln in out.splitlines() if ln.startswith("- **产品文档**")]
     assert prods and "PD-0002" in prods[0], "适用本环境的产品文档在前"
     assert all("不适用本环境" in ln for ln in prods if "PD-0001" in ln)
-    assert "BL-CBMS" not in out, "别的系统的基线与本实例无关"
+    assert "BL-DEMOB" not in out, "别的系统的基线与本实例无关"
 
 
 def test_without_alias_applicability_is_unknown(kb):
@@ -315,7 +315,7 @@ def _query_main():
 def test_query_skill_has_the_layered_reads_but_not_the_writes(kb):
     call = _query_main()
     rc, out = call("overview", "--kb", str(kb), "--alias", "og5")
-    assert rc == 0 and "本实例(og5):EP-CBST" in out
+    assert rc == 0 and "本实例(og5):EP-DEMOA" in out
     rc, out = call("show", "RB-LCK-001", "--kb", str(kb), "--brief")
     assert rc == 0 and "〔手册 RB-LCK-001〕" in out
     rc, out = call("topic", "lock", "--kb", str(kb))
@@ -324,7 +324,7 @@ def test_query_skill_has_the_layered_reads_but_not_the_writes(kb):
         rc, out = call(cmd, "x", "--kb", str(kb))
         assert rc == 2 and "本环境不含知识库导入功能" in out, cmd
     rc, out = call("query", "--q", "锁等待超过 30 秒", "--alias", "og5", "--kb", str(kb))
-    assert rc == 0 and "> 本实例(og5):EP-CBST" in out
+    assert rc == 0 and "> 本实例(og5):EP-DEMOA" in out
 
 
 def test_inbox_clean_removes_only_finished_batches(kb, capsys, tmp_path):

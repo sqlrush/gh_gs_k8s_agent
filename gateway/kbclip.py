@@ -13,15 +13,14 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Optional
 from urllib.parse import urlsplit
 
 from . import identity as idt
+from . import importenv
 from . import kbclip_pages as pages
-from . import pods, proxy
-from .diagnose import NotReady
+from . import proxy
 
-CLIP_PORT = 4095            # 导入容器里的剪藏接收(k8s/templates/kb-import.yaml)
+CLIP_PORT = importenv.RECEIVER_PORT     # 导入容器里的剪藏接收(k8s/templates/kb-import.yaml)
 PATHS = frozenset({pages.CLIP_PATH, pages.INSTALL_PATH, pages.UPLOAD_PATH})
 # 剪藏完落到导入环境里那个新会话:opencode 网页的会话地址是 /<base64url(工作目录)>/session/<会话号>,
 # 前半段 = 网关的对话页落地(App.landing:K8s 是 /data/state/workspace,Fuyao 沙箱是 /data/me/workspace)
@@ -87,22 +86,14 @@ def _upload(h, who: idt.Identity) -> None:
         if origin not in cfg.kb_clip_origins:
             return _reject(h, 403, "来源网站 %s 不在允许剪藏的名单里(KB_CLIP_ORIGINS):请平台把它加进 agent-config"
                            % (origin or "(不是 http(s) 地址)"))
-    sandbox = _in_sandbox(h)
-    if sandbox:
-        # Fuyao 模式:导入环境是沙箱,地址由路由器给(虚拟机在集群网络里的地址)
-        t = _sandbox_target(h, who)
-        if t is None:
-            return
-        password, host = t.password, t.host
-    else:
-        password = _ready(h, who)
-        if password is None:
-            return
-        host = "%s-%s.%s.svc" % (pods.KIND_KB_IMPORT, who.user_id, cfg.namespace)
-    headers = [("Content-Type", "application/json"), ("Authorization", proxy.basic_auth(password)),
+    # K8s:本人的导入容器;Fuyao:导入沙箱,地址由路由器给(虚拟机在集群网络里的地址)
+    where = importenv.locate(h, who, "剪藏", "请稍后再点一次「导入」")
+    if where is None:
+        return
+    headers = [("Content-Type", "application/json"), ("Authorization", proxy.basic_auth(where.password)),
                ("X-Forwarded-User", who.user_id)]
     try:
-        resp = proxy.Upstream(host, CLIP_PORT).send("POST", "/clip", headers, body)
+        resp = proxy.Upstream(where.host, CLIP_PORT).send("POST", "/clip", headers, body)
         data = resp.read()
         status = resp.status
         resp.close()
@@ -120,10 +111,7 @@ def _upload(h, who: idt.Identity) -> None:
     if status != 200:
         h.app.log("剪藏:%s 被导入容器拒收(%d):%s" % (who.user_id, status, out.get("error")))
         return h._json(status if 400 <= status < 600 else 502, {"error": str(out.get("error") or "导入环境拒收")})
-    if sandbox:
-        h.app.pool.note_activity(who.user_id, kind=pods.KIND_KB_IMPORT)
-    else:
-        h.app.mgr.touch(who.user_id, kind=pods.KIND_KB_IMPORT)
+    importenv.note_activity(h, who, where)
     sid = str(out.get("session") or "")
     out["open_url"] = (h.app.landing + SESSION_PATH % sid) if sid else ""
     h.app.log("剪藏:%s → %s(%s,%s 字节)" % (who.user_id, out.get("batch"), _origin(str(out.get("url") or "")) or "文件",
@@ -137,46 +125,6 @@ def _upload(h, who: idt.Identity) -> None:
     h.send_header("Content-Length", str(len(raw)))
     h.end_headers()
     h.wfile.write(raw)
-
-
-def _in_sandbox(h) -> bool:
-    return h.app.pool is not None and bool(getattr(h.app.pool, "handles_kb_import", False))
-
-
-def _sandbox_target(h, who: idt.Identity):
-    """Fuyao 模式:本人的导入沙箱(没有就建、暂停了就恢复)。不行就回一个剪藏页看得懂的 JSON 错误并返回 None。"""
-    from . import poolrouter
-    try:
-        return h.app.pool.target(who.user_id, True, kind=pods.KIND_KB_IMPORT)
-    except pods.PrerequisiteMissing as exc:
-        h.app.log("剪藏:为 %s 准备导入沙箱失败(前置条件):%s" % (who.user_id, exc))
-        _reject(h, 503, "您的导入环境尚未开通,请联系管理员。")
-    except (poolrouter.PoolFull, poolrouter.PoolWait):
-        _reject(h, 503, "您的导入环境正在准备(或当前人数已满),请稍后再试。")
-    except Exception as exc:                        # noqa: BLE001
-        h.app.log("剪藏:为 %s 准备导入沙箱失败:%s" % (who.user_id, exc))
-        _reject(h, 502, "导入环境准备失败,请联系平台。")
-    return None
-
-
-def _ready(h, who: idt.Identity) -> Optional[str]:
-    """保证本人的导入容器在跑,返回口令;不行就回一个剪藏页看得懂的 JSON 错误并返回 None。"""
-    try:
-        return h.app.ensure_ready(who.user_id, True, pods.KIND_KB_IMPORT)
-    except pods.PrerequisiteMissing as exc:
-        h.app.log("剪藏:为 %s 准备导入环境失败(前置条件):%s" % (who.user_id, exc))
-        _reject(h, 503, "您的导入环境尚未开通,请联系管理员。")
-    except NotReady as exc:
-        h.app.log("剪藏:%s 的导入环境未就绪:%s" % (who.user_id, exc.detail))
-        why = ("(%s)" % exc.category) if exc.category else ""
-        if exc.permanent:
-            _reject(h, 503, "导入环境启动失败%s,等待不会好转,请联系管理员处理。" % why)
-        else:
-            _reject(h, 504, "导入环境还在启动%s,请稍后再点一次「导入」。" % why)
-    except Exception as exc:                    # noqa: BLE001
-        h.app.log("剪藏:为 %s 准备导入环境失败:%s" % (who.user_id, exc))
-        _reject(h, 502, "导入环境准备失败,请联系管理员。")
-    return None
 
 
 def _origin(url: str) -> str:

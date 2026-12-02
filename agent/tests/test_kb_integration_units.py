@@ -59,13 +59,13 @@ def load(request):
 
 def _finding(code="VAC_FREQ"):
     return Finding(dimension="vacuum", code=code, severity=Severity.WARN, metric="autovacuum 次数/h",
-                   value="37", threshold="20", evidence="cbst.cosp_asyn_task_dtl autovacuum 次数异常高")
+                   value="37", threshold="20", evidence="demoa.async_task_dtl autovacuum 次数异常高")
 
 
 def _canned(findings, kb_dir=None, **_kw):     # **_kw:alias 等后加的参数(2026-10-24 起传连接别名)
     items = tuple(kbquery.FindingRefs(key=getattr(f, "code", "x"), label=f"🟠 {getattr(f, 'code', 'x')}",
                                       query="q",
-                                      cases=(kbquery.Ref(id="case:S2-20250224-CBST-偶现单条update慢", kind="case",
+                                      cases=(kbquery.Ref(id="case:S2-20250224-DEMOA-偶现单条update慢", kind="case",
                                                          title="偶现单条update慢", score=0.9,
                                                          meta={"conclusion": "已确认", "occurred_at": "2025-02-24"},
                                                          sections={"处置": "调大 autovacuum_vacuum_threshold"}),))
@@ -109,17 +109,17 @@ def test_health_report_renders_hits_per_finding(monkeypatch, load):
                               overall=Severity.WARN)
     out = report.render_health(ev)
     assert "### 对 🟠 VAC_FREQ" in out and "### 对 🟠 XACT_LONG" in out
-    assert "**历史相似** S2-20250224-CBST-偶现单条update慢(结论强度:已确认,2025-02-24):处置 = 调大 autovacuum_vacuum_threshold" in out
+    assert "**历史相似** S2-20250224-DEMOA-偶现单条update慢(结论强度:已确认,2025-02-24):处置 = 调大 autovacuum_vacuum_threshold" in out
     assert "> 知识库 v2026.09 · 条款 1 · 案例 1" in out
 
 
 # ---------------------------------------------------------------- sqltune
 
 def _tr():
-    ev = SimpleNamespace(sql="SELECT * FROM cbst.cosp_asyn_task_dtl WHERE id = 1", version="", plan="",
-                         tables=[SimpleNamespace(schema="cbst", name="cosp_asyn_task_dtl")],
+    ev = SimpleNamespace(sql="SELECT * FROM demoa.async_task_dtl WHERE id = 1", version="", plan="",
+                         tables=[SimpleNamespace(schema="demoa", name="async_task_dtl")],
                          findings=[SimpleNamespace(kind="seq_scan", severity="warn",
-                                                   detail="Seq Scan on cosp_asyn_task_dtl", advice="")],
+                                                   detail="Seq Scan on async_task_dtl", advice="")],
                          indexes=[], columns=[], gucs=[], analyzed=False)
     return SimpleNamespace(sql_id="", source="", schema="", original_sql=ev.sql, evidence=ev,
                            substitution=SimpleNamespace(sql=ev.sql, placeholders=0, substitutions=[]),
@@ -129,7 +129,7 @@ def _tr():
 def test_sqltune_kb_items_cover_sql_and_plan_findings(load):
     sqltune = load("gaussdb-sqltune", "sqltune")
     items = sqltune.kb_items(_tr())
-    assert items[0].code == "SQL" and "cbst.cosp_asyn_task_dtl" in items[0].evidence
+    assert items[0].code == "SQL" and "demoa.async_task_dtl" in items[0].evidence
     assert items[1].code == "PLAN_SEQ_SCAN" and "Seq Scan" in items[1].evidence and items[1].severity == "warn"
 
 
@@ -184,10 +184,10 @@ def test_lockwait_report_renders_hits_before_detail(monkeypatch, load):
     pair = {"waiter_sessionid": 2, "holder_sessionid": 1, "waiter_mode": "ShareLock", "holder_mode": "ExclusiveLock",
             "locktype": "transactionid", "lock_object": "", "waiter_wait_s": 3.0, "holder_query": "UPDATE t",
             "waiter_pid": 20, "holder_pid": 10, "waiter_query": "UPDATE t", "holder_state": "idle in transaction",
-            "holder_user": "u", "holder_app": "cbst-batch-adjust", "holder_xact_age_s": 40.0, "waiter_user": "u",
-            "waiter_app": "cbst-online", "locktag": ""}
+            "holder_user": "u", "holder_app": "demoa-batch-adjust", "holder_xact_age_s": 40.0, "waiter_user": "u",
+            "waiter_app": "demoa-online", "locktag": ""}
     f = Finding(dimension="locks", code="LOCK_ROOT_IDLE_XACT", severity=Severity.WARN, metric="根阻塞会话",
-                value="1", threshold="0", evidence="idle in transaction 40s cbst-batch-adjust")
+                value="1", threshold="0", evidence="idle in transaction 40s demoa-batch-adjust")
     rep = lockwait.LockReport(pairs=[pair], edges=[(2, 1)], deadlocks=[], findings=[f])
     out = lockwait.render_markdown(rep)
     assert "## 本行知识库参照" in out and "### 对 🟠 LOCK_ROOT_IDLE_XACT" in out
@@ -363,10 +363,10 @@ def test_memanalyze_unattached_still_renders(monkeypatch, load):
 # ---------------------------------------------------------------- proctune
 
 def _proc(pa):
-    body = ("BEGIN\n  FOR r IN SELECT id FROM cbst.acct LOOP\n"
-            "    SELECT count(*) INTO v_cnt FROM cbst.acct_dtl WHERE acct_id = r.id;\n"
-            "    UPDATE cbst.acct_dtl SET flag = 1 WHERE acct_id = r.id;\n  END LOOP;\nEND")
-    return pa.ProcDef(schema="cbst", name="p_settle", lang="plpgsql", args=[], source=body, body=body,
+    body = ("BEGIN\n  FOR r IN SELECT id FROM demoa.acct LOOP\n"
+            "    SELECT count(*) INTO v_cnt FROM demoa.acct_dtl WHERE acct_id = r.id;\n"
+            "    UPDATE demoa.acct_dtl SET flag = 1 WHERE acct_id = r.id;\n  END LOOP;\nEND")
+    return pa.ProcDef(schema="demoa", name="p_settle", lang="plpgsql", args=[], source=body, body=body,
                       vars={"v_cnt": "integer"}, rollback_safe=True)
 
 
@@ -377,8 +377,8 @@ def test_proctune_collect_items_and_section(monkeypatch, load):
     pe = proctune.ProcEvidence(proc=proc, structure=pa.scan_structure(proc.body), embedded=[],
                                runtime_note="n", gucs=[])
     items = proctune.kb_items_collect(pe)
-    assert items[0].code == "PROC" and "cbst.p_settle" in items[0].evidence
-    assert "cbst.acct_dtl" in items[0].evidence and "v_cnt" not in items[0].evidence   # INTO 变量不当表名
+    assert items[0].code == "PROC" and "demoa.p_settle" in items[0].evidence
+    assert "demoa.acct_dtl" in items[0].evidence and "v_cnt" not in items[0].evidence   # INTO 变量不当表名
     codes = [i.code for i in items]
     assert "PROC_PER_ROW_DML" in codes and len(codes) == len(set(codes))              # 同类只查一次
     calls = []
@@ -393,12 +393,12 @@ def test_proctune_tune_cursor_section_and_unattached(monkeypatch, load):
     proctune = load("gaussdb-proctune", "proctune")
     pa, ev_mod = sys.modules["procanalyze"], sys.modules["evidence"]
     ev = ev_mod.Evidence(sql="SELECT 1", version="v", plan="Seq Scan", analyzed=False,
-                         tables=[ev_mod.TableInfo("cbst", "acct_dtl", 1, 1, "r", 1.0)],
+                         tables=[ev_mod.TableInfo("demoa", "acct_dtl", 1, 1, "r", 1.0)],
                          findings=[ev_mod.Finding("seq_scan", "warn", "Seq Scan on acct_dtl", "加索引")])
     ce = proctune.CursorEvidence(name="c1", kind="explicit", orig_sql="SELECT 1", var_subs=[], evidence=ev)
     tr = proctune.CursorTuneResult(proc=_proc(pa), cursors=[ce])
     items = proctune.kb_items_tune(tr)
-    assert [i.code for i in items] == ["PLAN_SEQ_SCAN"] and "cbst.acct_dtl" in items[0].evidence
+    assert [i.code for i in items] == ["PLAN_SEQ_SCAN"] and "demoa.acct_dtl" in items[0].evidence
     out = proctune.cursor_tune_report(tr)
     assert "## Cursor c1" in out and "## Skipped Cursors" in out
     assert "本行知识库参照" not in out and "知识库未接入" not in out
@@ -409,9 +409,9 @@ def test_proctune_tune_cursor_section_and_unattached(monkeypatch, load):
 def _review(model):
     def f(loc):
         return model.Finding(rule_id="SEL001", rule_name="禁止 SELECT *", severity=model.Severity.WARN,
-                             message="SELECT * 读出全部列", location=loc, snippet="SELECT * FROM cbst.acct")
+                             message="SELECT * 读出全部列", location=loc, snippet="SELECT * FROM demoa.acct")
     adv = model.Finding(rule_id="IDX005", rule_name="索引列数", severity=model.Severity.INFO, message="待判断",
-                        location="cbst.acct", advisory=True)
+                        location="demoa.acct", advisory=True)
     return model.ReviewResult(source="file:a.sql", findings=(f("stmt#1"), f("stmt#2"), adv), statements=2)
 
 

@@ -2,7 +2,7 @@
 - id: GS-DML-003
   severity: error
   check: advisory
-  rule: 对账户类表的更新必须按主键升序、每 5000 行一个事务;多表更新固定顺序 客户表→额度表→账户表
+  rule: 对账户类表的更新必须按主键升序、每 5000 行一个事务;多表更新固定顺序 顾客表→额度表→账户表
   criteria: 批量作业 SQL 与存储过程的更新顺序
   keywords:
   - 更新顺序

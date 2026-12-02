@@ -291,7 +291,10 @@ def test_history_marks_inference_and_says_on_what_basis():
     d = _history_l5(runner, l4)
     assert d.available and d.rows[0][0] == "3490713352" and d.rows[0][1] == "900 MB"   # 执行历史的 SQL 在前
     assert d.rows[0][4].startswith("推断：HashAggregate")
-    assert "推断：HashAggregate" in d.headline and "不是实测内存" in d.note and "依据执行计划" in d.headers[4]
+    # 2026-12-01 v1.5.6(Harbor E04):标题行直说「按执行计划粗估，不是实测」;说明里点明 explain 给的是现在的估算计划
+    assert "推断（按执行计划粗估，不是实测）：HashAggregate" in d.headline
+    assert "不是实测内存" in d.note and "依据执行计划" in d.headers[4]
+    assert "要写明是推断" in d.note and "不是当时实际执行的计划" in d.note
     # 统计名单里的 SQL 接在后面,实测的排序 / 哈希连接带上
     cte = next(r for r in d.rows if r[0] == "2770654012")
     assert cte[2] == "0.0 MB / 273 MB" and cte[3] == "12.6 MB / 40.1 MB"

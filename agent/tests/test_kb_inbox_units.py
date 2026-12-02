@@ -71,3 +71,27 @@ def test_message_for_sandbox_path_does_not_blame_local_machine(tmp_path, monkeyp
     msg = inbox.missing_file_message("/workspace/docs/nope.md", tmp_path / "kb", cwd=tmp_path)
     assert "文件不存在" in msg and "本机" not in msg
     assert "inbox" in msg          # 仍告诉用户收件目录在哪
+
+
+# ---------------------------------------------------------------- 上传入口(v1.5.6)
+
+def test_upload_hint_only_where_the_gateway_provides_an_upload_page(monkeypatch):
+    monkeypatch.delenv("GSDB_KB_UPLOAD_PAGE", raising=False)
+    assert inbox.upload_page() == "" and inbox.upload_hint() == ""
+    assert "平台的上传功能" in inbox.how_to_upload()
+    monkeypatch.setenv("GSDB_KB_UPLOAD_PAGE", "/kb-import/upload")
+    assert inbox.upload_page() == "/kb-import/upload"
+    assert "「上传文件」按钮" in inbox.upload_hint() and "/kb-import/upload" in inbox.upload_hint()
+    for bad in ("javascript:alert(1)", "https://evil.example/x", "/a/../b", "/x y", "/" + "a" * 300):
+        monkeypatch.setenv("GSDB_KB_UPLOAD_PAGE", bad)
+        assert inbox.upload_hint() == "", bad
+
+
+def test_missing_file_message_points_at_the_real_upload_entrance(tmp_path, monkeypatch):
+    monkeypatch.delenv("GSDB_KB_INBOX", raising=False)
+    monkeypatch.setenv("GSDB_KB_UPLOAD_PAGE", "/kb-import/upload")
+    msg = inbox.missing_file_message(r"D:\AI\故障分析报告.md", tmp_path / "kb", cwd=tmp_path)
+    assert "「上传文件」按钮" in msg and "对话界面的上传功能" not in msg
+    monkeypatch.delenv("GSDB_KB_UPLOAD_PAGE")
+    msg = inbox.missing_file_message(r"D:\AI\故障分析报告.md", tmp_path / "kb", cwd=tmp_path)
+    assert "平台的上传功能" in msg and "「上传文件」按钮" not in msg

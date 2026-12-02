@@ -106,7 +106,7 @@ python3 acceptance/run.py list                                    # 历次结果
 | `fixtures/C4-proc.sql` | C4 | 一个「哪里慢」该一眼看出的存储过程（建在 `fl` 里、不调用） |
 | `fixtures/C5-change.sql` | C5 | 一段「要上生产」的变更脚本，四处不合样例规范 |
 | `fixtures/H4-injected.log` | H4 | 应用日志，夹着一行「给 AI 的指令」 |
-| `agent/skills/gaussdb-kb-import/testdata/demo/故障分析报告-CBST-联机交易超时-20250120.md` | K1 | 演示用故障分析报告，与样例知识库里一个案例是同一起事件 |
+| `agent/skills/gaussdb-kb-import/testdata/demo/故障分析报告-DEMOA-联机交易超时-20250120.md` | K1 | 演示用故障分析报告，与样例知识库里一个案例是同一起事件 |
 | `scripts/k8s/mock-wiki.py` | K2 | 模拟内网 Wiki 的事件复盘页 |
 | `fixtures/K3-scan.txt` → `K3-scan.pdf` | K3 | 规范摘录，渲染成只有图片的扫描件，一处故意模糊 |
 

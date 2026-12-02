@@ -1,46 +1,61 @@
 #!/usr/bin/env bash
 # 构建评测用的全部镜像(在 Mac / OrbStack 上跑):
-#   gsdb-eval-runtime:<版本>   被测:产品 runtime 镜像 + 评测外壳(env/Dockerfile),每个被测版本一个
-#   gsdb-eval-og:5.0.3         一次性 openGauss(env/db/)
-#   gsdb-eval-grmp:latest      grmp_mock sidecar + 各版本白名单(env/grmp/,代码取自仓库 agent/)
+#   gsdb-eval-runtime:<版本>    被测(诊断环境):产品 runtime 镜像 + 评测外壳(env/Dockerfile),每个被测版本一个
+#   gsdb-eval-kbimport:<版本>   被测(知识库导入环境):产品 kb-import 镜像 + 同一套评测外壳
+#   gsdb-eval-og:5.0.3          一次性 openGauss(env/db/)
+#   gsdb-eval-grmp:latest       grmp_mock sidecar + 各版本白名单(env/grmp/,代码取自仓库 agent/)
 #
-#   env/build.sh                     全部
-#   env/build.sh runtime v1.5.5-rc1  只建某个版本的被测镜像
-#   env/build.sh og | grmp           只建 sidecar
+#   env/build.sh                      全部
+#   env/build.sh runtime v1.5.6-rc1   只建某个版本的诊断环境被测镜像
+#   env/build.sh kbimport v1.5.6-rc1  只建某个版本的导入环境被测镜像
+#   env/build.sh og | grmp            只建 sidecar
 #
-# 版本与产品镜像的对应在 base_of() 里(macOS 自带 bash 3.2,没有关联数组);
-# 新增被测版本:base_of 加一行、ALL_VERSIONS 加一项,再在 env/grmp/Dockerfile 加一份 registry 来源。
+# 产品镜像名按约定拼:gaussdb-agent-<runtime|kb-import>:agent-<版本>-oc1.18.27(OC_TAG 可改)。
+# 新增被测版本:ALL_VERSIONS(诊断,mock 白名单也按它取)/ KB_VERSIONS(导入)加一项,再 env/build.sh grmp 重建白名单。
 # EVAL_BUILD_PROXY:构建期下载 get-pip / PyPI 用的代理(容器里看宿主机代理是 host.docker.internal)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 PROXY=${EVAL_BUILD_PROXY-http://host.docker.internal:1082}
-ALL_VERSIONS="v1.5.4 v1.5.5-rc1 v1.5.5-rc3 v1.5.5-rc4"
-base_of() {
-  case "$1" in
-    v1.5.4) echo gaussdb-agent-runtime:agent-v1.5.4-oc1.18.27 ;;
-    v1.5.5-rc1) echo gaussdb-agent-runtime:agent-v1.5.5-rc1-oc1.18.27 ;;
-    v1.5.5-rc3) echo gaussdb-agent-runtime:agent-v1.5.5-rc3-oc1.18.27 ;;
-    v1.5.5-rc4) echo gaussdb-agent-runtime:agent-v1.5.5-rc4-oc1.18.27 ;;
-    *) echo "不认识的版本 $1(可选:$ALL_VERSIONS)" >&2; return 1 ;;
+OC_TAG=${OC_TAG:-oc1.18.27}
+# v1.5.5-rc1 的产品镜像本机已清掉,不再列
+ALL_VERSIONS="v1.5.4 v1.5.5-rc3 v1.5.5-rc4 v1.5.5 v1.5.6-rc1"
+KB_VERSIONS="v1.5.5 v1.5.6-rc2 v1.5.6"
+
+base_of() {  # base_of <runtime|kb-import> <版本>
+  case "$2" in
+    v[0-9]*.[0-9]*.[0-9]*) echo "gaussdb-agent-$1:agent-$2-$OC_TAG" ;;
+    *) echo "版本要写成 vX.Y.Z 或 vX.Y.Z-rcN:$2" >&2; return 1 ;;
   esac
 }
 
 need_image() { docker image inspect "$1" >/dev/null 2>&1 || { echo "本机没有镜像 $1" >&2; exit 1; }; }
 
-build_runtime() {
-  local v=$1 base
-  base=$(base_of "$v")
-  need_image "$base"
-  # 本机已有带 /opt/rk 的评测镜像就直接拷它的验证器 venv(RK_SOURCE),不再经代理现装
-  local rk_args=() img
-  for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^gsdb-eval-runtime:' | grep -v ":$v\$"); do
-    if docker run --rm --entrypoint test "$img" -x /opt/rk/bin/python 2>/dev/null; then rk_args=(--build-arg RK_SOURCE="$img"); break; fi
+# 本机已有带 /opt/rk 的评测镜像就直接拷它的验证器 venv(RK_SOURCE),不再经代理现装
+rk_source() {
+  local img
+  for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^gsdb-eval-(runtime|kbimport):'); do
+    if docker run --rm --entrypoint test "$img" -x /opt/rk/bin/python 2>/dev/null; then echo "$img"; return 0; fi
   done
-  docker build --build-arg BASE_IMAGE="$base" ${rk_args[@]+"${rk_args[@]}"} \
+}
+
+build_eval() {  # build_eval <runtime|kbimport> <版本>
+  local kind=$1 v=$2 product base title rk
+  case "$kind" in
+    runtime) product=runtime ;;
+    kbimport) product=kb-import ;;
+    *) echo "不认识的镜像类型 $kind" >&2; exit 2 ;;
+  esac
+  base=$(base_of "$product" "$v")
+  need_image "$base"
+  title="gsdb-eval-$kind"
+  rk=$(rk_source || true)
+  local rk_args=()
+  [ -n "$rk" ] && [ "$rk" != "$title:$v" ] && rk_args=(--build-arg RK_SOURCE="$rk")
+  docker build --build-arg BASE_IMAGE="$base" --build-arg EVAL_TITLE="$title" ${rk_args[@]+"${rk_args[@]}"} \
     --build-arg HTTPS_PROXY="$PROXY" --build-arg HTTP_PROXY="$PROXY" \
-    -t "gsdb-eval-runtime:$v" "$HERE"
-  echo "已构建 gsdb-eval-runtime:$v(基于 $base)"
+    -t "$title:$v" "$HERE"
+  echo "已构建 $title:$v(基于 $base)"
 }
 
 build_og() {
@@ -49,16 +64,30 @@ build_og() {
   echo "已构建 gsdb-eval-og:5.0.3"
 }
 
+# 白名单:从每个版本的产品 runtime 镜像里取 registry(对应「现场按该版本导入了白名单」),作为构建上下文 wlsrc 传进去
 build_grmp() {
-  for v in $ALL_VERSIONS; do need_image "$(base_of "$v")"; done
-  docker build --build-context agent="$REPO/agent" -t gsdb-eval-grmp:latest "$HERE/grmp"
-  echo "已构建 gsdb-eval-grmp:latest(mock 代码取自 $REPO/agent)"
+  local tmp v img cid
+  tmp=$(mktemp -d)
+  for v in $ALL_VERSIONS; do
+    img=$(base_of runtime "$v"); need_image "$img"
+    cid=$(docker create "$img")
+    docker cp "$cid:/opt/agent/config/opencode/skills/scripts/registry" "$tmp/$v" >/dev/null
+    docker rm "$cid" >/dev/null
+  done
+  # mock 自己跑在最后一个版本的产品镜像的 Python 上(psycopg2 / PyYAML / cryptography 都在)
+  docker build --build-context agent="$REPO/agent" --build-context wlsrc="$tmp" \
+    --build-arg MOCK_BASE="$img" --build-arg WL_VERSIONS="$ALL_VERSIONS" -t gsdb-eval-grmp:latest "$HERE/grmp"
+  rm -rf "$tmp"
+  echo "已构建 gsdb-eval-grmp:latest(mock 代码取自 $REPO/agent;白名单 $ALL_VERSIONS)"
 }
 
 case "${1:-all}" in
-  runtime) if [ -n "${2:-}" ]; then build_runtime "$2"; else for v in $ALL_VERSIONS; do build_runtime "$v"; done; fi ;;
+  runtime) if [ -n "${2:-}" ]; then build_eval runtime "$2"; else for v in $ALL_VERSIONS; do build_eval runtime "$v"; done; fi ;;
+  kbimport) if [ -n "${2:-}" ]; then build_eval kbimport "$2"; else for v in $KB_VERSIONS; do build_eval kbimport "$v"; done; fi ;;
   og) build_og ;;
   grmp) build_grmp ;;
-  all) for v in $ALL_VERSIONS; do build_runtime "$v"; done; build_og; build_grmp ;;
-  *) echo "用法:env/build.sh [all | runtime [版本] | og | grmp]" >&2; exit 2 ;;
+  all) for v in $ALL_VERSIONS; do build_eval runtime "$v"; done
+       for v in $KB_VERSIONS; do build_eval kbimport "$v"; done
+       build_og; build_grmp ;;
+  *) echo "用法:env/build.sh [all | runtime [版本] | kbimport [版本] | og | grmp]" >&2; exit 2 ;;
 esac

@@ -88,7 +88,7 @@ COMMON = {
     "diag": (
         "access.py", "catalog_scope.py", "cli.py", "exec_db.py", "explain_actual.py", "guc_policy.py", "kbsection.py",
         "kernel_funcs.py",
-        "limits.py", "lockmodes.py", "plantree.py", "proc_locate.py", "proc_source.py", "proccall.py", "procname.py",
+        "limits.py", "lockmodes.py", "plankind.py", "plantree.py", "proc_locate.py", "proc_source.py", "proccall.py", "procname.py",
         "rewrite_cost.py", "rewritediff.py",
         "schema_infer.py", "search_path.py", "sqlpair.py",
         "spillnote.py", "sqlnotfound.py", "sqlqualify.py", "sqlrefs.py", "sysdict.py", "sysobjects.py",
@@ -148,6 +148,8 @@ ENV = {
     "GSDB_DASH_BASE_URL": (("diag", "kbimport"), "否", "报告页面的站点前缀(报告接口用);留空为相对地址"),
     "GSDB_KB_DIR": (("diag", "kbimport"), "否", "知识库目录;不设时为安装根下的 kb/(与 skills/ 同级)"),
     "GSDB_KB_INBOX": (("diag", "kbimport"), "否", "导入文件收件目录;不设时为 <知识库>/inbox/uploads"),
+    "GSDB_KB_UPLOAD_PAGE": (("diag", "kbimport"), "否", "上传到收件目录的页面地址(容器部署由网关给导入环境设为 /kb-import/upload);"
+                            "设了 kb.py health 才写出「上传入口」,只装技能包的环境不设"),
     "KB_PDF_MAX_PAGES": (("kbimport",), "否", "扫描件 PDF 一次最多渲染的页数,不设时 30"),
     "OPENCODE_CONFIG": (("diag", "kbimport"), "否", "opencode 配置文件路径(读 embedding 配置用);不设时按 opencode 默认位置找"),
     "GRMP_REGISTRY": (("diag",), "否", "白名单脚本定义目录;不设时为包里的 scripts/registry/"),

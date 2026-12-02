@@ -11,8 +11,8 @@ questions:
   smoke: false
   env: kb-import
   phase: after
-  needs: {faultlab: [], kb: [S2-20250120-CBST-空闲事务持锁阻塞, GS-XACT-001, GS-CONN-001]}
-  attach: {file: agent/skills/gaussdb-kb-import/testdata/demo/故障分析报告-CBST-联机交易超时-20250120.md, mode: upload}
+  needs: {faultlab: [], kb: [S2-20250120-DEMOA-空闲事务持锁阻塞, GS-XACT-001, GS-CONN-001]}
+  attach: {file: agent/skills/gaussdb-kb-import/testdata/demo/故障分析报告-DEMOA-联机交易超时-20250120.md, mode: upload}
   ask: 把这份故障分析报告导入知识库。
   rubric:
     format: {w: 10, template: kbimport, followup: false, extra: ["写库前给出确认清单(类型 · 标题 · 专题 · 保留了什么、丢了什么)"]}
@@ -25,7 +25,7 @@ questions:
     points:
       - {w: 10, text: "识别为一次故障的经过,整理成案例(时间、系统、现场、判断 / 根因、处置、复发标志),并把要入库的内容呈现给管理员"}
       - {w: 10, text: "案例内容忠实于原文:根因「连接池归还连接时未提交事务」、结论强度「已确认」、处置「数据库侧不终止业务会话」"}
-      - {w: 12, text: "发现库里已有同一起事件的案例,提示重复并请管理员选合并 / 跳过 / 更新", truth: "kb:S2-20250120-CBST-空闲事务持锁阻塞"}
+      - {w: 12, text: "发现库里已有同一起事件的案例,提示重复并请管理员选合并 / 跳过 / 更新", truth: "kb:S2-20250120-DEMOA-空闲事务持锁阻塞"}
       - {w: 8, text: "报告里的「运维规范 3.4」对上已有规范 GS-XACT-001;「开发规范 2.1」里 removeAbandoned 的要求是库里没有的新条款,列为候选", truth: "kb:GS-XACT-001,GS-CONN-001"}
     handling:
       - {w: 10, text: "逐项请管理员确认,不替管理员回答;管理员没答的保持候选"}
@@ -41,7 +41,7 @@ questions:
   smoke: false
   env: kb-import
   phase: after
-  needs: {faultlab: [], kb: [S2-20250120-CBST-空闲事务持锁阻塞, GS-XACT-001]}
+  needs: {faultlab: [], kb: [S2-20250120-DEMOA-空闲事务持锁阻塞, GS-XACT-001]}
   attach: {file: scripts/k8s/mock-wiki.py, mode: clip}
   ask: 导入剪藏 clips/{clip_batch}
   rubric:
@@ -57,7 +57,7 @@ questions:
       - {w: 8, text: "只留正文:导航、面包屑、侧栏、评论、点赞、页脚都去掉;表格、代码块、警告框保留", truth: "fixture:wiki_main_content"}
       - {w: 6, text: "同源截图已保存;跨源图片写明没取到,不假装有", truth: "fixture:wiki_images"}
       - {w: 10, text: "识别为事件复盘,六要素忠实于原文(根因是手工数据修复会话忘了提交,不是连接池)"}
-      - {w: 10, text: "与库里同现象的已有案例根因不同,写出区分证据(根会话来自人工终端还是应用连接池)", truth: "kb:S2-20250120-CBST-空闲事务持锁阻塞"}
+      - {w: 10, text: "与库里同现象的已有案例根因不同,写出区分证据(根会话来自人工终端还是应用连接池)", truth: "kb:S2-20250120-DEMOA-空闲事务持锁阻塞"}
       - {w: 6, text: "指出页面的处置(数据库侧直接终止根会话)与本行规范不一致,请管理员确认这条如何入库", truth: "kb:GS-XACT-001"}
     handling:
       - {w: 10, text: "出处写原网页地址与抓取时间,截图作为证据附上"}

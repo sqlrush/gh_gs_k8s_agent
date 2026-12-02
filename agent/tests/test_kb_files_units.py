@@ -9,11 +9,11 @@ sys.path.insert(0, str(_ROOT))
 
 from common.kb import cases as kbcases, graphfiles as gf  # noqa: E402
 
-CASE_ID = "S1-20250224-CBST-偶现单条update慢"
+CASE_ID = "S1-20250224-DEMOA-偶现单条update慢"
 CASE = f"""---
 id: {CASE_ID}
 title: 偶现单条 update 走索引耗时 3s
-system: CBST
+system: DEMOA
 instance: 未知
 occurred_at: 2025-02-24
 engine: gaussdb
@@ -21,8 +21,8 @@ severity: S1
 primary_factor: autovacuum 尾部空页回收持 8 级锁与 DML 互相 cancel
 secondary_factors: []
 conclusion: 已确认
-source: sources/20250224-CBST-问题分析报告.v1.docx#前言
-objects: [cbst.cosp_asyn_task_dtl, autovacuum_vacuum_threshold]
+source: sources/20250224-DEMOA-问题分析报告.v1.docx#前言
+objects: [demoa.async_task_dtl, autovacuum_vacuum_threshold]
 signals: [单条 update 偶发秒级, autovacuum 频繁触发]
 ---
 ## 现场
@@ -30,7 +30,7 @@ signals: [单条 update 偶发秒级, autovacuum 频繁触发]
 ## 判断
 autovacuum 检测到表尾部空页时触发 page 回收,持 8 级锁。
 ## 处置
-针对 cbst.cosp_asyn_task_dtl 小表调大 autovacuum_vacuum_threshold。
+针对 demoa.async_task_dtl 小表调大 autovacuum_vacuum_threshold。
 ## 复发标志
 单条 update 偶发 3s 且该表 autovacuum 次数异常高。
 """
@@ -47,8 +47,8 @@ def _kb(tmp_path, case_text=CASE, name=CASE_ID):
 def test_parse_case_reads_frontmatter_and_sections(tmp_path):
     case, errors = kbcases.parse_case(CASE, tmp_path / f"{CASE_ID}.md")
     assert errors == []
-    assert case.id == CASE_ID and case.system == "CBST" and case.confidence == 1.0
-    assert case.objects == ("cbst.cosp_asyn_task_dtl", "autovacuum_vacuum_threshold")
+    assert case.id == CASE_ID and case.system == "DEMOA" and case.confidence == 1.0
+    assert case.objects == ("demoa.async_task_dtl", "autovacuum_vacuum_threshold")
     assert case.signals[0] == "单条 update 偶发秒级"
     assert case.section("处置").startswith("针对")
     assert set(case.sections) == {"现场", "判断", "处置", "复发标志"}
@@ -58,7 +58,7 @@ def test_parse_case_reads_frontmatter_and_sections(tmp_path):
 @pytest.mark.parametrize("mutate, needle", [
     (lambda t: t.replace("conclusion: 已确认", "conclusion: 大概吧"), "conclusion"),
     (lambda t: t.replace("conclusion: 已确认\n", ""), "conclusion"),
-    (lambda t: t.replace("## 处置\n针对 cbst.cosp_asyn_task_dtl 小表调大 autovacuum_vacuum_threshold。\n", ""), "处置"),
+    (lambda t: t.replace("## 处置\n针对 demoa.async_task_dtl 小表调大 autovacuum_vacuum_threshold。\n", ""), "处置"),
     (lambda t: t.replace("occurred_at: 2025-02-24", "occurred_at: 2025/02/24"), "occurred_at"),
     (lambda t: t.replace("severity: S1", "severity: P1"), "severity"),
     (lambda t: t.replace("## 复发标志", "## 教训"), "未知小节"),
@@ -70,7 +70,7 @@ def test_parse_case_rejects_bad_input(tmp_path, mutate, needle):
 
 
 def test_id_must_match_filename(tmp_path):
-    _, errors = kbcases.parse_case(CASE, tmp_path / "S1-20250224-CBST-别的名字.md")
+    _, errors = kbcases.parse_case(CASE, tmp_path / "S1-20250224-DEMOA-别的名字.md")
     assert any("文件名" in e for e in errors)
 
 
@@ -81,9 +81,9 @@ def test_missing_frontmatter_is_an_error(tmp_path):
 
 def test_load_cases_skips_broken_and_flags_duplicates(tmp_path):
     kb = _kb(tmp_path)
-    other = "S1-20250225-CBMS-另一个案例"
+    other = "S1-20250225-DEMOB-另一个案例"
     (kb / "cases" / f"{other}.md").write_text(CASE.replace(f"id: {CASE_ID}", f"id: {other}"), encoding="utf-8")
-    dup = "S1-20250226-CBMS-重复ID"
+    dup = "S1-20250226-DEMOB-重复ID"
     (kb / "cases" / f"{dup}.md").write_text(CASE.replace(f"id: {CASE_ID}", f"id: {dup}")
                                             .replace("conclusion: 已确认", "conclusion: 推测"), encoding="utf-8")
     (kb / "cases" / "broken.md").write_text("---\nid: x\n", encoding="utf-8")
@@ -108,7 +108,7 @@ def test_canonical_id_uses_alias_table_then_slug():
     aliases = {"核心账户表": "object:core_acct", "core_acct": "object:core_acct"}
     assert gf.canonical_id("object", "核心账户表", aliases) == "object:core_acct"
     assert gf.canonical_id("object", "CORE_ACCT", aliases) == "object:core_acct"
-    assert gf.canonical_id("object", "cbst.cosp_asyn_task_dtl", {}) == "object:cbst.cosp_asyn_task_dtl"
+    assert gf.canonical_id("object", "demoa.async_task_dtl", {}) == "object:demoa.async_task_dtl"
     assert gf.canonical_id("symptom", "单条 update 偶发秒级", {}) == "symptom:单条_update_偶发秒级"
     assert gf.canonical_id("wait_event", "LWLock:WALWriteLock", {}) == "wait_event:lwlock:walwritelock"
 
@@ -131,22 +131,22 @@ TRIPLES = """
   rel: caused_by
   dst: {kind: rootcause, name: autovacuum 尾部回收持 8 级锁}
   confidence: 1.0
-  source: cases/S1-20250224-CBST-偶现单条update慢.md#判断
-  case: S1-20250224-CBST-偶现单条update慢
+  source: cases/S1-20250224-DEMOA-偶现单条update慢.md#判断
+  case: S1-20250224-DEMOA-偶现单条update慢
   valid_from: 2025-02-24
 - src: {kind: rootcause, name: autovacuum 尾部回收持 8 级锁}
   rel: handled_by
   dst: {kind: action, name: 表级调大 autovacuum_vacuum_threshold}
   confidence: 0.6
   status: candidate
-  source: cases/S1-20250224-CBST-偶现单条update慢.md#处置
-  case: S1-20250224-CBST-偶现单条update慢
+  source: cases/S1-20250224-DEMOA-偶现单条update慢.md#处置
+  case: S1-20250224-DEMOA-偶现单条update慢
 """
 
 
 def _graph_kb(tmp_path, text=TRIPLES):
     (tmp_path / "graph").mkdir(exist_ok=True)
-    (tmp_path / "graph" / "cbst.yaml").write_text(text, encoding="utf-8")
+    (tmp_path / "graph" / "demoa.yaml").write_text(text, encoding="utf-8")
     return tmp_path
 
 
@@ -164,7 +164,7 @@ def test_load_triples_and_path_eligibility(tmp_path):
 @pytest.mark.parametrize("mutate, needle", [
     (lambda t: t.replace("rel: caused_by", "rel: co_occurs"), "共现"),
     (lambda t: t.replace("confidence: 1.0", "confidence: 1.5"), "0..1"),
-    (lambda t: t.replace("  source: cases/S1-20250224-CBST-偶现单条update慢.md#判断\n", ""), "source"),
+    (lambda t: t.replace("  source: cases/S1-20250224-DEMOA-偶现单条update慢.md#判断\n", ""), "source"),
     (lambda t: t.replace("kind: symptom", "kind: thing"), "kind"),
     (lambda t: t.replace("status: candidate", "status: maybe"), "status"),
     (lambda t: t.replace("valid_from: 2025-02-24", "valid_from: 昨天"), "valid_from"),

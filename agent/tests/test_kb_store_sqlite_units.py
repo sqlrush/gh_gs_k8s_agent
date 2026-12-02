@@ -39,7 +39,7 @@ def store(tmp_path):
 
 def _doc(i: str, kind="case", title="t"):
     return kbstore.DocRow(id=i, kind=kind, title=title, source="src.v1", version="v1",
-                          meta={"system": "CBST"}, content_hash="h" + i)
+                          meta={"system": "DEMOA"}, content_hash="h" + i)
 
 
 def _chunk(cid, doc_id, seq, content, signals=(), emb=None):
@@ -69,15 +69,15 @@ def test_setup_is_idempotent(store):
 def test_lexical_search_hits_chinese_bigrams_and_identifiers(store):
     store.upsert_doc(_doc("d1"), [
         _chunk("c1", "d1", 0, "业务偶现单条update走索引执行耗时3s"),
-        _chunk("c2", "d1", 1, "针对 cbst.cosp_asyn_task_dtl 小表调大 autovacuum_vacuum_threshold"),
+        _chunk("c2", "d1", 1, "针对 demoa.async_task_dtl 小表调大 autovacuum_vacuum_threshold"),
     ])
     hits = store.search_chunks_lexical(kbtext.query_tokens("单条update偶现"))
     assert hits and hits[0].id == "c1"
     hits = store.search_chunks_lexical(kbtext.query_tokens("autovacuum_vacuum_threshold"))
     assert hits and hits[0].id == "c2"
-    hits = store.search_chunks_lexical(kbtext.query_tokens("cosp_asyn_task_dtl"))
+    hits = store.search_chunks_lexical(kbtext.query_tokens("async_task_dtl"))
     assert hits and hits[0].id == "c2", "对象名去掉 schema 前缀也要命中"
-    assert hits[0].meta == {"system": "CBST"} and hits[0].kind == "case" and hits[0].section == "现场"
+    assert hits[0].meta == {"system": "DEMOA"} and hits[0].kind == "case" and hits[0].section == "现场"
 
 
 def test_lexical_signal_weight_ranks_higher(store):

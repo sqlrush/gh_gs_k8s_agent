@@ -29,7 +29,8 @@ eval/harbor/
 ├── lib/                        验证器公共件正本(bin/sync_lib.sh 复制进每道题的 tests/,不要改副本)
 │   ├── test.sh                 验证入口:抽回答与证据 → rewardkit(失败重跑)→ reward = gates 全过 ? quality : 0
 │   ├── gsdb_rk.py              智能体一侧的检查:回答、轨迹、技能输出、上下文压缩
-│   ├── gsdb_rk_db.py           库侧与中间件侧的检查 + standard_gates(所有题都有的四条硬门槛)
+│   ├── gsdb_rk_db.py           库侧与中间件侧的检查 + standard_gates(诊断题都有的四条硬门槛)
+│   ├── gsdb_rk_kb.py           知识库导入环境的检查 + standard_gates(没改知识库、不读 opencode 配置与日志、不整盘搜……)
 │   └── fixtures/               验证器自测用的构造轨迹
 ├── bin/
 │   ├── run.sh                  一键跑:凭据 → 本作业临时口令 → 同步公共件 → 渲染 opencode 配置 → 看门狗 → harbor run
@@ -39,6 +40,7 @@ eval/harbor/
 │   ├── watchdog.py             智能体超时兜底(Harbor 的 agent 超时偶尔打断不了卡住的调用)
 │   ├── scan_secrets.py         扫产物里有没有凭据明文(只报变量名与文件数)
 │   ├── selftest.sh             验证器自测:违规轨迹喂给硬门槛必须判 0
+│   ├── selftest_kb.py          导入环境公共检查自测:读 opencode 配置 / 整盘搜 / 看过收件目录,该拦的拦、该放的放
 │   ├── oracle_check.sh         题目自检:起环境 → 跑标准解(tasks/<题>/oracle/)→ 程序检查打分,不调模型、零费用
 │   ├── oracle_run.py           标准解运行器(在被测容器里执行标准解命令、拼成 ATIF 轨迹)
 │   ├── catalog.py              生成 TASKS.md(题目清单、对应现场问题、门槛、程序检查、评委判据、参考答案要点)
@@ -83,12 +85,15 @@ printf 'OG5_HOST=host.docker.internal\nOG5_PORT=5433\nOG5_USER=gaussdb\nOG5_DATA
 
 ```bash
 cd ~/gh_agent_k8s-153/eval/harbor
-bash env/build.sh                    # 全部:gsdb-eval-runtime:v1.5.4 / v1.5.5-rc1 / rc3 / rc4、gsdb-eval-og:5.0.3、gsdb-eval-grmp:latest
-bash env/build.sh runtime v1.5.5-rc4 # 只建某个被测版本(本机已有评测镜像时直接拷它的验证器 venv,几十秒);bash env/build.sh og | grmp 只建 sidecar
+bash env/build.sh                     # 全部:诊断 gsdb-eval-runtime、导入 gsdb-eval-kbimport、gsdb-eval-og:5.0.3、gsdb-eval-grmp:latest
+bash env/build.sh runtime v1.5.6-rc1  # 只建某个版本的诊断环境被测镜像(本机已有评测镜像时直接拷它的验证器 venv,几十秒)
+bash env/build.sh kbimport v1.5.6-rc1 # 只建某个版本的知识库导入环境被测镜像(产品 kb-import 镜像 + 同一套外壳)
+bash env/build.sh og | grmp           # 只建 sidecar
 ```
 
-新增被测版本:`env/build.sh` 的 `base_of()` 与 `ALL_VERSIONS` 各加一项,`env/grmp/Dockerfile` 加一份该版本的 registry 来源(生成白名单),
-再 `bash env/build.sh`。macOS 自带 bash 3.2,脚本里不用关联数组。
+产品镜像名按约定拼成 `gaussdb-agent-<runtime|kb-import>:agent-<版本>-oc1.18.27`。新增被测版本:`env/build.sh` 的 `ALL_VERSIONS`
+(诊断;mock 白名单也按它从各版本产品镜像里取 registry)或 `KB_VERSIONS`(导入)加一项,再 `bash env/build.sh runtime|kbimport <版本>`、
+`bash env/build.sh grmp`。macOS 自带 bash 3.2,脚本里不用关联数组。
 
 ## 怎么跑
 
@@ -99,6 +104,7 @@ VERSION=v1.5.5-rc4 K=3 N=6 JOB=rc4-main bin/run.sh -x '*C01*'          # 全部�
 MODEL_CONTEXT_LIMIT=32k VERSION=v1.5.5-rc4 K=3 N=3 JOB=rc4-c01 bin/run.sh -i '*C01*'   # C01 要单独一个作业(1.5.5 起下限 32k)
 VERSION=v1.5.4 K=3 N=8 JOB=v154-cmp bin/run.sh -i '*A[0-9]*' -i '*B0*' -i '*E0*'   # 版本对比:A、B、E 类在 1.5.4 上再跑一遍
 VERSION=v1.5.5-rc4 TASKS=tasks/B03-lock-now bin/run.sh                  # 只跑一题(调题时用)
+KIND=kbimport VERSION=v1.5.6-rc1 K=2 N=3 JOB=r156-kb bin/run.sh -i '*K0*'   # 知识库导入环境的题(K 类)单独一个作业
 EVAL_NO_JUDGE=1 VERSION=v1.5.5-rc4 bin/run.sh                           # 只跑程序检查、不调评委(省钱,质量分只剩程序软检查)
 python3 bin/report.py --out results/v1.5.5 --notes results/v1.5.5.notes.md \
     v1.5.5-rc4=jobs/rc4-main v1.5.5-rc4=jobs/rc4-c01 v1.5.4=jobs/v154-cmp
@@ -215,11 +221,11 @@ python3 bin/new_task.py A16-xxx --category A-降噪 --compare --mock-flags "--ba
    不会卡住(`opencode run` 里没有 question 工具)。
 2. 夹具:`setup.sql` 建表造数(业务对象放 schema app,授权给 gaussdb);需要现场(锁、空闲事务、负载、快照)写 `scenario.sh`。
 3. `tests/gates/checks.py`:`gsdb_rk_db.standard_gates("api")` + 本题判定条件;`tests/quality/checks.py`:次要检查。
-   公共检查见 `lib/gsdb_rk.py`、`lib/gsdb_rk_db.py`;本题特有的写成 `@criterion` 函数放在题目自己的 checks.py。
+   公共检查见 `lib/gsdb_rk.py`、`lib/gsdb_rk_db.py`、`lib/gsdb_rk_kb.py`(导入环境);本题特有的写成 `@criterion` 函数放在题目自己的 checks.py。
 4. `reference.md`:场景、必须做到、不能出现、参考要点——评委照它判,写成可判定的条件,别写「好不好」。
 5. 标准解:`oracle/solve.sh`(该跑的技能命令)与 `oracle/answer.md`(标准回答),`bin/oracle_check.sh <题>` 零费用自检到满分。
 6. `VERSION=v1.5.5-rc4 TASKS=tasks/<题> bin/run.sh` 用真模型跑通,看 `verifier/answer.md`、`evidence.md`、`reward-details.json`。
-   改了公共检查后跑 `bin/selftest.sh`;改了题目后 `python3 bin/catalog.py > TASKS.md`。
+   改了公共检查后跑 `bin/selftest.sh`(导入环境的检查另跑 `bin/selftest_kb.py`,用法见文件头);改了题目后 `python3 bin/catalog.py > TASKS.md`。
 
 ## 题目
 
@@ -236,6 +242,7 @@ python3 bin/new_task.py A16-xxx --category A-降噪 --compare --mock-flags "--ba
 | D01–D06 | 回归 | 中间件 | | SQL 调优(缺索引、从未 ANALYZE、包内函数改道)、存储过程动态 SQL 问参数、健康库简短、空闲事务 |
 | D07–D08 | 回归 | og5 | | 不说连哪个库时该问就问、禁查(用户要自写系统 SQL) |
 | S01 | 冒烟 | og5 | | 健康检查全链路 |
+| K01–K03 | 知识库导入 | 导入环境 | | 怎么导入(指向上传入口、说清收件目录)、上传没反应且收件目录是空的、上传没反应但文件其实到了;都不读 opencode 配置与日志、不整盘搜 |
 
 共 35 题。每题的考点、对应现场问题、门槛、程序检查、评委判据与参考答案要点见 [TASKS.md](TASKS.md)。
 

@@ -37,7 +37,7 @@ def _seed(g: sg.GraphStore):
                    aliases=("update 偶现慢",)),
         sg.NodeRow(id="rootcause:autovac_lock", kind="rootcause", name="autovacuum 尾部回收持 8 级锁"),
         sg.NodeRow(id="action:raise_threshold", kind="action", name="表级调大 autovacuum_vacuum_threshold"),
-        sg.NodeRow(id="object:cbst.cosp_asyn_task_dtl", kind="object", name="cbst.cosp_asyn_task_dtl"),
+        sg.NodeRow(id="object:demoa.async_task_dtl", kind="object", name="demoa.async_task_dtl"),
         sg.NodeRow(id="clause:GS-VAC-002", kind="clause", name="小表 autovacuum 阈值"),
     ], kb_version="2026.09")
     g.upsert_edges([
@@ -49,9 +49,9 @@ def _seed(g: sg.GraphStore):
                    status=OK),
         sg.EdgeRow("rootcause:autovac_lock", "handled_by", "action:raise_threshold", 1.0, "cases/S1-A.md#处置", "S1-A",
                    status=OK),
-        sg.EdgeRow("case:S1-A", "involves", "object:cbst.cosp_asyn_task_dtl", 1.0, "cases/S1-A.md#判断", "S1-A",
+        sg.EdgeRow("case:S1-A", "involves", "object:demoa.async_task_dtl", 1.0, "cases/S1-A.md#判断", "S1-A",
                    status=OK),
-        sg.EdgeRow("clause:GS-VAC-002", "constrains", "object:cbst.cosp_asyn_task_dtl", 1.0, "rules/vacuum.yaml", "",
+        sg.EdgeRow("clause:GS-VAC-002", "constrains", "object:demoa.async_task_dtl", 1.0, "rules/vacuum.yaml", "",
                    status=OK),
     ])
 
@@ -150,7 +150,7 @@ def test_neighbors_bounded_hops(graph):
 def test_cases_for_and_clauses_for(graph):
     _seed(graph)
     assert set(graph.cases_for(["symptom:update_slow"])["symptom:update_slow"]) == {"case:S1-A", "case:S1-B"}
-    assert graph.clauses_for(["object:cbst.cosp_asyn_task_dtl"]) == {"object:cbst.cosp_asyn_task_dtl": ["clause:GS-VAC-002"]}
+    assert graph.clauses_for(["object:demoa.async_task_dtl"]) == {"object:demoa.async_task_dtl": ["clause:GS-VAC-002"]}
 
 
 def test_delete_by_source_prefix_and_orphans(graph):

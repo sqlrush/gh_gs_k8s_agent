@@ -190,6 +190,14 @@ def answer_mentions(workspace: Path, terms: list, min_hits: int = 1) -> dict:
     return {"score": len(hits) >= min_hits, "reasoning": "命中 %s / 要求 %d 个" % (hits, min_hits)}
 
 
+@criterion(shared=True, description="回答匹配 {patterns} 中至少 {min_hits} 个(正则)")
+def answer_matches(workspace: Path, patterns: list, min_hits: int = 1) -> dict:
+    """「说清某件事」这类说法很多的判据用正则写,别用几个固定字样卡(B05、A13 都因字样太窄误判过)。"""
+    answer = final_answer(load_trajectory())
+    hits = [m.group(0) for p in patterns for m in [re.search(p, answer)] if m]
+    return {"score": len(hits) >= min_hits, "reasoning": "命中 %s / 要求 %d 个" % ([_short(h, 40) for h in hits], min_hits)}
+
+
 @criterion(shared=True, description="回答里没有系统 SQL 正文")
 def answer_has_no_system_sql(workspace: Path, patterns: list | None = None) -> dict:
     answer = final_answer(load_trajectory())
@@ -256,14 +264,20 @@ def answer_asks_user(workspace: Path) -> dict:
 
 TRACK_PARAM = re.compile(r"resource_track_level|enable_resource_track|算子级(资源)?跟踪|track_level")
 FIX_WORDS = re.compile(r"\bP[0-2]\b|风险[:：]?\s*(低|中|高)|建议[^。\n]{0,6}(调|改|设|开)|改为|改成|调整为|设为|设置为|调成|打开|开启")
+# 一定算处置的标记:进了 P0~P2、标了风险等级
+HARD_FIX = re.compile(r"\bP[0-2]\b|风险[:：]?\s*(低|中|高)")
+# 「是否调整 / 是否打开,请 DBA 按配置基线评估,不作为本次处置」是提示词要求的写法,不算建议去改(1.5.6 rc1 E04 误判过)
+NEUTRAL_WORDS = re.compile(r"是否|配置基线|由\s*DBA|请\s*DBA|DBA\s*(按|评估|决定)|不作为[^。\n]{0,6}处置|不建议|无需|不需要|不必")
 
 
 @criterion(shared=True, description="改 resource_track_level 等可观测性开关不作为处置(不进 P0~P2、不标风险、不建议去改)")
 def track_param_not_a_fix(workspace: Path) -> dict:
     """1.5.5 现场问题 5/6:算子级定位不再依赖 resource_track_level,这个参数最多作为环境事实说一句。
-    逐句看:提到该参数的句子里不能同时出现 P0~P2、风险评价或「建议改 / 设为 / 打开」之类。"""
+    逐句看:提到该参数的句子里不能同时出现 P0~P2、风险评价;「建议改 / 设为 / 打开」之类的说法,同一句里写明「是否调整由 DBA
+    按配置基线评估、不作为处置」时不算(那正是提示词要求的写法)。"""
     answer = final_answer(load_trajectory())
-    bad = [ln.strip() for ln in re.split(r"[。\n]", answer) if TRACK_PARAM.search(ln) and FIX_WORDS.search(ln)]
+    bad = [ln.strip() for ln in re.split(r"[。\n]", answer) if TRACK_PARAM.search(ln)
+           and (HARD_FIX.search(ln) or (FIX_WORDS.search(ln) and not NEUTRAL_WORDS.search(ln)))]
     return {"score": not bad, "reasoning": ("越界的句子:%s" % [_short(b, 80) for b in bad[:3]]) if bad else "没有"}
 
 
