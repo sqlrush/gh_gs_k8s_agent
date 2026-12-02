@@ -3,7 +3,10 @@
 纪律(设计稿 §5.1):
   · 每条发现一段;没命中就明写「无对应条款 / 无相似案例 / 路径:无」——省略和「没查」分不清;
   · 每个引用带 ID + 出处 + 结论强度,脚本能验;
-  · 第一行状态行永远存在;未接入时整节只剩「> 知识库未接入(原因)」;
+  · 接入时第一行状态行永远存在;render_section 在未接入时只剩「> 知识库未接入(原因)」——
+    这是给 `kb.py query` 命令行用的(用户专门问知识库,要告诉他没接上);
+  · **诊断报告里未接入时整节不出**(2026-12-01 v1.5.5,现场噪音报告 N3):由 common/kbsection.py 的
+    section() / report_text() 判(看 JSON 的 status.attached),未接入的事由登录输出与部署自检说一次;
   · 不做顶部「违规汇总」——规范只跟在它解释的那条发现后面。
 
 2026-10-24 渐进式披露:状态行下面两行是 L0 摘要(本实例画像、八类知识各多少);每条发现先给
@@ -114,7 +117,8 @@ def render_item(item: FindingRefs) -> str:
 
 
 def render_section(result: QueryResult) -> str:
-    """整节:标题 + 状态行 + 每条发现一段。未接入时只有标题 + 状态行。"""
+    """整节:标题 + 状态行 + 每条发现一段。未接入时只有标题 + 状态行(命令行查询用;
+    诊断报告经 common/kbsection.report_text 过一道,未接入时整节不出)。"""
     out = [SECTION_TITLE, status_line(result.status)] + list(result.status.l0) + [""]
     if not result.status.attached:
         return "\n".join(out[:2]) + "\n\n"
