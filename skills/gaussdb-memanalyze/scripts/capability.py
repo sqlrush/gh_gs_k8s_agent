@@ -1,9 +1,11 @@
 """GUC probing: which layers can produce data, and — when they cannot — why.
 
-A layer that is blind must say *why* it is blind, naming the GUC and its target
-value. Rendering an empty operator table because `resource_track_level = query`
-would read as "no operator problems", which is a lie. Same discipline as the
-hypopg `provides_session` guard in sqltune.
+A layer that is blind must say *why* it is blind, naming the GUC and its current
+value — as a fact, not as an action (2026-12-01 v1.5.5: "需设为 operator [需人工执行]"
+was turned into a "change the parameter" top recommendation). Rendering an empty
+operator table because `resource_track_level = query` would read as "no operator
+problems", which is a lie. Same discipline as the hypopg `provides_session` guard
+in sqltune.
 """
 from __future__ import annotations
 
@@ -51,21 +53,52 @@ def _on(gucs: dict, name: str, default: str = "on") -> bool:
     return str(gucs.get(name, default)).strip().lower() in _ON
 
 
+def _level(gucs: dict) -> str:
+    return str(gucs.get("resource_track_level", "query")).strip().lower()
+
+
+# 能力探测的原因一律写成事实(2026-12-01 v1.5.5 现场反馈):原来写「需设为 operator…[需人工执行]」,模型把它当成
+# 首要处置「改参数、风险低」—— 而生产参数固定,开了算子级也只记代价超过 resource_track_cost 的语句。
+# 参数是否调整按 common/guc_policy 的口径交 DBA 按配置基线评估,由报告末尾的附注说一次(report.py)。
+def _track_off_fact(gucs: dict) -> str:
+    return ("enable_resource_track = %s：数据库没开资源监控，不记录作业与算子的内存"
+            % gucs.get("enable_resource_track", "off"))
+
+
+def _level_fact(gucs: dict) -> str:
+    return "resource_track_level = %s：资源监控只记到语句一级，不记录算子" % _level(gucs)
+
+
+def _record_off_fact(gucs: dict) -> str:
+    return ("enable_resource_record = %s：资源监控的结果不落历史表（gs_wlm_*_info 没有数据）"
+            % gucs.get("enable_resource_record", "off"))
+
+
+def param_facts(cap: Capability, historical: bool = False) -> tuple:
+    """因参数取值而没有 WLM 算子级数据的事实句(与 assess 同一判法);视图缺失、权限这类原因不在这里。"""
+    g = dict(cap.gucs)
+    out = []
+    if not _on(g, "enable_resource_track", "on"):
+        out.append(_track_off_fact(g))
+    elif _level(g) != "operator":
+        out.append(_level_fact(g))
+    if historical and not _on(g, "enable_resource_record", "on"):
+        out.append(_record_off_fact(g))
+    return tuple(out)
+
+
 def assess(gucs: dict, catalog: Catalog) -> Capability:
     """Decide layer availability from the GUCs and the probed catalog (pure)."""
     reasons: dict[str, str] = {}
 
     track_on = _on(gucs, "enable_resource_track", "on")
-    level = str(gucs.get("resource_track_level", "query")).strip().lower()
+    level = _level(gucs)
     # 没读到(白名单脚本是旧版没取它,或本内核没有这个参数)不等于 off:旧版 memanalyze.gucs 不取
     # enable_resource_record,这里按 off 处理,报告就写「= off(需设为 on)」—— og5 上它实际是 on。
     # 读不到就照常去查历史表,查出来是空的再由 wlm.py 把前置参数逐个摆出来。
     record_on = _on(gucs, "enable_resource_record", "on")
 
-    track_off_reason = (
-        f"enable_resource_track = {gucs.get('enable_resource_track', 'off')}"
-        f"（需设为 on）[需人工执行]"
-    )
+    track_off_reason = _track_off_fact(gucs)
 
     # --- L4: SQL-level memory ------------------------------------------------
     sql_available = True
@@ -83,10 +116,7 @@ def assess(gucs: dict, catalog: Catalog) -> Capability:
         reasons["L5"] = track_off_reason
     elif level != "operator":
         operator_available = False
-        reasons["L5"] = (
-            f"resource_track_level = {level}（需设为 operator，否则算子级内存不采集）"
-            f"[需人工执行]"
-        )
+        reasons["L5"] = _level_fact(gucs)
     elif not catalog.has("wlm_operator"):
         operator_available = False
         reasons["L5"] = catalog.reason("wlm_operator")
@@ -95,10 +125,7 @@ def assess(gucs: dict, catalog: Catalog) -> Capability:
     history_available = True
     if not record_on:
         history_available = False
-        reasons["history"] = (
-            f"enable_resource_record = {gucs.get('enable_resource_record', 'off')}"
-            f"（需设为 on，否则 gs_wlm_*_info 历史表无数据）[需人工执行]"
-        )
+        reasons["history"] = _record_off_fact(gucs)
     elif not catalog.has("wlm_session_hist"):
         history_available = False
         reasons["history"] = catalog.reason("wlm_session_hist")

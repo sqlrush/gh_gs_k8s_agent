@@ -6,6 +6,7 @@
 知识库目录不存在 —— 每一样都是用到时才以「HTTP 400 agent诊断脚本执行失败」或「列为空」的形态冒出来,排查要一层层倒推。
 
     python3 {baseDir}/scripts/selfcheck.py --session <句柄>
+    python3 {baseDir}/scripts/selfcheck.py --session <句柄> --brief       # 只出一段结论(诊断失败时顺手跑)
     python3 {baseDir}/scripts/selfcheck.py --session <句柄> --m-trial     # 另把在业务库执行的脚本各试跑一次
 
 只跑白名单里的只读脚本,每条 LIMIT 1 或等价的极小结果;不改任何东西。输出每一项的结论、原因和该找谁。
@@ -119,14 +120,24 @@ def check_install() -> List[Item]:
     items.append(Item("GSDB_SKILLS_DIR", OK if skills else FAIL,
                       skills or "没设:根提示词里的命令按它找脚本", "" if skills else DEPLOY))
     try:
-        from common.kb.config import resolve_kb_dir
-        kb = resolve_kb_dir(None)
-        items.append(Item("知识库目录", OK if kb.is_dir() else WARN,
-                          str(kb) if kb.is_dir() else "%s 不存在:gaussdb-kb 不可用,诊断报告里没有本行知识引用" % kb,
-                          "" if kb.is_dir() else DEPLOY))
+        items.append(_kb_item())
     except Exception as exc:  # noqa: BLE001 —— 自检本身不因为某一项出错而中断
         items.append(Item("知识库目录", WARN, _err(exc), DEPLOY))
     return items
+
+
+def _kb_item() -> "Item":
+    """知识库:目录在不在,在的话接没接上(2026-12-01 v1.5.5:诊断报告未接入时不再逐份说,改由登录与自检说;
+    目录在但是空库、kb.yaml 无效这类原因,用与诊断时同一个判定 kbsection.kb_status 说准)。"""
+    from common.kb.config import resolve_kb_dir
+    kb = resolve_kb_dir(None)
+    if not kb.is_dir():
+        return Item("知识库目录", WARN, "%s 不存在:gaussdb-kb 不可用,诊断报告里没有本行知识引用" % kb, DEPLOY)
+    from common.kbsection import kb_status
+    attached, reason = kb_status()
+    if attached:
+        return Item("知识库目录", OK, str(kb), "")
+    return Item("知识库目录", WARN, "%s 在,但知识库未接入(%s):诊断报告里没有本行知识引用" % (kb, reason), DEPLOY)
 
 
 def used_names(registry: Registry, skills: Optional[pathlib.Path] = None) -> set:
@@ -374,9 +385,53 @@ def trial_summary(rows: List[List[str]], conn) -> List[Item]:
     return [Item(what, OK, "%d 条全部通过" % sum(1 for r in rows if r[1] == OK))]
 
 
+# ---------------------------------------------------------------- 一句话结论(2026-12-01 v1.5.5)
+# Harbor 试跑 A01:健康检查全部查不了时,模型按提示词跑了自检,把整张表转述给用户(764 字)。用户要的只是
+# 「整个实例查不了、原因、找谁」。所以表格上面先给一段结论(同一原因的几项合成一句、点名找谁),
+# 另给 --brief 只出这段结论 —— 自检是诊断失败时顺手跑的一步时,模型只看得到结论,也就只转述结论。
+
+_OPAQUE_BRIEF = "中间件没带回数据库的原始报错(在中间件日志里),请按出错时间查中间件日志(常见是执行账号权限或白名单)"
+_BRIEF_REASON_MAX = 60
+
+
+def _brief_reason(detail: str) -> str:
+    """一项的说明 → 结论里的原因:中间件只回「执行失败」的换成人话(不复述报错原文);其余去掉「脚本名 执行失败:」前缀、限长。"""
+    if BANK_OPAQUE in detail:
+        return _OPAQUE_BRIEF
+    text = detail.split("执行失败:", 1)[-1].strip()
+    return text[:_BRIEF_REASON_MAX] + ("…" if len(text) > _BRIEF_REASON_MAX else "")
+
+
+def _fail_sentence(owner: str, group: List[Item]) -> str:
+    whats = "、".join(i.what for i in group)
+    reasons = list(dict.fromkeys(_brief_reason(i.detail) for i in group))
+    why = reasons[0] if len(reasons) == 1 else "原因各不相同,见完整自检"
+    return "%s用不了:%s%s" % (whats, why, (";找%s" % owner) if owner else "")
+
+
+def conclusion(items: List[Item]) -> str:
+    """整份自检的一段结论:用不了的按「找谁」分组、同一原因只说一次;部分受限的只点名。全部正常就一句。"""
+    bad = [i for i in items if i.mark == FAIL]
+    warn = [i for i in items if i.mark == WARN]
+    if not bad and not warn:
+        return "结论:全部正常。"
+    owners = list(dict.fromkeys(i.owner for i in bad))
+    parts = [_fail_sentence(o, [i for i in bad if i.owner == o]) for o in owners]
+    text = "结论:" + ("。".join(parts) if parts else "没有用不了的项")
+    if warn:
+        text += "。另有 %d 项部分受限:%s" % (len(warn), "、".join(i.what for i in warn))
+    return text + "。"
+
+
+def render_brief(items: List[Item]) -> str:
+    """--brief:只出结论。诊断失败时顺手跑的自检用它 —— 回答里只转述结论与找谁,不转述表格。"""
+    return "# 部署自检(结论)\n\n" + conclusion(items) + "\n"
+
+
 def render_report(items: List[Item], trial: Optional[List[List[str]]] = None) -> str:
     bad = [i for i in items if i.mark != OK]
-    head = "# 部署自检\n\n" + ("全部正常。\n\n" if not bad else "%d 项需要处理(✕ 功能不可用,！ 部分受限)。\n\n" % len(bad))
+    head = "# 部署自检\n\n" + ("全部正常。\n\n" if not bad else "%d 项需要处理(✕ 功能不可用,！ 部分受限)。\n\n%s\n\n"
+                                % (len(bad), conclusion(items)))
     out = head + render.table(["检查项", "结果", "说明", "找谁"], [[i.what, i.mark, i.detail, i.owner or "—"] for i in items])
     if trial:
         out += ("\n\n## 业务库脚本试跑(%d 条)\n\n安全参数:不存在的对象名 `%s`、`SELECT 1` 的估算计划;只读,不改任何东西。\n\n"
@@ -390,16 +445,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--m-trial", action="store_true",
                     help="另把在业务库执行的脚本(%d 条)用安全参数各试跑一次(只读),逐条列结果与取值形态 —— M 兼容业务库核对用"
                          % len(routing.BUSINESS_DB_SCRIPTS))
+    ap.add_argument("--brief", action="store_true",
+                    help="只输出一段结论(用不了的几项、原因、找谁),不出表格 —— 诊断失败时顺手跑自检用,回答里只转述这段")
     cli.add_session_arg(ap)
     args = ap.parse_args(argv)
     cli.apply_session_arg(args)
+    show = render_brief if args.brief else render_report
     items = check_install()
     try:
         conn = config.resolve(args.conn or None)
         runner = access.runner_for(conn)
     except Exception as exc:  # noqa: BLE001
         items.append(Item("登录会话", FAIL, "%s。先用 gaussdb-login 登录再自检" % _err(exc), ""))
-        print(render_report(items), end="")
+        print(show(items), end="")
         return 1
     registry, why = _registry()
     if conn.driver == "grmp":
@@ -419,7 +477,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             items += trial_summary(trial, conn)
         except Exception as exc:  # noqa: BLE001 —— 试跑本身出错也照常出报告
             items.append(Item("业务库脚本试跑", FAIL, "试跑出错:%s" % _err(exc), DEPLOY))
-    print(render_report(items, trial), end="")
+    print(render_brief(items) if args.brief else render_report(items, trial), end="")
     return 0 if all(i.mark != FAIL for i in items) else 1
 
 

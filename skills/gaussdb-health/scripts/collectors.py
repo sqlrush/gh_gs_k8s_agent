@@ -22,10 +22,11 @@ from __future__ import annotations
 
 from model import (
     DIM_CONCURRENCY, DIM_CONN, DIM_LOGS, DIM_OVERVIEW, DIM_REPL, DIM_SCHEMA,
-    DIM_SLOWSQL, DIM_STORAGE, DIM_XACT, DimResult, Finding, Severity, degraded,
+    DIM_SLOWSQL, DIM_STORAGE, DIM_WAL, DIM_XACT, DimResult, Finding, Severity, degraded,
 )
 import running_sql
 import wal
+import walslots
 from thresholds import Thresholds, go_duration
 from util import f2, human_bytes, i64, sev_by_duration, summarize_err, trunc
 
@@ -34,6 +35,7 @@ import common  # noqa: E402
 
 
 import pathlib
+import re
 import sys
 
 _HERE = pathlib.Path(__file__).resolve()
@@ -118,10 +120,27 @@ def collect_slowsql(runner, th: Thresholds, top: int) -> DimResult:
                              {"threshold_ms": int(th.slow_sql_avg_ms), "limit": top + syssql.SCREEN_MARGIN})
     except access.QueryError as exc:
         # dbe_perf.statement 取不到(权限 / 备机)不等于 pg_stat_activity 也取不到
-        return running_sql.attach(degraded(DIM_SLOWSQL, summarize_err(exc)),
-                                  running_sql.check(runner, th, top))
+        return _slowsql_degraded(summarize_err(exc), running_sql.check(runner, th, top))
     return running_sql.attach(_completed_slowsql(runner, th, top, fetched),
                               running_sql.check(runner, th, top))
+
+
+# running_sql.check 取不到时 brief 的开头(见 running_sql.check)
+_RUNNING_FAILED = "执行中的 SQL 取不到"
+_DETAIL_ID = re.compile(r"[(（]\s*详情编号[^)）]*[)）]")
+
+
+def _slowsql_degraded(reason: str, chk) -> DimResult:
+    """慢 SQL 两半(已完成 / 执行中)都取不到、且是同一个原因时,原因只说一次。
+
+    2026-12-01 v1.5.5(现场噪音报告 N1):经中间件全部失败时这一维的说明是同一段提示接两遍
+    (「…；执行中的 SQL 取不到(同一段提示)」),「无法查询的部分」也因此认不出它与别的维度同因。
+    比较时去掉详情编号 —— 每次失败编号不同。"""
+    same = (not chk.findings and chk.brief.startswith(_RUNNING_FAILED)
+            and _DETAIL_ID.sub("", reason) in _DETAIL_ID.sub("", chk.brief))
+    if same:
+        return degraded(DIM_SLOWSQL, reason)
+    return running_sql.attach(degraded(DIM_SLOWSQL, reason), chk)
 
 
 def _completed_slowsql(runner, th: Thresholds, top: int, fetched) -> DimResult:
@@ -164,8 +183,12 @@ def _completed_slowsql(runner, th: Thresholds, top: int, fetched) -> DimResult:
         d.headline = f"Top1 avg {avg_ms:.0f}ms ×{calls}（共{len(stmts)}条超阈值）"
     else:
         d.headline = "无超阈值慢 SQL"
-    if screening.brief():
-        d.headline += "；" + screening.brief()
+    # 2026-12-01 v1.5.5 N5:排除口径只说条数与合计秒数(syssql.footer),不再列 sql_id(清单只进 JSON)
+    if screening.footer():
+        d.headline += "；" + screening.footer()
+    # 2026-12-01 v1.5.5(现场反馈第 2 项):被排除的审计日志查询合计耗时大时单独一句(要转告用户;syssql.audit_note)
+    if screening.audit_note():
+        d.headline += "；" + screening.audit_note()
     return d
 
 
@@ -360,54 +383,17 @@ def collect_logs(runner, th: Thresholds, _top: int) -> DimResult:
     except access.QueryError:
         pass
     slots = _wal_slots(runner, th, d)
+    void = sum(1 for s in d.slots if not s["retains_wal"])
     d.headline = (f"checkpoint req 占比 {req_pct:.0f}%、归档 {am}"
-                  + (f"、复制槽 {slots} 个" if slots else ""))
+                  + (f"、复制槽 {slots} 个" if slots else "")
+                  + (f"（{void} 个保留位置无效，不保留 WAL）" if void else ""))
     return d
 
 
 def _wal_slots(runner, th: Thresholds, d: DimResult) -> int:
-    """复制槽钉住了多少 WAL。返回槽数量(给 headline 用)。
-
-    **和 REPL_LAG 是两件事,两个都要有。** REPL_LAG 是「备库追不上」;
-    这里是「槽钉住了 WAL 回收」—— 槽不消费,WAL 只增不减,直到把盘填满。
-    一个 active 但消费很慢的槽会堆 WAL 却不一定挡 xmin;一个 inactive 的槽
-    两样都挡,而且没有任何东西会自动清掉它。
-
-    零行 = 没有槽(og5 这种单机库就是),不是取数失败 —— 不报任何东西。
-    """
-    try:
-        rows = runner.run("health.wal_slots")
-    except access.QueryError:
-        return 0        # 脚本未登记(现场还没重导白名单)时静默跳过,不污染这一维
-    for row in rows or []:
-        name = str(row.get("slot_name") or "?")
-        lag = row.get("lag_bytes")
-        active = str(row.get("active") or "").lower() in ("t", "true", "on", "1")
-        lag_n = as_int(lag) if not is_null(lag) else 0
-        d.rows.append(["复制槽 " + trunc(name, 20),
-                       "%s，落后 %s" % ("活跃" if active else "**未活跃**",
-                                        human_bytes(lag_n))])
-        # 未活跃的槽单独报:消费端已经没了,槽却还钉着回收下限。
-        # 这一条不看落后量 —— 一个刚建的 inactive 槽落后很少,但它会一直涨。
-        if not active:
-            d.findings.append(Finding(
-                DIM_LOGS, "WAL_SLOT_INACTIVE", Severity.WARN, "复制槽 %s" % name,
-                "未活跃，落后 " + human_bytes(lag_n), "应为活跃",
-                "pg_replication_slots.active=false —— 消费端已不在，但槽仍钉住 WAL 回收，"
-                "WAL 会一直堆积直到填满磁盘；确认下游不再需要后由 DBA 删除该槽"))
-            continue
-        sev, thr = None, 0
-        if lag_n > th.slot_lag_warn:
-            sev, thr = Severity.WARN, th.slot_lag_warn
-        elif lag_n > th.slot_lag_notice:
-            sev, thr = Severity.NOTICE, th.slot_lag_notice
-        if sev is not None:
-            d.findings.append(Finding(
-                DIM_LOGS, "WAL_SLOT_LAG", sev, "复制槽 %s 落后" % name,
-                human_bytes(lag_n), ">" + human_bytes(thr),
-                "pg_current_xlog_location() 与 restart_lsn 的差值 —— 这段 WAL 不能回收，"
-                "下游消费跟不上就会持续占盘（与备库 replay 延迟是两件事）"))
-    return len(rows or [])
+    """复制槽钉住了多少 WAL。返回槽数量(给 headline 用)。判定在 walslots.py(2026-12-01 v1.5.5 拆出:
+    先看保留位置 restart_lsn 是否有效,无效的不钉 WAL、不判风险)。"""
+    return walslots.collect_into(runner, th, d)
 
 
 # --- replication / standby ---------------------------------------------------
@@ -440,11 +426,21 @@ def collect_repl(runner, th: Thresholds, _top: int) -> DimResult:
             d.findings.append(Finding(DIM_REPL, "REPL_LAG", sev, f"备库 {app} replay 延迟",
                                       human_bytes(int(lag)), ">" + human_bytes(thr),
                                       "pg_stat_replication sent vs replay"))
-    sync_note = _sync_commit(runner, d, rows)
+    sync_note, sync_brief = _sync_commit_parts(runner, d, rows)
     d.headline = ("无下游备库（单机，或本节点为备库）" if n == 0 else f"{n} 个备库")
     if sync_note:
         d.headline += "；" + sync_note
+    d.brief = _repl_brief(n, sync_brief)
     return d
+
+
+def _repl_brief(n_standby: int, sync_brief: str) -> str:
+    """复制维度正常时文字输出的那一行(2026-12-01 v1.5.5 N10,例「单机部署，同步提交不适用」)。
+    只在没有发现时用;有发现时照旧展开整张表。"""
+    if n_standby == 0:
+        return sync_brief or "无下游备库（单机，或本节点为备库）"
+    base = "%d 个备库均在流复制、延迟在阈值内" % n_standby
+    return base + ("；" + sync_brief if sync_brief else "")
 
 
 # 会等同步备确认的 synchronous_commit 取值。local / off 不等。
@@ -452,7 +448,15 @@ _SYNC_WAITS = ("on", "remote_write", "remote_apply")
 
 
 def _sync_commit(runner, d: DimResult, repl_rows: list) -> str:
-    """同步提交会不会把主库卡住。返回一句给 headline 的话(没结论就空串)。
+    """同步提交会不会把主库卡住。返回一句给 headline 的话(没结论就空串)。详见 _sync_commit_parts。"""
+    return _sync_commit_parts(runner, d, repl_rows)[0]
+
+
+def _sync_commit_parts(runner, d: DimResult, repl_rows: list) -> tuple:
+    """(给 headline 的话, 正常时一行带过的短说法)。没结论两个都是空串。
+
+    短说法(2026-12-01 v1.5.5 N10):不带 GUC 取值,例「单机部署，同步提交不适用」——
+    取值仍在 headline 里进 JSON,有发现时 finding 带全部细节。
 
     **必须先分辨单机/集群,这是这段代码存在的全部理由。** og5 实测:
     `synchronous_commit=on`、`synchronous_standby_names='*'`、
@@ -466,10 +470,10 @@ def _sync_commit(runner, d: DimResult, repl_rows: list) -> str:
     try:
         rows = runner.run("health.sync_commit")
     except access.QueryError:
-        return ""       # 脚本未登记时静默跳过
+        return "", ""   # 脚本未登记时静默跳过
     kv = {r["item"]: str(r["value"] or "") for r in rows or []}
     if not kv:
-        return ""
+        return "", ""
     peers = as_int(kv.get("peers_configured"))
     commit = kv.get("sync_commit", "").lower()
     names = kv.get("standby_names", "").strip()
@@ -485,11 +489,12 @@ def _sync_commit(runner, d: DimResult, repl_rows: list) -> str:
     if peers <= 0:
         # 单机:这一项整体不适用。**明说不适用,而不是「健康」** ——
         # 说成健康,会让人以为"同步复制这块已经检查过并且没问题"。
-        return ("单机部署（replconninfo 未配置），同步提交不生效、本项不适用（%s）" % cfg)
+        return ("单机部署（replconninfo 未配置），同步提交不生效、本项不适用（%s）" % cfg,
+                "单机部署，同步提交不适用")
     if in_recovery:
-        return "本节点为备库，同步提交的风险在主库那边（%s）" % cfg
+        return "本节点为备库，同步提交的风险在主库那边（%s）" % cfg, "本节点为备库，同步提交看主库"
     if commit not in _SYNC_WAITS or not names:
-        return "集群，异步提交、不等备库确认（%s）" % cfg
+        return "集群，异步提交、不等备库确认（%s）" % cfg, "异步提交"
 
     synced = sum(1 for r in repl_rows or []
                  if str(r.get("sync_state") or "").lower() == "sync")
@@ -501,8 +506,8 @@ def _sync_commit(runner, d: DimResult, repl_rows: list) -> str:
             "集群已配置 replconninfo（%d 个对端）且要求同步确认，而 pg_stat_replication 里"
             "没有 sync_state=sync 的备库 —— **主库的提交会一直等下去**，表现为写入全部挂住。"
             "处置：由运维恢复备库；恢复前要先放行写入的，由运维按配置基线评估临时把 synchronous_commit 降为 local" % peers))
-        return "⚠ 要求同步确认但没有同步备"
-    return "集群，%d 个同步备在线（%s）" % (synced, cfg)
+        return "⚠ 要求同步确认但没有同步备", "要求同步确认但没有同步备"
+    return "集群，%d 个同步备在线（%s）" % (synced, cfg), "%d 个同步备在线" % synced
 
 
 # --- schema / objects --------------------------------------------------------
@@ -810,3 +815,12 @@ def registry():
         ("storage", collect_storage),
         ("concurrency", collect_concurrency),
     ]
+
+
+# registry 的 key → 维度名。采集器自己抛了异常(拿不到它的 DimResult)时,降级结果用这个名字
+# (2026-12-01 v1.5.5 N2,见 health.run_health)。
+DIM_OF_KEY = {
+    "overview": DIM_OVERVIEW, "slowsql": DIM_SLOWSQL, "xact": DIM_XACT, "conn": DIM_CONN,
+    "logs": DIM_LOGS, "wal": DIM_WAL, "repl": DIM_REPL, "schema": DIM_SCHEMA,
+    "storage": DIM_STORAGE, "concurrency": DIM_CONCURRENCY,
+}

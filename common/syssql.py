@@ -20,6 +20,16 @@ pg_stat_activity 里),所以「按应用名认内核线程」在排行里用不�
   ③ 运维管理:建删库 / 用户 / 角色 / 表空间、GRANT / REVOKE、ALTER SYSTEM、VACUUM / ANALYZE / CHECKPOINT、
      EXPLAIN(包括我方 explain / sqltune 技能分析业务 SQL 时发的那条)。
   ④ 中间件自身:只碰中间件 schema(grmp,我方交付的白名单与配置表)的语句。
+  ⑤ 审计日志查询(2026-12-01 v1.5.5 现场反馈):调用审计函数(pg_query_audit / pg_delete_audit / pgxc_query_audit,
+     以及 pg_ / gs_ / pgxc_ 开头、名字里带 audit 的函数)的语句,一律非业务 —— 哪怕同一句里还有别的表。
+     现场多套库慢 SQL 榜第一是审计平台查审计日志(平均 1.6 秒、183 次、一次返回 300 多万行)。
+     被排除的审计查询合计耗时占本榜涵盖耗时较多时,末尾那行之外单独说一句(Screening.audit_note),要转告用户。
+  ⑥ 数据同步与导入导出(COPY,2026-12-01 v1.5.5 现场反馈):COPY 语句(TO / FROM 两个方向)一律非业务。
+     现场 Top SQL 里多条 `COPY (select REGEXP_REPLACE(t.OPERATION_NO, …), …) TO STDOUT` 是 DRS 同步取数,
+     调不了优,走 SQL 调优也会报错。`select * from 包.过程(…)`、`CALL 包.过程(…)` 是业务,不在此列。
+  另:FROM 里调用的内核表函数(pg_ / gs_ 开头,如 pg_stat_get_activity(…))按系统对象算,与系统视图同类 ——
+     原先只看「调用的函数是不是全是系统函数」,`FROM pg_query_audit(now() - interval …, now())` 因为多了个
+     now() 被判成业务,同一个函数换个写法(带 where)又判成系统,前后不一致。
 
 判定对业务 SQL 仍是**保守**的:看得到业务对象(或带 schema 的业务函数、认不得的函数、序列函数)就是业务 SQL。
   - 排行里的正文是截断的(slowsql 180 字、topsql 80 字),FROM 可能在截掉的那一半里 —— 截断且只看到系统
@@ -27,6 +37,12 @@ pg_stat_activity 里),所以「按应用名认内核线程」在排行里用不�
     补不到时:看得到的部分**有系统对象、没有业务对象** → 按非业务排除(现场要求宁可不列);一个表都看不到 → 保留,
     并在说明里写明有几条是这样处理的。
   - WITH 子句的名字不是表;`extract(epoch from now())` 里的 now 是函数不是表。两者都不算用户对象。
+
+2026-12-01 v1.5.5(噪音报告 N5):排除说明从榜首挪到榜单末尾,压成一行「另有 N 条系统 SQL 未列入(合计 X 秒)」
+(Screening.footer);sql_id 清单只进 JSON(as_dict 的 excluded)。补取全文时不再往标准错误打进度提示,
+补取次数进 JSON(as_dict 的 lookups)。
+2026-12-01 v1.5.5(N6):榜单条目能不能直接取执行计划(plan_hint)—— 归一化文本(带占位符)走 SQL 调优,
+非查询语句(COPY / INSERT …)不取计划。慢 SQL、Top SQL 两张榜共用,放在这里。
 """
 from __future__ import annotations
 
@@ -34,17 +50,33 @@ import json
 import os
 import pathlib
 import re
-import sys
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
 from common import sqlrefs, sysdict, sysobjects
+from common.grmp import statement as _stmt
 
 SYSTEM, USER, UNSURE = "system", "user", "unsure"
 # 非业务 SQL 的类别(报告按类说排除了几条)
 KIND_KERNEL, KIND_SESSION, KIND_ADMIN, KIND_TOOL = "内核与数据字典", "会话设置与事务控制", "运维管理", "中间件自身"
 KIND_PLATFORM = "平台运维账号"
-KINDS = (KIND_KERNEL, KIND_SESSION, KIND_ADMIN, KIND_TOOL, KIND_PLATFORM)
+KIND_AUDIT, KIND_COPY = "审计日志查询", "数据同步与导入导出(COPY)"      # 2026-12-01 v1.5.5 现场反馈第 2、4 项
+KINDS = (KIND_KERNEL, KIND_SESSION, KIND_ADMIN, KIND_TOOL, KIND_PLATFORM, KIND_AUDIT, KIND_COPY)
+# 审计函数(openGauss / GaussDB 文档里的审计日志查询与清理函数;pgxc_ 是分布式版的跨节点查询)。
+# 名单之外,pg_ / gs_ / pgxc_ 开头、名字里带 audit 的函数调用也算(is_audit_function)。
+AUDIT_FUNCTIONS = frozenset({"pg_query_audit", "pg_delete_audit", "pgxc_query_audit"})
+_AUDIT_PREFIXES = ("pg_", "gs_", "pgxc_")
+# 被排除的审计查询合计耗时占「本榜涵盖的总耗时」(排除前走过的那些行的耗时之和)达到这个比例,末尾单独说一句。
+# 依据:默认 10 行的 Top SQL 榜,每个榜位平均占 10%;20 行的慢 SQL 榜平均 5%。被藏起来的审计查询到了 10%,
+# 就和榜上一条正常的条目一样重(慢 SQL 榜上相当于两个榜位),不说出来用户会以为负载都在业务 SQL 上。
+AUDIT_NOTE_SHARE = 0.10
+# 下限:近乎空闲的窗口里 2 秒也能占到 10%,那不值得请审计平台改什么。10 秒 ≈ 现场那条审计查询的 6 次执行。
+AUDIT_NOTE_MIN_SECONDS = 10.0
+AUDIT_BASIS = "本榜涵盖总耗时"     # 那一句里占比的分母怎么叫;WDR 换成「窗口 DB time」
+# 「全是非业务 SQL(…)」括号里的类别举例(2026-12-01 v1.5.5 加审计日志查询与 COPY)
+_ALL_KINDS_SHORT = "内核、数据字典、会话设置、运维管理、审计日志查询、COPY 等"
+# COPY 两个方向(TO / FROM)都算;前导注释在 _scrub 里已经抹成空白
+_COPY_RE = re.compile(r"(?is)^\s*copy\b")
 # 云平台自己的运维账号:它们跑的监控采样 / 备份 / 复制 SQL 不是业务,哪怕查的是看着像业务表的东西
 # (2026-11-08 行方测试报告:Top SQL 第一名是 rdsAdmin 的 ASP 采样 SQL,查的是它自己 schema 下的表,按对象认不出来)。
 # 按执行账号认;GSDB_PLATFORM_ACCOUNTS(逗号分隔)在默认之外再加,大小写不敏感。
@@ -102,19 +134,18 @@ _NOT_KERNEL_FUNCTIONS = frozenset({"pg_sleep", "pg_sleep_for", "pg_sleep_until"}
 # 采样宽度(delta.SAMPLE_WIDTH)一样,是中间件上已经在用的量。
 SCREEN_MARGIN = 500
 # 补取全文的上限:每条一次中间件往返。理由同上 —— 截断的系统 SQL 可能有上百条排在业务 SQL 前面。
-# 判过的进缓存(VerdictCache),所以只有第一次跑会补这么多次;补得多时会在 stderr 说一声,不让人以为卡住了。
+# 判过的进缓存(VerdictCache),所以只有第一次跑会补这么多次。
+# 2026-12-01 v1.5.5(N5):原先补到第 10 次时往 stderr 打一句「第一次会慢一些」—— 那句经常排在榜单前面
+# (stdout 有缓冲、stderr 没有),现场当噪音报。删掉,补了几次记进 Screening.lookups(JSON 里有)。
 MAX_LOOKUPS = 200
 # 脚本没带 user_name 时按 sql_id 补查执行账号的上限:只为排在前面的行查(榜单本身就这么长),不为 WDR 的 200 行宽榜逐条查
 MAX_ACCOUNT_LOOKUPS = 40
-_LOOKUP_NOTICE_AT = 10
 # 判定缓存:sql_id → system / user(只存靠全文判出来的)。sql_id 是归一化语句的哈希,同一个 id 就是同一条
 # 语句,判一次就够 —— 不然每次跑都要按 sql_id 一条条补全文。放在状态目录(容器里是持久卷 /nas/me/gdaa)。
 CACHE_NAME = "syssql-verdicts.json"
 CACHE_MAX = 5000
 # 补取全文用的白名单脚本,按顺序试。前者是统计视图(多数情况都在),后者是 SQL 历史(实例重启后统计清零时还有)
 FULL_TEXT_SCRIPTS = ("sqlfetch.from_statement", "sqlfetch.from_history")
-# 说明里列出的 sql_id 个数
-_NOTE_IDS = 5
 
 _COMMENT_RE = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
 _LITERAL_RE = re.compile(r"'(?:[^']|'')*'")
@@ -165,6 +196,22 @@ def is_system_function(name: str) -> bool:
     return name.startswith(_SYSTEM_NAME_PREFIXES) or name in KERNEL_FUNCTIONS
 
 
+def is_audit_function(name: str) -> bool:
+    """是不是审计函数(带不带 schema 都认)。名单里的,或 pg_ / gs_ / pgxc_ 开头且名字里带 audit 的。"""
+    base = (name or "").lower().rsplit(".", 1)[-1]
+    return base in AUDIT_FUNCTIONS or (base.startswith(_AUDIT_PREFIXES) and "audit" in base)
+
+
+def audit_functions(sql_text: str) -> List[str]:
+    """正文里调用到的审计函数名(去 schema、去重、按出现顺序)。注释与字符串常量里的不算。"""
+    out: List[str] = []
+    for m in _CALL_RE.finditer(_scrub(sql_text)):
+        base = m.group(1).lower().rsplit(".", 1)[-1]
+        if is_audit_function(base) and base not in out:
+            out.append(base)
+    return out
+
+
 def _scrub(sql_text: str) -> str:
     """去掉注释与字符串常量 —— `'… from orders …'` 这类常量不能当成表引用。"""
     return _LITERAL_RE.sub("''", _COMMENT_RE.sub(" ", sql_text or ""))
@@ -195,11 +242,16 @@ def judge(sql_text: str, complete: bool = True):
         return SYSTEM, KIND_SESSION
     if _ADMIN_RE.match(text):
         return SYSTEM, KIND_ADMIN
+    # 2026-12-01 v1.5.5:COPY(DRS 同步取数、导入导出)与审计日志查询,看开头 / 看到调用就认,正文截断也认得
+    if _COPY_RE.match(text):
+        return SYSTEM, KIND_COPY
+    if audit_functions(text):
+        return SYSTEM, KIND_AUDIT
     if not complete:
         # 截断处的最后一个词多半是半截(`JOIN dbe_pe`):当成表名会被判成业务对象,这一条就永远排除不掉
         text = re.sub(r"[\w.]+\s*$", "", text)
     ctes = {m.group(1).lower() for m in _CTE_RE.finditer(text)}
-    relations, calls = [], set()
+    relations, calls, table_funcs = [], set(), set()
     maint = _MAINT_RE.match(text)
     if maint:
         relations += [n.strip().lower() for n in maint.group(1).split(",")]
@@ -214,6 +266,11 @@ def judge(sql_text: str, complete: bool = True):
         # FROM 后面紧跟括号的是函数:FROM create_wdr_snapshot()、extract(epoch from now())
         if ref.lower() not in into and re.search(r"(?i)\b%s\s*\(" % re.escape(ref), text):
             calls.add(ref)
+            # FROM 里的内核表函数(pg_stat_get_activity(…)、generate_wdr_report(…) 等)读的是系统数据,
+            # 与系统视图同类,按系统对象算(2026-12-01 v1.5.5:原先参数里多一个 now() 就判成业务,
+            # 同一个函数换个写法又判成系统)。pg_sleep 不算(is_system_function 已排除)
+            if is_system_function(ref):
+                table_funcs.add(ref)
         else:
             relations.append(ref)
     calls |= {m.group(1).lower() for m in _CALL_RE.finditer(text)
@@ -224,9 +281,10 @@ def judge(sql_text: str, complete: bool = True):
     if any("." in f and not is_system_function(f) and not is_tool_relation(f) for f in calls):
         return USER, ""
     kind = (KIND_TOOL if any(is_tool_relation(r) for r in relations) else KIND_KERNEL) if relations else ""
+    kind = kind or (KIND_KERNEL if table_funcs else "")
     if not complete:
         return UNSURE, kind
-    if relations:
+    if relations or table_funcs:
         return SYSTEM, kind
     if calls and all(is_system_function(f) for f in calls):
         return SYSTEM, KIND_KERNEL
@@ -280,25 +338,34 @@ class Screening:
     unresolved: int = 0          # 正文截断、全文补取不到、一个表都看不到 → 按业务 SQL 保留的条数
     kinds: Dict[str, int] = field(default_factory=dict)   # 排除的按类计数
     guessed: int = 0             # 正文截断、全文补取不到、看得到的只有系统对象 → 按非业务排除的条数
+    lookups: int = 0             # 按 sql_id 补取全文的次数(2026-12-01 v1.5.5:原先在 stderr 打进度,改为进 JSON)
+    # 审计日志查询(2026-12-01 v1.5.5 现场反馈第 2 项):被排除的条数、合计秒数、调用到的审计函数;
+    # covered_seconds = 本榜涵盖的总耗时(排除前走过的每一行,留下的加排除的),算占比用
+    audit_count: int = 0
+    audit_seconds: float = 0.0
+    audit_funcs: tuple = ()
+    covered_seconds: float = 0.0
 
-    def _kinds(self) -> str:
-        return "、".join("%s %d 条" % (k, self.kinds[k]) for k in KINDS if self.kinds.get(k))
+    def footer(self) -> str:
+        """榜单**末尾**的一行(2026-12-01 v1.5.5 N5)。什么都没排除、也没有判不了的 → 空串(不加噪音)。
 
-    def note(self) -> str:
-        """给报告用的一句话。什么都没排除、也没有判不了的 → 空串(不加噪音)。只说条数与类别,不列正文。"""
+        原先那句「榜上只列业务 SQL:已排除 N 条非业务 SQL(按类计数),合计耗时…,sql_id 一长串」放在榜首,
+        现场噪音报告 N5 点名。现在只说条数与合计秒数;sql_id 清单、按类计数、按非业务猜的条数只进 JSON(as_dict)。
+        判不了、按业务保留在榜上的那几条影响榜单本身的准确度,仍在同一行里带一句。
+        """
         parts = []
         if self.excluded_ids:
-            ids = "、".join(self.excluded_ids[:_NOTE_IDS]) + ("等" if len(self.excluded_ids) > _NOTE_IDS else "")
-            cost = ",合计耗时 %.1f 秒" % self.excluded_seconds if self.excluded_seconds > 0 else ""
-            kinds = "(%s)" % self._kinds() if self._kinds() else ""
-            parts.append("榜上只列业务 SQL:已排除 %d 条非业务 SQL%s%s,sql_id %s"
-                         % (len(self.excluded_ids), kinds, cost, ids))
-        if self.guessed:
-            parts.append("其中 %d 条正文被截断、补取全文没成功,看得到的部分只有系统对象,按非业务排除" % self.guessed)
+            cost = "(合计 %s 秒)" % _seconds(self.excluded_seconds) if self.excluded_seconds > 0 else ""
+            parts.append("另有 %d 条系统 SQL 未列入%s" % (len(self.excluded_ids), cost))
         if self.unresolved:
-            parts.append("另有 %d 条正文被截断、补取全文没成功,看不到访问的对象,按业务 SQL 保留在榜上"
-                         % self.unresolved)
-        return ";".join(parts) + ("。" if parts else "")
+            parts.append("%d 条正文被截断、看不到访问的对象,按业务 SQL 留在榜上" % self.unresolved)
+        return ";".join(parts)
+
+    def note(self) -> str:
+        """给报告用的一句话 = footer 加句号。只说条数与合计秒数,不列正文、不列 sql_id。
+        2026-12-01 v1.5.5 起与 footer 同口径(原先带类别与 sql_id 清单,见 footer 的说明)。"""
+        text = self.footer()
+        return text + "。" if text else ""
 
     def all_excluded(self) -> bool:
         """取回来的全是系统 SQL:榜为空不是因为没有慢 SQL / 没开统计,要这样说。"""
@@ -308,9 +375,9 @@ class Screening:
         """「全是系统 SQL」时的那句话。取满了上限 = 后面可能还有业务 SQL,只是没取到,要说清楚。"""
         n = len(self.excluded_ids)
         if n >= fetched_cap:
-            return ("%s前 %d 条全是非业务 SQL(内核、数据字典、会话设置、运维管理等),没有业务语句;"
-                    "再往后的没取(一次最多取 %d 条)" % (what, n, fetched_cap))
-        return "%s %d 条全是非业务 SQL(内核、数据字典、会话设置、运维管理等),没有业务语句" % (what, n)
+            return ("%s前 %d 条全是非业务 SQL(%s),没有业务语句;"
+                    "再往后的没取(一次最多取 %d 条)" % (what, n, _ALL_KINDS_SHORT, fetched_cap))
+        return "%s %d 条全是非业务 SQL(%s),没有业务语句" % (what, n, _ALL_KINDS_SHORT)
 
     def brief(self) -> str:
         """标题行用的短句(健康检查、WDR 的维度标题)。"""
@@ -324,11 +391,50 @@ class Screening:
             parts.append("%d 条正文截断判断不了、按业务 SQL 保留" % self.unresolved)
         return ";".join(parts)
 
+    def audit_share(self, basis_seconds: Optional[float] = None) -> float:
+        """被排除的审计查询占多少:分母默认是本榜涵盖的总耗时;WDR 传窗口 DB time。"""
+        total = basis_seconds if basis_seconds else self.covered_seconds
+        return self.audit_seconds / total if total > 0 else 0.0
+
+    def audit_note(self, basis_seconds: Optional[float] = None, basis: str = AUDIT_BASIS) -> str:
+        """末尾那行**之外**单独的一句(2026-12-01 v1.5.5 现场反馈第 2 项)。这一句要转告用户 —— 与排除口径不同。
+
+        只在被排除的审计查询合计 ≥ AUDIT_NOTE_MIN_SECONDS、且占比 ≥ AUDIT_NOTE_SHARE 时出(依据见两个常量);
+        不够就空串,不加噪音。basis_seconds / basis:占比的分母与它的叫法(WDR 用窗口 DB time)。
+        """
+        share = self.audit_share(basis_seconds)
+        if self.audit_seconds < AUDIT_NOTE_MIN_SECONDS or share < AUDIT_NOTE_SHARE:
+            return ""
+        funcs = "、".join(self.audit_funcs) or "审计函数"
+        querying = any("query" in f for f in self.audit_funcs) or not self.audit_funcs
+        doing = "在查审计日志" if querying else "在清理审计日志"
+        return ("其中审计日志查询(%s)%d 条、合计 %s 秒,占%s %d%%:这是审计平台%s,占用资源较多,"
+                "可请审计平台缩小查询时间范围、降低频率。"
+                % (funcs, self.audit_count, _seconds(self.audit_seconds), basis, int(share * 100 + 0.5), doing))
+
+    def audit_dict(self, basis_seconds: Optional[float] = None, basis: str = AUDIT_BASIS) -> dict:
+        """JSON 里的审计明细(只增)。note 非空 = 文字输出里出了那一句。"""
+        return {"count": self.audit_count, "seconds": round(self.audit_seconds, 3), "functions": list(self.audit_funcs),
+                "share": round(self.audit_share(basis_seconds), 4), "basis": basis,
+                "note": self.audit_note(basis_seconds, basis)}
+
+    def tail_lines(self) -> List[str]:
+        """榜单末尾要打的几行:排除口径(不转述)与审计那一句(要转述),各占一行,空的不出。"""
+        return [line for line in (self.note(), self.audit_note()) if line]
+
     def as_dict(self) -> dict:
-        """存档用(大盘与健康检查读)。"""
+        """存档用(大盘与健康检查读)。字段只增不减:2026-12-01 v1.5.5 加 footer(榜单末尾那一行)、lookups(补取次数)、
+        audit(审计日志查询的条数 / 秒数 / 占比 / 那一句)。"""
         return {"excluded": list(self.excluded_ids), "excluded_seconds": round(self.excluded_seconds, 3),
                 "unresolved": self.unresolved, "guessed": self.guessed, "kinds": dict(self.kinds),
-                "note": self.note(), "brief": self.brief()}
+                "note": self.note(), "brief": self.brief(), "footer": self.footer(), "lookups": self.lookups,
+                "audit": self.audit_dict()}
+
+
+def _seconds(value: float) -> str:
+    """合计秒数的写法:10 秒以上四舍五入取整(「合计 309 秒」),以下留一位小数(「合计 2.5 秒」)。
+    不用 %.0f:它是银行家舍入,52.5 会写成 52、11.5 却写成 12,读的人会以为算错了。"""
+    return "%d" % int(value + 0.5) if value >= 10 else "%.1f" % value
 
 
 def platform_accounts() -> frozenset:
@@ -353,16 +459,19 @@ def screen(rows: Iterable, *, sql_id: Callable, text: Callable, want: Optional[i
     kept, excluded, ids = [], [], []
     cost, unresolved, lookups, guessed = 0.0, 0, 0, 0
     kinds: Dict[str, int] = {}
+    audit = _AuditTally()
     platform = platform_accounts()
     for n, row in enumerate(rows):
         if want is not None and len(kept) >= want:
             break
+        sec = float(seconds(row) or 0) if seconds else 0.0
+        audit.covered += sec                    # 本榜涵盖的总耗时:走过的每一行(留下的、排除的)都算
         who = _account(row, sql_id, user, full_text if n < MAX_ACCOUNT_LOOKUPS else None)
         if who and who.lower() in platform:
             excluded.append(row)
             ids.append(str(sql_id(row)))
             kinds[KIND_PLATFORM] = kinds.get(KIND_PLATFORM, 0) + 1
-            cost += float(seconds(row) or 0) if seconds else 0.0
+            cost += sec
             continue
         body = str(text(row) or "")
         # 没有正文(老基线里只存了数字)也算「不知道」,要补取
@@ -374,13 +483,11 @@ def screen(rows: Iterable, *, sql_id: Callable, text: Callable, want: Optional[i
             if cached:
                 verdict, kind = (cached, kind or KIND_KERNEL) if cached == SYSTEM else (cached, "")
         if verdict == UNSURE and full_text is not None and lookups < max_lookups:
-            lookups += 1
-            if lookups == _LOOKUP_NOTICE_AT:
-                print("按 sql_id 补取全文、判断是不是内核系统 SQL(第一次会慢一些,判过的会记住)…",
-                      file=sys.stderr)
+            lookups += 1                        # 2026-12-01 v1.5.5:不再往 stderr 打进度,次数进 Screening.lookups
             whole = full_text(sid)
             if whole:
                 verdict, kind = judge(whole, not looks_cut(whole))
+                body = whole if verdict != UNSURE else body
                 if verdict != UNSURE and cache is not None:
                     cache.put(sid, verdict)
         if verdict == UNSURE and kind:          # 补不到全文,看得到的只有系统 / 中间件对象:宁可不列
@@ -390,15 +497,31 @@ def screen(rows: Iterable, *, sql_id: Callable, text: Callable, want: Optional[i
             excluded.append(row)
             ids.append(sid)
             kinds[kind or KIND_KERNEL] = kinds.get(kind or KIND_KERNEL, 0) + 1
-            cost += float(seconds(row) or 0) if seconds else 0.0
+            cost += sec
+            if kind == KIND_AUDIT:
+                audit.add(sec, audit_functions(body))
             continue
         if verdict == UNSURE:
             unresolved += 1
         kept.append(row)
     if cache is not None:
         cache.save()
-    return Screening(kept=kept, excluded=excluded, excluded_ids=ids,
-                     excluded_seconds=cost, unresolved=unresolved, kinds=kinds, guessed=guessed)
+    return Screening(kept=kept, excluded=excluded, excluded_ids=ids, excluded_seconds=cost,
+                     unresolved=unresolved, kinds=kinds, guessed=guessed, lookups=lookups,
+                     audit_count=audit.count, audit_seconds=audit.seconds, audit_funcs=tuple(audit.funcs),
+                     covered_seconds=audit.covered)
+
+
+class _AuditTally:
+    """screen 走一遍时顺带记下的审计查询条数 / 秒数 / 函数名,以及本榜涵盖的总耗时。只在 screen 内部用。"""
+
+    def __init__(self):
+        self.count, self.seconds, self.covered, self.funcs = 0, 0.0, 0.0, []
+
+    def add(self, sec: float, funcs: Sequence[str]) -> None:
+        self.count += 1
+        self.seconds += sec
+        self.funcs += [f for f in funcs if f not in self.funcs]
 
 
 def keep_all(rows: Sequence) -> Screening:
@@ -455,8 +578,6 @@ class _FullText:
 def full_text_lookup(runner) -> _FullText:
     return _FullText(runner)
 
-    return get
-
 
 class VerdictCache:
     """sql_id → system / user 的判定缓存,存在状态目录的一个 JSON 文件里。
@@ -504,3 +625,44 @@ def verdict_cache() -> VerdictCache:
     """状态目录(GSDB_HOME)下的判定缓存。没设 GSDB_HOME 且默认目录不可写时退化为进程内缓存。"""
     from common import config
     return VerdictCache(config.state_dir() / CACHE_NAME)
+
+
+# ---- 榜单条目能不能直接取执行计划(2026-12-01 v1.5.5 噪音报告 N6)------------------------------------------
+# 现场从慢 SQL 榜点进去取计划,最常见的失败是:榜上(dbe_perf.statement)的正文是归一化文本,带 ? / $1 占位符,
+# explain --sql-id 拿到的也是它,EXPLAIN 直接语法错;COPY / INSERT 这类非查询语句进了榜,explain 按设计拒绝。
+# 在榜单上先标出来,用户从榜单点进去就不会撞错。慢 SQL、Top SQL 两张榜共用。
+PLAN_HINT_SQLTUNE = "sqltune"        # 归一化文本:取计划与调优走 gaussdb-sqltune --sql-id(它按列类型合成占位符值)
+PLAN_HINT_NOT_QUERY = "not_query"    # 非查询语句:explain 只受理只读查询,不取计划
+PLAN_HINT_TEXT = {PLAN_HINT_SQLTUNE: "取计划请走 SQL 调优", PLAN_HINT_NOT_QUERY: "非查询语句,不取计划"}
+
+# 占位符:与 skills/*/scripts/sqlfetch.py 的 count_placeholders 同一个正则(?、$n、:name;`::type` 不算)。
+# sqlfetch 是各技能各带一份的同名模块,common 里引不到,所以照抄正则;单测核对两边判得一样。
+_PLACEHOLDER_RE = re.compile(r"\?|\$\d+|(?:^|[^:])(:[a-zA-Z_]\w*)")
+
+
+def has_placeholders(sql_text: str) -> bool:
+    """正文是不是归一化文本(带占位符)。先去掉注释与字符串常量 —— `'a?b'`、`-- 要不要?` 里的问号不算。"""
+    text = _scrub(sql_text)
+    return any(m.group(1) or m.group(0).startswith(("?", "$")) for m in _PLACEHOLDER_RE.finditer(text))
+
+
+def plan_hint(sql_text: str) -> str:
+    """榜单上这一条取计划该怎么走:PLAN_HINT_NOT_QUERY / PLAN_HINT_SQLTUNE / 空串(直接 explain 就行)。
+
+    非查询的判断复用 explain 的形态白名单(common/grmp/statement 的 READ_ONLY_STARTERS 与 is_dml):
+    首关键字不是只读起始词(COPY / INSERT / UPDATE / DELETE / MERGE / CALL / DO …),或 WITH 里藏着写操作。
+    认不出首关键字(正文空、以括号开头、开头的注释被截断)时不标 —— 宁可不标,也不把查询标成「非查询」。
+    """
+    body = str(sql_text or "").strip()
+    keyword = _stmt.leading_keyword(body) if body else ""
+    if not keyword:
+        return ""
+    if keyword not in _stmt.READ_ONLY_STARTERS or _stmt.is_dml(body):
+        return PLAN_HINT_NOT_QUERY
+    return PLAN_HINT_SQLTUNE if has_placeholders(body) else ""
+
+
+def plan_hint_fields(sql_text: str) -> dict:
+    """JSON 里每行追加的两个字段(只增不减):plan_hint(机器读的代码)与 plan_hint_text(给人看的那句)。"""
+    code = plan_hint(sql_text)
+    return {"plan_hint": code, "plan_hint_text": PLAN_HINT_TEXT.get(code, "")}

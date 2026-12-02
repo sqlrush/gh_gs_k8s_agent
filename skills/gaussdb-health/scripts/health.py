@@ -34,9 +34,11 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime
 import json
 import pathlib
 import sys
+import traceback
 from typing import Optional
 
 _HERE = pathlib.Path(__file__).resolve()
@@ -53,7 +55,7 @@ from common import cli  # noqa: E402
 from common import reports  # noqa: E402
 import collectors  # noqa: E402
 import counters as counters_mod  # noqa: E402
-from model import HealthEvidence, Severity, worst  # noqa: E402
+from model import HealthEvidence, Severity, degraded, worst  # noqa: E402
 from report import health_dict, render_health, render_health_json  # noqa: E402,F401
 from thresholds import Thresholds, default_thresholds  # noqa: E402
 import window as window_mod  # noqa: E402
@@ -97,32 +99,69 @@ def _exit_code(sub_results) -> int:
 def run_health(runner, include: list[str], exclude: list[str], top: int,
                th: Thresholds, sub_results: list = ()) -> HealthEvidence:
     """Run every selected collector (read-only) and assemble the evidence pack.
-    Per-collector failures degrade (available=False); collectors never raise.
+    Per-collector failures degrade (available=False) —— 采集器自己抛了什么异常也一样(见 _collect_one)。
 
     sub_results：已经按 scope 过滤过的 aggregate.SubSkillResult 列表（locks/
     waits/lwlock/bloat 四个维度现在从这里来，不再是本地 collector）。只并入
     `r.ok is True` 的 findings —— 判断依据是 ok，不是 findings 是否为空。
     """
-    if top <= 0:
-        top = 10
-    ev = HealthEvidence()
-    inc = set(include)
-    exc = set(exclude)
-    for key, fn in collectors.registry():
-        if inc and key not in inc:
-            continue
-        if key in exc:
-            continue
-        d = fn(runner, th, top)
-        ev.dims.append(d)
-        ev.findings.extend(d.findings)
-    for r in sub_results:
-        if r.ok:
-            ev.findings.extend(r.findings)
+    top = top if top > 0 else 10
+    inc, exc = set(include), set(exclude)
+    selected = [(key, fn) for key, fn in collectors.registry()
+                if (not inc or key in inc) and key not in exc]
+    checked_at = _clock()
+    dims = [_collect_one(key, fn, runner, th, top) for key, fn in selected]
+    findings = [f for d in dims for f in d.findings]
+    findings += [f for r in sub_results if r.ok for f in r.findings]
     # Stable sort by severity desc (matches Go sort.SliceStable).
-    ev.findings.sort(key=lambda f: int(f.severity), reverse=True)
-    ev.overall = worst([f.severity for f in ev.findings])
-    return ev
+    findings = sorted(findings, key=lambda f: int(f.severity), reverse=True)
+    return HealthEvidence(dims=dims, findings=findings,
+                          overall=worst([f.severity for f in findings]), checked_at=checked_at)
+
+
+def _clock() -> str:
+    """检查时刻(本机时间)。与 gaussdb-lockwait 的「检查于」同一口径;单列一个函数,单测可以换掉。"""
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _collect_one(key: str, fn, runner, th: Thresholds, top: int):
+    """跑一个采集器;它抛出**任何**异常都只让这一维不可用,不掀翻整份报告。
+
+    2026-12-01 v1.5.5(现场噪音报告 N2):采集器只接 access.QueryError,而 common/grmp/values.py
+    认不出取回的值(M 兼容库布尔列取回 `[B@…`)时抛的是 ValueError —— 一路抛到 main,整份报告只剩一行
+    error,其余九维明明取到了也看不到。不捕 BaseException:KeyboardInterrupt / SystemExit 照常往上抛。
+    """
+    try:
+        return fn(runner, th, top)
+    except Exception as exc:          # noqa: BLE001  信任边界:一维出错只影响这一维
+        return _crashed_dim(key, exc)
+
+
+# 报告里只说一句;原文(含堆栈)进本机诊断日志,按详情编号查
+_CRASH_HEAD_MAX = 80
+_CRASH_ACTION_MAX = 40
+
+
+def _crash_summary(exc: Exception) -> str:
+    """异常原文 → 一句话:首句(到「。」或「 —— 」为止,限长)+ 原文里给的那句动作(含「请」的最后一小句,
+    如 values.py 的「现场请确认白名单已导入最新增量」)。"""
+    text = " ".join(str(exc).split())
+    head = text.split("。", 1)[0].split(" —— ", 1)[0]
+    if len(head) > _CRASH_HEAD_MAX:
+        head = head[:_CRASH_HEAD_MAX] + "…"
+    pieces = [p.strip() for p in text.replace("；", "。").replace(";", "。").split("。")]
+    action = next((p for p in reversed(pieces) if "请" in p and len(p) <= _CRASH_ACTION_MAX), "")
+    return head + ("；" + action if action and action not in head else "")
+
+
+def _crashed_dim(key: str, exc: Exception):
+    """采集器异常 → 这一维不可用。说明一句话 + 详情编号;原文与堆栈进本机诊断日志
+    (与中间件报错同一个日志、同一种详情编号:common/grmp/client.user_error)。"""
+    from common.grmp.client import user_error
+    summary = _crash_summary(exc)
+    shown = "这一维的数据处理出错，已跳过（%s%s）" % (type(exc).__name__, "：" + summary if summary else "")
+    raw = "health 维度 %s 采集出错:%s" % (key, traceback.format_exc())
+    return degraded(collectors.DIM_OF_KEY.get(key, key), user_error(shown, raw))
 
 
 def annotate_counters(ev: HealthEvidence, conn: str, full_run: bool) -> str:
@@ -217,6 +256,16 @@ def _split_dim_list(s: str) -> list[str]:
     return [p.strip() for p in (s or "").split(",") if p.strip()]
 
 
+CURRENT_VALUE_MARK = "【当前值，不是时段内的】"
+
+
+def _as_current_value(d):
+    """时段体检(终点是此刻)里的瞬时维度:标明是当前值。抬头与正常时那一行(brief)都标 ——
+    复制这类环境维度正常时文字只出 brief(2026-12-01 v1.5.5 N10),只标抬头会把标记弄丢。"""
+    return dataclasses.replace(d, headline=CURRENT_VALUE_MARK + (d.headline or ""),
+                               brief=(CURRENT_VALUE_MARK + d.brief) if d.brief else "")
+
+
 def _run_window(runner, args) -> int:
     """时段体检。能回看的维度两端相减;瞬时维度终点是此刻时给当前值,否则明列回看不了。"""
     try:
@@ -237,16 +286,17 @@ def _run_window(runner, args) -> int:
     if cov.end.kind == "live":
         # 终点是此刻:瞬时维度给当前值,标明是当前值 —— 它们回答「现在怎么样」,
         # 不回答「那段时间里怎么样」
-        subs = [aggregate.run_sub_skill(s, args.conn, timeout)
+        # 只传用户给的 --timeout(没给是 None,不往子 skill 传 —— 2026-12-01 v1.5.5 N4,见 aggregate.sub_skill_argv)
+        subs = [aggregate.run_sub_skill(s, args.conn, args.timeout)
                 for s in ("gaussdb-lockwait", "gaussdb-vacuum")]
         cur = run_health(runner, ["conn", "xact", "repl", "storage"], [], args.top,
                          default_thresholds(), sub_results=subs)
-        for d in cur.dims:
-            d.headline = "【当前值，不是时段内的】" + (d.headline or "")
-        ev.dims += cur.dims
+        ev.dims += [_as_current_value(d) for d in cur.dims]
         sub_findings = [f for r in subs if r.ok for f in r.findings]
     else:
-        # 锁阻塞从活跃会话采样回看(lockwait --from/--to);其余瞬时维度回看不了
+        # 终点在过去:锁阻塞交给 gaussdb-lockwait --from/--to 读落表的活跃会话采样(gs_asp;2026-12-01 v1.5.5
+        # 起不碰 ASP 内存视图,生产禁查)。最近还没落表的那段看不到,限制说明由 window.span_limits 带出
+        # (文字顶部与 d["limits"] 同一份)。其余瞬时维度回看不了
         ev.dims.append(window_mod.lock_dim(cov, aggregate.script_path("gaussdb-lockwait"),
                                            timeout, args.conn))
         ev.dims += window_mod.dims_unavailable_instant()
@@ -259,6 +309,10 @@ def _run_window(runner, args) -> int:
     d = health_dict(ev, sub_results=subs)
     d["mode"] = "span"
     d["span_note"] = cov.note
+    # 2026-12-01 v1.5.5:限制说明(锁维回看碰到 gs_asp 还没落表的那段时才有)也进 JSON,与文字输出顶部那段
+    # 同一份(只加字段)。终点是此刻时锁维给的是当前值,空串
+    past = cov.end.kind != "live"
+    d["limits"] = window_mod.span_limits(ev.dims) if past else ""
     # 存档索引按它筛时间段(common/reports._window_summary)
     d["window"] = {"begin_ts": cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
                    "end_ts": cov.end.at.strftime("%Y-%m-%d %H:%M:%S")}
@@ -266,7 +320,7 @@ def _run_window(runner, args) -> int:
         print(json.dumps(d, ensure_ascii=False, indent=2))
     else:
         out = render_health(ev, sub_results=subs,
-                            no_sub_note="" if cov.end.kind == "live" else window_mod.PAST_SUB_NOTE)
+                            no_sub_note=window_mod.past_sub_note(ev.dims) if past else "")
         print(out.replace("# Health Evidence — ", "# 时段体检 — ", 1), end="")
     # latest=False:大盘默认显示的「最近一次巡检」仍是此刻巡检,时段报告经 run= 直达(见 reports.archive)
     saved = reports.archive("health", d, name="%s.span" % reports.utc_stamp(), instance=conn, latest=False)
@@ -311,14 +365,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     inc_list = _split_dim_list(args.include)
     exc_list = _split_dim_list(args.exclude)
     inc_set, exc_set = set(inc_list), set(exc_list)
-    timeout = (args.timeout if args.timeout is not None
-              else access.DEFAULT_SKILL_TIMEOUT_SECONDS)
 
     try:
         # 只有真的有子 skill 维度在范围内时才起子进程——用户只要本地维度
         # （比如 --include overview）时不必白跑三个子进程。
+        # 超时只传用户给的(没给是 None):原先总拼 --timeout 30,经中间件时子 skill 每次都打
+        # 「--timeout 不会生效」(2026-12-01 v1.5.5 N4,见 aggregate.sub_skill_argv)。
         if any(_sub_skill_in_scope(s, inc_set, exc_set) for s in aggregate.SUB_SKILLS):
-            all_sub_results = aggregate.collect_all(args.conn, timeout)
+            all_sub_results = aggregate.collect_all(args.conn, args.timeout)
         else:
             all_sub_results = []
         sub_results = [r for r in all_sub_results

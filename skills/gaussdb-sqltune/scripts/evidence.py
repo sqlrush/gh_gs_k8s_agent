@@ -35,6 +35,7 @@ for parent in _HERE.parents:
 from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
 from common import explain_actual as ea  # noqa: E402
 from common import search_path as sp  # noqa: E402
+from common import rewrite_cost  # noqa: E402
 from common import catalog_scope as cs  # noqa: E402
 from common import compat  # noqa: E402
 
@@ -107,17 +108,11 @@ def explain_json_via_script(runner, sql_text: str, schema: str = ""):
     **只有 ANALYZE false 一种。** 推演比对的是*估算*代价（规划器算出来的那个
     数），ANALYZE 会真执行用户 SQL 拿实际耗时，与要比对的东西不是一回事。
     调用前同样要过 ensure_explainable()：参数位是注入面。
+
+    M 兼容业务库上 JSON 取回来是 [B@… 时改取 YAML(v1.5.2)。实现挪到 common/rewrite_cost.py(2026-12-01 v1.5.5,
+    proctune 的改写验证经中间件时也用这两条模板),行为不变。
     """
-    raw = sp.explain_plan(runner, PLAN_JSON_SCRIPT, sql_text, schema)[0]
-    if str(raw).lstrip()[:1] in ("[", "{") and not str(raw).lstrip().startswith("[B@"):
-        return raw
-    # M 兼容业务库:FORMAT JSON 的输出列是 json 类型,经现场中间件取回来是 [B@…(Java 字节数组,原值丢失)。
-    # FORMAT YAML 的输出列是 text 类型、内容同构,plantree.parse 两种都认(v1.5.2)
-    try:
-        return sp.explain_plan(runner, PLAN_YAML_SCRIPT, sql_text, schema)[0]
-    except Exception as exc:  # noqa: BLE001 —— 退路也失败:把两边的情况一起说清楚
-        raise RuntimeError("JSON 格式的计划取回来是 %r;改取 YAML 格式(%s)也失败:%s"
-                           % (str(raw)[:40], PLAN_YAML_SCRIPT, str(exc).splitlines()[0][:160])) from exc
+    return rewrite_cost.json_plan_via_script(runner, sql_text, schema, PLAN_JSON_SCRIPT, PLAN_YAML_SCRIPT)
 
 
 def explain_json(db, sql_text: str):

@@ -210,9 +210,11 @@ def runner_for(
     registry: Optional[Registry] = None,
     settings: Optional[Settings] = None,
     timeout: Optional[int] = None,
+    *,
+    default_timeout: Optional[int] = None,
 ) -> Any:
     """按 Connection 造一个 runner,并打上该连接业务库的兼容模式(common/compat.py;取数器本身不带 Connection)。"""
-    runner = _make_runner(conn, registry, settings, timeout)
+    runner = _make_runner(conn, registry, settings, timeout, default_timeout=default_timeout)
     statement.set_dialect(compat.mode_of(conn))
     return compat.tag(runner, conn)
 
@@ -222,25 +224,29 @@ def _make_runner(
     registry: Optional[Registry] = None,
     settings: Optional[Settings] = None,
     timeout: Optional[int] = None,
+    *,
+    default_timeout: Optional[int] = None,
 ) -> Any:
     """按 Connection 造一个 runner。
 
-    timeout 是**语句超时秒数**;None 表示调用方没提要求,用默认值。
+    timeout 是**用户显式要的语句超时秒数**(--timeout);None 表示用户没提要求。
+    default_timeout 是**技能自己的默认值**(用户没给 --timeout 时直连用它);None 用 DEFAULT_SKILL_TIMEOUT_SECONDS。
 
     中间件路径设不了超时(协议没这个旋钮)。这时如果调用方**显式**要了一个
     超时值,就在 stderr 说一声 —— 收下参数然后当没看见,才是真正危险的:
     用户以为查询 5 秒会被掐断,实际它能在生产库上一直跑。
     只在显式指定时提示,默认值不吭声,否则每次调用都刷一行,提示很快
-    就没人看了。
+    就没人看了。技能要有自己的默认值时传 default_timeout,不要把默认值当 timeout 传
+    (2026-12-01 v1.5.5:memanalyze 的 --timeout 默认 60 被当成显式值,api 模式每次都打一句「不会生效」)。
     """
     driver = conn.driver or "gsql"
     if driver in DIRECT_DRIVERS:
+        fallback = DEFAULT_SKILL_TIMEOUT_SECONDS if default_timeout is None else default_timeout
         return DirectRunner(
             conn_name=conn.name,
             registry=registry or Registry(),
             settings=settings or Settings(),
-            statement_timeout=(DEFAULT_SKILL_TIMEOUT_SECONDS
-                               if timeout is None else timeout),
+            statement_timeout=fallback if timeout is None else timeout,
         )
     if driver == "grmp":
         if timeout is not None and driver in _NO_STATEMENT_TIMEOUT:
@@ -324,7 +330,11 @@ def for_conn(
     registry: Optional[Registry] = None,
     settings: Optional[Settings] = None,
     timeout: Optional[int] = None,
+    *,
+    default_timeout: Optional[int] = None,
 ) -> Any:
-    """按连接名造 runner。timeout=None 表示不提要求,用默认值。"""
+    """按连接名造 runner。timeout=None 表示用户不提要求,用默认值(default_timeout,没给用 DEFAULT_SKILL_TIMEOUT_SECONDS)。
+
+    只把用户显式给的 --timeout 当 timeout 传;技能自己的默认值走 default_timeout,中间件路径不会为它提示。"""
     return runner_for(resolve(name), registry=registry, settings=settings,
-                      timeout=timeout)
+                      timeout=timeout, default_timeout=default_timeout)

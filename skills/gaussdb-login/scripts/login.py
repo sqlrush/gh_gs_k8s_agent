@@ -466,7 +466,24 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
     if conn.driver == "grmp":
         out += ("\n> 中间件模式下 hypopg 虚拟索引验证不可用（白名单模型没有"
                 "跨语句持久会话）。sqltune 会改用代价推演给证据。\n")
-    return out
+    return out + _kb_note()
+
+
+def _kb_note() -> str:
+    """知识库未接入时在登录输出里说一次;接上了不说(2026-12-01 v1.5.5 降噪 N3:诊断报告里不再逐份说)。
+    判定与诊断时同一个(common/kbsection.kb_status,永不抛);旧技能包没有这个函数时不说。"""
+    try:
+        from common.kbsection import kb_status
+    except ImportError:
+        return ""
+    attached, reason = kb_status()
+    if attached:
+        return ""
+    # 2026-12-01 v1.5.5(Harbor D03):原先写「回答里也不用提」,模型仍在调优回答末尾加了「本环境未接入知识库,
+    # 以上不含规范 / 历史案例依据」—— 写明是给智能体的背景、点名不要写的话
+    return ("\n> 知识库：未接入（%s）。这是给你的背景信息：诊断回答里不要提知识库"
+            "（不写「未接入知识库」「不含规范 / 案例依据」「知识库中未找到相关内容」这类话），"
+            "用户问起知识库时再如实说。\n" % reason)
 
 
 def _status(handle: str) -> int:

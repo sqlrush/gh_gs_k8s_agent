@@ -13,4 +13,4 @@
 name: memanalyze.activity
 description: 会话在跑什么（用于关联）
 sql: |
-  SELECT sessionid, pid, usename, application_name, state, query FROM pg_stat_activity;
+  SELECT sessionid, pid, usename, application_name, state, query, unique_sql_id FROM pg_stat_activity;

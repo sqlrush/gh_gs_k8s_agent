@@ -35,6 +35,19 @@ def sql_literal(s: str) -> str:
     return (s or "").replace("'", "''")
 
 
+class WindowUnavailable(common.DBError):
+    """快照窗口(wdr.window)取数失败 —— 不是窗口不存在,是查不了(2026-12-01 v1.5.5)。
+
+    原先与「快照不存在」一样抛 DBError,整条 collect 报错退出;中间件对所有脚本都回 400 时,模型只拿到一句
+    原样的中间件报错。现在单独成一类:collect_evidence 接住它,把窗口记成一个查不了的部分,其余照常采,
+    全挂时由「无法查询的部分」同因合并成一句。reason 是给合并用的原因(summarize_err 之后)。
+    """
+
+    def __init__(self, message: str, reason: str):
+        super().__init__(message)
+        self.reason = reason
+
+
 def load_window(runner, opt: Options) -> Window:
     """Validate the snapshot pair, resolve node name, read wdr-enabled GUC, and
     fetch the window's begin/end times + duration."""
@@ -62,8 +75,8 @@ def load_window(runner, opt: Options) -> Window:
         rows = runner.run("wdr.window",
                           {"begin": int(opt.begin), "end": int(opt.end)})
     except access.QueryError as exc:
-        raise common.DBError(
-            f"加载快照窗口失败（snap {opt.begin}/{opt.end} 是否存在？run: wdr snaps）：{exc}")
+        raise WindowUnavailable(
+            f"加载快照窗口失败（snap {opt.begin}/{opt.end} 是否存在？run: wdr snaps）：{exc}", summarize_err(exc))
     if not rows:
         raise common.DBError(
             f"加载快照窗口失败：snap {opt.begin}/{opt.end} 不存在（run: wdr snaps 查看可用快照）")

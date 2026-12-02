@@ -74,12 +74,18 @@ _REQUIRED = ("dimension", "code", "severity", "metric", "value",
 
 
 def findings_to_json(findings: list[Finding], skill: str) -> str:
-    """序列化成 health 认得的形状，并盖上来源 skill 名与执行人（GSDB_USER_ID，没有就是空串）。"""
+    """序列化成 health 认得的形状，并盖上来源 skill 名与执行人（GSDB_USER_ID）。
+
+    执行人为空(单机沙箱、没注入 GSDB_USER_ID 的部署)时不写 user_id 这个键(2026-12-01 v1.5.5 降噪 N9:
+    现场噪音报告里空结果的 JSON 只剩空 findings 与空 user_id)。改之前核对过读方:health 汇总、时段体检、
+    知识库都只读 findings / skill;大盘的「执行人」取自 whoami 接口;各技能存档的 payload 不含这个信封 ——
+    没有谁读空的 user_id。有执行人时照旧写出。
+    """
     from .audit import actor_id
     stamped = [replace(f, skill=skill) for f in findings]
-    return json.dumps(
-        {"skill": skill, "user_id": actor_id(), "findings": [f.to_dict() for f in stamped]},
-        ensure_ascii=False, indent=2)
+    actor = actor_id()
+    head = {"skill": skill, "user_id": actor} if actor else {"skill": skill}
+    return json.dumps(dict(head, findings=[f.to_dict() for f in stamped]), ensure_ascii=False, indent=2)
 
 
 def findings_from_json(text: str) -> list[Finding]:

@@ -6,6 +6,7 @@ deterministic findings (see recheck.py) — it is never trusted blindly.
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -163,15 +164,38 @@ def parse_severity(s: str) -> Severity:
             "NOTICE": Severity.NOTICE}.get(key, Severity.OK)
 
 
-def load_interp(path: str) -> Interp:
+STDIN = "-"
+_STDIN_USAGE = "判断 JSON 要从标准输入给:`wdr.py render --evidence <路径> --interp - <<'JSON'`,下一行起是 JSON,最后一行单独写 JSON"
+
+
+def parse_interp(text: str, where: str = "interp") -> Interp:
+    """interp 正文 → Interp。正文空、不是 JSON 对象都报清楚(ValueError)。"""
+    if not (text or "").strip():
+        raise ValueError(f"{where} 是空的。{_STDIN_USAGE}")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"解析 interp JSON 失败({where}):{exc}")
+    if not isinstance(data, dict):
+        raise ValueError(f"interp 必须是一个 JSON 对象({where} 给的是 {type(data).__name__})")
+    return Interp.from_dict(data)
+
+
+def load_interp(path: str, stdin=None) -> Interp:
+    """读判断(interp)。三种给法(2026-12-01 v1.5.5,生产容器禁止重定向写文件、禁止 write 工具):
+      · `-`:从标准输入读 —— 主流程,`--interp - <<'JSON'` 用加引号的 heredoc 传进来,不落文件;
+      · 以 `{` 开头:就是 JSON 正文本身(命令行直接给);
+      · 其余:当文件路径读(老流程,照样能用)。"""
+    if path == STDIN:
+        return parse_interp((stdin or sys.stdin).read(), "标准输入")
+    if (path or "").lstrip().startswith("{"):
+        return parse_interp(path, "命令行参数")
     try:
         with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+            text = fh.read()
     except OSError as exc:
-        raise ValueError(f"读取 interp 文件失败：{exc}")
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"解析 interp JSON 失败：{exc}")
-    return Interp.from_dict(data)
+        raise ValueError(f"读取 interp 文件失败：{exc}。{_STDIN_USAGE}")
+    return parse_interp(text, path)
 
 
 def load_evidence(path: str) -> Evidence:

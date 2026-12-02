@@ -10,7 +10,10 @@
   等待    各等待类的次数与时长
   Top SQL 交给 gaussdb-topsql --from/--to(子进程,与其他子 skill 同一个做法)
 
-**回看不了的**(瞬时量,当时没有采):连接与线程池、锁阻塞链、长事务、死元组与膨胀、
+**锁阻塞链**交给 gaussdb-lockwait --from/--to(只读落表的活跃会话采样 gs_asp,见 lock_dim):
+最近还没落表的那段看不到,标题里写明是哪一段并附限制说明。
+
+**回看不了的**(瞬时量,当时没有采):连接与线程池、长事务、死元组与膨胀、
 冻结水位、复制、占用量。窗口终点是此刻时给**当前值**并标明;终点在过去时**明列回看不了** ——
 不留空白,空白会被读成「这项查过了、没问题」。
 
@@ -279,15 +282,34 @@ def dim_waits(wd: Dict[str, Dict], th: WinThresholds, idle: bool) -> DimResult:
             d.findings.append(Finding(
                 DIM_WIN_WAITS, "WIN_WAIT_SKEW", Severity.NOTICE, "时段等待集中在 %s" % cls,
                 "%.0f%%" % share, ">%.0f%%" % th.wait_skew_pct,
+                # 2026-12-01 v1.5.5:lockwait 的时段回看改为只读落表的 gs_asp,最近还没落表的那段看不到
                 "占全部等待时长的比例（含后台线程）。这是实例级指标，要追到是哪些 SQL、哪些会话在等："
-                "锁类用同一时段的 gaussdb-lockwait 回看，其它类用同一时段的 WDR（Top SQL 按等待排）"))
+                "锁类用同一时段的 gaussdb-lockwait 回看（只读已落表的活跃会话采样，最近还没落表的那段看不到），"
+                "其它类用同一时段的 WDR（Top SQL 按等待排）"))
     return d
 
 
-# 终点在过去时,报告顶部「本次未采集到的维度」的说明(子 skill 只看此刻,不是被 --include 排除的)
-PAST_SUB_NOTE = ("回看过去的时段：锁阻塞改从活跃会话采样（ASP）回看，见「%s」；膨胀这类子 skill 只能看此刻，"
-                 "本次没有运行 —— 对应的维度在下面逐项标了「回看不了」和原因；等待分布见「%s」。"
+# 终点在过去时,报告顶部「本次未采集到的维度」的说明(子 skill 只看此刻,不是被 --include 排除的)。
+# 2026-12-01 v1.5.5:锁阻塞从落表的活跃会话采样(gs_asp)回看;碰到最近还没落表的那段时,lockwait 给出的
+# 限制说明(common/limits.py 的 asp_recent_gap)由 past_sub_note(dims) 接在这段后面,没碰到就不出。
+PAST_SUB_NOTE = ("回看过去的时段：锁阻塞改从落表的活跃会话采样（gs_asp）回看，见「%s」；膨胀这类子 skill 只能看此刻，"
+                 "本次没有运行 —— 对应的维度标了「回看不了」，原因见下面「无法查询的部分」；等待分布见「%s」。"
                  % (DIM_LOCKS, DIM_WIN_WAITS))
+
+
+def span_limits(dims) -> str:
+    """时段体检各维带出的「## 限制说明」(目前只有锁维:回看碰到 gs_asp 还没落表的那段时)。同一段只出一次。"""
+    seen: List[str] = []
+    for d in dims:
+        text = str((d.raw or {}).get("limits") or "")
+        if text and text not in seen:
+            seen.append(text)
+    return "".join(seen)
+
+
+def past_sub_note(dims) -> str:
+    """终点在过去时报告顶部那段说明 + 本次碰到的限制说明。"""
+    return PAST_SUB_NOTE + span_limits(dims)
 
 
 def dims_unavailable_instant() -> List[DimResult]:
@@ -327,26 +349,25 @@ def topsql_dim(cov: timewin.Coverage, top: int, script_path, timeout: int,
                        "新" if r.get("is_new") else "", str(r.get("query") or "")[:80]])
     d.headline = ("按耗时排的前 %d 条。要看全文、执行计划或调优，直接说「看 sql_id … 的执行计划」"
                   % len(d.rows)) if d.rows else "窗口内没有语句产生新的耗时"
-    brief = str((data.get("system_sql") or {}).get("brief") or "")     # topsql 已排除内核系统 SQL
+    # topsql 已排除内核系统 SQL;2026-12-01 v1.5.5 N5 起用末尾那一行(footer,不列 sql_id),旧存档没有就退回 brief
+    sysq = data.get("system_sql") or {}
+    brief = str(sysq.get("footer") or sysq.get("brief") or "")
     if brief:
         d.headline += "；" + brief
+    # 2026-12-01 v1.5.5(现场反馈第 2 项):被排除的审计日志查询合计耗时大时,topsql 给的那一句(要转告用户)
+    audit = str((sysq.get("audit") or {}).get("note") or "")
+    if audit:
+        d.headline += "；" + audit
     return d
 
 
-# ---------------------------------------------------------------- 锁阻塞(子进程,活跃会话采样)
+# ---------------------------------------------------------------- 锁阻塞(子进程,落表的活跃会话采样)
 
 LOCK_CHAIN_ROWS = 8
 
 
-def lock_dim(cov: timewin.Coverage, script_path, timeout: int, conn: str = "") -> DimResult:
-    """过去时段的锁阻塞:交给 gaussdb-lockwait --from/--to 读活跃会话采样(ASP),同一个评估窗口。
-
-    原来这一维标「回看不了：锁释放后不留痕迹」—— 不准确:锁视图确实不留,但 ASP 每个样本带
-    block_sessionid(2026-10-21 测试发现)。样本在两处:最近几个小时只在内存里(dbe_perf.local_active_session),
-    内存写满才落进 gs_asp、保留 asp_retention_days 天;lockwait 两处一起读(2026-10-24 起,只读 gs_asp 时
-    刚过去的那段一律误报「回看不了」,这一维跟着不可用),见 lockwait/aspchain.py。
-    ASP 没开 / 过了保留期 / 两处都没覆盖到 / 白名单缺脚本时,如实标回看不了并给原因,不当成「没有锁等待」。
-    """
+def _lockwait_json(cov: timewin.Coverage, script_path, timeout: int, conn: str):
+    """(lockwait --from/--to 的 JSON 或 None, 出错时的最后一行报错)。"""
     argv = [sys.executable, str(script_path), "--format", "json",
             "--from", cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
             "--to", cov.end.at.strftime("%Y-%m-%d %H:%M:%S")]
@@ -358,15 +379,34 @@ def lock_dim(cov: timewin.Coverage, script_path, timeout: int, conn: str = "") -
         err = (proc.stderr or "").strip().splitlines()[-1:] if proc.returncode else []
     except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
         data, err = None, [str(exc)]
-    asp = data.get("asp") if isinstance(data, dict) else None
+    return (data if isinstance(data, dict) else None), (err[0].replace("error: ", "", 1) if err else "")
+
+
+def lock_dim(cov: timewin.Coverage, script_path, timeout: int, conn: str = "") -> DimResult:
+    """过去时段的锁阻塞:交给 gaussdb-lockwait --from/--to 读落表的活跃会话采样(gs_asp),同一个评估窗口。
+
+    2026-12-01 v1.5.5:生产环境禁止查询 ASP 内存视图(厂商说明:dbe_perf.local_active_session 等概率触发死循环、
+    内存耗尽、主备倒换),lockwait 只读落表的 gs_asp(lockwait.hist_*)。最近还没落表的那段看不到:标题里点名
+    是哪一段,限制说明(asp_recent_gap)放进 raw["limits"],由 past_sub_note() 带到报告顶部(不进 to_dict)。
+    ASP 没开 / 过了保留期 / 都还没落表 / 白名单缺脚本时,如实标回看不了并给原因,不当成「没有锁等待」。
+    """
+    data, why = _lockwait_json(cov, script_path, timeout, conn)
+    asp = data.get("asp") if data else None
     if not isinstance(asp, dict):
-        why = err[0].replace("error: ", "", 1) if err else "gaussdb-lockwait 没给出结果"
         return DimResult(dimension=DIM_LOCKS, available=False, headline="不可用",
-                         note="锁阻塞要从活跃会话采样回看，这次没取到：%s" % why)
+                         note="锁阻塞要从落表的活跃会话采样回看，这次没取到：%s" % (why or "gaussdb-lockwait 没给出结果"))
+    raw = {"limits": str(data.get("limits") or "")}
     if asp.get("unavailable"):
         return DimResult(dimension=DIM_LOCKS, available=False, headline="回看不了",
-                         note=str(asp["unavailable"]))
-    return _lock_dim_from(asp, findings_from_json(json.dumps(data)))
+                         note=str(asp["unavailable"]), raw=raw)
+    return dataclasses.replace(_lock_dim_from(asp, findings_from_json(json.dumps(data))), raw=raw)
+
+
+def _gap_note(asp: dict) -> str:
+    """时段里还没落表(在内存里)、看不到的那段:接在标题后面。"""
+    recent = [g for g in asp.get("gaps") or [] if g.get("kind") == "recent"]
+    return "".join("；时段里 %s – %s 这一段的样本还没落表，看不到（见限制说明）"
+                   % (str(g.get("begin") or "")[5:16], str(g.get("end") or "")[5:16]) for g in recent)
 
 
 def _lock_dim_from(asp: dict, findings: list) -> DimResult:
@@ -385,14 +425,15 @@ def _lock_dim_from(asp: dict, findings: list) -> DimResult:
                        "%s – %s" % (str(c.get("first") or "")[11:], str(c.get("last") or "")[11:]),
                        ("%s %s" % (c.get("sql_id") or "", q[:60])).strip()])
     if not chains:
-        d.headline = "时段内 %s 个活跃会话样本里没有采到锁等待（短于采样间隔的等待可能采不到）" % asp.get("samples", "?")
+        d.headline = ("时段内 %s 个落表的活跃会话样本里没有采到锁等待（短于采样间隔的等待可能采不到）"
+                      % asp.get("samples", "?")) + _gap_note(asp)
         return d
     waiters = {p.get("waiter") for p in asp.get("pairs") or []}
     top = max(chains, key=lambda c: float(c.get("wait_s") or 0))
     r0 = max(asp.get("roots") or [{}], key=lambda r: as_int(r.get("blocked")))
-    d.headline = ("活跃会话采样回看：%d 条阻塞链、%d 个会话被挡，最长约 %.0f 秒；最大的根是会话 %s（%s，挡住 %s 个）"
+    d.headline = ("活跃会话采样（gs_asp）回看：%d 条阻塞链、%d 个会话被挡，最长约 %.0f 秒；最大的根是会话 %s（%s，挡住 %s 个）"
                   % (len(chains), len(waiters), float(top.get("wait_s") or 0), r0.get("sessionid", "?"),
-                     r0.get("state") or "状态未采到", r0.get("blocked", "?")))
+                     r0.get("state") or "状态未采到", r0.get("blocked", "?"))) + _gap_note(asp)
     return d
 
 
@@ -476,4 +517,6 @@ def plan(runner, from_text: str, to_text: str, window_text: str):
     if not pts:
         raise ValueError("取不到任何 WDR 快照（enable_wdr_snapshot 未开启，或快照已全部过期），"
                          "累计计数器没有历史，回看不了这段时间；不带时间参数的普通巡检照常可用")
-    return timewin.cover(want_from, want_to, pts, ck.db_now, ck.reset_at), ck
+    # started_at:实例启动时刻,把「少了开头一段」的原因说准 —— 实例那时才启动 / 统计那时重置 / 过了保留期
+    # (2026-12-01 v1.5.5,Harbor B02:新起 4 分钟的实例被说成「更早的快照已按保留期清理」)
+    return timewin.cover(want_from, want_to, pts, ck.db_now, ck.reset_at, started_at=ck.postmaster_start), ck

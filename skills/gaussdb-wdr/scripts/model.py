@@ -43,6 +43,11 @@ class DimResult:
     headers: list = field(default_factory=list)
     rows: list = field(default_factory=list)
     findings: list = field(default_factory=list)
+    # 2026-12-01 v1.5.5(噪音报告 N5 / N8),两个都是只增的字段(空时不进 JSON,老证据包照样读得回来):
+    #   footer —— 表格**之后**那一行说明(如「另有 N 条系统 SQL 未列入(合计 X 秒)」)。原来塞在 headline 里,排在榜首。
+    #   notes  —— 只给机器读的明细(排除的 sql_id 清单、补取次数、入榜门槛截掉几条…),文字输出里不出现。
+    footer: str = ""
+    notes: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         d = {"dimension": self.dimension, "available": self.available,
@@ -55,6 +60,10 @@ class DimResult:
             d["rows"] = self.rows
         if self.findings:
             d["findings"] = [f.to_dict() for f in self.findings]
+        if self.footer:
+            d["footer"] = self.footer
+        if self.notes:
+            d["notes"] = dict(self.notes)
         return d
 
     @staticmethod
@@ -63,7 +72,8 @@ class DimResult:
             dimension=d.get("dimension", ""), available=d.get("available", True),
             note=d.get("note", ""), headline=d.get("headline", ""),
             headers=d.get("headers", []) or [], rows=d.get("rows", []) or [],
-            findings=[_finding_from_dict(f) for f in d.get("findings", []) or []])
+            findings=[_finding_from_dict(f) for f in d.get("findings", []) or []],
+            footer=d.get("footer", "") or "", notes=dict(d.get("notes", {}) or {}))
 
 
 @dataclass
@@ -161,6 +171,9 @@ class Evidence:
     # sql_id → {"plan", "start_time", "db_time_ms", "rows"} 或 {"plan": "", "why": 取不到的原因}。
     # SQL 附录的执行计划在采集时取(窗口内最近一次真实执行计划),不再只靠模型调 explain 取回来
     sql_plans: dict = field(default_factory=dict)
+    # 快照窗口(wdr.window)读不到的原因(2026-12-01 v1.5.5):原先整条 collect 报错退出,中间件全挂时模型只能拿到
+    # 一句原样的中间件报错;现在算一个查不了的部分,与各维度同因合并成一句。空 = 读到了。
+    window_error: str = ""
 
     def to_dict(self) -> dict:
         return {"conn": self.conn, "target": self.target,
@@ -170,7 +183,20 @@ class Evidence:
                 "sql_plans": self.sql_plans,
                 "findings": [f.to_dict() for f in self.findings],
                 "overall": int(self.overall),
-                "native": self.native.to_dict()}
+                "native": self.native.to_dict(),
+                "unavailable": self.unavailable_dict(),
+                **({"window_error": self.window_error} if self.window_error else {})}
+
+    def unavailable_dict(self) -> dict:
+        """查不了的部分与原因(2026-12-01 v1.5.5,只增的字段;读回时由 dims / native 重算,from_dict 不读它)。
+        文字输出里同因合并成一句(wdr_degrade.unavailable_md),这里是那份明细。形状与健康检查的 unavailable 一致。"""
+        import wdr_degrade
+        parts = wdr_degrade.unavailable_parts(self.dims, self.native, self.window_error)
+        kinds = {wdr_degrade.NATIVE_PART: "native_report", wdr_degrade.WINDOW_PART: "window"}
+        items = [{"part": p, "kind": kinds.get(p, "dimension"), "reason": r} for p, r in parts]
+        # 总项数:各维度 + 原生报告,窗口读不到时再加一项(读到了就不算一项,与文字输出的「全部 N 项」一致)
+        return {"count": len(items), "total": len(self.dims) + 1 + (1 if self.window_error else 0),
+                "nothing_collected": wdr_degrade.nothing_collected(self.dims), "items": items}
 
     @staticmethod
     def from_dict(d: dict) -> "Evidence":
@@ -182,7 +208,8 @@ class Evidence:
             sql_plans=d.get("sql_plans", {}) or {},
             findings=[_finding_from_dict(x) for x in d.get("findings", []) or []],
             overall=Severity(int(d.get("overall", 0))),
-            native=NativeInfo.from_dict(d.get("native", {}) or {}))
+            native=NativeInfo.from_dict(d.get("native", {}) or {}),
+            window_error=str(d.get("window_error") or ""))
 
 
 def degraded(dim: str, reason: str) -> DimResult:

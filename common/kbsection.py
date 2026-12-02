@@ -3,9 +3,12 @@
 脚本层接入而不是靠提示词——模型是在已经看到本行先例的前提下作答的,「有没有看到」可以断言。
 health / lockwait / sqltune 最早各自内联了同样几行(各自的 kb_section);之后接入的 skill 统一走这里。
 
-纪律与那三个一致:
-  · 永不抛、永不影响主报告:知识库不存在 / 没配 / 连不上,小节只剩「> 知识库未接入(原因)」,
-    不许静默省略——省略和「没查」分不清;没装 common/kb(旧安装)也一样降级;
+纪律:
+  · 永不抛、永不影响主报告;没装 common/kb(旧安装)也一样降级;
+  · **知识库未接入时整节不出**(2026-12-01 v1.5.5,现场噪音报告 N3):原先未接入也留标题 +
+    「> 知识库未接入(原因)」,没配知识库的环境每份报告都多这一节样板。改成:诊断报告里不出这一节,
+    JSON 照旧带 status.attached=false + reason;「未接入」由登录输出与部署自检各说一次(kb_status())。
+    已接入但没命中仍保留(那是有信息量的);`kb.py query` 命令行查询照旧写「知识库未接入(原因)」;
   · 只放进 markdown 输出。waitevent / vacuum / lockwait 被 health 以 `--format json` 当子进程拉起,
     health 会对汇总后的全部发现统一检索一次——子进程的 JSON 里再查,就是同一份发现查两遍。
 """
@@ -14,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence, Tuple
 
-SECTION_TITLE = "## 本行知识库参照"      # 与 common/kb/render.py 同名小节;那边装不上时这里自己写
+SECTION_TITLE = "## 本行知识库参照"      # 与 common/kb/render.py 同名小节
 
 
 @dataclass(frozen=True)
@@ -48,15 +51,54 @@ def _distinct(findings: Sequence[Any]) -> List[Any]:
     return out
 
 
+def _unattached(reason: str) -> Dict[str, Any]:
+    return {"status": {"attached": False, "reason": reason}, "items": []}
+
+
+def is_attached(d: Dict[str, Any]) -> bool:
+    """section_for 返回的 JSON 字典 → 知识库接上了没有。形状不对一律当没接上。"""
+    status = d.get("status") if isinstance(d, dict) else None
+    return bool(isinstance(status, dict) and status.get("attached"))
+
+
+def report_text(text: str, d: Dict[str, Any]) -> str:
+    """诊断报告里该出的那段:未接入 → 空串(整节不出),接入了 → 原样。
+
+    直接调 common.kb.query.section_for 的脚本(health / lockwait / sqltune)用它套一层,与本模块同一口径。"""
+    return text if is_attached(d) else ""
+
+
 def section(findings: Sequence[Any]) -> Tuple[str, Dict[str, Any]]:
-    """(markdown 小节, JSON 字典)。findings 只要有 code / metric / value / evidence / severity 这几个属性。"""
+    """(markdown 小节, JSON 字典)。findings 只要有 code / metric / value / evidence / severity 这几个属性。
+    未接入时 markdown 是空串,JSON 的 status.attached=false、reason 写原因。"""
     try:
         from common.kb import query as kbquery
     except ImportError as exc:                       # 旧安装没有 common/kb,或缺它的依赖
-        reason = f"common/kb 未安装:{exc}"
-        return (f"{SECTION_TITLE}\n> 知识库未接入({reason})\n\n",
-                {"status": {"attached": False, "reason": reason}, "items": []})
-    return kbquery.section_for(_distinct(findings), alias=current_alias())
+        return "", _unattached(f"common/kb 未安装:{exc}")
+    text, d = kbquery.section_for(_distinct(findings), alias=current_alias())
+    return report_text(text, d), d
+
+
+def kb_status() -> Tuple[bool, str]:
+    """(接上了没有, 没接上的原因)。永不抛。给登录输出与部署自检说一次「知识库未接入(原因)」用 ——
+    诊断报告里不再逐份说(见模块说明)。
+
+    与诊断时同一个判定:common.kb.query.KbSession.open() → .status()(目录按 $GSDB_KB_DIR >
+    <安装根>/kb 解析)。会读 kb.yaml、打开本地索引、试连图库(连不上 5 秒超时后退到图文件),
+    别放在每条命令的热路径上。"""
+    try:
+        from common.kb import query as kbquery
+    except ImportError as exc:
+        return False, f"common/kb 未安装:{exc}"
+    try:
+        sess = kbquery.KbSession.open()
+        try:
+            status = sess.status()
+        finally:
+            sess.close()
+    except Exception as exc:                           # noqa: BLE001  知识库出任何问题都不影响登录
+        return False, f"知识库状态取不到:{exc}"
+    return bool(status.attached), ("" if status.attached else (status.reason or "未接入"))
 
 
 def current_alias() -> str:
@@ -79,5 +121,5 @@ def current_alias() -> str:
 
 
 def markdown(findings: Sequence[Any]) -> str:
-    """只要 markdown 小节(JSON 输出不带知识库的脚本用,理由见模块说明)。"""
+    """只要 markdown 小节(JSON 输出不带知识库的脚本用,理由见模块说明)。未接入时空串。"""
     return section(findings)[0]
