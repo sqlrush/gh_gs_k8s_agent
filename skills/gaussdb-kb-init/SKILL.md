@@ -33,7 +33,7 @@ metadata:
 | 要素 | 落在哪 | 说明 |
 |---|---|---|
 | 时间 | `occurred_at` | 故障发生日期。写 `2026-01-08`;原文是「上周三」这类相对时间,**问用户要具体日期,不要自己换算** |
-| 系统 | `system` | 业务系统名,如 `F-CIIS`、`CBST` |
+| 系统 | `system` | 业务系统名,如 `DEMOC`、`DEMOA` |
 | 现场 | `## 现场` | 用户看到的现象:什么时候、什么操作、什么表现、影响多大 |
 | 判断 | `## 判断` | 排查得出的原因。原文没写明就写 `原文未写明`,并把 `conclusion` 写成 `推测` |
 | 处置 | `## 处置` | 实际怎么处理的、本行的口径是什么 |
@@ -70,7 +70,7 @@ python3 {baseDir}/scripts/kb_init.py scan <文件或目录> [--batch 批次名]
 内网网页由 `gaussdb-kb-import` 的剪藏转成 `page.md` 后交到这里(`scan <page.md>`),按普通 md 处理;页内截图在同一批次的 `images/` 下。工作单的 `source` 已经是原网页地址(剪藏批次处理完会被清掉,出处不能写 page.md),草稿里不要改它。
 
 用户给的是自己电脑上的路径(`D:\…`、`~/Desktop/…`)时,skill 在沙箱里读不到:把收件目录告诉他
-(`$GSDB_KB_INBOX`,默认 `<kb>/inbox/uploads`),让他先通过对话界面上传,再用沙箱内路径重试。
+(`$GSDB_KB_INBOX`,默认 `<kb>/inbox/uploads`;`kb.py health` 的「收件目录」行),有「上传入口」行的让他用对话页右下角的「上传文件」按钮传进收件目录(上传页会给出沙箱内路径),没有这一行的请他用平台的上传功能或请平台管理员放进收件目录,再用沙箱内路径重试。对话框里的「+」只是给消息附图片 / PDF,不会落进收件目录。
 
 ## 1.5 先给每份材料提议类型(八类知识)
 
@@ -91,10 +91,10 @@ python3 {baseDir}/scripts/kb_init.py scan <文件或目录> [--batch 批次名]
   "item_id": "ITSM-2026-000108",
   "title": "跑批期间 CPU 冲高",
   "occurred_at": "2026-01-08",
-  "system": "F-CIIS",
+  "system": "DEMOC",
   "severity": "S2",
   "conclusion": "已确认",
-  "objects": ["cbst.cosp_asyn_task_dtl"],
+  "objects": ["demoa.async_task_dtl"],
   "signals": ["跑批时段 CPU>80%"],
   "现场": "……",
   "判断": "……",

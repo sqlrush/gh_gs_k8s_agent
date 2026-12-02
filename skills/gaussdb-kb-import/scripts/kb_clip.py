@@ -22,6 +22,7 @@ import sys
 from typing import Dict, List
 
 from common.kb import config as kbconfig
+from common.kb import inbox as kbinbox
 from common.kb import webclip
 
 INSTALL_PATH = "/kb-import/clip/install"
@@ -154,7 +155,8 @@ def cmd_add(args: argparse.Namespace) -> int:
     kb = _kb(args)
     src = pathlib.Path(args.file).expanduser()
     if not src.is_file():
-        raise ClipCmdError("文件不存在:%s(用户电脑上的文件要先通过对话界面上传到收件目录,再用沙箱内路径)" % src)
+        raise ClipCmdError("文件不存在:%s(用户电脑上的文件要先上传到收件目录 %s —— %s;再用沙箱内路径)"
+                           % (src, kbinbox.inbox_dir(kb), kbinbox.how_to_upload()))
     try:
         batch = webclip.add_file(kb, src, os.environ.get("GSDB_USER_ID", ""), args.url or "")
     except webclip.ClipError as exc:

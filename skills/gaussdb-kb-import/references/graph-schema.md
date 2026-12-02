@@ -6,11 +6,11 @@
 
 | kind | 标签 | 例 |
 |---|---|---|
-| `case` | Case | `case:S2-20250224-CBST-偶现单条update慢` |
+| `case` | Case | `case:S2-20250224-DEMOA-偶现单条update慢` |
 | `symptom` | Symptom | 单条 update 偶发秒级(带 `signals`,节点向量放 SQLite 索引) |
 | `rootcause` | RootCause | autovacuum 尾部回收持 8 级锁 |
 | `action` | Action | 表级调大 autovacuum_vacuum_threshold |
-| `object` / `guc` / `wait_event` / `error` / `component` | Object / Guc / WaitEvent / Error / Component | `object:cbst.cosp_asyn_task_dtl`、`guc:autovacuum_vacuum_threshold`、`wait_event:lwlock:walwritelock` |
+| `object` / `guc` / `wait_event` / `error` / `component` | Object / Guc / WaitEvent / Error / Component | `object:demoa.async_task_dtl`、`guc:autovacuum_vacuum_threshold`、`wait_event:lwlock:walwritelock` |
 | `clause` | Clause | `clause:GS-VAC-002` |
 
 节点 id = canonical:先查 `graph/canonical.yaml` 别名表(`<id>: [别名…]`),查不到按 `kind:归一化名字` 生成;
@@ -41,8 +41,8 @@ symptom:cache_low: [缓存命中率低, "缓存命中率低,报表时段 blks_re
   dst: {kind: rootcause, name: autovacuum 尾部回收持 8 级锁}
   confidence: 1.0            # 用户在选择列表接受 = 1.0;模型自报封顶 0.9;结论强度映射 已确认 1.0 / 推测 0.6 / 待验证 0.3
   status: accepted           # accepted | candidate | rejected(rejected 不入图);省略 = accepted(手写的边视同用户确认)
-  source: cases/S2-20250224-CBST-偶现单条update慢.md#判断   # 出处必填
-  case: S2-20250224-CBST-偶现单条update慢
+  source: cases/S2-20250224-DEMOA-偶现单条update慢.md#判断   # 出处必填
+  case: S2-20250224-DEMOA-偶现单条update慢
   valid_from: 2025-02-24     # 可空;valid_to 过期的边不进路径
   # 处置(handled_by)被取代时 apply 加这两项,旧案例与这条边都保留:
   # valid_to: 2025-10-20     # 从这天起不再是现行做法(取代它的案例的日期)

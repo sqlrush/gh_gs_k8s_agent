@@ -5,7 +5,7 @@
 SQLite 索引与文件模式都直接存、直接比这些 token,行为一致且可单测。
 
 标识符(对象名 / GUC / 等待事件)是检索的主入口:整词保留,同时吐出按 . : _ 拆开的
-碎片,让「cosp_asyn_task_dtl」「dtl」「walwritelock」都能命中。
+碎片,让「async_task_dtl」「dtl」「walwritelock」都能命中。
 """
 from __future__ import annotations
 

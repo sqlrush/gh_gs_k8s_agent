@@ -6,9 +6,9 @@
 
 ```markdown
 ---
-id: S2-20250224-CBST-偶现单条update慢
+id: S2-20250224-DEMOA-偶现单条update慢
 title: 偶现单条 update 走索引耗时 3s
-system: CBST                      # 业务系统
+system: DEMOA                      # 业务系统
 instance: 未知
 occurred_at: 2025-02-24
 engine: gaussdb                   # gaussdb | opengauss
@@ -19,14 +19,14 @@ conclusion: 已确认                 # 已确认 | 推测 | 待验证 → 本�
 source: sources/tickets.xlsx#row=18          # 出处:原文快照 + 定位,必填
 entered_by: 12345
 entered_at: 2026-09-02
-objects: [cbst.cosp_asyn_task_dtl, autovacuum_vacuum_threshold]   # 表 / GUC / 等待事件 / 错误码,原样
+objects: [demoa.async_task_dtl, autovacuum_vacuum_threshold]   # 表 / GUC / 等待事件 / 错误码,原样
 signals: [单条 update 偶发秒级, autovacuum 频繁触发]                 # 复发标志:再发时能观察到什么
 rules: [GS-VAC-002]               # 引用的行内条款 ID,可空
 topics: [vacuum]                  # 所属专题(kb.py topic --list),决定进哪个 L1 专题导航
 evidence: [evidence/20250224-慢日志.png]   # 可选:照片、日志等原始证据(kb.py attach 存档)
 ---
 ## 现场
-业务偶现单条 update 走索引执行耗时 3s。(现场背景:CBST 日间联机、505.2 主备,非批量窗口)
+业务偶现单条 update 走索引执行耗时 3s。(现场背景:DEMOA 日间联机、505.2 主备,非批量窗口)
 ## 候选原因
 锁等待;计划跳变;autovacuum 干扰。
 ## 取证顺序
@@ -36,7 +36,7 @@ evidence: [evidence/20250224-慢日志.png]   # 可选:照片、日志等原始�
 ## 判断
 autovacuum 检测到表尾部空页时触发 page 回收,持 8 级锁;正常 DML 进来会 cancel 掉 autovacuum…
 ## 处置
-针对 cbst.cosp_asyn_task_dtl 小表,表级调大 autovacuum_vacuum_threshold 减少 vacuum 频率。
+针对 demoa.async_task_dtl 小表,表级调大 autovacuum_vacuum_threshold 减少 vacuum 频率。
 ## 最终验证
 调大阈值后一周内该表 autovacuum 次数下降 90%,未再出现 3s update。
 ## 复发标志
