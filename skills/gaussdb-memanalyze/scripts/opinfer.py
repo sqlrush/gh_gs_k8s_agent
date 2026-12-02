@@ -41,7 +41,13 @@ SOURCE_WITH_HISTORY = "SQL 执行历史 + dbe_perf.statement 的排序 / 哈希�
 NOTE_STATS = ("「每次排序 / 哈希连接」取自每条 SQL 自统计重置以来的累计、折成平均每次执行（实测值），只覆盖排序与哈希连接 —— "
               "哈希聚合、集合运算、物化不计入这几列；落盘的排序「内存」可能记 0，所以按内存 + 落盘排。")
 NOTE_HISTORY = "「单条内存」取自 SQL 执行历史（statement_history.used_memory），是近一天已执行完的语句各自用了多少内存，覆盖所有算子。"
-NOTE_PLAN = "「推断」取自 SQL 执行历史里这条 SQL 最近一次的执行计划，按算子处理的行数 × 行宽粗估，不是实测内存。"
+# 2026-12-01 v1.5.6(Harbor E04):原来只说「不是实测内存」,模型另跑 gaussdb-explain 拿到一棵计划,把它当成「当时实际执行的
+# 计划」,回答里写「实际执行计划是 Hash Join」、整段不提推断。这里把两件事都说直白:内存是粗估;explain 现在给的是估算计划
+NOTE_PLAN = ("「推断」是按 SQL 执行历史里这条 SQL 最近一次的执行计划，用算子处理的行数 × 行宽粗估出来的，不是实测内存，"
+             "说到这一列时要写明是推断。另用 gaussdb-explain 看这条 SQL 的计划时，那是现在做的估算计划，不是当时实际执行的计划，"
+             "不能拿它把推断说成实测。")
+# 标题行里推断那一段的前缀:比表格里的「推断：」多说一句是怎么来的(表格列名已写「推断，依据执行计划」)
+_HEADLINE_INFER = "推断（按执行计划粗估，不是实测）："
 _PLAN_GAP = "执行计划没取到（%s）：推断不了是哪个算子，要看计划请把 unique_sql_id 交给 gaussdb-explain。"
 _NO_PLAN = "—（SQL 执行历史里没有它的执行计划）"
 
@@ -236,7 +242,11 @@ def _headline(items: tuple, cells: dict, from_history: bool) -> str:
         head = "单次执行排序 / 哈希连接内存需求最高：unique_sql_id %s，主要是%s（平均每次约 %s，实测统计）" % (
             top.sql_id, kind, mb_fine(mb))
     plan = cells.get(top.sql_id, _NO_PLAN)
-    return head + ("；%s" % plan if plan.startswith("推断") else "")
+    if not plan.startswith("推断"):
+        return head
+    # 标题行比表格多说一句「按执行计划粗估，不是实测」:模型转述多半只引标题行(2026-12-01 v1.5.6,Harbor E04)
+    said = _HEADLINE_INFER + plan[len("推断："):] if plan.startswith("推断：") else plan
+    return head + "；" + said
 
 
 def _note(from_history: bool, has_stats: bool, stats_why: str, plan_gap: str) -> str:

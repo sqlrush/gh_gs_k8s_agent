@@ -7,8 +7,8 @@
     product/    高斯产品文档          PD-0001.md
     runbooks/   处置与恢复手册        RB-LCK-001.md
     defects/    已知缺陷与版本例外    KD-0001.md
-    baselines/  指标口径与正常基线    BL-CBST-ACTIVE_SESSIONS.md
-    profiles/   环境与业务画像        EP-CBST.md
+    baselines/  指标口径与正常基线    BL-DEMOA-ACTIVE_SESSIONS.md
+    profiles/   环境与业务画像        EP-DEMOA.md
 
 **类型 = 目录**,frontmatter 的 `type` 必须与目录一致(条目被复制到别处也能自我说明)。
 每类有自己的「必须记什么」:硬性缺项是 error(进不了库),要点缺项是 warn(提示补)。
@@ -66,7 +66,7 @@ TYPED: Dict[str, KnowledgeType] = {t.code: t for t in (
         recommended_sections=("现象", "复现条件", "规避办法"),
         enums=(("vendor_status", VENDOR_STATES),)),
     KnowledgeType(
-        "baseline", "baselines", "指标口径与正常基线", "基线", r"BL-[A-Z0-9_]+-[A-Z0-9_]+", "BL-<系统>-<指标>,如 BL-CBST-ACTIVE_SESSIONS",
+        "baseline", "baselines", "指标口径与正常基线", "基线", r"BL-[A-Z0-9_]+-[A-Z0-9_]+", "BL-<系统>-<指标>,如 BL-DEMOA-ACTIVE_SESSIONS",
         required_meta=("system", "metric"), recommended_meta=("unit", "metric_source", "window", "value_kind"),
         recommended_sections=("正常表现",), needs_source=False,
         enums=(("value_kind", VALUE_KINDS),)),
@@ -78,7 +78,7 @@ TYPED: Dict[str, KnowledgeType] = {t.code: t for t in (
         "wiki", "wiki", "存量 Wiki 经验", "Wiki", r"WK-\d{4}", "WK-NNNN,如 WK-0001",
         recommended_meta=("verification", "as_of"), enums=(("verification", VERIFY_STATES),)),
     KnowledgeType(
-        "profile", "profiles", "环境与业务画像", "画像", r"EP-[A-Z0-9_]+", "EP-<系统>,如 EP-CBST",
+        "profile", "profiles", "环境与业务画像", "画像", r"EP-[A-Z0-9_]+", "EP-<系统>,如 EP-DEMOA",
         required_meta=("system",), recommended_meta=("product", "version", "deployment", "aliases"),
         recommended_sections=("部署拓扑", "连接池", "批量窗口", "关键业务依赖", "高峰时段"),
         needs_topics=False, needs_source=False, enums=(("product", PRODUCT_FAMILIES),)),

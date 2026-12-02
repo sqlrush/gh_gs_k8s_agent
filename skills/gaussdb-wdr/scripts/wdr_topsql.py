@@ -9,6 +9,8 @@ item 元组的形状:(sql_id, query, calls, elapsed_us, cpu_us, spill_kb, phys_b
 """
 from __future__ import annotations
 
+from typing import List, NamedTuple
+
 # 存档里单条 SQL 文本的上限。存档会经 HTTP 发给大盘,几百条语句各带几十 KB
 # 会把这份 JSON 撑到打不开 —— 超了就截断并留标记,**明确告诉读的人这是截断过的**。
 SQL_TEXT_MAX = 4000
@@ -21,6 +23,82 @@ NO_TEXT = "文本未采集"
 
 # 元凶的维度 → 在 item 元组里的下标
 _CHAMP_IDX = (("CPU", 4), ("溢出", 5), ("物理读", 6), ("调用", 2))
+
+# ---- 表里截断的 SQL 文本(2026-12-01 v1.5.6,Harbor A12)----------------------------------------------------
+# A12:Top SQL 表里第二条的文本被截成「select a.customer_id, count(*) from app.orders a, …」(实际是订单表自连接),
+# 模型没取全文,按列名猜成「orders / customers 关联」—— 库里根本没有 customers 表。脚本层兜底两件事:
+#   ① 表格里截断的格子带明确的标记(TRUNC_MARK),不再只是一个容易看漏的「…」;
+#   ② collect 的证据包在 Top SQL 表后列出被截断那几条的全文(前 FULLTEXT_ROWS 条、每条最多 FULLTEXT_CHARS 字,
+#      篇幅可控);那里也放不下的,「给智能体的下一步」里给一步 gaussdb-sqlfetch 按 sql_id 取全文。
+QUERY_CELL_CHARS = 50
+TRUNC_MARK = "…〔截断〕"
+FULLTEXT_ROWS = 5
+FULLTEXT_CHARS = 400
+FULLTEXT_TITLE = "表里截断了的 SQL 全文"
+_ARCHIVE_CUT = "（全文已截断）"          # _clip_sql 超过 SQL_TEXT_MAX 时留的标记
+
+
+class CutText(NamedTuple):
+    """Top SQL 表里文本被截断的一条:全文(最多 FULLTEXT_CHARS 字);still_cut = 证据包里也放不全,要用 sqlfetch 取。"""
+    sql_id: str
+    text: str
+    still_cut: bool
+
+
+def query_cell(query: str) -> str:
+    """Top SQL 表 query 那一格:剥开头注释、压成一行,超过 QUERY_CELL_CHARS 截断并带 TRUNC_MARK;没有正文写 NO_TEXT。"""
+    if not str(query or "").strip():
+        return NO_TEXT
+    text = _strip_lead_comments(query)
+    return text if len(text) <= QUERY_CELL_CHARS else text[:QUERY_CELL_CHARS] + TRUNC_MARK
+
+
+def cut_texts(rows: list, sql_texts: dict, limit: int = FULLTEXT_ROWS) -> List[CutText]:
+    """表里(按显示顺序)文本被截断的前 limit 条及其全文。rows 是 Top SQL 维度的行(第一列 sql_id、最后一列 query)。"""
+    out: List[CutText] = []
+    for row in rows or []:
+        if len(out) >= limit:
+            break
+        if not row or not str(row[-1]).endswith(TRUNC_MARK):
+            continue
+        full = _strip_lead_comments(str((sql_texts or {}).get(str(row[0])) or ""))
+        still = not full.strip() or full.endswith(_ARCHIVE_CUT) or len(full) > FULLTEXT_CHARS
+        out.append(CutText(str(row[0]), full[:FULLTEXT_CHARS], still))
+    return out
+
+
+# 给用户看的最终报告(render 的 ② 问题与元凶)里只列前几名,篇幅更紧
+REPORT_FULLTEXT_ROWS = 3
+
+# 一条全文后面的说明:证据包写给智能体(点名 gaussdb-sqlfetch),最终报告写给用户(不提技能名)
+_STILL_CUT = {False: "…〔仍截断，全文按 sql_id 用 gaussdb-sqlfetch 取〕", True: "…〔仍截断，可按 sql_id 查看全文〕"}
+_NO_FULLTEXT = {False: "证据包里没有全文，按 sql_id 用 gaussdb-sqlfetch 取", True: "这次没有采到全文，可按 sql_id 查看"}
+
+
+def _fulltext_item(c: CutText, for_user: bool) -> str:
+    if not c.text.strip():
+        return "- `%s`：%s" % (c.sql_id, _NO_FULLTEXT[for_user])
+    return "- `%s`：%s%s" % (c.sql_id, c.text, _STILL_CUT[for_user] if c.still_cut else "")
+
+
+def fulltext_lines(cuts: List[CutText], for_user: bool = False) -> List[str]:
+    """Top SQL 表后那一节的各行;没有截断的就是空列表。for_user=True 是最终报告的写法。"""
+    if not cuts:
+        return []
+    head = "**%s**（前 %d 条，每条最多 %d 字）：" % (
+        FULLTEXT_TITLE, REPORT_FULLTEXT_ROWS if for_user else FULLTEXT_ROWS, FULLTEXT_CHARS)
+    return [head, ""] + [_fulltext_item(c, for_user) for c in cuts]
+
+
+def fulltext_md(cuts: List[CutText], for_user: bool = False) -> str:
+    """markdown 版:Top SQL 表后那一节;没有截断的就是空串。"""
+    lines = fulltext_lines(cuts, for_user)
+    return "\n".join(lines) + "\n\n" if lines else ""
+
+
+def report_fulltext(rows: list, sql_texts: dict) -> List[str]:
+    """最终报告 ② 里 Top SQL 表后那一节的各行(前 REPORT_FULLTEXT_ROWS 条,给用户看的写法)。"""
+    return fulltext_lines(cut_texts(rows, sql_texts, REPORT_FULLTEXT_ROWS), for_user=True)
 
 
 def _strip_lead_comments(text: str) -> str:

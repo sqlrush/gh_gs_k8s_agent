@@ -21,7 +21,7 @@ import wdr_degrade  # noqa: E402  —— 采集器兜底与「无法查询的部
 from wdr_topsql import (  # noqa: E402,F401
     NO_TEXT, SQL_BRIEF, SQL_TEXT_MAX, _archive_texts, _champion_line, _champions, _clip_sql, _empty_headline,
     _entry_cut, _off_list, _sql_brief, _strip_lead_comments, _topsql_footer, _topsql_notes, _with_text,
-    cpu_share_text,
+    cpu_share_text, query_cell,
 )
 
 import common  # resolved on sys.path by the entry script
@@ -317,7 +317,7 @@ def collect_topsql(runner, opt: Options) -> DimResult:
     def row(it, mark=""):
         sid, query, calls, elapsed, cpu, spill, phys = it
         pct = 100.0 * elapsed / total_elapsed if total_elapsed > 0 else 0.0
-        shown = trunc(_strip_lead_comments(query), 50) if str(query or "").strip() else NO_TEXT
+        shown = query_cell(query)      # 截断的带「…〔截断〕」(2026-12-01 v1.5.6,Harbor A12,见 wdr_topsql.py)
         return [sid, i64(calls), f2(elapsed / 1e6), f2(cpu / 1e6), f2(spill / 1024), i64(phys), f2(pct),
                 mark + shown]
     d.rows = [row(it) for it in items]
