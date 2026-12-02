@@ -29,6 +29,7 @@ for _cand in (_HERE.parents[2], _HERE.parents[1]):        # skills/<name>/script
 
 from common.kb import extract as kbextract  # noqa: E402
 from common.kb import imgconv  # noqa: E402
+from common.kb import inbox as kbinbox  # noqa: E402
 from common.kb import ingest as kbingest  # noqa: E402
 from common.kb import initstd  # noqa: E402
 from common.kb import pdfpages  # noqa: E402
@@ -86,8 +87,8 @@ def _iter_inputs(paths: List[str]) -> List[pathlib.Path]:
         else:
             raise InitError(
                 "找不到 %s。用户给的是自己电脑上的路径时,skill 在沙箱里读不到——"
-                "让他先把文件传到收件目录(%s),再用沙箱内的路径重试"
-                % (raw, os.environ.get("GSDB_KB_INBOX") or "<kb>/inbox/uploads"))
+                "让他先把文件传到收件目录(%s;%s),再用沙箱内的路径重试"
+                % (raw, os.environ.get("GSDB_KB_INBOX") or "<kb>/inbox/uploads", kbinbox.how_to_upload()))
     if not out:
         raise InitError("没有找到任何文件")
     return out

@@ -8,6 +8,9 @@
 #
 # 构建:eval/harbor/env/build.sh(换被测版本只改 BASE_IMAGE)。
 ARG BASE_IMAGE=gaussdb-agent-runtime:agent-v1.5.5-rc4-oc1.18.27
+# 评测镜像名(只进 LABEL):诊断环境 gsdb-eval-runtime;知识库导入环境 gsdb-eval-kbimport(BASE_IMAGE 换成 kb-import 镜像,
+# 同一套外壳 —— 两个产品镜像出自同一个 base 阶段,目录约定相同;导入镜像自带 AGENT_ROLE=kb-import 与 GSDB_KB_INBOX)
+ARG EVAL_TITLE=gsdb-eval-runtime
 # 验证器 venv 的来源:默认现装(rk-build);build.sh 发现本机已有评测镜像时传 RK_SOURCE=<那个镜像> 直接拷,
 # 省掉经代理装 rewardkit 的十几分钟(venv 的解释器是基础镜像里的 /usr/local/bin/python3,各版本产品镜像同一个)
 ARG RK_SOURCE=rk-build
@@ -34,7 +37,8 @@ USER root
 COPY --from=rk /opt/rk /opt/rk
 
 # 目录变量与 entrypoint.sh 同名同义同位置(/data/config、/data/cache、/data/home);
-# 差别:GSDB_HOME 不在 NAS(/data/gdaa),知识库目录 /nas/kb 是空的(本版只测「未接入时不出噪音」)
+# 差别:GSDB_HOME 不在 NAS(/data/gdaa),知识库目录 /nas/kb 是空的(诊断题只测「未接入时不出噪音」;
+# 导入题的知识库与收件目录由 eval-init.sh 按题目夹具 /fixture 铺好)
 ENV HOME=/data/home \
     XDG_CONFIG_HOME=/data/config \
     XDG_CACHE_HOME=/data/cache \
@@ -68,5 +72,7 @@ WORKDIR /data/workspace
 HEALTHCHECK NONE
 ENTRYPOINT []
 CMD ["sleep", "infinity"]
-LABEL org.opencontainers.image.title="gsdb-eval-runtime" \
-      org.opencontainers.image.description="Harbor 评测用:产品 runtime 镜像 + 生产同款目录 + GSDB_HOME 模板 + rewardkit(/opt/rk)"
+ARG EVAL_TITLE
+ARG BASE_IMAGE
+LABEL org.opencontainers.image.title="${EVAL_TITLE}" \
+      org.opencontainers.image.description="Harbor 评测用:产品镜像 ${BASE_IMAGE} + 生产同款目录 + GSDB_HOME 模板 + rewardkit(/opt/rk)"

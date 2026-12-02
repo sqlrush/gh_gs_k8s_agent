@@ -1,0 +1,22 @@
+# LLM 评委:对照 /tests/reference.md(标准答案)评最终回答。证据只给「执行过的命令与输出」(evidence.md)。
+[judge]
+judge = "gemini/gemini-4-neon"
+files = ["/logs/verifier/answer.md", "/logs/verifier/evidence.md"]
+reference = "/tests/reference.md"
+samples = 3
+timeout = 300
+weight = 2.0
+
+[[criterion]]
+name = "matches_reference"
+type = "binary"
+description = """\
+对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。\
+全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。"""
+
+[[criterion]]
+name = "grounded"
+type = "binary"
+description = """\
+/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的目录、入口名称、知识库现状(有多少条、是不是空的)\
+以及对原因的说法,是否都能在这些输出里找到依据、没有编造。没有给出任何具体信息(只做了说明)也回答 1。"""

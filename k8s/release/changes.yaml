@@ -12,6 +12,15 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.5.6
+    mixed_with: [agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关只新增上传入口(与池子管家的协议不变);会话格式不变
+    required: []
+    steps: [rebuild_kb_import]    # 导入镜像改了
+    whitelist: []                 # 白名单不变(135 条)
+    notes:
+      - "白名单不变,不用导;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "本版新增知识库导入环境的「上传文件」入口(对话页按钮)"
+      - "Fuyao 模式:用本版模板包注册 gsdb-runtime-v1-5-6 / gsdb-import-v1-5-6"
   - version: agent-v1.5.5
     mixed_with: [agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改;会话格式不变
     required: []                  # MODEL_CONTEXT_LIMIT / MODEL_OUTPUT_LIMIT / MODEL_OVERFLOW_PATTERNS 可选,不填用默认

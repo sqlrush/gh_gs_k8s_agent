@@ -5,6 +5,8 @@
     POST /clip   {"kind": "page", "url", "title", "fetched_at", "html",
                   "images": [{"src", "data": "data:image/png;base64,…"}], "skipped": [{"src", "reason"}]}
                  {"kind": "file", "file_name": "xx.mhtml", "data": "<base64>"}     书签用不了时拖入的「网页,单个文件」
+    POST /upload/begin、/upload/piece   界面上传(2026-12-01,v1.5.6):任意文件分片传进收件目录,见 kbupload.py;
+                 **与剪藏开没开无关**(KB_CLIP_ORIGINS 为空时照样收)
     GET  /healthz
 
 落成剪藏批次 <kb>/inbox/clips/<批次>/(meta.json、<批次>.html 或 .mhtml、images/),格式与 agent/common/kb/webclip.py
@@ -35,7 +37,9 @@ import shutil
 import sys
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+
+import kbupload
 
 CLIPS = ("inbox", "clips")           # <kb>/inbox/clips,与 webclip.CLIPS 一致
 META = "meta.json"
@@ -68,6 +72,8 @@ class Settings:
     user_id: str = ""
     opencode_port: int = 4096
     workspace: str = "/data/state/workspace"
+    inbox: Optional[pathlib.Path] = None         # 界面上传的收件目录;None = <kb>/inbox/uploads
+    upload_max_bytes: int = kbupload.DEFAULT_MAX_MB << 20
 
 
 def origin_of(url: str) -> str:
@@ -100,7 +106,9 @@ def settings_from(env: Mapping[str, str]) -> Settings:
                     password=env.get("OPENCODE_SERVER_PASSWORD", ""),
                     user_id=env.get("GSDB_USER_ID", ""),
                     opencode_port=int(env.get("OPENCODE_PORT") or 4096),
-                    workspace=env.get("WORKSPACE") or "/data/state/workspace")
+                    workspace=env.get("WORKSPACE") or "/data/state/workspace",
+                    inbox=kbupload.inbox_from(env),
+                    upload_max_bytes=kbupload.max_mb(env.get("KB_UPLOAD_MAX_MB", "")) << 20)
 
 
 def sniff_image(data: bytes) -> Optional[Tuple[str, str]]:
@@ -328,10 +336,16 @@ def start_import(s: Settings, summary: Mapping[str, object], log: Callable[[str]
         return None
 
 
+UPLOAD_BEGIN, UPLOAD_PIECE = "/upload/begin", "/upload/piece"
+UPLOAD_BEGIN_CAP = 64 * 1024                         # begin 只有文件名与大小
+
+
 def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
-                importer: Callable[..., Optional[str]] = start_import) -> http.server.ThreadingHTTPServer:
+                importer: Callable[..., Optional[str]] = start_import,
+                receiver: Optional[kbupload.Receiver] = None) -> http.server.ThreadingHTTPServer:
     want = ("Basic " + base64.b64encode(("opencode:%s" % s.password).encode("utf-8")).decode("ascii")).encode("utf-8")
     cap = s.max_bytes * 4 // 3 + 2 * 1024 * 1024        # base64 膨胀 + JSON 外壳
+    up = receiver or kbupload.Receiver(s.inbox or s.kb.joinpath("inbox", "uploads"), s.upload_max_bytes, log=log)
 
     class H(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -348,21 +362,30 @@ def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
             self.end_headers()
             self.wfile.write(data)
 
+        def _length(self) -> int:
+            try:
+                return int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return -1
+
         def do_GET(self):
             if self.path.split("?", 1)[0] == "/healthz":
-                return self._json(200, {"ok": True, "enabled": bool(s.origins)})
+                return self._json(200, {"ok": True, "enabled": bool(s.origins), "upload": True})
             self._json(404, {"error": "没有这个接口"})
 
         def do_POST(self):
-            if self.path.split("?", 1)[0] != "/clip":
+            path = self.path.split("?", 1)[0]
+            if path not in ("/clip", UPLOAD_BEGIN, UPLOAD_PIECE):
                 return self._json(404, {"error": "没有这个接口"})
             if not hmac.compare_digest((self.headers.get("Authorization") or "").encode("utf-8"), want):
                 return self._json(401, {"error": "口令不对"})
-            n = int(self.headers.get("Content-Length") or 0)
+            if path != "/clip":
+                return self._upload(path)
+            n = self._length()
             if n <= 0 or n > cap:
                 self.close_connection = True
-                return self._json(413 if n else 400, {"error": "剪藏内容超过 %d MB 上限" % (s.max_bytes // 1024 // 1024)
-                                                      if n else "请求体是空的"})
+                return self._json(413 if n > cap else 400, {"error": "剪藏内容超过 %d MB 上限" % (s.max_bytes // 1024 // 1024)
+                                                            if n > cap else "请求体是空的"})
             try:
                 payload = json.loads(self.rfile.read(n))
                 if not isinstance(payload, dict):
@@ -381,8 +404,40 @@ def make_server(s: Settings, port: int, log: Callable[[str], None] = print,
                                                      summary["bytes"], summary["images"], summary["skipped"]))
             self._json(200, dict(summary, ok=True, session=importer(s, summary, log)))
 
+        def _upload(self, path: str) -> None:
+            """界面上传:begin 是 JSON(文件名与大小),piece 是一片原始字节。不看剪藏名单。"""
+            n = self._length()
+            limit = UPLOAD_BEGIN_CAP if path == UPLOAD_BEGIN else kbupload.PIECE_CAP
+            if n <= 0 or n > limit:
+                self.close_connection = True                   # 请求体没读,这条连接不能再用
+                return self._json(413 if n > limit else 400, {"error": "请求体超过 %d KB 上限" % (limit >> 10)
+                                                              if n > limit else "请求体是空的"})
+            body = self.rfile.read(n)
+            user = (self.headers.get("X-Forwarded-User") or "")[:64]
+            try:
+                if path == UPLOAD_BEGIN:
+                    try:
+                        req = json.loads(body)
+                        if not isinstance(req, dict):
+                            raise ValueError
+                    except ValueError:
+                        return self._json(400, {"error": "请求体不是 JSON 对象"})
+                    return self._json(200, up.begin(req.get("name"), req.get("size"), user))
+                q = parse_qs(urlsplit(self.path).query)
+                try:
+                    offset = int((q.get("offset") or [""])[0])
+                except ValueError:
+                    return self._json(400, {"error": "offset 不对"})
+                return self._json(200, up.piece((q.get("id") or [""])[0], offset, body))
+            except kbupload.UploadRejected as exc:
+                log("上传被拒(%d):%s" % (exc.code, exc))
+                return self._json(exc.code, dict(exc.extra, error=str(exc)))
+            except OSError as exc:
+                log("上传落盘失败:%s" % exc)
+                return self._json(500, {"error": "写不进知识库收件目录:%s" % (exc.strerror or exc)})
+
         def _not_allowed(self):
-            self._json(405, {"error": "只收 POST /clip"})
+            self._json(405, {"error": "只收 POST /clip、/upload/begin、/upload/piece"})
 
         do_PUT = do_DELETE = do_PATCH = _not_allowed
 
@@ -396,7 +451,7 @@ def main(port: int = DEFAULT_PORT, env: Mapping[str, str] = os.environ) -> int:
     if not s.password:
         print("剪藏接收不启动:没有 OPENCODE_SERVER_PASSWORD", file=sys.stderr)
         return 2
-    print("剪藏接收: 端口 %d,允许的网站 %s,上限 %d MB" % (port, "、".join(s.origins) or "(未开启)",
-                                                  s.max_bytes // 1024 // 1024))
+    print("剪藏接收: 端口 %d,允许的网站 %s,上限 %d MB;界面上传进 %s,单个文件上限 %d MB"
+          % (port, "、".join(s.origins) or "(未开启)", s.max_bytes // 1024 // 1024, s.inbox, s.upload_max_bytes >> 20))
     make_server(s, port, log=lambda m: print(m, flush=True)).serve_forever()
     return 0

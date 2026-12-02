@@ -53,6 +53,7 @@ from snaps import InstanceUnavailable, snaps as run_snaps  # noqa: E402
 from thresholds import default_thresholds  # noqa: E402
 import wdr_degrade  # noqa: E402
 import wdr_store  # noqa: E402
+import wdr_topsql  # noqa: E402
 
 # 给模型的 render 命令里写的脚本路径:按调用时的路径写(不解析符号链接)—— 命令白名单只放行运行时那份技能目录
 SCRIPT_PATH = os.path.abspath(__file__)
@@ -201,9 +202,12 @@ def _announce_followup(ev, final: str = "") -> None:
                           top_sql_headers=getattr(top, "headers", []) if top else [],
                           top_sql_rows=getattr(top, "rows", []) if top else [],
                           fresh=fresh)
-    text = followup.render_plan(steps, stale,
+    # Top SQL 表里文本被截断的:先弄清这条 SQL 做什么,再去看计划(2026-12-01 v1.5.6,Harbor A12)
+    cuts = wdr_topsql.cut_texts(getattr(top, "rows", []) if top else [], getattr(ev, "sql_texts", {}) or {})
+    fetch_steps, cut_notes = followup.fulltext_items(cuts)
+    text = followup.render_plan(fetch_steps + steps, stale,
                                 manual=followup.manual_notes(ev.findings),
-                                look=followup.look_instead_notes(ev.findings), final=final)
+                                look=cut_notes + followup.look_instead_notes(ev.findings), final=final)
     if text:
         print(text, end="", file=sys.stderr)
 

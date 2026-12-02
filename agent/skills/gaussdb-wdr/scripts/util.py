@@ -10,6 +10,15 @@ def i64(v: int) -> str:
     return str(int(v))
 
 
+def minutes_text(minutes) -> str:
+    """窗口时长:不到 1 分钟写「不足 1 分钟」(2026-12-01 v1.5.6,Harbor A12:11 秒的窗口显示成「时长 0 分钟」)。"""
+    try:
+        m = int(minutes or 0)
+    except (TypeError, ValueError):
+        m = 0
+    return "%d 分钟" % m if m > 0 else "不足 1 分钟"
+
+
 HINT_MARK = "\n提示:"   # common/grmp/hints.with_hint 追加的中文提示,整段保留
 ERR_HEAD_MAX = 160
 

@@ -1,0 +1,16 @@
+guc:autovacuum_vacuum_threshold:
+- autovacuum 阈值
+- vacuum 阈值
+guc:shared_buffers:
+- 共享缓冲区
+- shared buffers
+object:demoa.acct_balance:
+- 账户余额表
+- acct_balance
+object:demoa.async_task_dtl:
+- 异步任务明细表
+- async_task_dtl
+- DEMOA 异步任务表
+object:demoa.trans_journal:
+- 交易流水表
+- trans_journal

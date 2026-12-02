@@ -198,16 +198,16 @@ def kb_samples(out: pathlib.Path):
 
 
 _CASES = [
-    ("S2-20250908-CBST-灌数未ANALYZE计划跳变致CPU打满", "灌数未 ANALYZE 计划跳变致 CPU 打满", "CBST", "2025-09-08",
+    ("S2-20250908-DEMOA-灌数未ANALYZE计划跳变致CPU打满", "灌数未 ANALYZE 计划跳变致 CPU 打满", "DEMOA", "2025-09-08",
      "灌数后统计信息停在旧值,优化器选错计划", ["GS-OPS-001"],
      {"现场": "夜间灌数后联机 CPU 占 DB time 84%,主机 CPU 打满", "判断": "灌数后未 ANALYZE,统计信息停在灌数前",
       "处置": "作业代码里补显式 ANALYZE,计划恢复"},
      [("DBTIME_CPU_HEAVY", "灌数后统计信息失真", "作业里显式 ANALYZE 相关表")]),
-    ("S2-20250812-CBMS-两过程更新顺序相反致死锁频发", "两过程更新顺序相反致死锁频发", "CBMS", "2025-08-12",
-     "两个存储过程以相反顺序更新客户表与账户表", ["GS-DML-001"],
-     {"现场": "死锁每天增加十几次", "判断": "两过程更新顺序相反", "处置": "统一为 客户表 → 额度表 → 账户表"},
+    ("S2-20250812-DEMOB-两过程更新顺序相反致死锁频发", "两过程更新顺序相反致死锁频发", "DEMOB", "2025-08-12",
+     "两个存储过程以相反顺序更新顾客表与账户表", ["GS-DML-001"],
+     {"现场": "死锁每天增加十几次", "判断": "两过程更新顺序相反", "处置": "统一为 顾客表 → 额度表 → 账户表"},
      [("死锁频发,deadlocks 每天增加十几次", "两个存储过程更新顺序相反", "统一多表更新顺序")]),
-    ("S1-20250314-CBST-批量大事务致WALWriteLock等待冲高TP", "批量大事务致 WALWriteLock 等待冲高 TPS 跌六成", "CBST", "2025-03-14",
+    ("S1-20250314-DEMOA-批量大事务致WALWriteLock等待冲高TP", "批量大事务致 WALWriteLock 等待冲高 TPS 跌六成", "DEMOA", "2025-03-14",
      "批量单事务 20 万行,提交时 WAL 刷盘串行", ["GS-OPS-001", "GS-DML-001"],
      {"现场": "WALWriteLock 占 DB time 40%,联机 TPS 跌六成", "判断": "单事务 20 万行", "处置": "拆批到 5000 行/事务",
       "复发标志": "top 等待事件为 WALWriteLock 且与批量窗口重合"},
@@ -217,7 +217,7 @@ _RULES = {
     "ops.yaml": ("# 运维操作规范(统计信息、会话处置、变更管理)",
                  [("GS-OPS-001", "error", "批量灌数之后必须在作业代码里显式 ANALYZE 相关表", "统计信息滞后会导致计划劣化")]),
     "dml.yaml": ("# 开发规范:增删改查",
-                 [("GS-DML-001", "error", "账户类表更新按主键升序、每 5000 行一个事务;多表固定顺序:客户表 → 额度表 → 账户表", "避免死锁与长事务")]),
+                 [("GS-DML-001", "error", "账户类表更新按主键升序、每 5000 行一个事务;多表固定顺序:顾客表 → 额度表 → 账户表", "避免死锁与长事务")]),
 }
 
 
@@ -228,13 +228,13 @@ _TYPED = (
      "## 摘要\n只终止阻塞链的根会话,不批量杀会话。\n## 执行前提\n确认根会话不是批量作业。\n## 步骤\n按根会话 pid 终止。\n## 回退步骤\n无需回退。\n"),
     ("defects", "KD-0001.md", "---\nid: KD-0001\ntype: defect\ntitle: 某版本下统计信息收集偶发卡住\ntopics: [vacuum]\nsource: 厂商通告\n"
      "affected_versions: 505.1–505.2\nfixed_in: 505.2.1\nvendor_status: 已确认\n---\n## 摘要\n受影响版本升级到修复补丁。\n## 规避办法\n分批收集。\n"),
-    ("baselines", "BL-CBST-ACTIVE_SESSIONS.md", "---\nid: BL-CBST-ACTIVE_SESSIONS\ntype: baseline\ntitle: 活跃会话数基线\ntopics: [conn]\n"
-     "system: CBST\nmetric: active_sessions\nunit: 个\nwindow: 5 分钟\nvalue_kind: 瞬时值\n---\n## 摘要\n日间 20–40,批量窗口 80 以内。\n## 正常表现\n日间 20–40。\n"),
+    ("baselines", "BL-DEMOA-ACTIVE_SESSIONS.md", "---\nid: BL-DEMOA-ACTIVE_SESSIONS\ntype: baseline\ntitle: 活跃会话数基线\ntopics: [conn]\n"
+     "system: DEMOA\nmetric: active_sessions\nunit: 个\nwindow: 5 分钟\nvalue_kind: 瞬时值\n---\n## 摘要\n日间 20–40,批量窗口 80 以内。\n## 正常表现\n日间 20–40。\n"),
     ("product", "PD-0001.md", "---\nid: PD-0001\ntype: product\ntitle: 锁等待超时参数的行为\ntopics: [lock]\nsource: 产品文档 · 锁\n"
      "product: GaussDB 集中式\nversions: '>= 503'\n---\n## 摘要\n超时后语句报错退出,事务需应用侧回滚。\n"),
     ("wiki", "WK-0001.md", "---\nid: WK-0001\ntype: wiki\ntitle: 连接池打满的排查顺序\ntopics: [conn]\nsource: 内部 Wiki · 连接\n"
      "verification: 未验证\nas_of: '2025-06'\n---\n## 摘要\n先看连接来源分布,再看空闲事务。\n"),
-    ("profiles", "EP-CBST.md", "---\nid: EP-CBST\ntype: profile\ntitle: CBST 环境画像\nsystem: CBST\nproduct: GaussDB 集中式\n"
+    ("profiles", "EP-DEMOA.md", "---\nid: EP-DEMOA\ntype: profile\ntitle: DEMOA 环境画像\nsystem: DEMOA\nproduct: GaussDB 集中式\n"
      "version: 505.2.0\naliases: [og5]\n---\n## 摘要\n核心账务,日终批量 22:00 起。\n## 批量窗口\n22:00–02:00。\n"),
 )
 

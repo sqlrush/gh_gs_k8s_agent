@@ -87,6 +87,13 @@ def _emit_sql_appendix(m: _ReportModel) -> str:
 APPENDIX_PLAN_MAX = 2500
 
 
+# 模型另取的计划那一行的写法(2026-12-01 v1.5.6,Harbor E04)。_ACTUAL_MARK 与 common/explain_actual.py 同一个判据 ——
+# 这里不导入 common:有的测试只把本目录放上 sys.path 就导入 finalreport / appendix
+_MODEL_PLAN_HEAD = "- 执行计划（分析时另取的，不是这段时间里记下的那次执行%s）："
+_ESTIMATE_TAIL = "；是现在对这条 SQL 做的估算计划（EXPLAIN，没有执行）"
+_ACTUAL_MARK = "actual time="
+
+
 def _emit_plan(m: _ReportModel, sid: str) -> str:
     """这条语句的执行计划。
 
@@ -106,7 +113,9 @@ def _emit_plan(m: _ReportModel, sid: str) -> str:
                 % (hist.get("start_time") or "?", hist.get("db_time_ms") or "?", hist.get("rows") or "?"))
         plan = hist["plan"]
     elif str(plan).strip():
-        head = "- 执行计划："
+        # 2026-12-01 v1.5.6(Harbor E04):模型分析时另取的计划不是这段时间里那次执行;没有 actual 行的就是
+        # gaussdb-explain 现在做的估算 —— 不标明,读的人会当成当时的实际计划
+        head = _MODEL_PLAN_HEAD % ("" if _ACTUAL_MARK in str(plan) else _ESTIMATE_TAIL)
     else:
         why = hist.get("why") or "计划要实时连库；若语句已不在库里或权限不足，会取不到"
         return "- 执行计划：本次未取到（%s）。\n\n" % why

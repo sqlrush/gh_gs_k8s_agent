@@ -33,6 +33,7 @@ from common import kernel_funcs as kf  # noqa: E402
 from common import search_path as sp  # noqa: E402
 from common import schema_infer  # noqa: E402
 from common import syssql  # noqa: E402  —— 系统表判定(scan_plan 不对系统表出加索引建议)
+from common import plankind  # noqa: E402  —— 计划性质:现在的估算 / 当时实际执行的(2026-12-01 v1.5.6)
 from common import explain_actual as ea  # noqa: E402
 from common.grmp import statement as stmt  # noqa: E402
 from common.grmp.statement import (  # noqa: E402
@@ -217,10 +218,14 @@ def scan_plan(plan_text: str) -> list[Finding]:
 
 
 def explain_report(sql_text: str, plan: str, findings: list[Finding],
-                   source: str = "", notes: tuple = ()) -> str:
+                   source: str = "", notes: tuple = (), kind: str = "") -> str:
     sql_shown = sql_text if sql_text.strip() else "(未取到 SQL 文本)"
     out = ("## SQL\n\n" + render.code_block("sql", render.truncate(sql_shown, 2000)) +
            "\n## Execution Plan\n\n")
+    # 2026-12-01 v1.5.6(Harbor E04):计划性质写成一句人话放在最前 —— 原来只有「来源:EXPLAIN 模板(explain.plan_text)」,
+    # 模型没看懂这是现在做的估算,把它说成「当时实际执行的计划」
+    kind_line = plankind.line(kind)
+    out += kind_line + ("\n" if kind_line else "")      # 与「来源」隔一空行:渲染成两段,不并成一行
     if source:
         out += f"> 来源:{source}\n\n"
     out += render.code_block("", plan)
@@ -436,7 +441,7 @@ def _emit_history(args, fr, hist) -> int:
            else f"文本是归一化的(带 {fr.placeholders} 个占位符)")
     notes = (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果;{why},此刻 EXPLAIN 不了。"
              f"要看现在的估算计划或做调优,用 gaussdb-sqltune 按这个 id 调优(按列类型合成占位符值)。",)
-    return _emit(args, fr.sql, hist.plan, source, notes)
+    return _emit(args, fr.sql, hist.plan, source, notes, kind=plankind.ACTUAL_HISTORY)
 
 
 NORMALIZED_NEXT_SKILL = "gaussdb-sqltune"
@@ -480,7 +485,8 @@ def _emit_misplaced(args, runner, fr, conn, message: str) -> int:
         hist, hist_why = sqlfetch.history_plan(runner, int(args.sql_id))
         if hist is not None:
             return _emit(args, fr.sql, hist.plan, _history_source(args, hist),
-                         (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果。{why}",))
+                         (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果。{why}",),
+                         kind=plankind.ACTUAL_HISTORY)
         why += f"SQL 历史里也没有这条的执行计划({hist_why})。"
     else:
         why += "按 --sql-id 调用时可以改看 SQL 历史里记下的真实执行计划。"
@@ -488,7 +494,17 @@ def _emit_misplaced(args, runner, fr, conn, message: str) -> int:
     return 2
 
 
-def _emit(args, sql_text: str, plan: str, source: str, notes: tuple) -> int:
+def _plan_kind(source: str, analyzed: bool, kind: str) -> str:
+    """计划性质(common/plankind.py):调用方给了就用(SQL 历史里的 = 当时实际执行的);运行态计划;
+    否则是现在做的 EXPLAIN —— 真 ANALYZE 了是「现在实际执行一次」,没有就是估算。"""
+    if kind:
+        return kind
+    if source.startswith("gs_get_explain"):
+        return plankind.RUNTIME_NOW
+    return plankind.of_explain(analyzed)
+
+
+def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "") -> int:
     try:
         # 要了 --analyze 却拿到估算计划(现场脚本按行方只读要求固定关闭 ANALYZE):来源行与说明都要写明。
         # 只对 EXPLAIN 那几条来源判——gs_get_explain 的运行态计划本来就不是 ANALYZE 的产物。
@@ -496,14 +512,16 @@ def _emit(args, sql_text: str, plan: str, source: str, notes: tuple) -> int:
         if args.analyze and not analyzed and source.startswith("EXPLAIN"):
             source += ";ANALYZE 未生效,这是估算计划"
             notes = tuple(notes) + (ea.FIELD_ANALYZE_OFF_NOTE,)
+        kind = _plan_kind(source, analyzed, kind)
         findings = scan_plan(plan)
         if args.format == "json":
-            print(json.dumps({"sql": sql_text, "plan": plan, "source": source, "analyzed": analyzed,
-                              "notes": list(notes),
-                              "findings": [f.__dict__ for f in findings]},
+            # 2026-12-01 v1.5.6:加 plan_kind / plan_kind_text(只增不减)
+            print(json.dumps(dict({"sql": sql_text, "plan": plan, "source": source, "analyzed": analyzed,
+                                   "notes": list(notes),
+                                   "findings": [f.__dict__ for f in findings]}, **plankind.fields(kind)),
                              ensure_ascii=False, indent=2))
         else:
-            print(explain_report(sql_text, plan, findings, source=source, notes=notes), end="")
+            print(explain_report(sql_text, plan, findings, source=source, notes=notes, kind=kind), end="")
         return 0
     except (ValueError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)

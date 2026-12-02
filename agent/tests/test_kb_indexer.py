@@ -10,18 +10,18 @@ sys.path.insert(0, str(_ROOT))
 
 from common.kb import cases as kbcases, graphfiles as gf, indexer, store_graph as sg, store_sqlite, text as kbtext  # noqa: E402
 
-CASE_ID = "S1-20250224-CBST-偶现单条update慢"
+CASE_ID = "S1-20250224-DEMOA-偶现单条update慢"
 CASE = f"""---
 id: {CASE_ID}
 title: 偶现单条 update 走索引耗时 3s
-system: CBST
+system: DEMOA
 occurred_at: 2025-02-24
 engine: gaussdb
 severity: S1
 primary_factor: autovacuum 尾部空页回收持 8 级锁与 DML 互相 cancel
 conclusion: 已确认
 source: sources/report.v1.docx#前言
-objects: [cbst.cosp_asyn_task_dtl, autovacuum_vacuum_threshold]
+objects: [demoa.async_task_dtl, autovacuum_vacuum_threshold]
 signals: [单条 update 偶发秒级, autovacuum 频繁触发]
 rules: [GS-VAC-002]
 ---
@@ -30,7 +30,7 @@ rules: [GS-VAC-002]
 ## 判断
 autovacuum 检测到表尾部空页时触发 page 回收,持 8 级锁,与 DML 互相 cancel。
 ## 处置
-针对 cbst.cosp_asyn_task_dtl 小表调大 autovacuum_vacuum_threshold。
+针对 demoa.async_task_dtl 小表调大 autovacuum_vacuum_threshold。
 ## 复发标志
 单条 update 偶发 3s 且该表 autovacuum 次数异常高。
 """
@@ -84,7 +84,7 @@ def _fixture_kb(tmp_path: pathlib.Path) -> pathlib.Path:
     for sub in ("cases", "graph", "rules", "guides", "inbox/tickets-q1/items"):
         (tmp_path / sub).mkdir(parents=True, exist_ok=True)
     (tmp_path / "cases" / f"{CASE_ID}.md").write_text(CASE, encoding="utf-8")
-    (tmp_path / "graph" / "cbst.yaml").write_text(TRIPLES, encoding="utf-8")
+    (tmp_path / "graph" / "demoa.yaml").write_text(TRIPLES, encoding="utf-8")
     (tmp_path / "rules" / "vacuum.yaml").write_text(RULES, encoding="utf-8")
     (tmp_path / "guides" / "vacuum.md").write_text(GUIDE, encoding="utf-8")
     (tmp_path / "inbox" / "tickets-q1" / "items" / "T-100.md").write_text(
@@ -132,11 +132,11 @@ def test_build_graph_adds_case_nodes_and_involves_edges(tmp_path):
     nodes, edges, vectors = indexer.build_graph(cases, triples, "2026.09")
     by_id = {n.id: n for n in nodes}
     assert f"case:{CASE_ID}" in by_id and by_id[f"case:{CASE_ID}"].kind == "case"
-    assert "object:cbst.cosp_asyn_task_dtl" in by_id and by_id["object:cbst.cosp_asyn_task_dtl"].kind == "object"
+    assert "object:demoa.async_task_dtl" in by_id and by_id["object:demoa.async_task_dtl"].kind == "object"
     assert "guc:autovacuum_vacuum_threshold" in by_id
     assert "clause:GS-VAC-002" in by_id
     rels = {(e.src, e.rel, e.dst) for e in edges}
-    assert (f"case:{CASE_ID}", "involves", "object:cbst.cosp_asyn_task_dtl") in rels
+    assert (f"case:{CASE_ID}", "involves", "object:demoa.async_task_dtl") in rels
     assert (f"case:{CASE_ID}", "references", "clause:GS-VAC-002") in rels
     assert any(e.rel == "handled_by" for e in edges)
     sym = next(v for v in vectors if v.kind == "symptom")
@@ -146,7 +146,7 @@ def test_build_graph_adds_case_nodes_and_involves_edges(tmp_path):
 
 def test_build_graph_drops_rejected(tmp_path):
     kb = _fixture_kb(tmp_path)
-    (kb / "graph" / "cbst.yaml").write_text(TRIPLES.replace("confidence: 1.0\n  source: cases/" + CASE_ID + ".md#处置",
+    (kb / "graph" / "demoa.yaml").write_text(TRIPLES.replace("confidence: 1.0\n  source: cases/" + CASE_ID + ".md#处置",
                                                             "confidence: 1.0\n  status: rejected\n  source: cases/" + CASE_ID + ".md#处置"),
                                             encoding="utf-8")
     cases, _ = kbcases.load_cases(kb)
@@ -158,7 +158,7 @@ def test_build_graph_drops_rejected(tmp_path):
 def test_build_graph_carries_status_onto_edges(tmp_path):
     """status 必须随边进图:路径查询靠它挡候选边。手工把候选边写成 1.0 时,置信度已经区分不出来了。"""
     kb = _fixture_kb(tmp_path)
-    (kb / "graph" / "cbst.yaml").write_text(TRIPLES.replace("confidence: 1.0\n  source: cases/" + CASE_ID + ".md#处置",
+    (kb / "graph" / "demoa.yaml").write_text(TRIPLES.replace("confidence: 1.0\n  source: cases/" + CASE_ID + ".md#处置",
                                                             "confidence: 1.0\n  status: candidate\n  source: cases/" + CASE_ID + ".md#处置"),
                                             encoding="utf-8")
     cases, _ = kbcases.load_cases(kb)
@@ -216,7 +216,7 @@ def test_run_index_end_to_end(tmp_path):
         assert indexer.read_state(kb)["docs_indexed"] == 4
 
         # 词法:按发现里的对象名命中案例
-        hits = pg.search_chunks_lexical(kbtext.query_tokens("cbst.cosp_asyn_task_dtl"), kinds=["case"])
+        hits = pg.search_chunks_lexical(kbtext.query_tokens("demoa.async_task_dtl"), kinds=["case"])
         assert hits and hits[0].doc_id == f"case:{CASE_ID}"
         # 向量:靠近 [1,0,0,0] 的是含 update 的块
         vhits = pg.search_chunks_vector([1, 0, 0, 0], k=3)

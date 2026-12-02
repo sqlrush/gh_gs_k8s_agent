@@ -66,6 +66,8 @@ spec:
           env:
             - {name: GSDB_USER_ID, value: "${USER_ID}"}
             - {name: KB_CLIP_RECEIVER, value: "1"}
+            # 网关的上传页(v1.5.6,gateway/kbupload.py):kb.py health 据此在「收件目录」旁边写出上传入口
+            - {name: GSDB_KB_UPLOAD_PAGE, value: /kb-import/upload}
             - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
             - {name: OPENCODE_SERVER_PASSWORD, valueFrom: {secretKeyRef: {name: pod-auth-${USER_ID}, key: OPENCODE_SERVER_PASSWORD}}}
             # 凭据不在这个容器:模型经凭据代理(同 Pod 的 credproxy 容器),中间件经它的套接字

@@ -47,7 +47,7 @@ def test_public_is_not_system():
     assert not sysobjects.is_system_schema("public")
 
 
-@pytest.mark.parametrize("name", ["cbst", "gsbench", "gaussdb", "demo_shop", "kf_gauss", "app1"])
+@pytest.mark.parametrize("name", ["demoa", "gsbench", "gaussdb", "demo_shop", "kf_gauss", "app1"])
 def test_user_schemas_are_not_system(name):
     assert not sysobjects.is_system_schema(name)
 

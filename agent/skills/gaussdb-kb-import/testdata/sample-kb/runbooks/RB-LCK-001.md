@@ -4,7 +4,7 @@ type: runbook
 title: 阻塞链处置:定位根会话并交应用方处理
 topics:
 - lock
-source: sources/CBST-运维手册-v3.docx#4.2
+source: sources/DEMOA-运维手册-v3.docx#4.2
 verification: 已验证
 applies:
   product: GaussDB 集中式

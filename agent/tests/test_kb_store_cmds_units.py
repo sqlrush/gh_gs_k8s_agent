@@ -33,19 +33,19 @@ _qspec = importlib.util.spec_from_file_location(
 kbq = importlib.util.module_from_spec(_qspec)
 _qspec.loader.exec_module(kbq)
 
-CASE_ID = "S1-20250224-CBST-偶现单条update慢"
+CASE_ID = "S1-20250224-DEMOA-偶现单条update慢"
 CASE = f"""---
 id: {CASE_ID}
 title: 偶现单条 update 走索引耗时 3s
-system: CBST
+system: DEMOA
 occurred_at: 2025-02-24
 conclusion: 已确认
 source: sources/report.v1.docx#前言
-objects: [cbst.cosp_asyn_task_dtl]
+objects: [demoa.async_task_dtl]
 signals: [autovacuum 频繁触发]
 ---
 ## 现场
-业务偶现单条 update 耗时 3s,cbst.cosp_asyn_task_dtl 的 autovacuum 次数异常高。
+业务偶现单条 update 耗时 3s,demoa.async_task_dtl 的 autovacuum 次数异常高。
 ## 判断
 autovacuum 持 8 级锁。
 ## 处置
@@ -81,7 +81,7 @@ def _kb(tmp_path, kb_yaml="embeddings: {source: none}\n") -> pathlib.Path:
     for sub in ("cases", "graph"):
         (d / sub).mkdir(exist_ok=True)
     (d / "cases" / f"{CASE_ID}.md").write_text(CASE, encoding="utf-8")
-    (d / "graph" / "cbst.yaml").write_text(TRIPLES, encoding="utf-8")
+    (d / "graph" / "demoa.yaml").write_text(TRIPLES, encoding="utf-8")
     (d / "kb.yaml").write_text(kb_yaml, encoding="utf-8")
     return d
 
@@ -127,7 +127,7 @@ def test_runtime_reads_the_index_from_a_read_only_mount(tmp_path, capsys):
     for p in [d] + [x for x in d.rglob("*") if x.is_dir()]:
         p.chmod(0o555)
     try:
-        rc = kbq.cmd_query(_ns(d, q="autovacuum 次数异常高 cbst.cosp_asyn_task_dtl"))
+        rc = kbq.cmd_query(_ns(d, q="autovacuum 次数异常高 demoa.async_task_dtl"))
         out = capsys.readouterr().out
         assert rc == 0 and "模式:向量库+图文件" in out and f"{CASE_ID}" in out
     finally:
@@ -147,7 +147,7 @@ def test_legacy_store_pg_in_kb_yaml_is_ignored_with_a_hint(tmp_path, capsys):
 
 
 def test_query_in_file_mode_renders_hits_and_exits_zero(tmp_path, capsys):
-    rc = kbq.cmd_query(_ns(_kb(tmp_path), q="autovacuum 次数异常高 cbst.cosp_asyn_task_dtl"))
+    rc = kbq.cmd_query(_ns(_kb(tmp_path), q="autovacuum 次数异常高 demoa.async_task_dtl"))
     out = capsys.readouterr().out
     assert rc == 0, out
     assert "模式:文件(" in out
@@ -246,3 +246,16 @@ def test_health_prints_the_upload_inbox_dir(tmp_path, capsys, monkeypatch):
     kbq.cmd_health(_ns(d))
     out = capsys.readouterr().out
     assert "收件目录" in out and str(d / "inbox" / "uploads") in out
+    assert "上传入口" not in out, "只装技能包、没有网关的环境:不编一个不存在的上传入口"
+
+
+def test_health_names_the_upload_entrance_where_the_gateway_provides_one(tmp_path, capsys, monkeypatch):
+    """网关管理的部署(容器版、Fuyao 沙箱)给导入环境设 GSDB_KB_UPLOAD_PAGE:「收件目录」下一行说清上传入口在哪
+    (2026-12-01 鲲鹏现场:模型让用户「通过界面上传」,可界面上没有这个入口)。"""
+    monkeypatch.delenv("GSDB_KB_INBOX", raising=False)
+    monkeypatch.setenv("GSDB_KB_UPLOAD_PAGE", "/kb-import/upload")
+    d = _kb(tmp_path)
+    kbq.cmd_health(_ns(d))
+    lines = capsys.readouterr().out.splitlines()
+    at = next(i for i, ln in enumerate(lines) if ln.startswith("收件目录"))
+    assert lines[at + 1].startswith("上传入口") and "「上传文件」按钮" in lines[at + 1] and "/kb-import/upload" in lines[at + 1]

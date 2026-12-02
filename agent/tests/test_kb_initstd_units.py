@@ -18,7 +18,7 @@ DRAFT = {
     "item_id": "ITSM-2026-000108",
     "title": "跑批期间 CPU 占用 80% 以上",
     "occurred_at": "2026年01月08日",
-    "system": "F-CIIS",
+    "system": "DEMOC",
     "severity": "S2",
     "conclusion": "已确认",
     "现场": "2026年01月08日业务执行跑批过程中 CPU 占用 80% 以上。",
@@ -26,8 +26,8 @@ DRAFT = {
     "处置": "应急查杀长事务语句；降低跑批 QPS 并发量。",
     "复发标志": "跑批时段 CPU > 80% 且存在 20 分钟以上长事务。",
 }
-META = {"source": "【2026-01-08】某行CIIS CPU使用率高问题分析报告.docx#p1",
-        "source_file": "【2026-01-08】某行CIIS CPU使用率高问题分析报告.docx",
+META = {"source": "【2026-01-08】某行DEMOC CPU使用率高问题分析报告.docx#p1",
+        "source_file": "【2026-01-08】某行DEMOC CPU使用率高问题分析报告.docx",
         "source_kind": "docx", "extracted_by": "script"}
 
 
@@ -84,7 +84,7 @@ def test_render_produces_the_fixed_six_element_layout():
     fm, sections = initstd.parse_std(text)
     assert fm["std_version"] == initstd.STD_VERSION
     assert fm["occurred_at"] == "2026-01-08"           # 归一过
-    assert fm["system"] == "F-CIIS" and fm["source"] == META["source"]
+    assert fm["system"] == "DEMOC" and fm["source"] == META["source"]
     assert list(sections) == list(initstd.SECTIONS)     # 段名与顺序固定
     assert sections["现场"].startswith("2026年01月08日业务执行")
 
@@ -125,9 +125,9 @@ def test_conclusion_defaults_to_the_cautious_value_and_rejects_junk():
 
 
 def test_objects_and_signals_are_optional_lists():
-    text = initstd.render_std({**DRAFT, "objects": ["cbst.t1"], "signals": ["CPU>80%"]}, META)
+    text = initstd.render_std({**DRAFT, "objects": ["demoa.t1"], "signals": ["CPU>80%"]}, META)
     fm, _ = initstd.parse_std(text)
-    assert fm["objects"] == ["cbst.t1"] and fm["signals"] == ["CPU>80%"]
+    assert fm["objects"] == ["demoa.t1"] and fm["signals"] == ["CPU>80%"]
     fm2, _ = initstd.parse_std(initstd.render_std(DRAFT, META))
     assert fm2["objects"] == [] and fm2["signals"] == []
 
@@ -169,7 +169,7 @@ def test_ingest_block_has_no_frontmatter_so_the_splitter_survives():
     assert block.startswith("# ")
     for k in ("现场", "判断", "处置", "复发标志"):
         assert "## " + k in block
-    assert "- system: F-CIIS" in block and "- occurred_at: 2026-01-08" in block
+    assert "- system: DEMOC" in block and "- occurred_at: 2026-01-08" in block
 
 
 def test_ingest_file_joins_blocks_with_the_separator_ingest_expects():

@@ -51,7 +51,7 @@ def test_kernel_and_tool_queries_on_system_objects_are_system(sql):
     "SELECT round(?::numeric, ?)",                                           # 只调内置函数:不是内核的
     "SELECT * FROM my_report(?)",                                            # 业务的集合返回函数
     "SELECT * FROM orders WHERE note = 'copied from pg_class'",              # 常量里的 from 不算
-    "WITH t AS (SELECT * FROM pg_class) SELECT * FROM t JOIN cbst.acct a ON a.id = t.oid",
+    "WITH t AS (SELECT * FROM pg_class) SELECT * FROM t JOIN demoa.acct a ON a.id = t.oid",
     # 2026-11-04 收紧之后仍然是业务 SQL 的:宁可多列一行,也不把行方的语句藏掉
     "SELECT nextval(?)",                                                     # 取业务序列
     "SELECT calc_bonus(?)",                                                  # 不带 schema 的业务函数
@@ -79,7 +79,7 @@ def test_anything_touching_user_objects_or_not_clearly_kernel_is_kept(sql):
     # 运维管理
     ("CREATE DATABASE release_wl_e2e", syssql.KIND_ADMIN), ("DROP DATABASE x", syssql.KIND_ADMIN),
     ("CREATE USER wl_reader PASSWORD ?", syssql.KIND_ADMIN), ("GRANT SELECT ON fl.t TO r", syssql.KIND_ADMIN),
-    ("ANALYZE fl.orders", syssql.KIND_ADMIN), ("vacuum full cbst.acct, pg_class", syssql.KIND_ADMIN),
+    ("ANALYZE fl.orders", syssql.KIND_ADMIN), ("vacuum full demoa.acct, pg_class", syssql.KIND_ADMIN),
     ("ANALYZE;", syssql.KIND_ADMIN), ("CHECKPOINT", syssql.KIND_ADMIN),
     ("EXPLAIN SELECT * FROM fl.orders WHERE id = ?", syssql.KIND_ADMIN),        # explain / sqltune 技能发的
     # 数据字典:A 兼容视图没有 pg_ / gs_ 前缀(名单来自官方文档 common/sysdict.py)
@@ -163,7 +163,7 @@ def test_screen_does_not_report_system_rows_beyond_the_ranking_it_needed():
 def test_cut_rows_are_resolved_with_the_full_text():
     cut = "SELECT a.x, b.y FROM dbe_perf.statement a JOIN dbe_pe"
     whole = {"7": "SELECT a.x, b.y FROM dbe_perf.statement a JOIN dbe_perf.statement_history b ON a.x = b.x",
-             "8": "SELECT a.x, b.y FROM dbe_perf.statement a JOIN cbst.acct b ON a.x = b.x"}
+             "8": "SELECT a.x, b.y FROM dbe_perf.statement a JOIN demoa.acct b ON a.x = b.x"}
     asked = []
 
     def full(sid):
@@ -278,7 +278,7 @@ def test_verdicts_from_full_text_are_cached_and_reused(tmp_path):
     def full(sid):
         asked.append(sid)
         return {"1": cut + "dbe_perf.statement_history b ON a.x = b.x",
-                "2": cut + "cbst.acct b ON a.x = b.x"}[sid]
+                "2": cut + "demoa.acct b ON a.x = b.x"}[sid]
 
     first = _screen([_Row("1", cut), _Row("2", cut)], shown_chars=len(cut), full_text=full,
                     cache=syssql.VerdictCache(path))

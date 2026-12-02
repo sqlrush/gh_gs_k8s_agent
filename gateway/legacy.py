@@ -13,12 +13,15 @@
   HTML 解析器会把它归进 head,行为与写在 head 里一致(dsh-docker 的兼容版同样做法,真 Chromium 108 上验过)。
 - 同源外链、不内联:opencode 的 CSP 是 ``script-src 'self'`` 加一个固定 hash,内联脚本会被浏览器拦下。
 - 关:``GATEWAY_LEGACY_COMPAT=0``(默认开)。
+
+v1.5.6 起同一处还给**知识库导入环境**的对话页插「上传文件」按钮的引用(gateway/kbupload.py,与这个开关无关):
+``inject`` 收一组标签,按顺序插在同一个位置,兼容补丁在前。
 """
 from __future__ import annotations
 
 import pathlib
 import re
-from typing import Optional
+from typing import Optional, Sequence
 
 SCRIPT_PATH = "/__agent/legacy-compat.js"
 TAG = ('<script src="%s"></script>' % SCRIPT_PATH).encode("ascii")
@@ -46,9 +49,10 @@ def applies(method: str, status: int, content_type: Optional[str], content_encod
     return (content_encoding or "identity").strip().lower() in ("", "identity")
 
 
-def inject(html: bytes) -> bytes:
-    """在第一个 ``<head>`` 标签前插一行引用;没有 head 就插在 doctype 之后(再没有就放最前)。已经有了不重复插。"""
-    if SCRIPT_PATH.encode("ascii") in html:
+def inject(html: bytes, tags: Sequence[bytes] = (TAG,)) -> bytes:
+    """在第一个 ``<head>`` 标签前插引用(一个标签一行);没有 head 就插在 doctype 之后(再没有就放最前)。已经有了的不重复插。"""
+    todo = [t for t in tags if t not in html]
+    if not todo:
         return html
     m = _HEAD.search(html)
     if m:
@@ -56,4 +60,4 @@ def inject(html: bytes) -> bytes:
     else:
         d = _DOCTYPE.match(html)
         at = d.end() if d else 0
-    return html[:at] + TAG + b"\n" + html[at:]
+    return html[:at] + b"".join(t + b"\n" for t in todo) + html[at:]

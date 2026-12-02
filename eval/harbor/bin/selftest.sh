@@ -5,7 +5,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export PATH="$HOME/.orbstack/bin:$PATH"
-IMAGE=${EVAL_IMAGE:-gsdb-eval-runtime:v1.5.5-rc1}
+IMAGE=${EVAL_IMAGE:-gsdb-eval-runtime:v1.5.5}
 CRED_DIR=${EVAL_CRED_DIR:-$HOME/.config/gsdb-eval}
 "$ROOT/bin/sync_lib.sh" >/dev/null
 

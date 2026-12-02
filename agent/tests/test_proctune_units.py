@@ -263,3 +263,20 @@ def test_proctune_collect_filters_catalog_rows_by_procedure_schema():
     ev = evidence.collect(_R(), None, "select 1 from t", False, schema="billing")
     assert [t.schema for t in ev.tables] == ["billing"] and [i.name for i in ev.indexes] == ["i_billing"]
     assert len(ev.columns) == 1
+
+
+def test_evidence_report_says_the_plan_is_an_estimate_made_now():
+    """计划性质(2026-12-01 v1.5.6,Harbor E04):与 explain / sqltune 同一句写法,写在计划上方。"""
+    evidence = _load_proctune_evidence()
+
+    class _R:
+        def run(self, script, values=None):
+            if script == evidence.DB_VERSION_SCRIPT:
+                return [{"version": "openGauss 5.0.3"}]
+            if script.endswith("plan_text"):
+                return [{"QUERY PLAN": "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)"}]
+            return []
+
+    rep = evidence.evidence_report(evidence.collect(_R(), None, "SELECT 1", False))
+    assert ("## Execution Plan\n\n> 计划性质：这是现在对这条 SQL 做的估算计划（EXPLAIN，没有执行），"
+            "不是当时实际执行的计划。\n") in rep

@@ -42,7 +42,7 @@ def _xlsx(path: pathlib.Path, headers, rows, inline=False):
 
 
 HEADERS = ["工单号", "标题", "业务系统", "发生时间", "问题描述", "处理过程", "解决方案", "处理人"]
-ROW = ["ITSM-2026-018823", "偶现单条update慢", "CBST", "2025-02-24",
+ROW = ["ITSM-2026-018823", "偶现单条update慢", "DEMOA", "2025-02-24",
        "业务偶现单条update耗时3s", "查 autovacuum 日志", "调大 autovacuum_vacuum_threshold", "张三 13812345678"]
 
 
@@ -88,7 +88,7 @@ def test_rows_to_items_builds_markdown_with_sections_and_locator():
     assert "## 问题描述\n\n业务偶现单条update耗时3s" in it.text
     assert "## 解决方案\n\n调大 autovacuum_vacuum_threshold" in it.text
     assert "## 原始字段\n\n- 处理人: 张三 13812345678" in it.text     # 未映射的列不丢
-    assert it.fields["业务系统"] == "CBST"
+    assert it.fields["业务系统"] == "DEMOA"
 
 
 def test_rows_without_id_get_row_number():
@@ -104,11 +104,11 @@ def test_split_text_items():
 
 
 def test_redact_patterns_but_keep_object_names():
-    text = "DBA 张三 13812345678 邮箱 a.b@bank.com 在 10.20.30.40 上查 cbst.cosp_asyn_task_dtl,证件 11010119900101123X"
+    text = "DBA 张三 13812345678 邮箱 a.b@bank.com 在 10.20.30.40 上查 demoa.async_task_dtl,证件 11010119900101123X"
     out, n = ingest.redact(text)
     assert n == 4
     assert "<手机号>" in out and "<邮箱>" in out and "<IP>" in out and "<证件号>" in out
-    assert "cbst.cosp_asyn_task_dtl" in out
+    assert "demoa.async_task_dtl" in out
 
 
 def test_write_items_frontmatter_and_redaction(tmp_path):

@@ -21,6 +21,7 @@ import wdr_topsql
 from appendix import _emit_next_steps, _emit_quarantine_md, _emit_sql_appendix
 from interp import PRIORITIES
 from model import DIM_DBSTAT, DIM_LOADPROFILE, DIM_TOPSQL, DIM_WAITS
+from util import minutes_text
 
 LOAD_DIMS = (DIM_LOADPROFILE, DIM_DBSTAT, DIM_WAITS)     # ① 负载画像里的表
 CULPRIT_DIMS = (DIM_TOPSQL,)                             # ② 问题与元凶里的表
@@ -109,8 +110,8 @@ def demote(text: str) -> str:
 def _head(m) -> str:
     w = m.window
     out = "# WDR 报告 — %s%s\n\n" % (m.conn, " (%s)" % m.target if m.target else "")
-    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s 分钟，scope=%s node=%s\n\n"
-            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, w.duration_min, w.scope, w.node))
+    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s，scope=%s node=%s\n\n"
+            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, minutes_text(w.duration_min), w.scope, w.node))
     out += "总体状态 %s  驱动：%s\n\n" % (m.overall.label(), m.driver)
     out += "判断校验 %s\n\n" % m.badge
     if m.summary:
@@ -142,10 +143,16 @@ def _finding(m, f) -> str:
     return out + "\n"
 
 
+def cut_fulltext(m, t) -> List[str]:
+    """Top SQL 表里被截断的前几条的全文(2026-12-01 v1.5.6 Harbor A12:读的人别按截断的片段去猜语句)。"""
+    return wdr_topsql.report_fulltext(t.rows, m.sql_texts or {}) if t.title == DIM_TOPSQL else []
+
+
 def _culprit_section(m, culprit: list) -> str:
     out = "## ② 问题与元凶\n\n"
     for t in culprit:
-        out += _table(t) + _chart(t)
+        lines = cut_fulltext(m, t)
+        out += _table(t) + _chart(t) + ("\n".join(lines) + "\n\n" if lines else "")
     if not m.findings:
         out += "无确定性发现被解读。\n\n"
     for f in m.findings:
@@ -183,8 +190,8 @@ def _nothing_collected(m) -> str:
     """一维都没取到:实例级一句话 + 「无法查询的部分」,不出空的维度表、空的发现(2026-12-01 v1.5.5 N1)。"""
     w = m.window
     out = "# WDR 报告 — %s%s\n\n" % (m.conn, " (%s)" % m.target if m.target else "")
-    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s 分钟，scope=%s node=%s\n\n"
-            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, w.duration_min, w.scope, w.node))
+    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s，scope=%s node=%s\n\n"
+            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, minutes_text(w.duration_min), w.scope, w.node))
     return out + wdr_degrade.NOTHING_COLLECTED + "\n\n" + wdr_degrade.block(m.unavailable_text)
 
 

@@ -16,6 +16,7 @@ import planrules
 from sqlfetch import sql_fetch
 
 from common import access
+from common import plankind
 
 PLAN_SCRIPT = "explain.plan_from_history"     # 已在白名单(20261022 增量),explain 按 id 看历史计划用的同一条
 _MARK = {"warn": "🟠", "info": "ℹ️"}
@@ -51,6 +52,7 @@ def render(sql_id: str, sql: str, rec: dict, conn, found: list) -> str:
            "索引建议没有经过假设索引验证 —— 给方向,落地前由 DBA 在「%s」上核对。" % (target, src, src, target, target),
            "", "## SQL", "", "```sql", sql.strip(), "```", "",
            "## 当时真实执行的计划", "",
+           plankind.line(plankind.ACTUAL_HISTORY),     # 计划性质(2026-12-01 v1.5.6,各技能同一个写法;行尾换行 = 与下一段隔一空行)
            "%s 那次执行,耗时 %s ms,返回 %s 行。" % (rec.get("start_time") or "?", rec.get("db_time_ms") or "?",
                                                 rec.get("n_returned_rows") or "?"),
            "", "```", rec["query_plan"], "```", "", "## 计划里看到的问题", ""]

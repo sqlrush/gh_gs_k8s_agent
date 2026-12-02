@@ -743,3 +743,29 @@ def test_stale_tables_turn_into_an_analyze_request():
     finally:
         sqltune.catalog.from_evidence = orig
     assert got == [("stale_stats", {"tables": "gmag.np_due_bill", "detail": "gmag.np_due_bill:冻结页数与实时页数偏离 10.9%"})]
+
+
+# --- 计划性质(2026-12-01 v1.5.6,Harbor E04:现在的估算计划被说成当时实际执行的计划) -------------
+
+def test_evidence_report_says_the_plan_is_an_estimate_made_now():
+    ev = evidence.Evidence(sql="SELECT 1", version="og", plan="Seq Scan on t", analyzed=False)
+    assert ("## Execution Plan\n\n> 计划性质：这是现在对这条 SQL 做的估算计划（EXPLAIN，没有执行），"
+            "不是当时实际执行的计划。\n") in evidence.evidence_report(ev)
+
+
+def test_evidence_report_analyzed_plan_is_not_the_past_execution():
+    ev = evidence.Evidence(sql="SELECT 1", version="og", plan="Seq Scan on t (actual time=0.01..0.02 rows=1 loops=1)",
+                           analyzed=True)
+    rep = evidence.evidence_report(ev)
+    assert "> 计划性质：这是现在把这条 SQL 实际执行一次得到的计划（EXPLAIN ANALYZE），不是当时那次执行的计划。" in rep
+
+
+def test_history_tune_says_the_plan_is_what_actually_ran():
+    from types import SimpleNamespace
+    import history_tune
+    conn = SimpleNamespace(database="appdb", exec_database="postgres")
+    rec = {"query_plan": "Hash Join  (actual time=1..2 rows=10 loops=1)", "start_time": "2026-12-01 00:52:10",
+           "db_time_ms": "2380", "n_returned_rows": "10"}
+    out = history_tune.render("2903901246", "select 1", rec, conn, [])
+    assert ("## 当时真实执行的计划\n\n> 计划性质：这是当时实际执行的计划（取自 SQL 执行历史）。\n\n"
+            "2026-12-01 00:52:10 那次执行") in out

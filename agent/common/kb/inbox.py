@@ -6,6 +6,10 @@
 同名文件——前端可能已经传上来了,用户只是照着自己电脑上的路径说。
 
 收件目录:$GSDB_KB_INBOX,没设就是 <kb>/inbox/uploads(平台把上传落到别处时用环境变量指过去)。
+
+上传入口(v1.5.6):网关管理的部署(容器版、Fuyao 沙箱)由网关给导入环境注入 $GSDB_KB_UPLOAD_PAGE(上传页的地址,
+/kb-import/upload),导入环境的对话页上还有一个「上传文件」按钮。有它时说明里直接指到这个入口;只装技能包、没有网关的
+环境没有它,照旧笼统地说「平台的上传功能」—— opencode 对话框里的「+」只是给消息附图片 / PDF,不会把文件落进收件目录。
 """
 from __future__ import annotations
 
@@ -15,6 +19,8 @@ import re
 from typing import List, Optional, Sequence
 
 ENV_INBOX = "GSDB_KB_INBOX"
+ENV_UPLOAD_PAGE = "GSDB_KB_UPLOAD_PAGE"
+_PAGE_RE = re.compile(r"/[A-Za-z0-9/_.-]{1,200}")
 
 # 盘符 / UNC / ~ 开头 / macOS 用户目录 / Linux 桌面目录:都是「用户自己电脑上」的形状。
 _LOCAL_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|/Users/|/home/[^/]+/(?:Desktop|Downloads|Documents|桌面|下载|文档)/)")
@@ -34,6 +40,28 @@ def inbox_dir(kb: pathlib.Path) -> pathlib.Path:
     if env:
         return pathlib.Path(env).expanduser()
     return pathlib.Path(kb) / "inbox" / "uploads"
+
+
+def upload_page() -> str:
+    """网关的上传页地址(以 / 开头的站内路径);没有网关、或值不像路径时返回空串。"""
+    page = (os.environ.get(ENV_UPLOAD_PAGE) or "").strip()
+    return page if _PAGE_RE.fullmatch(page) and ".." not in page else ""
+
+
+def upload_hint() -> str:
+    """告诉用户怎么把电脑上的文件传进收件目录的一句话;没有网关的上传页时返回空串。"""
+    page = upload_page()
+    if not page:
+        return ""
+    # 口径(2026-12-01 定):先说按钮;按钮看不到时才给上传页地址。上传接口的路径与端口不出现在给用户看的文字里
+    return ("对话页右下角的「上传文件」按钮(按钮看不到时,在浏览器打开本系统地址加 %s);只给知识库管理员,"
+            "可多选、可拖拽,传完页面上会给出沙箱内路径" % page)
+
+
+def how_to_upload() -> str:
+    """缺文件时的说法:有网关的上传页就指到它,没有就按平台的上传功能说。"""
+    hint = upload_hint()
+    return ("请用户用%s把文件传上来" % hint) if hint else "用平台的上传功能,或请平台管理员放到该目录"
 
 
 def candidate_dirs(kb: pathlib.Path, cwd: Optional[pathlib.Path] = None) -> List[pathlib.Path]:
@@ -62,7 +90,7 @@ def missing_file_message(path_text: str, kb: pathlib.Path, cwd: Optional[pathlib
     lines = ["文件不存在:%s" % path_text]
     if looks_local(path_text):
         lines.append("本 skill 运行在沙箱里,只能读沙箱内的文件;这是你本机上的路径,沙箱访问不到。")
-        lines.append("请先把文件上传到沙箱的收件目录 %s(用对话界面的上传功能,或请平台管理员放到该目录),再用沙箱内路径重跑:" % box)
+        lines.append("请先把文件上传到沙箱的收件目录 %s(%s),再用沙箱内路径重跑:" % (box, how_to_upload()))
     else:
         lines.append("沙箱里没有这个路径。知识库的收件目录是 %s,上传的文件放到这里后用沙箱内路径重跑:" % box)
     lines.append("  python3 kb.py ingest %s" % (box / name))
@@ -73,4 +101,5 @@ def missing_file_message(path_text: str, kb: pathlib.Path, cwd: Optional[pathlib
     return "\n".join(lines)
 
 
-__all__ = ["ENV_INBOX", "looks_local", "basename", "inbox_dir", "candidate_dirs", "find_same_name", "missing_file_message"]
+__all__ = ["ENV_INBOX", "ENV_UPLOAD_PAGE", "looks_local", "basename", "inbox_dir", "upload_page", "upload_hint",
+           "how_to_upload", "candidate_dirs", "find_same_name", "missing_file_message"]

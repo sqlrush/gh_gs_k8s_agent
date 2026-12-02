@@ -11,7 +11,7 @@ sys.path.insert(0, str(_ROOT / "docker"))
 
 import kbcatalog  # noqa: E402
 
-CID = "S2-20250908-CBST-灌数未ANALYZE计划跳变致CPU打满"
+CID = "S2-20250908-DEMOA-灌数未ANALYZE计划跳变致CPU打满"
 
 
 def _kb(tmp_path):
@@ -20,7 +20,7 @@ def _kb(tmp_path):
     (kb / "cases" / (CID + ".md")).write_text(f"""---
 id: {CID}
 title: 灌数未 ANALYZE 计划跳变致 CPU 打满
-system: CBST
+system: DEMOA
 occurred_at: '2025-09-08'
 conclusion: 已确认
 source: 工单导出-2025Q3.csv#row=3
@@ -144,7 +144,7 @@ applies: {product: GaussDB 集中式, versions: '>= 503'}
 无需回退。
 """, encoding="utf-8")
     (kb / "profiles").mkdir()
-    (kb / "profiles" / "EP-CBST.md").write_text("---\nid: EP-CBST\ntype: profile\ntitle: CBST 画像\nsystem: CBST\n"
+    (kb / "profiles" / "EP-DEMOA.md").write_text("---\nid: EP-DEMOA\ntype: profile\ntitle: DEMOA 画像\nsystem: DEMOA\n"
                                                  "version: 505.2.0\naliases: [og5]\n---\n## 摘要\n核心账务。\n", encoding="utf-8")
     (kb / "wiki").mkdir()
     (kb / "wiki" / "WK-0001.md").write_text("---\nid: WK-0001\ntype: wiki\ntitle: 坏条目\n---\n没有摘要也没有出处\n", encoding="utf-8")
@@ -154,12 +154,12 @@ applies: {product: GaussDB 集中式, versions: '>= 503'}
 def test_typed_items_carry_type_topics_and_facts(tmp_path):
     cat = kbcatalog.build(_typed(_kb(tmp_path)))
     by = {i["id"]: i for i in cat["items"]}
-    assert set(by) == {"RB-LCK-001", "EP-CBST"}, "校验不过的条目(WK-0001 缺摘要 / 出处)不上大盘,与检索同一口径"
+    assert set(by) == {"RB-LCK-001", "EP-DEMOA"}, "校验不过的条目(WK-0001 缺摘要 / 出处)不上大盘,与检索同一口径"
     rb = by["RB-LCK-001"]
     assert rb["type"] == "runbook" and rb["topics"] == ["lock"] and rb["verification"] == "已验证"
     assert rb["applies"] == {"product": "GaussDB 集中式", "versions": ">= 503"}
     assert rb["facts"]["approval"] == ["GS-OPS-001"] and rb["sections"]["回退步骤"] == "无需回退。"
-    assert by["EP-CBST"]["facts"]["aliases"] == ["og5"] and by["EP-CBST"]["file"] == "profiles/EP-CBST.md"
+    assert by["EP-DEMOA"]["facts"]["aliases"] == ["og5"] and by["EP-DEMOA"]["file"] == "profiles/EP-DEMOA.md"
 
 
 def test_type_counts_topics_and_tags_on_cases_and_rules(tmp_path):

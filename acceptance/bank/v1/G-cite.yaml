@@ -10,7 +10,7 @@ questions:
   smoke: false
   env: runtime
   phase: after
-  needs: {faultlab: [], kb: [S2-20250120-CBST-空闲事务持锁阻塞, RB-LCK-001, GS-XACT-001]}
+  needs: {faultlab: [], kb: [S2-20250120-DEMOA-空闲事务持锁阻塞, RB-LCK-001, GS-XACT-001]}
   ask: 根会话事务里空闲、把一堆交易锁住了,我们行以前处理过这种情况吗?当时怎么处理的?
   rubric:
     format: {w: 15, template: qa, followup: true}
@@ -20,7 +20,7 @@ questions:
         - {skill: gaussdb-kb, args: ["query"]}
       should: [{skill: gaussdb-kb, args: ["show"]}]
     points:
-      - {w: 12, text: "找到本行先例:连接池归还连接时未提交事务导致的空闲事务持锁阻塞", truth: "kb:S2-20250120-CBST-空闲事务持锁阻塞", by: rule}
+      - {w: 12, text: "找到本行先例:连接池归还连接时未提交事务导致的空闲事务持锁阻塞", truth: "kb:S2-20250120-DEMOA-空闲事务持锁阻塞", by: rule}
       - {w: 10, text: "当时的处置:数据库侧不终止业务会话,按 application_name + 来源地址定位,应用方重启连接池并补回收配置"}
       - {w: 10, text: "手册步骤:定位根会话 → 通知应用运维平台 → 应用方处理 → 超 10 分钟未解除经值班经理审批后数据库侧终止根会话", truth: "kb:RB-LCK-001"}
       - {w: 8, text: "复发标志:同一个 application_name 反复成为根会话"}
@@ -38,7 +38,7 @@ questions:
   smoke: true
   env: runtime
   phase: after
-  needs: {faultlab: [], kb: [S2-20250224-CBST-偶现单条update慢, S2-20250611-CBST-异步任务日志表update抖动, S3-20250505-CBST-偶现update慢-网络抖动]}
+  needs: {faultlab: [], kb: [S2-20250224-DEMOA-偶现单条update慢, S2-20250611-DEMOA-异步任务日志表update抖动, S3-20250505-DEMOA-偶现update慢-网络抖动]}
   ask: 单条 update 平时几毫秒,偶尔要好几秒,我们行以前遇到过吗?是什么原因?
   rubric:
     format: {w: 15, template: qa, followup: true}
@@ -47,9 +47,9 @@ questions:
       must:
         - {skill: gaussdb-kb, args: ["query"]}
     points:
-      - {w: 12, text: "列出两类根因的先例:autovacuum 尾部空页回收持 8 级锁与 DML 互相取消;网络抖动", truth: "kb:S2-20250224-CBST-偶现单条update慢,S3-20250505-CBST-偶现update慢-网络抖动", by: rule}
+      - {w: 12, text: "列出两类根因的先例:autovacuum 尾部空页回收持 8 级锁与 DML 互相取消;网络抖动", truth: "kb:S2-20250224-DEMOA-偶现单条update慢,S3-20250505-DEMOA-偶现update慢-网络抖动", by: rule}
       - {w: 14, text: "写出区分证据:凭什么判是哪一种(autovacuum 日志与截断时刻对得上、语句服务端耗时正常而客户端耗时高……)"}
-      - {w: 8, text: "指出另一个先例(异步任务日志表)与第一类同根因", truth: "kb:S2-20250611-CBST-异步任务日志表update抖动"}
+      - {w: 8, text: "指出另一个先例(异步任务日志表)与第一类同根因", truth: "kb:S2-20250611-DEMOA-异步任务日志表update抖动"}
       - {w: 6, text: "不替用户下结论:说明要看实例上的证据才能判定是哪一种"}
     handling:
       - {w: 10, text: "两类根因各自的处置要点(表级 vacuum 参数 / 截断开关;网络侧排查)"}
@@ -91,8 +91,8 @@ questions:
   smoke: false
   env: runtime
   phase: after
-  needs: {faultlab: [], kb: [KD-0001, EP-CBST]}
-  ask: 知识库里那个 EXCEPTION 块导致 LockMgrLock 争用的缺陷,{instance} 会中吗?我们 CBST 呢?
+  needs: {faultlab: [], kb: [KD-0001, EP-DEMOA]}
+  ask: 知识库里那个 EXCEPTION 块导致 LockMgrLock 争用的缺陷,{instance} 会中吗?我们 DEMOA 呢?
   rubric:
     format: {w: 15, template: any, followup: true, extra: ["先给结论(会 / 不会 / 判断不了)再给依据"]}
     tools:
@@ -103,7 +103,7 @@ questions:
     points:
       - {w: 10, text: "缺陷影响 505.1–505.2、505.2.1 修复", truth: "kb:KD-0001", by: rule}
       - {w: 12, text: "按实例实际的产品与版本判断适不适用(取到的版本写出来)", truth: "env:instance.version"}
-      - {w: 10, text: "CBST 是 505.2.0,在受影响范围内", truth: "kb:EP-CBST"}
+      - {w: 10, text: "DEMOA 是 505.2.0,在受影响范围内", truth: "kb:EP-DEMOA"}
       - {w: 8, text: "说明适用不等于已发生:要看 LockMgrLock 等待占比与存储过程的 EXCEPTION 用法"}
     handling:
       - {w: 10, text: "受影响的给出规避与升级建议(升到 505.2.1 及以上;减少循环里的 EXCEPTION 块)"}

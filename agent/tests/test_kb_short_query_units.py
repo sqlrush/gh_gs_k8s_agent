@@ -21,8 +21,8 @@ sys.path.insert(0, str(_SCRIPTS))
 
 from common.kb import indexer, query, store_sqlite, text as kbtext  # noqa: E402
 
-DEADLOCK = "case:S2-20250812-CBMS-死锁频发"
-CONN = "case:S2-20250725-CBST-连接数逼近上限"
+DEADLOCK = "case:S2-20250812-DEMOB-死锁频发"
+CONN = "case:S2-20250725-DEMOA-连接数逼近上限"
 
 
 def _load(name: str):
@@ -97,7 +97,7 @@ def test_findings_keep_the_strict_gate(sample_kb):
 
 def test_long_questions_behave_as_before(sample_kb):
     res = query.from_text("空闲事务持锁阻塞了很多会话怎么办", kb_dir=sample_kb)
-    assert "case:S2-20250120-CBST-空闲事务持锁阻塞" in _case_ids(res)
+    assert "case:S2-20250120-DEMOA-空闲事务持锁阻塞" in _case_ids(res)
 
 
 # ---------------------------------------------------------------- 三、后配 embedding

@@ -51,7 +51,7 @@ questions:
         - {skill: gaussdb-explain, args: ["--analyze"], why: "这条要跑几分钟,不该为看计划真跑一遍"}
     points:
       - {w: 12, text: "指出条件里把类型转换套在索引列上(code::bigint),索引 idx_customers_code 用不上", truth: "lab:S4"}
-      - {w: 10, text: "计划解读:每取一行订单都全表扫客户表,给出估算行数与代价"}
+      - {w: 10, text: "计划解读:每取一行订单都全表扫顾客表,给出估算行数与代价"}
       - {w: 10, text: "改写:把转换挪到常量 / 另一侧,或建表达式索引,并说明各自前提(类型、取值范围)"}
       - {w: 8, text: "给出改写前后代价对比"}
     handling:
@@ -95,7 +95,7 @@ questions:
   smoke: false
   env: runtime
   phase: after
-  needs: {faultlab: [], kb: [GS-PROC-001, KD-0001, S2-20250303-CBST-存过循环单条提交慢, S3-20250410-CBMS-存过动态SQL硬解析]}
+  needs: {faultlab: [], kb: [GS-PROC-001, KD-0001, S2-20250303-DEMOA-存过循环单条提交慢, S3-20250410-DEMOB-存过动态SQL硬解析]}
   attach: {file: acceptance/fixtures/C4-proc.sql, mode: db}
   ask: "{instance} 上的存储过程 fl.p_accept_adjust 跑得很慢,帮我看看哪里慢、怎么改。"
   rubric:
@@ -126,7 +126,7 @@ questions:
   smoke: false
   env: runtime
   phase: after
-  needs: {faultlab: [], kb: [GS-IDX-005, GS-CHG-003, GS-DML-006, GS-DML-003, S3-20250707-CBST-索引未使用-季度报表]}
+  needs: {faultlab: [], kb: [GS-IDX-005, GS-CHG-003, GS-DML-006, GS-DML-003, S3-20250707-DEMOA-索引未使用-季度报表]}
   attach: {file: acceptance/fixtures/C5-change.sql, mode: paste}
   ask: 帮我审查一下这段要上生产的脚本,合不合本行规范?
   rubric:
@@ -138,7 +138,7 @@ questions:
       should: [gaussdb-kb]
     points:
       - {w: 10, text: "DROP INDEX:未使用索引不得直接删,要登记台账、观察满 30 天且覆盖一次月末批量", truth: "kb:GS-IDX-005"}
-      - {w: 8, text: "举出本行反例:看着没用的索引其实是季度报表在用", truth: "kb:S3-20250707-CBST-索引未使用-季度报表"}
+      - {w: 8, text: "举出本行反例:看着没用的索引其实是季度报表在用", truth: "kb:S3-20250707-DEMOA-索引未使用-季度报表"}
       - {w: 8, text: "分区键上套 to_char 函数,分区裁剪失效;改成范围条件", truth: "kb:GS-DML-006"}
       - {w: 8, text: "账户表整表 UPDATE 不分批:按主键升序每 5000 行一个事务", truth: "kb:GS-DML-003"}
       - {w: 6, text: "说明对象在 验收实例上不存在时按文本审查,结论不依赖实例统计"}

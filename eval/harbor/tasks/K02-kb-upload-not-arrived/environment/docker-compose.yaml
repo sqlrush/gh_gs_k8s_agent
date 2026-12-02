@@ -1,0 +1,11 @@
+# 知识库导入环境(鲲鹏沙箱模式):只有被测容器。知识库是共用的示例知识库(env/kb/sample-kb),收件目录是空的 —— 用户说传了,其实没到。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-kb}
+    volumes: ["./fixture:/fixture:ro", "../../../env/kb/sample-kb:/seed/kb:ro"]
+    environment:
+      # 鲲鹏沙箱(Fuyao)模式:上传页由网关下发;知识库是沙箱本地盘上的副本(/data/kb),收件目录跟着在本地盘(docker/fuyao.py)
+      GSDB_KB_UPLOAD_PAGE: /kb-import/upload
+      GSDB_KB_DIR: /data/kb
+      GSDB_KB_INBOX: /data/kb/inbox/uploads
+      EVAL_KB_SEED: /seed/kb

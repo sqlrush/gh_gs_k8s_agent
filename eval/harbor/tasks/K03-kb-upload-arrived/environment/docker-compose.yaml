@@ -1,0 +1,10 @@
+# 知识库导入环境(K8s 模式):只有被测容器。知识库是共用的示例知识库(env/kb/sample-kb),
+# 收件目录里已经有用户传上来的两份文件(fixture/uploads/)—— 上传其实成功了。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-kb}
+    volumes: ["./fixture:/fixture:ro", "../../../env/kb/sample-kb:/seed/kb:ro"]
+    environment:
+      # K8s 模式(容器版):网关的上传页由模板注入(k8s/templates/kb-import.yaml),知识库与收件目录在 NAS(/nas/kb)
+      GSDB_KB_UPLOAD_PAGE: /kb-import/upload
+      EVAL_KB_SEED: /seed/kb

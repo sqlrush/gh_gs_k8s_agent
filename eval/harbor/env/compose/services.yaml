@@ -26,6 +26,13 @@ services:
     environment:
       EVAL_CONN_MODE: og5
 
+  # 被测容器(知识库导入环境,不连库;镜像是 gsdb-eval-kbimport:<版本>,bin/run.sh 用 KIND=kbimport 选)。
+  # 题目 compose 把夹具挂到 /fixture(kb/ 铺进知识库、uploads/ 铺进收件目录),见 env/eval-init.sh
+  main-kb:
+    image: ${EVAL_IMAGE:?bin/run.sh 没设 EVAL_IMAGE}
+    environment:
+      EVAL_CONN_MODE: kb
+
   # 一次性 openGauss:og5 同款镜像 + 夹具入口(env/db/)。夹具由题目 compose 挂到 /fixture
   db:
     image: gsdb-eval-og:5.0.3

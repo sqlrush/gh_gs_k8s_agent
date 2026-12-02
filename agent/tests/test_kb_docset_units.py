@@ -209,7 +209,7 @@ def test_docset_pool_keeps_customer_cases_and_labels_applicability(kb, tmp_path)
     typed = [r.id for r in res.items[0].typed]
     assert any(i.startswith("product:PD-T25-") for i in typed), typed
     res = query.from_text("死锁", kb_dir=kb)
-    assert "case:S2-20250812-CBMS-死锁频发" in [c.id for c in res.items[0].cases], "本行案例照样排在行方池里"
+    assert "case:S2-20250812-DEMOB-死锁频发" in [c.id for c in res.items[0].cases], "本行案例照样排在本行候选池里"
     (kb / "kb.yaml").write_text("embeddings: {source: none}\ntest_switches: {docset_applicability_unknown: true}\n",
                                 encoding="utf-8")
     res = query.from_text("lockwait_timeout 默认值", kb_dir=kb)

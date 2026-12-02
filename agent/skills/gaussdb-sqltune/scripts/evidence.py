@@ -36,6 +36,7 @@ from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
 from common import explain_actual as ea  # noqa: E402
 from common import search_path as sp  # noqa: E402
 from common import rewrite_cost  # noqa: E402
+from common import plankind  # noqa: E402
 from common import catalog_scope as cs  # noqa: E402
 from common import compat  # noqa: E402
 
@@ -414,7 +415,9 @@ def evidence_report(ev: Evidence) -> str:
         "# Tuning Evidence Bundle\n\n## Environment\n\n- Version: " + ev.version +
         "\n- Analyzed: " + str(ev.analyzed).lower() + "\n" +
         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
-        "\n## Execution Plan\n\n" + render.code_block("", ev.plan)
+        # 计划性质写成一句人话(2026-12-01 v1.5.6,Harbor E04):这是现在做的 EXPLAIN,不是当时实际执行的计划
+        "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
+        render.code_block("", ev.plan)
     )
     if getattr(ev, "analyze_requested", False) and not ev.analyzed:
         out += "\n> " + ea.FIELD_ANALYZE_OFF_NOTE + "\n"
