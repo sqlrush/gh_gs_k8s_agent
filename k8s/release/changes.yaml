@@ -12,6 +12,16 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.5.5
+    mixed_with: [agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改;会话格式不变
+    required: []                  # MODEL_CONTEXT_LIMIT / MODEL_OUTPUT_LIMIT / MODEL_OVERFLOW_PATTERNS 可选,不填用默认
+    steps: [rebuild_kb_import]    # 导入镜像里的公共代码换了
+    whitelist: [scripts-delta-20261201.sql]   # 新增 5、更新 2,共 135 条
+    notes:
+      - "白名单导 scripts-delta-20261201.sql;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "lockwait.asp_pairs / asp_sessions / asp_status 本版不再使用(读 ASP 内存视图,生产禁查);增量第四部分有停用语句(默认注释),没登记过不用管"
+      - "(可选)agent-config 按模型服务给的最大输入 / 输出 token 填 MODEL_CONTEXT_LIMIT / MODEL_OUTPUT_LIMIT;模型服务把超长报成 HTTP 200 的,填 MODEL_OVERFLOW_PATTERNS"
+      - "Fuyao 模式:用本版模板包注册 gsdb-runtime-v1-5-5 / gsdb-import-v1-5-5"
   - version: agent-v1.5.4
     mixed_with: [agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关的改动在 Fuyao 路径(与池子管家的协议不变);会话格式不变
     required: []

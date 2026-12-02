@@ -84,14 +84,17 @@ _UNREAD = "?（没读到）"
 
 
 def _prerequisites(gucs: dict, operator: bool, historical: bool) -> tuple:
-    """(逐项「参数=本实例当前值」, 没满足的那几项)。没读到的标「?」,不当成 off —— 那是另一种不知道。"""
+    """(逐项「参数=本实例当前值」, 没满足的那几项)。没读到的标「?」,不当成 off —— 那是另一种不知道。
+
+    没满足的写成事实(「这一层要 X 才有数据」),不写「需设为 X [需人工执行]」:2026-12-01 v1.5.5 现场反馈,
+    模型把这类原因转成「改参数」的首要建议,而生产参数固定;参数是否调整按 common/guc_policy 口径交 DBA 按配置基线评估。"""
     items, unmet = [], []
 
     def need(name: str, ok, want: str) -> None:
         raw = str(gucs.get(name, "")).strip()
         items.append(f"{name}={raw or _UNREAD}")
         if raw and not ok(raw.lower()):
-            unmet.append(f"{name}={raw}（需设为 {want}）")
+            unmet.append(f"{name}={raw}（这一层要 {want} 才有数据）")
 
     need("enable_resource_track", lambda v: v in _ON, "on")
     need("use_workload_manager", lambda v: v in _ON, "on")
@@ -113,7 +116,7 @@ def _empty_note(cap: Capability, operator: bool, historical: bool) -> str:
     items, unmet = _prerequisites(dict(cap.gucs), operator, historical)
     out = f"视图存在，但查不到{what}记录。这一层有数据的前置参数（本实例当前值）：{'、'.join(items)}。"
     if unmet:
-        out += f"**没满足：{'；'.join(unmet)}** [需人工执行]——开了之后这一层才会有数据。"
+        out += f"没满足的前置参数：{'；'.join(unmet)}。参数是否调整属于配置基线，请 DBA 按配置基线评估，不作为这次的处置。"
     else:
         if historical:
             when = "历史表里没有跑够 resource_track_duration 的作业"
@@ -163,6 +166,8 @@ def _order_by(vi, preferred: str) -> str:
 # L4 — SQL level
 # --------------------------------------------------------------------------
 HIST_MEM_SCRIPT = "memanalyze.sql_mem_history"
+# 这一来源的 query_id 就是 statement_history.unique_query_id,L5 的执行计划推断据此去取计划(oplayer.candidates_from)
+HIST_SOURCE = "statement_history，SQL 执行历史的 used_memory"
 _HIST_MARGIN = 3              # 多取几倍,留给 syssql 筛掉内核 / 诊断工具 / 平台运维账号的 SQL
 _HIST_NOTE = ("WLM 资源跟踪这一层取不到(%s),改从 SQL 执行历史(statement_history.used_memory)取:"
               "口径是近一天已执行完的语句各自用了多少内存,不是此刻正在跑的;没有估算内存与下盘信息。")
@@ -183,7 +188,7 @@ def _history_rows(runner, top: int):
 
 
 def _history_dim(kept, th: Thresholds, why: str) -> DimResult:
-    d = DimResult(dimension=DIM_SQL, available=True,
+    d = DimResult(dimension=DIM_SQL, available=True, source=HIST_SOURCE,
                   headers=["query_id", "开始时间", "耗时(ms)", "内存(执行历史)", "SQL"])
     for r in kept:
         qid, query, used_mb = str(r.get("queryid") or ""), str(r.get("query") or ""), f(r.get("used_memory"))
@@ -227,7 +232,7 @@ def collect_sql(runner, cat: Catalog, cap: Capability, th: Thresholds, top: int,
     except access.QueryError as exc:
         return _from_history(runner, th, top, _wlm_why(exc, script))
 
-    d = DimResult(dimension=DIM_SQL, available=True,
+    d = DimResult(dimension=DIM_SQL, available=True, source=vi.name,
                   headers=["query_id", "耗时(ms)", "估算内存", "峰值内存",
                            "下盘", "warning", "SQL"])
 
@@ -290,12 +295,19 @@ def collect_sql(runner, cat: Catalog, cap: Capability, th: Thresholds, top: int,
 # --------------------------------------------------------------------------
 # L5 — operator level
 # --------------------------------------------------------------------------
-_L5_TAIL = "。这一项无法查询(算子级没有别的数据来源,要 resource_track_level=operator),不影响其余结论"
+# 2026-12-01 v1.5.5:原来写「算子级没有别的数据来源,要 resource_track_level=operator」—— 现在有别的来源
+# (oplayer.py:按会话拆内存上下文、SQL 的排序 / 哈希连接统计 + 执行计划推断),也不再把改参数写成要做的事。
+L5_TAIL = "。这一项无法查询,不影响其余结论"
+
+
+def strip_l5_tail(note: str) -> str:
+    text = str(note or "")
+    return text[:-len(L5_TAIL)] if text.endswith(L5_TAIL) else text
 
 
 def _l5_unavailable(reason: str) -> DimResult:
-    """L5 没有替代来源(2026-11-12 行方:生产参数固定):如实写这一项查不了,其余层照常出结论。"""
-    return degraded(DIM_OPERATOR, (reason or "算子级资源跟踪不可用").rstrip("。") + _L5_TAIL)
+    """WLM 算子级取不到:原因写成事实。由 oplayer 接着换别的来源,都取不到才以这一句收尾。"""
+    return degraded(DIM_OPERATOR, (reason or "算子级资源跟踪不可用").rstrip("。") + L5_TAIL)
 
 
 def collect_operator(runner, cat: Catalog, cap: Capability, th: Thresholds, top: int,
@@ -315,7 +327,7 @@ def collect_operator(runner, cat: Catalog, cap: Capability, th: Thresholds, top:
     except access.QueryError as exc:
         return _l5_unavailable(_wlm_why(exc, script))
 
-    d = DimResult(dimension=DIM_OPERATOR, available=True,
+    d = DimResult(dimension=DIM_OPERATOR, available=True, source=vi.name,
                   headers=["query_id", "node_id", "算子", "耗时(ms)", "估算行",
                            "实际行", "峰值内存", "下盘", "倾斜%"])
 

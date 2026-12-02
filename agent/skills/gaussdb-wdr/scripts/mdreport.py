@@ -16,6 +16,8 @@ from __future__ import annotations
 from typing import Dict, List, Tuple
 
 import render
+import wdr_degrade
+import wdr_topsql
 from appendix import _emit_next_steps, _emit_quarantine_md, _emit_sql_appendix
 from interp import PRIORITIES
 from model import DIM_DBSTAT, DIM_LOADPROFILE, DIM_TOPSQL, DIM_WAITS
@@ -81,6 +83,7 @@ def _table(t) -> str:
         out += "%s\n\n" % t.headline
     if t.headers and t.rows:
         out += render.table(t.headers, t.rows) + "\n"
+    out += wdr_topsql.footer_md(getattr(t, "footer", ""))     # 表后几行(排除口径、审计那一句,2026-12-01 v1.5.5)
     return out
 
 
@@ -176,9 +179,22 @@ def _kb_dropped(m) -> str:
     return "## ⚠ 知识引用未展示（编号核对不过）\n\n" + "".join("- %s\n" % x for x in m.kb_dropped) + "\n"
 
 
+def _nothing_collected(m) -> str:
+    """一维都没取到:实例级一句话 + 「无法查询的部分」,不出空的维度表、空的发现(2026-12-01 v1.5.5 N1)。"""
+    w = m.window
+    out = "# WDR 报告 — %s%s\n\n" % (m.conn, " (%s)" % m.target if m.target else "")
+    out += ("评估窗口：snap %s (%s) → snap %s (%s)，时长 %s 分钟，scope=%s node=%s\n\n"
+            % (w.begin_id, w.begin_ts, w.end_id, w.end_ts, w.duration_min, w.scope, w.node))
+    return out + wdr_degrade.NOTHING_COLLECTED + "\n\n" + wdr_degrade.block(m.unavailable_text)
+
+
 def emit_markdown(m) -> str:
+    if getattr(m, "nothing_collected", False):
+        return _nothing_collected(m)
     load, culprit, rest = split_tables(m.raw_tables)
-    out = _head(m) + _load_section(m, load) + _culprit_section(m, culprit) + _solutions(m) + _conclusion(m)
+    # 「无法查询的部分」紧跟开头的结论,在 ① 之前:先说清这次没查到什么,再进正文(2026-12-01 v1.5.5 N1)
+    out = (_head(m) + wdr_degrade.block(getattr(m, "unavailable_text", "")) + _load_section(m, load)
+           + _culprit_section(m, culprit) + _solutions(m) + _conclusion(m))
     appendix = ""
     if rest:
         appendix += "## 其余全景数据\n\n" + "".join(_table(t) for t in rest)

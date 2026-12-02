@@ -12,6 +12,7 @@ from common import access  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、int("3704.0") 会抛异常。
 # 类型还原一律走这里，不用裸 int()/float()/bool()。
 from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
+import opclass
 import probe
 from model import (
     DIM_CONFIG, DIM_CONTEXT, DIM_INSTANCE, DIM_SESSION,
@@ -48,7 +49,7 @@ def collect_instance(runner, cat: Catalog, th: Thresholds, _top: int) -> DimResu
     except access.QueryError as exc:
         return degraded(DIM_INSTANCE, summarize_err(exc))
 
-    d = DimResult(dimension=DIM_INSTANCE, available=True,
+    d = DimResult(dimension=DIM_INSTANCE, available=True, source=vi.name,
                   headers=["内存类型", "大小"])
     for k in sorted(mem):
         d.rows.append([k, human_mb(mem[k])])
@@ -103,6 +104,24 @@ def collect_instance(runner, cat: Catalog, th: Thresholds, _top: int) -> DimResu
 # --------------------------------------------------------------------------
 _CTX_COLS = ("contextname", "totalsize", "freesize", "usedsize")
 
+# 占大头的上下文「是什么」(2026-12-01 v1.5.5):现场 L2 最大的是 StorageTopMemoryContext(28%),回答却去建议开算子级
+# 采集 —— 它是每个线程一份的存储层内存(og5 实测父上下文 ThreadTopMemoryContext、每个线程各一份),算子级采集记不到。
+# 归类见 opclass.py(以 og5 实测的上下文名为准)。
+_CTX_WHY = {
+    opclass.STORAGE: "它是存储层内存，每个线程各有一份，总量随线程数（连接数）增长，不属于任何算子 —— 算子级资源跟踪也记不到它；"
+                     "先看连接数与连接来源（gaussdb-health 的 conn）",
+    opclass.CACHE: "它是元数据 / 计划缓存，每个会话各有一份，随会话数与访问过的对象数增长（连接池长连接、分区与表多），不是算子内存",
+    opclass.BASE: "它是线程 / 会话的基础内存，每个线程 / 会话各有一份，随连接数增长，不是算子内存",
+}
+_CTX_WHY_EXEC = "它是执行器内存（%s），说明有查询正在用大内存干活；按 L5 看是哪个会话、在跑哪条 SQL"
+_CTX_WHY_OTHER = "缓存类 context 持续增长通常指向元数据膨胀或会话不释放"
+
+
+def _ctx_why(kind: str) -> str:
+    if opclass.is_executor(kind):
+        return _CTX_WHY_EXEC % kind
+    return _CTX_WHY.get(kind, _CTX_WHY_OTHER)
+
 
 def collect_context(runner, cat: Catalog, th: Thresholds, top: int) -> DimResult:
     slot = "session_ctx" if cat.has("session_ctx") else "thread_ctx"
@@ -115,18 +134,19 @@ def collect_context(runner, cat: Catalog, th: Thresholds, top: int) -> DimResult
     except access.QueryError as exc:
         return degraded(DIM_CONTEXT, summarize_err(exc))
 
-    d = DimResult(dimension=DIM_CONTEXT, available=True,
-                  headers=["memory context", "total", "free", "used", "占比"])
+    d = DimResult(dimension=DIM_CONTEXT, available=True, source=vi.name,
+                  headers=["memory context", "total", "free", "used", "占比", "归类"])
     total_used = sum(f(r["usedsize"]) for r in rows) or 1.0
 
     for r in rows:
         name = str(r["contextname"])
+        kind = opclass.classify(name)
         total_b, free_b, used_b = (f(r["totalsize"]), f(r["freesize"]),
                                    f(r["usedsize"]))
         share = pct(used_b, total_used)
         d.rows.append([trunc(name, 48), human_mb(total_b / _MB),
                        human_mb(free_b / _MB), human_mb(used_b / _MB),
-                       f"{share:.1f}%"])
+                       f"{share:.1f}%", kind])
 
         if share >= th.context_pct_warn:
             d.findings.append(Finding(
@@ -134,8 +154,7 @@ def collect_context(runner, cat: Catalog, th: Thresholds, top: int) -> DimResult
                 f"context {trunc(name, 40)} 占比", f"{share:.1f}%",
                 f">={th.context_pct_warn:.0f}%",
                 f"该 context 已用 {human_mb(used_b / _MB)}，占本次采集全部 context "
-                f"内存的 {share:.1f}%（缓存类 context 持续增长通常指向元数据膨胀或"
-                f"会话不释放）"))
+                f"内存的 {share:.1f}%（{_ctx_why(kind)}）"))
 
         frag = pct(free_b, total_b)
         if frag >= th.context_frag_pct and total_b / _MB >= th.context_frag_min_mb:
@@ -146,7 +165,7 @@ def collect_context(runner, cat: Catalog, th: Thresholds, top: int) -> DimResult
                 f"total {human_mb(total_b / _MB)} 中有 {human_mb(free_b / _MB)} "
                 f"空闲未归还（这个上下文申请过大块内存、用完后没有还给系统；多见于会话里跑过大查询后长期不断开）"))
 
-    d.headline = (f"Top context：{d.rows[0][0]}（{d.rows[0][3]}）"
+    d.headline = (f"Top context：{d.rows[0][0]}（{d.rows[0][3]}，{d.rows[0][5]}）"
                   if d.rows else "未采集到内存上下文数据")
     return d
 
@@ -179,6 +198,17 @@ _SESS_COLS = ("sessid", "init_mem", "used_mem", "peak_mem")
 _ACT_COLS = ("sessionid", "pid", "usename", "application_name", "state", "query")
 
 
+def activity_of(sessid: str, activity: dict) -> dict:
+    """sessid → pg_stat_activity 那一行(纯函数):先整串,再尾号。
+
+    og5(线程池开)实测:执行中会话的 sessid 是「时间戳.会话号」,尾号就是 pg_stat_activity.sessionid
+    (1796122727.3925 ↔ sessionid 3925);后台线程是「时间戳.线程号」,尾号是 pid。"""
+    info = activity.get(sessid)
+    if info is None and "." in sessid:
+        info = activity.get(sessid.rsplit(".", 1)[-1])
+    return info or {}
+
+
 def correlate_sessions(mem_rows, activity: dict) -> list:
     """Join memory rows to running sessions (pure).
 
@@ -191,10 +221,7 @@ def correlate_sessions(mem_rows, activity: dict) -> list:
     out: list[SessionRow] = []
     for r in mem_rows:
         sessid = str(r["sessid"])
-        info = activity.get(sessid)
-        if info is None and "." in sessid:
-            info = activity.get(sessid.rsplit(".", 1)[-1])
-        info = info or {}
+        info = activity_of(sessid, activity)
         out.append(SessionRow(
             sessid=sessid,
             init_mb=f(r["init_mem"]), used_mb=f(r["used_mem"]),
@@ -207,8 +234,11 @@ def correlate_sessions(mem_rows, activity: dict) -> list:
     return out
 
 
-def _activity_map(runner, cat: Catalog) -> dict:
-    """pid/sessionid -> session info. Best effort: no activity view is survivable."""
+def activity_map(runner, cat: Catalog) -> dict:
+    """pid/sessionid -> session info. Best effort: no activity view is survivable.
+
+    snapshot 只调一次,L3 与 L5(按会话拆内存上下文)共用(2026-12-01 v1.5.5;现场 5000 连接,不重复扫)。
+    unique_sql_id 是 v1.5.5 给 memanalyze.activity 加的列:旧白名单没有这一列时取不到,照常留空。"""
     vi = cat.get("activity")
     if not vi.available:
         return {}
@@ -219,15 +249,20 @@ def _activity_map(runner, cat: Catalog) -> dict:
 
     out: dict[str, dict] = {}
     for r in rows:
-        info = {"usename": r["usename"] or "", "application_name": r["application_name"] or "",
-                "state": r["state"] or "", "query": r["query"] or ""}
-        for key in (r["sessionid"], r["pid"]):   # sessionid and pid both index it
-            if key is not None:
+        info = {"usename": r.get("usename") or "", "application_name": r.get("application_name") or "",
+                "state": r.get("state") or "", "query": r.get("query") or "",
+                "unique_sql_id": r.get("unique_sql_id") or ""}
+        for key in (r.get("sessionid"), r.get("pid")):   # sessionid and pid both index it
+            if key not in (None, ""):
                 out[str(i64(key))] = info
     return out
 
 
-def collect_session(runner, cat: Catalog, th: Thresholds, top: int) -> DimResult:
+_activity_map = activity_map        # 旧名字,外部调用照旧可用
+
+
+def collect_session(runner, cat: Catalog, th: Thresholds, top: int,
+                    activity: dict | None = None) -> DimResult:
     vi = cat.get("session_mem")
     if not vi.available:
         return degraded(DIM_SESSION, vi.reason)
@@ -237,9 +272,9 @@ def collect_session(runner, cat: Catalog, th: Thresholds, top: int) -> DimResult
     except access.QueryError as exc:
         return degraded(DIM_SESSION, summarize_err(exc))
 
-    sessions = correlate_sessions(rows, _activity_map(runner, cat))
+    sessions = correlate_sessions(rows, activity if activity is not None else activity_map(runner, cat))
 
-    d = DimResult(dimension=DIM_SESSION, available=True,
+    d = DimResult(dimension=DIM_SESSION, available=True, source=vi.name,
                   headers=["会话", "用户", "应用", "状态", "已用", "峰值", "SQL"])
     negative = 0
     for s in sessions:
@@ -300,7 +335,7 @@ def collect_config(_db, cap: Capability, th: Thresholds, _top: int,
     if not g:
         return degraded(DIM_CONFIG, "未能读取 pg_settings")
 
-    d = DimResult(dimension=DIM_CONFIG, available=True, headers=["GUC", "值"])
+    d = DimResult(dimension=DIM_CONFIG, available=True, source="pg_settings", headers=["GUC", "值"])
     for name in sorted(g):
         d.rows.append([name, g[name]])
 
@@ -322,7 +357,8 @@ def collect_config(_db, cap: Capability, th: Thresholds, _top: int,
                 f"work_mem {work_mem_kb / 1024:.0f} MB × max_connections "
                 f"{max_conn:.0f} = {worst_kb / 1024:.0f} MB，超过 max_dynamic_memory "
                 f"{max_dyn_kb / 1024:.0f} MB。理论最坏情况，非必然发生；"
-                f"高并发下大排序/哈希可能撑爆动态内存"))
+                f"高并发下大排序/哈希可能撑爆动态内存。先按 L3 / L5 定位是哪些会话、哪类算子、哪条 SQL 在用大内存；"
+                f"配置是否调整请 DBA 按配置基线评估，不作为这次的首要处置"))
 
     d.headline = (
         f"work_mem {human_mb(work_mem_kb / 1024)}｜"

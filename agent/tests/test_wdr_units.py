@@ -178,7 +178,9 @@ def test_render_evidence_pack_sections():
     assert "## Report Window" in out
     assert "## Deterministic Findings" in out
     assert "WDR_DEADLOCK" in out
-    assert "File IO：降级（view missing）" in out
+    # 2026-12-01 v1.5.5(N1):原因合并在「无法查询的部分」里说一次,Collection Notes 只列名字
+    assert "## 无法查询的部分" in out and "File IO(1 项):view missing" in out
+    assert "降级（不可用）的维度：File IO（原因见「无法查询的部分」）" in out and "File IO：降级（view missing）" not in out
 
 
 def test_default_thresholds_values():

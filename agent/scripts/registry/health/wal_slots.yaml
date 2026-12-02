@@ -15,15 +15,27 @@
 #
 # og5 上一个槽都没有(实测返回空),所以这条脚本在单机库上返回零行是正常的,
 # 判定必须把"零行"当成"没有槽"而不是"取数失败"。
+#
+# **restart_lsn 原值与当前位置都带出来(2026-12-01 v1.5.5,现场 12-01 反馈)。** 多套库把备份软件(Roach)
+# 建的 gs_roach_full / gs_roach_inc 报成「未活跃、钉住约 196TB」「落后 -9223371932102290359B」,给了删槽建议,
+# 实际没问题:restart_lsn 是 0/0 这类无效位置时,「当前位置 − restart_lsn」就是当前位置本身(实例有史以来写过的
+# 全部 xlog);是比当前位置还大的无效值时差值为负。保留位置无效的槽不钉 WAL —— 判定要看得到原值才分得清。
+#   · 不再过滤 restart_lsn IS NULL:为空也是「保留位置无效」,要能在报告里说出来;
+#   · 落后量只对形如 X/Y 且不是 0/0、FFFFFFFF/FFFFFFFF 的位置计算,其余给 NULL —— 无效值不出一个假数字;
+#   · 去掉原来的 ::bigint:差值是 numeric,无效值算出来的大数转 bigint 会让整条脚本报错。
 name: health.wal_slots
-description: 复制槽落后的 WAL 字节数与是否活跃
+description: 复制槽是否活跃、保留位置(restart_lsn)、当前写入位置与落后的 WAL 字节数
 readonly: true
 sql: |
   SELECT slot_name,
-         COALESCE(slot_type,'')  AS slot_type,
-         COALESCE(database,'')   AS database,
-         active::text            AS active,
-         pg_xlog_location_diff(pg_current_xlog_location(), restart_lsn)::bigint AS lag_bytes
+         COALESCE(slot_type,'')            AS slot_type,
+         COALESCE(database,'')             AS database,
+         active::text                      AS active,
+         COALESCE(restart_lsn::text,'')    AS restart_lsn,
+         pg_current_xlog_location()::text  AS current_lsn,
+         CASE WHEN restart_lsn::text LIKE '%/%'
+               AND upper(restart_lsn::text) NOT IN ('0/0', 'FFFFFFFF/FFFFFFFF')
+              THEN pg_xlog_location_diff(pg_current_xlog_location(), restart_lsn)
+         END                               AS lag_bytes
     FROM pg_replication_slots
-   WHERE restart_lsn IS NOT NULL
-   ORDER BY lag_bytes DESC;
+   ORDER BY lag_bytes DESC NULLS LAST, slot_name;

@@ -38,6 +38,26 @@ DIM_WIN_IO = "Window IO / Temp / Checkpoint"
 DIM_WIN_WAITS = "Window Waits"
 DIM_WIN_TOPSQL = "Window Top SQL"
 
+# 维度的中文简称(2026-12-01 v1.5.5):「无法查询的部分」「环境说明」这类合并成一句的地方用它。
+# 各维度自己的小节标题仍是上面的英文名 —— SKILL.md 与大盘按英文名找小节。
+DIM_LABELS = {
+    DIM_OVERVIEW: "概览", DIM_SLOWSQL: "慢 SQL", DIM_XACT: "长事务与空闲事务", DIM_CONN: "连接",
+    DIM_LOGS: "Checkpoint/WAL/归档", DIM_WAL: "WAL 写入来源", DIM_REPL: "复制", DIM_SCHEMA: "对象",
+    DIM_STORAGE: "占用量", DIM_CONCURRENCY: "事务与并发", DIM_BLOAT: "死元组与膨胀",
+    DIM_LOCKS: "锁与阻塞链", DIM_WAITS: "等待事件", DIM_LWLOCK: "轻量锁",
+    DIM_WIN_COVER: "评估时段", DIM_WIN_LOAD: "时段负载", DIM_WIN_TXN: "时段事务",
+    DIM_WIN_IO: "时段 IO/临时文件/Checkpoint", DIM_WIN_WAITS: "时段等待", DIM_WIN_TOPSQL: "时段 Top SQL",
+}
+
+# 环境类维度(2026-12-01 v1.5.5 N10):单机、归档 off、checkpoint 请求占比低这类环境事实,
+# 正常(没有发现)时文字只出一行,不出整张表;有发现才展开。JSON 的 rows 照旧。
+ENV_DIMS = (DIM_REPL, DIM_LOGS)
+
+
+def dim_label(dimension: str) -> str:
+    """维度的中文简称;没登记的(子 skill、以后新加的)原样返回。"""
+    return DIM_LABELS.get(dimension, dimension)
+
 
 @dataclass
 class DimResult:
@@ -54,6 +74,15 @@ class DimResult:
     # **不进 to_dict** —— 存档与大盘的契约不变,免得前端要跟着改。
     # 不放进 rows 的原因:rows 是给人看的格式化字符串,再解析回数字很容易出错。
     raw: dict = field(default_factory=dict)
+    # 环境类维度正常时文字输出的那一行(2026-12-01 v1.5.5 N10);空 = 用 headline。
+    # 只给文字渲染用,**不进 to_dict** —— headline / rows 照旧进 JSON,大盘不受影响。
+    brief: str = ""
+    # 「环境说明」里另起一行的环境事实(2026-12-01 v1.5.5,如「复制槽:…保留位置无效,不保留 WAL,不是风险」)。
+    # 不论这一维有没有发现都出;进 to_dict(env_notes,有才出,只增)。
+    env_notes: list = field(default_factory=list)
+    # 每个复制槽的判定明细(只有 Checkpoint / WAL / 归档维有):是否真的保留 WAL、不保留的原因。
+    # 进 to_dict(slots,有才出,只增),大盘与事后核对用。
+    slots: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         d = {"dimension": self.dimension, "available": self.available,
@@ -66,6 +95,10 @@ class DimResult:
             d["rows"] = self.rows
         if self.findings:
             d["findings"] = [f.to_dict() for f in self.findings]
+        if self.env_notes:
+            d["env_notes"] = list(self.env_notes)
+        if self.slots:
+            d["slots"] = [dict(s) for s in self.slots]
         return d
 
 
@@ -76,12 +109,18 @@ class HealthEvidence:
     dims: list = field(default_factory=list)
     findings: list = field(default_factory=list)
     overall: Severity = Severity.OK
+    # 检查时刻(本机时间 'YYYY-MM-DD HH:MM:SS';2026-12-01 v1.5.5):报告抬头写一行,健康的库简短作答时要说
+    # 「什么时候查的」。空 = 不写(时段体检有自己的评估时段)。进 to_dict(有才出,只增)。
+    checked_at: str = ""
 
     def to_dict(self) -> dict:
-        return {"conn": self.conn, "target": self.target,
-                "dims": [d.to_dict() for d in self.dims],
-                "findings": [f.to_dict() for f in self.findings],
-                "overall": int(self.overall)}
+        d = {"conn": self.conn, "target": self.target,
+             "dims": [d.to_dict() for d in self.dims],
+             "findings": [f.to_dict() for f in self.findings],
+             "overall": int(self.overall)}
+        if self.checked_at:
+            d["checked_at"] = self.checked_at
+        return d
 
 
 def degraded(dim: str, reason: str) -> DimResult:

@@ -14,11 +14,19 @@ NEVER creates snapshots, NEVER executes changes.
 Usage:
     wdr.py snaps    -c <conn> [--limit 20] [--from 'YYYY-MM-DD HH:MM' [--to 'YYYY-MM-DD HH:MM']]
     wdr.py collect  -c <conn> --begin <id> --end <id> [--top 10] [--scope node|cluster] [--format json]
-    wdr.py render   --evidence ev.json --interp interp.json [--format md|ansi]
+                    [--save-evidence <path>]
+    wdr.py render   --evidence <collect 给的路径> --interp - [--format md|ansi] <<'JSON'
+    {…判断…}
+    JSON
+
+2026-12-01 v1.5.5(Harbor 试跑缺陷 A):生产容器禁止 shell 重定向写文件、禁止 write 工具。collect 自己把证据包
+存盘(wdr_store.py)并在「给智能体的下一步」区块里给出 render 的确切命令;判断从标准输入读(`--interp -`,
+加引号的 heredoc)。老写法 `--evidence ev.json --interp interp.json` 照样能用。
 """
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import shutil
 import sys
@@ -41,8 +49,22 @@ from finalreport import render_report  # noqa: E402
 import followup  # noqa: E402
 from model import DIM_TOPSQL, Options  # noqa: E402
 from report import render_evidence, render_evidence_json  # noqa: E402
-from snaps import snaps as run_snaps  # noqa: E402
+from snaps import InstanceUnavailable, snaps as run_snaps  # noqa: E402
 from thresholds import default_thresholds  # noqa: E402
+import wdr_degrade  # noqa: E402
+import wdr_store  # noqa: E402
+
+# 给模型的 render 命令里写的脚本路径:按调用时的路径写(不解析符号链接)—— 命令白名单只放行运行时那份技能目录
+SCRIPT_PATH = os.path.abspath(__file__)
+
+
+def _all_down(text: str) -> int:
+    """一项都没查到(2026-12-01 v1.5.5 缺陷 B):实例级一句话进 stdout,「给智能体的下一步」只说别重试、照那句回答。
+    退出码 0 —— 这是查明了的结论,不是脚本出错;报错退出模型会一遍遍重试、去翻源码。"""
+    print(text, end="")
+    sys.stdout.flush()
+    print(followup.all_down_block(), end="", file=sys.stderr)
+    return 0
 
 
 def _cmd_snaps(args) -> int:
@@ -54,6 +76,8 @@ def _cmd_snaps(args) -> int:
     try:
         print(run_snaps(runner, args.limit, args.t_from, args.t_to), end="")
         return 0
+    except InstanceUnavailable as exc:
+        return _all_down(exc.text)
     except common.DBError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -80,13 +104,22 @@ def _cmd_collect(args) -> int:
             print(render_evidence_json(ev))
         else:
             print(render_evidence(ev), end="")
+        # 2026-12-01 v1.5.5(N7):后面几行都走 stderr,「给智能体的下一步」区块要在输出最后。stdout 接到管道时
+        # 有缓冲、stderr 没有 —— 不先冲掉,合并输出里那个区块会跑到证据包前面去。
+        sys.stdout.flush()
+        if wdr_degrade.nothing_collected(ev.dims):
+            # 一维都没取到:证据包里只有实例级一句话,不存档、不存证据、不发下一步检查(2026-12-01 v1.5.5 缺陷 B)
+            print(followup.all_down_block(), end="", file=sys.stderr)
+            return 0
+        # 证据包自己存盘,render 按路径读 —— 模型不用重定向写文件(2026-12-01 v1.5.5 缺陷 A,见 wdr_store.py)
+        evidence_path, save_error = wdr_store.save(ev.to_dict(), ev.conn, args.begin, args.end, args.save_evidence)
         # 存档在输出之后:大盘读 latest.json 与上一份做窗口对比;失败只 warn
         saved = reports.archive("wdr", _archive_payload(ev, args.save_html), instance=ev.conn)
         # 链接直接筛在**本次分析的窗口**上:用户说「生成这段时间的报告」时,
         # 点开就该是那一段,而不是全部历史再让他自己去顶栏选一次。
         # 快照时间形如 `2026-10-17 10:46:29`,大盘的时间段参数要 `2026-10-17T10:46`。
         reports.announce("wdr", saved, ev.conn, span=_dash_span(ev.window))
-        _announce_followup(ev)
+        _announce_followup(ev, followup.render_step(SCRIPT_PATH, evidence_path, save_error))
         return 0
     except common.DBError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -95,11 +128,12 @@ def _cmd_collect(args) -> int:
 
 def _cmd_render(args) -> int:
     if not args.evidence or not args.interp:
-        print("error: --evidence 与 --interp 均必填", file=sys.stderr)
+        print("error: --evidence 与 --interp 均必填:--evidence 用 collect 在「给智能体的下一步」里给的路径,"
+              "判断用 --interp - 从标准输入给(<<'JSON' … JSON)", file=sys.stderr)
         return 1
     try:
         ev = load_evidence(args.evidence)
-        in_ = load_interp(args.interp)
+        in_ = load_interp(args.interp)       # `-` = 标准输入(主流程);文件路径照样能用(老流程)
         report = render_report(ev, in_, fmt=args.format, no_color=args.no_color)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -151,13 +185,14 @@ def default_native_path(instance: str, now: Optional[str] = None) -> str:
     return str(d / (reports.utc_stamp(now) + ".native.html"))
 
 
-def _announce_followup(ev) -> None:
-    """在**标准错误**给出下一步要执行的检查。
+def _announce_followup(ev, final: str = "") -> None:
+    """在**标准错误**给出「## 给智能体的下一步（不转述给用户）」区块,放在整个输出的最后(2026-12-01 v1.5.5 N7)。
 
     为什么走标准错误、而不是写进报告:见 `followup.py` 的模块说明。一句话是 ——
     报告是给用户看的最终输出,把 `python3 …/explain.py --sql-id 123` 写进去,
     用户拿到的是一行命令而不是执行计划,而模型渲染完报告就收工了,那条命令也不会被执行。
     这里在 collect 阶段就交代清楚,模型还没写 interp.json,正好拿去跑、把结论写进来。
+    `--format json` 时 stdout 是 render 要读回的证据包,区块也不能进 stdout。
     """
     stale = followup.staleness_s(getattr(ev.window, "end_ts", ""))
     fresh = stale is not None and stale <= followup.STALE_AFTER_S
@@ -167,7 +202,8 @@ def _announce_followup(ev) -> None:
                           top_sql_rows=getattr(top, "rows", []) if top else [],
                           fresh=fresh)
     text = followup.render_plan(steps, stale,
-                                manual=followup.manual_notes(ev.findings))
+                                manual=followup.manual_notes(ev.findings),
+                                look=followup.look_instead_notes(ev.findings), final=final)
     if text:
         print(text, end="", file=sys.stderr)
 
@@ -224,12 +260,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     pc.add_argument("--top", type=int, default=10, help="各 Top 列表条数")
     pc.add_argument("--save-html", dest="save_html", default="",
                     help="落盘原生 WDR 原文到此路径（审计，默认不落）")
+    pc.add_argument("--save-evidence", dest="save_evidence", default="",
+                    help="证据包存到这个路径(默认自动存到状态目录的 wdr-evidence/ 下,路径在「给智能体的下一步」里给出)")
     pc.add_argument("--format", choices=["markdown", "json"], default="markdown")
     pc.add_argument("--timeout", type=int, default=None)
 
     pr = sub.add_parser("render", help="render final report from evidence + interp (no DB)")
-    pr.add_argument("--evidence", default="", help="collect --format json 产出的证据 JSON 路径")
-    pr.add_argument("--interp", default="", help="LLM 产出的 interp.json 路径")
+    pr.add_argument("--evidence", default="", help="证据包路径:collect 自动存的那份(路径见它的「给智能体的下一步」)")
+    pr.add_argument("--interp", default="",
+                    help="判断(interp JSON):`-` 从标准输入读(用 <<'JSON' … JSON 传,主流程);也可以是文件路径(老流程)")
     pr.add_argument("--format", choices=["md", "ansi"], default="md")
     pr.add_argument("--no-color", dest="no_color", action="store_true", help="ansi 模式去掉颜色")
     pr.add_argument("--out", default="", help="落盘到文件（默认打印到 stdout）")

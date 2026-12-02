@@ -57,11 +57,15 @@ def test_system_sql_is_neither_listed_nor_picked_as_a_culprit():
     d = C.collect_topsql(Runner(rows), opt)
     assert [r[0] for r in d.rows] == ["1", "2"]
     assert "CPU:2(" in d.headline and "溢出:2(" in d.headline and "调用:1(" in d.headline
-    assert "已排除 2 条非业务 SQL(9、8" in d.headline and "800.0 秒" in d.headline
+    # 2026-12-01 v1.5.5(噪音报告 N5):排除说明从标题(榜首)挪到表后一行,sql_id 清单只进 notes(JSON)
+    assert "已排除" not in d.headline and "非业务 SQL" not in d.headline
+    assert d.footer == "另有 2 条系统 SQL 未列入(合计 800 秒)"
+    assert d.notes["excluded"] == ["9", "8"] and d.to_dict()["notes"]["excluded"] == ["9", "8"]
     assert opt.stmt_spill_kb == (50 + 10) * 1024, "落盘总量仍按全部语句算"
     assert all(f.sql_id in ("1", "2") for f in d.findings if f.sql_id)
 
 
 def test_a_window_with_only_system_sql_says_so():
     d = C.collect_topsql(Runner([stmt("9", 5, "select count(*) from pg_class")]), _opt())
-    assert d.headline.startswith("窗口内只有内核系统 SQL：已排除 1 条")
+    # 2026-12-01 v1.5.5:被排除的还有审计日志查询、COPY,统称「非业务 SQL」
+    assert d.headline == "窗口内只有非业务 SQL(1 条,合计 5.0 秒),没有业务语句"

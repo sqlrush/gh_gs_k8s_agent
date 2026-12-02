@@ -62,3 +62,14 @@ def test_describe_shows_role_row_and_standby_note(monkeypatch):
     assert "unlogged" in out and "主库 IP" in out
     out2 = login._describe(_conn(), "ok", "/tmp/s.json", "主库（in_recovery=false）")
     assert "unlogged" not in out2 and "主库（in_recovery=false）" in out2
+
+
+
+def test_login_says_once_that_the_kb_is_not_attached(monkeypatch):
+    """2026-12-01 v1.5.5(N3):诊断报告未接入时不再逐份说,登录输出说一次;接上了不说。"""
+    import common.kbsection as kbsection
+    monkeypatch.setattr(kbsection, "kb_status", lambda: (False, "知识库目录不存在:/x/kb"))
+    out = login._describe(_conn(), "ok", "/tmp/s.json", "主库（in_recovery=false）")
+    assert out.count("知识库：未接入（知识库目录不存在:/x/kb）") == 1
+    monkeypatch.setattr(kbsection, "kb_status", lambda: (True, ""))
+    assert "知识库" not in login._describe(_conn(), "ok", "/tmp/s.json", "主库（in_recovery=false）")

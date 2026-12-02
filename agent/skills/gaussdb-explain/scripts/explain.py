@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import sys
 from dataclasses import dataclass
 from typing import Optional
@@ -31,6 +32,7 @@ from common import exec_db  # noqa: E402
 from common import kernel_funcs as kf  # noqa: E402
 from common import search_path as sp  # noqa: E402
 from common import schema_infer  # noqa: E402
+from common import syssql  # noqa: E402  —— 系统表判定(scan_plan 不对系统表出加索引建议)
 from common import explain_actual as ea  # noqa: E402
 from common.grmp import statement as stmt  # noqa: E402
 from common.grmp.statement import (  # noqa: E402
@@ -158,6 +160,28 @@ def explain_via_script(runner, sql_text: str, analyze: bool) -> str:
     return explain_plan_via_script(runner, sql_text, analyze)[0]
 
 
+# 「Seq Scan on <对象>」里的对象名:可能带 schema(VERBOSE 时)、可能带双引号
+_SEQ_SCAN_ON = re.compile(r'(?i)\bseq\s+scan\s+on\s+((?:"[^"]+"|[\w$]+)(?:\.(?:"[^"]+"|[\w$]+))?)')
+
+
+def seq_scan_target(plan_line: str) -> str:
+    """计划行里全表扫描的对象(小写、去引号);认不出返回空串。"""
+    m = _SEQ_SCAN_ON.search(plan_line or "")
+    return m.group(1).replace('"', "").lower() if m else ""
+
+
+def _is_system_scan(plan_line: str) -> bool:
+    """全表扫描的对象是不是系统表 / 系统视图(2026-12-01 v1.5.5 噪音报告 N6)。
+
+    现场 `select count(*) from pg_class` 的计划出了「Full table scan; consider an index…」—— 系统表的结构
+    由内核维护,用户既不能也不该在上面建索引。判定复用 common/syssql.is_system_relation(与慢 SQL / Top SQL
+    排除系统 SQL、sqltune 跳过系统对象同一份口径:系统 schema、pg_ / gs_ 前缀、文档里的数据字典视图名单)。
+    认不出对象名时按业务表处理(照旧给建议),方向保守。
+    """
+    target = seq_scan_target(plan_line)
+    return bool(target) and syssql.is_system_relation(target)
+
+
 def scan_plan(plan_text: str) -> list[Finding]:
     lower = plan_text.lower()
     orig_lines = plan_text.split("\n")
@@ -168,6 +192,8 @@ def scan_plan(plan_text: str) -> list[Finding]:
             trimmed = trimmed[2:].strip()
         detail = orig_lines[i].strip()
         if trimmed.startswith("seq scan"):
+            if _is_system_scan(detail):
+                continue                     # 系统表 / 系统视图:不出加索引建议
             out.append(Finding("seq_scan", "warn", detail,
                                "Full table scan; consider an index on the Filter columns if "
                                "the table is large and selectivity is high."))
@@ -176,7 +202,9 @@ def scan_plan(plan_text: str) -> list[Finding]:
                                "Explicit sort; an index matching ORDER BY may remove it. "
                                "If it spills to disk, first cut the rows this SQL sorts (filters, paging); "
                                "raise work_mem only for this SQL's session if still needed."))
-    if "nested loop" in lower and "seq scan" in lower:
+    # 嵌套循环里的全表扫描:只算业务表上的(系统表上的不建议在连接键上建索引)
+    user_seq_scan = any("seq scan" in ln.lower() and not _is_system_scan(ln) for ln in orig_lines)
+    if "nested loop" in lower and user_seq_scan:
         out.append(Finding("nestloop_seqscan", "warn",
                            "Nested Loop combined with Seq Scan",
                            "Inner-side full scans inside a nested loop multiply cost; "
@@ -310,20 +338,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                   file=sys.stderr)
             return 2
         if fr.normalized:
-            # 归一化文本 EXPLAIN 直接语法错。占位符按列类型合成值是 gaussdb-sqltune 的活,本 skill 不复制那套机器,如实指路。
-            # 2026-10-21 测试:这里原来一律说「statement_history 里没有这条」—— 实际有,只是 L2 跟踪记的就是归一化文本
-            if fr.degraded_reason:
-                why = f"(statement_history 不可用:{fr.degraded_reason})"
-            elif fr.source == "statement_history":
-                why = "(statement_history 里记的就是归一化文本,不带参数值)"
-            else:
-                why = "(statement_history 里没有这条,只有 dbe_perf.statement 的归一化文本)"
-            print(f"error: sql id {args.sql_id} 取到的是归一化文本,带 {fr.placeholders} 个占位符{why},"
-                  f"{hist_why},EXPLAIN 需要真实值。"
-                  f"两个办法:① 用 gaussdb-sqltune 按这个 id 调优,它会按列类型合成占位符值并出计划;"
-                  f"② 向用户要带真实值的 SQL 原文后用 --sql-stdin --schema {fr.schema or '<schema>'} 重跑。",
-                  file=sys.stderr)
-            return 2
+            return _emit_normalized(args, fr, hist_why)
         sql_text = fr.sql
         hist_path = sp.business_path(fr.schema)      # `"$user",public` 这类默认路径 → 空,下面按表名在目录里找
         if not schema and hist_path and sp.valid_search_path(hist_path):
@@ -422,6 +437,37 @@ def _emit_history(args, fr, hist) -> int:
     notes = (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果;{why},此刻 EXPLAIN 不了。"
              f"要看现在的估算计划或做调优,用 gaussdb-sqltune 按这个 id 调优(按列类型合成占位符值)。",)
     return _emit(args, fr.sql, hist.plan, source, notes)
+
+
+NORMALIZED_NEXT_SKILL = "gaussdb-sqltune"
+
+
+def normalized_line(sql_id: str, source: str) -> str:
+    """归一化文本时给的那一句。sqltune 的 sql_id 是位置参数(sqltune.py <id>),没有 --sql-id 开关,所以不写成命令行。"""
+    where = "历史" if source == "statement_history" else "统计视图"
+    return (f"sql_id {sql_id} 在{where}里存的是归一化文本(带占位符),"
+            f"取计划与调优请用 {NORMALIZED_NEXT_SKILL} 按 sql_id {sql_id} 调优。")
+
+
+def _emit_normalized(args, fr, hist_why: str) -> int:
+    """取到的是归一化文本、SQL 历史里也没有真实计划:一句指路,退出码 0(2026-12-01 v1.5.5 噪音报告 N6)。
+
+    归一化文本 EXPLAIN 直接语法错;占位符按列类型合成值是 gaussdb-sqltune 的活,本 skill 不复制那套机器。
+    原先这里 `error:` + 退出码 2 + 一大段原因:从慢 SQL 榜点进来最常走的就是这条路,模型拿到的是一次「失败」,
+    现场当噪音报。这不是出错 —— 是这条该换个技能,所以按正常结果收尾,只说一句去哪。
+    statement_history 为什么不可用、为什么没有历史计划,这些只进 JSON(notes),不占文字输出。
+    """
+    line = normalized_line(args.sql_id, fr.source)
+    if args.format == "json":
+        notes = [n for n in (hist_why, fr.degraded_reason and f"statement_history 不可用:{fr.degraded_reason}") if n]
+        print(json.dumps({"sql": fr.sql, "plan": "", "source": f"sql_id={args.sql_id}({fr.source})",
+                          "analyzed": False, "notes": notes, "findings": [],
+                          "normalized": True, "placeholders": fr.placeholders, "schema": fr.schema,
+                          "next_skill": NORMALIZED_NEXT_SKILL, "hint": line},
+                         ensure_ascii=False, indent=2))
+    else:
+        print(line)
+    return 0
 
 
 def _emit_misplaced(args, runner, fr, conn, message: str) -> int:

@@ -39,6 +39,14 @@ def human_mb(mb) -> str:
     return f"{int(v)} MB"
 
 
+def mb_fine(mb) -> str:
+    """小于 100 MB 时保留一位小数(13.6 MB 不写成 13 MB、0.5 MB 不写成 0 MB);其余同 human_mb。"""
+    v = f(mb)
+    if abs(v) < 100:
+        return f"{v:.1f} MB"
+    return human_mb(v)
+
+
 def trunc(s: str, n: int) -> str:
     s = " ".join(str(s or "").split())
     if len(s) <= n:

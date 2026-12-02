@@ -1,7 +1,8 @@
 """HTTP 外壳 —— 只负责收发字节，协议逻辑全在 server.App 里。
 
-只绑 127.0.0.1。本组件刻意采用文本替换而非绑定变量（为复现行方行为），
-对外暴露等于把一个已知的注入面挂到网上。
+默认只绑 127.0.0.1。本组件刻意采用文本替换而非绑定变量（为复现行方行为），
+对外暴露等于把一个已知的注入面挂到网上。--bind 只给「放在隔离的容器网络里当 sidecar」用
+（评测：docker compose 里与被测容器同一个私有网络），不要在宿主机上绑 0.0.0.0。
 """
 from __future__ import annotations
 
@@ -64,6 +65,6 @@ def make_handler(app: App, quiet: bool = False):
     return Handler
 
 
-def serve(app: App, port: int, quiet: bool = False) -> ThreadingHTTPServer:
+def serve(app: App, port: int, quiet: bool = False, host: str = BIND_HOST) -> ThreadingHTTPServer:
     """建好服务器并返回（不自动启动，便于测试里在线程中跑）。"""
-    return ThreadingHTTPServer((BIND_HOST, port), make_handler(app, quiet))
+    return ThreadingHTTPServer((host, port), make_handler(app, quiet))

@@ -39,7 +39,7 @@
 |---|---|---|
 | L3 | 哪个会话、哪个用户/应用、什么状态、在跑什么 SQL | 会话 → SQL 文本 |
 | L4 | `query_id`、峰值内存、估算内存、下盘量、GaussDB 自带 warning | `query_id` |
-| L5 | 该 `query_id` 下每个 `plan_node_id` 的算子名、峰值内存、下盘量、倾斜 | 具体算子 |
+| L5 | 该 `query_id` 下每个 `plan_node_id` 的算子名、峰值内存、下盘量、倾斜（`resource_track_level = query` 时改用会话内存上下文 / SQL 排序哈希统计 / 执行计划推断） | 具体算子 |
 
 结论应形如：**动态内存 95% → etl 会话峰值 4.1 GB → query_id 90210 →
 算子 #3 Vector Sort 峰值 3.8 GB、下盘 2.5 GB**。

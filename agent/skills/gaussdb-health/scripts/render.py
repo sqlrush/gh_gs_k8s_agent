@@ -5,15 +5,18 @@ Vendored per-skill: produces stable section headings that SKILL.md references.
 from __future__ import annotations
 
 
+def _cell(s: str) -> str:
+    """单元格:转义竖线;换行压成空格 —— 带「\\n提示:…」的报错原样进格子会把表从中间断开
+    (2026-12-01 v1.5.5 自测:连接维的「线程池 取不到(…)」一行就是这样)。"""
+    return " ".join(str(s).replace("|", "\\|").splitlines())
+
+
 def table(headers: list[str], rows: list[list[str]]) -> str:
     """Render a GFM table, escaping pipes; rows padded/truncated to header len."""
     n = len(headers)
-    esc_headers = [h.replace("|", "\\|") for h in headers]
-    out = ["| " + " | ".join(esc_headers) + " |", "|" + "---|" * n]
+    out = ["| " + " | ".join(_cell(h) for h in headers) + " |", "|" + "---|" * n]
     for row in rows:
-        cells = []
-        for i in range(n):
-            cells.append(row[i].replace("|", "\\|") if i < len(row) else "")
+        cells = [_cell(row[i]) if i < len(row) else "" for i in range(n)]
         out.append("| " + " | ".join(cells) + " |")
     return "\n".join(out) + "\n"
 

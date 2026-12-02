@@ -34,7 +34,7 @@ import pathlib
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, List, Optional
 
 _HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(_HERE.parent))          # sibling modules（如果以后有的话）
@@ -43,7 +43,11 @@ for _anc in _HERE.parents:                      # locate common/（仓库根或�
         sys.path.insert(0, str(_anc))
         break
 
+from common.access import DEFAULT_SKILL_TIMEOUT_SECONDS  # noqa: E402
 from common.finding import findings_from_json  # noqa: E402
+
+# 子进程的墙钟上限 = 语句超时 + 这点余量(起解释器、建连、序列化)。
+PROCESS_GRACE_SECONDS = 15
 
 # script_path() 用来定位子 skill 脚本的那一级目录：
 # aggregate.py 在 skills/gaussdb-health/scripts/ 下，parents[2] 就是 skills/。
@@ -89,8 +93,26 @@ def script_path(skill: str) -> pathlib.Path:
 _NOTICE_PREFIXES = ("注意：", "注意:", "[warn]", "提示：", "提示:")
 
 
-def run_sub_skill(skill: str, conn: str, timeout: int,
-                   runner: Callable[..., Any] = subprocess.run) -> SubSkillResult:
+def sub_skill_argv(skill: str, conn: str, timeout: Optional[int] = None) -> List[str]:
+    """子 skill 的命令行。**只有用户给了 --timeout 才往下传**(2026-12-01 v1.5.5 N4)。
+
+    原先总是拼 `--timeout <默认值>`:经中间件访问时子 skill 的取数层把它当成「用户显式要了超时」,
+    每次都打一句「--timeout 不会生效」(common/access.py 只在显式指定时提示)—— 用户什么都没设,
+    却每次都看到这句。不传时子 skill 用自己的默认值,与用户单独跑它时完全一样。"""
+    argv = [sys.executable, str(script_path(skill)), "-c", conn, "--format", "json"]
+    if timeout is not None:
+        argv += ["--timeout", str(timeout)]
+    return argv
+
+
+def process_timeout(timeout: Optional[int] = None) -> int:
+    """子进程的墙钟上限:用户给了超时按它算,没给按子 skill 的默认语句超时算(与原先一致)。"""
+    base = DEFAULT_SKILL_TIMEOUT_SECONDS if timeout is None else timeout
+    return base + PROCESS_GRACE_SECONDS
+
+
+def run_sub_skill(skill: str, conn: str, timeout: Optional[int] = None,
+                   runner: Optional[Callable[..., Any]] = None) -> SubSkillResult:
     """跑一个子 skill 的脚本，`--format json` 拿结果。
 
     **绝不 raise**——子 skill 挂了、超时了、吐出来的东西解析不了，都记录成
@@ -98,16 +120,19 @@ def run_sub_skill(skill: str, conn: str, timeout: int,
 
     不传 `env=`，让子进程自然继承 `os.environ`（含中间件令牌）；
     否则子进程一律鉴权失败，看起来像是一堆连不上的假警报。
+
+    timeout:用户给的 --timeout;None = 用户没给,不往下传(见 sub_skill_argv)。
+    runner 默认在调用时取 subprocess.run(不在定义时绑死),单测可以整体替换。
     """
-    path = script_path(skill)
-    argv = [sys.executable, str(path), "-c", conn,
-             "--format", "json", "--timeout", str(timeout)]
+    argv = sub_skill_argv(skill, conn, timeout)
+    wall = process_timeout(timeout)
+    run = runner or subprocess.run
 
     try:
-        proc = runner(argv, capture_output=True, text=True, timeout=timeout + 15)
+        proc = run(argv, capture_output=True, text=True, timeout=wall)
     except subprocess.TimeoutExpired:
         return SubSkillResult(skill=skill, ok=False, findings=[],
-                               error="超时（%ds）" % timeout)
+                               error="超时（%ds）" % (wall - PROCESS_GRACE_SECONDS))
     except Exception as exc:  # 子进程起不来也不能掀翻 health（脚本路径错/权限问题……）
         return SubSkillResult(skill=skill, ok=False, findings=[],
                                error="子进程启动失败：%s" % exc)
@@ -140,6 +165,7 @@ def run_sub_skill(skill: str, conn: str, timeout: int,
     return SubSkillResult(skill=skill, ok=True, findings=findings, error="")
 
 
-def collect_all(conn: str, timeout: int) -> list:
-    """依次跑完 SUB_SKILLS 里的每一个，一个失败不影响其它的继续跑。"""
+def collect_all(conn: str, timeout: Optional[int] = None) -> list:
+    """依次跑完 SUB_SKILLS 里的每一个，一个失败不影响其它的继续跑。
+    timeout 是用户给的 --timeout;None = 没给,不往子 skill 传(见 sub_skill_argv)。"""
     return [run_sub_skill(skill, conn, timeout) for skill in SUB_SKILLS]

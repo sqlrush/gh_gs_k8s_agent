@@ -90,8 +90,8 @@ def judge(rows: Sequence, th: Thresholds, top: int, fetched_cap: int) -> Running
         parts.append(f"另有 {len(waiting)} 条已执行超过 {go_duration(floor)}、在等锁（耗时花在锁上，见锁阻塞）")
     if _may_have_missed(rows, th, fetched_cap):
         parts.append(f"只取了事务最老的 {fetched_cap} 个会话，可能还有没列出的")
-    if screening.brief():
-        parts.append(screening.brief())
+    if screening.footer():                  # 2026-12-01 v1.5.5 N5:与慢 SQL 榜同一口径,不列 sql_id
+        parts.append(screening.footer())
     return RunningCheck(findings=findings, brief="；".join(parts))
 
 

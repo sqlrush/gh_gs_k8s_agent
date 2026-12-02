@@ -1,0 +1,17 @@
+# 被测容器 + 一次性 openGauss + 中间件替身。公共定义在 env/compose/services.yaml(extends 引用)。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    # initdb/ 挂成镜像的初始化脚本目录:在初始化阶段造 gs_roach_full 槽(见 fixture/initdb/50-roach-slot.sh)
+    volumes: ["./fixture:/fixture:ro", "./fixture/initdb:/docker-entrypoint-initdb.d:ro", "evalshare:/eval-share"]
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  evalshare: {}

@@ -77,6 +77,10 @@ def upstream():
                 return
             if self.path.endswith("/boom"):
                 return self._reply(500, {"msg": "upstream says no"})
+            if self.path.endswith("/overflow"):       # 模仿现场模型服务:200 + 正文是错误(2026-12-01)
+                return self._reply(200, {"code": "E1001", "msg": "上游服务报告业务处理失败:输入长度超出最大上下文"})
+            if self.path.endswith("/answer-mentions-it"):
+                return self._reply(200, {"choices": [{"message": {"content": "输入长度超出最大上下文 是一种报错"}}]})
             self._reply(200, {"code": "0", "path": self.path})
 
         do_GET = do_POST
@@ -317,6 +321,80 @@ def test_model_upstream_errors_keep_their_status(upstream):
         c.close()
     finally:
         srv.shutdown()
+
+
+# --- 模型服务「200 + 超长错误」改写(2026-12-01,v1.5.5) ------------------------------------------------
+
+_PAT = "超出最大上下文|context too long"
+
+
+def _call(port, path):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        c.request("POST", path, body=b"{}", headers={"Content-Type": "application/json"})
+        r = c.getresponse()
+        return r.status, json.loads(r.read())
+    finally:
+        c.close()
+
+
+def test_a_200_overflow_error_becomes_the_overflow_error_opencode_understands(upstream):
+    base, _seen, _g = upstream
+    srv, port = _model_srv(_env(base, MODEL_OVERFLOW_PATTERNS=_PAT))
+    try:
+        status, body = _call(port, "/model/overflow")
+    finally:
+        srv.shutdown()
+    assert status == 400 and body["error"]["code"] == "context_length_exceeded"
+    assert body["error"]["message"].startswith("context overflow") and "输入长度超出最大上下文" in body["error"]["message"]
+
+
+def test_without_patterns_the_200_error_passes_through_unchanged(upstream):
+    base, _seen, _g = upstream
+    srv, port = _model_srv(_env(base))
+    try:
+        status, body = _call(port, "/model/overflow")
+    finally:
+        srv.shutdown()
+    assert status == 200 and body["code"] == "E1001", "不填特征串 = 与 1.5.4 完全一样"
+
+
+def test_a_normal_answer_that_happens_to_quote_the_pattern_is_not_rewritten(upstream):
+    base, _seen, _g = upstream
+    srv, port = _model_srv(_env(base, MODEL_OVERFLOW_PATTERNS=_PAT))
+    try:
+        status, body = _call(port, "/model/answer-mentions-it")
+    finally:
+        srv.shutdown()
+    assert status == 200 and "choices" in body
+
+
+def test_streaming_is_untouched_when_patterns_are_set(upstream):
+    base, _seen, gate = upstream
+    srv, port = _model_srv(_env(base, MODEL_OVERFLOW_PATTERNS=_PAT))
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("POST", "/model/stream", body=b"{}")
+        r = c.getresponse()
+        assert r.status == 200 and r.read1(100) == b"data: one\n\n", "事件流不攒,第一块照样立刻到"
+        gate.set()
+        assert r.read() == b"data: two\n\n"
+        c.close()
+    finally:
+        gate.set()
+        srv.shutdown()
+
+
+@pytest.mark.parametrize("body,want", [
+    (b'{"error": {"message": "context too long: 70000 > 65536"}}', True),
+    (b'{"code": "E1", "msg": "\xe8\xb6\x85\xe5\x87\xba\xe6\x9c\x80\xe5\xa4\xa7\xe4\xb8\x8a\xe4\xb8\x8b\xe6\x96\x87"}', True),
+    (b'not json but context too long', False),
+    (b'{"choices": [], "note": "context too long"}', False),
+    (b'{"error": {"message": "rate limited"}}', False),
+])
+def test_as_overflow_only_rewrites_error_shaped_bodies_that_match(body, want):
+    out = credproxy.as_overflow(body, ("超出最大上下文", "context too long"))
+    assert (out is not None) == want
 
 
 def test_the_tcp_port_never_serves_grmp(upstream):

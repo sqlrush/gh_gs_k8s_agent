@@ -1,0 +1,38 @@
+# ⚠️ 本文件由内存分析脚本生成器 grmp_gen_memanalyze.py 生成，请勿手工编辑。
+#
+# memanalyze 的 SQL 正文取决于目标实例有哪些视图、每个视图有哪些列 ——
+# 探测到什么就查什么，缺的列补 NULL。固定白名单覆盖不了这种形态，
+# 所以脚本名固定、正文按实例生成。
+#
+# 生成依据（来自实例 og5）：
+#   视图  dbe_perf.statement
+#   列    node_name, node_id, user_name, user_id, unique_sql_id, query, n_calls, min_elapse_time, max_elapse_time, total_elapse_time, n_returned_rows, n_tuples_fetched, n_tuples_returned, n_tuples_inserted, n_tuples_updated, n_tuples_deleted, n_blocks_fetched, n_blocks_hit, n_soft_parse, n_hard_parse, db_time, cpu_time, execution_time, parse_time, plan_time, rewrite_time, pl_execution_time, pl_compilation_time, data_io_time, net_send_info, net_recv_info, net_stream_send_info, net_stream_recv_info, last_updated, sort_count, sort_time, sort_mem_used, sort_spill_count, sort_spill_size, hash_count, hash_time, hash_mem_used, hash_spill_count, hash_spill_size
+#
+# ⚠️ 换一套实例必须重新生成。
+
+name: memanalyze.sql_sort_hash
+description: SQL 的排序 / 哈希连接内存与落盘（平均每次执行最高的；不依赖 resource_track_level）
+sql: |
+  SELECT unique_sql_id::text AS unique_sql_id, user_name, n_calls,
+         sort_count, sort_mem_used, sort_spill_size,
+         hash_count, hash_mem_used, hash_spill_size,
+         substr(query, 1, 300) AS query
+    FROM (SELECT unique_sql_id,
+                 max(query) AS query,
+                 sum(n_calls) AS n_calls,
+                 sum(COALESCE(sort_count, 0)) AS sort_count,
+                 sum(COALESCE(sort_mem_used, 0)) AS sort_mem_used,
+                 sum(COALESCE(sort_spill_size, 0)) AS sort_spill_size,
+                 sum(COALESCE(hash_count, 0)) AS hash_count,
+                 sum(COALESCE(hash_mem_used, 0)) AS hash_mem_used,
+                 sum(COALESCE(hash_spill_size, 0)) AS hash_spill_size,
+                 CASE WHEN count(DISTINCT user_name) = 1 THEN max(user_name) END AS user_name
+            FROM (SELECT unique_sql_id, user_name, query, n_calls, sort_count, sort_mem_used, sort_spill_size, hash_count, hash_mem_used, hash_spill_size FROM dbe_perf.statement) s
+           GROUP BY unique_sql_id) t
+   WHERE sort_mem_used + hash_mem_used + sort_spill_size + hash_spill_size > 0
+   ORDER BY (sort_mem_used + hash_mem_used + sort_spill_size + hash_spill_size)::numeric / GREATEST(n_calls, 1) DESC
+   LIMIT {{limit}};
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限

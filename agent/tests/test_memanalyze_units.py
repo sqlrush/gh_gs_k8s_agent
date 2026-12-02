@@ -116,8 +116,10 @@ def test_operator_layer_blocked_when_resource_track_level_is_query():
         _catalog(wlm_operator="gs_wlm_operator_statistics"))
     assert cap.operator_available is False
     reason = cap.reasons["L5"]
-    assert "resource_track_level" in reason      # names the GUC
-    assert "operator" in reason                  # names the target value
+    assert "resource_track_level = query" in reason      # names the GUC and its current value
+    # 2026-12-01 v1.5.5:写成事实,不写「需设为 operator…[需人工执行]」—— 模型据此把改参数当首要建议
+    assert "不记录算子" in reason
+    assert "需设为" not in reason and "需人工执行" not in reason
 
 
 def test_operator_layer_available_when_guc_and_view_both_present():
@@ -415,6 +417,20 @@ def test_report_prints_the_capability_probe_section():
     assert "resource_track_level" in out            # why L5 is blind
 
 
+def test_blind_and_empty_layers_are_said_once_not_layer_by_layer():
+    """2026-12-01 现场噪音报告 N4:采不到的层在开头说一遍、各层明细里又各说一遍。现在只在开头合并说。"""
+    dims = [model.degraded(model.DIM_SESSION, "无会话内存数据"),
+            model.DimResult(dimension=model.DIM_SQL, available=True, note="近一天没有带内存用量的业务 SQL 记录"),
+            model.DimResult(dimension=model.DIM_INSTANCE, available=True, headers=["k", "v"], rows=[["a", "1"]])]
+    out = report.render_markdown(_evidence(dims=dims))
+    assert out.count("resource_track_level") == 1, "L5 采不到的原因只说一次"
+    assert "## 无法查询的部分" in out and "L3 会话级" in out.split("- 采不到：")[1].split("\n")[0]
+    assert "查到了但没有数据：" not in out or "近一天没有带内存用量的业务 SQL 记录" in out
+    assert out.count("不代表那一层没有问题") == 1
+    assert "## L3 会话" not in out and "## L4 SQL" not in out, "没数据 / 采不到的层不再单独成节"
+    assert "## L1 实例内存" in out, "有数据的层照常展开"
+
+
 def test_report_sorts_findings_worst_first():
     fs = [
         model.Finding("L1", "A", model.Severity.NOTICE, "m", "v", "t", "e"),
@@ -595,8 +611,10 @@ def test_empty_operator_layer_points_at_the_unmet_prerequisite():
     cap = capability.assess(dict(_PREREQ_ON, use_workload_manager="off"),
                             _catalog(wlm_operator="gs_wlm_operator_statistics"))
     d = wlm.collect_operator(_FakeRunner(), _catalog(wlm_operator="v"), cap, TH, 10)
-    assert "use_workload_manager=off" in d.note and "需设为 on" in d.note
+    assert "use_workload_manager=off" in d.note and "这一层要 on 才有数据" in d.note
     assert "都已满足" not in d.note
+    # 2026-12-01 v1.5.5:没满足的前置参数是事实陈述,参数交 DBA 按配置基线评估,不是「[需人工执行]」的动作
+    assert "需人工执行" not in d.note and "需设为" not in d.note and "按配置基线评估" in d.note
 
 
 def test_empty_history_names_record_and_duration():

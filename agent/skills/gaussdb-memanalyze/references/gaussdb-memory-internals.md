@@ -48,7 +48,7 @@ SQL 级与算子级的内存数据来自 WLM（Workload Manager）的资源跟�
 | GUC | 默认 | 作用 |
 |---|---|---|
 | `enable_resource_track` | `on` | 总开关，关掉则 L4/L5 全无数据 |
-| `resource_track_level` | `query` | `query` = 只记 SQL 级；**`operator` = 才记算子级** |
+| `resource_track_level` | `query` | `query` = 只记 SQL 级；**`operator` = 才记算子级**（为 `query` 时脚本的 L5 改用会话内存上下文 / SQL 排序哈希统计 / 执行计划推断） |
 | `resource_track_cost` | 100000 | 只跟踪代价高于此值的作业——代价低的查询根本不会被记录 |
 | `enable_resource_record` | `off` | **开了才把作业写进 `gs_wlm_*_info` 历史表** |
 

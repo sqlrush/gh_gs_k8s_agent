@@ -49,6 +49,9 @@ CANDIDATES: Mapping[str, tuple] = {
     "wlm_operator": ("gs_wlm_operator_statistics", "pgxc_wlm_operator_statistics"),
     "wlm_session_hist": ("gs_wlm_session_history", "gs_wlm_session_info"),
     "wlm_operator_hist": ("gs_wlm_operator_history", "gs_wlm_operator_info"),
+    # L5 事后来源(2026-12-01 v1.5.5):归一化 SQL 的排序 / 哈希连接统计(sort_mem_used、hash_mem_used …),
+    # 不依赖 resource_track_level;memanalyze.sql_sort_hash 按这里探测到的列生成,缺的列补 0
+    "stmt_summary": ("dbe_perf.statement",),
 }
 
 SLOTS = tuple(CANDIDATES)

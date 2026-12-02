@@ -424,20 +424,42 @@ def test_sql_id_not_found_is_a_clean_error(monkeypatch, capsys):
     assert "--sql-stdin" in err, "没给出路,用户只能卡在这里"
 
 
+class _Norm(_IdRunner):
+    """statement_history 里没这条,退回 dbe_perf.statement 的归一化文本(带 ? 占位符)。"""
+
+    def run(self, script, values=None):
+        if script == "explain.from_history":
+            return []
+        if script == "explain.from_statement":
+            return [{"user_name": "kf_app", "query": "select count(*) from kf_orders where status = ? and amount > ?"}]
+        return super().run(script, values)
+
+
 def test_sql_id_with_normalized_text_points_to_sqltune(monkeypatch, capsys):
     """og5 / 备机上 statement_history 没这条时退回 dbe_perf.statement,文本带 ? 占位符——EXPLAIN 会语法错。
-    explain 不做占位符合成(那是 sqltune 的活),要明确拒绝并指路,不能把语法错甩给用户。"""
-    class _Norm(_IdRunner):
-        def run(self, script, values=None):
-            if script == "explain.from_history":
-                return []
-            if script == "explain.from_statement":
-                return [{"user_name": "kf_app", "query": "select count(*) from kf_orders where status = ? and amount > ?"}]
-            return super().run(script, values)
+    explain 不做占位符合成(那是 sqltune 的活),一句指路。
+
+    2026-12-01 v1.5.5(噪音报告 N6):原来 `error:` + 退出码 2 + 一大段原因。从慢 SQL 榜取计划最常走的就是这条路,
+    这不是出错,是该换个技能 —— 改成 stdout 一句话、退出码 0。"""
+    r = _Norm()
+    monkeypatch.setattr(explain_mod.access, "for_conn", lambda *a, **k: r)
+    assert explain_mod.main(["--sql-id", "7"]) == 0
+    cap = capsys.readouterr()
+    assert cap.out.strip() == ("sql_id 7 在统计视图里存的是归一化文本(带占位符),"
+                               "取计划与调优请用 gaussdb-sqltune 按 sql_id 7 调优。")
+    assert "error" not in cap.err and "Traceback" not in cap.err
+    assert not [c for c in r.calls if c[0].startswith("explain.plan_text")], "归一化文本不该拿去 EXPLAIN"
+
+
+def test_sql_id_with_normalized_text_json_keeps_the_explain_shape(monkeypatch, capsys):
+    """--format json:原有键(sql / plan / source / analyzed / notes / findings)都在,另加 normalized / next_skill / hint。"""
+    import json
     monkeypatch.setattr(explain_mod.access, "for_conn", lambda *a, **k: _Norm())
-    assert explain_mod.main(["--sql-id", "7"]) == 2
-    err = capsys.readouterr().err
-    assert "归一化" in err and "sqltune" in err and "--sql-stdin --schema kf_app" in err and "Traceback" not in err
+    assert explain_mod.main(["--sql-id", "7", "--format", "json"]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert {"sql", "plan", "source", "analyzed", "notes", "findings"} <= set(d)
+    assert d["plan"] == "" and d["findings"] == [] and d["normalized"] is True and d["placeholders"] == 2
+    assert d["next_skill"] == "gaussdb-sqltune" and "sql_id 7" in d["hint"] and d["schema"] == "kf_app"
 
 
 
@@ -476,12 +498,17 @@ def test_normalized_text_uses_the_real_plan_from_history(monkeypatch, capsys):
 
 
 def test_normalized_text_without_history_plan_says_the_text_is_normalized(monkeypatch, capsys):
-    """原来一律说「statement_history 里没有这条」—— 实际有,只是记的就是归一化文本。"""
+    """原来一律说「statement_history 里没有这条」—— 实际有,只是记的就是归一化文本。
+    2026-12-01 v1.5.5:一句话、退出码 0;为什么没有历史计划只进 JSON 的 notes,不占文字输出。"""
+    import json
     monkeypatch.setattr(explain_mod.access, "for_conn", lambda *a, **k: _HistNorm([]))
-    assert explain_mod.main(["--sql-id", "3091214944"]) == 2
-    err = capsys.readouterr().err
-    assert "statement_history 里没有这条" not in err
-    assert "记的就是归一化文本" in err and "没有记下这条的执行计划" in err and "sqltune" in err
+    assert explain_mod.main(["--sql-id", "3091214944"]) == 0
+    out = capsys.readouterr().out
+    assert "statement_history 里没有这条" not in out
+    assert out.strip().startswith("sql_id 3091214944 在历史里存的是归一化文本") and "gaussdb-sqltune" in out
+    assert len(out.strip().splitlines()) == 1
+    assert explain_mod.main(["--sql-id", "3091214944", "--format", "json"]) == 0
+    assert any("没有记下这条的执行计划" in n for n in json.loads(capsys.readouterr().out)["notes"])
 
 
 # ---------------------------------------------------------------- 贴文本没带 --schema → 脚本按表名在目录里推断

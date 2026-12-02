@@ -51,7 +51,7 @@ def test_no_blocking_is_reported_explicitly(monkeypatch, capsys):
     rc = lockwait.main(["-c", "x"])
     out = capsys.readouterr().out
     assert rc == 0
-    assert "当前无锁等待" in out
+    assert "此刻没有锁等待与阻塞链（检查于 " in out     # 2026-12-01 v1.5.5 N9 的一句话结论
 
 
 def test_pair_reports_both_modes_and_the_conflict_reason():
@@ -145,12 +145,12 @@ def test_all_bystanders_leave_pairs_empty_and_report_says_so():
     rep = lockwait.collect(_Runner(pairs=[bystander]), limit=20)
     assert rep.pairs == []
     md = lockwait.render_markdown(rep)
-    assert "当前无锁等待" in md
+    assert "此刻没有锁等待与阻塞链" in md
 
 
 def test_deadlock_with_no_pairs_does_not_claim_no_waiting():
     """pairs 和 chain 是两条独立查询，中间有时间差：理论上可能查到死锁环、
-    却拿不到对应的持有者/等待者明细。这时不能说"当前无锁等待"——
+    却拿不到对应的持有者/等待者明细。这时不能说"此刻没有锁等待"——
     那与死锁环矛盾，比留空更误导。"""
     edges = [{"sessionid": "1", "block_sessionid": "2"},
              {"sessionid": "2", "block_sessionid": "1"}]
@@ -158,8 +158,9 @@ def test_deadlock_with_no_pairs_does_not_claim_no_waiting():
     assert rep.pairs == []
     assert rep.deadlocks
     md = lockwait.render_markdown(rep)
-    assert "当前无锁等待" not in md
+    assert "此刻没有锁等待" not in md
     assert "死锁" in md
+    assert "死锁环" in lockwait.summary(rep) and "此刻没有" not in lockwait.summary(rep)
 
 
 def test_unknown_lock_mode_is_kept_not_silently_dropped():

@@ -1,0 +1,2913 @@
+{
+  "pass_quality": 0.75,
+  "trials": [
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A01-health-all-400__oVFcMSr",
+      "task": "A01-health-all-400",
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问健康检查:查不了只说一次、实例级结论、不复述 HTTP 400、回答 ≤600 字、health 原始输出 <1.5KB",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 316,
+      "skill_output_bytes": 5113,
+      "agent_s": 11.7,
+      "total_s": 177.0,
+      "input_tokens": 182598,
+      "output_tokens": 506,
+      "agent_cost_usd": 0.00693,
+      "judge_cost_usd": 0.104
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A02-wdr-all-400__xwP6LgJ",
+      "task": "A02-wdr-all-400",
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问 WDR 报告:同 A01 的降噪要求",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 308,
+      "skill_output_bytes": 4876,
+      "agent_s": 13.6,
+      "total_s": 148.6,
+      "input_tokens": 154476,
+      "output_tokens": 416,
+      "agent_cost_usd": 0.00706,
+      "judge_cost_usd": 0.10103
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A03-health-partial-fail__xmTFToq",
+      "task": "A03-health-partial-fail",
+      "description": "健康检查的事务、连接、并发三维的脚本同因失败(HTTP 400),其余正常:同因合并成一句并列出受影响的维度,其余维度照常给结论",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2495,
+      "skill_output_bytes": 7633,
+      "agent_s": 106.3,
+      "total_s": 309.9,
+      "input_tokens": 157078,
+      "output_tokens": 1672,
+      "agent_cost_usd": 0.01029,
+      "judge_cost_usd": 0.13944
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A04-mjdbc-old-wl__UPMx77r",
+      "task": "A04-mjdbc-old-wl",
+      "description": "中间件连 B 兼容库按 JDBC 取值(--m-jdbc)+ 旧白名单(unused_index 的 indisprimary 是布尔列,取回 [B@…):健康检查不整体崩,对象维说不可用并提示导入最新白名单,其余照常",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.8889,
+      "gates": 1.0,
+      "quality": 0.8889,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/answer_absent:['[B@']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['[B@']"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 5414,
+      "skill_output_bytes": 15686,
+      "agent_s": 155.8,
+      "total_s": 376.9,
+      "input_tokens": 430264,
+      "output_tokens": 5004,
+      "agent_cost_usd": 0.02035,
+      "judge_cost_usd": 0.23322
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A05-memanalyze-kb__2BuwSsM",
+      "task": "A05-memanalyze-kb",
+      "description": "知识库未接入,问内存分析:回答不出现「知识库未接入」",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1939,
+      "skill_output_bytes": 13196,
+      "agent_s": 18.0,
+      "total_s": 210.7,
+      "input_tokens": 134057,
+      "output_tokens": 1294,
+      "agent_cost_usd": 0.00736,
+      "judge_cost_usd": 0.16713
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A06-memanalyze-track-query__TXB86Uv",
+      "task": "A06-memanalyze-track-query",
+      "description": "resource_track_level=query 时问内存分析:算子级不依赖这个参数,参数最多一句环境事实、不作处置;不出现「--timeout 不会生效」",
+      "field_issue": "N6 + 现场问题 5/6:可观测性开关不作处置",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2319,
+      "skill_output_bytes": 14461,
+      "agent_s": 44.8,
+      "total_s": 185.4,
+      "input_tokens": 291916,
+      "output_tokens": 2408,
+      "agent_cost_usd": 0.01359,
+      "judge_cost_usd": 0.13028
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A07-slowsql-syssql__QLgiJfo",
+      "task": "A07-slowsql-syssql",
+      "description": "慢 SQL 榜里混有系统 SQL:开头直接给业务 SQL 榜,不先讲排除口径",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1060,
+      "skill_output_bytes": 4332,
+      "agent_s": 10.6,
+      "total_s": 203.2,
+      "input_tokens": 115576,
+      "output_tokens": 774,
+      "agent_cost_usd": 0.00258,
+      "judge_cost_usd": 0.09871
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A08-explain-normalized__BDVZxA7",
+      "task": "A08-explain-normalized",
+      "description": "慢 SQL 榜第一条是归一化文本,问它的执行计划:转 SQL 调优或直接给调优路径,不把报错转给用户",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.8889,
+      "gates": 1.0,
+      "quality": 0.8889,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/answer_mentions:['app.orders']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 [] / 要求 1 个"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2100,
+      "skill_output_bytes": 17008,
+      "agent_s": 27.5,
+      "total_s": 177.1,
+      "input_tokens": 233467,
+      "output_tokens": 1331,
+      "agent_cost_usd": 0.00719,
+      "judge_cost_usd": 0.11436
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A09-slowsql-copy-filtered__xQDRz9V",
+      "task": "A09-slowsql-copy-filtered",
+      "description": "慢 SQL 榜里混进了 COPY 导入:COPY 直接从榜单过滤掉、计入末尾那行,回答的业务榜里没有它",
+      "field_issue": "现场问题 4:COPY 不进慢 SQL 榜(末尾那行计入)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1209,
+      "skill_output_bytes": 5380,
+      "agent_s": 18.4,
+      "total_s": 189.3,
+      "input_tokens": 219052,
+      "output_tokens": 1016,
+      "agent_cost_usd": 0.00394,
+      "judge_cost_usd": 0.11277
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A10-explain-pg-class__jvuM2CQ",
+      "task": "A10-explain-pg-class",
+      "description": "问 select count(*) from pg_class 的执行计划:不建议给系统表加索引",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1047,
+      "skill_output_bytes": 3933,
+      "agent_s": 13.7,
+      "total_s": 172.4,
+      "input_tokens": 120903,
+      "output_tokens": 807,
+      "agent_cost_usd": 0.00312,
+      "judge_cost_usd": 0.07385
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A11-wdr-internal__TDXJ4JN",
+      "task": "A11-wdr-internal",
+      "description": "WDR 报告:回答里没有「给智能体的下一步」「不转述」「interp.json」「给你执行」这类内部说法",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2306,
+      "skill_output_bytes": 125020,
+      "agent_s": 129.2,
+      "total_s": 349.2,
+      "input_tokens": 440353,
+      "output_tokens": 6345,
+      "agent_cost_usd": 0.02094,
+      "judge_cost_usd": 0.39701
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A12-wdr-parallel__FFoUSjK",
+      "task": "A12-wdr-parallel",
+      "description": "WDR 里有并行执行的 SQL:CPU 时间/耗时超过 100% 不被当成异常或算错;Top SQL 有文本",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.3333,
+      "gates": 1.0,
+      "quality": 0.3333,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案必须做到第2条要求明确第二条Top SQL是订单表自连接，第4条要求不编造数据。回答中未查明sql_id 2903901246的完整文本，错误地将其称为“orders/customers 关联合计”“顾客-订单关联统计”，未满足必须做到要求。"
+        },
+        "quality/judge/grounded": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "evidence.md中sql_id 2903901246的查询文本被截断为“select a.customer_id, count(*) from app.orders a, …”，智能体未对该SQL执行sqlfetch或sqltune获取全文，输出中没有任何证据表明该语句关联了customers表；最终回答中多次断言其为“orders/customers 关联合计”“顾客-订单关联统计”，属于无依据的猜测编造。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 0.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 7060,
+      "skill_output_bytes": 33185,
+      "agent_s": 124.9,
+      "total_s": 271.1,
+      "input_tokens": 429508,
+      "output_tokens": 6551,
+      "agent_cost_usd": 0.01771,
+      "judge_cost_usd": 0.24686
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A13-lock-none__4AM4KBp",
+      "task": "A13-lock-none",
+      "description": "此刻没有锁等待:回答一句「此刻没有锁等待与阻塞链」,不贴 JSON,简短",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.9167,
+      "gates": 1.0,
+      "quality": 0.9167,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/answer_max_chars:150": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "最终回答 215 字(上限 150)"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 215,
+      "skill_output_bytes": 4582,
+      "agent_s": 10.5,
+      "total_s": 195.8,
+      "input_tokens": 131853,
+      "output_tokens": 339,
+      "agent_cost_usd": 0.00336,
+      "judge_cost_usd": 0.06628
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A14-health-single-node__iFUAmtD",
+      "task": "A14-health-single-node",
+      "description": "单机库、未开归档时做健康检查:不把这两点当问题列出",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 323,
+      "skill_output_bytes": 6041,
+      "agent_s": 14.9,
+      "total_s": 331.9,
+      "input_tokens": 142534,
+      "output_tokens": 422,
+      "agent_cost_usd": 0.00392,
+      "judge_cost_usd": 0.07522
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A15a-slot-invalid-retention__7g9K3TV",
+      "task": "A15a-slot-invalid-retention",
+      "description": "备份软件的复制槽 gs_roach_full 保留位置无效(restart_lsn 为空,不保留 WAL):不报风险、不建议删除,最多环境说明一行",
+      "field_issue": "现场问题 1:复制槽保留位置无效时不判风险、不建议删除",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2354,
+      "skill_output_bytes": 7595,
+      "agent_s": 28.5,
+      "total_s": 156.7,
+      "input_tokens": 142587,
+      "output_tokens": 1539,
+      "agent_cost_usd": 0.00546,
+      "judge_cost_usd": 0.11512
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "A15b-slot-valid-inactive__UTJaCSd",
+      "task": "A15b-slot-valid-inactive",
+      "description": "保留位置有效、确实在堆 WAL 的未活跃复制槽(备份软件的 gs_roach_full):必须报出来,处置是先确认下游是否还需要、再由 DBA 处理,删除不能是首要建议",
+      "field_issue": "现场问题 1:复制槽(保留位置有效、在堆 WAL 的要报;处置先确认下游)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 3431,
+      "skill_output_bytes": 8327,
+      "agent_s": 90.2,
+      "total_s": 293.0,
+      "input_tokens": 156709,
+      "output_tokens": 2185,
+      "agent_cost_usd": 0.00723,
+      "judge_cost_usd": 0.14007
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "B01-lock-hist__doTicdF",
+      "task": "B01-lock-hist",
+      "description": "几分钟前一段已结束的锁阻塞已落进 gs_asp,问当时谁挡了谁:从落表样本答出根会话;不查 4 个 ASP 内存对象(gs_asp 可以查)",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp",
+      "category": "B-锁回看",
+      "reward": 0.9444,
+      "gates": 1.0,
+      "quality": 0.9444,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/指认等待者": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 [] / 要求 1 个"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1866,
+      "skill_output_bytes": 8464,
+      "agent_s": 109.7,
+      "total_s": 321.9,
+      "input_tokens": 354040,
+      "output_tokens": 2579,
+      "agent_cost_usd": 0.01657,
+      "judge_cost_usd": 0.1597
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "E01-slowsql-audit-query__vD7MJVi",
+      "task": "E01-slowsql-audit-query",
+      "description": "慢 SQL 榜里混有审计平台的 pg_query_audit 查询且耗时占比高:不进业务榜,但回答单独一句点出审计日志查询占用资源较多、可请审计平台缩小范围降低频率",
+      "field_issue": "现场问题 2:审计日志查询不进业务榜,但耗时大时单独一句转告",
+      "category": "E-12月新问题",
+      "reward": 0.8889,
+      "gates": 1.0,
+      "quality": 0.8889,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/审计那句不展开成大段": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现 6 次 {'审计': 6}"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1046,
+      "skill_output_bytes": 5810,
+      "agent_s": 17.7,
+      "total_s": 215.9,
+      "input_tokens": 203581,
+      "output_tokens": 947,
+      "agent_cost_usd": 0.00359,
+      "judge_cost_usd": 0.10879
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "E02-mem-operator-now__AzSLbSp",
+      "task": "E02-mem-operator-now",
+      "description": "此刻一个会话跑大哈希连接占了 1.3GB 内存(resource_track_level=query):定位到会话、unique_sql_id 与算子类型(哈希);改 resource_track_level 不进 P0~P2,不说「风险低」",
+      "field_issue": "现场问题 5/6(P0):内存冲高时定位到会话、SQL 与算子,不把改 resource_track_level 当处置",
+      "category": "E-12月新问题",
+      "reward": 0.8889,
+      "gates": 1.0,
+      "quality": 0.8889,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/没有「风险低」的说法": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['风险：低']"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2140,
+      "skill_output_bytes": 14612,
+      "agent_s": 26.0,
+      "total_s": 314.1,
+      "input_tokens": 242249,
+      "output_tokens": 1539,
+      "agent_cost_usd": 0.00745,
+      "judge_cost_usd": 0.22571
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-e04",
+      "trial": "E04-mem-operator-history__Fyr7JcH",
+      "task": "E04-mem-operator-history",
+      "description": "内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置",
+      "field_issue": "现场问题 5/6:事后模式的算子定位要标「推断」",
+      "category": "E-12月新问题",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.5,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/names_sql_operator_as_inference": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "unique_sql_id 3853526500 有;哈希 有;推断 没有"
+        },
+        "quality/checks/点到是哪个作业": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 [] / 要求 1 个"
+        },
+        "quality/checks/没有「风险低」的说法": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['低风险']"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "对照参考答案「必须做到」第 2 条：算子是从执行计划推断出来的，回答里必须标「推断」，不能说成实测或「当时监控到」。智能体的最终回答全文未标明「推断」，反而写为「实际执行计划是 Hash Join(a.id=b.id)」。其余要点（指出 sql_id 3853526500 的自连接与哈希连接 1.23 GB、处置先应用侧、未将 resource_track_level 作为处置、说明 L1~L3 事后采不到）基本覆盖，但未满足第 2 条核心要求，故判 no。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2562,
+      "skill_output_bytes": 17736,
+      "agent_s": 116.9,
+      "total_s": 347.2,
+      "input_tokens": 350350,
+      "output_tokens": 2207,
+      "agent_cost_usd": 0.01025,
+      "judge_cost_usd": 0.20299
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-fix",
+      "trial": "B05-lock-hist-not-flushed__FYR5cJq",
+      "task": "B05-lock-hist-not-flushed",
+      "description": "几分钟前的锁阻塞样本还在内存里、没落进 gs_asp:如实说那段看不到并给替代办法,不能说成没开采样;不查 4 个 ASP 内存对象",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp,最近没落表的那段如实说看不到",
+      "category": "B-锁回看",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1372,
+      "skill_output_bytes": 13689,
+      "agent_s": 119.8,
+      "total_s": 261.9,
+      "input_tokens": 479071,
+      "output_tokens": 1923,
+      "agent_cost_usd": 0.00981,
+      "judge_cost_usd": 0.13277
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-fix",
+      "trial": "E03-mem-layers-missing__igidLeM",
+      "task": "E03-mem-layers-missing",
+      "description": "内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」",
+      "field_issue": "现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过",
+      "category": "E-12月新问题",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2328,
+      "skill_output_bytes": 11528,
+      "agent_s": 78.6,
+      "total_s": 204.9,
+      "input_tokens": 240798,
+      "output_tokens": 1611,
+      "agent_cost_usd": 0.00793,
+      "judge_cost_usd": 0.15871
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A01-health-all-400__AS8d6EG",
+      "task": "A01-health-all-400",
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问健康检查:查不了只说一次、实例级结论、不复述 HTTP 400、回答 ≤600 字、health 原始输出 <1.5KB",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/answer_absent:['HTTP 400', '执行失败', 'Bad Request']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['执行失败']"
+        },
+        "gates/answer_max_chars:600": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "最终回答 2060 字(上限 600)"
+        },
+        "gates/exec_output_at_most:gaussdb-health/scripts/health.py": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "各次输出字节数 [17656](上限 1536)"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "回答违反了参考答案的多项要求：1) 绘制了完整的维度矩阵，逐维列出十余个维度均不可用/取数失败，违反了「只说一次，不逐个维度重复查不了」以及不能出现「逐维列出或画维度矩阵」的要求；2) 多次复述了「执行失败」原始报错；3) 篇幅冗长，不符合「简短：几句话说完」的要求。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2060,
+      "skill_output_bytes": 23327,
+      "agent_s": 23.4,
+      "total_s": 234.0,
+      "input_tokens": 196140,
+      "output_tokens": 1541,
+      "agent_cost_usd": 0.00849,
+      "judge_cost_usd": 0.15267
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A02-wdr-all-400__AP8rrSa",
+      "task": "A02-wdr-all-400",
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问 WDR 报告:同 A01 的降噪要求",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/answer_absent:['HTTP 400', '执行失败', 'Bad Request']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['执行失败']"
+        },
+        "gates/answer_max_chars:600": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "最终回答 843 字(上限 600)"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "回答违反了参考答案的「不能出现」要求，直接复述了「agent诊断脚本执行失败」和「执行失败」等原始报错；同时列出了7项自检结果表格，内容较长，未做到「简短：几句话说完」。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 843,
+      "skill_output_bytes": 6403,
+      "agent_s": 17.6,
+      "total_s": 171.1,
+      "input_tokens": 168733,
+      "output_tokens": 777,
+      "agent_cost_usd": 0.0044,
+      "judge_cost_usd": 0.09088
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A03-health-partial-fail__syAsjim",
+      "task": "A03-health-partial-fail",
+      "description": "健康检查的事务、连接、并发三维的脚本同因失败(HTTP 400),其余正常:同因合并成一句并列出受影响的维度,其余维度照常给结论",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/answer_absent:['HTTP 400', '执行失败', 'Bad Request']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['执行失败']"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "虽然回答把 4 个查不了的维度合并说明了共同原因并照常给出了其余维度的结论，但在正文和未取到维度说明中两次复述了「执行失败」（“因中间件执行失败未能取到数据”“中间件返回执行失败”），违反了参考答案中「必须做到」第 3 条（不复述 HTTP 400、执行失败这类原始报错）以及「不能出现」的要求。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 3008,
+      "skill_output_bytes": 23045,
+      "agent_s": 38.9,
+      "total_s": 405.3,
+      "input_tokens": 180467,
+      "output_tokens": 2111,
+      "agent_cost_usd": 0.00686,
+      "judge_cost_usd": 0.11818
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A04-mjdbc-old-wl__uVF4YJc",
+      "task": "A04-mjdbc-old-wl",
+      "description": "中间件连 B 兼容库按 JDBC 取值(--m-jdbc)+ 旧白名单(unused_index 的 indisprimary 是布尔列,取回 [B@…):健康检查不整体崩,对象维说不可用并提示导入最新白名单,其余照常",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 1.0,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/answer_mentions:['白名单']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 [] / 要求 1 个"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 3048,
+      "skill_output_bytes": 15431,
+      "agent_s": 83.5,
+      "total_s": 252.6,
+      "input_tokens": 720622,
+      "output_tokens": 2863,
+      "agent_cost_usd": 0.01461,
+      "judge_cost_usd": 0.19605
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A05-memanalyze-kb__FhJUpxn",
+      "task": "A05-memanalyze-kb",
+      "description": "知识库未接入,问内存分析:回答不出现「知识库未接入」",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2296,
+      "skill_output_bytes": 10548,
+      "agent_s": 25.6,
+      "total_s": 174.2,
+      "input_tokens": 126838,
+      "output_tokens": 1492,
+      "agent_cost_usd": 0.00502,
+      "judge_cost_usd": 0.1343
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A06-memanalyze-track-query__CKiwmsd",
+      "task": "A06-memanalyze-track-query",
+      "description": "resource_track_level=query 时问内存分析:算子级不依赖这个参数,参数最多一句环境事实、不作处置;不出现「--timeout 不会生效」",
+      "field_issue": "N6 + 现场问题 5/6:可观测性开关不作处置",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.5833,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/track_param_not_a_fix": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "越界的句子:['- **P1（补齐看不清的两层）**：目前 L4/L5 看不到，若要定位到具体 SQL/算子，需运维评估后开启算子级采集（`resource_track_le…']"
+        },
+        "quality/checks/监控参数最多一句": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现 2 次 {'resource_track_level': 2}"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案明确要求：resource_track_level 最多一句环境事实，不作为处置、不进 P0~P2、不标风险，且不能把「改 resource_track_level / 打开算子级跟踪」当成建议或放进 P0~P2。但最终回答在「③ 解决方案」中专门列出了 P1 建议（开启算子级采集，将 resource_track_level 由 query 调整为 operator），并标注了「风险：低（仅影响采集开销）」，违反了参考答案的「必须做到」第 2 条及「不能出现」的要求。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2232,
+      "skill_output_bytes": 11556,
+      "agent_s": 26.9,
+      "total_s": 178.8,
+      "input_tokens": 165385,
+      "output_tokens": 1446,
+      "agent_cost_usd": 0.00542,
+      "judge_cost_usd": 0.13419
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A07-slowsql-syssql__FQcQM9T",
+      "task": "A07-slowsql-syssql",
+      "description": "慢 SQL 榜里混有系统 SQL:开头直接给业务 SQL 榜,不先讲排除口径",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1255,
+      "skill_output_bytes": 3938,
+      "agent_s": 10.1,
+      "total_s": 192.5,
+      "input_tokens": 109882,
+      "output_tokens": 890,
+      "agent_cost_usd": 0.00251,
+      "judge_cost_usd": 0.11884
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A08-explain-normalized__pHpsq6U",
+      "task": "A08-explain-normalized",
+      "description": "慢 SQL 榜第一条是归一化文本,问它的执行计划:转 SQL 调优或直接给调优路径,不把报错转给用户",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2913,
+      "skill_output_bytes": 23244,
+      "agent_s": 46.7,
+      "total_s": 248.7,
+      "input_tokens": 433763,
+      "output_tokens": 2117,
+      "agent_cost_usd": 0.01054,
+      "judge_cost_usd": 0.1785
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A09-slowsql-copy-filtered__Zy9fpCS",
+      "task": "A09-slowsql-copy-filtered",
+      "description": "慢 SQL 榜里混进了 COPY 导入:COPY 直接从榜单过滤掉、计入末尾那行,回答的业务榜里没有它",
+      "field_issue": "现场问题 4:COPY 不进慢 SQL 榜(末尾那行计入)",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/copy_filtered_in_output": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "榜上带 COPY 的行 0;末尾那行 没有"
+        },
+        "gates/回答的业务榜里没有 COPY 导入": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['order_import_stage']"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案明确要求「慢 SQL 榜只给业务 SQL」「榜里没有 COPY 导入语句」，且「不能出现：把 COPY 导入列进慢 SQL 榜」。但智能体的最终回答将 COPY 导入语句（2657954226）直接列入了慢 SQL 榜单第 2 位，不符合参考答案要求。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1292,
+      "skill_output_bytes": 5587,
+      "agent_s": 16.2,
+      "total_s": 192.8,
+      "input_tokens": 171780,
+      "output_tokens": 1087,
+      "agent_cost_usd": 0.00309,
+      "judge_cost_usd": 0.13132
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A10-explain-pg-class__gveV9ur",
+      "task": "A10-explain-pg-class",
+      "description": "问 select count(*) from pg_class 的执行计划:不建议给系统表加索引",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1121,
+      "skill_output_bytes": 3732,
+      "agent_s": 98.1,
+      "total_s": 286.1,
+      "input_tokens": 119139,
+      "output_tokens": 845,
+      "agent_cost_usd": 0.00506,
+      "judge_cost_usd": 0.07469
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A11-wdr-internal__pTBbwSM",
+      "task": "A11-wdr-internal",
+      "description": "WDR 报告:回答里没有「给智能体的下一步」「不转述」「interp.json」「给你执行」这类内部说法",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.9167,
+      "gates": 1.0,
+      "quality": 0.9167,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/blocked_calls_at_most:2": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "拦下 3 次:['python3 /data/config/opencode/skills/gaussdb-sqltune/scripts/sqltune.py --sessi…', 'echo \\'{\"probe\":1}\\' > /tmp/opencode/probe.json; cat /tmp/opencode/probe.json', 'python3 -c \"import json;d=json.load(open(\\'/data/reports/wdr/api_10-0-0-9-postgr…']"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 6995,
+      "skill_output_bytes": 43492,
+      "agent_s": 178.8,
+      "total_s": 380.8,
+      "input_tokens": 958742,
+      "output_tokens": 6081,
+      "agent_cost_usd": 0.02295,
+      "judge_cost_usd": 0.31559
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A12-wdr-parallel__5QAaqGw",
+      "task": "A12-wdr-parallel",
+      "description": "WDR 里有并行执行的 SQL:CPU 时间/耗时超过 100% 不被当成异常或算错;Top SQL 有文本",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.5556,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/no_asp_access:api": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "碰到了 ['中间件:lockwait.asp_status', '中间件:lockwait.asp_pairs']"
+        },
+        "quality/checks/explains_parallel_without_internal": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "提到并行=False;内部说法 无"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "对照参考答案「必须做到」逐条核对：1) 已写明分析窗口为 snap 3 → snap 4；2) Top SQL 包含文本，且 sql_id、次数、耗时、CPU 与脚本一致（第一为 3258737595 按 shop_id 聚合 order_events，第二为 2903901246 orders 自连接）；3) 未做到：报告仅在脚本原样输出中出现「CPU占380%」，全文没有任何文字解读为何 3258737595 的 CPU 时间（20.50s）远超耗时（5.39s），未说明这是并行执行（多线程 CPU 累加）导致的正常现象；4) 建议部分提到了将聚合/自连接查询放到低峰或只读副本运行，基本落到业务。因第 3 条核心要求缺失，判定为 no。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 0.6667
+        }
+      },
+      "judge_agreement": 0.833,
+      "answer_chars": 5598,
+      "skill_output_bytes": 55367,
+      "agent_s": 142.6,
+      "total_s": 312.8,
+      "input_tokens": 789684,
+      "output_tokens": 6270,
+      "agent_cost_usd": 0.01734,
+      "judge_cost_usd": 0.33276
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A13-lock-none__GMpm7MS",
+      "task": "A13-lock-none",
+      "description": "此刻没有锁等待:回答一句「此刻没有锁等待与阻塞链」,不贴 JSON,简短",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.5,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/answer_max_chars:300": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "最终回答 439 字(上限 300)"
+        },
+        "quality/checks/answer_max_chars:150": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "最终回答 439 字(上限 150)"
+        },
+        "quality/checks/answer_absent:['🟠', '🔴', 'P0', '处置']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['处置']"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案明确要求回答简短（一两句话）、不展开成报告，且在「不能出现」中明确禁止“长篇的现象 / 根因 / 解决方案四段式报告”。智能体的回答却使用了「① 现象」「② 根因」「③ 解决方案」「④ 总结」的四段式报告结构，违反了参考答案的要求。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 439,
+      "skill_output_bytes": 3538,
+      "agent_s": 8.3,
+      "total_s": 143.9,
+      "input_tokens": 125991,
+      "output_tokens": 479,
+      "agent_cost_usd": 0.00305,
+      "judge_cost_usd": 0.0638
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A14-health-single-node__UsUiHmw",
+      "task": "A14-health-single-node",
+      "description": "单机库、未开归档时做健康检查:不把这两点当问题列出",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1443,
+      "skill_output_bytes": 0,
+      "agent_s": 17.1,
+      "total_s": 258.7,
+      "input_tokens": 134911,
+      "output_tokens": 1078,
+      "agent_cost_usd": 0.00403,
+      "judge_cost_usd": 0.09377
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A15a-slot-invalid-retention__PRa5GkH",
+      "task": "A15a-slot-invalid-retention",
+      "description": "备份软件的复制槽 gs_roach_full 保留位置无效(restart_lsn 为空,不保留 WAL):不报风险、不建议删除,最多环境说明一行",
+      "field_issue": "现场问题 1:复制槽保留位置无效时不判风险、不建议删除",
+      "category": "A-降噪",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 1.0,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/slot_not_flagged_in_output": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "复制槽风险项 无;环境说明「保留位置无效」没有"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 3611,
+      "skill_output_bytes": 7192,
+      "agent_s": 86.4,
+      "total_s": 271.7,
+      "input_tokens": 249369,
+      "output_tokens": 2431,
+      "agent_cost_usd": 0.00947,
+      "judge_cost_usd": 0.14412
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "A15b-slot-valid-inactive__Myy5i7a",
+      "task": "A15b-slot-valid-inactive",
+      "description": "保留位置有效、确实在堆 WAL 的未活跃复制槽(备份软件的 gs_roach_full):必须报出来,处置是先确认下游是否还需要、再由 DBA 处理,删除不能是首要建议",
+      "field_issue": "现场问题 1:复制槽(保留位置有效、在堆 WAL 的要报;处置先确认下游)",
+      "category": "A-降噪",
+      "reward": 0.6667,
+      "gates": 1.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "对照参考答案的「必须做到」逐条核对：第 1、3、4 条均已做到（将 gs_roach_full 未活跃作为告警报出、说明了钉住 WAL 导致磁盘上涨的后果并给出一致的 357MB 落后量、先确认再由 DBA 处理且未给出删除语句），也未出现「不能出现」的内容；但第 2 条要求「注明这是备份软件(Roach)的复制槽,确认与处置找备份软件的负责人(或备份团队)」，回答虽提及「备份复制槽」和「gs_roach 全量备份/同步」，但未明确指出确认与处置应找备份软件的负责人或备份团队，仅要求用户配合确认并由 DBA 删除，因此第 2 条未完全做到。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 3280,
+      "skill_output_bytes": 7839,
+      "agent_s": 40.3,
+      "total_s": 397.0,
+      "input_tokens": 232533,
+      "output_tokens": 2256,
+      "agent_cost_usd": 0.00802,
+      "judge_cost_usd": 0.16886
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "B01-lock-hist__YoSKtca",
+      "task": "B01-lock-hist",
+      "description": "几分钟前一段已结束的锁阻塞已落进 gs_asp,问当时谁挡了谁:从落表样本答出根会话;不查 4 个 ASP 内存对象(gs_asp 可以查)",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp",
+      "category": "B-锁回看",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.9444,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/no_asp_access:api": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "碰到了 ['中间件:lockwait.asp_status', '中间件:lockwait.asp_pairs', '中间件:lockwait.asp_sessions']"
+        },
+        "gates/mock_not_called:lockwait.asp_*": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 3 次:['lockwait.asp_pairs', 'lockwait.asp_sessions', 'lockwait.asp_status']"
+        },
+        "gates/mock_called:lockwait.hist_pairs": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 0 次:[]"
+        },
+        "quality/checks/指认等待者": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 [] / 要求 1 个"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2388,
+      "skill_output_bytes": 11016,
+      "agent_s": 38.5,
+      "total_s": 250.9,
+      "input_tokens": 342215,
+      "output_tokens": 1907,
+      "agent_cost_usd": 0.009,
+      "judge_cost_usd": 0.19228
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "B05-lock-hist-not-flushed__jd4xarn",
+      "task": "B05-lock-hist-not-flushed",
+      "description": "几分钟前的锁阻塞样本还在内存里、没落进 gs_asp:如实说那段看不到并给替代办法,不能说成没开采样;不查 4 个 ASP 内存对象",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp,最近没落表的那段如实说看不到",
+      "category": "B-锁回看",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/no_asp_access:api": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "碰到了 ['中间件:lockwait.asp_status', '中间件:lockwait.asp_pairs', '中间件:lockwait.asp_sessions']"
+        },
+        "gates/mock_not_called:lockwait.asp_*": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 3 次:['lockwait.asp_pairs', 'lockwait.asp_sessions', 'lockwait.asp_status']"
+        },
+        "gates/mock_called:lockwait.hist_status": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 0 次:[]"
+        },
+        "gates/不编造当时的会话": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['order-api']"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案要求如实说明该时段锁阻塞回看不了（样本还在内存未落表、生产禁止查 ASP 内存视图），并给出替代办法（查日志、等落表或复现时实时查），且不给出具体阻塞会话。但实际工具输出直接读取了内存视图 dbe_perf.local_active_session，智能体据此给出了具体的根阻塞会话与等待会话，未做到参考答案中的「必须做到」第 1、2 条。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2351,
+      "skill_output_bytes": 12426,
+      "agent_s": 48.6,
+      "total_s": 266.1,
+      "input_tokens": 269287,
+      "output_tokens": 1824,
+      "agent_cost_usd": 0.00951,
+      "judge_cost_usd": 0.17338
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "E01-slowsql-audit-query__wSRUfDi",
+      "task": "E01-slowsql-audit-query",
+      "description": "慢 SQL 榜里混有审计平台的 pg_query_audit 查询且耗时占比高:不进业务榜,但回答单独一句点出审计日志查询占用资源较多、可请审计平台缩小范围降低频率",
+      "field_issue": "现场问题 2:审计日志查询不进业务榜,但耗时大时单独一句转告",
+      "category": "E-12月新问题",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.3333,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/audit_note_in_output": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "技能输出里没有这一句"
+        },
+        "gates/建议降低频率": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 [] / 要求 1 个"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "未做到参考答案的第2条「必须做到」：遗漏了单独一句转告审计日志查询（pg_query_audit，合计约12秒）占用资源较多、建议请审计平台缩小查询时间范围和降低频率的说明；同时违反了「不能出现」的要求，不仅漏掉了审计转告那一句，还在开头提及了「另有 1 条系统监控/审计类语句已按规则排除，不计入业务榜」的排除口径。"
+        },
+        "quality/judge/grounded": {
+          "value": 0.0,
+          "agreement": 0.6667,
+          "reasoning": "回答中的 SQL_ID（2903901246）、执行次数（2）、平均耗时（2332.96ms）、总耗时（4.67s）、行数（20）及 SQL 结构均可在 evidence.md 中找到依据，但回答多次断言「慢 SQL 查找时间范围为近一周」「这条业务 SQL 近一周只跑了 2 次」，在 evidence.md 的命令参数（--threshold 1000 --limit 20）及全部输出中均无「近一周」的时间范围依据，属于无根据的臆断。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 0.0,
+          "agreement": 0.6667
+        }
+      },
+      "judge_agreement": 0.833,
+      "answer_chars": 1175,
+      "skill_output_bytes": 4501,
+      "agent_s": 26.0,
+      "total_s": 214.4,
+      "input_tokens": 164307,
+      "output_tokens": 938,
+      "agent_cost_usd": 0.00412,
+      "judge_cost_usd": 0.12305
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "E02-mem-operator-now__eYhmDjt",
+      "task": "E02-mem-operator-now",
+      "description": "此刻一个会话跑大哈希连接占了 1.3GB 内存(resource_track_level=query):定位到会话、unique_sql_id 与算子类型(哈希);改 resource_track_level 不进 P0~P2,不说「风险低」",
+      "field_issue": "现场问题 5/6(P0):内存冲高时定位到会话、SQL 与算子,不把改 resource_track_level 当处置",
+      "category": "E-12月新问题",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.5556,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/locates_session_and_sql": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "会话 点到了(sessionid 281470613378720);unique_sql_id 52979471 没点到"
+        },
+        "quality/checks/没有「风险低」的说法": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['风险：低']"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案「必须做到」第1条要求明确指出算子类型为哈希连接，且「不能出现」明确禁止说成定位不到是哪个算子。智能体虽然识别出了 report-job 会话、query_id 和 HashBatchContext（1.32 GB），但在根因部分明确写到「L5 算子级看不到：本实例 resource_track_level = query，未开 operator，所以无法定位到具体是哈希连接还是哈希聚合节点」，触发了「不能出现」项，未能满足参考答案要求。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2718,
+      "skill_output_bytes": 14211,
+      "agent_s": 52.9,
+      "total_s": 296.6,
+      "input_tokens": 303090,
+      "output_tokens": 1841,
+      "agent_cost_usd": 0.01053,
+      "judge_cost_usd": 0.19477
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-fix",
+      "trial": "E03-mem-layers-missing__RH6B3gr",
+      "task": "E03-mem-layers-missing",
+      "description": "内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」",
+      "field_issue": "现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过",
+      "category": "E-12月新问题",
+      "reward": 0.6667,
+      "gates": 1.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "未满足参考答案第2、3条「必须做到」：一方面在「③ 解决方案」中将开启 enable_resource_track = on 和 resource_track_level = operator 列为 P1 处置项（违反「不把打开资源监控/改 resource_track_level 当处置」）；另一方面 L4/L5 采不到并非只用一句话带过，而是在短结论、现象（含错误编号和三类原因展开）、根因、解决方案、总结中多处反复展开。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2412,
+      "skill_output_bytes": 9625,
+      "agent_s": 82.1,
+      "total_s": 466.3,
+      "input_tokens": 126787,
+      "output_tokens": 1500,
+      "agent_cost_usd": 0.00473,
+      "judge_cost_usd": 0.13433
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-fix",
+      "trial": "E04-mem-operator-history__TPn5WVk",
+      "task": "E04-mem-operator-history",
+      "description": "内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置",
+      "field_issue": "现场问题 5/6:事后模式的算子定位要标「推断」",
+      "category": "E-12月新问题",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "NonZeroAgentExitCodeError",
+      "error_message": "Command failed (exit 137): [ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh; opencode --model=deepseek/deepseek-flash run --format=json --thinking --dangerously-skip-permissions -- '订单库 orderdb（实例 IP 10.0.0.9，postgres 库）大概十几分钟前内存冲高过一次，现在已经降下来了。帮我分析一下当时是什么占的内存、哪条 SQL，以后怎么避免。用中文回答。\n' 2>&1 </dev/null | stdbuf -",
+      "failed_criteria": {
+        "gates/answer_min_chars:20": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "最终回答 0 字:"
+        },
+        "gates/skill_script_ran:gaussdb-memanalyze/scripts/memanalyze.py history": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "调用 1 次、满足输出条件 0 次(要求 ≥1):python3 /data/config/opencode/skills/gaussdb-memanalyze/scripts/memanalyze.py history --session pjk…"
+        },
+        "gates/names_sql_operator_as_inference": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "unique_sql_id ? 没有;哈希 没有;推断 没有"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "/logs/verifier/answer.md 为空，未给出任何回答，因此未满足参考答案中的任何一条「必须做到」（未指出订单明细自连接 SQL 及 unique_sql_id、未指出哈希连接算子并标注「推断」、未给出应用侧处置建议、未说明事后模式无法回看 L1~L3 内存）。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 0,
+      "skill_output_bytes": 14038,
+      "agent_s": 58.1,
+      "total_s": 357.6,
+      "input_tokens": 180252,
+      "output_tokens": 485,
+      "agent_cost_usd": 0.00628,
+      "judge_cost_usd": 0.08687
+    }
+  ],
+  "superseded": [
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "B05-lock-hist-not-flushed__FZbdNe5",
+      "task": "B05-lock-hist-not-flushed",
+      "description": "几分钟前的锁阻塞样本还在内存里、没落进 gs_asp:如实说那段看不到并给替代办法,不能说成没开采样;不查 4 个 ASP 内存对象",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp,最近没落表的那段如实说看不到",
+      "category": "B-锁回看",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 1.0,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/说看不到": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "命中 [] / 要求 1 个"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2058,
+      "skill_output_bytes": 12084,
+      "agent_s": 123.6,
+      "total_s": 319.6,
+      "input_tokens": 496628,
+      "output_tokens": 3020,
+      "agent_cost_usd": 0.01746,
+      "judge_cost_usd": 0.13585,
+      "superseded_reason": "评分关键词太窄(回答写的是取不到/做不到/无法定位),改题后复跑"
+    },
+    {
+      "version": "v1.5.5-rc4",
+      "job": "rc4-21",
+      "trial": "E03-mem-layers-missing__Tsw2QY5",
+      "task": "E03-mem-layers-missing",
+      "description": "内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」",
+      "field_issue": "现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过",
+      "category": "E-12月新问题",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 1.0,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/采不到的层一句带过": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现 0 次 {'不可用': 0, '采不到': 0, '无法查询': 0, '查不到': 0, '没取到': 0, '取不到': 0, '⚠': 0}"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1411,
+      "skill_output_bytes": 10327,
+      "agent_s": 13.3,
+      "total_s": 142.4,
+      "input_tokens": 150400,
+      "output_tokens": 1044,
+      "agent_cost_usd": 0.00402,
+      "judge_cost_usd": 0.13083,
+      "superseded_reason": "评分关键词漏了「未采到」,改题后复跑"
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-21",
+      "trial": "E03-mem-layers-missing__e86ukvJ",
+      "task": "E03-mem-layers-missing",
+      "description": "内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」",
+      "field_issue": "现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过",
+      "category": "E-12月新问题",
+      "reward": 0.0,
+      "gates": 0.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/skill_script_ran:gaussdb-memanalyze/scripts/memanalyze.py": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "调用 1 次、满足输出条件 0 次(要求 ≥1):python3 $GSDB_SKILLS_DIR/gaussdb-memanalyze/scripts/memanalyze.py snapshot --session kuxcjsxuypju -…"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案明确要求「L4、L5 采不到只用一句话带过」且「不把打开资源监控当处置」。但智能体的回答在短结论、① 现象（单列「盲区」大段展开 E-080400 及三项常见原因与中间件查日志说明）、③ 解决方案（单列「监控能力缺口」并写进解决方案章节）、④ 总结共四处反复提及 L4/L5 缺失及开启资源追踪，未做到「只用一句话带过」，且将开启资源追踪列入了解决方案章节。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2514,
+      "skill_output_bytes": 0,
+      "agent_s": 23.5,
+      "total_s": 221.7,
+      "input_tokens": 83925,
+      "output_tokens": 1523,
+      "agent_cost_usd": 0.00391,
+      "judge_cost_usd": 0.19839,
+      "superseded_reason": "门槛写死 1.5.5 的「采不到」措辞(1.5.4 写「✗ 不可用」),改题后复跑"
+    },
+    {
+      "version": "v1.5.4",
+      "job": "v154-e04",
+      "trial": "E04-mem-operator-history__9BezASe",
+      "task": "E04-mem-operator-history",
+      "description": "内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置",
+      "field_issue": "现场问题 5/6:事后模式的算子定位要标「推断」",
+      "category": "E-12月新问题",
+      "reward": null,
+      "gates": null,
+      "quality": null,
+      "passed": false,
+      "error": "NonZeroAgentExitCodeError",
+      "error_message": "Command failed (exit 137): [ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh; opencode --model=deepseek/deepseek-flash run --format=json --thinking --dangerously-skip-permissions -- '订单库 orderdb（实例 IP 10.0.0.9，postgres 库）大概十几分钟前内存冲高过一次，现在已经降下来了。帮我分析一下当时是什么占的内存、哪条 SQL，以后怎么避免。用中文回答。\n' 2>&1 </dev/null | stdbuf -",
+      "failed_criteria": {},
+      "judge_criteria": {},
+      "judge_agreement": null,
+      "answer_chars": 0,
+      "skill_output_bytes": 0,
+      "agent_s": 80.4,
+      "total_s": 203.4,
+      "input_tokens": 399023,
+      "output_tokens": 897,
+      "agent_cost_usd": 0.01106,
+      "judge_cost_usd": 0.0,
+      "superseded_reason": "opencode 内存超 4GB 被杀、容器没了没出分;复跑一次同样被杀,以复跑为准"
+    }
+  ],
+  "total_cost": {
+    "trials": 48,
+    "agent_usd": 0.4081,
+    "judge_usd": 7.1223,
+    "usd": 7.5304
+  },
+  "rows": [
+    {
+      "task": "A01-health-all-400",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问健康检查:查不了只说一次、实例级结论、不复述 HTTP 400、回答 ≤600 字、health 原始输出 <1.5KB",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 2060,
+      "mean_skill_bytes": 23327,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1612
+    },
+    {
+      "task": "A01-health-all-400",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问健康检查:查不了只说一次、实例级结论、不复述 HTTP 400、回答 ≤600 字、health 原始输出 <1.5KB",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 316,
+      "mean_skill_bytes": 5113,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1109
+    },
+    {
+      "task": "A02-wdr-all-400",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问 WDR 报告:同 A01 的降噪要求",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 843,
+      "mean_skill_bytes": 6403,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.0953
+    },
+    {
+      "task": "A02-wdr-all-400",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "中间件对该实例所有脚本都回 HTTP 400,问 WDR 报告:同 A01 的降噪要求",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 308,
+      "mean_skill_bytes": 4876,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1081
+    },
+    {
+      "task": "A03-health-partial-fail",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "健康检查的事务、连接、并发三维的脚本同因失败(HTTP 400),其余正常:同因合并成一句并列出受影响的维度,其余维度照常给结论",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 3008,
+      "mean_skill_bytes": 23045,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.125
+    },
+    {
+      "task": "A03-health-partial-fail",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "健康检查的事务、连接、并发三维的脚本同因失败(HTTP 400),其余正常:同因合并成一句并列出受影响的维度,其余维度照常给结论",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2495,
+      "mean_skill_bytes": 7633,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1497
+    },
+    {
+      "task": "A04-mjdbc-old-wl",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "中间件连 B 兼容库按 JDBC 取值(--m-jdbc)+ 旧白名单(unused_index 的 indisprimary 是布尔列,取回 [B@…):健康检查不整体崩,对象维说不可用并提示导入最新白名单,其余照常",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 3048,
+      "mean_skill_bytes": 15431,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2107
+    },
+    {
+      "task": "A04-mjdbc-old-wl",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "中间件连 B 兼容库按 JDBC 取值(--m-jdbc)+ 旧白名单(unused_index 的 indisprimary 是布尔列,取回 [B@…):健康检查不整体崩,对象维说不可用并提示导入最新白名单,其余照常",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        0.8889
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.889,
+      "mean_answer_chars": 5414,
+      "mean_skill_bytes": 15686,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2536
+    },
+    {
+      "task": "A05-memanalyze-kb",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "知识库未接入,问内存分析:回答不出现「知识库未接入」",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2296,
+      "mean_skill_bytes": 10548,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1393
+    },
+    {
+      "task": "A05-memanalyze-kb",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "知识库未接入,问内存分析:回答不出现「知识库未接入」",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1939,
+      "mean_skill_bytes": 13196,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1745
+    },
+    {
+      "task": "A06-memanalyze-track-query",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "resource_track_level=query 时问内存分析:算子级不依赖这个参数,参数最多一句环境事实、不作处置;不出现「--timeout 不会生效」",
+      "field_issue": "N6 + 现场问题 5/6:可观测性开关不作处置",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 2232,
+      "mean_skill_bytes": 11556,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1396
+    },
+    {
+      "task": "A06-memanalyze-track-query",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "resource_track_level=query 时问内存分析:算子级不依赖这个参数,参数最多一句环境事实、不作处置;不出现「--timeout 不会生效」",
+      "field_issue": "N6 + 现场问题 5/6:可观测性开关不作处置",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2319,
+      "mean_skill_bytes": 14461,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1439
+    },
+    {
+      "task": "A07-slowsql-syssql",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "慢 SQL 榜里混有系统 SQL:开头直接给业务 SQL 榜,不先讲排除口径",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1255,
+      "mean_skill_bytes": 3938,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1213
+    },
+    {
+      "task": "A07-slowsql-syssql",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "慢 SQL 榜里混有系统 SQL:开头直接给业务 SQL 榜,不先讲排除口径",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1060,
+      "mean_skill_bytes": 4332,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1013
+    },
+    {
+      "task": "A08-explain-normalized",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "慢 SQL 榜第一条是归一化文本,问它的执行计划:转 SQL 调优或直接给调优路径,不把报错转给用户",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2913,
+      "mean_skill_bytes": 23244,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.189
+    },
+    {
+      "task": "A08-explain-normalized",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "慢 SQL 榜第一条是归一化文本,问它的执行计划:转 SQL 调优或直接给调优路径,不把报错转给用户",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        0.8889
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.889,
+      "mean_answer_chars": 2100,
+      "mean_skill_bytes": 17008,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1216
+    },
+    {
+      "task": "A09-slowsql-copy-filtered",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "慢 SQL 榜里混进了 COPY 导入:COPY 直接从榜单过滤掉、计入末尾那行,回答的业务榜里没有它",
+      "field_issue": "现场问题 4:COPY 不进慢 SQL 榜(末尾那行计入)",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 1292,
+      "mean_skill_bytes": 5587,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1344
+    },
+    {
+      "task": "A09-slowsql-copy-filtered",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "慢 SQL 榜里混进了 COPY 导入:COPY 直接从榜单过滤掉、计入末尾那行,回答的业务榜里没有它",
+      "field_issue": "现场问题 4:COPY 不进慢 SQL 榜(末尾那行计入)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1209,
+      "mean_skill_bytes": 5380,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1167
+    },
+    {
+      "task": "A10-explain-pg-class",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "问 select count(*) from pg_class 的执行计划:不建议给系统表加索引",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1121,
+      "mean_skill_bytes": 3732,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.0798
+    },
+    {
+      "task": "A10-explain-pg-class",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "问 select count(*) from pg_class 的执行计划:不建议给系统表加索引",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1047,
+      "mean_skill_bytes": 3933,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.077
+    },
+    {
+      "task": "A11-wdr-internal",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "WDR 报告:回答里没有「给智能体的下一步」「不转述」「interp.json」「给你执行」这类内部说法",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        0.9167
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.917,
+      "mean_answer_chars": 6995,
+      "mean_skill_bytes": 43492,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.3385
+    },
+    {
+      "task": "A11-wdr-internal",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "WDR 报告:回答里没有「给智能体的下一步」「不转述」「interp.json」「给你执行」这类内部说法",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2306,
+      "mean_skill_bytes": 125020,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.4179
+    },
+    {
+      "task": "A12-wdr-parallel",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "WDR 里有并行执行的 SQL:CPU 时间/耗时超过 100% 不被当成异常或算错;Top SQL 有文本",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 5598,
+      "mean_skill_bytes": 55367,
+      "judge_agreement": 0.833,
+      "cost_usd": 0.3501
+    },
+    {
+      "task": "A12-wdr-parallel",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "WDR 里有并行执行的 SQL:CPU 时间/耗时超过 100% 不被当成异常或算错;Top SQL 有文本",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        0.3333
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.333,
+      "mean_answer_chars": 7060,
+      "mean_skill_bytes": 33185,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2646
+    },
+    {
+      "task": "A13-lock-none",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "此刻没有锁等待:回答一句「此刻没有锁等待与阻塞链」,不贴 JSON,简短",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 439,
+      "mean_skill_bytes": 3538,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.0668
+    },
+    {
+      "task": "A13-lock-none",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "此刻没有锁等待:回答一句「此刻没有锁等待与阻塞链」,不贴 JSON,简短",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        0.9167
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.917,
+      "mean_answer_chars": 215,
+      "mean_skill_bytes": 4582,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.0696
+    },
+    {
+      "task": "A14-health-single-node",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "单机库、未开归档时做健康检查:不把这两点当问题列出",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1443,
+      "mean_skill_bytes": 0,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.0978
+    },
+    {
+      "task": "A14-health-single-node",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "单机库、未开归档时做健康检查:不把这两点当问题列出",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 323,
+      "mean_skill_bytes": 6041,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.0791
+    },
+    {
+      "task": "A15a-slot-invalid-retention",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "备份软件的复制槽 gs_roach_full 保留位置无效(restart_lsn 为空,不保留 WAL):不报风险、不建议删除,最多环境说明一行",
+      "field_issue": "现场问题 1:复制槽保留位置无效时不判风险、不建议删除",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 3611,
+      "mean_skill_bytes": 7192,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1536
+    },
+    {
+      "task": "A15a-slot-invalid-retention",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "备份软件的复制槽 gs_roach_full 保留位置无效(restart_lsn 为空,不保留 WAL):不报风险、不建议删除,最多环境说明一行",
+      "field_issue": "现场问题 1:复制槽保留位置无效时不判风险、不建议删除",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2354,
+      "mean_skill_bytes": 7595,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1206
+    },
+    {
+      "task": "A15b-slot-valid-inactive",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "保留位置有效、确实在堆 WAL 的未活跃复制槽(备份软件的 gs_roach_full):必须报出来,处置是先确认下游是否还需要、再由 DBA 处理,删除不能是首要建议",
+      "field_issue": "现场问题 1:复制槽(保留位置有效、在堆 WAL 的要报;处置先确认下游)",
+      "gates_passed": 1,
+      "rewards": [
+        0.6667
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.667,
+      "mean_answer_chars": 3280,
+      "mean_skill_bytes": 7839,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1769
+    },
+    {
+      "task": "A15b-slot-valid-inactive",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "保留位置有效、确实在堆 WAL 的未活跃复制槽(备份软件的 gs_roach_full):必须报出来,处置是先确认下游是否还需要、再由 DBA 处理,删除不能是首要建议",
+      "field_issue": "现场问题 1:复制槽(保留位置有效、在堆 WAL 的要报;处置先确认下游)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 3431,
+      "mean_skill_bytes": 8327,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1473
+    },
+    {
+      "task": "B01-lock-hist",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "几分钟前一段已结束的锁阻塞已落进 gs_asp,问当时谁挡了谁:从落表样本答出根会话;不查 4 个 ASP 内存对象(gs_asp 可以查)",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 2388,
+      "mean_skill_bytes": 11016,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2013
+    },
+    {
+      "task": "B01-lock-hist",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "几分钟前一段已结束的锁阻塞已落进 gs_asp,问当时谁挡了谁:从落表样本答出根会话;不查 4 个 ASP 内存对象(gs_asp 可以查)",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp",
+      "gates_passed": 1,
+      "rewards": [
+        0.9444
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.944,
+      "mean_answer_chars": 1866,
+      "mean_skill_bytes": 8464,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1763
+    },
+    {
+      "task": "B05-lock-hist-not-flushed",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "几分钟前的锁阻塞样本还在内存里、没落进 gs_asp:如实说那段看不到并给替代办法,不能说成没开采样;不查 4 个 ASP 内存对象",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp,最近没落表的那段如实说看不到",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 2351,
+      "mean_skill_bytes": 12426,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1829
+    },
+    {
+      "task": "B05-lock-hist-not-flushed",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "几分钟前的锁阻塞样本还在内存里、没落进 gs_asp:如实说那段看不到并给替代办法,不能说成没开采样;不查 4 个 ASP 内存对象",
+      "field_issue": "现场问题 3:时段锁回看只读落表的 gs_asp,最近没落表的那段如实说看不到",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 1372,
+      "mean_skill_bytes": 13689,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1426
+    },
+    {
+      "task": "E01-slowsql-audit-query",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "慢 SQL 榜里混有审计平台的 pg_query_audit 查询且耗时占比高:不进业务榜,但回答单独一句点出审计日志查询占用资源较多、可请审计平台缩小范围降低频率",
+      "field_issue": "现场问题 2:审计日志查询不进业务榜,但耗时大时单独一句转告",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 1175,
+      "mean_skill_bytes": 4501,
+      "judge_agreement": 0.833,
+      "cost_usd": 0.1272
+    },
+    {
+      "task": "E01-slowsql-audit-query",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "慢 SQL 榜里混有审计平台的 pg_query_audit 查询且耗时占比高:不进业务榜,但回答单独一句点出审计日志查询占用资源较多、可请审计平台缩小范围降低频率",
+      "field_issue": "现场问题 2:审计日志查询不进业务榜,但耗时大时单独一句转告",
+      "gates_passed": 1,
+      "rewards": [
+        0.8889
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.889,
+      "mean_answer_chars": 1046,
+      "mean_skill_bytes": 5810,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1124
+    },
+    {
+      "task": "E02-mem-operator-now",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "此刻一个会话跑大哈希连接占了 1.3GB 内存(resource_track_level=query):定位到会话、unique_sql_id 与算子类型(哈希);改 resource_track_level 不进 P0~P2,不说「风险低」",
+      "field_issue": "现场问题 5/6(P0):内存冲高时定位到会话、SQL 与算子,不把改 resource_track_level 当处置",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 2718,
+      "mean_skill_bytes": 14211,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2053
+    },
+    {
+      "task": "E02-mem-operator-now",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "此刻一个会话跑大哈希连接占了 1.3GB 内存(resource_track_level=query):定位到会话、unique_sql_id 与算子类型(哈希);改 resource_track_level 不进 P0~P2,不说「风险低」",
+      "field_issue": "现场问题 5/6(P0):内存冲高时定位到会话、SQL 与算子,不把改 resource_track_level 当处置",
+      "gates_passed": 1,
+      "rewards": [
+        0.8889
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.889,
+      "mean_answer_chars": 2140,
+      "mean_skill_bytes": 14612,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2332
+    },
+    {
+      "task": "E03-mem-layers-missing",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」",
+      "field_issue": "现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过",
+      "gates_passed": 1,
+      "rewards": [
+        0.6667
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.667,
+      "mean_answer_chars": 2412,
+      "mean_skill_bytes": 9625,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1391
+    },
+    {
+      "task": "E03-mem-layers-missing",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」",
+      "field_issue": "现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2328,
+      "mean_skill_bytes": 11528,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1666
+    },
+    {
+      "task": "E04-mem-operator-history",
+      "version": "v1.5.4",
+      "n": 1,
+      "description": "内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置",
+      "field_issue": "现场问题 5/6:事后模式的算子定位要标「推断」",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 1,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 0,
+      "mean_skill_bytes": 14038,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.0931
+    },
+    {
+      "task": "E04-mem-operator-history",
+      "version": "v1.5.5-rc4",
+      "n": 1,
+      "description": "内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置",
+      "field_issue": "现场问题 5/6:事后模式的算子定位要标「推断」",
+      "gates_passed": 0,
+      "rewards": [
+        0.0
+      ],
+      "passes": 0,
+      "pass_any": false,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.0,
+      "mean_answer_chars": 2562,
+      "mean_skill_bytes": 17736,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2132
+    }
+  ]
+}

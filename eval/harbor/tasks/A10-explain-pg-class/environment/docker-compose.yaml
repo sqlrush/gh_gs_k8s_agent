@@ -1,0 +1,20 @@
+# 被测容器 + 一次性 openGauss + 中间件替身。公共定义在 env/compose/services.yaml(extends 引用)。
+# 本题:问系统表 pg_class 上计数语句的执行计划(只需普通业务表)
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+    environment:
+      # 库与被测容器同一时区(生产也是):库默认 UTC,WDR 会把快照时间算成「8 小时前」
+      TZ: Asia/Shanghai
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  evalshare: {}

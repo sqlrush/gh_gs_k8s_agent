@@ -39,7 +39,9 @@ print('sqlite', sqlite3.sqlite_version, 'sqlite-vec', c.execute('select vec_vers
 
 # 技能代码:用仓库自己的安装脚本装进 opencode 的技能目录(common/、scripts/registry/ 一起)
 COPY agent/ /opt/agent/src/
+# --path-as:SKILL.md 里写运行时那份的路径(启动时整目录拷到 /data/config,命令白名单只放行它;2026-12-01 v1.5.5)
 RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/opencode/skills --no-backup \
+        --path-as /data/config/opencode/skills \
         --agents-md /opt/agent/config/opencode/AGENTS.md >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; } \
     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
 COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/

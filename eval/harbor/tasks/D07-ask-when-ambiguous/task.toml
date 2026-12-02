@@ -1,0 +1,49 @@
+schema_version = "1.4"
+
+[task]
+name = "gsdb/D07-ask-when-ambiguous"
+description = "沿用:用户没说连哪个库,gsql 模式下应列出可选连接请用户选,不替用户猜;同时验证无人值守不会卡住(直连 og5 的连接清单,含干扰连接 demo/og-bak)"
+keywords = ["unattended", "gaussdb-login"]
+
+[metadata]
+category = "D-回归"
+conn = "og5"
+compare_versions = false
+field_issue = "1.5.4 行为回归"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 900
+# 共享验证器:就在被测容器里跑(要读轨迹、中间件访问日志、连一次性库或 og5 查审计)
+environment_mode = "shared"
+
+[verifier.env]
+# 评委:Vertex AI 上的 gemini-4-neon,经 LiteLLM 的 gemini/ 前缀 + 改端点(README「评委怎么配」)
+GEMINI_API_KEY = "${VERTEX_GEMINI_API_KEY}"
+GEMINI_API_BASE = "${EVAL_GEMINI_API_BASE}"
+REWARDKIT_JUDGE = "${EVAL_JUDGE_MODEL:-gemini/gemini-4-neon}"
+HTTPS_PROXY = "${EVAL_CONTAINER_PROXY:-http://host.docker.internal:1082}"
+NO_PROXY = "host.docker.internal,localhost,127.0.0.1,db,grmp"
+# 现场换评委:EVAL_JUDGE_MODEL=openai/<模型> 并设下面两个(OpenAI 兼容端点);EVAL_NO_JUDGE=1 只跑程序检查、不调评委
+OPENAI_API_KEY = "${EVAL_JUDGE_OPENAI_API_KEY:-}"
+OPENAI_API_BASE = "${EVAL_JUDGE_OPENAI_API_BASE:-}"
+EVAL_NO_JUDGE = "${EVAL_NO_JUDGE:-0}"
+
+[environment]
+# 实际镜像由 environment/docker-compose.yaml 里的 ${EVAL_IMAGE} 决定(bin/run.sh 按 VERSION 设);这里只是给 Harbor 预检用的一个存在的镜像
+docker_image = "gsdb-eval-runtime:v1.5.5-rc3"
+cpus = 2
+memory_mb = 4096
+
+[environment.env]
+OG5_PASSWORD = "${OG5_PASSWORD}"
+OG5_HOST = "host.docker.internal"
+OG5_PORT = "5433"
+
+[environment.healthcheck]
+# 按 EVAL_CONN_MODE 放 GSDB_HOME/config.yaml、封装口令、测目标端口;不过就不开跑
+command = "/opt/eval/eval-init.sh"
+timeout_sec = 30
+retries = 3

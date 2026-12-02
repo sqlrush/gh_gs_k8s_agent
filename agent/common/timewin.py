@@ -39,6 +39,11 @@ _UNIT_S = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 WIDEN_QUIET_S = 120
 # 宽到这个倍数以上,提醒「冲高会被摊薄」。
 DILUTE_FACTOR = 2.0
+# WDR 快照最短也保留这么久(wdr_snapshot_retention_days 取值 1~8 天)。最早的快照比这还新,
+# 就不可能是「过了保留期被清理」—— 是快照(或实例)那时才开始有(2026-12-01 v1.5.5,Harbor B02)。
+MIN_RETENTION = _dt.timedelta(days=1)
+# 统计重置时刻紧跟在实例启动之后(新起的实例,库级统计在首次访问时才落时刻)时,按「实例启动」说。
+STARTUP_SLACK = _dt.timedelta(minutes=10)
 
 
 class Point(NamedTuple):
@@ -143,11 +148,13 @@ def _span_text(a: _dt.datetime, b: _dt.datetime) -> str:
 
 
 def cover(want_from: _dt.datetime, want_to: _dt.datetime, points: List[Point],
-          now: _dt.datetime, reset_at: Optional[_dt.datetime] = None) -> Coverage:
+          now: _dt.datetime, reset_at: Optional[_dt.datetime] = None,
+          started_at: Optional[_dt.datetime] = None) -> Coverage:
     """选出包住 [want_from, want_to] 的最小窗口。见模块说明里的规则。
 
     `points` 是快照与自存采样(不含 live,live 由这里自己补);`reset_at` 是实例重启 /
-    统计重置的时刻(取不到给 None)。
+    统计重置的时刻(取不到给 None);`started_at` 是实例启动时刻(可不给),只用来把
+    「少了一段」的原因说准:实例那时才启动,还是统计那时被重置。
     """
     want_to = min(want_to, now)
     live = Point("live", now)
@@ -170,7 +177,7 @@ def cover(want_from: _dt.datetime, want_to: _dt.datetime, points: List[Point],
     # 包不住起点:退而取能用的最早一个,并说清少了哪一段、为什么
     if usable:
         start = usable[0]
-        why = _why_short(want_from, start, pts, reset_at, crossed)
+        why = _why_short(want_from, start, pts, reset_at, crossed, now, started_at)
         return Coverage(want_from, want_to, start, end, False,
                         "你要看的是 %s。只能评估 %s → %s：%s，%s 到 %s 这一段算不了。"
                         % (_span_text(want_from, want_to), start.label(), end.label(), why,
@@ -182,11 +189,32 @@ def cover(want_from: _dt.datetime, want_to: _dt.datetime, points: List[Point],
                     % (_span_text(want_from, want_to), why))
 
 
-def _why_short(want_from, start, pts, reset_at, crossed) -> str:
+def _why_short(want_from, start, pts, reset_at, crossed, now=None, started_at=None) -> str:
+    """包不住起点时,少了开头那一段的**真实**原因。
+
+    2026-12-01 v1.5.5(Harbor B02):一个只起了 4 分钟的实例,用户问 5 分钟前,原先一律说「更早的快照已按保留期
+    清理」—— 原因说错了。分四种:跨过重启(重启前的快照不能相减);用户的起点早于实例启动 / 统计重置(那之前没有数);
+    最早的快照比最短保留期(1 天)还新(快照那时才开始有,不是被清理);其余才是过了保留期。"""
     if crossed and any(p.at <= want_from for p in pts):
         return ("实例在 %s 重启 / 统计重置过，计数器在那一刻清零，"
                 "重启之前的快照不能和之后的值相减" % reset_at.strftime("%m-%d %H:%M"))
-    return "更早的快照已按保留期清理（最早只到 %s）" % start.at.strftime("%m-%d %H:%M")
+    if crossed and reset_at is not None and want_from < reset_at:
+        return _counted_from(reset_at, started_at)
+    first = pts[0].at if pts else start.at
+    if now is not None and now - first < MIN_RETENTION:
+        return ("快照从 %s 才开始有（WDR 快照最少保留 1 天，不是过了保留期被清理），更早的时间没有快照"
+                % first.strftime("%m-%d %H:%M"))
+    return "更早的快照已按保留期清理（最早只到 %s）" % first.strftime("%m-%d %H:%M")
+
+
+def _counted_from(reset_at: _dt.datetime, started_at: Optional[_dt.datetime]) -> str:
+    """用户的起点早于计数器的起算时刻:实例那时才启动,还是统计那时被重置。"""
+    at = reset_at.strftime("%m-%d %H:%M")
+    if started_at is not None and _dt.timedelta(0) <= reset_at - started_at <= STARTUP_SLACK:
+        return "实例在 %s 才启动，计数器从那时起算，更早的时间没有数据" % at
+    if started_at is not None:
+        return "统计在 %s 被重置过（实例更早就在运行），计数器从那时起算，更早的值不能相减" % at
+    return "实例在 %s 启动或统计在那时重置，计数器从那时起算，更早的时间没有可相减的值" % at
 
 
 def _note_full(want_from, want_to, start: Point, end: Point) -> str:

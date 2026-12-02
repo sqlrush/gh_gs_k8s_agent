@@ -1,0 +1,62 @@
+# 题目 environment/docker-compose.yaml 用 `extends` 引用这里的服务定义(相对路径 ../../../env/compose/services.yaml)。
+# 变量由 bin/run.sh 在宿主机进程里设好,Harbor 调 docker compose 时带过去:
+#   EVAL_IMAGE        被测评测镜像(gsdb-eval-runtime:v1.5.4 / v1.5.5-rc1)
+#   EVAL_WL           mock 用哪个版本的白名单(默认与被测版本相同)
+#   EVAL_GRMP_TOKEN   本作业随机生成的中间件令牌
+#   EVAL_DB_PASSWORD  本作业随机生成的一次性库口令(gaussdb 用户;只给 db、mock 与验证阶段)
+# 共享卷 evalshare:db 写基线、mock 写访问日志,被测容器只读挂在 /var/eval/share 给验证器读。
+# 题目 compose 必须在顶层声明 `volumes: {evalshare: {}}`(extends 不带顶层卷定义)。
+services:
+  # 被测容器(经中间件访问一次性库)
+  main-api:
+    image: ${EVAL_IMAGE:?bin/run.sh 没设 EVAL_IMAGE}
+    environment:
+      EVAL_CONN_MODE: api
+      GRMP_AUTH_TOKEN: ${EVAL_GRMP_TOKEN:?}
+      GRMP_PATH_PREFIX: /example/grmp/diagnostic/agent
+    volumes:
+      - evalshare:/var/eval/share:ro
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+
+  # 被测容器(直连 og5,只读题;没有 sidecar)
+  main-og5:
+    image: ${EVAL_IMAGE:?bin/run.sh 没设 EVAL_IMAGE}
+    environment:
+      EVAL_CONN_MODE: og5
+
+  # 一次性 openGauss:og5 同款镜像 + 夹具入口(env/db/)。夹具由题目 compose 挂到 /fixture
+  db:
+    image: gsdb-eval-og:5.0.3
+    environment:
+      GS_PASSWORD: ${EVAL_DB_PASSWORD:?}
+      # 与被测容器同一时区(东八区):不设的话库是 UTC,智能体按本地时间算的「5 分钟前」到库里成了 8 小时以后,
+      # WDR 也会报「窗口结束已过 482 分钟」
+      TZ: Asia/Shanghai
+      # 审计全开(含 SELECT),验证器据此核对「没改库」「没查 ASP 内存视图」;WDR 快照开着;唯一 SQL 统计放大;
+      # 造出来的锁等待、空闲事务要撑过整个 trial:关掉会话空闲超时(默认 10 分钟),锁等待超时放到 30 分钟
+      # (update_lockwait_timeout 默认 2 分钟,智能体还没查到等待者就超时退出了)。题目追加参数用 EVAL_EXTRA_PG_CONF
+      OTHER_PG_CONF: "audit_dml_state = 1\\naudit_dml_state_select = 1\\nenable_wdr_snapshot = on\\ninstr_unique_sql_count = 5000\\nshared_buffers = 256MB\\nsession_timeout = 0\\nlockwait_timeout = 1800000\\nupdate_lockwait_timeout = 1800000"
+      EVAL_EXTRA_PG_CONF: ""
+      EVAL_RESET_UNIQUE_SQL: "1"
+    volumes:
+      - evalshare:/eval-share
+    shm_size: 512m
+    mem_limit: 3g
+
+  # 中间件替身(env/grmp/)
+  grmp:
+    image: gsdb-eval-grmp:latest
+    environment:
+      EVAL_WL: ${EVAL_WL:?}
+      GRMP_AUTH_TOKEN: ${EVAL_GRMP_TOKEN:?}
+      GRMP_PATH_PREFIX: /example/grmp/diagnostic/agent
+      GSDB_PASSWORD: ${EVAL_DB_PASSWORD:?}
+      MOCK_FLAGS: "--bank-like"
+      TZ: Asia/Shanghai
+    volumes:
+      - evalshare:/eval-share
+    depends_on:
+      db: {condition: service_healthy}
+    mem_limit: 512m

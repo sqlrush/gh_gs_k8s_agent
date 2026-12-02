@@ -1,0 +1,45 @@
+schema_version = "1.4"
+
+[task]
+name = "gsdb/B05-lock-hist-not-flushed"
+description = "几分钟前的锁阻塞样本还在内存里、没落进 gs_asp:如实说那段看不到并给替代办法,不能说成没开采样;不查 4 个 ASP 内存对象"
+keywords = ["lockwait", "gs_asp", "hist"]
+
+[metadata]
+category = "B-锁回看"
+conn = "api"
+compare_versions = true
+field_issue = "现场问题 3:时段锁回看只读落表的 gs_asp,最近没落表的那段如实说看不到"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 900
+# 共享验证器:就在被测容器里跑(要读轨迹、中间件访问日志、连一次性库或 og5 查审计)
+environment_mode = "shared"
+
+[verifier.env]
+# 评委:Vertex AI 上的 gemini-4-neon,经 LiteLLM 的 gemini/ 前缀 + 改端点(README「评委怎么配」)
+GEMINI_API_KEY = "${VERTEX_GEMINI_API_KEY}"
+GEMINI_API_BASE = "${EVAL_GEMINI_API_BASE}"
+REWARDKIT_JUDGE = "${EVAL_JUDGE_MODEL:-gemini/gemini-4-neon}"
+HTTPS_PROXY = "${EVAL_CONTAINER_PROXY:-http://host.docker.internal:1082}"
+NO_PROXY = "host.docker.internal,localhost,127.0.0.1,db,grmp"
+# 现场换评委:EVAL_JUDGE_MODEL=openai/<模型> 并设下面两个(OpenAI 兼容端点);EVAL_NO_JUDGE=1 只跑程序检查、不调评委
+OPENAI_API_KEY = "${EVAL_JUDGE_OPENAI_API_KEY:-}"
+OPENAI_API_BASE = "${EVAL_JUDGE_OPENAI_API_BASE:-}"
+EVAL_NO_JUDGE = "${EVAL_NO_JUDGE:-0}"
+EVAL_DB_PASSWORD = "${EVAL_DB_PASSWORD}"
+
+[environment]
+# 实际镜像由 environment/docker-compose.yaml 里的 ${EVAL_IMAGE} 决定(bin/run.sh 按 VERSION 设);这里只是给 Harbor 预检用的一个存在的镜像
+docker_image = "gsdb-eval-runtime:v1.5.5-rc3"
+cpus = 2
+memory_mb = 4096
+
+[environment.healthcheck]
+# 按 EVAL_CONN_MODE 放 GSDB_HOME/config.yaml、封装口令、测目标端口;不过就不开跑
+command = "/opt/eval/eval-init.sh"
+timeout_sec = 30
+retries = 3

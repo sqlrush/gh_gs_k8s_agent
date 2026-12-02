@@ -9,9 +9,11 @@ from __future__ import annotations
 import datetime as _dt
 
 import render
-from util import i64
+import wdr_degrade
+from util import i64, summarize_err
 
 import common  # resolved on sys.path by the entry script
+from common import limits
 
 import pathlib
 import sys
@@ -118,25 +120,55 @@ def _cover(snaps_list, t_from: str, t_to: str) -> str:
     return out
 
 
+class InstanceUnavailable(Exception):
+    """snaps 要读的(快照开关、快照列表)全都查不了:text 是给用户的实例级说法(2026-12-01 v1.5.5 缺陷 B)。
+
+    不是 DBError:它不是「出错」,是查明了这次一项都查不了 —— 调用方照常输出、退出码 0,不让模型一遍遍重试。
+    """
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.text = text
+
+
+_SWITCH_PART, _LIST_PART = "快照开关(enable_wdr_snapshot)", "快照列表"
+
+
+def _query(runner, name: str, params=None):
+    """(行, 查不了的原因)。原因是 summarize_err 之后的原文,给 wdr_degrade 换成人话、同因合并用。"""
+    try:
+        return (runner.run(name, params) if params else runner.run(name)), ""
+    except access.QueryError as exc:
+        return None, summarize_err(exc)
+
+
+def _all_down_text(switch_err: str, list_err: str) -> str:
+    """快照开关与快照列表都读不到:与健康检查全挂时同一个写法 —— 实例级一句,原因同因合并、带详情编号。
+    原先这里原样转出中间件的报错(HTTP 400 …agent诊断脚本执行失败)加单项口吻的提示,模型三次里三次复述「执行失败」。"""
+    section = limits.unavailable_section(
+        [(_SWITCH_PART, wdr_degrade.plain_reason(switch_err)), (_LIST_PART, wdr_degrade.plain_reason(list_err))],
+        total=2)
+    return "# WDR Snapshots\n\n%s\n%s\n" % (wdr_degrade.NOTHING_COLLECTED, section)
+
+
 def snaps(runner, limit: int, t_from: str = "", t_to: str = "") -> str:
     if t_from or t_to:
         limit = max(limit, WINDOW_LOOKBACK)
     if limit <= 0:
         limit = 20
-    try:
-        rows = runner.run("wdr.wdr_enabled")
-        enabled = rows[0]["enable_wdr_snapshot"] if rows else ""
-    except access.QueryError as exc:
-        raise common.DBError(f"读取 enable_wdr_snapshot 失败：{exc}")
-    if str(enabled or "").strip().lower() != "on":
+    # 2026-12-01 v1.5.5(缺陷 B):开关读不到时先别报错退出 —— 再读快照列表;两样都读不到才是「整个实例查不了」
+    rows, switch_err = _query(runner, "wdr.wdr_enabled")
+    enabled = (rows[0]["enable_wdr_snapshot"] if rows else "") if not switch_err else "未知"
+    if not switch_err and str(enabled or "").strip().lower() != "on":
         raise common.DBError(
             "WDR 未开启（enable_wdr_snapshot=off），缺快照数据。需运维开启 enable_wdr_snapshot"
             "（需 reload/重启）并等自动快照生成后才能分析。本工具只读、不代为开启，也不创建快照。")
 
-    try:
-        rows = runner.run("wdr.snapshots", {"limit": int(limit)})
-    except access.QueryError as exc:
-        raise common.DBError(f"查询 snapshot.snapshot 失败：{exc}")
+    rows, list_err = _query(runner, "wdr.snapshots", {"limit": int(limit)})
+    if switch_err and list_err:
+        raise InstanceUnavailable(_all_down_text(switch_err, list_err))
+    if list_err:
+        raise common.DBError("快照列表读不到：%s" % wdr_degrade.one_line_reason(list_err))
 
     snaps_list = [(as_int(r["snapshot_id"]), r["start_ts"], r["end_ts"],
                    as_int(r["dur_min"])) for r in rows]
@@ -152,6 +184,8 @@ def snaps(runner, limit: int, t_from: str = "", t_to: str = "") -> str:
         cover, shown = "", snaps_list
     tbl = [[i64(s[0]), s[1], s[2], i64(s[3])] for s in shown]
     out = f"# WDR Snapshots（enable_wdr_snapshot={enabled}）\n\n"
+    if switch_err:                         # 开关读不到、列表读到了:照常列,说一句开关为什么是「未知」
+        out += "> 快照开关读不到：%s\n\n" % wdr_degrade.one_line_reason(switch_err)
     out += render.table(["snapshot_id", "start_ts", "end_ts", "dur_min"], tbl)
     if cover:
         return out + cover

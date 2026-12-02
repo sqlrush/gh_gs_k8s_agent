@@ -127,8 +127,13 @@ _TOPSQL_ROWS = [
 
 
 def test_top_sql_percentage_uses_the_real_db_time_as_denominator():
-    """压测里的真实数字:1.01 秒的 TRUNCATE,在 23518 秒的窗口里占 0.004%,不是 37.7%。"""
-    opt = _opt(db_time_us=23_517_792_505)
+    """压测里的真实数字:1.01 秒的 TRUNCATE,在 23518 秒的窗口里占 0.004%,不是 37.7%。
+
+    这里只钉分母,把入榜门槛关掉(门槛默认 0.5%,这条会被截掉 —— 那是 2026-12-01 v1.5.5 的另一件事,
+    见 test_wdr_noise_units.py)。"""
+    import dataclasses
+    opt = _opt(db_time_us=23_517_792_505,
+               thresholds=dataclasses.replace(thresholds.default_thresholds(), top_sql_min_dbtime_pct=0))
     d = C.collect_topsql(Runner(**{"wdr.top_sql": _TOPSQL_ROWS}), opt)
     assert "占DB time%" in d.headers
     pct = float(d.rows[0][d.headers.index("占DB time%")])

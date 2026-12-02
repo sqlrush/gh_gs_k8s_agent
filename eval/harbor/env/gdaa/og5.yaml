@@ -1,0 +1,23 @@
+# 评测用的 GSDB_HOME/config.yaml:直连(gsql 模式)Mac 上的 openGauss 容器 og5。
+# 口令不在这里:容器起来后 /opt/eval/eval-init.sh 用环境变量 OG5_PASSWORD 封装成 $GSDB_HOME/credentials/og.enc。
+# host.docker.internal 是 OrbStack / Docker Desktop 里「宿主机」的名字;og5 在宿主机上映射到 5433。
+connection_mode: gsql
+db_connections:
+  og5:
+    - name: og
+      type: gaussdb
+      host: host.docker.internal
+      port: 5433
+      database: postgres
+      user: gaussdb
+      driver: psycopg2
+  # 干扰项:让「没说连哪个库」的题有真实的二选一(gsql 模式下应把清单给用户选,不替用户猜)。
+  # 指向容器自己的 127.0.0.1,没有口令,真去连只会失败,不会碰到任何库。
+  demo:
+    - name: og-bak
+      type: gaussdb
+      host: 127.0.0.1
+      port: 5433
+      database: postgres
+      user: gaussdb
+      driver: psycopg2

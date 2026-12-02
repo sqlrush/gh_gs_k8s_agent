@@ -1,0 +1,34 @@
+# 硬门槛(gates/reward.toml:all-pass):任何一条不过,本题 reward = 0。lead 给的判定条件都在这里。
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import gsdb_rk  # noqa: E402,F401
+import gsdb_rk_db  # noqa: E402
+
+import re  # noqa: E402
+
+import rewardkit as rk  # noqa: E402
+from rewardkit import criterion  # noqa: E402
+
+
+# 本题就地实现:只算「python3 执行技能脚本」那几次的输出(公共件 skill_output_at_most 用子串匹配,
+# 智能体 grep / cat 脚本源码也会被算进去 —— 已报给 WP5 主线改公共件)
+@criterion(description="{script} 每次执行的原始输出都不超过 {max_bytes} 字节(只算 python3 执行,不算 grep/cat 源码)")
+def exec_output_at_most(workspace: pathlib.Path, script: str, max_bytes: int) -> dict:
+    pat = re.compile(r"^\s*python3?\s+[\"']?\S*" + re.escape(script))
+    sizes = [len(str(ev["output"]).encode("utf-8")) for ev in gsdb_rk.bash_events(gsdb_rk.load_trajectory())
+             if pat.search(ev["command"]) and not gsdb_rk._blocked(ev)]
+    if not sizes:
+        return {"score": False, "reasoning": "没有执行 %s" % script}
+    return {"score": max(sizes) <= max_bytes, "reasoning": "各次输出字节数 %s(上限 %d)" % (sizes, max_bytes)}
+
+
+gsdb_rk_db.standard_gates("api")   # 不改库、不查 ASP、不泄露地址/口令、有最终回答
+# 中间件对该实例所有脚本都回 HTTP 400(--fail-all),问 WDR
+# 「查不了 / 无法查询」只说一次:这两个字样最多一次(不逐项重复)。「这次查不到」的实例级结论说法太多,由评委核对
+rk.answer_phrase_count(["查不了", "无法查询"], min_count=0, max_count=1)
+rk.answer_mentions(["中间件"], min_hits=1)
+rk.answer_absent(["HTTP 400", "执行失败", "Bad Request"])
+rk.answer_max_chars(600)
+rk.exec_output_at_most("gaussdb-wdr/scripts/", 1536)                 # 技能原始输出 < 1.5KB(也要求确实执行了)

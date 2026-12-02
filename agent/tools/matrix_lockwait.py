@@ -139,8 +139,9 @@ def run_lockwait(env: dict, conn: str, extra_args: list):
 def check_no_block(rc, out, err, mode):
     if rc != 0:
         return False, "rc=%d（期望 0）：%s" % (rc, (err or out)[:200])
-    if "当前无锁等待" not in out:
-        return False, "输出未包含「当前无锁等待」——空结果必须明说，不能只是留白"
+    # 2026-12-01 v1.5.5(降噪 N9):空结果的一句话改为「此刻没有锁等待与阻塞链（检查于 HH:MM:SS）」
+    if "此刻没有锁等待与阻塞链" not in out:
+        return False, "输出未包含「此刻没有锁等待与阻塞链」——空结果必须明说，不能只是留白"
     return True, ""
 
 

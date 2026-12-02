@@ -1,0 +1,22 @@
+# 被测容器 + 一次性 openGauss + 中间件替身。公共定义在 env/compose/services.yaml(extends 引用)。
+# 本题:慢 SQL 榜里混有系统 SQL(夹具 scenario.sh 造负载)
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+    environment:
+      # scenario.sh 自己先清唯一 SQL 统计再跑负载,og-entry 不要在就绪前再清一遍
+      EVAL_RESET_UNIQUE_SQL: "0"
+      # 库与被测容器同一时区(生产也是):库默认 UTC,WDR 会把快照时间算成「8 小时前」
+      TZ: Asia/Shanghai
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  evalshare: {}

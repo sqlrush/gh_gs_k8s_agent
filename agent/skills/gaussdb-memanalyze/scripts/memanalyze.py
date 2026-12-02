@@ -40,6 +40,7 @@ from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
 
 import capability  # noqa: E402
 import collectors  # noqa: E402
+import oplayer  # noqa: E402
 import probe  # noqa: E402
 import report  # noqa: E402
 import trend  # noqa: E402
@@ -48,7 +49,9 @@ from model import DIM_CONTEXT, DIM_INSTANCE, DIM_SESSION, MemEvidence  # noqa: E
 from model import degraded  # noqa: E402
 from thresholds import default_thresholds  # noqa: E402
 
-_HIST_NOTE = "历史模式不可用：该视图是实时视图，不保留历史数据"
+# 直连时不给 --timeout 用的语句超时(与改动前 --timeout 的默认值一致;走 default_timeout,中间件路径不提示)
+DEFAULT_TIMEOUT_SECONDS = 60
+_HIST_NOTE = "实时视图，冲高过去后不保留当时的数据，history 模式回看不了"
 
 
 def _setup(runner):
@@ -69,12 +72,14 @@ def run_snapshot(runner, conn: str, top: int) -> MemEvidence:
     th = default_thresholds()
     cat, cap = _setup(runner)
     mem = _instance_mem(runner, cat)
+    activity = collectors.activity_map(runner, cat)     # L3 与 L5 共用,只扫一次 pg_stat_activity
     dims = [
         collectors.collect_instance(runner, cat, th, top),
         collectors.collect_context(runner, cat, th, top),
-        collectors.collect_session(runner, cat, th, top),
+        collectors.collect_session(runner, cat, th, top, activity=activity),
         wlm.collect_sql(runner, cat, cap, th, top),
-        wlm.collect_operator(runner, cat, cap, th, top),
+        # L5:WLM 算子级 → 按会话拆内存上下文 → SQL 的排序 / 哈希连接统计 + 执行计划推断(2026-12-01 v1.5.5)
+        oplayer.live(runner, cat, cap, th, top, activity),
         collectors.collect_config(runner, cap, th, top, mem=mem),
     ]
     return MemEvidence(
@@ -87,20 +92,21 @@ def run_snapshot(runner, conn: str, top: int) -> MemEvidence:
 def run_history(runner, conn: str, top: int) -> MemEvidence:
     th = default_thresholds()
     cat, cap = _setup(runner)
+    l4 = wlm.collect_sql(runner, cat, cap, th, top, historical=True)
     dims = [
         degraded(DIM_INSTANCE, _HIST_NOTE),
         degraded(DIM_CONTEXT, _HIST_NOTE),
         degraded(DIM_SESSION, _HIST_NOTE),
-        wlm.collect_sql(runner, cat, cap, th, top, historical=True),
-        wlm.collect_operator(runner, cat, cap, th, top, historical=True),
+        l4,
+        # L5:WLM 算子级历史 → SQL 的排序 / 哈希连接统计 + 执行计划推断(2026-12-01 v1.5.5)
+        oplayer.history(runner, cat, cap, th, top, l4),
         collectors.collect_config(runner, cap, th, top, mem=_instance_mem(runner, cat)),
     ]
+    # L1/L2/L3 回看不了的原因只在「无法查询的部分」说一次(原来这里还有一条注,同一件事说两遍)
     return MemEvidence(
         conn=conn, target=f"历史回溯（Top {top}）", mode="history",
         capability=cap, catalog=cat, dims=dims,
         findings=[f for d in dims for f in d.findings],
-        notes=["L1/L2/L3 是实时视图，冲高过去后无法回溯；只有 WLM 历史表保留了"
-               "当时的 SQL 与算子内存"],
     )
 
 
@@ -167,7 +173,10 @@ def _parse_args(argv):
     cli.add_session_arg(shared)
     shared.add_argument("--top", type=int, default=20, help="每层返回行数（默认 20）")
     shared.add_argument("--format", choices=["markdown", "json"], default="markdown")
-    shared.add_argument("--timeout", type=int, default=60, help="查询超时（秒）")
+    # 默认 None:只有用户显式给了 --timeout 才当成「要求」往下传(2026-12-01 v1.5.5 N4 漏网:原来默认 60 被当成
+    # 显式值,经中间件访问时每次都打一句「--timeout 60 不会生效」)。直连时不给仍按 DEFAULT_TIMEOUT_SECONDS。
+    shared.add_argument("--timeout", type=int, default=None,
+                        help="查询超时（秒；不给时直连默认 %d 秒，经中间件访问时设不了）" % DEFAULT_TIMEOUT_SECONDS)
 
     ap = argparse.ArgumentParser(
         prog="memanalyze.py",
@@ -193,7 +202,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        runner = access.for_conn(args.conn, timeout=args.timeout, default_timeout=DEFAULT_TIMEOUT_SECONDS)
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

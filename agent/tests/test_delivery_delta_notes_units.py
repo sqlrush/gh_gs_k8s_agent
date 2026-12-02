@@ -26,7 +26,7 @@ def test_the_notes_in_the_repo_have_no_duplicates_and_cover_this_round():
     notes = dd.load_notes(dd.NOTES.read_text(encoding="utf-8"))
     for name in ("lockwait.pairs", "health.stale_stats", "perf.table_stat", "explain.kernel_funcs"):
         assert "concat" in notes["changed"][name], name
-    # v1.5.4 这一轮:布尔列改 1/0、名字类改 ::text(M 兼容库上取值形态),新增 YAML 计划
+    # v1.5.2 那一轮(scripts-delta-20261125):布尔列改 1/0、名字类改 ::text(M 兼容库上取值形态),新增 YAML 计划
     for name in ("health.unused_index", "sqltune.indexes", "proctune.indexes", "vacuum.dead_tuples"):
         assert "1/0" in notes["changed"][name] and "::text" in notes["changed"][name], name
     for name in ("sqlreview.tables", "sqlreview.indexes", "health.table_writes"):
@@ -34,6 +34,19 @@ def test_the_notes_in_the_repo_have_no_duplicates_and_cover_this_round():
     for name in ("explain.relation_schemas", "sqltune.column_stats", "topproc.top_procs"):
         assert "::text" in notes["changed"][name], name
     assert "YAML" in notes["added"]["sqltune.plan_yaml"][0]
+    # v1.5.5 这一轮(scripts-delta-20261201):时段锁回看改读落表的 gs_asp,内存分析新增两条,
+    # 复制槽落后量只在 restart_lsn 有效时计算、活跃会话多取 unique_sql_id;读 ASP 内存视图的 3 条列为不再使用
+    for name in ("lockwait.hist_status", "lockwait.hist_pairs", "lockwait.hist_sessions"):
+        _title, reads, _purpose = notes["added"][name]
+        assert "gs_asp" in reads and "local_active_session" not in reads, name
+    assert "gs_session_memory_detail" in notes["added"]["memanalyze.session_ctx_top"][1]
+    assert "dbe_perf.statement" in notes["added"]["memanalyze.sql_sort_hash"][1]
+    assert "restart_lsn" in notes["changed"]["health.wal_slots"]
+    assert "unique_sql_id" in notes["changed"]["memanalyze.activity"]
+    asp = {n: why for n, why in notes["removed"].items() if n.startswith("lockwait.asp_")}
+    assert set(asp) == {"lockwait.asp_pairs", "lockwait.asp_sessions", "lockwait.asp_status"}
+    for name, why in asp.items():
+        assert "local_active_session" in why and "lockwait.hist_" in why, name
 
 
 # ---- 文件头按实际改了哪些字段写(2026-11-19):本版 4 条只改脚本正文,模板却写「UPDATE 会同时写 database_type 与
