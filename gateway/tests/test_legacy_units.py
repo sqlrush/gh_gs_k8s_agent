@@ -4,11 +4,19 @@
 单页入口时在 <head> 前插一行同源脚本引用,脚本由网关自己出。要钉住的:
 ① 只改对话路由上 GET 200 的未压缩 HTML,长度按改过的重写;接口、事件流、压缩过的、报告页一律原样;
 ② 引用在 opencode 主题预载脚本之前(<head> 前),且是同源外链(opencode 的 CSP 拦内联脚本);
-③ 固定池化(含 Fuyao)与按需建两条转发路径都生效;④ GATEWAY_LEGACY_COMPAT=0 能关。
+③ 固定池化(含 Fuyao)与按需建两条转发路径都生效;④ GATEWAY_LEGACY_COMPAT=0 能关;
+⑤(v1.5.8,本机有 node 时把脚本放进 node 跑)http 加 IP 访问时补的 crypto.subtle.digest("SHA-256") 算得对
+(标准向量 + 与 hashlib 比对随机数据)、其他算法与方法给清楚的失败;navigator.clipboard.writeText 走 execCommand 复制;
+原生的在时一个都不碰。
 """
 import dataclasses
 import gzip
+import hashlib
+import json
 import pathlib
+import random
+import shutil
+import subprocess
 import sys
 import threading
 import urllib.error
@@ -267,3 +275,206 @@ def test_on_demand_path_injects_too(monkeypatch):
         for s in (g, oc):
             s.shutdown()
             s.server_close()
+
+
+# ---------------------------------------------------------------- 补丁脚本本身(v1.5.8:http 加 IP 访问时的 crypto.subtle / 剪贴板)
+
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="本机没有 node")
+_SCRIPT = _ROOT / "gateway" / "static" / "legacy-compat.js"
+
+# 在 node 的 vm 里搭一小块浏览器:Crypto / Navigator 是类(补丁挂在原型上,与浏览器一致);
+# secure = 原生 crypto.subtle 与 navigator.clipboard 都在(https / localhost);document 只够复制用。
+# 被测代码(stdin)在同一个 vm 里跑,返回值按 JSON 打到 stdout。
+_HARNESS = r"""
+const vm = require("vm"), fs = require("fs");
+const [script, mode, dataFile] = process.argv.slice(2);
+const body = fs.readFileSync(0, "utf8");
+const ctx = vm.createContext({ console: { warn() {}, log() {} }, URL, TextEncoder, DOMException, setTimeout, clearTimeout,
+  MODE: mode, __data: dataFile ? new Uint8Array(fs.readFileSync(dataFile)) : null });
+vm.runInContext(`
+globalThis.window = globalThis;
+class Crypto { getRandomValues(a) { for (let i = 0; i < a.length; i++) a[i] = (i * 37) & 255; return a; } }
+class Navigator {}
+globalThis.Crypto = Crypto; globalThis.Navigator = Navigator;
+globalThis.crypto = new Crypto(); globalThis.navigator = new Navigator();
+globalThis.__native = { subtle: { digest() { return "native"; } }, clipboard: { writeText() { return "native"; } } };
+if (MODE === "secure") {
+  Object.defineProperty(Crypto.prototype, "subtle", { get() { return __native.subtle; }, configurable: true, enumerable: true });
+  Object.defineProperty(Navigator.prototype, "clipboard", { get() { return __native.clipboard; }, configurable: true, enumerable: true });
+}
+if (MODE === "clipboard-no-write") {
+  Object.defineProperty(Navigator.prototype, "clipboard", { get() { return __native.partial; }, configurable: true });
+  __native.partial = { readText() { return "native"; } };
+}
+const doc = { copies: [], execResult: true, selected: null };
+function el(tag, name) {
+  return { tagName: tag.toUpperCase(), name: name || tag, style: {}, attrs: {}, value: "",
+           setAttribute(k, v) { this.attrs[k] = v; }, focus() { doc.activeElement = this; }, select() { doc.selected = this; } };
+}
+doc.createElement = (tag) => el(tag);
+doc.body = { children: [], appendChild(n) { this.children.push(n); }, removeChild(n) { this.children.splice(this.children.indexOf(n), 1); } };
+doc.editor = el("div", "editor");
+doc.activeElement = doc.editor;
+doc.sel = { ranges: ["r1"], get rangeCount() { return this.ranges.length; }, getRangeAt(i) { return this.ranges[i]; },
+            removeAllRanges() { this.ranges = []; }, addRange(r) { this.ranges.push(r); } };
+doc.getSelection = () => doc.sel;
+doc.execCommand = (cmd) => {
+  if (doc.execResult === "throw") throw new Error("不让复制");
+  doc.copies.push({ cmd, text: doc.selected && doc.selected.value, inPage: doc.body.children.includes(doc.selected),
+                    readonly: doc.selected && doc.selected.attrs.readonly === "" });
+  return doc.execResult;
+};
+globalThis.document = doc;
+globalThis.__hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+globalThis.__digest = async (d, alg) => __hex(await crypto.subtle.digest(alg || "SHA-256", d));
+globalThis.__err = async (p) => { try { await p; return null; } catch (e) { return { name: e.name, message: e.message }; } };
+`, ctx);
+vm.runInContext(fs.readFileSync(script, "utf8"), ctx, { filename: "legacy-compat.js" });
+vm.runInContext("(async () => {\n" + body + "\n})()", ctx).then(
+  (out) => process.stdout.write(JSON.stringify(out)),
+  (err) => { process.stderr.write(String(err && err.stack || err)); process.exit(1); });
+"""
+
+
+def _js(tmp_path, body, mode="insecure", data=None):
+    harness = tmp_path / "harness.js"
+    harness.write_text(_HARNESS, encoding="utf-8")
+    args = [_NODE, str(harness), str(_SCRIPT), mode]
+    if data is not None:
+        (tmp_path / "data.bin").write_bytes(data)
+        args.append(str(tmp_path / "data.bin"))
+    r = subprocess.run(args, input=body, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+# FIPS 180-2 附录与 NIST 示例里的标准向量
+_VECTORS = {
+    "": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "abc": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq":
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+    "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu":
+        "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
+}
+_MILLION_A = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+
+
+@needs_node
+def test_sha256_gives_the_standard_vectors(tmp_path):
+    for text, want in _VECTORS.items():
+        assert hashlib.sha256(text.encode()).hexdigest() == want, "向量表本身抄对了"
+    out = _js(tmp_path, """
+        const e = new TextEncoder();
+        const texts = %s;
+        return { got: await Promise.all(texts.map((t) => __digest(e.encode(t)))),
+                 million: await __digest(new Uint8Array(1000000).fill(97)),
+                 report: window.__legacyCompat.js, errors: window.__legacyCompat.errors };
+    """ % json.dumps(list(_VECTORS)))
+    assert out["got"] == list(_VECTORS.values())
+    assert out["million"] == _MILLION_A, "一百万个 a:跨很多块的长输入"
+    assert "crypto.subtle.digest(SHA-256)" in out["report"] and "navigator.clipboard.writeText" in out["report"]
+    assert out["errors"] == [], "补丁其余部分在同一环境里照常"
+
+
+@needs_node
+def test_sha256_matches_hashlib_on_random_data_through_every_kind_of_view(tmp_path):
+    rnd = random.Random(20261203)
+    data = rnd.randbytes(300_000)
+    # 填充边界(55/56/64 字节)前后、跨块、带偏移的视图;opencode 传的是 arrayBuffer(),别的视图也要对
+    cases = [("u8", 0, n) for n in (0, 1, 55, 56, 57, 63, 64, 65, 119, 120, 128, 1000)]
+    cases += [("buffer", 0, 64), ("buffer", 7, 4097), ("dataview", 3, 70_001), ("u16", 0, 2048), ("u8", 5, 299_990),
+              ("buffer", 0, len(data))]
+    out = _js(tmp_path, """
+        const out = [];
+        for (const [kind, off, n] of %s) {
+          const u = __data.subarray(off, off + n);
+          const d = kind === "u8" ? u : kind === "buffer" ? new Uint8Array(u).buffer
+                  : kind === "dataview" ? new DataView(__data.buffer, __data.byteOffset + off, n) : new Uint16Array(new Uint8Array(u).buffer);
+          out.push(await __digest(d));
+        }
+        return out;
+    """ % json.dumps(cases), data=data)
+    assert out == [hashlib.sha256(data[off:off + n]).hexdigest() for _k, off, n in cases]
+
+
+@needs_node
+def test_digest_copies_its_input_and_says_clearly_what_it_does_not_do(tmp_path):
+    out = _js(tmp_path, """
+        const abc = new TextEncoder().encode("abc");
+        const buf = new Uint8Array([1, 2, 3]);
+        const pending = crypto.subtle.digest("SHA-256", buf);
+        buf[0] = 9;
+        const r = crypto.subtle.digest("SHA-256", abc);
+        const res = await r;
+        const others = [];
+        for (const m of ["importKey", "encrypt", "sign", "generateKey", "deriveBits"]) {
+          let p; try { p = crypto.subtle[m]({ name: "HMAC" }); } catch (e) { others.push({ sync: e.message }); continue; }
+          others.push(await __err(p));
+        }
+        return { forms: [await __digest(abc, "sha-256"), await __digest(abc, { name: "SHA-256" })],
+                 copied: __hex(await pending), promise: r instanceof Promise, len: res.byteLength,
+                 kind: Object.prototype.toString.call(res),
+                 sha1: await __err(crypto.subtle.digest("SHA-1", abc)), sha512: await __err(crypto.subtle.digest({ name: "SHA-512" }, abc)),
+                 noAlg: await __err(crypto.subtle.digest(undefined, abc)), text: await __err(crypto.subtle.digest("SHA-256", "abc")),
+                 nothing: await __err(crypto.subtle.digest("SHA-256", null)), others,
+                 onProto: Object.prototype.hasOwnProperty.call(Crypto.prototype, "subtle") };
+    """)
+    assert out["forms"] == [_VECTORS["abc"]] * 2, "算法名大小写不敏感,也收 {name}"
+    assert out["copied"] == hashlib.sha256(bytes([1, 2, 3])).hexdigest(), "调用时就取下内容,之后改原数组不影响"
+    assert out["promise"] and out["len"] == 32 and out["kind"] == "[object ArrayBuffer]"
+    for key, alg in (("sha1", "SHA-1"), ("sha512", "SHA-512"), ("noAlg", "undefined")):
+        assert out[key]["name"] == "NotSupportedError" and alg in out[key]["message"] and "https" in out[key]["message"]
+    assert out["text"]["name"] == out["nothing"]["name"] == "TypeError"
+    for m, got in zip(["importKey", "encrypt", "sign", "generateKey", "deriveBits"], out["others"]):
+        assert "sync" not in got, "与原生一样返回失败的 Promise,不同步抛"
+        assert got["name"] == "NotSupportedError" and "crypto.subtle." + m in got["message"] and "SHA-256" in got["message"]
+    assert out["onProto"], "挂在 Crypto.prototype 上(与 randomUUID 同样做法)"
+
+
+@needs_node
+def test_native_subtle_and_clipboard_are_left_alone(tmp_path):
+    out = _js(tmp_path, """
+        return { subtle: crypto.subtle === __native.subtle, clip: navigator.clipboard === __native.clipboard,
+                 digest: crypto.subtle.digest(), write: navigator.clipboard.writeText("x"), copies: document.copies.length,
+                 report: window.__legacyCompat.js };
+    """, mode="secure")
+    report = out.pop("report")
+    assert out == {"subtle": True, "clip": True, "digest": "native", "write": "native", "copies": 0}
+    assert not any("subtle" in x or "clipboard" in x for x in report), "https / localhost 下原生的在,补丁什么都不做"
+
+
+@needs_node
+def test_native_clipboard_without_write_text_only_gets_write_text(tmp_path):
+    out = _js(tmp_path, """
+        await navigator.clipboard.writeText("abc");
+        return { same: navigator.clipboard === __native.partial, read: navigator.clipboard.readText(), copies: document.copies };
+    """, mode="clipboard-no-write")
+    assert out["same"] and out["read"] == "native" and [c["text"] for c in out["copies"]] == ["abc"]
+
+
+@needs_node
+def test_clipboard_write_text_falls_back_to_exec_command_and_gives_focus_back(tmp_path):
+    out = _js(tmp_path, """
+        const first = await navigator.clipboard.writeText("/nas/kb/inbox/uploads/备注.md");
+        const after = { copies: document.copies.slice(), left: document.body.children.length,
+                        focus: document.activeElement === document.editor, ranges: document.sel.ranges.slice() };
+        await navigator.clipboard.writeText(42);
+        document.execResult = false;
+        const refused = await __err(navigator.clipboard.writeText("x"));
+        document.execResult = "throw";
+        const broke = await __err(navigator.clipboard.writeText("y"));
+        return { first: first === undefined, after, number: document.copies[1].text, refused, broke,
+                 left: document.body.children.length, focus: document.activeElement === document.editor,
+                 read: typeof navigator.clipboard.readText, onProto: Object.prototype.hasOwnProperty.call(Navigator.prototype, "clipboard") };
+    """)
+    assert out["first"] is True
+    assert out["after"] == {"copies": [{"cmd": "copy", "text": "/nas/kb/inbox/uploads/备注.md", "inPage": True, "readonly": True}],
+                            "left": 0, "focus": True, "ranges": ["r1"]}, "复制完临时框拿掉,焦点与选区还回输入框"
+    assert out["number"] == "42", "与原生一样先转成字符串"
+    assert out["refused"]["name"] == "NotAllowedError" and "https" in out["refused"]["message"]
+    assert out["broke"] == {"name": "Error", "message": "不让复制"}
+    assert out["left"] == 0 and out["focus"] is True, "出错时临时框也拿掉"
+    assert out["read"] == "undefined", "只补 writeText,读剪贴板照旧不提供"
+    assert out["onProto"]
