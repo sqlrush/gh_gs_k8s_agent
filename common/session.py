@@ -20,6 +20,7 @@ GSDB_SESSION，health 派生的子 skill 靠它继承）指名要哪一份。
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
@@ -57,6 +58,10 @@ _ALLOWED = frozenset({"name", "type", "host", "port", "database", "user",
 ROUTE_SUFFIX = ".route"
 # 兼容模式(v1.5.1)同理单独写 <句柄>.compat(内容如「M 1」):旧版不读它,回滚时这个会话照旧可用(按 A 处理)。
 COMPAT_SUFFIX = compat.SUFFIX
+# 登录时取到的基本信息(数据库版本、登录账号、主备,v1.5.9)同理单独写 <句柄>.info(JSON):
+# `login.py --status` 直接读它回答「版本 / 账号 / 主备」,不再查库;旧版不读它,回滚时会话照旧可用。
+INFO_SUFFIX = ".info"
+_INFO_MAX = 4096
 _ROUTE_MAX = 128
 
 _selected: Optional[str] = None      # 本进程用 use() 选中的句柄（来自 --session）
@@ -162,8 +167,28 @@ def _read_compat(path: pathlib.Path):
         return "", ""
 
 
+def _info_path(path: pathlib.Path) -> pathlib.Path:
+    return path.with_suffix(INFO_SUFFIX)
+
+
+def save_info(handle: str, info: dict) -> None:
+    """登录时取到的基本信息写进 <句柄>.info。只放字符串值;写不进去不挡登录(调用方接住 OSError)。"""
+    clean = {str(k): str(v) for k, v in (info or {}).items()}
+    _write_text(_info_path(path_for(handle)), json.dumps(clean, ensure_ascii=False) + "\n")
+
+
+def read_info(handle: str) -> dict:
+    """<句柄>.info 的内容;没有、读不了、格式不对都返回空字典(旧版登录的会话没有这个文件)。"""
+    try:
+        text = _info_path(path_for(handle)).read_text(encoding="utf-8")[:_INFO_MAX]
+        data = json.loads(text)
+    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError, ConfigError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
 def _unlink(path: pathlib.Path) -> None:
-    for p in (path, _route_path(path), _compat_path(path)):
+    for p in (path, _route_path(path), _compat_path(path), _info_path(path)):
         try:
             p.unlink()
         except FileNotFoundError:
@@ -255,6 +280,8 @@ def save(conn: Connection, handle: Optional[str] = None) -> str:
         _write_text(_compat_path(path), tag + "\n")
     elif _compat_path(path).exists():
         _compat_path(path).unlink()
+    if _info_path(path).exists():                # 基本信息属于上一次登录,由调用方按这次登录重写(save_info)
+        _info_path(path).unlink()
     _write(path, payload)
     legacy = _legacy_path()                     # 旧版单文件:谁都能用的口子,见到就删
     if legacy.exists():
@@ -286,8 +313,9 @@ def list_sessions(prune: bool = True) -> List[SessionInfo]:
                     pass
             continue
         out.append(SessionInfo(handle=path.stem, conn=_read(path), last_used=last_used, path=path))
-    if prune:                               # 旧版清掉过期会话时不认 .route / .compat,留下的孤儿顺手删
-        for rp in list(d.glob("*" + ROUTE_SUFFIX)) + list(d.glob("*" + COMPAT_SUFFIX)):
+    if prune:                               # 旧版清掉过期会话时不认 .route / .compat / .info,留下的孤儿顺手删
+        for rp in (list(d.glob("*" + ROUTE_SUFFIX)) + list(d.glob("*" + COMPAT_SUFFIX))
+                   + list(d.glob("*" + INFO_SUFFIX))):
             if HANDLE_RE.match(rp.stem) and not rp.with_suffix(".yaml").exists():
                 try:
                     rp.unlink()

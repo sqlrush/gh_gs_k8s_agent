@@ -23,10 +23,13 @@ import time
 from typing import Callable, List, Optional, Tuple
 
 from . import redact as rd
+from . import syncstatus as ss
 
 ADMIN = "/usr/local/sbin/gsdb-kb-admin"
 CONFLICTS = ("inbox", "sync-conflicts")
-TIMEOUT_S = {"status": 60, "log": 30, "sync": 180, "restart-sync": 60}
+# sync:root 侧先等本机另一个发布进程至多 60 秒,发布等回包至多 10 分钟(按包大小放宽,docker/kbsync.publish_timeout,
+# v1.5.9),再留出合并的时间;以前是 180 秒,发布慢时 sudo 子进程会先被杀掉
+TIMEOUT_S = {"status": 60, "log": 30, "sync": 900, "restart-sync": 60}
 DETAIL_LOG_LINES = 20
 NOT_HERE = "这个动作只在鲲鹏沙箱的知识库导入环境里有(这里没有同步服务的管理程序)"
 
@@ -112,24 +115,29 @@ def sync_cmd(runner=None) -> Tuple[int, List[str]]:
     if d.get("error"):
         return 2, rd.redact_lines(["这一轮没做成:%s" % d["error"], "看日志:kb.py sync-log;看结论:kb.py sync-check"])
     lines = []
+    mf = d.get("merged_from")
     if d.get("version") is not None and not d.get("stale"):
         lines.append("已发布 v%s(写入 %s、删除 %s)%s" % (d["version"], d.get("published", 0), d.get("removed", 0),
-                                                ";先合并了别人发布的内容" if d.get("merged") else ""))
+                                                ";" + ss.merged_note(mf) if d.get("merged") else ""))
     elif d.get("stale"):
-        lines.append("还是晚一步:别的管理员正连着发布(服务端已到 v%s),已合并,下一轮再发" % d.get("server_version"))
+        by = {"self": "服务端的新版本是本环境自己先前发布成功的(只是没收到回执)",
+              "others": "别的管理员 %s 正连着发布" % ss.others(mf)}.get(ss.origin(mf), "服务端版本一直在变")
+        lines.append("还是晚一步:%s(服务端已到 v%s),已合并,下一轮再发;连续几轮都这样执行 kb.py sync-check 看怎么修"
+                     % (by, d.get("server_version")))
     elif d.get("skipped") == "locked":
         lines.append("知识库正被导入命令占着,这一轮不发布;本地 %s 个改动等着" % d.get("pending", 0))
     elif d.get("skipped") == "busy":
         lines.append("后台同步此刻正在发布,等了一分钟还没完:稍后执行 kb.py sync-check 看结果")
     else:
         ref = d.get("refresh") or {}
-        got = "" if ref.get("skipped") else ";取到别人发布的 v%s(新取 %s 个文件)" % (ref.get("version"), ref.get("fetched", 0))
-        lines.append("本地没有要发布的改动%s" % got)
+        got = "" if ref.get("skipped") else ";取到%s v%s(新取 %s 个文件)" % (ss.source_text(ref.get("merged_from")),
+                                                                        ref.get("version"), ref.get("fetched", 0))
+        lines.append(("本地没有别的改动要发布;" + ss.merged_note(mf) if d.get("merged") else "本地没有要发布的改动") + got)
     if d.get("conflicts"):
         lines.append("%d 个文件两边都改过:用了本环境的版本,另一份存在 %s;要换回去用 kb.py sync-restore"
                      % (len(d["conflicts"]), d.get("conflict_dir")))
     if d.get("reindex_since"):
-        lines.append("合并进来别人的内容后,检索索引要重建:kb.py index")
+        lines.append("合并进来别处发布的内容后,检索索引要重建:kb.py index")
     return (0 if d.get("ok") else 2), rd.redact_lines(lines)
 
 
