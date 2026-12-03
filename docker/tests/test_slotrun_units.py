@@ -266,6 +266,20 @@ def test_run_gets_only_the_per_user_credentials(rig):
     assert env["HOME"] == str(rig.data / "home") and env["OPENCODE_CONFIG"] == str(rig.data / "oc" / "opencode.json")
 
 
+def test_opencode_gets_the_image_npm_settings_that_turn_off_its_background_install(rig):
+    """v1.5.7:镜像 ENV 里关掉 opencode 每次建实例时的后台 npm 安装与依赖审计(能连上 npm 仓库时内存冲高、
+    事件循环卡住)。槽位的 1 号进程继承镜像 ENV,起 opencode 时要原样带过去,不在清洗名单里。"""
+    import re
+    df = (_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    want = dict(re.findall(r"(npm_config_\w+)=(\S+)", df))
+    assert want.get("npm_config_offline") == "true" and want.get("npm_config_audit") == "false"
+    rig.env.update(want)                                    # 等同镜像 ENV
+    rig.start()
+    rig.run()
+    rig.until(rig.healthy)
+    assert rig.fake_env()["npm"] == want
+
+
 def test_the_model_port_is_held_from_boot_and_relayed_to_the_stewards_proxy(rig):
     """opencode 经 127.0.0.1:<模型端口> 访问模型:1 号进程从启动起就占着这个端口(同 Pod 的别人抢不走),
     原样转到管家开给本槽位的模型套接字 —— Key 在那边加。"""

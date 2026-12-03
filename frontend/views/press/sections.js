@@ -89,8 +89,11 @@ function secKb(km) {
     : `<p class="t3">读不到知识库目录：${esc(km.catErr || '')}</p>`;
   const q = km.queries.length ? `<table class="ptable mini"><thead><tr><th>时间</th><th>检索内容</th><th class="r">案例</th><th class="r">条款</th><th>方式</th></tr></thead><tbody>${km.queries.slice(0, 10).map((x) => `<tr><td class="num t2">${esc(stamp(x.at))}</td><td class="wrap">${esc(x.q)}</td><td class="r num">${esc(x.hits_cases)}</td><td class="r num">${esc(x.hits_rules)}</td><td>${x.how === 'semantic' ? '语义' : '关键词'}</td></tr>`).join('')}</tbody></table>` : '<p class="t3">近 7 天没有检索记录。</p>';
   const rules = km.rules.length ? `<ol class="notes">${km.rules.slice(0, 8).map((r) => `<li><b>${esc(r.id)}</b>　${esc(cn(r.rule))}<span class="t3">（${r.severity === 'error' ? '必须' : r.severity === 'warn' ? '建议' : '提示'}，${esc(r.group || '')}）</span></li>`).join('')}</ol>` : '';
-  return sheet('sec-kb', 'D1', '知识 · 知识库', `${km.st.version ? `版本 ${esc(km.st.version)} · ` : ''}${esc(km.st.mode || '')} · 全体共享，本环境${km.d.readonly === false ? '可写' : '只读'}`,
-    `<div class="sheet-b"><div class="main"><h3 class="hl3">${ins.head}</h3><div class="body cols2">${paras(ins.lines)}</div><h3 class="sh3">案例摘编　<span>最近 ${Math.min(6, km.cases.length)} 个，按发生时间；点标题看全文</span></h3>${cases}</div>
+  const sync = (km.cat && km.cat.sync) || null;   // 鲲鹏沙箱:本环境知识库同步的状态(1.5.7)
+  const upd = km.cat && km.cat.updated_at ? ` · 最近更新 ${esc(km.cat.updated_at)}` : '';
+  const warn = sync && sync.hint ? `<p class="fine">⚠ ${esc(sync.hint)}</p>` : '';
+  return sheet('sec-kb', 'D1', '知识 · 知识库', `${km.st.version ? `版本 ${esc(km.st.version)} · ` : ''}${esc(km.st.mode || '')} · 全体共享，本环境${km.d.readonly === false ? '可写' : '只读'}${upd}`,
+    `<div class="sheet-b"><div class="main">${warn}<h3 class="hl3">${ins.head}</h3><div class="body cols2">${paras(ins.lines)}</div><h3 class="sh3">案例摘编　<span>最近 ${Math.min(6, km.cases.length)} 个，按发生时间；点标题看全文</span></h3>${cases}</div>
       <aside class="rcol">${km.misses.length ? `<div class="box"><h4>缺口</h4>${P.bars(km.misses.slice(0, 6).map((x) => [missLabel(x.code), x.n, '次', '查不到知识']), true)}</div>` : ''}<div class="box"><h4>最近检索</h4>${q}</div>${rules ? `<div class="box"><h4>条款摘录</h4>${rules}</div>` : ''}</aside></div>`);
 }
 

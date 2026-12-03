@@ -10,7 +10,9 @@
 独占被别人接管(状态服务回 409 not_owner / lost)时抛 LeaseLost,调用方停止回写 —— 不能拿旧副本盖掉别人的。
 
 知识库:诊断沙箱按清单增量拉取只读副本(官方文档集打在模板里,不拉);导入沙箱在本地导入,
-库没有被锁住(agent/common/kb/lock.py 的 .lock)时把改动整体发布,别人先发布了就回 stale、不覆盖。
+库没有被锁住(agent/common/kb/lock.py 的 .lock)时把改动整体发布。服务端版本比手上的新(409:别的管理员先发布了,
+或者自己上一次的发布其实成功了、只是回包丢了)时**先合并再发布**,本地改动一个不丢(规则见 _merge);
+导入沙箱重启再拉知识库也走同一套合并,不覆盖、不吞掉本地还没发布出去的改动(2026-12-02 现场之后加固)。
 
 本模块以 root 运行(沙箱令牌只给 root 可读),读的是 agent 写的文件 —— 一律经 fdtree 不跟随链接,
 模型埋一个指向令牌文件的链接也带不走。
@@ -44,7 +46,11 @@ PATHS_PER_REQUEST = 2000
 
 
 class StateError(Exception):
-    pass
+    """brief:给人看的一句原因(不带地址、端口),写进状态文件;完整原因只进日志。"""
+
+    def __init__(self, message: str, brief: str = ""):
+        super().__init__(message)
+        self.brief = brief
 
 
 class LeaseLost(StateError):
@@ -103,7 +109,7 @@ class Client:
             return conn, conn.getresponse()
         except (OSError, http.client.HTTPException) as exc:
             conn.close()
-            raise StateError("连不上状态服务(%s:%d):%s" % (self.host, self.port, exc)) from exc
+            raise StateError("连不上状态服务(%s:%d):%s" % (self.host, self.port, exc), brief="连不上状态服务") from exc
 
     def call_json(self, method: str, path: str, obj: Optional[dict] = None) -> Tuple[int, dict]:
         data = json.dumps(obj or {}).encode("utf-8")
@@ -337,101 +343,37 @@ def finish(client: Client, local_root: str, release: bool = False) -> dict:
     return out
 
 
-# -- 知识库 -------------------------------------------------------------------------------------------
-
-def _kb_skip(rel: str) -> bool:
-    return rel in (KB_LOCK, ".kb-version")
-
+# -- 知识库:实现在 kbsync.py(2026-12-02 拆出);这里留同名入口,启动器与旧调用方不用改 -------------------------
 
 def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[Tuple[int, int]] = None) -> dict:
-    """按清单增量拉取。writable_by 为 None 时拉下来的文件只读(诊断环境);给了就交给那个用户(导入环境)。"""
-    code, man = client.get_json("/v1/kb/manifest")
-    if code != 200:
-        raise StateError("状态服务知识库清单回了 %d" % code)
-    state = _read_json(state_path)
-    server = state.get("server") or {}
-    files = man.get("files") or {}
-    need = sorted(rel for rel, m in files.items() if server.get(rel) != m)
-    gone = sorted(rel for rel in server if rel not in files)
-    os.makedirs(kb_dir, mode=0o755, exist_ok=True)
-    kfd = fdtree.open_root(kb_dir)
-    fetched = 0
-    try:
-        for i in range(0, len(need), PATHS_PER_REQUEST):
-            batch = need[i:i + PATHS_PER_REQUEST]
-            data = json.dumps({"paths": batch}).encode("utf-8")
-            conn, resp = client._open("POST", "/v1/kb/files", body=data,
-                                      headers={"Content-Type": "application/json"}, length=len(data))
-            try:
-                if resp.status != 200:
-                    raise StateError("状态服务取知识库文件回了 %d" % resp.status)
-                res = treetar.unpack(resp, kfd, allowed_top=lambda t: True, max_file=MAX_FILE, max_total=1 << 40,
-                                     file_mode=0o644 if writable_by is None else 0o600,
-                                     dir_mode=0o755 if writable_by is None else 0o700)
-                fetched += len(res.written)
-            finally:
-                conn.close()
-        for rel in gone:
-            parent, _s, name = rel.rpartition("/")
-            pfd = fdtree.open_path(kfd, parent, create=False)
-            if pfd is not None:
-                try:
-                    fdtree.unlink(pfd, name)
-                finally:
-                    os.close(pfd)
-        local = treetar.manifest(kfd, skip=_kb_skip)
-    finally:
-        os.close(kfd)
-    if writable_by is not None and (need or gone):
-        _chown_tree(kb_dir, *writable_by)
-    _write_json(state_path, {"version": man.get("version", 0), "server": files, "local": local})
-    return {"version": man.get("version", 0), "fetched": fetched, "removed": len(gone)}
+    import kbsync
+    return kbsync.kb_pull(client, kb_dir, state_path, writable_by=writable_by)
+
+
+def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None,
+               wait_s: float = 0.0) -> dict:
+    import kbsync
+    return kbsync.kb_publish(client, kb_dir, state_path, owner=owner, wait_s=wait_s)
+
+
+def kb_refresh(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None) -> dict:
+    import kbsync
+    return kbsync.kb_refresh(client, kb_dir, state_path, owner=owner)
 
 
 def kb_locked(kb_dir: str, now: Optional[float] = None) -> bool:
-    try:
-        st = os.lstat(os.path.join(kb_dir, KB_LOCK))
-    except FileNotFoundError:
-        return False
-    return (time.time() if now is None else now) - st.st_mtime < KB_LOCK_STALE_S
+    import kbsync
+    return kbsync.kb_locked(kb_dir, now)
 
 
-def kb_publish(client: Client, kb_dir: str, state_path: str) -> dict:
-    """导入环境:把本地知识库相对上次拉取 / 发布的改动整体发布。库被锁住(正在导入)时跳过,下一轮再发。"""
-    if kb_locked(kb_dir):
-        return {"skipped": "locked"}
-    state = _read_json(state_path)
-    base_local = state.get("local") or {}
-    kfd = fdtree.open_root(kb_dir)
-    try:
-        cur = treetar.manifest(kfd, skip=_kb_skip, skip_dir=lambda rel: rel == KB_DOCSETS)
-        changed = sorted(rel for rel, m in cur.items() if base_local.get(rel) != m)
-        removed = sorted(rel for rel in base_local if rel not in cur and not rel.startswith(KB_DOCSETS + "/"))
-        if not changed and not removed:
-            return {"skipped": "unchanged"}
-        tmpdir = os.path.join(os.path.dirname(state_path), TMP_DIR)
-        os.makedirs(tmpdir, mode=0o700, exist_ok=True)
-        fd, tar_path = tempfile.mkstemp(dir=tmpdir, suffix=".tar.gz")
-        os.close(fd)
-        try:
-            with tarfile.open(tar_path, "w:gz", compresslevel=1) as tar:
-                treetar.add_meta(tar, "publish.json", {"keep": sorted(cur)})
-                treetar.pack(tar, kfd, "", only=set(changed), skip=_kb_skip, skip_dir=lambda rel: rel == KB_DOCSETS)
-            code, out = client.upload("POST", "/v1/kb/publish", tar_path,
-                                      headers={HDR_KB_BASE: str(state.get("version", 0))})
-        finally:
-            os.unlink(tar_path)
-    finally:
-        os.close(kfd)
-    if code == 409:
-        return {"stale": True, "server_version": out.get("version")}
-    if code != 200:
-        raise StateError("状态服务发布知识库回了 %d:%s" % (code, out.get("error")))
-    c2, man = client.get_json("/v1/kb/manifest")
-    docsets = {k: v for k, v in base_local.items() if k.startswith(KB_DOCSETS + "/")}
-    _write_json(state_path, {"version": out["version"], "server": (man.get("files") or {}) if c2 == 200 else {},
-                             "local": dict(cur, **docsets)})
-    return {"version": out["version"], "published": len(changed), "removed": len(removed)}
+def kb_pending(kb_dir: str, state_path: str) -> int:
+    import kbsync
+    return kbsync.kb_pending(kb_dir, state_path)
+
+
+def kb_pending_list(kb_dir: str, state_path: str) -> Tuple[int, List[str]]:
+    import kbsync
+    return kbsync.kb_pending_list(kb_dir, state_path)
 
 
 def cleanup_tmp(local_root: str) -> None:

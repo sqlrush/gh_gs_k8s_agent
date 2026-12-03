@@ -27,6 +27,8 @@
 | `KB_CLIP_RECEIVER` | 模板内置 | 导入容器 `1` | 模板 | entrypoint 据此在 4095 拉起剪藏接收（`podctl serve-clip`，`docker/clipd.py`）；诊断容器没有这个端口。v1.5.6 起同一个端口还收界面上传（与剪藏开没开无关） |
 | `KB_UPLOAD_MAX_MB` | 否 | 界面上传单个文件的上限，默认 `512`，范围 1–4096 | ConfigMap（agent-config，可不配） | 导入环境的上传接收（`docker/kbupload.py`）按它校验；写完磁盘还要剩 1 GB |
 | `GSDB_KB_UPLOAD_PAGE` | 模板内置 / 网关下发 | 导入环境 `/kb-import/upload` | 模板（K8s）、网关（Fuyao） | 有它 `kb.py health` 才在「收件目录」下写出「上传入口」；只装技能包、没有网关的环境不设 |
+| `GSDB_KB_SYNC_REQUEST` | 启动器设置 | 鲲鹏沙箱（Fuyao）里 `/data/.kb-sync-now` | 沙箱启动器 | `kb.py sync-now` 写这个请求文件，后台同步下一拍（5 秒内）马上同步一轮；只认「立即同步一次」，不读内容、不跟随链接。K8s 部署没有这一项 |
+| `GSDB_KB_SYNC_STATUS` | 启动器设置 | 鲲鹏沙箱（Fuyao）里 `/run/gsdb-status/kb-sync.json` | 沙箱启动器 | 知识库同步的状态文件（root 写、agent 只读）；`kb.py health` 与大盘知识库页据此显示发布 / 同步状态。K8s 部署没有这一项 |
 | `MODEL_PROXY_URL` | 模板内置 | `http://127.0.0.1:4099/model` | 模板 | opencode 经它访问模型（凭据代理）。不设时退回旧做法：`MODEL_BASE_URL` + `MODEL_API_KEY` 直接写进 `opencode.json`（只给不用 K8s 的单机演示） |
 | `GRMP_PROXY_SOCKET` | 模板内置 | `/run/credproxy/credproxy.sock` | 模板 | 技能脚本经这个套接字调中间件，不再要求本容器有 `GRMP_AUTH_TOKEN` |
 | `AGENT_ROLE` | 镜像内置 | runtime 镜像 `runtime`（默认）/ kb-import 镜像 `kb-import` | 镜像 | 决定 opencode 的工具权限（见下文「工具权限」）。平台不要覆盖 |
@@ -121,6 +123,13 @@ opencode 的 bash 规则是「最后一条匹配的生效」，管道、`&&`、`
 ## 镜像里没有的东西
 
 令牌、密钥、客户地址、`auth.json`、任何会话数据。`share` 在渲染的配置里固定为 `disabled`。
+
+**关闭 opencode 运行时联网安装插件依赖**（v1.5.7 起）：镜像 ENV 带 `npm_config_offline=true`、`npm_config_audit=false`
+（另有 `npm_config_fund=false`、`npm_config_update_notifier=false`），鲲鹏沙箱由启动器补给 systemd 服务。opencode 每次启动时
+原本会在后台从 npm 仓库下载并安装插件依赖，能连上仓库时内存明显冲高、对话短暂无响应。npm 仓库走 443：模型服务在公网、
+出站策略因此放行 443 到公网（`0.0.0.0/0` 或按域名放行），或 Pod 配了出公网的代理时，就能连上，网络策略挡不住，所以以镜像里的
+这几个变量为准。我们不使用 opencode 插件，只用本地缓存、不联网，日志里每次启动会有一条 `background dependency install failed`，
+属正常。平台不要覆盖这几个变量。
 
 ## 两个镜像的差异
 

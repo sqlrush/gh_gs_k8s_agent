@@ -79,9 +79,10 @@ COMMON = {
         "kb/__init__.py", "kb/atomic.py", "kb/bm25.py", "kb/cases.py", "kb/catalog.py", "kb/chmdoc.py",
         "kb/citestyle.py", "kb/config.py", "kb/docindex.py", "kb/docnav.py", "kb/docset.py", "kb/docsplit.py",
         "kb/embed.py", "kb/extract.py", "kb/graphfiles.py", "kb/htmldoc.py", "kb/inbox.py", "kb/indexer.py",
-        "kb/layers.py", "kb/query.py", "kb/render.py", "kb/rulesfile.py", "kb/store.py", "kb/store_files.py",
-        "kb/store_graph.py", "kb/store_sqlite.py", "kb/supersede.py", "kb/text.py", "kb/topics.py", "kb/types.py",
-        "kb/versions.py",
+        "kb/layers.py", "kb/lock.py", "kb/query.py", "kb/redact.py", "kb/render.py", "kb/rulesfile.py", "kb/store.py", "kb/store_files.py",
+        "kb/store_graph.py", "kb/store_sqlite.py", "kb/supersede.py", "kb/syncadmin.py", "kb/synccheck.py", "kb/syncstatus.py", "kb/text.py",
+        "kb/topics.py",
+        "kb/types.py", "kb/versions.py",
         # 非代码:配置样例、红线与回答模板的正文(已注入各 SKILL.md / AGENTS.md,正文随包留一份供核对)
         "config.yaml", "config.example.yaml", "red_lines.md", "answer_templates/*",
     ),
@@ -103,7 +104,7 @@ COMMON = {
         "grmp/sm2.py", "grmp/sm3.py", "grmp/statement.py", "grmp/timing.py", "grmp/userid.py", "grmp/values.py",
     ),
     "kbimport": (
-        "kb/docset_pack.py", "kb/imgconv.py", "kb/ingest.py", "kb/initstd.py", "kb/lock.py", "kb/pdfpages.py",
+        "kb/docset_pack.py", "kb/imgconv.py", "kb/ingest.py", "kb/initstd.py", "kb/pdfpages.py",
         "kb/webclip.py",
     ),
 }
@@ -150,6 +151,10 @@ ENV = {
     "GSDB_KB_INBOX": (("diag", "kbimport"), "否", "导入文件收件目录;不设时为 <知识库>/inbox/uploads"),
     "GSDB_KB_UPLOAD_PAGE": (("diag", "kbimport"), "否", "上传到收件目录的页面地址(容器部署由网关给导入环境设为 /kb-import/upload);"
                             "设了 kb.py health 才写出「上传入口」,只装技能包的环境不设"),
+    "GSDB_KB_SYNC_STATUS": (("diag", "kbimport"), "否", "知识库同步的状态文件(只在鲲鹏沙箱部署,由沙箱启动器设置);"
+                            "设了 kb.py health 才显示「知识库发布 / 同步」那一行"),
+    "GSDB_KB_SYNC_REQUEST": (("diag", "kbimport"), "否", "kb.py sync-now 的请求文件(只在鲲鹏沙箱部署,由沙箱启动器设置);"
+                             "后台同步只认「立即同步一次」"),
     "KB_PDF_MAX_PAGES": (("kbimport",), "否", "扫描件 PDF 一次最多渲染的页数,不设时 30"),
     "OPENCODE_CONFIG": (("diag", "kbimport"), "否", "opencode 配置文件路径(读 embedding 配置用);不设时按 opencode 默认位置找"),
     "GRMP_REGISTRY": (("diag",), "否", "白名单脚本定义目录;不设时为包里的 scripts/registry/"),

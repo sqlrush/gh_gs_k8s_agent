@@ -33,7 +33,9 @@ keys = ("GSDB_USER_ID", "OPENCODE_SERVER_PASSWORD", "XDG_DATA_HOME", "XDG_STATE_
         "OPENCODE_CONFIG", "XDG_CONFIG_HOME", "PYTHONPATH", "MODEL_API_KEY", "GRMP_SM2_PRIVATE_KEY", "MODEL_PROXY_URL",
         "GRMP_PROXY_SOCKET", "GSDB_SKILLS_DIR")
 (out / "env.json").write_text(json.dumps(dict({k: os.environ.get(k) for k in keys}, cwd=os.getcwd(),
-                                              pid=os.getpid())), encoding="utf-8")
+                                              pid=os.getpid(),
+                                              npm={k: v for k, v in os.environ.items() if k.startswith("npm_config_")})),
+                              encoding="utf-8")
 _auth = "Basic " + base64.b64encode(("opencode:%s" % pw).encode()).decode()
 
 

@@ -73,6 +73,18 @@ function overview(m) {
     ${tile({ span: 'b4', title: '缺口清单', desc: '诊断发现或检索词在库里查不到知识的次数', body: noHealth ? '<p class="t3">查一次知识库状态后显示</p>' : gaps })}</div>`;
 }
 
+/** 知识库最近更新 / 最近发布 / 本环境最近同步(鲲鹏沙箱才有后两项,1.5.7);没同步上时多一行「注意」给管理员看。 */
+function syncDesc(cat) {
+  if (!cat) return [];
+  const s = cat.sync;
+  const rows = cat.updated_at ? [['知识库最近更新', esc(cat.updated_at)]] : [];
+  if (!s) return rows;
+  if (s.published_at) rows.push(['最近发布', esc(s.published_at) + (s.version !== undefined && s.version !== null ? `（v${esc(s.version)}）` : '')]);
+  rows.push(['本环境最近同步', esc(s.synced_at || '—')]);
+  if (s.hint) rows.push(['注意', esc(s.hint)]);
+  return rows;
+}
+
 export function render(root, m, ctx) {
   setModel('kb', m);
   readHash();
@@ -87,8 +99,8 @@ export function render(root, m, ctx) {
     const tabs = `<div class="tabs">${TABS.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${counts[k] !== undefined ? `<span class="n">${counts[k]}</span>` : ''}</button>`).join('')}</div>`;
     const st = m.ok && m.attached ? (m.issues ? tag(1, `${m.issues} 项待处理`) : tag(0, '健康')) : '';
     const desc = S.tab === 'overview'
-      ? [['模式', esc(m.st.mode || '—') + (m.st.reason ? `（${esc(m.st.reason)}）` : '')], ['版本', esc(m.st.version || '—')], ['本环境', m.d.readonly === false ? '可写' : '只读'], ...(m.ix.indexed_at ? [['上次索引', esc(m.ix.indexed_at)]] : []), ['维护', '全体共享，由知识库管理员在导入环境维护']]
-      : [['目录生成于', esc((m.cat && m.cat.built_at) || '—')], ['本环境', '只读'], ...(m.cat && m.cat.warnings ? [['注意', `${esc(m.cat.warnings)} 个文件解析有问题，未列出`]] : [])];
+      ? [['模式', esc(m.st.mode || '—') + (m.st.reason ? `（${esc(m.st.reason)}）` : '')], ['版本', esc(m.st.version || '—')], ['本环境', m.d.readonly === false ? '可写' : '只读'], ...(m.ix.indexed_at ? [['上次索引', esc(m.ix.indexed_at)]] : []), ...syncDesc(m.cat), ['维护', '全体共享，由知识库管理员在导入环境维护']]
+      : [['目录生成于', esc((m.cat && m.cat.built_at) || '—')], ...syncDesc(m.cat), ['本环境', '只读'], ...(m.cat && m.cat.warnings ? [['注意', `${esc(m.cat.warnings)} 个文件解析有问题，未列出`]] : [])];
     root.innerHTML = pageHead('知识库', st, `<button class="btn"${dig('请在知识库里检索:', '知识库')}>${I.search}在会话里检索</button>`, desc) + tabs + body;
     if (S.tab === 'outline') {
       const el = root.querySelector('.ol-mount');

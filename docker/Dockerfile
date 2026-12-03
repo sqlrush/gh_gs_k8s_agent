@@ -8,6 +8,11 @@ FROM python:3.12-slim-bookworm AS base
 ARG OPENCODE_VERSION
 ARG TARGETARCH
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai LANG=C.UTF-8
+# 关闭 opencode 运行时联网安装插件依赖(2026-12-02,v1.5.7):opencode 1.18.27 每次建项目实例都会在后台用进程内的
+# npm 安装 @opencode-ai/plugin 并做依赖审计;能连上 npm 仓库时内存冲高数百 MB、事件循环卡住数十秒(槽位被 OOM /
+# 健康检查重启)。我们不用 opencode 插件:只用本地缓存(没有缓存就立即放弃,日志里一条 WARN),不审计。
+# 鲲鹏沙箱的 systemd 服务拿不到镜像 ENV,启动器 docker/fuyao.py 的 _IMAGE_ENV 补同一份(守卫测试核对)。
+ENV npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
 # upgrade:基础镜像里 libpcre2 / liblzma 等有 deb12u 安全更新,构建时一并拿到(trivy 记录见 docs/security/)
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates curl ripgrep git tzdata \
@@ -44,10 +49,12 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
         --path-as /data/config/opencode/skills \
         --agents-md /opt/agent/config/opencode/AGENTS.md >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; } \
     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
-COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
+COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
 # 权限按镜像统一:构建目录里的文件可能是 0600(编辑器 / sed -i 重写过),槽位 uid 2000+ 读不到就起不来
 # (2026-10-25 测试环境:/opt/agent/kboutline.py 0600,报告端口反复崩、所有人的槽位 opencode_not_ready)
-RUN chmod 0755 /opt/agent/entrypoint.sh && chown -R agent:agent /opt/agent && chmod -R a+rX /opt/agent \
+# **归 root、所有人只读**(1.5.7):鲲鹏沙箱里后台同步、凭据中继、启动器都以 root 跑这里的代码,而导入环境的模型能写
+# agent 的文件 —— 归 agent 的话,改一个 .py 就能借 root 执行。容器版根文件系统本来只读,不受影响
+RUN chmod 0755 /opt/agent/entrypoint.sh && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
     && mkdir -p /data /nas && chown agent:agent /data
 # 根规范:随镜像发布、不依赖 NAS。本行知识库不可用或查不到时,智能体用 /workspace/search_docs.py 检索 /workspace/docs/。
 # 镜像里只放三个模板(带 ROOTSPEC-TEMPLATE 标记,检索时跳过);行内部署时用 scripts/rootspec-overlay.sh 换成正式规范。
@@ -98,6 +105,13 @@ USER root
 RUN cd /opt/agent/config/opencode/skills && for d in gaussdb-*; do case "$d" in gaussdb-kb|gaussdb-kb-import|gaussdb-kb-init) ;; *) rm -rf "$d" ;; esac; done \
     && test "$(ls -d gaussdb-* | wc -l)" = "3"
 COPY --from=imgdeps /opt/imgdeps/ /usr/local/lib/python3.12/site-packages/
+# 鲲鹏沙箱导入环境给知识库管理员的四个固定运维动作(1.5.7,kb.py sync-* 经 sudo 调用;sudoers 只列四条完整命令)。
+# 诊断镜像没有;K8s 的导入容器没装 sudo、也禁止提权,用不上
+COPY docker/kbadmin.py /usr/local/sbin/gsdb-kb-admin
+COPY docker/sudoers-gsdb-kb-admin /etc/sudoers.d/gsdb-kb-admin
+RUN chown root:root /usr/local/sbin/gsdb-kb-admin /etc/sudoers.d/gsdb-kb-admin \
+    && chmod 0755 /usr/local/sbin/gsdb-kb-admin && chmod 0440 /etc/sudoers.d/gsdb-kb-admin \
+    && head -1 /usr/local/sbin/gsdb-kb-admin | grep -qx "#!/usr/local/bin/python3 -I"
 # 导入环境有自己的根提示词(角色、能力边界、写知识库的约束与诊断环境不同)
 COPY agent/AGENTS-kb-import.md /opt/agent/config/opencode/AGENTS.md
 RUN chmod 0644 /opt/agent/config/opencode/AGENTS.md && grep -q "知识库导入环境" /opt/agent/config/opencode/AGENTS.md

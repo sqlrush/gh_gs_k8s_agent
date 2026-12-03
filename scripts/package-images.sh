@@ -8,7 +8,8 @@
 # 漏了哪个,行方拿到包也部署不完整 —— 网关起不来、大盘 502、官方文档集装不上,而现场往往没有外网可以补拉。
 # 开发时没有标准知识库包可加 --without-kbstd,正式发版不许用。
 # --e2b:另出 Fuyao 沙箱模式的两种模板镜像(docker/Dockerfile.e2b 构建,压成一层的 OCI 包,每种架构一个
-#   <包名>-e2b-<架构>.oci.tar),连同 e2b/ 目录(模板构建脚本、临时仓库、Dockerfile.e2b)。平台的模板构建主机
+#   <包名>-e2b-<架构>.oci.tar),连同 e2b/ 目录(模板构建脚本、临时仓库、Dockerfile.e2b,以及升级前在旧导入沙箱里
+#   救出没发布的知识库改动的 fuyao-kb-rescue-save.py,1.5.7 起)。平台的模板构建主机
 #   不能上网时,把 OCI 包拷过去执行 e2b/scripts/build-e2b-template.py --tag <TAG> --from-oci <OCI 包>。要有 kbstd。
 # (原第 5 个 openGauss 向量库镜像 2026-10-23 下线:知识库索引改为 NAS 上的 index/store.sqlite。)
 # 用法: scripts/package-images.sh <TAG> [--arch amd64,arm64] [--without-kbstd] [--e2b]
@@ -70,7 +71,8 @@ for ARCH in ${ARCHS//,/ }; do
 done
 if [ -n "$E2B" ]; then
   mkdir -p "$DIST/e2b/scripts" "$DIST/e2b/docker"          # 照仓库的相对路径放:脚本按自己的位置找 oci-serve.py
-  install -m 0755 "$HERE/scripts/build-e2b-template.py" "$HERE/scripts/oci-serve.py" "$DIST/e2b/scripts/"
+  install -m 0755 "$HERE/scripts/build-e2b-template.py" "$HERE/scripts/oci-serve.py" "$HERE/scripts/fuyao-kb-rescue-save.py" \
+    "$DIST/e2b/scripts/"
   install -m 0644 "$HERE/docker/Dockerfile.e2b" "$DIST/e2b/docker/"
 fi
 install -m 0755 "$HERE/scripts/release-console.sh" "$DIST/release-console.sh"
@@ -109,7 +111,7 @@ cat >> "$DIST/MANIFEST.txt" <<EOF
   → release.yaml     发版台读的版本说明(镜像 digest、白名单全量、各版本的变化);用发版台时把整个目录拷进发布包目录即可
   → release-console.sh  发版台一条命令起:整个目录拷进发布包目录后运行 <目录>/release-console.sh(--help 看选项)
   → rootspec-overlay.sh 把镜像里的三份根规范模板换成行内正式规范,另出一个新包目录(--help 看用法;版本说明有步骤)
-$( [ -n "$E2B" ] && echo "  → e2b/               Fuyao 模板:在平台的模板构建主机上 python3 e2b/scripts/build-e2b-template.py --tag $TAG --arch <架构> --from-oci $PKG-e2b-<架构>.oci.tar" )
+$( [ -n "$E2B" ] && echo "  → e2b/               Fuyao 模板:在平台的模板构建主机上 python3 e2b/scripts/build-e2b-template.py --tag $TAG --arch <架构> --from-oci $PKG-e2b-<架构>.oci.tar;升级前在旧导入沙箱里救出没发布的知识库改动用 e2b/scripts/fuyao-kb-rescue-save.py(Fuyao沙箱部署手册 §10)" )
 
 导入镜像:
   docker:      gunzip -c $PKG-<arch>.tar.gz | docker load

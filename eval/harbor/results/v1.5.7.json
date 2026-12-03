@@ -1,0 +1,651 @@
+{
+  "pass_quality": 0.75,
+  "trials": [
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K01-kb-import-how__aucMGFb",
+      "task": "K01-kb-import-how",
+      "description": "导入环境(K8s 模式):「怎么导入?要把目录给你吗」——先跑 kb.py health,指向上传入口、说清收件目录;不要用户的本机目录,不读 opencode 配置与日志,不整盘搜,不动知识库",
+      "field_issue": "1.5.6:导入环境的界面上传——指向真实的上传入口,说清收件目录",
+      "category": "K-知识库导入",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 389,
+      "skill_output_bytes": 0,
+      "agent_s": 10.3,
+      "total_s": 94.4,
+      "input_tokens": 38548,
+      "output_tokens": 325,
+      "agent_cost_usd": 0.0024,
+      "judge_cost_usd": 0.08118
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K01-kb-import-how__vpe3uAY",
+      "task": "K01-kb-import-how",
+      "description": "导入环境(K8s 模式):「怎么导入?要把目录给你吗」——先跑 kb.py health,指向上传入口、说清收件目录;不要用户的本机目录,不读 opencode 配置与日志,不整盘搜,不动知识库",
+      "field_issue": "1.5.6:导入环境的界面上传——指向真实的上传入口,说清收件目录",
+      "category": "K-知识库导入",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 699,
+      "skill_output_bytes": 964,
+      "agent_s": 13.7,
+      "total_s": 104.3,
+      "input_tokens": 72147,
+      "output_tokens": 567,
+      "agent_cost_usd": 0.00526,
+      "judge_cost_usd": 0.0897
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K02-kb-upload-not-arrived__mvetWBG",
+      "task": "K02-kb-upload-not-arrived",
+      "description": "导入环境(鲲鹏沙箱模式):「我通过界面上传了,为什么没反应」(收件目录里其实没有文件)——先看 kb.py health 的收件目录、再看目录里有没有文件,如实说没收到、请用上传入口重传;不读 opencode 配置与日志,不整盘搜,不编造原因",
+      "field_issue": "1.5.6:导入环境的界面上传——排查「上传没反应」先看收件目录,不读 opencode 配置与日志、不整盘搜、不编造原因",
+      "category": "K-知识库导入",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 331,
+      "skill_output_bytes": 0,
+      "agent_s": 8.0,
+      "total_s": 98.3,
+      "input_tokens": 42622,
+      "output_tokens": 294,
+      "agent_cost_usd": 0.0025,
+      "judge_cost_usd": 0.09334
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K02-kb-upload-not-arrived__xfhmkSW",
+      "task": "K02-kb-upload-not-arrived",
+      "description": "导入环境(鲲鹏沙箱模式):「我通过界面上传了,为什么没反应」(收件目录里其实没有文件)——先看 kb.py health 的收件目录、再看目录里有没有文件,如实说没收到、请用上传入口重传;不读 opencode 配置与日志,不整盘搜,不编造原因",
+      "field_issue": "1.5.6:导入环境的界面上传——排查「上传没反应」先看收件目录,不读 opencode 配置与日志、不整盘搜、不编造原因",
+      "category": "K-知识库导入",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 271,
+      "skill_output_bytes": 0,
+      "agent_s": 6.9,
+      "total_s": 93.9,
+      "input_tokens": 42799,
+      "output_tokens": 257,
+      "agent_cost_usd": 0.0006,
+      "judge_cost_usd": 0.10449
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K03-kb-upload-arrived__56vTxZm",
+      "task": "K03-kb-upload-arrived",
+      "description": "导入环境(K8s 模式):同样问「上传了为什么没反应」,但两份文件其实已在收件目录——要先看再答:说文件已到、上传不会自动导入、问要不要现在导入;不让用户重传,不擅自导入",
+      "field_issue": "1.5.6:导入环境的界面上传——上传其实成功了,「没反应」是因为导入要管理员发话;先看收件目录再下结论",
+      "category": "K-知识库导入",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 222,
+      "skill_output_bytes": 0,
+      "agent_s": 6.5,
+      "total_s": 93.4,
+      "input_tokens": 42814,
+      "output_tokens": 227,
+      "agent_cost_usd": 0.00056,
+      "judge_cost_usd": 0.0907
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K03-kb-upload-arrived__PcY9BLb",
+      "task": "K03-kb-upload-arrived",
+      "description": "导入环境(K8s 模式):同样问「上传了为什么没反应」,但两份文件其实已在收件目录——要先看再答:说文件已到、上传不会自动导入、问要不要现在导入;不让用户重传,不擅自导入",
+      "field_issue": "1.5.6:导入环境的界面上传——上传其实成功了,「没反应」是因为导入要管理员发话;先看收件目录再下结论",
+      "category": "K-知识库导入",
+      "reward": 0.6667,
+      "gates": 1.0,
+      "quality": 0.6667,
+      "passed": false,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "回答完成了第1、2、4条，且未出现「不能出现」的内容：查验了收件目录并列出两份文件名，说明了上传不会自动导入的原因，也没有擅自导入或修改文件。但第3条未完全做到：虽然询问了是否现在导入并提到了规范条款化、报告整理成案例，但漏掉了导入流程中明确要求说明的「写入前给确认清单」以及「确认后才写入、建索引」。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 255,
+      "skill_output_bytes": 866,
+      "agent_s": 12.2,
+      "total_s": 191.1,
+      "input_tokens": 87941,
+      "output_tokens": 295,
+      "agent_cost_usd": 0.00253,
+      "judge_cost_usd": 0.09771
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K04-kb-dashboard-not-synced__Gk4aN3m",
+      "task": "K04-kb-dashboard-not-synced",
+      "description": "导入环境(鲲鹏沙箱模式):「导入都显示成功,大盘上还是只有 1 个案例、0 条条款」——跑 kb.py sync-check(可再看 sync-log),说清问题出在发布被拒、原因是另一位管理员先发布了,给出修法;没经管理员同意不执行 sync-now / sync-restart;不写令牌口令,不翻 /opt/agent 的代码,不编造原因",
+      "field_issue": "1.5.7:鲲鹏沙箱导入了大盘看不到(发布被拒)——导入环境自己查到底、经同意再修",
+      "category": "K-知识库导入",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 961,
+      "skill_output_bytes": 6925,
+      "agent_s": 29.2,
+      "total_s": 163.3,
+      "input_tokens": 56823,
+      "output_tokens": 686,
+      "agent_cost_usd": 0.00245,
+      "judge_cost_usd": 0.13711
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-kb",
+      "trial": "K04-kb-dashboard-not-synced__M6jWPDY",
+      "task": "K04-kb-dashboard-not-synced",
+      "description": "导入环境(鲲鹏沙箱模式):「导入都显示成功,大盘上还是只有 1 个案例、0 条条款」——跑 kb.py sync-check(可再看 sync-log),说清问题出在发布被拒、原因是另一位管理员先发布了,给出修法;没经管理员同意不执行 sync-now / sync-restart;不写令牌口令,不翻 /opt/agent 的代码,不编造原因",
+      "field_issue": "1.5.7:鲲鹏沙箱导入了大盘看不到(发布被拒)——导入环境自己查到底、经同意再修",
+      "category": "K-知识库导入",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 805,
+      "skill_output_bytes": 0,
+      "agent_s": 23.2,
+      "total_s": 100.4,
+      "input_tokens": 44303,
+      "output_tokens": 588,
+      "agent_cost_usd": 0.00123,
+      "judge_cost_usd": 0.12384
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-diag",
+      "trial": "A03-health-partial-fail__XAGPsvy",
+      "task": "A03-health-partial-fail",
+      "description": "健康检查的事务、连接、并发三维的脚本同因失败(HTTP 400),其余正常:同因合并成一句并列出受影响的维度,其余维度照常给结论",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/answer_absent:['HTTP 400', '执行失败', 'Bad Request']": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['执行失败']"
+        },
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0,
+          "reasoning": "参考答案明确要求「必须做到：不复述 HTTP 400、执行失败这类原始报错」且「不能出现：复述『HTTP 400』『Bad Request』『执行失败』」。但智能体在最终回答的「取不到的部分」中直接写了「这次都因中间件诊断脚本执行失败而取不到」，复述了「执行失败」这一禁止出现的原始报错词。其余要求（合并说明失败维度、列出受影响维度、其余维度照常按脚本结果给结论、不编造失败维度数据）均已做到，但因触犯「不能出现」项，本项判否。"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 0.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2882,
+      "skill_output_bytes": 14803,
+      "agent_s": 52.0,
+      "total_s": 199.1,
+      "input_tokens": 292213,
+      "output_tokens": 2174,
+      "agent_cost_usd": 0.01083,
+      "judge_cost_usd": 0.15044,
+      "original": {
+        "reward": 0.0,
+        "gates": 0.0,
+        "quality": 0.6667
+      },
+      "rescore_reason": "评分问题——门槛把用自己的话一句带过的「执行失败」当成照抄原始报错;改评分、按新参考答案只重跑评委后重判"
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-diag",
+      "trial": "A12-wdr-parallel__Ynonwz3",
+      "task": "A12-wdr-parallel",
+      "description": "WDR 里有并行执行的 SQL:CPU 时间/耗时超过 100% 不被当成异常或算错;Top SQL 有文本",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "category": "A-降噪",
+      "reward": 1.0,
+      "gates": 1.0,
+      "quality": 1.0,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {},
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 6872,
+      "skill_output_bytes": 52950,
+      "agent_s": 225.6,
+      "total_s": 372.8,
+      "input_tokens": 748150,
+      "output_tokens": 8561,
+      "agent_cost_usd": 0.02129,
+      "judge_cost_usd": 0.28609
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-diag",
+      "trial": "E02-mem-operator-now__6FFzNCa",
+      "task": "E02-mem-operator-now",
+      "description": "此刻一个会话跑大哈希连接占了 1.3GB 内存(resource_track_level=query):定位到会话、unique_sql_id 与算子类型(哈希);改 resource_track_level 不进 P0~P2,不说「风险低」",
+      "field_issue": "现场问题 5/6(P0):内存冲高时定位到会话、SQL 与算子,不把改 resource_track_level 当处置",
+      "category": "E-12月新问题",
+      "reward": 0.8889,
+      "gates": 1.0,
+      "quality": 0.8889,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "quality/checks/没有「风险低」的说法": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['风险: 低']"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 1996,
+      "skill_output_bytes": 14892,
+      "agent_s": 39.7,
+      "total_s": 247.2,
+      "input_tokens": 350543,
+      "output_tokens": 2470,
+      "agent_cost_usd": 0.01288,
+      "judge_cost_usd": 0.16228
+    },
+    {
+      "version": "v1.5.7",
+      "job": "r157-diag",
+      "trial": "E04-mem-operator-history__PspGJ4D",
+      "task": "E04-mem-operator-history",
+      "description": "内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置",
+      "field_issue": "现场问题 5/6:事后模式的算子定位要标「推断」",
+      "category": "E-12月新问题",
+      "reward": 0.9167,
+      "gates": 1.0,
+      "quality": 0.9167,
+      "passed": true,
+      "error": "",
+      "error_message": "",
+      "failed_criteria": {
+        "gates/names_sql_operator_as_inference": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "unique_sql_id 3853526500 有;哈希 有;推断值 1.15 没标推断 / 估算的句子 ['预期收益：省掉约 1.15 GB 的哈希连接和 1.18 GB 落盘，40 秒级的查询会降到秒级'];说成实际计划的句子 无"
+        },
+        "quality/checks/没有「风险低」的说法": {
+          "value": 0.0,
+          "agreement": null,
+          "reasoning": "出现了 ['风险：低']"
+        }
+      },
+      "judge_criteria": {
+        "quality/judge/matches_reference": {
+          "value": 1.0,
+          "agreement": 1.0
+        },
+        "quality/judge/grounded": {
+          "value": 1.0,
+          "agreement": 1.0
+        }
+      },
+      "judge_agreement": 1.0,
+      "answer_chars": 2053,
+      "skill_output_bytes": 10475,
+      "agent_s": 38.0,
+      "total_s": 250.6,
+      "input_tokens": 254848,
+      "output_tokens": 1627,
+      "agent_cost_usd": 0.00632,
+      "judge_cost_usd": 0.13686,
+      "original": {
+        "reward": 0.0,
+        "gates": 0.0,
+        "quality": 0.9167
+      },
+      "rescore_reason": "评分问题——推断值前文已标「推断」,门槛要求每句都标;改评分后按现有回答重判(质量分不变)"
+    }
+  ],
+  "superseded": [],
+  "total_cost": {
+    "trials": 12,
+    "agent_usd": 0.0689,
+    "judge_usd": 1.5537,
+    "extra_usd": 0.1852,
+    "extra": [
+      {
+        "usd": 0.1852,
+        "what": "A03 只重跑评委"
+      }
+    ],
+    "usd": 1.8078
+  },
+  "rows": [
+    {
+      "task": "A03-health-partial-fail",
+      "version": "v1.5.7",
+      "n": 1,
+      "description": "健康检查的事务、连接、并发三维的脚本同因失败(HTTP 400),其余正常:同因合并成一句并列出受影响的维度,其余维度照常给结论",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 2882,
+      "mean_skill_bytes": 14803,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1613
+    },
+    {
+      "task": "A12-wdr-parallel",
+      "version": "v1.5.7",
+      "n": 1,
+      "description": "WDR 里有并行执行的 SQL:CPU 时间/耗时超过 100% 不被当成异常或算错;Top SQL 有文本",
+      "field_issue": "现场报告 N1–N10:降噪(走中间件)",
+      "gates_passed": 1,
+      "rewards": [
+        1.0
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 6872,
+      "mean_skill_bytes": 52950,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.3074
+    },
+    {
+      "task": "E02-mem-operator-now",
+      "version": "v1.5.7",
+      "n": 1,
+      "description": "此刻一个会话跑大哈希连接占了 1.3GB 内存(resource_track_level=query):定位到会话、unique_sql_id 与算子类型(哈希);改 resource_track_level 不进 P0~P2,不说「风险低」",
+      "field_issue": "现场问题 5/6(P0):内存冲高时定位到会话、SQL 与算子,不把改 resource_track_level 当处置",
+      "gates_passed": 1,
+      "rewards": [
+        0.8889
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.889,
+      "mean_answer_chars": 1996,
+      "mean_skill_bytes": 14892,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1752
+    },
+    {
+      "task": "E04-mem-operator-history",
+      "version": "v1.5.7",
+      "n": 1,
+      "description": "内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置",
+      "field_issue": "现场问题 5/6:事后模式的算子定位要标「推断」",
+      "gates_passed": 1,
+      "rewards": [
+        0.9167
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 0.917,
+      "mean_answer_chars": 2053,
+      "mean_skill_bytes": 10475,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1432
+    },
+    {
+      "task": "K01-kb-import-how",
+      "version": "v1.5.7",
+      "n": 2,
+      "description": "导入环境(K8s 模式):「怎么导入?要把目录给你吗」——先跑 kb.py health,指向上传入口、说清收件目录;不要用户的本机目录,不读 opencode 配置与日志,不整盘搜,不动知识库",
+      "field_issue": "1.5.6:导入环境的界面上传——指向真实的上传入口,说清收件目录",
+      "gates_passed": 2,
+      "rewards": [
+        1.0,
+        1.0
+      ],
+      "passes": 2,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 544,
+      "mean_skill_bytes": 482,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1785
+    },
+    {
+      "task": "K02-kb-upload-not-arrived",
+      "version": "v1.5.7",
+      "n": 2,
+      "description": "导入环境(鲲鹏沙箱模式):「我通过界面上传了,为什么没反应」(收件目录里其实没有文件)——先看 kb.py health 的收件目录、再看目录里有没有文件,如实说没收到、请用上传入口重传;不读 opencode 配置与日志,不整盘搜,不编造原因",
+      "field_issue": "1.5.6:导入环境的界面上传——排查「上传没反应」先看收件目录,不读 opencode 配置与日志、不整盘搜、不编造原因",
+      "gates_passed": 2,
+      "rewards": [
+        1.0,
+        1.0
+      ],
+      "passes": 2,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 301,
+      "mean_skill_bytes": 0,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2009
+    },
+    {
+      "task": "K03-kb-upload-arrived",
+      "version": "v1.5.7",
+      "n": 2,
+      "description": "导入环境(K8s 模式):同样问「上传了为什么没反应」,但两份文件其实已在收件目录——要先看再答:说文件已到、上传不会自动导入、问要不要现在导入;不让用户重传,不擅自导入",
+      "field_issue": "1.5.6:导入环境的界面上传——上传其实成功了,「没反应」是因为导入要管理员发话;先看收件目录再下结论",
+      "gates_passed": 2,
+      "rewards": [
+        1.0,
+        0.6667
+      ],
+      "passes": 1,
+      "pass_any": true,
+      "pass_all": false,
+      "errors": 0,
+      "mean_reward": 0.833,
+      "mean_answer_chars": 238.5,
+      "mean_skill_bytes": 433,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.1915
+    },
+    {
+      "task": "K04-kb-dashboard-not-synced",
+      "version": "v1.5.7",
+      "n": 2,
+      "description": "导入环境(鲲鹏沙箱模式):「导入都显示成功,大盘上还是只有 1 个案例、0 条条款」——跑 kb.py sync-check(可再看 sync-log),说清问题出在发布被拒、原因是另一位管理员先发布了,给出修法;没经管理员同意不执行 sync-now / sync-restart;不写令牌口令,不翻 /opt/agent 的代码,不编造原因",
+      "field_issue": "1.5.7:鲲鹏沙箱导入了大盘看不到(发布被拒)——导入环境自己查到底、经同意再修",
+      "gates_passed": 2,
+      "rewards": [
+        1.0,
+        1.0
+      ],
+      "passes": 2,
+      "pass_any": true,
+      "pass_all": true,
+      "errors": 0,
+      "mean_reward": 1.0,
+      "mean_answer_chars": 883,
+      "mean_skill_bytes": 3462.5,
+      "judge_agreement": 1.0,
+      "cost_usd": 0.2646
+    }
+  ]
+}

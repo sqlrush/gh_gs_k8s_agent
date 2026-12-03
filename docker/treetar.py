@@ -96,8 +96,11 @@ def manifest(root_fd: int, *, skip: Optional[Callable[[str], bool]] = None,
 
 def unpack(stream: BinaryIO, dest_fd: int, *, allowed_top: Callable[[str], bool],
            max_file: int, max_total: int, file_mode: int = 0o600, dir_mode: int = 0o700,
-           drop_db_journals: bool = True) -> Result:
-    """流式解包到 dest(目录描述符)。见模块说明。"""
+           drop_db_journals: bool = True, on_error: Optional[Callable[[str, OSError], None]] = None) -> Result:
+    """流式解包到 dest(目录描述符)。见模块说明。
+
+    on_error(名字, 异常):给了就把**单个文件**写不进去(目录与文件同名、权限、磁盘满)交给它、跳过这个文件接着解;
+    不给时照旧整次抛出。知识库拉取用它:一个文件出错不能让整批作废、每一轮都卡在同一处(2026-12-02)。"""
     res = Result()
     total = 0
     try:
@@ -139,7 +142,13 @@ def unpack(stream: BinaryIO, dest_fd: int, *, allowed_top: Callable[[str], bool]
             if fdtree.is_temporary(base):
                 res.skipped += 1
                 continue
-            dfd = fdtree.open_path(dest_fd, parent, create=True, mode=dir_mode)
+            try:
+                dfd = fdtree.open_path(dest_fd, parent, create=True, mode=dir_mode)
+            except OSError as exc:
+                if on_error is None:
+                    raise
+                on_error(name, exc)
+                continue
             try:
                 def chunks(out: int, src=src) -> None:
                     while True:
@@ -148,7 +157,13 @@ def unpack(stream: BinaryIO, dest_fd: int, *, allowed_top: Callable[[str], bool]
                             break
                         os.write(out, buf)
                 mt = int(m.mtime * 1e9)
-                fdtree._write_atomic(dfd, base, chunks, file_mode, mtime_ns=(mt, mt))
+                try:
+                    fdtree._write_atomic(dfd, base, chunks, file_mode, mtime_ns=(mt, mt))
+                except OSError as exc:
+                    if on_error is None:
+                        raise
+                    on_error(name, exc)
+                    continue
                 if drop_db_journals and base.lower().endswith(_DB_SUFFIXES):
                     # 库是整库一致性快照:旧的 -wal / -shm 留着会被 SQLite 套到新库上
                     for j in ("-wal", "-shm"):

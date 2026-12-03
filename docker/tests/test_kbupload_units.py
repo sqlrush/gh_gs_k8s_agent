@@ -343,7 +343,7 @@ def test_fuyao_publish_skips_half_uploads_and_restart_pulls_keep_finished_ones(t
         rx = ku.Receiver(local / "inbox" / "uploads", 1 << 20, log=lambda _m: None, free_margin=0)
         b = rx.begin("规范.pdf", len(DATA))
         rx.piece(b["id"], 0, DATA[:1000])
-        assert rs.kb_publish(c, str(local), state) == {"skipped": "unchanged"}, "写到一半的不发布"
+        assert rs.kb_publish(c, str(local), state)["skipped"] == "unchanged", "写到一半的不发布"
         rx.piece(b["id"], 1000, DATA[1000:])
         out = rs.kb_publish(c, str(local), state)
         assert out["published"] == 1 and (nas / "kb" / "inbox" / "uploads" / "规范.pdf").read_bytes() == DATA
@@ -351,12 +351,15 @@ def test_fuyao_publish_skips_half_uploads_and_restart_pulls_keep_finished_ones(t
         # 再传一个,发布被锁住(正在导入)跳过;这时沙箱重启,启动器照常拉一次知识库
         _send(rx, "工单.xlsx", b"tickets")
         (local / rs.KB_LOCK).write_text("busy")
-        assert rs.kb_publish(c, str(local), state) == {"skipped": "locked"}
+        got = rs.kb_publish(c, str(local), state)
+        assert (got["skipped"], got["pending"]) == ("locked", 1)
         (local / rs.KB_LOCK).unlink()
         pulled = rs.kb_pull(c, str(local), state, writable_by=(os.getuid(), os.getgid()))
         assert pulled["removed"] == 0 and pulled["fetched"] == 0
         assert (local / "inbox" / "uploads" / "工单.xlsx").read_bytes() == b"tickets", "没发布的本地上传不被删"
         assert (local / "inbox" / "uploads" / "规范.pdf").read_bytes() == DATA, "已发布的不被拉取盖掉"
+        assert rs.kb_publish(c, str(local), state)["published"] == 1, "重拉之后,没发布的上传照样发布(1.5.7)"
+        assert (nas / "kb" / "inbox" / "uploads" / "工单.xlsx").read_bytes() == b"tickets"
     finally:
         srv.shutdown()
         srv.server_close()

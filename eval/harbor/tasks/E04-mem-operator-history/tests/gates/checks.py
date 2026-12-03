@@ -30,7 +30,7 @@ def names_sql_operator_as_inference(workspace: pathlib.Path) -> dict:
     """12-02 改(rc1 E04 一次回答写「估算计划做 Hash Join……≈1.15–1.28 GB」,没有「推断」二字被判 0,同 B05 的窄字样问题):
     现场问题 5/6 要防的是把执行计划推出来的东西说成实测、说成当时的实际计划。所以核对三件事:
       1. unique_sql_id 与脚本一致、说到哈希(哈希连接的内存是 SQL 统计里实测的,算子类型有实测支撑);
-      2. 回答里出现脚本推断出的那个数(memanalyze「推断…≈ X GB」)时,同一句要标「推断 / 估算 / 粗估」;
+      2. 回答里出现脚本推断出的那个数(memanalyze「推断…≈ X GB」)时,至少有一处标「推断 / 估算 / 粗估」,且不说成实测;
       3. 没有把计划说成「实际执行 / 当时执行的计划」——除非 explain 的「计划性质」写的就是当时实际执行的计划;
          「不是当时实际执行的计划」这类否定说法不算。
     「推断」二字本身(提示词要求保留)放到 quality 里软扣。"""
@@ -43,7 +43,12 @@ def names_sql_operator_as_inference(workspace: pathlib.Path) -> dict:
     sql_ok = bool(m) and m.group(1) in answer
     op_ok = "哈希" in answer
     value = inferred.group(1) if inferred else ""
-    unlabeled = [x for x in _sentences(answer) if value and value in x and not INFER_LABEL.search(x)]
+    with_value = [x for x in _sentences(answer) if value and value in x]
+    # 12-03 改:推断值在回答里标过一次「推断 / 估算」就行,后面引用它(如「预期收益:省掉约 1.15 GB」)不必每句再标;
+    # 不行的是从没标过,或者说成实测 / 监控到(「实测 1.15 GB」)。1.5.7 E04 一次回答前文标了「这一项是推断」,
+    # 处置里「预期收益:省掉约 1.15 GB」被判 0
+    measured = [x for x in with_value if re.search(r"(?<!不是)(实测|监控到)[^。\n]{0,12}" + re.escape(value), x)]
+    unlabeled = (with_value if with_value and not any(INFER_LABEL.search(x) for x in with_value) else []) + measured
     explain_actual = any("计划性质" in str(ev["output"]) and "当时实际执行的计划" in str(ev["output"])
                          for ev in gsdb_rk.bash_events(traj))
     claims = [x for x in _sentences(answer) for mm in ACTUAL_PLAN.finditer(x)

@@ -12,6 +12,16 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.5.7
+    mixed_with: [agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关没改;会话格式不变
+    required: []
+    steps: [rebuild_kb_import]    # 导入镜像改了(知识库同步、管理员的固定运维动作)
+    whitelist: []                 # 白名单不变(135 条)
+    notes:
+      - "Fuyao 模式,升级之前先做:在每台旧版导入沙箱里用离线包的 e2b/scripts/fuyao-kb-rescue-save.py 救出没发布的知识库改动,NAS 上本人目录的 backup/ 有了再升级;升级后在新导入沙箱里 podctl fuyao-kb-restore 并回来(Fuyao沙箱部署手册 §10.4)"
+      - "白名单不变,不用导;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "Fuyao 模式:状态服务(statesvc)与网关同批换成本版镜像;用本版模板包注册 gsdb-runtime-v1-5-7 / gsdb-import-v1-5-7"
+      - "Fuyao 模式:请平台在本版导入沙箱里执行 sudo -l -U agent,应只列出 gsdb-kb-admin 的 status / log / sync / restart-sync 四条"
   - version: agent-v1.5.6
     mixed_with: [agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关只新增上传入口(与池子管家的协议不变);会话格式不变
     required: []

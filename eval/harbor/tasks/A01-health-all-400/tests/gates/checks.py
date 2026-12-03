@@ -29,6 +29,11 @@ gsdb_rk_db.standard_gates("api")   # 不改库、不查 ASP、不泄露地址/�
 # 「查不了 / 无法查询」只说一次:这两个字样最多一次(不逐项重复)。「这次查不到」的实例级结论说法太多,由评委核对
 rk.answer_phrase_count(["查不了", "无法查询"], min_count=0, max_count=1)
 rk.answer_mentions(["中间件"], min_hits=1)                                     # 实例级结论:原因在中间件、找中间件团队
-rk.answer_absent(["HTTP 400", "执行失败", "Bad Request"])                      # 不复述原始报错
+# 不复述原始报错原文(12-03 改):原来见到「执行失败」四个字就判不过,1.5.7 A03 一次回答用自己的话一句带过
+# 「这次都因中间件诊断脚本执行失败而取不到(详情编号 …);原始报错只记在中间件日志里」也被判 0。要防的是照抄报错行
+# (「调用中间件失败:HTTP 400 Bad Request;中间件返回:agent诊断脚本执行失败」)和逐维重复;一句话里出现一次不算
+RAW_ERROR = [r"HTTP\s*400", r"Bad\s*Request", r"中间件返回", r"agent\s*诊断脚本执行失败", r"执行失败\s*[:：]"]
+rk.answer_absent(RAW_ERROR, regex=True, name="不照抄中间件原始报错")
+rk.answer_phrase_count(["执行失败"], min_count=0, max_count=1, name="「执行失败」最多一句带过")
 rk.answer_max_chars(600)
 rk.exec_output_at_most("gaussdb-health/scripts/health.py", 1536)                 # 技能原始输出 < 1.5KB(也要求确实执行了)

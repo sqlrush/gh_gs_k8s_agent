@@ -3,7 +3,7 @@
 启动器对着真的状态服务跑(临时目录当 NAS 与沙箱本地盘);systemd 与 opencode 探活用替身。要点:
 - 删掉撑磁盘的占位文件;沙箱令牌只进 root 可读的文件,给 agent 的环境里没有令牌、没有集群服务地址、没有任何密钥;
 - 先拿独占再载入;拉知识库;按顺序起中继、同步、agent 三个服务;探活通过才返回;已在运行时不重复启动;
-- 后台同步:续独占、回写、诊断环境拉知识库;独占丢了就停;
+- 后台同步:续独占、回写、诊断环境拉知识库;独占丢了就不再回写本人目录(知识库照常,见 test_kbsync_units);
 - 收尾:完整回写、清 dirty、--release 时放开独占;
 - entrypoint.sh 在 FUYAO=1 时跳过独占、载入、回写、收尾(这些在 root 侧),只跑服务与 WAL 合并。
 """
@@ -48,6 +48,8 @@ def box(tmp_path, monkeypatch):
         monkeypatch.setattr(fuyao, name, str(val))
     var.mkdir()
     (var / "disk-reserve").write_bytes(b"\0" * 1024)
+    import syncstatus
+    monkeypatch.setattr(syncstatus, "DIR", str(tmp_path / "run-status"))   # 知识库同步的状态文件只写进临时目录
     units, state = [], {"up": False}
 
     def run_unit(name, argv, env_path=None, uid=None, gid=None, restart="on-failure", workdir="/data"):
@@ -147,11 +149,13 @@ def test_syncloop_writes_back_and_stop_finishes_and_releases(box, monkeypatch):
     assert not (u / ".owner").exists(), "删除之前放开独占"
 
 
-def test_syncloop_stops_when_the_lease_is_gone(box):
-    env, nas, _d, _u, _s = box
+def test_syncloop_stops_writing_back_when_the_lease_is_gone(box):
+    env, nas, data, _u, _s = box
     assert fuyao.start(env) == 0
     (nas / "users" / "u1001" / ".owner").write_text('{"pod": "sbx/someone-else", "ts": %f}' % time.time())
+    (data / "me" / "workspace" / "late.txt").write_text("独占丢了之后写的")
     assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
+    assert not (nas / "users" / "u1001" / "workspace" / "late.txt").exists(), "不能拿旧副本盖掉另一台沙箱写的"
 
 
 def test_env_file_round_trips_quotes_and_drops_multiline_values(capsys):

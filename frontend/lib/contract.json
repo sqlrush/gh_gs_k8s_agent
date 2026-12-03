@@ -113,6 +113,11 @@
   "kb_catalog": [
     "attached",
     "built_at",
+    "updated_at",
+    "sync.synced_at?",
+    "sync.published_at?",
+    "sync.version?",
+    "sync.hint?",
     "warnings",
     "cases[].id",
     "cases[].title",

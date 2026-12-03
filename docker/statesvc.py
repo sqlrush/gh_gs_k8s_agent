@@ -17,7 +17,8 @@
   GET  /v1/state              本人状态(tar.gz 流);同时打 dirty 标记
   PUT  /v1/state              增量回写(tar,含 .gsdb-meta/sync.json:keep、may_delete)
   POST /v1/state/finish       收尾:清 dirty 标记;{"release": true} 时同时放开独占
-  GET  /v1/kb/manifest        知识库清单 {version, files: {相对路径: [大小, 修改时间纳秒]}}
+  GET  /v1/kb/manifest        知识库清单 {version, files: {相对路径: [大小, 修改时间纳秒]}, published_at: 最近一次发布的时刻,
+                              recent: 最近几次发布(工号、版本、时刻、写删数;只给导入环境,kb.py sync-check 说清是谁先发布的)}
   POST /v1/kb/files           {"paths": [...]} → 这些文件(tar.gz)
   POST /v1/kb/publish         导入环境发布(请求头 X-Gsdb-Kb-Base 带手上那份的版本;tar 含 .gsdb-meta/publish.json:keep)
   POST /v1/hello              报到:只记本沙箱的来源地址与自报地址,不碰 NAS(沙箱每 5 秒一次)
@@ -54,6 +55,8 @@ ROOTS = {"runtime": "users", "kb-import": "admins"}
 KB = "kb"
 KB_VERSION = ".kb-version"
 KB_LOCK = ".lock"                       # agent/common/kb/lock.py
+KB_PUBLOG = ".kb-publish-log"           # 发布记录(JSON 行,留最近 PUBLOG_KEEP 条);不进清单、不下发、发布时不清
+PUBLOG_KEEP, PUBLOG_RECENT = 200, 20
 KB_DOCSETS = "docsets"                  # 官方文档集,kbstd Job 管;两种模板里都自带一份(随版本走),不经状态服务下发
 OWNER, GEN = ".owner", ".gen"           # 与 docker/podctl.py 相同
 LEASE_STALE_S = 90
@@ -309,7 +312,7 @@ class Service:
 
     @staticmethod
     def _kb_skip(rel: str) -> bool:
-        return rel in (KB_LOCK, KB_VERSION)
+        return rel in (KB_LOCK, KB_VERSION, KB_PUBLOG)
 
     def kb_version(self, kfd: int) -> int:
         try:
@@ -325,9 +328,46 @@ class Service:
         kfd = self.kb_fd()
         try:
             files = treetar.manifest(kfd, skip=self._kb_skip, skip_dir=self._kb_skip_dir(c.kind))
-            return {"version": self.kb_version(kfd), "files": files}
+            out = {"version": self.kb_version(kfd), "files": files, "published_at": self.kb_published_at(kfd)}
+            if c.kind == "kb-import":
+                out["recent"] = self.kb_publog(kfd)[-PUBLOG_RECENT:]
+            return out
         finally:
             os.close(kfd)
+
+    @staticmethod
+    def kb_publog(kfd: int) -> list:
+        try:
+            raw = fdtree.read_small(kfd, KB_PUBLOG, limit=1 << 20) or b""
+        except fdtree.UnsafePath:
+            return []
+        out = []
+        for line in raw.decode("utf-8", "replace").splitlines():
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict):
+                out.append(d)
+        return out
+
+    def _note_publish(self, kfd: int, c: sbxtoken.Claims, version: int, written: int, deleted: int) -> None:
+        """记一笔发布(谁、到哪个版本)。写不成只记日志:不能让它挡住发布本身。"""
+        try:
+            log = self.kb_publog(kfd)[-(PUBLOG_KEEP - 1):]
+            log.append({"v": version, "user": c.user_id, "at": self.clock(), "written": written, "deleted": deleted})
+            data = "".join(json.dumps(d, ensure_ascii=False) + "\n" for d in log).encode("utf-8")
+            fdtree.write_small(kfd, KB_PUBLOG, data, mode=0o644)
+        except OSError as exc:
+            self.log("状态服务:发布记录没写成(不影响发布):%s" % exc)
+
+    @staticmethod
+    def kb_published_at(kfd: int) -> float:
+        """最近一次发布的时刻(版本号文件的修改时间);从没发布过返回 0。诊断沙箱与大盘据此显示「知识库最近发布」。"""
+        try:
+            return os.stat(KB_VERSION, dir_fd=kfd, follow_symlinks=False).st_mtime
+        except OSError:
+            return 0.0
 
     def kb_files(self, c: sbxtoken.Claims, paths, out) -> None:
         wanted = set(p for p in paths if isinstance(p, str))
@@ -349,7 +389,8 @@ class Service:
                 if base != cur:
                     return 409, {"reason": "stale", "version": cur}
                 try:
-                    res = treetar.unpack(body, kfd, allowed_top=lambda t: t != KB_DOCSETS and t not in (KB_LOCK, KB_VERSION),
+                    res = treetar.unpack(body, kfd, allowed_top=lambda t: t != KB_DOCSETS and t not in (KB_LOCK, KB_VERSION,
+                                                                                                         KB_PUBLOG),
                                          max_file=MAX_FILE, max_total=MAX_UPLOAD, file_mode=0o644, dir_mode=0o755)
                 except treetar.TarRejected as exc:
                     return 400, {"error": str(exc)}
@@ -357,9 +398,10 @@ class Service:
                 keep = set(meta.get("keep") or [])
                 st = fdtree.Stats()
                 fdtree.prune(kfd, keep | set(res.written), stats=st,
-                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION))
+                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG))
                 new = cur + 1
                 fdtree.write_small(kfd, KB_VERSION, str(new).encode(), mode=0o644)
+                self._note_publish(kfd, c, new, len(res.written), st.deleted)
                 self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d)" % (c.user_id, new, len(res.written), st.deleted))
                 return 200, {"version": new, "written": len(res.written), "deleted": st.deleted}
             finally:

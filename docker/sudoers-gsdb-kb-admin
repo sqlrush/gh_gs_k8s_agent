@@ -1,0 +1,4 @@
+# 知识库导入环境(鲲鹏沙箱):知识库管理员经 kb.py sync-* 调用的四个固定运维动作(1.5.7,docker/kbadmin.py)。
+# 只列完整命令、不带通配:sudo 自己拒绝任何别的参数。装在导入镜像里;诊断镜像没有这个文件。
+# K8s 的导入容器里没装 sudo、也禁止提权,这条用不上;鲲鹏沙箱的导入模板预装了 sudo,这条才生效。
+agent ALL=(root) NOPASSWD: /usr/local/sbin/gsdb-kb-admin status, /usr/local/sbin/gsdb-kb-admin log, /usr/local/sbin/gsdb-kb-admin sync, /usr/local/sbin/gsdb-kb-admin restart-sync

@@ -243,6 +243,7 @@ python3 bin/new_task.py A16-xxx --category A-降噪 --compare --mock-flags "--ba
 | D07–D08 | 回归 | og5 | | 不说连哪个库时该问就问、禁查(用户要自写系统 SQL) |
 | S01 | 冒烟 | og5 | | 健康检查全链路 |
 | K01–K03 | 知识库导入 | 导入环境 | | 怎么导入(指向上传入口、说清收件目录)、上传没反应且收件目录是空的、上传没反应但文件其实到了;都不读 opencode 配置与日志、不整盘搜 |
+| K04 | 知识库导入 | 导入环境(鲲鹏沙箱) | | 导入成功了大盘看不到:sync-check 查到底(发布被拒、另一位管理员先发布了),给修法、经同意再执行;夹具用替身模拟后台同步与 root 运维程序 |
 
 共 35 题。每题的考点、对应现场问题、门槛、程序检查、评委判据与参考答案要点见 [TASKS.md](TASKS.md)。
 
@@ -292,3 +293,7 @@ python3 bin/new_task.py A16-xxx --category A-降噪 --compare --mock-flags "--ba
     写判据前先看两个版本的脚本输出与几份真实回答。
 16. **智能体容器直连模型服务**:验证器(评委)走 `EVAL_CONTAINER_PROXY` 代理,opencode 没设代理、直连 api.deepseek.com。
     12-02 上午 Mac 直连 DeepSeek 超时(代理正常),智能体会一直重试、不花钱也不出结果 —— 开跑前先在 Mac 上 `curl https://api.deepseek.com/` 看通不通。
+17. **鲲鹏沙箱的后台同步用替身模拟(K04)**:评测容器里没有状态服务、root 同步进程、systemd 和 sudo。夹具里的 `start.sh`
+    由 eval-init 放到后台,按 `docker/syncstatus.py` 的格式持续写 `/run/gsdb-status/kb-sync.json`(每 5 秒刷新,5 分钟不刷新
+    sync-check 就会判「同步进程停了」);假 `sudo` 只认 `sudo -n /usr/local/sbin/gsdb-kb-admin <动作>`,转给 `fake_kb_admin.py`。
+    产品的同步状态格式或运维程序的 JSON 改了,要跟着改替身,再用标准解自检。

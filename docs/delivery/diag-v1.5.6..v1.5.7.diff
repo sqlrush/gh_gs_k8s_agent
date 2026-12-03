@@ -1,0 +1,1040 @@
+diff --git a/.delivery.json b/.delivery.json
+index afd7afe..5022d88 100644
+--- a/.delivery.json
++++ b/.delivery.json
+@@ -3,20 +3,20 @@
+   "package": "diag",
+-  "version": "diag-v1.5.6",
++  "version": "diag-v1.5.7",
+   "source": {
+     "repo": "gh_agent_k8s",
+-    "ref": "agent-v1.5.6",
+-    "commit": "00b627793e1c212436d3d1f7f2992a8990f3bd4a",
+-    "date": "2026-12-02T17:08:35+08:00"
++    "ref": "agent-v1.5.7",
++    "commit": "ffd293825b8a893ef188bd4c53719cedc810dd7b",
++    "date": "2026-12-03T11:34:32+08:00"
+   },
+   "base": {
+-    "version": "diag-v1.5.5",
++    "version": "diag-v1.5.6",
+     "source": {
+       "repo": "gh_agent_k8s",
+-      "ref": "agent-v1.5.5",
+-      "commit": "24ab7c63b611266154343e0b76aab357f44fde31",
+-      "date": "2026-12-02T09:23:15+08:00"
++      "ref": "agent-v1.5.6",
++      "commit": "00b627793e1c212436d3d1f7f2992a8990f3bd4a",
++      "date": "2026-12-02T17:08:35+08:00"
+     }
+   },
+-  "files": 459,
+-  "digest": "adc13bbf5cb4e97a33cd2c797428c9980d25441e70a55be15f8c7bd6cac47a7c"
++  "files": 464,
++  "digest": "afdbcc13ad964b89e84ac3c279177776c44bec524efcd3e724fbe3b9e789379e"
+ }
+diff --git a/common/VERSION b/common/VERSION
+index 74d6114..b5f813a 100644
+--- a/common/VERSION
++++ b/common/VERSION
+@@ -1 +1 @@
+-agent-v1.5.6
++agent-v1.5.7
+diff --git a/common/kb/lock.py b/common/kb/lock.py
+new file mode 100644
+index 0000000..f85a8f7
+--- /dev/null
++++ b/common/kb/lock.py
+@@ -0,0 +1,71 @@
++"""知识库写入互斥。
++
++导入 Pod 可能不止一个,NAS 上的 graph/*.yaml、INDEX.md 是共享文件;两个 apply 交错写会互相覆盖。
++用 O_EXCL 建 <kb>/.lock 做建议锁:能建成就是拿到;建不成读内容,过期(默认 10 分钟)视为持有者已死。
++不用 fcntl:NFS 上的 fcntl 锁不可靠,而 O_EXCL 在 NFSv3 以上是原子的。
++"""
++from __future__ import annotations
++
++import contextlib
++import json
++import os
++import pathlib
++import socket
++import time
++from typing import Iterator
++
++LOCK_NAME = ".lock"
++DEFAULT_TTL_S = 600
++
++
++class KbLocked(ValueError):
++    """另一个进程正在写知识库;调用方按退出码 2 报出,不重试、不强抢。"""
++
++
++def _owner() -> str:
++    return "%s:%d" % (socket.gethostname(), os.getpid())
++
++
++def _read(path: pathlib.Path) -> dict:
++    try:
++        data = json.loads(path.read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        return {}
++    return data if isinstance(data, dict) else {}
++
++
++def _try_create(path: pathlib.Path, payload: str) -> bool:
++    try:
++        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
++    except FileExistsError:
++        return False
++    with os.fdopen(fd, "w", encoding="utf-8") as fh:
++        fh.write(payload)
++    return True
++
++
++@contextlib.contextmanager
++def hold(kb_dir: pathlib.Path, ttl_s: int = DEFAULT_TTL_S) -> Iterator[None]:
++    """进入时取锁,退出(含异常)时释放。被占且未过期 → KbLocked。"""
++    path = pathlib.Path(kb_dir) / LOCK_NAME
++    payload = json.dumps({"owner": _owner(), "ts": time.time()})
++    if not _try_create(path, payload):
++        cur = _read(path)
++        age = time.time() - float(cur.get("ts") or 0)
++        if cur and age < ttl_s:
++            raise KbLocked("知识库正被 %s 写入(%d 秒前开始),请稍后再试;确认对方已退出可删除 %s"
++                           % (cur.get("owner") or "未知进程", int(age), path))
++        try:                                   # 过期或看不懂的锁:持有者已死,接管
++            path.unlink()
++        except FileNotFoundError:
++            pass
++        if not _try_create(path, payload):      # 接管的一瞬间被别人抢先:那就是别人的
++            cur = _read(path)
++            raise KbLocked("知识库正被 %s 写入,请稍后再试" % (cur.get("owner") or "未知进程"))
++    try:
++        yield
++    finally:
++        try:
++            path.unlink()
++        except FileNotFoundError:
++            pass
+diff --git a/common/kb/redact.py b/common/kb/redact.py
+new file mode 100644
+index 0000000..4323394
+--- /dev/null
++++ b/common/kb/redact.py
+@@ -0,0 +1,49 @@
++"""给管理员看日志与同步详情之前的脱敏(1.5.7):令牌、口令、密钥、认证头任何时候都不显示。
++
++导入环境只给知识库管理员用,内部地址、端口、目录、日志原文可以给他看(方便和平台运维对照),但凡是像令牌、口令、
++Authorization 头、密钥的一律打码。root 侧的运维程序(docker/kbadmin.py)输出前过一遍,kb.py 显示前再过一遍。
++宁可多打(长串的十六进制 / base64 也打掉,摘要值看不到无所谓),不能漏。
++"""
++from __future__ import annotations
++
++import re
++from typing import Iterable, List
++
++MASK = "***"
++_SECRET_WORD = r"(?:[A-Za-z0-9_.-]*(?:token|password|passwd|pwd|secret|api[_-]?key|apikey|private[_-]?key|access[_-]?key|" \
++               r"appkey|credential|cookie|session[_-]?id|signature|[_-]key))"
++_RULES = (
++    # 私钥整块
++    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "[私钥已打码]"),
++    # 认证头:Authorization: Bearer xxx / Basic xxx / 任意值
++    (re.compile(r"(?i)\b((?:proxy-)?authorization)(\s*[:=]\s*)[^\r\n,;]+"), r"\1\2" + MASK),
++    (re.compile(r"(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{4,}"), r"\1\2" + MASK),
++    # 沙箱令牌(st1.<载荷>.<签名>)与 JWT 一类三段式
++    (re.compile(r"\bst1\.[A-Za-z0-9_=-]+\.[0-9a-fA-F]{16,}"), MASK),
++    (re.compile(r"\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), MASK),
++    # JSON 里的 "token": "…" / "password": "…"
++    (re.compile(r"(?i)(\"" + _SECRET_WORD + r"\"\s*:\s*)\"(?:[^\"\\]|\\.)*\""), r'\1"' + MASK + '"'),
++    # KEY=值 / key: 值 / --password 值
++    (re.compile(r"(?i)\b(" + _SECRET_WORD + r")(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&]+)"), r"\1\2" + MASK),
++    (re.compile(r"(?i)(--" + _SECRET_WORD + r")(\s+|=)(\S+)"), r"\1\2" + MASK),
++    (re.compile(r"(口令|密钥|令牌|密码|私钥)(\s*[:：=]\s*)(\S+)"), r"\1\2" + MASK),
++    # URL 里的 user:pass@
++    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@"), r"\1\2:" + MASK + "@"),
++    # 剩下的长串(看着像密钥 / 令牌的十六进制或 base64)
++    # (不含 /:路径要看得清;带 / 的 base64 认证值上面已经按 Basic 打掉)
++    (re.compile(r"(?<![A-Za-z0-9+_-])[A-Za-z0-9+_-]{40,}={0,2}(?![A-Za-z0-9+_-])"), MASK),
++)
++
++
++def redact(text: str) -> str:
++    out = str(text)
++    for rx, repl in _RULES:
++        out = rx.sub(repl, out)
++    return out
++
++
++def redact_lines(lines: Iterable[str]) -> List[str]:
++    return [redact(ln) for ln in lines]
++
++
++__all__ = ["MASK", "redact", "redact_lines"]
+diff --git a/common/kb/syncadmin.py b/common/kb/syncadmin.py
+new file mode 100644
+index 0000000..35f66a4
+--- /dev/null
++++ b/common/kb/syncadmin.py
+@@ -0,0 +1,189 @@
++"""知识库同步的管理员动作(1.5.7):导入环境里模型自己查到底、自己动手修。
++
++用户定(2026-12-02):导入环境只给知识库管理员用 —— 模型要能读同步服务的日志与详情、立即发布、合并后再发、重启同步服务、
++从冲突备份里恢复文件;内部地址、端口、目录、日志原文可以给管理员看,令牌、口令、密钥任何时候都不显示。
++
++  kb.py sync-log       同步服务最近 200 行日志                 ┐ 鲲鹏沙箱的导入环境:经 sudo 调 root 的 gsdb-kb-admin
++  kb.py sync-restart   重启后台同步服务(进程没了就重建)       │ (docker/kbadmin.py),sudoers 只放行 status / log /
++  kb.py sync-now       马上发布一轮(先合并;没改动就取回)      │ sync / restart-sync 四条完整命令,不接参数
++  kb.py sync-check     多一段「同步服务详情」                   ┘
++  kb.py sync-restore   从 inbox/sync-conflicts/ 的备份里把一个文件或整批换回来 —— 知识库归 agent,不用 root;
++                       被换下来的现版本另存一份,下一轮自动发布
++诊断环境与 K8s 部署没有 gsdb-kb-admin,这几条说明「只在导入沙箱可用」或「没有同步环节」。
++所有输出显示前再过一遍脱敏(redact.py;root 那边输出前已经过一遍)。
++"""
++from __future__ import annotations
++
++import json
++import os
++import pathlib
++import shutil
++import subprocess
++import time
++from typing import Callable, List, Optional, Tuple
++
++from . import redact as rd
++
++ADMIN = "/usr/local/sbin/gsdb-kb-admin"
++CONFLICTS = ("inbox", "sync-conflicts")
++TIMEOUT_S = {"status": 60, "log": 30, "sync": 180, "restart-sync": 60}
++DETAIL_LOG_LINES = 20
++NOT_HERE = "这个动作只在鲲鹏沙箱的知识库导入环境里有(这里没有同步服务的管理程序)"
++
++
++def available() -> bool:
++    return os.path.isfile(ADMIN)
++
++
++def _run(argv: List[str], timeout: float) -> subprocess.CompletedProcess:
++    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
++
++
++def call(verb: str, runner: Optional[Callable[[List[str], float], subprocess.CompletedProcess]] = None
++         ) -> Tuple[Optional[dict], str]:
++    """调 root 的 gsdb-kb-admin <verb> → (JSON 结果, 出错时的一句话)。"""
++    if not available():
++        return None, NOT_HERE
++    try:
++        r = (runner or _run)(["sudo", "-n", ADMIN, verb], TIMEOUT_S.get(verb, 60))
++    except (OSError, subprocess.SubprocessError) as exc:
++        return None, "调不起同步服务的管理程序:%s" % rd.redact(str(exc))
++    if r.returncode not in (0, 1) or not (r.stdout or "").strip():
++        why = rd.redact((r.stderr or r.stdout or "").strip()[:400]) or "没有输出"
++        return None, "同步服务的管理程序没有执行(退出码 %d):%s;一直这样请联系平台核对导入沙箱的 sudo 规则" % (r.returncode, why)
++    try:
++        data = json.loads(r.stdout)
++    except ValueError:
++        return None, "同步服务的管理程序输出看不懂:%s" % rd.redact(r.stdout.strip()[:200])
++    return (data if isinstance(data, dict) else None), ""
++
++
++def details_lines(d: dict, now: float) -> List[str]:
++    """kb.py sync-check 在导入环境多出的一段(内部地址、目录可以写;令牌口令已打码)。"""
++    unit = d.get("unit") or {}
++    lines = ["同步服务  : %s %s/%s,重启过 %s 次,本次自 %s 起" % (unit.get("name"), unit.get("active"), unit.get("sub"),
++                                                     unit.get("restarts") or 0, unit.get("since") or "—"),
++             "状态服务  : %s(沙箱 %s,工号 %s)" % (d.get("state_service") or "—", d.get("sandbox") or "—", d.get("user") or "—"),
++             "同步记录  : %s:手上 v%s" % (d.get("sync_record"), d.get("version"))]
++    age = d.get("kb_lock_age_s")
++    lines.append("知识库锁  : " + ("被导入命令占着(%s 秒)" % age if age is not None else "没有") + (
++        ";后台同步此刻正在发布" if d.get("publishing_now") else ""))
++    files = list(d.get("pending_files") or [])
++    if len(files) > 20:
++        lines.append("没发布的  : 共 %s 个(上面只列了前 20 个,全表):" % d.get("pending"))
++        lines += ["              %s" % f for f in files]
++    log = list(d.get("log") or [])[-DETAIL_LOG_LINES:]
++    if log:
++        lines.append("最近日志  : (同步服务最后 %d 行;全部用 kb.py sync-log)" % len(log))
++        lines += ["  %s" % ln for ln in log]
++    return rd.redact_lines(lines)
++
++
++def unit_down(d: Optional[dict]) -> bool:
++    active = ((d or {}).get("unit") or {}).get("active")
++    return bool(d) and active not in ("active", "activating", "reloading")
++
++
++# ---------------------------------------------------------------- kb.py sync-log / sync-restart / sync-now(导入环境)
++
++def log_cmd(runner=None) -> Tuple[int, List[str]]:
++    d, err = call("log", runner)
++    if d is None:
++        return 2, [err]
++    lines = ["同步服务 %s 最近 %d 行日志(令牌、口令已打码):" % (d.get("unit"), len(d.get("lines") or []))]
++    return 0, lines + rd.redact_lines(d.get("lines") or [])
++
++
++def restart_cmd(runner=None) -> Tuple[int, List[str]]:
++    d, err = call("restart-sync", runner)
++    if d is None:
++        return 2, [err]
++    unit = d.get("unit") or {}
++    if d.get("ok"):
++        return 0, ["已重启后台同步服务(%s,%s)。它一起来就会合并、发布;一分钟后执行 kb.py sync-check 看结果"
++                   % (unit.get("name"), unit.get("active"))]
++    return 2, ["重启后同步服务没起来(%s/%s):执行 kb.py sync-log 看日志,把输出给平台" % (unit.get("active"), unit.get("sub"))]
++
++
++def sync_cmd(runner=None) -> Tuple[int, List[str]]:
++    d, err = call("sync", runner)
++    if d is None:
++        return 2, [err]
++    if d.get("error"):
++        return 2, rd.redact_lines(["这一轮没做成:%s" % d["error"], "看日志:kb.py sync-log;看结论:kb.py sync-check"])
++    lines = []
++    if d.get("version") is not None and not d.get("stale"):
++        lines.append("已发布 v%s(写入 %s、删除 %s)%s" % (d["version"], d.get("published", 0), d.get("removed", 0),
++                                                ";先合并了别人发布的内容" if d.get("merged") else ""))
++    elif d.get("stale"):
++        lines.append("还是晚一步:别的管理员正连着发布(服务端已到 v%s),已合并,下一轮再发" % d.get("server_version"))
++    elif d.get("skipped") == "locked":
++        lines.append("知识库正被导入命令占着,这一轮不发布;本地 %s 个改动等着" % d.get("pending", 0))
++    elif d.get("skipped") == "busy":
++        lines.append("后台同步此刻正在发布,等了一分钟还没完:稍后执行 kb.py sync-check 看结果")
++    else:
++        ref = d.get("refresh") or {}
++        got = "" if ref.get("skipped") else ";取到别人发布的 v%s(新取 %s 个文件)" % (ref.get("version"), ref.get("fetched", 0))
++        lines.append("本地没有要发布的改动%s" % got)
++    if d.get("conflicts"):
++        lines.append("%d 个文件两边都改过:用了本环境的版本,另一份存在 %s;要换回去用 kb.py sync-restore"
++                     % (len(d["conflicts"]), d.get("conflict_dir")))
++    if d.get("reindex_since"):
++        lines.append("合并进来别人的内容后,检索索引要重建:kb.py index")
++    return (0 if d.get("ok") else 2), rd.redact_lines(lines)
++
++
++# ---------------------------------------------------------------- kb.py sync-restore(不用 root)
++
++def restore(kb: pathlib.Path, target: str, now: Optional[float] = None) -> Tuple[int, List[str]]:
++    """把 inbox/sync-conflicts/<批次>/ 下的一个文件或整批换回知识库原位置;现版本另存到 <时间>-restore-replaced/。"""
++    from . import lock as kblock
++    kb = pathlib.Path(kb)
++    root = kb.joinpath(*CONFLICTS)
++    if not root.is_dir():
++        return 2, ["没有冲突备份目录(%s)" % root]
++    rroot = root.resolve()
++    p = pathlib.Path(target)
++    cand = [p] if p.is_absolute() else [kb / p, root / p]
++    src = next((c for c in cand if os.path.lexists(c)), None)
++    if src is None:
++        return 2, ["找不到 %s:写冲突备份里的批次目录或文件(kb.py sync-check 的「同步冲突」行里有路径)" % target]
++    real = src.resolve()
++    try:
++        rel = real.relative_to(rroot)
++    except ValueError:
++        return 2, ["只能从 %s 下恢复" % root]
++    if not rel.parts or src.is_symlink():
++        return 2, ["要写到具体的批次目录或文件(不能是整个冲突目录,也不能是链接)"]
++    batch = rroot / rel.parts[0]
++    files = sorted(f for f in (real.rglob("*") if real.is_dir() else [real]) if f.is_file() and not f.is_symlink())
++    if not files:
++        return 2, ["%s 下没有文件" % src]
++    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
++    keep = root / ("%s-restore-replaced" % stamp)
++    done: List[str] = []
++    try:
++        with kblock.hold(kb):
++            for f in files:
++                orig = f.relative_to(batch)
++                if ".." in orig.parts or orig.parts[:2] == CONFLICTS:
++                    continue
++                dest = kb / orig
++                if dest.is_symlink():
++                    return 2, ["原位置 %s 是链接,不往里写" % dest]
++                if dest.exists():
++                    (keep / orig).parent.mkdir(parents=True, exist_ok=True)
++                    shutil.copyfile(dest, keep / orig)
++                dest.parent.mkdir(parents=True, exist_ok=True)
++                shutil.copyfile(f, dest)
++                done.append(str(orig))
++    except kblock.KbLocked as exc:
++        return 2, ["%s;等导入命令跑完再恢复" % exc]
++    lines = ["已从 %s 换回 %d 个文件:" % (batch, len(done))] + ["  %s" % d for d in done[:50]]
++    if keep.exists():
++        lines.append("被换下来的现版本另存在 %s(想反悔就从那里再 sync-restore 回去)" % keep)
++    lines.append("下一轮(一分钟内)自动发布,想马上发布执行 kb.py sync-now;内容变了,之后执行 kb.py index 重建检索索引")
++    return 0, lines
++
++
++__all__ = ["ADMIN", "available", "call", "details_lines", "unit_down", "log_cmd", "restart_cmd", "sync_cmd", "restore"]
+diff --git a/common/kb/synccheck.py b/common/kb/synccheck.py
+new file mode 100644
+index 0000000..2bb1925
+--- /dev/null
++++ b/common/kb/synccheck.py
+@@ -0,0 +1,411 @@
++"""kb.py sync-check / sync-now(1.5.7):管理员说「导入成功了,大盘或诊断环境里却看不到」时,模型一条命令查到底。
++
++现场(2026-12-02):模型手里没有工具,去翻 /opt/agent 的代码、读 root 才能读的文件,最后猜错了原因。这里把要看的都看一遍,
++直接给出「问题出在哪一步、原因、能不能自己恢复、要动手的话怎么修」:
++  · 本环境知识库:案例、条款、各类条目、关系边各多少;按大盘同样的规则,哪些条目不上大盘、为什么
++    (案例解析失败、条款已废止、条款文件读不了、关系边没确认、条目已归档 —— 与 docker/kbcatalog.py 同一个口径);
++  · 鲲鹏沙箱(有状态文件,见 syncstatus.py):已发布那份的版本与各目录文件数、谁发布到了第几版(导入环境才有)、
++    本地还有哪些改动没发布出去、最近几轮发布 / 拉取的结果、同步进程还在不在;
++  · K8s 部署(没有状态文件):直接读写共享知识库,没有同步环节,只核对大盘规则。
++`sync-now` 请后台同步马上做一轮(导入环境:发布或合并;诊断环境:拉取),做完报结果。agent 没有 root:写一个固定名字的
++请求文件(GSDB_KB_SYNC_REQUEST),root 那边只认「立即同步一次」这一个动作,不读内容、不带参数(docker/fuyao.py)。
++
++给人看的文字不出现内部端口、接口路径、令牌与沙箱里的系统目录。
++"""
++from __future__ import annotations
++
++import os
++import pathlib
++import time
++from dataclasses import dataclass, field
++from typing import Callable, Dict, List, Optional, Tuple
++
++from . import syncadmin as sa
++from . import syncstatus as ss
++
++REQUEST_ENV = "GSDB_KB_SYNC_REQUEST"
++LIST_MAX = 20                  # 没发布的文件、不上大盘的条目最多列这么多个
++SYNC_NOW_WAIT_S = 150          # sync-now 最多等这么久(合并时要从状态服务取文件)
++RESULT_TEXT = {"published": "已发布 v{version}", "merged": "合并了别人发布的内容后已发布 v{version}",
++               "unchanged": "没有要发布的改动", "refreshed": "取到别人发布的 v{version}",
++               "locked": "正在导入,暂缓发布", "busy": "收尾正在发布,这一轮跳过",
++               "stale": "被拒(已发布到 v{server_version}),合并了几轮仍晚一步", "pulled": "已同步到 v{version}",
++               "failed": "失败:{error}"}
++
++
++@dataclass(frozen=True)
++class Finding:
++    step: str
++    cause: str
++    auto: str
++    fix: str
++    blocking: bool = True        # 是不是「看不到」的原因;否则只是附带提示
++
++
++@dataclass
++class Local:
++    case_files: int = 0
++    cases: int = 0
++    rule_files: int = 0
++    rules: int = 0
++    types: Dict[str, int] = field(default_factory=dict)
++    edges: int = 0
++    hidden: List[str] = field(default_factory=list)     # 不上大盘的条目及原因
++    case_bad: int = 0
++    error: str = ""
++
++
++# ---------------------------------------------------------------- 本环境知识库
++
++def collect_local(kb: pathlib.Path) -> Local:
++    """按大盘的规则数一遍本地知识库(与 docker/kbcatalog.build 同一套加载函数)。"""
++    from . import cases as kbcases
++    from . import catalog as kbcat
++    from . import graphfiles
++    from . import rulesfile
++    out = Local()
++    try:
++        out.case_files = len(kbcases.iter_case_files(kb))
++        cases, findings = kbcases.load_cases(kb)
++        out.cases = len(cases)
++        bad = [msg for lvl, msg in findings if lvl == "error"]
++        out.case_bad = len(bad)
++        out.hidden += ["案例 %s(解析失败的案例不上大盘)" % m for m in bad]
++        for path in rulesfile.iter_files(kb, "rules", (".yaml", ".yml")):
++            out.rule_files += 1
++            rel = path.relative_to(kb)
++            entries, err = rulesfile.load_rule_file(path)
++            if err:
++                out.hidden.append("条款文件 %s:%s(整个文件读不了,里面的条款都不上大盘)" % (rel, err))
++                continue
++            for e in entries:
++                if not isinstance(e, dict):
++                    continue
++                if rulesfile.rule_status(e) == rulesfile.STATUS_ACTIVE:
++                    out.rules += 1
++                else:
++                    out.hidden.append("条款 %s(%s):已废止,按规定不上大盘" % (e.get("id") or "(没有编号)", rel))
++        triples, gfind = graphfiles.load_triples(kb, case_ids=[c.id for c in cases])
++        out.edges = sum(1 for t in triples if t.status == "accepted")
++        pending_edges = len(triples) - out.edges
++        if pending_edges:
++            out.hidden.append("关系边 %d 条还没确认(没确认的不上大盘)" % pending_edges)
++        out.hidden += ["关系图 %s(这条读不了)" % m for lvl, m in gfind if lvl == "error"]
++        cat = kbcat.load(kb, with_docsets=False)
++        out.types = kbcat.type_counts(cat)
++        archived = [e.id for e in cat.entries if e.archived]
++        if archived:
++            out.hidden.append("已归档的条目 %d 条(%s)按规定不上大盘" % (len(archived), "、".join(archived[:5])
++                                                                  + (" 等" if len(archived) > 5 else "")))
++    except Exception as exc:                          # noqa: BLE001 —— 读不全也要把能说的说出来
++        out.error = "%s: %s" % (type(exc).__name__, exc)
++    return out
++
++
++def _local_lines(kb: pathlib.Path, loc: Local, now: float) -> List[str]:
++    from . import catalog as kbcat
++    lines = ["位置      : %s" % kb]
++    if loc.error:
++        lines.append("⚠ 本地知识库没读全:%s" % loc.error)
++    lines.append("案例      : 上大盘 %d 个(cases/ 下 %d 个文件%s)" % (
++        loc.cases, loc.case_files, ",%d 个解析失败" % loc.case_bad if loc.case_bad else ""))
++    lines.append("条款      : 现行 %d 条(rules/ 下 %d 个文件)" % (loc.rules, loc.rule_files))
++    kinds = [(name, loc.types.get(k, 0)) for k, name in kbcat.COVERAGE_ROWS if k not in ("norm", "case")]
++    lines.append("知识条目  : " + (" · ".join("%s %d" % kv for kv in kinds if kv[1]) or "无"))
++    lines.append("关系边    : 已确认 %d 条" % loc.edges)
++    latest = _latest_mtime(kb)
++    if latest:
++        lines.append("最近更新  : %s" % time.strftime("%m-%d %H:%M:%S", time.localtime(latest)))
++    return lines
++
++
++def _latest_mtime(kb: pathlib.Path) -> float:
++    latest = 0.0
++    for sub in ("cases", "rules", "graph", "errata", "wiki", "product", "runbooks", "defects", "baselines", "profiles"):
++        root = kb / sub
++        if root.is_dir():
++            for p in root.rglob("*"):
++                try:
++                    latest = max(latest, p.stat().st_mtime)
++                except OSError:
++                    pass
++    return latest
++
++
++# ---------------------------------------------------------------- 同步(鲲鹏沙箱)
++
++def _num(v: object) -> float:
++    try:
++        return float(v or 0)
++    except (TypeError, ValueError):
++        return 0.0
++
++
++def _hm(ts: object, now: float) -> str:
++    t = _num(ts)
++    if not t:
++        return "—"
++    return time.strftime("%H:%M:%S" if time.localtime(t)[:3] == time.localtime(now)[:3] else "%m-%d %H:%M", time.localtime(t))
++
++
++def _ago(ts: object, now: float) -> str:
++    s = max(0, int(now - _num(ts)))
++    if s < 120:
++        return "%d 秒" % s
++    if s < 3600:
++        return "%d 分钟" % (s // 60)
++    return "%d 小时 %d 分钟" % (s // 3600, s % 3600 // 60)
++
++
++def _event_text(ev: dict) -> str:
++    try:
++        return RESULT_TEXT.get(str(ev.get("result")), str(ev.get("result"))).format(
++            version=ev.get("version"), server_version=ev.get("server_version"), error=ev.get("error") or "原因不明")
++    except (KeyError, IndexError, ValueError):
++        return str(ev.get("result"))
++
++
++def _counts_text(counts: Dict[str, int]) -> str:
++    names = (("cases", "案例文件"), ("rules", "条款文件"), ("errata", "修正"), ("wiki", "Wiki"), ("product", "产品文档"),
++             ("runbooks", "运维手册"), ("defects", "缺陷"), ("baselines", "基线"), ("profiles", "画像"), ("graph", "关系图文件"))
++    return " · ".join("%s %d" % (name, counts.get(k, 0)) for k, name in names if counts.get(k)) or "没有内容文件"
++
++
++def _sync_lines(st: dict, me: str, now: float) -> List[str]:
++    kb, importing = st.get("kb") or {}, st.get("kind") == "kb-import"
++    srv = kb.get("server") or {}
++    alive = now - _num(st.get("updated_at")) <= ss.DEAD_S
++    lines = ["同步进程  : " + ("在跑(%s前还有动静)" % _ago(st.get("updated_at"), now) if alive
++                              else "⚠ 已 %s没有动静" % _ago(st.get("updated_at"), now))]
++    if srv:
++        lines.append("已发布    : v%s(%s 发布);%s" % (srv.get("version"), _hm(srv.get("published_at"), now),
++                                                  _counts_text(srv.get("counts") or {})))
++    recent = srv.get("recent") or []
++    if importing and recent:
++        lines.append("发布记录  : " + "、".join("%s → v%s(%s)" % (r.get("user"), r.get("v"), _hm(r.get("at"), now))
++                                              for r in reversed(recent[-6:])))
++    ver = kb.get("version")
++    behind = int(_num(srv.get("version")) - _num(ver)) if srv and ver is not None else 0
++    if importing:
++        pending, files = int(kb.get("pending") or 0), list(kb.get("pending_files") or [])
++        head = "本地      : 手上是 v%s%s" % (ver if ver is not None else "—", ",比已发布的落后 %d 个版本" % behind if behind > 0 else "")
++        if pending:
++            lines.append(head + ";%d 个文件的改动还没发布出去:" % pending)
++            lines += ["              %s" % f for f in files[:LIST_MAX]]
++            if pending > min(len(files), LIST_MAX):
++                lines.append("              ……其余 %d 个" % (pending - min(len(files), LIST_MAX)))
++        else:
++            lines.append(head + ";本地没有没发布的改动")
++    else:
++        lines.append("本地      : v%s%s(最近一次成功拉取 %s)" % (ver if ver is not None else "—",
++                                                          ",落后已发布 %d 个版本" % behind if behind > 0 else "",
++                                                          _hm(kb.get("last_ok_at"), now)))
++    hist = list(st.get("history") or [])[-6:]
++    if hist:
++        lines.append("最近几次  : " + ("\n            ".join("%s %s %s" % (_hm(e.get("at"), now),
++                                                                          "发布" if e.get("op") == "publish" else
++                                                                          "取回" if e.get("op") == "refresh" else "拉取",
++                                                                          _event_text(e)) for e in reversed(hist))))
++    return lines
++
++
++def _classify(err: str) -> Tuple[str, str]:
++    """失败分类 → (能不能自己恢复, 要动手时怎么修)。"""
++    if err in ("连不上状态服务", "从状态服务取文件时中断") or err.startswith("状态服务返回 5"):
++        return ("每分钟自动重试,状态服务恢复后一分钟内同步上",
++                "持续超过 10 分钟请联系平台检查状态服务(把这段输出给平台)")
++    if err == "沙箱磁盘满了":
++        return ("不会自己恢复", "清理收件目录里处理完的文件(kb.py inbox-clean)、删掉不用的大文件后,执行 kb.py sync-now")
++    if err == "取冲突文件的服务端版本失败":
++        return ("下一轮自动重试", "不用动手;持续出现请联系平台")
++    return ("下一轮自动重试", "持续出现请联系平台,把这段输出给平台")
++
++
++def _diagnose_sync(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float,
++                   admin: Optional[dict] = None) -> List[Finding]:
++    """admin:导入环境里 gsdb-kb-admin status 的结果(有它就能让模型自己动手修:重启、看日志)。"""
++    can_fix = admin is not None
++    if can_fix and sa.unit_down(admin):
++        unit = admin.get("unit") or {}
++        return [Finding("后台同步服务", "同步服务没在跑(%s/%s,重启过 %s 次)" % (unit.get("active"), unit.get("sub"),
++                                                                       unit.get("restarts") or 0), "不会自己恢复",
++                        "执行 kb.py sync-restart 重启它(本地改动不会丢);起不来就执行 kb.py sync-log 看日志,把输出给平台")]
++    if st is None:
++        return [Finding("后台同步", "还没有同步状态(沙箱刚启动不到一分钟,或者同步进程从没跑起来)",
++                        "刚启动的话一分钟内就有", "一分钟后再执行 kb.py sync-check;仍然没有,请联系平台检查这台沙箱的后台同步")]
++    kb, importing = st.get("kb") or {}, st.get("kind") == "kb-import"
++    step = "发布(导入环境 → 共享知识库)" if importing else "拉取(共享知识库 → 本环境)"
++    out: List[Finding] = []
++    if now - _num(st.get("updated_at")) > ss.DEAD_S:
++        fix = ("执行 kb.py sync-restart 重启后台同步服务(本地改动不会丢),一分钟后再 kb.py sync-check;起不来就执行"
++               " kb.py sync-log 看日志、把输出给平台" if can_fix else
++               "请平台重启这台沙箱的后台同步服务(重新执行一次沙箱启动器也可以);重启后会自动合并、"
++               + ("发布,本地改动不会丢。在这之前不要删除或重建这台沙箱" if importing else "拉取"))
++        out.append(Finding("后台同步服务", "同步进程停了(已 %s没有动静)" % _ago(st.get("updated_at"), now), "不会自己恢复", fix))
++        return out
++    result, pending = kb.get("result"), int(kb.get("pending") or 0)
++    srv = kb.get("server") or {}
++    if result == "failed":
++        auto, fix = _classify(str(kb.get("error") or ""))
++        if can_fix:
++            fix += ";完整日志:kb.py sync-log;马上重试:kb.py sync-now"
++        out.append(Finding(step, "最近 %d 次都失败:%s(从 %s 起)" % (int(kb.get("fails") or 1), kb.get("error") or "原因不明",
++                                                              _hm(kb.get("since"), now)), auto, fix))
++    elif result == "stale":
++        others = sorted({r.get("user") for r in srv.get("recent") or [] if r.get("user") and r.get("user") != me})
++        out.append(Finding(step, "发布被拒:%s已经发布到 v%s,这台合并了几轮仍晚一步" % (
++            ("别的管理员 %s " % "、".join(others)) if others else "别人", srv.get("version") or "?"),
++            "下一轮(一分钟内)自动再合并、发布", "不用动手;想马上再试执行 kb.py sync-now"))
++    elif result == "locked" and pending:
++        since = _lock_age(kb_dir)
++        out.append(Finding(step, "知识库正被导入命令占着%s,这时不发布;%d 个改动等着" % (
++            "(已 %s)" % _ago(since, now) if since is not None else "", pending),
++            "导完自动发布;没有导入在跑的话,占用超过 10 分钟会自动失效",
++            "等导入命令跑完;想马上发布,等它结束后执行 kb.py sync-now"))
++    elif importing and pending:
++        out.append(Finding(step, "%d 个改动还没到发布的时候(每分钟发布一次)" % pending, "一分钟内自动发布",
++                           "想马上发布执行 kb.py sync-now"))
++    if kb.get("file_errors"):
++        out.append(Finding(step, "%d 个文件写不进本环境" % int(kb["file_errors"]), "每分钟重试", "持续出现请联系平台"))
++    if kb.get("skipped_names"):
++        out.append(Finding(step, "%d 个文件名不是 UTF-8,发不出去" % int(kb["skipped_names"]), "不会自己恢复",
++                           "把这些文件改成正常的文件名后重新导入"))
++    return out
++
++
++def _lock_age(kb_dir: pathlib.Path) -> Optional[float]:
++    """导入命令占住知识库的时刻(锁文件的修改时间);没有锁返回 None。"""
++    try:
++        return (kb_dir / ".lock").stat().st_mtime
++    except OSError:
++        return None
++
++
++def _notes(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float) -> List[str]:
++    """不挡同步、但管理员该知道的:别的管理员也在发布、同步冲突、要重建索引、本人目录被接管。"""
++    if not st:
++        return []
++    kb = st.get("kb") or {}
++    notes = [ln for ln in ss.health_lines(st, kb_dir, now) if ln.startswith(("同步冲突", "检索索引", "[warn ] 本人目录"))]
++    others = sorted({(r.get("user"), r.get("v")) for r in ((kb.get("server") or {}).get("recent") or [])
++                     if r.get("user") and r.get("user") != me}, key=lambda x: _num(x[1]))
++    if st.get("kind") == "kb-import" and others:
++        last = {}
++        for user, v in others:
++            last[user] = v
++        notes.append("别的管理员也在发布:%s。两边改了同一个文件时,以后发布的那份为准,另一份另存在收件目录的 sync-conflicts/ 下"
++                     "(要换回另一份:kb.py sync-restore <批次目录或文件>)" % "、".join("%s 发布到 v%s" % kv for kv in last.items()))
++    return notes
++
++
++# ---------------------------------------------------------------- 结论
++
++def _conclusion(mode: str, st: Optional[dict], findings: List[Finding], loc: Local, now: float,
++                readonly: bool) -> Tuple[int, List[str]]:
++    blocking = [f for f in findings if f.blocking]
++    lines: List[str] = []
++    if blocking:
++        f = blocking[0]
++        lines += ["问题出在:%s" % f.step, "原因    :%s" % f.cause, "自动恢复:%s" % f.auto, "怎么修  :%s" % f.fix]
++        for g in blocking[1:]:
++            lines.append("另外    :%s —— %s;%s" % (g.step, g.cause, g.fix))
++        return 2, lines
++    kb = (st or {}).get("kb") or {}
++    srv = kb.get("server") or {}
++    if mode == "k8s":
++        lines.append("同步    :本环境直接读写共享知识库,没有同步环节,导入成功的内容立即就在共享知识库里")
++    elif (st or {}).get("kind") == "kb-import":
++        lines.append("同步    :导入环境这一侧没有问题,本地的改动都已发布(v%s,%s)" % (kb.get("version"), _hm(
++            srv.get("published_at") or kb.get("last_ok_at"), now)))
++        lines.append("          诊断环境每分钟拉一次,通常一两分钟内可见;还看不到,请在诊断环境执行 kb.py sync-check 看拉取那一侧")
++    else:
++        lines.append("同步    :本环境已同步到已发布的最新版 v%s(共享知识库最近一次发布在 %s)" % (
++            kb.get("version"), _hm(srv.get("published_at") or kb.get("published_at"), now)))
++        lines.append("          你是在那之后导入的话,内容还没从导入环境发布出来:请知识库管理员在导入环境执行 kb.py sync-check")
++    if loc.hidden:
++        who = "请知识库管理员在导入环境" if readonly else ""
++        lines.append("大盘少的:下面这些按大盘的规则不显示 —— 解析失败的按报错改好%s后执行 kb.py index;"
++                     "已废止、已归档的按规定不上大盘;关系边确认后才显示" % ("(%s修)" % who if who else ""))
++        return 2, lines
++    lines.append("大盘    :本环境的知识库没有被大盘规则过滤掉的条目;大盘按文件修改时间缓存,刷新页面即可")
++    return 0, lines
++
++
++def run(kb: pathlib.Path, readonly: bool, now: Optional[float] = None, st: Optional[dict] = None,
++        mode: Optional[str] = None) -> Tuple[int, List[str]]:
++    """kb.py sync-check 的全部输出(行)与退出码:0 没发现问题,2 找到了问题(结论里写着)。"""
++    now = time.time() if now is None else now
++    if mode is None:
++        mode = "fuyao" if os.environ.get(ss.ENV) else "k8s"
++    if mode == "fuyao" and st is None:
++        st = ss.load()
++    me = os.environ.get("GSDB_USER_ID", "")
++    importing = (st or {}).get("kind") == "kb-import" if st else not readonly
++    env = ("导入环境" if importing else "诊断环境") + (" · 鲲鹏沙箱(经后台同步与共享知识库来回)" if mode == "fuyao"
++                                                 else " · 直接读写共享知识库")
++    loc = collect_local(kb)
++    lines = ["知识库自查(kb.py sync-check) · %s" % env, "== 本环境的知识库"] + _local_lines(kb, loc, now)
++    findings: List[Finding] = []
++    if mode == "fuyao":
++        lines.append("== 同步")
++        lines += _sync_lines(st, me, now) if st else ["同步状态  : 还没有(沙箱刚启动不到一分钟?)"]
++        admin = None
++        if importing and sa.available():
++            admin, err = sa.call("status")
++            lines.append("== 同步服务详情(导入环境,只给知识库管理员;令牌、口令已打码)")
++            lines += sa.details_lines(admin, now) if admin else ["拿不到:%s" % err]
++        findings = _diagnose_sync(st, me, kb, now, admin)
++    if loc.hidden:
++        lines.append("== 大盘上看不到的(按大盘的规则过滤掉的)")
++        lines += ["- %s" % h for h in loc.hidden[:LIST_MAX]]
++        if len(loc.hidden) > LIST_MAX:
++            lines.append("- ……其余 %d 条" % (len(loc.hidden) - LIST_MAX))
++    notes = _notes(st, me, kb, now) if mode == "fuyao" else []
++    code, concl = _conclusion(mode, st, findings, loc, now, readonly)
++    lines += ["== 结论"] + concl + (["== 另请留意"] + notes if notes else [])
++    return code, lines
++
++
++# ---------------------------------------------------------------- 立即同步一次
++
++def sync_now(timeout_s: float = SYNC_NOW_WAIT_S, clock: Callable[[], float] = time.time,
++             sleep: Callable[[float], None] = time.sleep) -> Tuple[int, List[str]]:
++    """请后台同步马上做一轮(导入环境发布或合并,诊断环境拉取),做完报结果。K8s 部署没有同步环节。
++    导入环境有 gsdb-kb-admin 时直接让它做(当场出结果,同步进程停了也能做);否则留请求文件给后台同步。"""
++    req = os.environ.get(REQUEST_ENV) or ""
++    if not req or not os.environ.get(ss.ENV):
++        return 0, ["本环境直接读写共享知识库,没有同步环节,不用同步。"]
++    if sa.available() and ((ss.load() or {}).get("kind") == "kb-import"):
++        return sa.sync_cmd()
++    t0 = clock()
++    try:
++        fd = os.open(req, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
++        try:
++            os.write(fd, b"1\n")
++        finally:
++            os.close(fd)
++    except OSError as exc:
++        return 1, ["请求没写进去(%s):请联系平台" % (exc.strerror or exc)]
++    st: Optional[dict] = None
++    while clock() - t0 < timeout_s:
++        sleep(1.0)
++        st = ss.load()
++        kb = (st or {}).get("kb") or {}
++        served = _num(kb.get("served_at"))
++        if served >= t0 - 1 and _num(kb.get("at")) >= served:
++            break
++    else:
++        return 2, ["后台同步 %d 秒内没有处理这个请求:同步进程可能停了。执行 kb.py sync-check 看结论" % int(timeout_s)]
++    kb = (st or {}).get("kb") or {}
++    now = clock()
++    lines = ["已请后台同步马上做了一轮(%s):%s" % (_hm(kb.get("at"), now), _event_text(kb))]
++    if st.get("kind") == "kb-import":
++        pending = int(kb.get("pending") or 0)
++        lines.append("本地还有 %d 个文件的改动没发布出去" % pending if pending else "本地的改动都已发布")
++    ok = bool(kb.get("ok")) and not (st.get("kind") == "kb-import" and int(kb.get("pending") or 0))
++    if not ok:
++        lines.append("没有一次做成:执行 kb.py sync-check 看问题出在哪一步、怎么修")
++    return (0 if ok else 2), lines
++
++
++__all__ = ["run", "sync_now", "collect_local", "Finding", "REQUEST_ENV"]
+diff --git a/common/kb/syncstatus.py b/common/kb/syncstatus.py
+new file mode 100644
+index 0000000..03984d6
+--- /dev/null
++++ b/common/kb/syncstatus.py
+@@ -0,0 +1,160 @@
++"""知识库同步的状态(鲲鹏沙箱 / Fuyao 模式,1.5.7):读沙箱里后台同步写的状态文件,给 kb.py health 与大盘说人话。
++
++现场(2026-12-02):导入环境本地显示导入成功,大盘却一个多小时停在「案例 1、条款 0」—— 发布早就断了,
++可模型、管理员、大盘谁都看不出来。状态文件由 root 侧的后台同步写(docker/syncstatus.py,格式见那里),
++路径在环境变量 GSDB_KB_SYNC_STATUS 里;K8s 部署与只装技能包的环境没有这个变量(知识库直接在 NAS 上,不经同步),
++这里一律返回空。
++
++给人看的文字只说时间、版本、结果与原因,不出现内部端口、接口路径、沙箱里的系统目录。
++"""
++from __future__ import annotations
++
++import json
++import os
++import pathlib
++import time
++from typing import List, Optional
++
++ENV = "GSDB_KB_SYNC_STATUS"
++SCHEMA = 1
++STALE_S = 10 * 60          # 诊断环境超过这么久没同步成功 → 提示
++DEAD_S = 5 * 60            # 状态文件这么久没更新 → 后台同步没在跑(它每 5 秒写一次)
++CONFLICT_DIR_PREFIX = "inbox/sync-conflicts/"
++
++
++def load(path: Optional[str] = None) -> Optional[dict]:
++    p = path if path is not None else (os.environ.get(ENV) or "")
++    if not p:
++        return None
++    try:
++        data = json.loads(pathlib.Path(p).read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        return None
++    return data if isinstance(data, dict) and data.get("v") == SCHEMA else None
++
++
++def _num(v: object) -> float:
++    try:
++        return float(v or 0)
++    except (TypeError, ValueError):
++        return 0.0
++
++
++def _hm(ts: object, now: float) -> str:
++    t = _num(ts)
++    if not t:
++        return "—"
++    lt, ln = time.localtime(t), time.localtime(now)
++    return time.strftime("%H:%M" if lt[:3] == ln[:3] else "%m-%d %H:%M", lt)
++
++
++def _full(ts: object) -> str:
++    t = _num(ts)
++    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) if t else ""
++
++
++def _ago(ts: object, now: float) -> str:
++    s = max(0, int(now - _num(ts)))
++    if s < 3600:
++        return "%d 分钟" % max(1, s // 60)
++    if s < 86400:
++        return "%d 小时 %d 分钟" % (s // 3600, s % 3600 // 60)
++    return "%d 天" % (s // 86400)
++
++
++def _dead(st: dict, now: float) -> bool:
++    return now - _num(st.get("updated_at")) > DEAD_S
++
++
++def _publish_text(kb: dict, now: float) -> str:
++    result, pending, ver = kb.get("result"), int(kb.get("pending") or 0), kb.get("version")
++    if result in ("published", "merged"):
++        merged = "(先合并了别的管理员的新内容)" if result == "merged" else ""
++        return "%s 已发布 v%s%s,本地没有待发布的改动" % (_hm(kb.get("at"), now), ver, merged)
++    if result == "unchanged":
++        return "本地没有待发布的改动(知识库 v%s,上次成功同步 %s)" % (ver, _hm(kb.get("last_ok_at"), now))
++    if result == "refreshed":
++        return "本地没有待发布的改动;%s 已取到别的管理员发布的 v%s" % (_hm(kb.get("at"), now), ver)
++    if result == "locked":
++        return "正在导入,导完自动发布" + (";本地有 %d 个文件的改动待发布" % pending if pending else "")
++    if result == "busy":
++        return "收尾正在发布,稍后再看"
++    if result == "pulled":
++        return "启动时已取到知识库 v%s;之后导入的内容每分钟自动发布一次" % ver
++    left = ("本地有 %d 个文件的改动还没发布" % pending) if pending else "本地的改动还没发布出去"
++    return ("⚠ 最近 %d 次都没发出去(%s),从 %s 起;%s,大盘与诊断环境暂时看不到它们。每分钟自动重试,一直这样请联系平台"
++            % (int(kb.get("fails") or 1), kb.get("error") or "原因不明", _hm(kb.get("since"), now), left))
++
++
++def _pull_text(kb: dict, now: float) -> str:
++    ver, last_ok = kb.get("version"), kb.get("last_ok_at")
++    if kb.get("ok"):
++        published = ("(知识库最近发布 %s)" % _hm(kb.get("published_at"), now)) if kb.get("published_at") else ""
++        return "%s 已同步到 v%s%s" % (_hm(kb.get("at"), now), ver, published)
++    if not last_ok or now - _num(last_ok) > STALE_S:
++        return ("⚠ 已 %s 没同步上(%s),本环境的知识库停在 v%s:检索与大盘看到的可能不是最新内容,一直这样请联系平台"
++                % (_ago(last_ok or kb.get("since"), now), kb.get("error") or "原因不明", ver if ver is not None else "—"))
++    return "最近一次没同步上(%s),每分钟自动重试;上次成功 %s(v%s)" % (kb.get("error") or "原因不明", _hm(last_ok, now), ver)
++
++
++def _index_older_than(kb_dir: pathlib.Path, since: float) -> bool:
++    try:
++        return (kb_dir / "index" / "state.json").stat().st_mtime < since
++    except OSError:
++        return True
++
++
++def health_lines(st: Optional[dict], kb_dir: Optional[pathlib.Path] = None, now: Optional[float] = None) -> List[str]:
++    """kb.py health 在「收件目录」之后输出的几行。导入环境说发布,诊断环境说同步;没有状态文件时为空。"""
++    if not st:
++        return []
++    now = time.time() if now is None else now
++    kb = st.get("kb") or {}
++    importing = st.get("kind") == "kb-import"
++    label = "知识库发布  : " if importing else "知识库同步  : "
++    if _dead(st, now):
++        lines = [label + "⚠ 后台同步已 %s 没有动静(同步程序可能没在跑),%s:请联系平台"
++                 % (_ago(st.get("updated_at"), now), "本地的改动发不出去" if importing else "检索与大盘看到的可能不是最新内容")]
++    elif not kb:
++        lines = [label + "还没同步过(沙箱刚启动,稍等一分钟)"]
++    else:
++        lines = [label + (_publish_text(kb, now) if importing else _pull_text(kb, now))]
++    c = kb.get("conflicts") or {}
++    cdir = str(c.get("dir") or "")
++    if c.get("count") and cdir.startswith(CONFLICT_DIR_PREFIX) and (kb_dir is None or (kb_dir / cdir).is_dir()):
++        where = str(kb_dir / cdir) if kb_dir is not None else cdir
++        lines.append("同步冲突    : %s 有 %d 个文件两边都改过,已用本环境的版本发布;另一位改的那份存在 %s,"
++                     "请核对,需要的内容并进来后删掉这个目录" % (_hm(c.get("at"), now), int(c["count"]), where))
++    since = _num(kb.get("reindex_since"))
++    if importing and since and kb_dir is not None and _index_older_than(kb_dir, since):
++        lines.append("检索索引    : ⚠ %s 合并进来别的管理员发布的内容,本地检索索引还没重建:请执行 kb.py index"
++                     "(只算缺的那部分,建完自动发布)" % _hm(since, now))
++    if kb.get("skipped_names"):
++        lines.append("[warn ] %d 个文件名不是 UTF-8,发布时跳过了:请改成正常的文件名后重新导入" % int(kb["skipped_names"]))
++    if kb.get("file_errors"):
++        lines.append("[warn ] %d 个知识库文件没拉下来,每分钟自动重试;一直这样请联系平台" % int(kb["file_errors"]))
++    if st.get("lease") == "lost":
++        lines.append("[warn ] 本人目录已由另一台沙箱接管:这台沙箱的对话记录不再保存(知识库照常同步),请重新进入本环境")
++    return lines
++
++
++def dashboard(st: Optional[dict], now: Optional[float] = None) -> Optional[dict]:
++    """大盘知识库页用的一小块:最近同步 / 最近发布的时刻、版本,没同步上时给管理员看的一句提示。"""
++    if not st:
++        return None
++    now = time.time() if now is None else now
++    kb = st.get("kb") or {}
++    dead = _dead(st, now)
++    last_ok = _num(kb.get("last_ok_at"))
++    stuck = dead or (not kb.get("ok") and (not last_ok or now - last_ok > STALE_S) and bool(kb))
++    hint = ""
++    if stuck:
++        why = "后台同步没在跑" if dead else (kb.get("error") or "原因不明")
++        hint = ("本环境的知识库已经 %s 没从共享知识库同步上(%s),看到的可能不是最新内容。"
++                "请联系平台检查本环境的知识库同步;导入后迟迟看不到的,知识库管理员可在导入环境执行 kb.py health 看「知识库发布」一行"
++                % (_ago(last_ok or st.get("updated_at"), now), why))
++    return {"version": kb.get("version"), "synced_at": _full(last_ok), "published_at": _full(kb.get("published_at")),
++            "ok": not stuck, "hint": hint}
++
++
++__all__ = ["ENV", "load", "health_lines", "dashboard"]
+diff --git a/skills/gaussdb-kb/scripts/kb.py b/skills/gaussdb-kb/scripts/kb.py
+index 7dd8f04..f644725 100644
+--- a/skills/gaussdb-kb/scripts/kb.py
++++ b/skills/gaussdb-kb/scripts/kb.py
+@@ -188,2 +188,3 @@ def health_dict(kb: pathlib.Path, status, file_warnings: list, readonly: bool) -
+     from common.kb import inbox as kbinbox
++    from common.kb import syncstatus as kbsync
+     return {
+@@ -193,2 +194,4 @@ def health_dict(kb: pathlib.Path, status, file_warnings: list, readonly: bool) -
+         "upload": kbinbox.upload_hint(),            # 网关管理的部署才有(GSDB_KB_UPLOAD_PAGE);只装技能包的环境为空
++        # 鲲鹏沙箱(Fuyao)里知识库经后台同步进出 NAS:导入环境说发布、诊断环境说同步(1.5.7);别的部署为空
++        "sync": kbsync.health_lines(kbsync.load(), kb),
+         "file_warnings": list(file_warnings),
+@@ -250,2 +253,4 @@ def cmd_health(args: argparse.Namespace) -> int:
+             print(f"上传入口  : {d['upload']}")
++        for line in d["sync"]:
++            print(line)
+         try:
+@@ -293,2 +298,48 @@ def cmd_health(args: argparse.Namespace) -> int:
+ 
++# ---------------------------------------------------------------- sync-check / sync-now(1.5.7)
++
++def cmd_sync_check(args: argparse.Namespace) -> int:
++    """「导入成功了,大盘 / 诊断环境里却看不到」:一条命令查到问题出在哪一步、原因、怎么修(只读)。"""
++    from common.kb import synccheck
++    kb = kbconfig.resolve_kb_dir(args.kb)
++    if not kb.is_dir():
++        raise KbError(f"KB 目录不存在:{kb}")
++    code, lines = synccheck.run(kb, readonly=not os.access(kb, os.W_OK))
++    print("\n".join(lines))
++    return code
++
++
++def cmd_sync_now(args: argparse.Namespace) -> int:
++    """鲲鹏沙箱:请后台同步马上做一轮(导入环境发布或合并,诊断环境拉取),做完报结果。"""
++    from common.kb import synccheck
++    code, lines = synccheck.sync_now()
++    print("\n".join(lines))
++    return code
++
++
++def cmd_sync_log(args: argparse.Namespace) -> int:
++    """导入环境(鲲鹏沙箱):同步服务最近的日志(令牌、口令已打码)。"""
++    from common.kb import syncadmin
++    code, lines = syncadmin.log_cmd()
++    print("\n".join(lines))
++    return code
++
++
++def cmd_sync_restart(args: argparse.Namespace) -> int:
++    """导入环境(鲲鹏沙箱):重启后台同步服务。"""
++    from common.kb import syncadmin
++    code, lines = syncadmin.restart_cmd()
++    print("\n".join(lines))
++    return code
++
++
++def cmd_sync_restore(args: argparse.Namespace) -> int:
++    """从冲突备份(inbox/sync-conflicts/)里把一个文件或整批换回原位置;现版本另存。"""
++    from common.kb import syncadmin
++    kb = kbconfig.resolve_kb_dir(args.kb)
++    code, lines = syncadmin.restore(kb, args.target)
++    print("\n".join(lines))
++    return code
++
++
+ # ---------------------------------------------------------------- main
+@@ -316,2 +367,20 @@ def build_parser() -> argparse.ArgumentParser:
+ 
++    p = sub.add_parser("sync-check", help="自查:导入的内容为什么在大盘 / 诊断环境里看不到 —— 出在哪一步、原因、怎么修(只读)")
++    p.add_argument("--kb")
++    p.set_defaults(func=cmd_sync_check)
++
++    p = sub.add_parser("sync-now", help="鲲鹏沙箱:请后台同步马上做一轮(导入环境发布,诊断环境拉取),做完报结果")
++    p.set_defaults(func=cmd_sync_now)
++
++    p = sub.add_parser("sync-log", help="导入环境(鲲鹏沙箱):同步服务最近的日志(令牌、口令已打码)")
++    p.set_defaults(func=cmd_sync_log)
++
++    p = sub.add_parser("sync-restart", help="导入环境(鲲鹏沙箱):重启后台同步服务")
++    p.set_defaults(func=cmd_sync_restart)
++
++    p = sub.add_parser("sync-restore", help="从冲突备份 inbox/sync-conflicts/ 里把一个文件或整批换回原位置(现版本另存)")
++    p.add_argument("target", help="冲突备份里的批次目录或文件(kb.py sync-check 的「同步冲突」行里有路径)")
++    p.add_argument("--kb")
++    p.set_defaults(func=cmd_sync_restore)
++
+     p = sub.add_parser("search", help="检索知识库(errata 优先;不含已废止条款)")
