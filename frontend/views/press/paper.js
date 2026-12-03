@@ -13,6 +13,7 @@ import * as K from '../../pages/kb.js';
 import { sections } from './sections.js';
 import { jump, kicker, paras } from './bits.js';
 import { missedBanner, goneText } from '../../lib/missed.js';
+import { whitelistBanner } from '../../lib/whitelist.js';
 
 /* ------------------------------------------------------------ 头条 */
 function lead(hm) {
@@ -33,7 +34,7 @@ function lead(hm) {
   // 走势至少要两份报告;这次什么都没采到时「0 条」没有意义,不画
   const showTrend = hm.idx.length >= 2 && hm.level !== null;
   return `<article class="lead">${kicker('头条 · 健康检查')}<h2 class="hl">${ins.head}</h2><p class="deck">${esc(pangu(deck))}</p>
-    <div class="byline">智能体 撰　·　${esc(stamp(hm.entry && hm.entry.at))}　·　级别由巡检脚本按阈值判定，模型不改</div>${missedBanner(hm)}
+    <div class="byline">智能体 撰　·　${esc(stamp(hm.entry && hm.entry.at))}　·　级别由巡检脚本按阈值判定，模型不改</div>${missedBanner(hm)}${whitelistBanner(hm.d)}
     ${showTrend ? `<figure class="fig">${P.trend('health', hm.idx, hm.entry && hm.entry.file, '条')}<figcaption>图　近 ${Math.min(30, hm.idx.length)} 次${hm.span ? '时段体检' : '巡检'}的越线发现条数。点一次巡检可翻到那一期。</figcaption></figure>` : ''}
     <div class="body cols2"><p class="dropcap">${esc(pangu(intro))}</p>${paras(ins.lines)}<p class="more">${jump('sec-health', '全部发现与各维度见 A2 版')}</p></div></article>`;
 }

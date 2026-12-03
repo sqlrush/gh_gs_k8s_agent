@@ -18,12 +18,14 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import pathlib
 import stat
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -216,8 +218,11 @@ def start(env: Mapping[str, str] = os.environ) -> int:
     os.makedirs(RUN, mode=0o700, exist_ok=True)
     os.makedirs(VAR, mode=0o700, exist_ok=True)
     _write(TOKEN_FILE, env["GSDB_SANDBOX_TOKEN"], 0o600)
+    # 工号与沙箱 ID(v1.5.9):后台同步据工号说清合并进来的是不是本人发布的(回执丢了 ≠ 别的管理员先发布了);
+    # gsdb-kb-admin status 也读这份 —— 以前没写,kb.py sync-check 的详情里工号、沙箱一直是「—」
     _write(ROOT_ENV, env_file({"GSDB_STATE_URL": env["GSDB_STATE_URL"], "GSDB_CREDPROXY_URL": env["GSDB_CREDPROXY_URL"],
                                "GSDB_KIND": kind, "GSDB_SANDBOX_TOKEN_FILE": TOKEN_FILE,
+                               "GSDB_USER_ID": env["GSDB_USER_ID"], "GSDB_SANDBOX_ID": env.get("GSDB_SANDBOX_ID", ""),
                                "GSDB_AGENT_UID": str(uid), "GSDB_AGENT_GID": str(gid)}), 0o600)
     client = rs.Client(env["GSDB_STATE_URL"], env["GSDB_SANDBOX_TOKEN"])
     deadline = time.time() + LEASE_WAIT_S
@@ -326,9 +331,30 @@ class _Loop:
             self._step("sync", lambda: self._writeback(now))
         if now - self.last["kb"] >= KB_S:
             self.last["kb"] = now                    # 失败了也等下一个周期再来,不每 5 秒重试一次大操作
-            self._step("kb", self._kb)
+            with self._heartbeat():
+                self._step("kb", self._kb)
         self.status.touch()                          # 状态文件的更新时间 = 同步进程还活着
         self.status.write()
+
+    @contextlib.contextmanager
+    def _heartbeat(self):
+        """知识库这一步可能等很久(发布等回包最多 10 分钟,见 kbsync.publish_timeout):期间另起一个线程照常报到、
+        续独占、刷新状态文件 —— 独占 90 秒没续就算过期,状态文件 5 分钟没动 kb.py health 就说「同步进程停了」(v1.5.9)。"""
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(TICK_S):
+                self._step("lease", lambda: self._lease(time.time()))
+                self.status.touch()
+                self.status.write()
+
+        t = threading.Thread(target=beat, name="kb-heartbeat", daemon=True)
+        t.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            t.join(timeout=2.0)                      # 心跳正卡在一次报到上也不等它:下一拍主循环照常报到
 
     def _step(self, name: str, fn: Callable[[], None]) -> None:
         try:
@@ -389,18 +415,26 @@ class _Loop:
                 self.status.server_seen(got["server"])
             if not got.get("skipped"):
                 self.status.kb_done("refresh", got)
-                log("已取到别的管理员发布的知识库 v%s(新取 %d、删除 %d)%s" % (got.get("version"), got.get("fetched", 0),
-                                                              got.get("removed", 0), ";本地检索索引要重建" if got.get("reindex") else ""))
-        merged = ""
-        if out.get("merged"):
-            merged = "(先合并了服务端的新内容 %d 轮%s)" % (out["merged"], ";%d 个文件两边都改过,用本环境的版本,服务端那份另存在 %s"
-                                                     % (len(out["conflicts"]), out.get("conflict_dir")) if out.get("conflicts") else "")
+                log("已取到%s知识库 v%s(新取 %d、删除 %d)%s" % (
+                    syncstatus.source_text(got.get("merged_from"), self.status.me), got.get("version"), got.get("fetched", 0),
+                    got.get("removed", 0), ";本地检索索引要重建" if got.get("reindex") else ""))
+        self._log_publish(out)
+
+    def _log_publish(self, out: Mapping[str, object]) -> None:
+        """发布这一轮的结果写日志。合并进来的是谁发布的说清楚:全是本人 = 上次发布其实成功了、只是没收到回执(v1.5.9)。"""
+        extra = (";%d 个文件两边都改过,用本环境的版本,服务端那份另存在 %s" % (len(out["conflicts"]), out.get("conflict_dir"))
+                 if out.get("conflicts") else "")
         if out.get("reindex"):
-            merged += ";合并进来别人的内容后,本地检索索引要重建(kb.py index)"
+            extra += ";合并进来别处发布的内容后,本地检索索引要重建(kb.py index)"
+        note = ("(%s,合并 %d 轮)" % (syncstatus.merged_note(out.get("merged_from"), self.status.me), out["merged"])
+                if out.get("merged") else "")
         if out.get("stale"):
-            log("知识库发布晚了一步:别的管理员正在连续发布(服务端 v%s),已合并%s,下一轮再发" % (out.get("server_version"), merged))
+            log("知识库发布晚了一步:%s%s" % (syncstatus.stale_error(out.get("merged_from"), self.status.me), extra))
         elif out.get("version") is not None:
-            log("知识库已发布 v%s(写入 %d、删除 %d)%s" % (out["version"], out.get("published", 0), out.get("removed", 0), merged))
+            log("知识库已发布 v%s(写入 %d、删除 %d)%s%s" % (out["version"], out.get("published", 0), out.get("removed", 0),
+                                                    note, extra))
+        elif out.get("merged"):                      # 合并完没有别的要发(典型:上次发布其实成功了、只是没收到回执)
+            log("知识库已对齐到 v%s,本地没有别的改动要发布%s%s" % (out.get("at_version"), note, extra))
         bad = int(out.get("skipped_names") or 0)
         if bad and self.said.get("names") != str(bad):
             log("知识库里有 %d 个文件名不是 UTF-8,发布时跳过了:请改成正常的文件名" % bad)
@@ -418,7 +452,7 @@ def syncloop(env: Mapping[str, str] = os.environ, once: bool = False) -> int:
         log("后台同步起不来(缺沙箱令牌或状态服务地址):%s" % exc)
         return 2
     kind = env.get("GSDB_KIND", "runtime")
-    status = syncstatus.Status(kind, clock=lambda: time.time(), log=log)
+    status = syncstatus.Status(kind, clock=lambda: time.time(), log=log, me=env.get("GSDB_USER_ID", ""))
     status.resume()
     loop = _Loop(client, kind, _ids(env), status)
     while True:

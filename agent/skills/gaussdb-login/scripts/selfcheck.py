@@ -30,9 +30,9 @@ for _anc in _HERE.parents:
         break
 
 import render  # noqa: E402
-from common import access, cli, compat, config  # noqa: E402
+from common import access, cli, compat, config, session  # noqa: E402
 from common.version import package_version  # noqa: E402
-from common.grmp import deltas, routing  # noqa: E402
+from common.grmp import deltas, routing, stale  # noqa: E402
 from common.grmp.registry import Registry, RegistryError  # noqa: E402
 
 OK, WARN, FAIL = "✓", "！", "✕"
@@ -171,13 +171,28 @@ def check_whitelist(conn, registry: Registry) -> List[Item]:
         return [Item("白名单", OK, "本版本用到的 %d 条都已登记(中间件共 %d 条)。脚本正文是否为最新本项看不出"
                      "(中间件清单接口不返回正文):拿不准时请中间件团队执行本版 %s 的第一部分(按脚本名更新,整段执行无害),"
                      "就与本版一致" % (len(want), len(have), deltas.ALIGN))]
-    return [Item("白名单", FAIL, "缺 %d 条(中间件 %d 条,本版本要 %d 条):%s%s。%s"
+    # 每条属于哪份增量(v1.5.9):现场拿着文件名就能核对导没导过那一份
+    owned = sorted({stale.delta_of(stale.missing_finding(n)) for n in missing} - {""})
+    return [Item("白名单", FAIL, "缺 %d 条(中间件 %d 条,本版本要 %d 条):%s%s%s。%s"
                  % (len(missing), len(have), len(want), "、".join(missing[:8]), "等" if len(missing) > 8 else "",
+                    ("(本版在 %s 里新增)" % "、".join(owned)) if owned else "",
                     deltas.advice(missing=missing)), MIDDLEWARE)]
 
 
-def check_scripts(runner) -> List[Item]:
+class Tally(NamedTuple):
+    """自检取数时认出的旧版本脚本与取数正常的脚本,收尾时按实例记下(common/grmp/stale.remember)。"""
+    found: list
+    ok: set
+
+
+def _stale_item(what: str, finding, mark: str = FAIL) -> Item:
+    """还是旧版本的脚本:哪条、怎么认出来的、属于哪份增量、最省事怎么对齐(v1.5.9)。"""
+    return Item(what, mark, "%s。%s" % (stale.describe(finding), stale.fix([finding])), MIDDLEWARE)
+
+
+def check_scripts(runner, tally: Optional[Tally] = None) -> List[Item]:
     items = []
+    tally = tally or Tally([], set())
     # v1.4.13 起不再交付两语句脚本(行方中间件拦截一条脚本里的两段 SQL),「中间件能否跑多条语句」这一项不再检查
     for name, values, new_cols, what in PROBES:
         try:
@@ -185,16 +200,35 @@ def check_scripts(runner) -> List[Item]:
         except Exception as exc:  # noqa: BLE001
             items.append(Item(what, FAIL, "%s 执行失败:%s" % (name, _err(exc)), MIDDLEWARE + " / " + OPS))
             continue
+        java = stale.java_columns(rows)
+        if java:                                  # 取回 [B@…:这条还是旧正文(v1.5.9,12-03 现场)
+            tally.found.append(stale.stale_finding(name, rows, java))
+            items.append(_stale_item(what, tally.found[-1]))
+            continue
         gone = [c for c in new_cols if rows and c not in rows[0]]
         if gone:
-            items.append(Item(what, WARN, "%s 是旧版本(缺列 %s):相关列显示「—」,导入本版本的白名单增量后恢复"
-                              % (name, "、".join(gone)), MIDDLEWARE))
+            f = stale.Finding(name, stale.STALE, "缺本版新加的列 %s,相关列显示「—」" % "、".join(gone))
+            tally.found.append(f)
+            items.append(_stale_item(what, f, WARN))
         elif name == "health.storage" and any(r.get("bytes") in (None, "") for r in rows or []):
+            tally.ok.add(name)
             n = sum(1 for r in rows if r.get("bytes") in (None, ""))
             items.append(Item(what, WARN, "执行账号对 %d 个库 / 表空间没有权限查看占用,这几项报告里写「无权限查看」" % n, OPS))
         else:
+            tally.ok.add(name)
             items.append(Item(what, OK, "%s 正常" % name))
     return items
+
+
+def check_remembered(conn, tally: Tally) -> List[Item]:
+    """之前(健康检查、上次自检)在这个实例上认出、这次自检没碰到的旧版本脚本:点名、属于哪份增量、怎么对齐(v1.5.9)。
+    清单接口不返回正文,自检自己只能从少数几条试跑的取回值里认出旧版本 —— 别的技能认出过的,在这里一并说。"""
+    seen = {f.script for f in tally.found}
+    old = [f for f in stale.recall(session.target_of(conn)) if f.script not in seen and f.script not in tally.ok]
+    if not old:
+        return []
+    when = "、".join(sorted({f.seen_at for f in old if f.seen_at})) or "之前"
+    return [Item("脚本正文(之前取数时发现)", FAIL, "%s 取数时发现:%s" % (when, stale.one_line(old)), MIDDLEWARE)]
 
 
 def check_routing(conn, runner, used: Optional[set] = None, marks: bool = True) -> List[Item]:
@@ -309,7 +343,7 @@ def _used_or_none(registry) -> Optional[set]:
         return None
 
 
-def trial_business(conn, runner, registry) -> List[List[str]]:
+def trial_business(conn, runner, registry, tally: Optional[Tally] = None) -> List[List[str]]:
     """--m-trial:业务库脚本各跑一次。返回表格行 [脚本, 结果, 说明]。只读:目录查询与不执行的估算计划。
 
     v1.5.2 起不只看报不报错,还看取回来的值:M 兼容库上中间件会把某些类型的列按 Java 对象转成文字(布尔列成了 [B@…,
@@ -347,9 +381,14 @@ def trial_business(conn, runner, registry) -> List[List[str]]:
                          "那一条的试跑结果见本表" % (_first_bad(got, broken), M_JSON_FALLBACK[name])])
             continue
         if broken:
-            rows.append([name, FAIL, "取回来的值不对:列 %s 是 %s —— 中间件把这一列按 Java 对象转成了文字,原值已丢失"
-                         "(白名单没导入最新增量,或这条脚本还有没转成文字 / 整数的列)" % ("、".join(broken), _first_bad(got, broken))])
+            # v1.5.9:点名属于哪份增量(这条脚本本版最近一次在哪份里更新),收尾时按实例记下
+            f = stale.stale_finding(name, got, broken)
+            if tally is not None:
+                tally.found.append(f)
+            rows.append([name, FAIL, stale.describe(f)])
             continue
+        if tally is not None:
+            tally.ok.add(name)
         rows.append([name, OK, "%d 行" % len(got or []) if got else "0 行(安全参数下没有数据,取值形态无从核对)"])
     return rows
 
@@ -469,14 +508,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             items += _safe("白名单", check_whitelist, conn, registry)
             items += _safe("业务库切换", lambda: check_routing(conn, runner, used_names(registry)))
-    items += _safe("关键脚本试跑", check_scripts, runner) + _safe("数据库监控开关", check_switches, runner)
+    tally = Tally([], set())
+    items += _safe("关键脚本试跑", check_scripts, runner, tally) + _safe("数据库监控开关", check_switches, runner)
     trial = None
     if args.m_trial:
         try:
-            trial = trial_business(conn, runner, registry)
+            trial = trial_business(conn, runner, registry, tally)
             items += trial_summary(trial, conn)
         except Exception as exc:  # noqa: BLE001 —— 试跑本身出错也照常出报告
             items.append(Item("业务库脚本试跑", FAIL, "试跑出错:%s" % _err(exc), DEPLOY))
+    if conn.driver == "grmp":
+        # 之前在这个实例上认出过的旧版本脚本一并说;这次认出的记下来,登录与健康检查读得到(v1.5.9)
+        items += _safe("脚本正文(之前取数时发现)", check_remembered, conn, tally)
+        stale.remember(session.target_of(conn), tally.found, tally.ok)
     print(render_brief(items) if args.brief else render_report(items, trial), end="")
     return 0 if all(i.mark != FAIL for i in items) else 1
 

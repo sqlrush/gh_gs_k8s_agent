@@ -271,6 +271,43 @@ def test_only_the_import_environment_publishes_and_a_stale_base_writes_nothing(s
     assert runtime.upload("POST", "/v1/kb/publish", str(p), headers={rs.HDR_KB_BASE: "2"})[0] == 403
 
 
+def test_a_publish_logs_where_the_time_went_and_skips_the_docsets(tmp_path):
+    """v1.5.9:2026-12-03 现场客户端等了 120 秒超时,服务端又过了一分钟才写完 v9 —— 日志里要看得出时间花在哪
+    (等锁、收包写入、清理);清理不再进 docsets/(上万个受保护的官方文档):这里把它设成进不去,发布照样成。"""
+    nas = tmp_path / "nas"
+    kb = _seed_kb(nas)
+    logs = []
+    s = statesvc.Service(str(nas), KEY, log=logs.append)
+    srv = statesvc.ThreadingHTTPServer(("127.0.0.1", 0), statesvc.handler(s))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        imp = client("http://127.0.0.1:%d" % srv.server_address[1], "sbx-i", "u2001", "kb-import")
+        local, state = tmp_path / "ikb", str(tmp_path / "ikb-state.json")
+        rs.kb_pull(imp, str(local), state, writable_by=(os.getuid(), os.getgid()))
+        (local / "cases" / "c3.md").write_text("新案例")
+        os.chmod(kb / "docsets", 0)
+        try:
+            out = rs.kb_publish(imp, str(local), state)
+        finally:
+            os.chmod(kb / "docsets", 0o755)
+        assert out["version"] == 1 and (kb / "docsets" / "G1" / "a.md").exists()
+        line = next(m for m in logs if "发布知识库 v1" in m)
+        assert "u2001" in line and "等锁" in line and "收包写入" in line and "清理" in line and line.endswith("秒)")
+        (local / "cases" / "c4.md").write_text("再来一个")
+        with open(state, encoding="utf-8") as f:
+            st = json.load(f)
+        with open(state, "w", encoding="utf-8") as f:
+            json.dump(dict(st, version=0), f)                     # 手上那份「过期」了:被拒也记一行
+        p = tmp_path / "late.tar"
+        with tarfile.open(p, "w"):
+            pass
+        assert imp.upload("POST", "/v1/kb/publish", str(p), headers={rs.HDR_KB_BASE: "0"})[0] == 409
+        assert any("发布知识库被拒(手上 v0,已是 v1" in m for m in logs)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_docker_and_gateway_sandbox_token_modules_are_identical():
     assert (_ROOT / "docker" / "sbxtoken.py").read_bytes() == (_ROOT / "gateway" / "sbxtoken.py").read_bytes()
 

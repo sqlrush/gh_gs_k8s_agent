@@ -253,3 +253,57 @@ def test_no_internal_details_in_any_situation(tmp_path, kind):
                      history=[{"at": NOW - 60, "op": "publish", "result": result, "version": 3, "error": "x",
                                "server_version": 5}])
             _clean(sc.run(kb, readonly=kind == "runtime", now=NOW, st=st, mode="fuyao")[1])
+
+
+# ---------------------------------------------------------------- v1.5.9:连续被拒说清要动手;回执丢了不怪别人
+
+SELF = {"base": 8, "to": 9, "users": ["u0099"], "complete": True, "origin": "self"}
+
+
+def _stale(fails, since, mf=None):
+    who = ((mf or {}).get("users") or ["u0002"])[0]           # 服务端发布记录与 merged_from 一致
+    return _st("kb-import", result="stale", ok=False, version=3, pending=4, at=NOW - 20, fails=fails, since=since,
+               server=_srv(9, (who, 9)), pending_files=["cases/a.md"],
+               merged_from=mf or {"base": 3, "to": 9, "users": ["u0002"], "complete": True, "origin": "others"})
+
+
+def _run(tmp_path, st, monkeypatch, admin=None):
+    from common.kb import syncadmin as sa
+    monkeypatch.setenv("GSDB_USER_ID", "u0099")
+    monkeypatch.setattr(sa, "available", lambda: admin is not None)
+    monkeypatch.setattr(sa, "call", lambda verb, runner=None: (admin, ""))
+    d = tmp_path / ("run%d" % len(list(tmp_path.iterdir())))      # 每次一个新目录(同一个用例里跑几遍)
+    d.mkdir()
+    code, lines = sc.run(_kb(d, bad_case=False), readonly=False, now=NOW, st=st, mode="fuyao")
+    text = _clean(lines) if admin is None else "\n".join(lines)     # 管理程序详情只给管理员,允许出现服务名
+    return code, text, _concl(lines)
+
+
+def test_the_first_rejected_rounds_still_retry_by_themselves(tmp_path, monkeypatch):
+    _c, _t, concl = _run(tmp_path, _stale(2, NOW - 120), monkeypatch)
+    assert "别的管理员 u0002 已经发布到 v9" in concl and "第 2 轮" in concl and "不用动手" in concl
+
+
+@pytest.mark.parametrize("fails, since", [(5, NOW - 300), (2, NOW - 11 * 60)])
+def test_rejected_for_many_rounds_or_ten_minutes_says_how_to_fix_it(tmp_path, monkeypatch, fails, since):
+    up = {"unit": {"name": "gsdb-statesync", "active": "active", "sub": "running", "restarts": "0"}, "log": []}
+    code, _t, concl = _run(tmp_path, _stale(fails, since), monkeypatch, admin=up)
+    assert code == 2 and "发布连续 %d 轮被拒" % fails in concl and "自动合并没追上" in concl
+    assert "可能同步异常,或有人在持续发布" in concl and "不用动手" not in concl
+    assert "kb.py sync-now" in concl and "kb.py sync-log" in concl and "kb.py sync-restart" in concl
+    assert "请他先停一下导入" in concl
+    _c, _t, concl = _run(tmp_path, _stale(fails, since), monkeypatch, admin=None)
+    assert "kb.py sync-now" in concl and "请平台查看并重启" in concl, "没有管理程序时让平台重启"
+
+
+def test_a_lost_receipt_is_called_this_environments_own_publish_everywhere(tmp_path, monkeypatch):
+    st = _st("kb-import", result="unchanged", ok=True, version=9, pending=0, at=NOW - 20, last_ok_at=NOW - 20,
+             merged_from=SELF, server=_srv(9, ("u0099", 9)),
+             history=[{"at": NOW - 90, "op": "publish", "result": "failed", "error": "连不上状态服务"},
+                      {"at": NOW - 20, "op": "publish", "result": "unchanged", "version": 9, "merged_from": SELF}])
+    _c, text, _concl_ = _run(tmp_path, st, monkeypatch)
+    assert "本环境上次发布其实已经成功(v9),只是没收到回执;没有别的改动要发布" in text, "最近几次里说清"
+    assert "本环境上次发布其实已经成功(v9),只是没收到回执(等状态服务回包超时)" in text and "不用动手" in text
+    assert "别的管理员" not in text and "别人" not in text
+    _c, _t, concl = _run(tmp_path, _stale(1, NOW - 30, SELF), monkeypatch)
+    assert "服务端的新版本是本环境自己先前发布成功的" in concl and "u0002" not in concl

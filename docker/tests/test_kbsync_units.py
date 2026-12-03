@@ -795,3 +795,126 @@ def test_sync_check_on_the_diagnosis_side_shows_it_lagging_behind(diag, monkeypa
     assert code == 2 and "落后已发布 3 个版本" in text
     assert "问题出在:拉取(共享知识库 → 本环境)" in concl and "从状态服务取文件时中断" in concl
     assert "发布记录" not in text, "诊断环境看不到是谁发布的"
+
+
+# ---------------------------------------------------------------- v1.5.9:回执丢了不怪别人;连续被拒说清;等回包时照常报到
+
+def _logs(monkeypatch):
+    got = []
+    monkeypatch.setattr(fuyao, "log", got.append)
+    return got
+
+
+def _health(status_dir):
+    sys.path.insert(0, str(_ROOT / "agent"))
+    from common.kb import syncstatus as reader
+    return reader.health_lines(reader.load(str(status_dir / "kb-sync.json")))[0]
+
+
+def test_a_lost_receipt_is_called_this_environments_own_publish_in_status_health_check_and_log(sandbox, status_dir,
+                                                                                                monkeypatch):
+    """2026-12-03 现场:发布等回包超时,服务端随后写成了 v9;下一轮 409、合并 —— 以前状态、日志都说「别的管理员先发布了」。"""
+    root, data, _units, _up, _env = sandbox
+    logs = _logs(monkeypatch)
+    real = rs.Client.upload
+
+    def drop_reply(self, *a, **k):
+        real(self, *a, **k)                                  # 服务端写成了
+        raise rs.StateError("读应答超时", brief="连不上状态服务")
+    (data / "kb" / "cases" / "c9.md").write_text("新案例", encoding="utf-8")
+    monkeypatch.setattr(rs.Client, "upload", drop_reply)
+    assert _once() == 0
+    monkeypatch.setattr(rs.Client, "upload", real)
+    assert _once() == 0                                      # 本地没有别的改动:对齐到 v1 就完了
+    kb = _status(status_dir)["kb"]
+    assert kb["result"] == "unchanged" and kb["version"] == 1
+    assert kb["merged_from"] == {"base": 0, "to": 1, "users": ["u2001"], "complete": True, "origin": "self"}
+    assert "本环境上次发布其实已经成功(v1),只是没收到回执" in _health(status_dir)
+    assert any("知识库已对齐到 v1,本地没有别的改动要发布(本环境上次发布其实已经成功(v1),只是没收到回执" in m for m in logs)
+    # 再来一次,这回丢了回执之后又导入了新的:合并对齐、再把新的发出去
+    (data / "kb" / "cases" / "c10.md").write_text("第二批", encoding="utf-8")
+    monkeypatch.setattr(rs.Client, "upload", drop_reply)
+    assert _once() == 0
+    monkeypatch.setattr(rs.Client, "upload", real)
+    (data / "kb" / "cases" / "c11.md").write_text("回执丢了之后又导入的", encoding="utf-8")
+    assert _once() == 0
+    kb = _status(status_dir)["kb"]
+    assert kb["result"] == "merged" and kb["version"] == 3 and kb["merged_from"]["origin"] == "self"
+    assert "已发布 v3(本环境上次发布其实已经成功(v2),只是没收到回执)" in _health(status_dir)
+    assert _nas(root, "cases/c11.md") == "回执丢了之后又导入的" and not (root / "kb" / "inbox" / "sync-conflicts").exists()
+    _code, text, _concl = _check(data / "kb", status_dir)
+    assert "本环境上次发布其实已经成功(v2),只是没收到回执" in text
+    for said in [text, _health(status_dir)] + logs:
+        assert "别的管理员" not in said and "别人" not in said, said
+
+
+def test_another_admins_publish_is_named_in_the_log_and_the_status(sandbox, status_dir, monkeypatch):
+    root, data, _units, _up, _env = sandbox
+    logs = _logs(monkeypatch)
+    other = Box(sandbox_base(root), root.parent, "u0099", "u0099")
+    other.pull()
+    _step(other, ["wiki/w1.md"])
+    (data / "kb" / "cases" / "mine.md").write_text("本沙箱导入的案例", encoding="utf-8")
+    assert _once() == 0
+    kb = _status(status_dir)["kb"]
+    assert kb["result"] == "merged" and kb["merged_from"]["origin"] == "others" and kb["merged_from"]["users"] == ["u0099"]
+    assert "先合并了别的管理员 u0099 发布的新内容(到 v1)" in _health(status_dir)
+    assert any("先合并了 u0099 发布的新内容(到 v1)" in m for m in logs)
+
+
+def test_rejected_round_after_round_stops_saying_nothing_needs_doing(sandbox, status_dir, monkeypatch):
+    root, data, _units, _up, _env = sandbox
+    other = Box(sandbox_base(root), root.parent, "u0099", "u0099")
+    other.pull()
+    real_merge = kbsync._merge
+
+    def merge_then_other_publishes(*a, **k):                # 另一位一刻不停地发布:每次合并完,他又发了一版
+        got = real_merge(*a, **k)
+        _step(other, ["wiki/w%d.md" % time.time_ns()])
+        return got
+    monkeypatch.setattr(kbsync, "_merge", merge_then_other_publishes)
+    monkeypatch.setattr(kbsync, "PUBLISH_TRIES", 1)
+    _step(other, ["wiki/first.md"])
+    (data / "kb" / "cases" / "mine.md").write_text("本沙箱导入的案例", encoding="utf-8")
+    for n in range(1, 6):
+        assert _once() == 0
+        _code, _text, concl = _check(data / "kb", status_dir)
+        if n < 5:
+            assert "不用动手" in concl and "第 %d 轮" % n in concl
+    kb = _status(status_dir)["kb"]
+    assert kb["result"] == "stale" and kb["fails"] == 5 and "u0099 正在连续发布" in kb["error"]
+    assert "发布连续 5 轮被拒" in concl and "自动合并没追上" in concl and "不用动手" not in concl
+    assert "kb.py sync-now" in concl and "请他先停一下导入" in concl
+    assert "⚠ 连续 5 轮发布被拒" in _health(status_dir)
+
+
+def test_while_waiting_for_a_slow_publish_the_loop_keeps_reporting_in(sandbox, status_dir, monkeypatch):
+    """发布等回包最多 10 分钟:期间照常报到、续独占(状态服务 90 秒没续就算过期)、刷新状态文件(5 分钟没动就算停了)。"""
+    monkeypatch.setattr(fuyao, "TICK_S", 0.05)
+    hellos = []
+    real_hello = fuyao.rs.hello
+    monkeypatch.setattr(fuyao.rs, "hello", lambda c: (hellos.append(1), real_hello(c))[1])
+    seen = {}
+
+    def slow_publish(*a, **k):
+        before = _status(status_dir)["updated_at"]
+        time.sleep(0.8)
+        seen.update(hellos=len(hellos), fresher=_status(status_dir)["updated_at"] - before)
+        return {"skipped": "unchanged", "pending": 0, "pending_files": []}
+    monkeypatch.setattr(fuyao.rs, "kb_publish", slow_publish)
+    monkeypatch.setattr(fuyao.rs, "kb_refresh", lambda *a, **k: {"skipped": "current"})
+    assert _once() == 0
+    assert seen["hellos"] >= 5 and seen["fresher"] > 0.3, seen
+
+
+def test_the_publish_waits_longer_for_bigger_packages(nas, monkeypatch):
+    assert kbsync.publish_timeout(0) == 300 and kbsync.publish_timeout(10 << 20) == 400
+    assert kbsync.publish_timeout(1 << 30) == kbsync.PUBLISH_TIMEOUT_MAX_S == 600
+    root, base, tmp = nas
+    a = Box(base, tmp, "a", "u2001")
+    a.pull()
+    a.write("cases/a.md", "新案例")
+    seen = []
+    real = rs.Client.upload
+    monkeypatch.setattr(rs.Client, "upload", lambda self, *x, **k: (seen.append(k.get("timeout_s")), real(self, *x, **k))[1])
+    assert a.publish()["version"] == 1 and seen and 300 <= seen[0] < 301

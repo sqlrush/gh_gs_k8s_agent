@@ -132,3 +132,51 @@ def test_every_message_stays_free_of_internal_details(kind):
         st = _st(kind, result=result, ok=result not in ("stale", "failed"), **base)
         _clean(ss.health_lines(st, now=NOW))
         _clean(ss.dashboard(st, now=NOW)["hint"])
+
+
+# ---------------------------------------------------------------- v1.5.9:说清合并进来的是谁发布的;连续被拒不再轻描淡写
+
+SELF = {"base": 8, "to": 9, "users": ["u0099"], "complete": True, "origin": "self"}
+OTHERS = {"base": 8, "to": 9, "users": ["u0002"], "complete": True, "origin": "others"}
+
+
+def _line(kb, kind="kb-import"):
+    return _clean(ss.health_lines(_st(kind, **kb), now=NOW))
+
+
+def test_a_lost_receipt_is_said_to_be_this_environments_own_publish_not_another_admins(tmp_path):
+    """2026-12-03 现场:发布等回包超时,服务端其实写成了 v9;下一轮 409、合并 —— 以前说成别的管理员先发布了。"""
+    merged = _line(dict(result="merged", ok=True, version=10, at=NOW - 30, merged_from=SELF))
+    assert "已发布 v10(本环境上次发布其实已经成功(v9),只是没收到回执)" in merged and "别的管理员" not in merged
+    same = _line(dict(result="unchanged", ok=True, version=9, last_ok_at=NOW, merged_from=SELF))
+    assert "本地没有待发布的改动(知识库 v9;本环境上次发布其实已经成功(v9),只是没收到回执)" in same
+    assert "先合并了别的管理员 u0002 发布的新内容(到 v9)" in _line(dict(result="merged", ok=True, version=10, merged_from=OTHERS))
+    unsure = dict(OTHERS, complete=False)
+    unsure.pop("origin")
+    assert "先合并了服务端的新内容(到 v9)" in _line(dict(result="merged", ok=True, version=10, merged_from=unsure))
+    assert "已取到别的管理员 u0002 发布的 v9" in _line(dict(result="refreshed", ok=True, version=9, at=NOW, merged_from=OTHERS))
+    assert "已发布 v10(先合并了服务端的新内容)" in _line(dict(result="merged", ok=True, version=10)), "旧状态文件没有 merged_from"
+    reindex = _clean(ss.health_lines(_st("kb-import", result="merged", ok=True, version=10, reindex_since=NOW), tmp_path,
+                                     now=NOW))
+    assert "合并进来别处发布的内容,本地检索索引还没重建" in reindex and "别的管理员" not in reindex
+
+
+def test_origin_is_worked_out_from_this_environments_user_when_not_given(monkeypatch):
+    mf = {"base": 8, "to": 9, "users": ["u0099"], "complete": True}
+    monkeypatch.setenv("GSDB_USER_ID", "u0099")
+    assert ss.origin(mf) == "self" and ss.origin(dict(mf, users=["u0002", "u0099"])) == "others"
+    assert ss.origin(dict(mf, complete=False)) == "" and ss.origin(None) == ""
+    assert ss.origin(dict(mf, origin="others")) == "others", "root 侧算好的为准"
+    monkeypatch.delenv("GSDB_USER_ID")
+    assert ss.origin(mf) == "", "不知道本人是谁就不下结论"
+
+
+def test_publishing_rejected_round_after_round_stops_sounding_routine():
+    stale = dict(result="stale", ok=False, version=3, pending=2, at=NOW - 10,
+                 error="别的管理员 u0002 正在连续发布(服务端已到 v9),已合并,下一轮再发")
+    early = _line(dict(stale, fails=2, since=NOW - 120))
+    assert "u0002" in early and "一分钟内自动再合并、发布" in early and "⚠" not in early
+    for streak in (dict(fails=ss.STALE_ROUNDS, since=NOW - 300), dict(fails=2, since=NOW - ss.STALE_ALERT_S - 60)):
+        stuck = _line(dict(stale, **streak))
+        assert "⚠ 连续" in stuck and "自动合并没追上" in stuck and "可能同步异常或有人在持续发布" in stuck
+        assert "2 个文件的改动还没发布" in stuck and "kb.py sync-check" in stuck

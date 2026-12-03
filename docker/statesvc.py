@@ -379,14 +379,19 @@ class Service:
             os.close(kfd)
 
     def kb_publish(self, c: sbxtoken.Claims, base: int, body) -> Tuple[int, dict]:
-        """base:发布者手上那份的版本(请求头)。**先核对再写**:别的管理员已经先发布了就一个文件都不写。"""
+        """base:发布者手上那份的版本(请求头)。**先核对再写**:别的管理员已经先发布了就一个文件都不写。
+        每次发布记一行用时(等锁、收包写入、清理;v1.5.9):2026-12-03 现场客户端等了 120 秒超时,服务端又过了一分钟
+        才写完 —— 以前日志里看不出时间花在哪。清理不再逐个走 docsets/(受保护,本来一个都不删)。"""
         if c.kind != "kb-import":
             return 403, {"error": "只有知识库导入环境能发布知识库"}
+        t0 = time.monotonic()
         with self._kb_lock:
+            t_lock = time.monotonic()
             kfd = self.kb_fd()
             try:
                 cur = self.kb_version(kfd)
                 if base != cur:
+                    self.log("状态服务:%s 发布知识库被拒(手上 v%d,已是 v%d;等锁 %.1f 秒)" % (c.user_id, base, cur, t_lock - t0))
                     return 409, {"reason": "stale", "version": cur}
                 try:
                     res = treetar.unpack(body, kfd, allowed_top=lambda t: t != KB_DOCSETS and t not in (KB_LOCK, KB_VERSION,
@@ -394,16 +399,23 @@ class Service:
                                          max_file=MAX_FILE, max_total=MAX_UPLOAD, file_mode=0o644, dir_mode=0o755)
                 except treetar.TarRejected as exc:
                     return 400, {"error": str(exc)}
+                t_unpack = time.monotonic()
                 meta = res.meta.get("publish.json") or {}
                 keep = set(meta.get("keep") or [])
                 st = fdtree.Stats()
                 fdtree.prune(kfd, keep | set(res.written), stats=st,
-                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG))
+                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG),
+                             skip_dir=lambda rel: rel == KB_DOCSETS)
                 new = cur + 1
                 fdtree.write_small(kfd, KB_VERSION, str(new).encode(), mode=0o644)
                 self._note_publish(kfd, c, new, len(res.written), st.deleted)
-                self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d)" % (c.user_id, new, len(res.written), st.deleted))
-                return 200, {"version": new, "written": len(res.written), "deleted": st.deleted}
+                t_end = time.monotonic()
+                took = {"lock_s": round(t_lock - t0, 1), "write_s": round(t_unpack - t_lock, 1),
+                        "prune_s": round(t_end - t_unpack, 1), "total_s": round(t_end - t0, 1)}
+                self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d;等锁 %.1f 秒、收包写入 %.1f 秒、清理 %.1f 秒,共 %.1f 秒)"
+                         % (c.user_id, new, len(res.written), st.deleted, took["lock_s"], took["write_s"], took["prune_s"],
+                            took["total_s"]))
+                return 200, {"version": new, "written": len(res.written), "deleted": st.deleted, "took": took}
             finally:
                 os.close(kfd)
 

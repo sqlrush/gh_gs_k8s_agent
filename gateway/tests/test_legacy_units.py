@@ -29,7 +29,7 @@ _ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT))
 
 from gateway import config as gwconfig  # noqa: E402
-from gateway import legacy, pods, server  # noqa: E402
+from gateway import compaction_view, legacy, pods, server  # noqa: E402
 from gateway.tests.test_pods_units import FakeKube  # noqa: E402
 from gateway.tests.test_server_pool_units import Router  # noqa: E402
 
@@ -41,6 +41,8 @@ INDEX = (b'<!doctype html>\n<html lang="en" style="background-color: var(--v2-ba
          b'    <script type="module" crossorigin src="/assets/index-Cfi2YXOE.js"></script>\n'
          b'  </head>\n  <body><div id="root"></div></body>\n</html>\n')
 CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-x'; style-src 'self' 'unsafe-inline'"
+# 对话页默认还插「不显示压缩摘要」的引用(v1.5.9,gateway/compaction_view.py),排在兼容补丁之后
+CHAT_TAGS = (legacy.TAG, compaction_view.TAG)
 
 
 class _Opencode(BaseHTTPRequestHandler):
@@ -169,7 +171,7 @@ def test_the_script_ships_with_the_gateway_and_is_the_compat_patch():
 
 def test_chat_page_gets_the_reference_with_a_correct_length_and_keeps_its_csp(gw):
     code, headers, body = _get(gw, "/")
-    assert code == 200 and body == legacy.inject(INDEX)
+    assert code == 200 and body == legacy.inject(INDEX, CHAT_TAGS)
     assert int(headers["Content-Length"]) == len(body) and "chunked" not in (headers.get("Transfer-Encoding") or "")
     assert headers["Content-Security-Policy"] == CSP, "CSP 不动:补丁是同源脚本,script-src 'self' 放行"
     assert headers["ETag"] == '"v1"'
@@ -177,7 +179,7 @@ def test_chat_page_gets_the_reference_with_a_correct_length_and_keeps_its_csp(gw
 
 def test_chunked_chat_page_is_injected_too(gw):
     code, _h, body = _get(gw, "/chunked")
-    assert code == 200 and body == legacy.inject(INDEX)
+    assert code == 200 and body == legacy.inject(INDEX, CHAT_TAGS)
 
 
 @pytest.mark.parametrize("path", ["/api", "/event", "/gz"])
@@ -230,10 +232,11 @@ def test_the_script_still_needs_a_trusted_request():
 def test_it_can_be_switched_off():
     base, servers = _gateway({"GATEWAY_LEGACY_COMPAT": "0"})
     try:
+        only = legacy.inject(INDEX, (compaction_view.TAG,))       # 兼容补丁关了;不显示压缩摘要那条照常插
         _c, _h, body = _get(base, "/")
-        assert body == INDEX
+        assert body == only and legacy.TAG not in body
         _c, _h, body = _get(base, legacy.SCRIPT_PATH)
-        assert body == INDEX, "关掉后这个路径不归网关,照常转给 opencode"
+        assert body == only, "关掉后这个路径不归网关,照常转给 opencode"
     finally:
         for s in servers:
             s.shutdown()
@@ -268,7 +271,7 @@ def test_on_demand_path_injects_too(monkeypatch):
     try:
         base = "http://127.0.0.1:%d" % g.socket.getsockname()[1]
         _c, _h, body = _get(base, "/")
-        assert body == legacy.inject(INDEX)
+        assert body == legacy.inject(INDEX, CHAT_TAGS)
         _c, _h, body = _get(base, "/dash/index.html")
         assert legacy.TAG not in body, "大盘是我们自己的页面,不注入"
     finally:
@@ -281,7 +284,6 @@ def test_on_demand_path_injects_too(monkeypatch):
 
 _NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(_NODE is None, reason="本机没有 node")
-_SCRIPT = _ROOT / "gateway" / "static" / "legacy-compat.js"
 
 # 在 node 的 vm 里搭一小块浏览器:Crypto / Navigator 是类(补丁挂在原型上,与浏览器一致);
 # secure = 原生 crypto.subtle 与 navigator.clipboard 都在(https / localhost);document 只够复制用。
@@ -340,7 +342,8 @@ vm.runInContext("(async () => {\n" + body + "\n})()", ctx).then(
 def _js(tmp_path, body, mode="insecure", data=None):
     harness = tmp_path / "harness.js"
     harness.write_text(_HARNESS, encoding="utf-8")
-    args = [_NODE, str(harness), str(_SCRIPT), mode]
+    (tmp_path / "script.js").write_bytes(legacy.script())          # 网关实际发出的那份(v1.5.9 起两个文件拼成)
+    args = [_NODE, str(harness), str(tmp_path / "script.js"), mode]
     if data is not None:
         (tmp_path / "data.bin").write_bytes(data)
         args.append(str(tmp_path / "data.bin"))

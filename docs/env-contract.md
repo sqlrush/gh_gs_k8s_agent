@@ -128,8 +128,30 @@ opencode 的 bash 规则是「最后一条匹配的生效」，管道、`&&`、`
 （另有 `npm_config_fund=false`、`npm_config_update_notifier=false`），鲲鹏沙箱由启动器补给 systemd 服务。opencode 每次启动时
 原本会在后台从 npm 仓库下载并安装插件依赖，能连上仓库时内存明显冲高、对话短暂无响应。npm 仓库走 443：模型服务在公网、
 出站策略因此放行 443 到公网（`0.0.0.0/0` 或按域名放行），或 Pod 配了出公网的代理时，就能连上，网络策略挡不住，所以以镜像里的
-这几个变量为准。我们不使用 opencode 插件，只用本地缓存、不联网，日志里每次启动会有一条 `background dependency install failed`，
-属正常。平台不要覆盖这几个变量。
+这几个变量为准。我们只用镜像里自带的本地插件（不依赖任何 npm 包，见下节），只用本地缓存、不联网，日志里每次启动会有一条
+`background dependency install failed`，属正常。平台不要覆盖这几个变量。
+
+## opencode 的行为调整与镜像核对（升级 opencode 时必须跑）
+
+**答完后的压缩不再自动续跑**（v1.5.9 起）：opencode 每一步结束都判一次上下文是否过了压缩阈值（上下文上限减输出上限），
+最终回答那一步也判；过了就把较早的对话压缩成摘要，原本还会再插一条英文的「Continue if you have next steps…」自动续跑一轮 ——
+模型已经答完时，这一轮要么多跑工具，要么反问「接下来要做什么」，像是在等人回答。opencode 没有单独关续跑的配置项
+（`compaction.auto=false` 会连压缩一起关掉），所以镜像里带一个本地插件 `/opt/agent/opencode-plugins/no-autocontinue.js`
+（归 root、只读，不依赖 npm），渲染进 `opencode.json` 的 `plugin`：只在「压缩前最后一条是已经答完的回答」时不续跑；回答到一半
+时触发的压缩、用户刚提的新问题照常续跑；模型服务报「输入超长」后的重试不受影响。压缩本身照常，长会话靠它。
+
+opencode 的文件日志（`opencode.log`）里能看出插件是否生效，搜 `gsdb-no-autocontinue`：每次启动一行 `loaded`；拦下一次答完后的
+续跑记 `skip`，照常续跑记 `keep`，插件出错记 `error`（出错时按 opencode 原来的做法续跑）。**启动后没有 `loaded` 就是插件没加载**
+—— opencode 加载插件失败时不在文件日志里留痕。
+
+这几项都依赖 opencode 1.18.27 的内部行为（插件钩子名带 experimental），**换 opencode 版本时下面三个核对脚本都要对新镜像跑一遍**，
+镜像构建后的发版自检也跑。三个都在镜像里起真的 opencode，不调真模型、不花钱：
+
+| 脚本 | 核对什么 |
+|---|---|
+| `scripts/check-opencode-permissions.py --image <镜像>` | 命令行与工具权限（见上文「工具权限」） |
+| `scripts/check-opencode-npm-offline.py --image <镜像>` | 运行时不联网安装插件依赖（上一节） |
+| `scripts/check-opencode-autocontinue.py --image <镜像>` | 答完后压缩不续跑、回答中途压缩照常续跑并答完、压缩后追问正常、插件归 root 且已加载 |
 
 ## 两个镜像的差异
 

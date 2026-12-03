@@ -1,0 +1,1530 @@
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index 22d4b74..b0c041e 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -52,2 +52,4 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
+ COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
++# opencode 插件(v1.5.9):答完后的压缩不再自动续跑。不依赖 npm;路径与 podctl.OPENCODE_PLUGINS 一致,下一行统一归 root、只读
++COPY docker/opencode-plugins/ /opt/agent/opencode-plugins/
+ # 权限按镜像统一:构建目录里的文件可能是 0600(编辑器 / sed -i 重写过),槽位 uid 2000+ 读不到就起不来
+diff --git a/docker/fdtree.py b/docker/fdtree.py
+index 63c4458..97fb391 100644
+--- a/docker/fdtree.py
++++ b/docker/fdtree.py
+@@ -382,5 +382,8 @@ def copy_tree(src_root_fd: int, dst_root_fd: int, *, stats: Stats,
+ def prune(root_fd: int, keep: Set[str], *, stats: Stats,
+-          protect: Optional[Callable[[str], bool]] = None) -> None:
+-    """删掉 root 下不在 keep 里的非目录条目(含链接本身,不跟随);protect 为真的跳过。目录保留。"""
+-    for rel, dfd, name, _st in walk(root_fd):
++          protect: Optional[Callable[[str], bool]] = None,
++          skip_dir: Optional[Callable[[str], bool]] = None) -> None:
++    """删掉 root 下不在 keep 里的非目录条目(含链接本身,不跟随);protect 为真的跳过。目录保留。
++    skip_dir(相对路径) 为真的子目录整个不进入(里面一个都不删):受保护的大目录不用逐个文件走一遍 ——
++    知识库的 docsets/(官方文档,上万个文件)在 NAS 上走一遍要几分钟(2026-12-03 现场发布超时)。"""
++    for rel, dfd, name, _st in walk(root_fd, skip_dir=skip_dir):
+         if rel in keep or (protect is not None and protect(rel)):
+diff --git a/docker/fuyao.py b/docker/fuyao.py
+index dba6ca7..558c618 100644
+--- a/docker/fuyao.py
++++ b/docker/fuyao.py
+@@ -20,2 +20,3 @@ from __future__ import annotations
+ import base64
++import contextlib
+ import json
+@@ -26,2 +27,3 @@ import subprocess
+ import sys
++import threading
+ import time
+@@ -218,4 +220,7 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+     _write(TOKEN_FILE, env["GSDB_SANDBOX_TOKEN"], 0o600)
++    # 工号与沙箱 ID(v1.5.9):后台同步据工号说清合并进来的是不是本人发布的(回执丢了 ≠ 别的管理员先发布了);
++    # gsdb-kb-admin status 也读这份 —— 以前没写,kb.py sync-check 的详情里工号、沙箱一直是「—」
+     _write(ROOT_ENV, env_file({"GSDB_STATE_URL": env["GSDB_STATE_URL"], "GSDB_CREDPROXY_URL": env["GSDB_CREDPROXY_URL"],
+                                "GSDB_KIND": kind, "GSDB_SANDBOX_TOKEN_FILE": TOKEN_FILE,
++                               "GSDB_USER_ID": env["GSDB_USER_ID"], "GSDB_SANDBOX_ID": env.get("GSDB_SANDBOX_ID", ""),
+                                "GSDB_AGENT_UID": str(uid), "GSDB_AGENT_GID": str(gid)}), 0o600)
+@@ -328,3 +333,4 @@ class _Loop:
+             self.last["kb"] = now                    # 失败了也等下一个周期再来,不每 5 秒重试一次大操作
+-            self._step("kb", self._kb)
++            with self._heartbeat():
++                self._step("kb", self._kb)
+         self.status.touch()                          # 状态文件的更新时间 = 同步进程还活着
+@@ -332,2 +338,22 @@ class _Loop:
+ 
++    @contextlib.contextmanager
++    def _heartbeat(self):
++        """知识库这一步可能等很久(发布等回包最多 10 分钟,见 kbsync.publish_timeout):期间另起一个线程照常报到、
++        续独占、刷新状态文件 —— 独占 90 秒没续就算过期,状态文件 5 分钟没动 kb.py health 就说「同步进程停了」(v1.5.9)。"""
++        stop = threading.Event()
++
++        def beat() -> None:
++            while not stop.wait(TICK_S):
++                self._step("lease", lambda: self._lease(time.time()))
++                self.status.touch()
++                self.status.write()
++
++        t = threading.Thread(target=beat, name="kb-heartbeat", daemon=True)
++        t.start()
++        try:
++            yield
++        finally:
++            stop.set()
++            t.join(timeout=2.0)                      # 心跳正卡在一次报到上也不等它:下一拍主循环照常报到
++
+     def _step(self, name: str, fn: Callable[[], None]) -> None:
+@@ -391,14 +417,22 @@ class _Loop:
+                 self.status.kb_done("refresh", got)
+-                log("已取到别的管理员发布的知识库 v%s(新取 %d、删除 %d)%s" % (got.get("version"), got.get("fetched", 0),
+-                                                              got.get("removed", 0), ";本地检索索引要重建" if got.get("reindex") else ""))
+-        merged = ""
+-        if out.get("merged"):
+-            merged = "(先合并了服务端的新内容 %d 轮%s)" % (out["merged"], ";%d 个文件两边都改过,用本环境的版本,服务端那份另存在 %s"
+-                                                     % (len(out["conflicts"]), out.get("conflict_dir")) if out.get("conflicts") else "")
++                log("已取到%s知识库 v%s(新取 %d、删除 %d)%s" % (
++                    syncstatus.source_text(got.get("merged_from"), self.status.me), got.get("version"), got.get("fetched", 0),
++                    got.get("removed", 0), ";本地检索索引要重建" if got.get("reindex") else ""))
++        self._log_publish(out)
++
++    def _log_publish(self, out: Mapping[str, object]) -> None:
++        """发布这一轮的结果写日志。合并进来的是谁发布的说清楚:全是本人 = 上次发布其实成功了、只是没收到回执(v1.5.9)。"""
++        extra = (";%d 个文件两边都改过,用本环境的版本,服务端那份另存在 %s" % (len(out["conflicts"]), out.get("conflict_dir"))
++                 if out.get("conflicts") else "")
+         if out.get("reindex"):
+-            merged += ";合并进来别人的内容后,本地检索索引要重建(kb.py index)"
++            extra += ";合并进来别处发布的内容后,本地检索索引要重建(kb.py index)"
++        note = ("(%s,合并 %d 轮)" % (syncstatus.merged_note(out.get("merged_from"), self.status.me), out["merged"])
++                if out.get("merged") else "")
+         if out.get("stale"):
+-            log("知识库发布晚了一步:别的管理员正在连续发布(服务端 v%s),已合并%s,下一轮再发" % (out.get("server_version"), merged))
++            log("知识库发布晚了一步:%s%s" % (syncstatus.stale_error(out.get("merged_from"), self.status.me), extra))
+         elif out.get("version") is not None:
+-            log("知识库已发布 v%s(写入 %d、删除 %d)%s" % (out["version"], out.get("published", 0), out.get("removed", 0), merged))
++            log("知识库已发布 v%s(写入 %d、删除 %d)%s%s" % (out["version"], out.get("published", 0), out.get("removed", 0),
++                                                    note, extra))
++        elif out.get("merged"):                      # 合并完没有别的要发(典型:上次发布其实成功了、只是没收到回执)
++            log("知识库已对齐到 v%s,本地没有别的改动要发布%s%s" % (out.get("at_version"), note, extra))
+         bad = int(out.get("skipped_names") or 0)
+@@ -420,3 +454,3 @@ def syncloop(env: Mapping[str, str] = os.environ, once: bool = False) -> int:
+     kind = env.get("GSDB_KIND", "runtime")
+-    status = syncstatus.Status(kind, clock=lambda: time.time(), log=log)
++    status = syncstatus.Status(kind, clock=lambda: time.time(), log=log, me=env.get("GSDB_USER_ID", ""))
+     status.resume()
+diff --git a/docker/kbsync.py b/docker/kbsync.py
+index 77e3f13..5652a9e 100644
+--- a/docker/kbsync.py
++++ b/docker/kbsync.py
+@@ -38,2 +38,29 @@ L0_FILE = "L0-总索引.md"
+ GENERATED_MARK = "> 由 `kb.py index` 生成,勿手工编辑"
++# 发布时等状态服务回包的上限(v1.5.9):以前是客户端统一的 120 秒。2026-12-03 现场客户端 15:19:32 超时,服务端
++# 15:20:30 才写完 v9 —— 回包丢了,下一轮 409、合并才对齐。服务端收完包之后还要清理(以前连 docsets/ 都逐个走一遍)、
++# 写版本;这里按包的大小放宽:至少 5 分钟,每 MB 再加 10 秒,最多 10 分钟。等待期间同步进程照常报到、续独占
++# (fuyao._Loop 的心跳),状态文件也照常刷新,不会被当成「同步进程停了」。
++PUBLISH_TIMEOUT_MIN_S = 300.0
++PUBLISH_TIMEOUT_PER_MB_S = 10.0
++PUBLISH_TIMEOUT_MAX_S = 600.0
++
++
++def publish_timeout(size: int) -> float:
++    """发布包 size 字节时等回包的上限(秒)。"""
++    return min(PUBLISH_TIMEOUT_MAX_S, PUBLISH_TIMEOUT_MIN_S + PUBLISH_TIMEOUT_PER_MB_S * max(0, size) / (1 << 20))
++
++
++def _publishers(server: dict, base: int, upto: int) -> dict:
++    """服务端 base 之后到 upto 的这几版各是谁发布的(状态服务的发布记录,只有导入环境拿得到)。
++    → {"base", "to", "users": 发布者工号(去重、按版本先后), "complete": 每一版都查得到};调用方据此说清是本人
++    (上次发布其实成功了、只是没收到回执)还是别的管理员先发布了。"""
++    by_v: Dict[int, str] = {}
++    for r in server.get("recent") or []:
++        try:
++            by_v[int(r.get("v"))] = str(r.get("user") or "")
++        except (TypeError, ValueError):
++            continue
++    users = [by_v.get(v, "") for v in range(base + 1, upto + 1)]
++    return {"base": base, "to": upto, "users": list(dict.fromkeys(u for u in users if u)),
++            "complete": bool(users) and all(users)}
+ 
+@@ -280,3 +307,4 @@ def _publish_once(client: Client, kfd: int, state_path: str) -> dict:
+         code, out = client.upload("POST", "/v1/kb/publish", tar_path,
+-                                  headers={HDR_KB_BASE: str(state.get("version", 0))})
++                                  headers={HDR_KB_BASE: str(state.get("version", 0))},
++                                  timeout_s=publish_timeout(os.path.getsize(tar_path)))
+     finally:
+@@ -309,2 +337,3 @@ def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tup
+             return {"skipped": "locked", "pending": n, "pending_files": files}
++        base0 = int(_read_json(state_path).get("version") or 0)
+         merges: List[dict] = []
+@@ -336,2 +365,6 @@ def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tup
+                 pass
++        if merges or out.get("stale"):
++            # 合并进来的(或仍晚一步时服务端已到的)那几版是谁发布的:全是本人 = 上次发布其实成功了、只是没收到回执
++            upto = int(((out.get("server") or {}).get("version") if out.get("stale") else merges[-1]["version"]) or 0)
++            out = dict(out, merged_from=_publishers(out.get("server") or {}, base0, upto))
+         return _with_reindex(out, state_path)
+@@ -357,5 +390,9 @@ def kb_refresh(client: Client, kb_dir: str, state_path: str, owner: Optional[Tup
+         man = _manifest(client)
+-        if int(man.get("version") or 0) == int(_read_json(state_path).get("version") or 0):
++        base0 = int(_read_json(state_path).get("version") or 0)
++        if int(man.get("version") or 0) == base0:
+             return {"skipped": "current", "version": man.get("version", 0), "server": _server_summary(man)}
+-        return _with_reindex(_merge(client, kb_dir, state_path, owner, man=man), state_path)
++        out = _merge(client, kb_dir, state_path, owner, man=man)
++        if not out.get("skipped"):
++            out = dict(out, merged_from=_publishers(out.get("server") or {}, base0, int(out.get("version") or 0)))
++        return _with_reindex(out, state_path)
+ 
+diff --git a/docker/opencode-plugins/no-autocontinue.js b/docker/opencode-plugins/no-autocontinue.js
+new file mode 100644
+index 0000000..2913add
+--- /dev/null
++++ b/docker/opencode-plugins/no-autocontinue.js
+@@ -0,0 +1,56 @@
++// 答完后的压缩不再自动续跑(v1.5.9)。随镜像装在 /opt/agent/opencode-plugins/(归 root、只读),
++// 由 podctl.render_opencode_config 写进 opencode.json 的 plugin 项;K8s 槽位、按需模式、鲲鹏沙箱都经它渲染。
++//
++// opencode 1.18.27:每一步结束都判一次上下文是否过了压缩阈值,最终回答那一步也判;过了就压缩,压缩完调
++// experimental.compaction.autocontinue,默认放行 → 插一条合成的用户消息「Continue if you have next steps…」再跑一轮。
++// 模型已经答完时,这一轮要么多跑工具,要么用 question 工具问「接下来做什么」(12-03 冒烟被判「在等人回答」)。
++// 这里只在「压缩前最后一条是已经答完的助手消息」时不续跑;回答到一半(上一步是工具调用)、用户刚提的新问题,
++// 一律照常续跑;模型服务报超长后的重放走的是另一条路,不经过这里。拿不到消息或出错时保持 opencode 默认(续跑)。
++//
++// 不依赖任何 npm 包(镜像里 npm 离线),也只导出一个插件函数(opencode 把每个导出都当插件加载)。
++// 日志标记:opencode.log(文件日志)里搜 gsdb-no-autocontinue ——
++//   loaded = 已加载(每次 opencode 启动一行);skip = 拦下了一次答完后的续跑;keep = 照常续跑;
++//   error = 钩子里出错、按默认续跑。
++//   启动后没有 loaded = 插件没加载:opencode 加载插件失败(如文件缺失)时**不在文件日志里留任何痕迹**(1.18.27 实测),
++//   只能靠有没有 loaded 判断。
++
++const SERVICE = "gsdb-no-autocontinue"
++const NOT_DONE = ["tool-calls", "unknown"]
++
++// 写进 opencode 自己的文件日志(opencode.log;实测它不记 service 字段,所以标记放进正文),同时打到 stderr(容器日志)
++function log(client, level, message) {
++  const line = `${SERVICE} ${message}`
++  try {
++    console.error(line)
++  } catch (_) {}
++  return Promise.resolve()
++    .then(() => client.app.log({ body: { service: SERVICE, level, message: line } }))
++    .catch(() => {})
++}
++
++// 压缩消息的前一条:已经给出最终回答的助手消息(finish 不是 tool-calls / unknown,也没报错)
++function finishedAnswerBefore(messages, compactionMessageId) {
++  const i = messages.findIndex((m) => m && m.info && m.info.id === compactionMessageId)
++  const prev = i > 0 ? messages[i - 1].info : undefined
++  const done = !!prev && prev.role === "assistant" && !!prev.finish && !NOT_DONE.includes(prev.finish) && !prev.error
++  return { done, prev: prev ? `${prev.role}/${prev.finish || "-"}` : "none" }
++}
++
++export const GsdbNoAutocontinueAfterAnswer = async ({ client, directory }) => {
++  void log(client, "info", "loaded")
++  return {
++    "experimental.compaction.autocontinue": async (input, output) => {
++      if (input.overflow) return
++      try {
++        const res = await client.session.messages({ path: { id: input.sessionID }, query: { directory } })
++        const { done, prev } = finishedAnswerBefore((res && res.data) || [], input.message && input.message.id)
++        if (done) output.enabled = false
++        await log(client, "info", (done ? "skip: 已给出最终回答,压缩后不续跑" : "keep: 照常续跑")
++          + ` session=${input.sessionID} prev=${prev}`)
++      } catch (e) {
++        await log(client, "error", "error: 出错,按默认续跑 " + (e && e.message ? e.message : String(e))
++          + ` session=${input.sessionID}`)
++      }
++    },
++  }
++}
+diff --git a/docker/opencode.jsonc.tmpl b/docker/opencode.jsonc.tmpl
+index fa380ae..b62ea01 100644
+--- a/docker/opencode.jsonc.tmpl
++++ b/docker/opencode.jsonc.tmpl
+@@ -9,2 +9,4 @@
+   "agent": { "compaction": { "prompt": "<opencode 内置压缩提示词原文 + 中文要求>" } },
++  // 答完后的压缩不再自动续跑:镜像里的本地插件(不依赖 npm),见 docker/opencode-plugins/no-autocontinue.js
++  "plugin": ["file:///opt/agent/opencode-plugins/no-autocontinue.js"],
+   "provider": {
+diff --git a/docker/podctl.py b/docker/podctl.py
+index 03739b8..a1f46aa 100644
+--- a/docker/podctl.py
++++ b/docker/podctl.py
+@@ -162,2 +162,6 @@ _COMPACTION_PROMPT_ZH = ("对话是中文时，摘要一律用简体中文写；
+ COMPACTION_PROMPT = _COMPACTION_PROMPT_BUILTIN + "\n" + _COMPACTION_PROMPT_ZH + "\n"
++# 答完后的压缩不再自动续跑(v1.5.9):opencode 1.18.27 压缩完默认插一条「Continue if you have next steps…」再跑一轮,
++# 没有配置开关,只能用插件钩子 experimental.compaction.autocontinue 关。插件不依赖 npm,随镜像装在下面这个路径
++# (归 root、只读,模型改不了);不用配置目录里的 plugin/ 自动发现 —— 那个目录对槽位用户可写。逻辑与日志标记见插件文件。
++OPENCODE_PLUGINS = ("file:///opt/agent/opencode-plugins/no-autocontinue.js",)
+ 
+@@ -283,2 +287,3 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
+         "agent": {"compaction": {"prompt": COMPACTION_PROMPT}},   # 压缩摘要用中文写(见 COMPACTION_PROMPT)
++        "plugin": list(OPENCODE_PLUGINS),                 # 答完后的压缩不再自动续跑(见 OPENCODE_PLUGINS)
+         "provider": {
+diff --git a/docker/remotesync.py b/docker/remotesync.py
+index 1bbde90..d2fd4ab 100644
+--- a/docker/remotesync.py
++++ b/docker/remotesync.py
+@@ -101,4 +101,5 @@ class Client:
+ 
+-    def _open(self, method: str, path: str, body=None, headers=None, length: Optional[int] = None):
+-        conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout_s)
++    def _open(self, method: str, path: str, body=None, headers=None, length: Optional[int] = None,
++              timeout_s: Optional[float] = None):
++        conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout_s or self.timeout_s)
+         h = self._headers(headers)
+@@ -134,3 +135,5 @@ class Client:
+ 
+-    def upload(self, method: str, path: str, file_path: str, headers: Optional[Dict[str, str]] = None) -> Tuple[int, dict]:
++    def upload(self, method: str, path: str, file_path: str, headers: Optional[Dict[str, str]] = None,
++               timeout_s: Optional[float] = None) -> Tuple[int, dict]:
++        """timeout_s:这一次的等待上限(发布知识库按包大小放宽,见 kbsync.publish_timeout);不给就用客户端默认的。"""
+         size = os.path.getsize(file_path)
+@@ -138,3 +141,3 @@ class Client:
+             conn, resp = self._open(method, path, body=f, headers=dict(headers or {}, **{"Content-Type": "application/x-tar"}),
+-                                    length=size)
++                                    length=size, timeout_s=timeout_s)
+         try:
+diff --git a/docker/statesvc.py b/docker/statesvc.py
+index 6ae884e..3923dc7 100644
+--- a/docker/statesvc.py
++++ b/docker/statesvc.py
+@@ -381,6 +381,10 @@ class Service:
+     def kb_publish(self, c: sbxtoken.Claims, base: int, body) -> Tuple[int, dict]:
+-        """base:发布者手上那份的版本(请求头)。**先核对再写**:别的管理员已经先发布了就一个文件都不写。"""
++        """base:发布者手上那份的版本(请求头)。**先核对再写**:别的管理员已经先发布了就一个文件都不写。
++        每次发布记一行用时(等锁、收包写入、清理;v1.5.9):2026-12-03 现场客户端等了 120 秒超时,服务端又过了一分钟
++        才写完 —— 以前日志里看不出时间花在哪。清理不再逐个走 docsets/(受保护,本来一个都不删)。"""
+         if c.kind != "kb-import":
+             return 403, {"error": "只有知识库导入环境能发布知识库"}
++        t0 = time.monotonic()
+         with self._kb_lock:
++            t_lock = time.monotonic()
+             kfd = self.kb_fd()
+@@ -389,2 +393,3 @@ class Service:
+                 if base != cur:
++                    self.log("状态服务:%s 发布知识库被拒(手上 v%d,已是 v%d;等锁 %.1f 秒)" % (c.user_id, base, cur, t_lock - t0))
+                     return 409, {"reason": "stale", "version": cur}
+@@ -396,2 +401,3 @@ class Service:
+                     return 400, {"error": str(exc)}
++                t_unpack = time.monotonic()
+                 meta = res.meta.get("publish.json") or {}
+@@ -400,3 +406,4 @@ class Service:
+                 fdtree.prune(kfd, keep | set(res.written), stats=st,
+-                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG))
++                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG),
++                             skip_dir=lambda rel: rel == KB_DOCSETS)
+                 new = cur + 1
+@@ -404,4 +411,9 @@ class Service:
+                 self._note_publish(kfd, c, new, len(res.written), st.deleted)
+-                self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d)" % (c.user_id, new, len(res.written), st.deleted))
+-                return 200, {"version": new, "written": len(res.written), "deleted": st.deleted}
++                t_end = time.monotonic()
++                took = {"lock_s": round(t_lock - t0, 1), "write_s": round(t_unpack - t_lock, 1),
++                        "prune_s": round(t_end - t_unpack, 1), "total_s": round(t_end - t0, 1)}
++                self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d;等锁 %.1f 秒、收包写入 %.1f 秒、清理 %.1f 秒,共 %.1f 秒)"
++                         % (c.user_id, new, len(res.written), st.deleted, took["lock_s"], took["write_s"], took["prune_s"],
++                            took["total_s"]))
++                return 200, {"version": new, "written": len(res.written), "deleted": st.deleted, "took": took}
+             finally:
+diff --git a/docker/syncstatus.py b/docker/syncstatus.py
+index 692596d..99328ec 100644
+--- a/docker/syncstatus.py
++++ b/docker/syncstatus.py
+@@ -20,3 +20,4 @@
+ kb 里另有:server(已发布那份的摘要:version、published_at、counts 各目录文件数、recent 最近几次发布的工号与版本)、
+-pending_files(没发布出去的文件,最多 50 个)、requested_at / served_at(kb.py sync-now 的请求与受理时刻)。
++pending_files(没发布出去的文件,最多 50 个)、requested_at / served_at(kb.py sync-now 的请求与受理时刻)、
++merged_from(这一轮合并进来的是谁发布的:base、to、users、complete、origin;v1.5.9)。
+ result:published / merged(合并后发布)/ unchanged / refreshed(没有要发的,取到了别人发布的)/
+@@ -24,2 +25,4 @@ result:published / merged(合并后发布)/ unchanged / refreshed(没有要发
+ reindex_since:合并进来别人内容的时刻;本地检索索引(index/state.json)比它旧就提示重建。
++origin:self(合并进来的那几版全是本人发布的 = 本环境上次发布其实成功了、只是没收到回执;2026-12-03 现场
++       发布超时之后被说成「别的管理员先发布了」)/ others / ""(发布记录不全,说不清)。
+ """
+@@ -30,2 +33,3 @@ import json
+ import os
++import threading
+ import time
+@@ -62,2 +66,42 @@ def brief(exc: BaseException) -> str:
+ 
++def origin(merged_from: Optional[Mapping[str, object]], me: str) -> str:
++    """合并进来的那几版是谁发布的:self / others / ""(说不清)。判断只看状态服务的发布记录里的工号。"""
++    if not merged_from or not merged_from.get("complete") or not me:
++        return ""                                 # 记录不全、或不知道本人是谁:不下结论
++    return "self" if list(merged_from.get("users") or []) == [me] else "others"
++
++
++def _others(mf: Mapping[str, object], me: str) -> str:
++    return "、".join(u for u in mf.get("users") or [] if u != me)
++
++
++def merged_note(merged_from: Optional[Mapping[str, object]], me: str) -> str:
++    """一句话说清合并进来的是什么(日志用;agent 侧 agent/common/kb/syncstatus.py 有同样说法的一份)。"""
++    mf = merged_from or {}
++    who = origin(mf, me)
++    if who == "self":
++        return "本环境上次发布其实已经成功(v%s),只是没收到回执" % mf.get("to")
++    if who == "others":
++        return "先合并了 %s 发布的新内容(到 v%s)" % (_others(mf, me), mf.get("to"))
++    return "先合并了服务端的新内容" + ("(到 v%s)" % mf["to"] if mf.get("to") else "")
++
++
++def source_text(merged_from: Optional[Mapping[str, object]], me: str) -> str:
++    """取回的新内容是谁发布的(日志用)。"""
++    mf = merged_from or {}
++    who = origin(mf, me)
++    return {"self": "本人在别处发布的", "others": "%s 发布的" % _others(mf, me)}.get(who, "别处发布的")
++
++
++def stale_error(merged_from: Optional[Mapping[str, object]], me: str) -> str:
++    """合并了几轮仍晚一步(stale)时状态文件里的原因。"""
++    mf = merged_from or {}
++    who = origin(mf, me)
++    if who == "self":
++        return "服务端的新版本(v%s)是本环境自己发布的、只是没收到回执,已对齐,下一轮再发" % mf.get("to")
++    if who == "others":
++        return "别的管理员 %s 正在连续发布(服务端已到 v%s),已合并,下一轮再发" % (_others(mf, me), mf.get("to"))
++    return "服务端版本一直在变,已合并,下一轮再发"
++
++
+ def _result(op: str, out: Mapping[str, object]) -> str:
+@@ -75,8 +119,11 @@ def _result(op: str, out: Mapping[str, object]) -> str:
+ class Status:
+-    """内存里的一份,每次变化写盘。每次更新都换一个新字典,不在原字典上改。"""
++    """内存里的一份,每次变化写盘。每次更新都换一个新字典,不在原字典上改。
++    me:本人工号(说清合并进来的是不是自己发布的)。发布等回包时另有心跳线程刷新(fuyao._Loop),更新与写盘都在锁里。"""
+ 
+-    def __init__(self, kind: str, clock: Callable[[], float] = time.time, log: Callable[[str], None] = print):
+-        self.clock, self.log = clock, log
++    def __init__(self, kind: str, clock: Callable[[], float] = time.time, log: Callable[[str], None] = print,
++                 me: str = ""):
++        self.clock, self.log, self.me = clock, log, me
+         self.data = {"v": SCHEMA, "kind": kind, "updated_at": 0.0, "kb": {}, "lease": "held", "writeback": {}, "history": []}
+         self._warned = False
++        self._lock = threading.RLock()
+ 
+@@ -94,3 +141,4 @@ class Status:
+     def _with(self, **kw) -> None:
+-        self.data = dict(self.data, updated_at=self.clock(), **kw)
++        with self._lock:
++            self.data = dict(self.data, updated_at=self.clock(), **kw)
+ 
+@@ -99,2 +147,4 @@ class Status:
+         ev["server_version"] = (kb.get("server") or {}).get("version")
++        if kb.get("merged_from"):
++            ev["merged_from"] = kb["merged_from"]
+         return (list(self.data.get("history") or []) + [ev])[-HISTORY:]
+@@ -102,2 +152,6 @@ class Status:
+     def kb_done(self, op: str, out: Mapping[str, object]) -> None:
++        with self._lock:
++            self._kb_done(op, out)
++
++    def _kb_done(self, op: str, out: Mapping[str, object]) -> None:
+         now, prev = self.clock(), self.data["kb"]
+@@ -105,2 +159,3 @@ class Status:
+         ok = result != "stale"
++        mf = out.get("merged_from")
+         kb = dict(prev, op=op, at=now, result=result, ok=ok,
+@@ -108,3 +163,4 @@ class Status:
+                   skipped_names=int(out.get("skipped_names") or 0),
+-                  file_errors=int(out.get("failed") or 0) if op == "pull" else 0)
++                  file_errors=int(out.get("failed") or 0) if op == "pull" else 0,
++                  merged_from=dict(mf, origin=origin(mf, self.me)) if mf else None)   # 每一轮重写,不沿用上一轮的
+         if out.get("version") is not None:
+@@ -120,3 +176,3 @@ class Status:
+         else:
+-            kb.update(error="别的管理员正在连续发布,已合并,下一轮再发", fails=int(prev.get("fails") or 0) + 1,
++            kb.update(error=stale_error(mf, self.me), fails=int(prev.get("fails") or 0) + 1,
+                       since=prev.get("since") or now)
+@@ -133,8 +189,9 @@ class Status:
+     def kb_failed(self, op: str, exc: BaseException, pending: Optional[tuple] = None) -> None:
+-        now, prev = self.clock(), self.data["kb"]
+-        kb = dict(prev, op=op, at=now, result="failed", ok=False, error=brief(exc),
+-                  fails=int(prev.get("fails") or 0) + 1, since=prev.get("since") or now)
+-        if pending is not None:
+-            kb.update(pending=pending[0], pending_files=list(pending[1]))
+-        self._with(kb=kb, history=self._event(kb))
++        with self._lock:
++            now, prev = self.clock(), self.data["kb"]
++            kb = dict(prev, op=op, at=now, result="failed", ok=False, error=brief(exc),
++                      fails=int(prev.get("fails") or 0) + 1, since=prev.get("since") or now, merged_from=None)
++            if pending is not None:
++                kb.update(pending=pending[0], pending_files=list(pending[1]))
++            self._with(kb=kb, history=self._event(kb))
+ 
+@@ -142,3 +199,4 @@ class Status:
+         """没有发布 / 合并、只看了一眼服务端清单(导入环境本地没改动时):记下已发布那份的样子,不进历史。"""
+-        self._with(kb=dict(self.data["kb"], server=dict(summary)))
++        with self._lock:
++            self._with(kb=dict(self.data["kb"], server=dict(summary)))
+ 
+@@ -146,3 +204,4 @@ class Status:
+         """kb.py sync-now 的请求被受理了(这一拍马上同步);kb.py sync-now 等 kb.at 晚于它就是做完了。"""
+-        self._with(kb=dict(self.data["kb"], served_at=self.clock()))
++        with self._lock:
++            self._with(kb=dict(self.data["kb"], served_at=self.clock()))
+ 
+@@ -162,2 +221,6 @@ class Status:
+         """原子写(按目录描述符,目录与文件都不跟随链接)。写不成只记一次日志,不影响同步本身。"""
++        with self._lock:
++            return self._write(where)
++
++    def _write(self, where: Optional[str]) -> bool:
+         target = where or path()
+diff --git a/docker/tests/test_fdtree_units.py b/docker/tests/test_fdtree_units.py
+index c97b505..de18d5c 100644
+--- a/docker/tests/test_fdtree_units.py
++++ b/docker/tests/test_fdtree_units.py
+@@ -218,2 +218,18 @@ def test_prune_removes_unkept_files_and_links_but_never_follows_them(roots):
+ 
++def test_prune_does_not_even_enter_a_skipped_directory(roots):
++    """v1.5.9:知识库发布时 docsets/(上万个受保护的文件)不再逐个走一遍 —— 进不去的目录也不该挡住发布。"""
++    _src, dst, _other, _s, d = roots
++    (dst / "docsets" / "G1").mkdir(parents=True)
++    (dst / "docsets" / "G1" / "a.md").write_bytes(b"x")
++    (dst / "gone").write_bytes(b"g")
++    os.chmod(dst / "docsets", 0)
++    try:
++        stats = fdtree.Stats()
++        fdtree.prune(d, set(), stats=stats, skip_dir=lambda rel: rel == "docsets")
++        assert stats.deleted == 1 and not (dst / "gone").exists()
++    finally:
++        os.chmod(dst / "docsets", 0o755)
++    assert (dst / "docsets" / "G1" / "a.md").exists()
++
++
+ # --- 小文件 -------------------------------------------------------------------
+diff --git a/docker/tests/test_kbsync_units.py b/docker/tests/test_kbsync_units.py
+index dc10434..3dcd58d 100644
+--- a/docker/tests/test_kbsync_units.py
++++ b/docker/tests/test_kbsync_units.py
+@@ -797 +797,124 @@ def test_sync_check_on_the_diagnosis_side_shows_it_lagging_behind(diag, monkeypa
+     assert "发布记录" not in text, "诊断环境看不到是谁发布的"
++
++
++# ---------------------------------------------------------------- v1.5.9:回执丢了不怪别人;连续被拒说清;等回包时照常报到
++
++def _logs(monkeypatch):
++    got = []
++    monkeypatch.setattr(fuyao, "log", got.append)
++    return got
++
++
++def _health(status_dir):
++    sys.path.insert(0, str(_ROOT / "agent"))
++    from common.kb import syncstatus as reader
++    return reader.health_lines(reader.load(str(status_dir / "kb-sync.json")))[0]
++
++
++def test_a_lost_receipt_is_called_this_environments_own_publish_in_status_health_check_and_log(sandbox, status_dir,
++                                                                                                monkeypatch):
++    """2026-12-03 现场:发布等回包超时,服务端随后写成了 v9;下一轮 409、合并 —— 以前状态、日志都说「别的管理员先发布了」。"""
++    root, data, _units, _up, _env = sandbox
++    logs = _logs(monkeypatch)
++    real = rs.Client.upload
++
++    def drop_reply(self, *a, **k):
++        real(self, *a, **k)                                  # 服务端写成了
++        raise rs.StateError("读应答超时", brief="连不上状态服务")
++    (data / "kb" / "cases" / "c9.md").write_text("新案例", encoding="utf-8")
++    monkeypatch.setattr(rs.Client, "upload", drop_reply)
++    assert _once() == 0
++    monkeypatch.setattr(rs.Client, "upload", real)
++    assert _once() == 0                                      # 本地没有别的改动:对齐到 v1 就完了
++    kb = _status(status_dir)["kb"]
++    assert kb["result"] == "unchanged" and kb["version"] == 1
++    assert kb["merged_from"] == {"base": 0, "to": 1, "users": ["u2001"], "complete": True, "origin": "self"}
++    assert "本环境上次发布其实已经成功(v1),只是没收到回执" in _health(status_dir)
++    assert any("知识库已对齐到 v1,本地没有别的改动要发布(本环境上次发布其实已经成功(v1),只是没收到回执" in m for m in logs)
++    # 再来一次,这回丢了回执之后又导入了新的:合并对齐、再把新的发出去
++    (data / "kb" / "cases" / "c10.md").write_text("第二批", encoding="utf-8")
++    monkeypatch.setattr(rs.Client, "upload", drop_reply)
++    assert _once() == 0
++    monkeypatch.setattr(rs.Client, "upload", real)
++    (data / "kb" / "cases" / "c11.md").write_text("回执丢了之后又导入的", encoding="utf-8")
++    assert _once() == 0
++    kb = _status(status_dir)["kb"]
++    assert kb["result"] == "merged" and kb["version"] == 3 and kb["merged_from"]["origin"] == "self"
++    assert "已发布 v3(本环境上次发布其实已经成功(v2),只是没收到回执)" in _health(status_dir)
++    assert _nas(root, "cases/c11.md") == "回执丢了之后又导入的" and not (root / "kb" / "inbox" / "sync-conflicts").exists()
++    _code, text, _concl = _check(data / "kb", status_dir)
++    assert "本环境上次发布其实已经成功(v2),只是没收到回执" in text
++    for said in [text, _health(status_dir)] + logs:
++        assert "别的管理员" not in said and "别人" not in said, said
++
++
++def test_another_admins_publish_is_named_in_the_log_and_the_status(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    logs = _logs(monkeypatch)
++    other = Box(sandbox_base(root), root.parent, "u0099", "u0099")
++    other.pull()
++    _step(other, ["wiki/w1.md"])
++    (data / "kb" / "cases" / "mine.md").write_text("本沙箱导入的案例", encoding="utf-8")
++    assert _once() == 0
++    kb = _status(status_dir)["kb"]
++    assert kb["result"] == "merged" and kb["merged_from"]["origin"] == "others" and kb["merged_from"]["users"] == ["u0099"]
++    assert "先合并了别的管理员 u0099 发布的新内容(到 v1)" in _health(status_dir)
++    assert any("先合并了 u0099 发布的新内容(到 v1)" in m for m in logs)
++
++
++def test_rejected_round_after_round_stops_saying_nothing_needs_doing(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    other = Box(sandbox_base(root), root.parent, "u0099", "u0099")
++    other.pull()
++    real_merge = kbsync._merge
++
++    def merge_then_other_publishes(*a, **k):                # 另一位一刻不停地发布:每次合并完,他又发了一版
++        got = real_merge(*a, **k)
++        _step(other, ["wiki/w%d.md" % time.time_ns()])
++        return got
++    monkeypatch.setattr(kbsync, "_merge", merge_then_other_publishes)
++    monkeypatch.setattr(kbsync, "PUBLISH_TRIES", 1)
++    _step(other, ["wiki/first.md"])
++    (data / "kb" / "cases" / "mine.md").write_text("本沙箱导入的案例", encoding="utf-8")
++    for n in range(1, 6):
++        assert _once() == 0
++        _code, _text, concl = _check(data / "kb", status_dir)
++        if n < 5:
++            assert "不用动手" in concl and "第 %d 轮" % n in concl
++    kb = _status(status_dir)["kb"]
++    assert kb["result"] == "stale" and kb["fails"] == 5 and "u0099 正在连续发布" in kb["error"]
++    assert "发布连续 5 轮被拒" in concl and "自动合并没追上" in concl and "不用动手" not in concl
++    assert "kb.py sync-now" in concl and "请他先停一下导入" in concl
++    assert "⚠ 连续 5 轮发布被拒" in _health(status_dir)
++
++
++def test_while_waiting_for_a_slow_publish_the_loop_keeps_reporting_in(sandbox, status_dir, monkeypatch):
++    """发布等回包最多 10 分钟:期间照常报到、续独占(状态服务 90 秒没续就算过期)、刷新状态文件(5 分钟没动就算停了)。"""
++    monkeypatch.setattr(fuyao, "TICK_S", 0.05)
++    hellos = []
++    real_hello = fuyao.rs.hello
++    monkeypatch.setattr(fuyao.rs, "hello", lambda c: (hellos.append(1), real_hello(c))[1])
++    seen = {}
++
++    def slow_publish(*a, **k):
++        before = _status(status_dir)["updated_at"]
++        time.sleep(0.8)
++        seen.update(hellos=len(hellos), fresher=_status(status_dir)["updated_at"] - before)
++        return {"skipped": "unchanged", "pending": 0, "pending_files": []}
++    monkeypatch.setattr(fuyao.rs, "kb_publish", slow_publish)
++    monkeypatch.setattr(fuyao.rs, "kb_refresh", lambda *a, **k: {"skipped": "current"})
++    assert _once() == 0
++    assert seen["hellos"] >= 5 and seen["fresher"] > 0.3, seen
++
++
++def test_the_publish_waits_longer_for_bigger_packages(nas, monkeypatch):
++    assert kbsync.publish_timeout(0) == 300 and kbsync.publish_timeout(10 << 20) == 400
++    assert kbsync.publish_timeout(1 << 30) == kbsync.PUBLISH_TIMEOUT_MAX_S == 600
++    root, base, tmp = nas
++    a = Box(base, tmp, "a", "u2001")
++    a.pull()
++    a.write("cases/a.md", "新案例")
++    seen = []
++    real = rs.Client.upload
++    monkeypatch.setattr(rs.Client, "upload", lambda self, *x, **k: (seen.append(k.get("timeout_s")), real(self, *x, **k))[1])
++    assert a.publish()["version"] == 1 and seen and 300 <= seen[0] < 301
+diff --git a/docker/tests/test_opencode_autocontinue_units.py b/docker/tests/test_opencode_autocontinue_units.py
+new file mode 100644
+index 0000000..df9228f
+--- /dev/null
++++ b/docker/tests/test_opencode_autocontinue_units.py
+@@ -0,0 +1,68 @@
++"""答完后的压缩不再自动续跑(2026-12-03,v1.5.9)。
++
++opencode 1.18.27 每一步结束都判一次上下文是否过了压缩阈值(最终回答那一步也判),压缩完默认插一条合成的
++「Continue if you have next steps…」再跑一轮;模型已经答完时多跑工具或用 question 工具提问(冒烟被判「在等人回答」)。
++没有配置开关(compaction.auto=false 会连压缩一起关掉),用镜像里的本地插件钩子 experimental.compaction.autocontinue
++只在「压缩前最后一条是已答完的助手消息」时不续跑。真 opencode 的行为由 scripts/check-opencode-autocontinue.py 核对。
++"""
++import pathlib
++import re
++import sys
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++
++import podctl  # noqa: E402
++
++_ENV = {"MODEL_PROXY_URL": "http://127.0.0.1:4099/model", "MODEL_ID": "m"}
++_PLUGIN_DIR = "/opt/agent/opencode-plugins/"
++_SRC = _ROOT / "docker" / "opencode-plugins" / "no-autocontinue.js"
++
++
++@pytest.mark.parametrize("role", ["runtime", "kb-import"])
++def test_every_rendered_config_loads_the_plugin_from_the_image(role):
++    """三条启动路径(K8s 槽位 slotrun、按需模式与鲲鹏沙箱的 entrypoint.sh)都经 podctl 渲染 opencode.json。"""
++    cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE=role))
++    assert cfg["plugin"] == list(podctl.OPENCODE_PLUGINS) == ["file://" + _PLUGIN_DIR + _SRC.name]
++
++
++def test_the_plugin_is_an_image_file_owned_by_root_not_the_writable_config_dir():
++    """插件按绝对路径从 /opt/agent 加载:那里归 root、只读;配置目录对槽位用户可写,不用它的 plugin/ 自动发现。"""
++    lines = [ln.strip() for ln in (_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8").splitlines()]
++    base_end = next(i for i, ln in enumerate(lines) if ln.startswith("FROM ") and i > 0 and " AS base" not in ln)
++    copy = [i for i, ln in enumerate(lines[:base_end]) if ln.startswith("COPY docker/opencode-plugins/ " + _PLUGIN_DIR)]
++    chown = [i for i, ln in enumerate(lines[:base_end]) if "chown -R root:root /opt/agent" in ln and "go-w" in ln]
++    assert len(copy) == 1 and chown and copy[0] < chown[0], "COPY 要在 base 阶段、统一归 root 的那条 RUN 之前"
++    assert _SRC.is_file()
++    for spec in podctl.OPENCODE_PLUGINS:
++        assert spec.startswith("file://" + _PLUGIN_DIR) and (_ROOT / "docker" / "opencode-plugins" / spec.rsplit("/", 1)[1]).is_file()
++
++
++def test_the_plugin_only_stops_the_continue_after_a_finished_answer():
++    src = _SRC.read_text(encoding="utf-8")
++    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
++    assert '"experimental.compaction.autocontinue"' in code
++    assert "if (input.overflow) return" in code, "模型服务报超长后的重放不管"
++    assert re.search(r'NOT_DONE\s*=\s*\["tool-calls",\s*"unknown"\]', code), "回答到一半(上一步是工具调用)照常续跑"
++    assert 'prev.role === "assistant"' in code and "!prev.error" in code
++    assert "if (done) output.enabled = false" in code and code.count("output.enabled") == 1, "只在答完时关,别的情况不碰"
++
++
++def test_the_plugin_has_no_dependencies_and_exports_a_single_plugin():
++    """镜像里 npm 离线:不能 import 任何包。opencode 把模块的每个导出都当插件加载,只能导出插件函数本身。"""
++    code = "\n".join(ln for ln in _SRC.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("//"))
++    assert not re.search(r"^\s*import\s|\brequire\(|\bimport\(", code, re.M)
++    assert len(re.findall(r"^export\s", code, re.M)) == 1
++
++
++def test_the_plugin_leaves_searchable_marks_in_the_opencode_log():
++    """现场从 opencode.log 判断插件是否生效:loaded / skip / keep / error 都带 gsdb-no-autocontinue。"""
++    src = _SRC.read_text(encoding="utf-8")
++    assert 'const SERVICE = "gsdb-no-autocontinue"' in src and "client.app.log" in src
++    # opencode 1.18.27 的文件日志不记 service 字段(实测),标记要放进正文
++    assert "const line = `${SERVICE} ${message}`" in src and "message: line" in src
++    for mark in ('"loaded"', '"skip: ', '"keep: ', '"error: '):
++        assert mark in src, mark
++    assert re.search(r"catch \(e\) \{\s*await log\(client, \"error\"", src), "出错要留一行再按默认续跑"
+diff --git a/docker/tests/test_statesvc_units.py b/docker/tests/test_statesvc_units.py
+index 8d38908..f179216 100644
+--- a/docker/tests/test_statesvc_units.py
++++ b/docker/tests/test_statesvc_units.py
+@@ -273,2 +273,39 @@ def test_only_the_import_environment_publishes_and_a_stale_base_writes_nothing(s
+ 
++def test_a_publish_logs_where_the_time_went_and_skips_the_docsets(tmp_path):
++    """v1.5.9:2026-12-03 现场客户端等了 120 秒超时,服务端又过了一分钟才写完 v9 —— 日志里要看得出时间花在哪
++    (等锁、收包写入、清理);清理不再进 docsets/(上万个受保护的官方文档):这里把它设成进不去,发布照样成。"""
++    nas = tmp_path / "nas"
++    kb = _seed_kb(nas)
++    logs = []
++    s = statesvc.Service(str(nas), KEY, log=logs.append)
++    srv = statesvc.ThreadingHTTPServer(("127.0.0.1", 0), statesvc.handler(s))
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    try:
++        imp = client("http://127.0.0.1:%d" % srv.server_address[1], "sbx-i", "u2001", "kb-import")
++        local, state = tmp_path / "ikb", str(tmp_path / "ikb-state.json")
++        rs.kb_pull(imp, str(local), state, writable_by=(os.getuid(), os.getgid()))
++        (local / "cases" / "c3.md").write_text("新案例")
++        os.chmod(kb / "docsets", 0)
++        try:
++            out = rs.kb_publish(imp, str(local), state)
++        finally:
++            os.chmod(kb / "docsets", 0o755)
++        assert out["version"] == 1 and (kb / "docsets" / "G1" / "a.md").exists()
++        line = next(m for m in logs if "发布知识库 v1" in m)
++        assert "u2001" in line and "等锁" in line and "收包写入" in line and "清理" in line and line.endswith("秒)")
++        (local / "cases" / "c4.md").write_text("再来一个")
++        with open(state, encoding="utf-8") as f:
++            st = json.load(f)
++        with open(state, "w", encoding="utf-8") as f:
++            json.dump(dict(st, version=0), f)                     # 手上那份「过期」了:被拒也记一行
++        p = tmp_path / "late.tar"
++        with tarfile.open(p, "w"):
++            pass
++        assert imp.upload("POST", "/v1/kb/publish", str(p), headers={rs.HDR_KB_BASE: "0"})[0] == 409
++        assert any("发布知识库被拒(手上 v0,已是 v1" in m for m in logs)
++    finally:
++        srv.shutdown()
++        srv.server_close()
++
++
+ def test_docker_and_gateway_sandbox_token_modules_are_identical():
+diff --git a/gateway/compaction_view.py b/gateway/compaction_view.py
+new file mode 100644
+index 0000000..bfc93fd
+--- /dev/null
++++ b/gateway/compaction_view.py
+@@ -0,0 +1,28 @@
++"""对话页不显示压缩摘要(v1.5.9):转发对话页时注入 static/compaction-view.js 的引用,脚本由网关自己出。
++
++会话较长时 opencode 把较早的部分压缩成摘要,网页在「会话已压缩」分隔线下面把摘要当成一段助手回复显示。摘要是给模型看的,
++脚本把它藏起来,分隔线保留;认不出(opencode 改版)就什么都不做。认法与实测见脚本开头的注释。
++
++压缩后 opencode 原本还会插一条英文的「Continue if you have next steps…」自动续跑:网页本来就不显示这条合成消息,
++答完后的续跑也已由镜像里的插件关掉(docker/opencode-plugins/no-autocontinue.js),这里不用管。
++
++注入的位置、条件与老浏览器兼容补丁相同(gateway/legacy.py 的 ``inject``:只改对话路由上 GET 200 的未压缩 HTML,
++同源外链,CSP 不动),诊断环境与导入环境的对话页都插。关:``GATEWAY_HIDE_COMPACTION_SUMMARY=0``(默认开)。
++"""
++from __future__ import annotations
++
++import pathlib
++from typing import Optional
++
++SCRIPT_PATH = "/__agent/compaction-view.js"
++TAG = ('<script src="%s"></script>' % SCRIPT_PATH).encode("ascii")
++_SCRIPT_FILE = pathlib.Path(__file__).with_name("static") / "compaction-view.js"
++_script_cache: Optional[bytes] = None
++
++
++def script() -> bytes:
++    """脚本内容(读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
++    global _script_cache
++    if _script_cache is None:
++        _script_cache = _SCRIPT_FILE.read_bytes()
++    return _script_cache
+diff --git a/gateway/config.py b/gateway/config.py
+index 4033358..61a46ff 100644
+--- a/gateway/config.py
++++ b/gateway/config.py
+@@ -112,2 +112,4 @@ class Config:
+     legacy_compat: bool = True
++    # 对话页不显示压缩摘要(gateway/compaction_view.py;v1.5.9)。默认开;认不出 opencode 网页结构时脚本什么都不做
++    hide_compaction_summary: bool = True
+ 
+@@ -218,2 +220,5 @@ def load(env: Mapping[str, str]) -> Config:
+         raise ConfigError("GATEWAY_LEGACY_COMPAT=%r 不认识,只能是 1 / 0" % compat)
++    hide_summary = (env.get("GATEWAY_HIDE_COMPACTION_SUMMARY") or "1").strip().lower()
++    if hide_summary not in ("1", "0", "true", "false", "yes", "no"):
++        raise ConfigError("GATEWAY_HIDE_COMPACTION_SUMMARY=%r 不认识,只能是 1 / 0" % hide_summary)
+     product = (env.get("GATEWAY_PRODUCT_NAME") or "").strip() or DEFAULT_PRODUCT_NAME
+@@ -252,2 +257,3 @@ def load(env: Mapping[str, str]) -> Config:
+         legacy_compat=compat in ("1", "true", "yes"),
++        hide_compaction_summary=hide_summary in ("1", "true", "yes"),
+         **fy,
+diff --git a/gateway/legacy.py b/gateway/legacy.py
+index 5ceb6e1..3d7763a 100644
+--- a/gateway/legacy.py
++++ b/gateway/legacy.py
+@@ -18,2 +18,5 @@ v1.5.6 起同一处还给**知识库导入环境**的对话页插「上传文件
+ ``inject`` 收一组标签,按顺序插在同一个位置,兼容补丁在前。
++
++v1.5.9 起补丁由两个文件按顺序拼成、同一个地址发出:static/legacy-compat.js(样式与 JS 接口)、
++static/legacy-emoji.js(没有彩色表情字体时把回答里标严重度等的符号换成带底色的文字标签,Windows 7 上是方框)。
+ """
+@@ -28,3 +31,4 @@ TAG = ('<script src="%s"></script>' % SCRIPT_PATH).encode("ascii")
+ MAX_HTML = 2 * 1024 * 1024          # 超过这个大小的页面不改(对话页入口约 3 KB;大的多半不是入口页)
+-_SCRIPT_FILE = pathlib.Path(__file__).with_name("static") / "legacy-compat.js"
++_STATIC = pathlib.Path(__file__).with_name("static")
++_SCRIPT_FILES = (_STATIC / "legacy-compat.js", _STATIC / "legacy-emoji.js")   # 按这个顺序拼成一份
+ _HEAD = re.compile(rb"<head(?:\s[^>]*)?>", re.I)
+@@ -35,6 +39,6 @@ _script_cache: Optional[bytes] = None
+ def script() -> bytes:
+-    """补丁脚本的内容(读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
++    """补丁脚本的内容(各文件按顺序拼起来,读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
+     global _script_cache
+     if _script_cache is None:
+-        _script_cache = _SCRIPT_FILE.read_bytes()
++        _script_cache = b"\n".join(f.read_bytes().rstrip(b"\n") for f in _SCRIPT_FILES) + b"\n"
+     return _script_cache
+diff --git a/gateway/server.py b/gateway/server.py
+index 9238c51..8ec33b5 100644
+--- a/gateway/server.py
++++ b/gateway/server.py
+@@ -24,3 +24,3 @@ from typing import Optional, Tuple
+ from . import identity as idt
+-from . import kbclip, kbupload, legacy, pods, poolrouter, proxy
++from . import compaction_view, kbclip, kbupload, legacy, pods, poolrouter, proxy
+ from .diagnose import NotReady
+@@ -305,2 +305,4 @@ class _Handler(BaseHTTPRequestHandler):
+             return self._legacy_script()                # 老浏览器兼容补丁:网关自己出,不进用户环境
++        if bare == compaction_view.SCRIPT_PATH and self.app.cfg.hide_compaction_summary:
++            return self._own_script(compaction_view.script())   # 对话页不显示压缩摘要:同上
+         if bare.startswith(DASH_API):
+@@ -384,5 +386,18 @@ class _Handler(BaseHTTPRequestHandler):
+ 
++    def _own_script(self, data: bytes) -> None:
++        """网关自己出的对话页脚本(与 _legacy_script 同样的响应头)。"""
++        self.send_response(200)
++        self.send_header("Content-Type", "text/javascript; charset=utf-8")
++        self.send_header("Cache-Control", "no-cache")
++        self.send_header("X-Content-Type-Options", "nosniff")
++        self.send_header("Content-Length", str(len(data)))
++        self.end_headers()
++        if self.command != "HEAD":
++            self.wfile.write(data)
++
+     def _page_tags(self, kind: str) -> tuple:
+-        """对话页要插的脚本引用:老浏览器兼容补丁(开关 GATEWAY_LEGACY_COMPAT);导入环境另有「上传文件」按钮。"""
++        """对话页要插的脚本引用,按顺序:老浏览器兼容补丁(开关 GATEWAY_LEGACY_COMPAT)、不显示压缩摘要
++        (开关 GATEWAY_HIDE_COMPACTION_SUMMARY);导入环境另有「上传文件」按钮。"""
+         tags = (legacy.TAG,) if self.app.cfg.legacy_compat else ()
++        tags += (compaction_view.TAG,) if self.app.cfg.hide_compaction_summary else ()
+         return tags + ((kbupload.BUTTON_TAG,) if kind == pods.KIND_KB_IMPORT else ())
+diff --git a/gateway/static/compaction-view.js b/gateway/static/compaction-view.js
+new file mode 100644
+index 0000000..663e367
+--- /dev/null
++++ b/gateway/static/compaction-view.js
+@@ -0,0 +1,66 @@
++/*
++ * 对话页不显示压缩摘要(v1.5.9;网关在转发对话页时于 <head> 前引用,见 gateway/compaction_view.py)。
++ *
++ * 会话较长时 opencode 把较早的部分压缩成摘要,网页在「会话已压缩」分隔线下面把摘要当成一段助手回复显示
++ * (中文的「目标 / 重要细节 / 工作状态 …」,底下还标着 Compaction)。摘要是给模型看的,这里把它藏起来,分隔线保留。
++ *
++ * 认法(opencode 1.18.27 网页,无头浏览器实测):分隔线那一行 data-timeline-row="TurnDivider",里面有
++ * data-component="compaction-part";摘要那几行 data-timeline-row="AssistantPart",data-message-id 与分隔线相同
++ * (摘要是唯一一段以压缩消息为父消息的助手内容)。两样都对上才藏;opencode 改版后对不上就什么都不做(摘要照常显示),
++ * 不会藏掉别的内容。时间线是虚拟列表,行会复用:每次变化都重新判,不再匹配的去掉标记;流式输出时变化很频繁,
++ * 合并到下一帧再判。只用老内核(Chromium 108)也有的接口。
++ */
++(function () {
++  "use strict";
++  var MARK = "data-gsdb-compaction-summary";
++  var STYLE_ID = "gsdb-compaction-summary-style";
++  var queued = false;
++
++  function ensureStyle() {
++    if (document.getElementById(STYLE_ID)) return;
++    var s = document.createElement("style");
++    s.id = STYLE_ID;
++    s.textContent = "[" + MARK + "]{display:none!important}";
++    (document.head || document.documentElement).appendChild(s);
++  }
++
++  // 压缩消息的 id:带「会话已压缩」分隔线的那些行
++  function compactionIds() {
++    var ids = Object.create(null);
++    var rows = document.querySelectorAll('[data-timeline-row="TurnDivider"][data-message-id]');
++    for (var i = 0; i < rows.length; i++) {
++      if (rows[i].querySelector('[data-component="compaction-part"]')) ids[rows[i].getAttribute("data-message-id")] = true;
++    }
++    return ids;
++  }
++
++  function scan() {
++    queued = false;
++    var ids = compactionIds();
++    var rows = document.querySelectorAll('[data-timeline-row="AssistantPart"][data-message-id]');
++    for (var i = 0; i < rows.length; i++) {
++      var row = rows[i];
++      var hit = ids[row.getAttribute("data-message-id")] === true;
++      if (hit && !row.hasAttribute(MARK)) row.setAttribute(MARK, "");
++      else if (!hit && row.hasAttribute(MARK)) row.removeAttribute(MARK);
++    }
++  }
++
++  function later() {
++    if (queued) return;
++    queued = true;
++    (window.requestAnimationFrame || function (f) { return setTimeout(f, 50); })(scan);
++  }
++
++  function start() {
++    ensureStyle();
++    scan();
++    // 只听结构变化与这两个属性(行被复用时 data-message-id 会变);自己加的标记不在名单里,不会自激
++    new MutationObserver(later).observe(document.documentElement, {
++      childList: true, subtree: true, attributes: true, attributeFilter: ["data-message-id", "data-timeline-row"],
++    });
++  }
++
++  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
++  else start();
++})();
+diff --git a/gateway/static/legacy-emoji.js b/gateway/static/legacy-emoji.js
+new file mode 100644
+index 0000000..da031b6
+--- /dev/null
++++ b/gateway/static/legacy-emoji.js
+@@ -0,0 +1,174 @@
++/*
++ * 兼容补丁之二:彩色表情符号(v1.5.9;网关把它接在 legacy-compat.js 后面一起发,同一个地址,见 gateway/legacy.py)。
++ *
++ * 现场(2026-12-03 照片):Windows 7 上健康检查「严重度」一列显示成「□告警」「□关注」「□健康」。回答里用 🔴🟠🟡🟢
++ * 标严重度,Win7 没有彩色表情字体,显示成方框,看不出级别。这里先在画布上把每个符号各画一次:画出来带颜色 = 浏览器
++ * 显示得了,什么都不做(新浏览器上没有任何开销);画不出颜色的(方框或单色字形),把对话回答里的这个符号换成带底色的
++ * 文字标签:
++ *   🔴 红底「严重」 🟠 橙底「告警」 🟡 黄底「关注」 🟢 绿底「健康」
++ *   ✅ 绿底「√」 ❌ 红底「×」 ⚠ 橙底「!」 ℹ 蓝底「i」 🛑 红底「停」(⚠、ℹ 带不带变体选择符 FE0F 见下)
++ * 「🟠告警」这样后面紧跟同一个级别字的,标签把这两个字并进去,不重复成「告警告警」。
++ *
++ * 只动回答:opencode 的 markdown 区([data-component=markdown]);代码块、行内代码、输入框、自己插的标签不动。
++ * 流式输出时 opencode 按块重建或比对更新 markdown,会把标签还原成原来的符号:在 MutationObserver 的回调里同步换回去
++ * (回调在重绘之前执行,不闪),换完丢掉自己这批改动引起的记录。
++ * 排查:localStorage 里 legacy-compat-emoji 填 on 强制替换、off 一律不替换;结果在 window.__legacyCompat.emoji。
++ */
++(function () {
++  "use strict";
++  var report = window.__legacyCompat || (window.__legacyCompat = { js: [], errors: [] });
++  var info = { mode: "auto", missing: [], replaced: 0 };
++  report.emoji = info;
++
++  // ch:符号(不含变体选择符 FE0F);vs:必须带 FE0F 才算表情(不带的 ℹ 是普通符号,不动);absorb:后面紧跟同一个级别字时并进标签
++  var SYMBOLS = [
++    { ch: "\uD83D\uDD34", text: "严重", level: "red", absorb: true },     // 🔴
++    { ch: "\uD83D\uDFE0", text: "告警", level: "orange", absorb: true },  // 🟠
++    { ch: "\uD83D\uDFE1", text: "关注", level: "yellow", absorb: true },  // 🟡
++    { ch: "\uD83D\uDFE2", text: "健康", level: "green", absorb: true },   // 🟢
++    { ch: "\u2705", text: "\u221A", level: "green" },                    // ✅ → √
++    { ch: "\u274C", text: "\u00D7", level: "red" },                      // ❌ → ×
++    { ch: "\u26A0", text: "!", level: "orange" },                         // ⚠ 与 ⚠ + FE0F
++    { ch: "\u2139", text: "i", level: "blue", vs: true },                 // ℹ + FE0F
++    { ch: "\uD83D\uDED1", text: "停", level: "red" }                      // 🛑
++  ];
++  var VS16 = "\uFE0F";                // 变体选择符:按彩色表情显示
++  var SCOPE = "[data-component=markdown]";
++  var SKIP = "pre,code,kbd,samp,textarea,input,script,style,[contenteditable],[data-component=markdown-code],.legacy-compat-emoji";
++  var WORD = /[\u4E00-\u9FFF\w]/;          // 级别字后面还连着字(如「健康度」)就不并
++  var CSS_TEXT = ".legacy-compat-emoji{display:inline-block;margin:0 .15em;padding:0 .4em;border-radius:3px;font-size:.85em;" +
++    "font-weight:600;font-style:normal;line-height:1.5;white-space:nowrap;vertical-align:baseline;color:#fff}" +
++    ".legacy-compat-emoji[data-level=red]{background:#d92d20}.legacy-compat-emoji[data-level=orange]{background:#e8590c}" +
++    ".legacy-compat-emoji[data-level=yellow]{background:#f5c518;color:#3b2f00}" +
++    ".legacy-compat-emoji[data-level=green]{background:#2b8a3e}.legacy-compat-emoji[data-level=blue]{background:#1971c2}";
++
++  function warn(what, err) {
++    (report.errors || (report.errors = [])).push(what + ": " + (err && err.message ? err.message : String(err)));
++  }
++
++  // 在画布上画一次(带 FE0F,按表情显示),有足够多的彩色像素才算显示得了;判断不了(没有画布、读不了像素)按显示得了处理
++  function colorful(ch) {
++    try {
++      var canvas = document.createElement("canvas");
++      canvas.width = 32;
++      canvas.height = 32;
++      var ctx = canvas.getContext && canvas.getContext("2d", { willReadFrequently: true });
++      if (!ctx) return true;
++      ctx.textBaseline = "top";
++      ctx.font = "24px \"Segoe UI Emoji\",\"Apple Color Emoji\",\"Noto Color Emoji\",sans-serif";
++      ctx.fillStyle = "#000";
++      ctx.fillText(ch + VS16, 2, 2);
++      var d = ctx.getImageData(0, 0, 32, 32).data, hits = 0;
++      for (var i = 0; i < d.length; i += 4) {
++        var hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]);
++        if (d[i + 3] > 128 && hi - lo > 64 && ++hits >= 6) return true;
++      }
++      return false;
++    } catch (err) {
++      warn("检测彩色表情", err);
++      return true;
++    }
++  }
++
++  function forced() {
++    try { return (window.localStorage && window.localStorage.getItem("legacy-compat-emoji")) || ""; } catch (_) { return ""; }
++  }
++
++  function badge(sym) {
++    var el = document.createElement("span");
++    el.className = "legacy-compat-emoji";
++    el.setAttribute("data-level", sym.level);
++    el.setAttribute("data-emoji", sym.ch);
++    el.textContent = sym.text;
++    return el;
++  }
++
++  // 一个文字节点里的符号换成标签:拆成「文字 + 标签 + 文字」的片段替换原节点。返回换了几个
++  function replaceIn(node, re, bySym) {
++    var s = node.data, m, last = 0, frag = null, n = 0;
++    re.lastIndex = 0;
++    while ((m = re.exec(s))) {
++      var sym = bySym[m[1]], end = m.index + m[0].length;
++      if (sym.absorb) {
++        var gap = /^[ \u00A0]*/.exec(s.slice(end))[0].length;
++        if (s.substr(end + gap, sym.text.length) === sym.text && !WORD.test(s.charAt(end + gap + sym.text.length))) {
++          end += gap + sym.text.length;
++        }
++      }
++      frag = frag || document.createDocumentFragment();
++      if (m.index > last) frag.appendChild(document.createTextNode(s.slice(last, m.index)));
++      frag.appendChild(badge(sym));
++      n++;
++      last = end;
++      re.lastIndex = end;
++    }
++    if (!frag) return 0;
++    if (last < s.length) frag.appendChild(document.createTextNode(s.slice(last)));
++    node.parentNode.replaceChild(frag, node);
++    return n;
++  }
++
++  function start(missing) {
++    var bySym = {}, alts = [];
++    missing.forEach(function (sym) {
++      var key = sym.vs ? sym.ch + VS16 : sym.ch;
++      bySym[key] = sym;
++      alts.push(key);
++    });
++    var source = "(" + alts.join("|") + ")\\uFE0F?";
++    var re = new RegExp(source, "g"), test = new RegExp(source);
++
++    function eligible(text) {
++      var p = text.parentNode;
++      return !!(p && p.nodeType === 1 && text.isConnected && p.closest(SCOPE) && !p.closest(SKIP));
++    }
++
++    // 一个新加 / 改过的节点:文字节点直接看;元素先用 textContent 粗筛(原生实现,很快),有符号才逐个文字节点看
++    function scan(root) {
++      if (root.nodeType === 3) {
++        if (test.test(root.data) && eligible(root)) info.replaced += replaceIn(root, re, bySym);
++        return;
++      }
++      if (root.nodeType !== 1 || !test.test(root.textContent || "")) return;
++      var walker = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */, null), hits = [], t;
++      while ((t = walker.nextNode())) {
++        if (test.test(t.data)) hits.push(t);
++      }
++      hits.forEach(function (h) { if (eligible(h)) info.replaced += replaceIn(h, re, bySym); });
++    }
++
++    var style = document.createElement("style");
++    style.setAttribute("data-legacy-compat", "emoji");
++    style.textContent = CSS_TEXT;
++    var observer = new MutationObserver(function (records) {
++      try {
++        for (var i = 0; i < records.length; i++) {
++          var r = records[i];
++          if (r.type === "characterData") scan(r.target);
++          else for (var j = 0; j < r.addedNodes.length; j++) scan(r.addedNodes[j]);
++        }
++        if (!style.isConnected && document.head) document.head.appendChild(style);
++      } catch (err) {
++        warn("替换表情符号", err);
++      }
++      observer.takeRecords();             // 丢掉自己这批替换引起的记录(换完的文字里已经没有符号)
++    });
++    observer.observe(document, { childList: true, subtree: true, characterData: true });
++    var initial = function () {
++      if (document.head && !style.isConnected) document.head.appendChild(style);
++      if (document.body) scan(document.body);
++      observer.takeRecords();
++    };
++    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initial); else initial();
++  }
++
++  try {
++    var mode = forced();
++    info.mode = mode === "on" || mode === "off" ? mode : "auto";
++    var missing = info.mode === "on" ? SYMBOLS.slice() : info.mode === "off" ? [] : SYMBOLS.filter(function (s) { return !colorful(s.ch); });
++    info.missing = missing.map(function (s) { return s.ch + (s.vs ? VS16 : ""); });
++    if (missing.length && typeof MutationObserver === "function") start(missing);
++  } catch (err) {
++    warn("表情符号兼容", err);
++  }
++})();
+diff --git a/gateway/tests/test_compaction_view_units.py b/gateway/tests/test_compaction_view_units.py
+new file mode 100644
+index 0000000..a6b1c4d
+--- /dev/null
++++ b/gateway/tests/test_compaction_view_units.py
+@@ -0,0 +1,120 @@
++"""对话页不显示压缩摘要(v1.5.9,gateway/compaction_view.py + static/compaction-view.js)。
++
++opencode 把较早的对话压缩成摘要后,网页在「会话已压缩」分隔线下面把摘要当成一段助手回复显示。网关转发对话页时注入
++一段同源脚本把摘要藏起来、分隔线保留。要钉住的:
++① 认法只用 opencode 1.18.27 网页里的语义属性(分隔线行 + compaction-part,摘要行 data-message-id 与分隔线相同),
++   两样都对上才藏;对不上(opencode 改版)什么都不做 —— 退化成摘要重新显示,不会藏掉别的内容;
++② 只藏加了标记的行,分隔线本身不碰;自己加的标记不在监听名单里,不会自激;
++③ 同源外链引用(opencode 的 CSP 拦内联脚本)。
++真浏览器里的效果(虚拟列表重新量高、后面的回答上移、不留空白)用无头 Chrome 对 1.18.27 实测过,见 compaction_view.py。
++"""
++import pathlib
++import re
++import sys
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT))
++
++from gateway import compaction_view  # noqa: E402
++
++JS = compaction_view.script().decode("utf-8")
++CODE = re.sub(r"/\*.*?\*/", "", JS, flags=re.S)                 # 去掉块注释,只看代码
++MARK = re.search(r'var MARK = "([^"]+)"', CODE).group(1)
++
++
++def test_the_reference_is_a_same_origin_external_script():
++    assert compaction_view.TAG == b'<script src="/__agent/compaction-view.js"></script>'
++    assert compaction_view.SCRIPT_PATH.startswith("/__agent/")
++
++
++def test_it_recognises_the_summary_only_by_the_divider_and_the_shared_message_id():
++    for sel in ('[data-timeline-row="TurnDivider"][data-message-id]', '[data-component="compaction-part"]',
++                '[data-timeline-row="AssistantPart"][data-message-id]'):
++        assert sel in CODE, sel
++    assert 'ids[row.getAttribute("data-message-id")] === true' in CODE, "摘要行要与某条分隔线同一个消息 id 才算"
++    assert "Object.create(null)" in CODE, "按消息 id 查表,不让原型上的键混进来"
++
++
++def test_only_marked_rows_are_hidden_and_the_divider_stays():
++    rules = re.findall(r'textContent = "([^"]*)"\s*\+?\s*([^;]*);', CODE)
++    css = "".join(a + b for a, b in rules)
++    assert "display:none" in css and "MARK" in css
++    assert "TurnDivider" not in css and "compaction-part" not in css, "分隔线不藏"
++    assert CODE.count("display:none") == 1
++
++
++def test_rows_are_re_evaluated_when_reused_and_the_marker_does_not_trigger_itself():
++    assert "row.removeAttribute(MARK)" in CODE, "虚拟列表复用的行不再匹配时要去掉标记"
++    m = re.search(r"attributeFilter:\s*\[([^\]]*)\]", CODE)
++    assert m and '"data-message-id"' in m.group(1) and MARK not in m.group(1)
++    assert "requestAnimationFrame" in CODE, "流式输出时变化频繁,合并到下一帧再判"
++
++
++# ---------------------------------------------------------------- 经网关(导入环境、按需建 Pod 两条路径见
++# test_kbupload_units 与 test_legacy_units 里更新过的期望值:都带上了这条引用)
++
++import urllib.error  # noqa: E402
++import urllib.request  # noqa: E402
++
++import pytest  # noqa: E402
++
++from gateway import config as gwconfig  # noqa: E402
++from gateway import legacy  # noqa: E402
++from gateway.tests.test_legacy_units import CHAT_TAGS, INDEX, SECRET, _gateway, _get, gw  # noqa: E402,F401
++
++
++def _close(servers):
++    for s in servers:
++        s.shutdown()
++        s.server_close()
++
++
++def test_chat_pages_get_the_reference_right_after_the_compat_patch(gw):  # noqa: F811
++    code, _h, body = _get(gw, "/")
++    assert code == 200 and body == legacy.inject(INDEX, CHAT_TAGS)
++    assert body.index(legacy.TAG) < body.index(compaction_view.TAG) < body.index(b"<head>")
++
++
++@pytest.mark.parametrize("path", ["/api", "/event", "/reports/x.html"])
++def test_apis_event_streams_and_report_pages_are_not_touched(gw, path):  # noqa: F811
++    _c, _h, body = _get(gw, path)
++    assert compaction_view.TAG not in body
++
++
++def test_the_gateway_serves_the_script_itself(gw):  # noqa: F811
++    code, headers, body = _get(gw, compaction_view.SCRIPT_PATH)
++    assert code == 200 and body == compaction_view.script()
++    assert headers["Content-Type"].startswith("text/javascript") and headers["X-Content-Type-Options"] == "nosniff"
++    assert headers["Cache-Control"] == "no-cache"
++    code, _h, body = _get(gw, compaction_view.SCRIPT_PATH, method="HEAD")
++    assert code == 200 and body == b""
++
++
++def test_the_script_still_needs_a_trusted_request():
++    base, servers = _gateway()
++    try:
++        r = urllib.request.Request(base + compaction_view.SCRIPT_PATH, headers={"X-Agent-User": "u1234"})
++        with pytest.raises(urllib.error.HTTPError) as ei:
++            urllib.request.urlopen(r, timeout=10)
++        assert ei.value.code == 403
++    finally:
++        _close(servers)
++
++
++def test_it_can_be_switched_off_on_its_own():
++    base, servers = _gateway({"GATEWAY_HIDE_COMPACTION_SUMMARY": "0"})
++    try:
++        _c, _h, body = _get(base, "/")
++        assert body == legacy.inject(INDEX) and compaction_view.TAG not in body, "兼容补丁照常,摘要那条不插"
++        _c, _h, body = _get(base, compaction_view.SCRIPT_PATH)
++        assert body == legacy.inject(INDEX), "关掉后这个路径不归网关,照常转给 opencode"
++    finally:
++        _close(servers)
++
++
++def test_config_defaults_on_and_rejects_a_typo():
++    base = {"GATEWAY_NAMESPACE": "ns", "GATEWAY_IMAGE_TAG": "t", "GATEWAY_TRUST_SECRET": SECRET}
++    assert gwconfig.load(base).hide_compaction_summary is True
++    assert gwconfig.load(dict(base, GATEWAY_HIDE_COMPACTION_SUMMARY="0")).hide_compaction_summary is False
++    with pytest.raises(gwconfig.ConfigError):
++        gwconfig.load(dict(base, GATEWAY_HIDE_COMPACTION_SUMMARY="off"))
+diff --git a/gateway/tests/test_kbupload_units.py b/gateway/tests/test_kbupload_units.py
+index 8a26d60..f8ee969 100644
+--- a/gateway/tests/test_kbupload_units.py
++++ b/gateway/tests/test_kbupload_units.py
+@@ -25,3 +25,3 @@ from gateway import config as gwconfig  # noqa: E402
+ from gateway import identity as idt     # noqa: E402
+-from gateway import importenv, kbupload, kbupload_pages, legacy, pods, poolrouter, server  # noqa: E402
++from gateway import compaction_view, importenv, kbupload, kbupload_pages, legacy, pods, poolrouter, server  # noqa: E402
+ from gateway.tests.test_fuyao_router_units import env  # noqa: E402,F401  —— Fuyao 路由器的夹具
+@@ -316,4 +316,4 @@ def test_only_the_import_chat_page_gets_the_upload_button(monkeypatch, pool, com
+         _c, _h, user = _call(port, "/", dict(USER_H, Cookie="gsa_target=kb-import"))
+-        want = ((legacy.TAG,) if compat == "1" else ()) + (kbupload.BUTTON_TAG,)
+-        assert imp.encode() == legacy.inject(INDEX, want), "导入环境:按钮(兼容补丁开着时补丁在前)"
++        want = ((legacy.TAG,) if compat == "1" else ()) + (compaction_view.TAG, kbupload.BUTTON_TAG)
++        assert imp.encode() == legacy.inject(INDEX, want), "导入环境:兼容补丁(开着时)→ 不显示压缩摘要 → 按钮"
+         assert kbupload.BUTTON_TAG.decode() not in diag and kbupload.BUTTON_TAG.decode() not in user, \
+diff --git a/gateway/tests/test_legacy_emoji_units.py b/gateway/tests/test_legacy_emoji_units.py
+new file mode 100644
+index 0000000..9853b12
+--- /dev/null
++++ b/gateway/tests/test_legacy_emoji_units.py
+@@ -0,0 +1,211 @@
++"""兼容补丁之二:没有彩色表情字体时,回答里的严重度等符号换成带底色的文字标签(v1.5.9,gateway/static/legacy-emoji.js)。
++
++现场(2026-12-03 照片):Windows 7 上健康检查的严重度显示成「□告警」「□关注」「□健康」。要钉住的:
++① 画布上画得出颜色的符号一个都不动(新浏览器零开销:不挂观察者);画不出的才换,只换画不出的那几个;
++② 只换回答(markdown 区),代码块、行内代码、输入框、回答区外面不动;「🟠告警」并成一个标签不重复,「🟢健康度」不并;
++③ 流式输出时 opencode 把标签还原成符号,观察者回调里再换回去,不会自己触发自己没完没了;
++④ localStorage 能强制开、关;检测出错按「显示得了」处理(宁可不动);
++⑤ 网关发出去的是两份脚本拼起来的那一份。
++本机有 node 时把脚本放进 node 的 vm 里跑(没有 DOM:这里搭一个够用的假 DOM)。
++"""
++import json
++import pathlib
++import shutil
++import subprocess
++import sys
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT))
++
++from gateway import legacy  # noqa: E402
++
++_NODE = shutil.which("node")
++pytestmark = pytest.mark.skipif(_NODE is None, reason="本机没有 node")
++
++RED, ORANGE, YELLOW, GREEN = "\U0001F534", "\U0001F7E0", "\U0001F7E1", "\U0001F7E2"
++CHECK, CROSS, WARN, INFO, STOP, VS16 = "✅", "❌", "⚠", "ℹ", "\U0001F6D1", "️"
++ALL = [RED, ORANGE, YELLOW, GREEN, CHECK, CROSS, WARN, INFO + VS16, STOP]
++
++# 假 DOM:元素 / 文字节点 / 片段,closest 认这里用到的几种选择器;改动记进一个队列,__flush() 当作微任务交给观察者
++_HARNESS = r"""
++const vm = require("vm"), fs = require("fs");
++const [script, cfgFile] = process.argv.slice(2);
++const cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
++const body = fs.readFileSync(0, "utf8");
++const ctx = vm.createContext({ console: { warn() {}, log() {} }, URL, CFG: cfg });
++vm.runInContext(`
++globalThis.window = globalThis;
++const queue = [], observers = [];
++function rec(r) { queue.push(r); }
++class Node { constructor(t) { this.nodeType = t; this.parentNode = null; }
++  get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n === document.documentElement; }
++  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; } }
++class Text extends Node { constructor(d) { super(3); this._d = String(d); }
++  get data() { return this._d; } set data(v) { this._d = String(v); rec({ type: "characterData", target: this, addedNodes: [] }); }
++  get textContent() { return this._d; } }
++class Frag { constructor() { this.nodeType = 11; this.childNodes = []; }
++  appendChild(n) { n.parentNode = this; this.childNodes.push(n); return n; } }
++function take(n) { if (n.parentNode) n.parentNode.removeChild(n); }
++function match1(el, s) {
++  let m;
++  if ((m = /^\\[([\\w-]+)(?:=([^\\]]+))?\\]$/.exec(s))) return m[2] === undefined ? m[1] in el.attrs : el.attrs[m[1]] === m[2];
++  if (s[0] === ".") return (el.attrs.class || "").split(/\\s+/).includes(s.slice(1));
++  return el.tagName === s.toUpperCase();
++}
++class Element extends Node {
++  constructor(tag, attrs) { super(1); this.tagName = tag.toUpperCase(); this.attrs = Object.assign({}, attrs || {}); this.childNodes = []; this.style = {}; }
++  setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
++  get className() { return this.attrs.class || ""; } set className(v) { this.attrs.class = v; }
++  get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
++  set textContent(v) { this.childNodes.forEach((c) => { c.parentNode = null; }); this.childNodes = []; this.appendChild(new Text(v)); }
++  appendChild(n) {
++    const add = n.nodeType === 11 ? n.childNodes.splice(0) : [n];
++    add.forEach((a) => { if (a.parentNode && a.parentNode !== n) take(a); a.parentNode = this; this.childNodes.push(a); });
++    rec({ type: "childList", target: this, addedNodes: add }); return n;
++  }
++  removeChild(n) { this.childNodes.splice(this.childNodes.indexOf(n), 1); n.parentNode = null; rec({ type: "childList", target: this, addedNodes: [] }); return n; }
++  replaceChild(n, old) {
++    const add = n.nodeType === 11 ? n.childNodes.splice(0) : [n];
++    add.forEach((a) => { a.parentNode = this; });
++    this.childNodes.splice(this.childNodes.indexOf(old), 1, ...add); old.parentNode = null;
++    rec({ type: "childList", target: this, addedNodes: add }); return old;
++  }
++  matches(sel) { return sel.split(",").some((s) => match1(this, s.trim())); }
++  closest(sel) { let n = this; while (n && n.nodeType === 1) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
++}
++function canvas() {
++  let drawn = "";
++  const ctx = { fillText(t) { drawn = t; }, getImageData() {
++    if (CFG.detect === "throw") throw new Error("画布被禁用");
++    const d = new Uint8ClampedArray(32 * 32 * 4), ch = drawn.replace(/\\uFE0F/g, "");
++    const color = CFG.color === "all" || (CFG.color || []).includes(ch);
++    for (let i = 0; i < 40; i++) d.set(color ? [220, 30, 30, 255] : [0, 0, 0, 255], i * 4);
++    calls.push(drawn); return { data: d }; } };
++  return { width: 0, height: 0, getContext() { return CFG.detect === "nocontext" ? null : ctx; } };
++}
++const calls = [];
++const html = new Element("html"), head = new Element("head"), bodyEl = new Element("body");
++html.appendChild(head); html.appendChild(bodyEl);
++globalThis.document = { documentElement: html, head, body: bodyEl, readyState: "complete", addEventListener() {},
++  createElement: (t) => (t === "canvas" ? canvas() : new Element(t)), createTextNode: (t) => new Text(t),
++  createDocumentFragment: () => new Frag(),
++  createTreeWalker(root) { const out = []; (function walk(n) { (n.childNodes || []).forEach((c) => { if (c.nodeType === 3) out.push(c); else walk(c); }); })(root);
++    let i = 0; return { nextNode: () => (i < out.length ? out[i++] : null) }; } };
++globalThis.MutationObserver = class { constructor(cb) { this.cb = cb; } observe() { observers.push(this); }
++  takeRecords() { return queue.splice(0); } };
++globalThis.localStorage = { getItem: (k) => (k === "legacy-compat-emoji" ? CFG.force || null : null) };
++queue.length = 0;
++globalThis.__flush = () => { let rounds = 0; while (queue.length && rounds < 20) { const r = queue.splice(0); observers.forEach((o) => o.cb(r, o)); rounds++; } return rounds; };
++globalThis.__h = (tag, attrs, ...kids) => { const e = new Element(tag, attrs); kids.forEach((k) => e.appendChild(typeof k === "string" ? new Text(k) : k)); return e; };
++globalThis.__show = (n) => n.nodeType === 3 ? n.data : n.attrs.class === "legacy-compat-emoji"
++  ? "[" + n.attrs["data-level"] + ":" + n.textContent + "]" : n.childNodes.map(__show).join("");
++globalThis.__state = () => ({ observers: observers.length, calls: calls.slice(), emoji: window.__legacyCompat.emoji,
++  errors: window.__legacyCompat.errors, styles: head.childNodes.filter((s) => s.attrs["data-legacy-compat"] === "emoji").length });
++`, ctx);
++vm.runInContext(fs.readFileSync(script, "utf8"), ctx, { filename: "legacy-compat.js" });
++process.stdout.write(JSON.stringify(vm.runInContext("(() => {\n" + body + "\n})()", ctx)));
++"""
++
++
++def _run(tmp_path, body, **cfg):
++    (tmp_path / "harness.js").write_text(_HARNESS, encoding="utf-8")
++    (tmp_path / "script.js").write_bytes(legacy.script())
++    (tmp_path / "cfg.json").write_text(json.dumps(cfg), encoding="utf-8")
++    r = subprocess.run([_NODE, str(tmp_path / "harness.js"), str(tmp_path / "script.js"), str(tmp_path / "cfg.json")],
++                       input=body, capture_output=True, text=True, timeout=60)
++    assert r.returncode == 0, r.stderr
++    return json.loads(r.stdout)
++
++
++# 一段回答(markdown 区)+ 回答区外的标题 + 输入框;返回 markdown 区与另外两处替换后的样子
++_PAGE = """
++const md = __h("div", { "data-component": "markdown" },
++  __h("p", {}, "%(R)s严重 发现两处问题"),
++  __h("table", {}, __h("tr", {}, __h("td", {}, "%(O)s告警"), __h("td", {}, "%(Y)s 关注"), __h("td", {}, "%(G)s健康度"))),
++  __h("div", { "data-component": "markdown-code" }, __h("pre", {}, __h("code", {}, "-- %(R)s 代码块里不换"))),
++  __h("p", {}, "行内 ", __h("code", {}, "%(C)s 行内代码"), " 不换"),
++  __h("p", {}, "%(C)s 通过 %(X)s 失败 %(W)s%(V)s 注意 %(W)s 无默认 %(I)s%(V)s 说明 %(I)s 普通 %(S)s 停止"));
++const title = __h("div", { class: "session-title" }, "%(R)s 回答区外面");
++const editor = __h("div", { contenteditable: "true" }, "%(R)s 正在输入");
++document.body.appendChild(md); document.body.appendChild(title); md.appendChild(editor);
++const rounds = __flush();
++return Object.assign(__state(), { md: md.childNodes.slice(0, 5).map(__show), title: __show(title), editor: __show(editor), rounds });
++""" % {"R": RED, "O": ORANGE, "Y": YELLOW, "G": GREEN, "C": CHECK, "X": CROSS, "W": WARN, "I": INFO, "S": STOP, "V": VS16}
++
++
++def test_browsers_that_draw_color_emoji_are_left_alone(tmp_path):
++    out = _run(tmp_path, _PAGE, color="all")
++    assert out["observers"] == 0 and out["styles"] == 0, "新浏览器上不挂观察者、不加样式"
++    assert out["emoji"]["missing"] == [] and out["emoji"]["mode"] == "auto"
++    assert out["md"][0] == RED + "严重 发现两处问题" and out["title"].startswith(RED)
++    assert len(out["calls"]) == len(ALL) and all(c.endswith(VS16) for c in out["calls"]), "每个符号按表情(带 FE0F)画一次"
++
++
++def test_without_color_emoji_answers_get_colored_labels_and_code_stays(tmp_path):
++    out = _run(tmp_path, _PAGE, color=[])
++    assert out["emoji"]["missing"] == ALL and out["observers"] == 1 and out["styles"] == 1
++    md = out["md"]
++    assert md[0] == "[red:严重] 发现两处问题", "「🔴严重」并成一个标签"
++    assert md[1] == "[orange:告警][yellow:关注][green:健康]健康度", "隔一个空格也并;「健康度」不并"
++    assert md[2] == "-- %s 代码块里不换" % RED
++    assert md[3] == "行内 %s 行内代码 不换" % CHECK
++    assert md[4] == "[green:√] 通过 [red:×] 失败 [orange:!] 注意 [orange:!] 无默认 [blue:i] 说明 %s 普通 [red:停] 停止" % INFO, \
++        "⚠ 带不带 FE0F 都换;ℹ 只在带 FE0F 时才是表情"
++    assert out["title"].startswith(RED) and out["editor"].startswith(RED), "回答区外面、输入框不动"
++    assert out["emoji"]["replaced"] == 10 and out["errors"] == []
++    assert out["rounds"] <= 2, "换完丢掉自己引起的记录,不会自己触发自己"
++
++
++def test_only_the_symbols_that_cannot_be_drawn_are_replaced(tmp_path):
++    out = _run(tmp_path, _PAGE, color=[RED, YELLOW, GREEN, CHECK, CROSS, WARN, INFO, STOP])
++    assert out["emoji"]["missing"] == [ORANGE], "比如老的彩色表情字体里没有 Unicode 12 的橙色圆"
++    assert out["md"][0].startswith(RED) and out["md"][1] == "[orange:告警]%s 关注%s健康度" % (YELLOW, GREEN)
++
++
++def test_streaming_updates_that_restore_the_symbol_are_replaced_again(tmp_path):
++    body = """
++    const p = __h("p", {}, "等待");
++    const md = __h("div", { "data-component": "markdown" }, p);
++    document.body.appendChild(md); __flush();
++    p.childNodes[0].data = "%(O)s告警 第一段";                     // 流式:文字节点改了内容
++    __flush();
++    const first = __show(p);
++    p.replaceChild(document.createTextNode("%(O)s告警 第一段,%(R)s严重 第二段"), p.childNodes[0]);   // 比对更新:标签被换回原文
++    p.childNodes.slice(1).forEach((n) => p.removeChild(n));
++    const rounds = __flush();
++    p.appendChild(document.createTextNode(" 追加 %(G)s"));          // 新加的文字节点
++    __flush();
++    return Object.assign(__state(), { first, second: __show(p), rounds });
++    """ % {"O": ORANGE, "R": RED, "G": GREEN}
++    out = _run(tmp_path, body, color=[])
++    assert out["first"] == "[orange:告警] 第一段"
++    assert out["second"] == "[orange:告警] 第一段,[red:严重] 第二段 追加 [green:健康]"
++    assert out["rounds"] <= 2 and out["emoji"]["replaced"] == 4
++
++
++@pytest.mark.parametrize("force,color,want_missing", [("on", "all", ALL), ("off", [], [])])
++def test_local_storage_can_force_it_on_or_off(tmp_path, force, color, want_missing):
++    out = _run(tmp_path, _PAGE, color=color, force=force)
++    assert out["emoji"]["mode"] == force and out["emoji"]["missing"] == want_missing
++    assert out["md"][0] == ("[red:严重] 发现两处问题" if force == "on" else RED + "严重 发现两处问题")
++    if force == "on":
++        assert out["calls"] == [], "强制开时不用检测"
++
++
++@pytest.mark.parametrize("detect,errors", [("nocontext", 0), ("throw", 9)])
++def test_when_detection_fails_nothing_is_replaced(tmp_path, detect, errors):
++    out = _run(tmp_path, _PAGE, color=[], detect=detect)
++    assert out["emoji"]["missing"] == [] and out["observers"] == 0 and out["md"][0].startswith(RED)
++    assert len(out["errors"]) == errors, "读不了像素的记进 __legacyCompat.errors,便于排查"
++
++
++def test_the_gateway_serves_both_files_as_one_script(tmp_path):
++    js = legacy.script().decode("utf-8")
++    compat, emoji = (_ROOT / "gateway" / "static" / "legacy-compat.js"), (_ROOT / "gateway" / "static" / "legacy-emoji.js")
++    assert js.index("color-mix") < js.index("legacy-compat-emoji"), "兼容补丁在前,表情符号在后"
++    assert js == compat.read_text(encoding="utf-8").rstrip("\n") + "\n" + emoji.read_text(encoding="utf-8").rstrip("\n") + "\n"
++    (tmp_path / "all.js").write_text(js, encoding="utf-8")
++    r = subprocess.run([_NODE, "--check", str(tmp_path / "all.js")], capture_output=True, text=True, timeout=30)
++    assert r.returncode == 0, r.stderr
+diff --git a/gateway/tests/test_legacy_units.py b/gateway/tests/test_legacy_units.py
+index 76a56d0..9a84073 100644
+--- a/gateway/tests/test_legacy_units.py
++++ b/gateway/tests/test_legacy_units.py
+@@ -31,3 +31,3 @@ sys.path.insert(0, str(_ROOT))
+ from gateway import config as gwconfig  # noqa: E402
+-from gateway import legacy, pods, server  # noqa: E402
++from gateway import compaction_view, legacy, pods, server  # noqa: E402
+ from gateway.tests.test_pods_units import FakeKube  # noqa: E402
+@@ -43,2 +43,4 @@ INDEX = (b'<!doctype html>\n<html lang="en" style="background-color: var(--v2-ba
+ CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-x'; style-src 'self' 'unsafe-inline'"
++# 对话页默认还插「不显示压缩摘要」的引用(v1.5.9,gateway/compaction_view.py),排在兼容补丁之后
++CHAT_TAGS = (legacy.TAG, compaction_view.TAG)
+ 
+@@ -171,3 +173,3 @@ def test_chat_page_gets_the_reference_with_a_correct_length_and_keeps_its_csp(gw
+     code, headers, body = _get(gw, "/")
+-    assert code == 200 and body == legacy.inject(INDEX)
++    assert code == 200 and body == legacy.inject(INDEX, CHAT_TAGS)
+     assert int(headers["Content-Length"]) == len(body) and "chunked" not in (headers.get("Transfer-Encoding") or "")
+@@ -179,3 +181,3 @@ def test_chunked_chat_page_is_injected_too(gw):
+     code, _h, body = _get(gw, "/chunked")
+-    assert code == 200 and body == legacy.inject(INDEX)
++    assert code == 200 and body == legacy.inject(INDEX, CHAT_TAGS)
+ 
+@@ -232,6 +234,7 @@ def test_it_can_be_switched_off():
+     try:
++        only = legacy.inject(INDEX, (compaction_view.TAG,))       # 兼容补丁关了;不显示压缩摘要那条照常插
+         _c, _h, body = _get(base, "/")
+-        assert body == INDEX
++        assert body == only and legacy.TAG not in body
+         _c, _h, body = _get(base, legacy.SCRIPT_PATH)
+-        assert body == INDEX, "关掉后这个路径不归网关,照常转给 opencode"
++        assert body == only, "关掉后这个路径不归网关,照常转给 opencode"
+     finally:
+@@ -270,3 +273,3 @@ def test_on_demand_path_injects_too(monkeypatch):
+         _c, _h, body = _get(base, "/")
+-        assert body == legacy.inject(INDEX)
++        assert body == legacy.inject(INDEX, CHAT_TAGS)
+         _c, _h, body = _get(base, "/dash/index.html")
+@@ -283,3 +286,2 @@ _NODE = shutil.which("node")
+ needs_node = pytest.mark.skipif(_NODE is None, reason="本机没有 node")
+-_SCRIPT = _ROOT / "gateway" / "static" / "legacy-compat.js"
+ 
+@@ -342,3 +344,4 @@ def _js(tmp_path, body, mode="insecure", data=None):
+     harness.write_text(_HARNESS, encoding="utf-8")
+-    args = [_NODE, str(harness), str(_SCRIPT), mode]
++    (tmp_path / "script.js").write_bytes(legacy.script())          # 网关实际发出的那份(v1.5.9 起两个文件拼成)
++    args = [_NODE, str(harness), str(tmp_path / "script.js"), mode]
+     if data is not None:
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index b18cb56..df6dbde 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -14,2 +14,12 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.5.9
++    mixed_with: [agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关只改了注入对话页的脚本(与池子管家的协议不变);会话格式不变
++    required: []                  # HIDE_COMPACTION_SUMMARY 可选,默认开
++    steps: [rebuild_kb_import]    # 导入镜像改了(答完不续跑的插件、知识库同步)
++    whitelist: []                 # 白名单不变(135 条)
++    notes:
++      - "升级前先在诊断环境跑一次部署自检,并请中间件团队执行交付目录里的 scripts-align.sql 把白名单对齐到 135 条(第一部分整段执行,第二部分只补自检报缺的那几条);本版白名单不变,本版起健康检查、部署自检、登录会点名没对齐的脚本"
++      - "(可选)gateway-config 的 HIDE_COMPACTION_SUMMARY:对话页不显示压缩摘要,默认开,填 \"0\" 关"
++      - "Fuyao 模式:状态服务(statesvc)与网关同批换成本版镜像;用本版模板包注册 gsdb-runtime-v1-5-9 / gsdb-import-v1-5-9;还在 1.5.6 及更早的先按 Fuyao沙箱部署手册 §10.4 救出导入沙箱里没发布的改动"
++      - "答完后不再自动续跑的插件是否生效:opencode.log 里有 gsdb-no-autocontinue loaded"
+   - version: agent-v1.5.8

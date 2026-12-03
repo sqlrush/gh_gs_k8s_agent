@@ -18,16 +18,20 @@
    "lease": "held" | "lost", "writeback": {"at", "ok", "error"},
    "history": [{"at", "op", "result", "version", "error", "server_version"}, ...最近 HISTORY 条]}
 kb 里另有:server(已发布那份的摘要:version、published_at、counts 各目录文件数、recent 最近几次发布的工号与版本)、
-pending_files(没发布出去的文件,最多 50 个)、requested_at / served_at(kb.py sync-now 的请求与受理时刻)。
+pending_files(没发布出去的文件,最多 50 个)、requested_at / served_at(kb.py sync-now 的请求与受理时刻)、
+merged_from(这一轮合并进来的是谁发布的:base、to、users、complete、origin;v1.5.9)。
 result:published / merged(合并后发布)/ unchanged / refreshed(没有要发的,取到了别人发布的)/
        locked(正在导入,暂缓)/ busy(收尾正在发)/ stale(合并了几轮仍晚一步)/ pulled / failed。
 reindex_since:合并进来别人内容的时刻;本地检索索引(index/state.json)比它旧就提示重建。
+origin:self(合并进来的那几版全是本人发布的 = 本环境上次发布其实成功了、只是没收到回执;2026-12-03 现场
+       发布超时之后被说成「别的管理员先发布了」)/ others / ""(发布记录不全,说不清)。
 """
 from __future__ import annotations
 
 import errno
 import json
 import os
+import threading
 import time
 from typing import Callable, Mapping, Optional
 
@@ -60,6 +64,46 @@ def brief(exc: BaseException) -> str:
     return "同步程序出错(%s)" % type(exc).__name__
 
 
+def origin(merged_from: Optional[Mapping[str, object]], me: str) -> str:
+    """合并进来的那几版是谁发布的:self / others / ""(说不清)。判断只看状态服务的发布记录里的工号。"""
+    if not merged_from or not merged_from.get("complete") or not me:
+        return ""                                 # 记录不全、或不知道本人是谁:不下结论
+    return "self" if list(merged_from.get("users") or []) == [me] else "others"
+
+
+def _others(mf: Mapping[str, object], me: str) -> str:
+    return "、".join(u for u in mf.get("users") or [] if u != me)
+
+
+def merged_note(merged_from: Optional[Mapping[str, object]], me: str) -> str:
+    """一句话说清合并进来的是什么(日志用;agent 侧 agent/common/kb/syncstatus.py 有同样说法的一份)。"""
+    mf = merged_from or {}
+    who = origin(mf, me)
+    if who == "self":
+        return "本环境上次发布其实已经成功(v%s),只是没收到回执" % mf.get("to")
+    if who == "others":
+        return "先合并了 %s 发布的新内容(到 v%s)" % (_others(mf, me), mf.get("to"))
+    return "先合并了服务端的新内容" + ("(到 v%s)" % mf["to"] if mf.get("to") else "")
+
+
+def source_text(merged_from: Optional[Mapping[str, object]], me: str) -> str:
+    """取回的新内容是谁发布的(日志用)。"""
+    mf = merged_from or {}
+    who = origin(mf, me)
+    return {"self": "本人在别处发布的", "others": "%s 发布的" % _others(mf, me)}.get(who, "别处发布的")
+
+
+def stale_error(merged_from: Optional[Mapping[str, object]], me: str) -> str:
+    """合并了几轮仍晚一步(stale)时状态文件里的原因。"""
+    mf = merged_from or {}
+    who = origin(mf, me)
+    if who == "self":
+        return "服务端的新版本(v%s)是本环境自己发布的、只是没收到回执,已对齐,下一轮再发" % mf.get("to")
+    if who == "others":
+        return "别的管理员 %s 正在连续发布(服务端已到 v%s),已合并,下一轮再发" % (_others(mf, me), mf.get("to"))
+    return "服务端版本一直在变,已合并,下一轮再发"
+
+
 def _result(op: str, out: Mapping[str, object]) -> str:
     if op == "pull":
         return "pulled"
@@ -73,12 +117,15 @@ def _result(op: str, out: Mapping[str, object]) -> str:
 
 
 class Status:
-    """内存里的一份,每次变化写盘。每次更新都换一个新字典,不在原字典上改。"""
+    """内存里的一份,每次变化写盘。每次更新都换一个新字典,不在原字典上改。
+    me:本人工号(说清合并进来的是不是自己发布的)。发布等回包时另有心跳线程刷新(fuyao._Loop),更新与写盘都在锁里。"""
 
-    def __init__(self, kind: str, clock: Callable[[], float] = time.time, log: Callable[[str], None] = print):
-        self.clock, self.log = clock, log
+    def __init__(self, kind: str, clock: Callable[[], float] = time.time, log: Callable[[str], None] = print,
+                 me: str = ""):
+        self.clock, self.log, self.me = clock, log, me
         self.data = {"v": SCHEMA, "kind": kind, "updated_at": 0.0, "kb": {}, "lease": "held", "writeback": {}, "history": []}
         self._warned = False
+        self._lock = threading.RLock()
 
     def resume(self, where: Optional[str] = None) -> None:
         """接着上一个同步进程写的那份(冲突记录、失败计数不因进程重启而丢);种类不同或读不懂就从头来。"""
@@ -92,21 +139,30 @@ class Status:
                              history=list(old.get("history") or [])[-HISTORY:])
 
     def _with(self, **kw) -> None:
-        self.data = dict(self.data, updated_at=self.clock(), **kw)
+        with self._lock:
+            self.data = dict(self.data, updated_at=self.clock(), **kw)
 
     def _event(self, kb: dict) -> list:
         ev = {k: kb.get(k) for k in ("at", "op", "result", "version", "error")}
         ev["server_version"] = (kb.get("server") or {}).get("version")
+        if kb.get("merged_from"):
+            ev["merged_from"] = kb["merged_from"]
         return (list(self.data.get("history") or []) + [ev])[-HISTORY:]
 
     def kb_done(self, op: str, out: Mapping[str, object]) -> None:
+        with self._lock:
+            self._kb_done(op, out)
+
+    def _kb_done(self, op: str, out: Mapping[str, object]) -> None:
         now, prev = self.clock(), self.data["kb"]
         result = _result(op, out)
         ok = result != "stale"
+        mf = out.get("merged_from")
         kb = dict(prev, op=op, at=now, result=result, ok=ok,
                   pending=int(out.get("pending") or 0) if op == "publish" else 0,
                   skipped_names=int(out.get("skipped_names") or 0),
-                  file_errors=int(out.get("failed") or 0) if op == "pull" else 0)
+                  file_errors=int(out.get("failed") or 0) if op == "pull" else 0,
+                  merged_from=dict(mf, origin=origin(mf, self.me)) if mf else None)   # 每一轮重写,不沿用上一轮的
         if out.get("version") is not None:
             kb["version"] = out["version"]
         elif out.get("at_version") is not None:
@@ -118,7 +174,7 @@ class Status:
         if ok:
             kb.update(last_ok_at=now, error="", fails=0, since=0)
         else:
-            kb.update(error="别的管理员正在连续发布,已合并,下一轮再发", fails=int(prev.get("fails") or 0) + 1,
+            kb.update(error=stale_error(mf, self.me), fails=int(prev.get("fails") or 0) + 1,
                       since=prev.get("since") or now)
         if out.get("conflicts"):
             kb["conflicts"] = {"count": len(out["conflicts"]), "dir": str(out.get("conflict_dir") or ""), "at": now}
@@ -131,20 +187,23 @@ class Status:
         self._with(kb=kb, history=self._event(kb))
 
     def kb_failed(self, op: str, exc: BaseException, pending: Optional[tuple] = None) -> None:
-        now, prev = self.clock(), self.data["kb"]
-        kb = dict(prev, op=op, at=now, result="failed", ok=False, error=brief(exc),
-                  fails=int(prev.get("fails") or 0) + 1, since=prev.get("since") or now)
-        if pending is not None:
-            kb.update(pending=pending[0], pending_files=list(pending[1]))
-        self._with(kb=kb, history=self._event(kb))
+        with self._lock:
+            now, prev = self.clock(), self.data["kb"]
+            kb = dict(prev, op=op, at=now, result="failed", ok=False, error=brief(exc),
+                      fails=int(prev.get("fails") or 0) + 1, since=prev.get("since") or now, merged_from=None)
+            if pending is not None:
+                kb.update(pending=pending[0], pending_files=list(pending[1]))
+            self._with(kb=kb, history=self._event(kb))
 
     def server_seen(self, summary: Mapping[str, object]) -> None:
         """没有发布 / 合并、只看了一眼服务端清单(导入环境本地没改动时):记下已发布那份的样子,不进历史。"""
-        self._with(kb=dict(self.data["kb"], server=dict(summary)))
+        with self._lock:
+            self._with(kb=dict(self.data["kb"], server=dict(summary)))
 
     def request_served(self) -> None:
         """kb.py sync-now 的请求被受理了(这一拍马上同步);kb.py sync-now 等 kb.at 晚于它就是做完了。"""
-        self._with(kb=dict(self.data["kb"], served_at=self.clock()))
+        with self._lock:
+            self._with(kb=dict(self.data["kb"], served_at=self.clock()))
 
     def lease_lost(self) -> None:
         self._with(lease="lost")
@@ -160,6 +219,10 @@ class Status:
 
     def write(self, where: Optional[str] = None) -> bool:
         """原子写(按目录描述符,目录与文件都不跟随链接)。写不成只记一次日志,不影响同步本身。"""
+        with self._lock:
+            return self._write(where)
+
+    def _write(self, where: Optional[str]) -> bool:
         target = where or path()
         d, name = os.path.split(target)
         try:

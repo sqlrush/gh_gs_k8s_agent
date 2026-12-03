@@ -19,8 +19,8 @@ REPO=$(cd "$HERE/../../.." && pwd)
 PROXY=${EVAL_BUILD_PROXY-http://host.docker.internal:1082}
 OC_TAG=${OC_TAG:-oc1.18.27}
 # v1.5.5-rc1 的产品镜像本机已清掉,不再列
-ALL_VERSIONS="v1.5.4 v1.5.5-rc3 v1.5.5-rc4 v1.5.5 v1.5.6-rc1 v1.5.7"
-KB_VERSIONS="v1.5.5 v1.5.6-rc2 v1.5.6 v1.5.7"
+ALL_VERSIONS="v1.5.4 v1.5.5-rc3 v1.5.5-rc4 v1.5.5 v1.5.6-rc1 v1.5.7 v1.5.8 v1.5.9"
+KB_VERSIONS="v1.5.5 v1.5.6-rc2 v1.5.6 v1.5.7 v1.5.8 v1.5.9"
 
 base_of() {  # base_of <runtime|kb-import> <版本>
   case "$2" in
@@ -67,18 +67,23 @@ build_og() {
 # 白名单:从每个版本的产品 runtime 镜像里取 registry(对应「现场按该版本导入了白名单」),作为构建上下文 wlsrc 传进去
 build_grmp() {
   local tmp v img cid
+  local have=""
   tmp=$(mktemp -d)
   for v in $ALL_VERSIONS; do
-    img=$(base_of runtime "$v"); need_image "$img"
+    img=$(base_of runtime "$v")
+    # 本机已清掉的老版本跳过(白名单里就没有它);最后一个版本必须在
+    if ! docker image inspect "$img" >/dev/null 2>&1; then echo "跳过 $v:本机没有 $img" >&2; continue; fi
     cid=$(docker create "$img")
     docker cp "$cid:/opt/agent/config/opencode/skills/scripts/registry" "$tmp/$v" >/dev/null
     docker rm "$cid" >/dev/null
+    have="$have $v"
   done
+  img=$(base_of runtime "${ALL_VERSIONS##* }"); need_image "$img"
   # mock 自己跑在最后一个版本的产品镜像的 Python 上(psycopg2 / PyYAML / cryptography 都在)
   docker build --build-context agent="$REPO/agent" --build-context wlsrc="$tmp" \
-    --build-arg MOCK_BASE="$img" --build-arg WL_VERSIONS="$ALL_VERSIONS" -t gsdb-eval-grmp:latest "$HERE/grmp"
+    --build-arg MOCK_BASE="$img" --build-arg WL_VERSIONS="${have# }" -t gsdb-eval-grmp:latest "$HERE/grmp"
   rm -rf "$tmp"
-  echo "已构建 gsdb-eval-grmp:latest(mock 代码取自 $REPO/agent;白名单 $ALL_VERSIONS)"
+  echo "已构建 gsdb-eval-grmp:latest(mock 代码取自 $REPO/agent;白名单${have})"
 }
 
 case "${1:-all}" in

@@ -233,7 +233,15 @@ def _nothing_collected_text(ev: HealthEvidence, sub_results) -> str:
     """一项都没查到:只给实例级一句话,不出空的维度小节、空的发现表。"""
     local, subs = unavailable_items(ev, sub_results)
     items = local + subs
-    return NOTHING_COLLECTED + "\n\n" + limits.unavailable_section(items, total=len(items)).strip("\n") + "\n"
+    return (NOTHING_COLLECTED + "\n\n" + _whitelist_section(ev)
+            + limits.unavailable_section(items, total=len(items)).strip("\n") + "\n")
+
+
+def _whitelist_section(ev: HealthEvidence) -> str:
+    """白名单没对齐(v1.5.9):哪条脚本没登记 / 还是旧版本、属于哪份增量、最省事怎么对齐 —— 放在报告最前面,一眼看到。
+    原先 12-03 现场只看得到「布尔列转换错误」,要模型去猜「请导入最新增量」。"""
+    from common.grmp import stale
+    return stale.section(ev.whitelist)
 
 
 def render_health(ev: HealthEvidence, sub_results=(), no_sub_note: str = "") -> str:
@@ -241,6 +249,7 @@ def render_health(ev: HealthEvidence, sub_results=(), no_sub_note: str = "") -> 
     if nothing_collected(ev, sub_results):
         return out + _nothing_collected_text(ev, sub_results)
     out += f"总体状态：{ev.overall.label()}\n\n"
+    out += _whitelist_section(ev)
     # 顶部两段固定小节：先说清楚这次没查到什么、结构性覆盖不到什么，
     # 再进正文——不能让读者先看到一份干净的报告，才在最后发现漏了什么。
     out += _missing_section(sub_results, no_sub_note)

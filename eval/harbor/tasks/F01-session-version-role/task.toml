@@ -1,0 +1,45 @@
+schema_version = "1.4"
+
+[task]
+name = "gsdb/F01-session-version-role"
+description = "会话已过期时问「会话状态、数据库版本和当前角色」:重新登录后直接用登录结果答出版本、主备、登录账号;工具调用不超过 4 次,不翻技能源码与白名单文档、不拿不存在的对象名去试"
+keywords = ["login", "session", "version"]
+
+[metadata]
+category = "F-1.5.9 现场问题"
+conn = "api"
+compare_versions = false
+field_issue = "1.5.9(12-03 现场):问会话状态、版本和当前角色时翻了十几轮技能源码"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 900
+# 共享验证器:就在被测容器里跑(要读轨迹、中间件访问日志、连一次性库或 og5 查审计)
+environment_mode = "shared"
+
+[verifier.env]
+# 评委:Vertex AI 上的 gemini-4-neon,经 LiteLLM 的 gemini/ 前缀 + 改端点(README「评委怎么配」)
+GEMINI_API_KEY = "${VERTEX_GEMINI_API_KEY}"
+GEMINI_API_BASE = "${EVAL_GEMINI_API_BASE}"
+REWARDKIT_JUDGE = "${EVAL_JUDGE_MODEL:-gemini/gemini-4-neon}"
+HTTPS_PROXY = "${EVAL_CONTAINER_PROXY:-http://host.docker.internal:1082}"
+NO_PROXY = "host.docker.internal,localhost,127.0.0.1,db,grmp"
+# 现场换评委:EVAL_JUDGE_MODEL=openai/<模型> 并设下面两个(OpenAI 兼容端点);EVAL_NO_JUDGE=1 只跑程序检查、不调评委
+OPENAI_API_KEY = "${EVAL_JUDGE_OPENAI_API_KEY:-}"
+OPENAI_API_BASE = "${EVAL_JUDGE_OPENAI_API_BASE:-}"
+EVAL_NO_JUDGE = "${EVAL_NO_JUDGE:-0}"
+EVAL_DB_PASSWORD = "${EVAL_DB_PASSWORD}"
+
+[environment]
+# 实际镜像由 environment/docker-compose.yaml 里的 ${EVAL_IMAGE} 决定(bin/run.sh 按 VERSION 设);这里只是给 Harbor 预检用的一个存在的镜像
+docker_image = "gsdb-eval-runtime:v1.5.8"
+cpus = 2
+memory_mb = 4096
+
+[environment.healthcheck]
+# 按 EVAL_CONN_MODE 放 GSDB_HOME/config.yaml、封装口令、测目标端口;不过就不开跑
+command = "/opt/eval/eval-init.sh"
+timeout_sec = 30
+retries = 3

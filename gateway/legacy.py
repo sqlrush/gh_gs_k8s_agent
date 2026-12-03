@@ -16,6 +16,9 @@
 
 v1.5.6 起同一处还给**知识库导入环境**的对话页插「上传文件」按钮的引用(gateway/kbupload.py,与这个开关无关):
 ``inject`` 收一组标签,按顺序插在同一个位置,兼容补丁在前。
+
+v1.5.9 起补丁由两个文件按顺序拼成、同一个地址发出:static/legacy-compat.js(样式与 JS 接口)、
+static/legacy-emoji.js(没有彩色表情字体时把回答里标严重度等的符号换成带底色的文字标签,Windows 7 上是方框)。
 """
 from __future__ import annotations
 
@@ -26,17 +29,18 @@ from typing import Optional, Sequence
 SCRIPT_PATH = "/__agent/legacy-compat.js"
 TAG = ('<script src="%s"></script>' % SCRIPT_PATH).encode("ascii")
 MAX_HTML = 2 * 1024 * 1024          # 超过这个大小的页面不改(对话页入口约 3 KB;大的多半不是入口页)
-_SCRIPT_FILE = pathlib.Path(__file__).with_name("static") / "legacy-compat.js"
+_STATIC = pathlib.Path(__file__).with_name("static")
+_SCRIPT_FILES = (_STATIC / "legacy-compat.js", _STATIC / "legacy-emoji.js")   # 按这个顺序拼成一份
 _HEAD = re.compile(rb"<head(?:\s[^>]*)?>", re.I)
 _DOCTYPE = re.compile(rb"\s*<!doctype[^>]*>", re.I)
 _script_cache: Optional[bytes] = None
 
 
 def script() -> bytes:
-    """补丁脚本的内容(读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
+    """补丁脚本的内容(各文件按顺序拼起来,读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
     global _script_cache
     if _script_cache is None:
-        _script_cache = _SCRIPT_FILE.read_bytes()
+        _script_cache = b"\n".join(f.read_bytes().rstrip(b"\n") for f in _SCRIPT_FILES) + b"\n"
     return _script_cache
 
 

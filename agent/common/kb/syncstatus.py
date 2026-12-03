@@ -18,8 +18,58 @@ from typing import List, Optional
 ENV = "GSDB_KB_SYNC_STATUS"
 SCHEMA = 1
 STALE_S = 10 * 60          # 诊断环境超过这么久没同步成功 → 提示
-DEAD_S = 5 * 60            # 状态文件这么久没更新 → 后台同步没在跑(它每 5 秒写一次)
+DEAD_S = 5 * 60            # 状态文件这么久没更新 → 后台同步没在跑(它每 5 秒写一次;发布等回包时由心跳线程写)
 CONFLICT_DIR_PREFIX = "inbox/sync-conflicts/"
+# 发布被拒(合并了几轮仍晚一步,stale)连续这么多轮、或从第一次被拒起已经这么久:不再说「下一轮自动再发、不用动手」,
+# 说明自动合并没追上(v1.5.9;每轮一分钟,5 轮约 5 分钟)
+STALE_ROUNDS = 5
+STALE_ALERT_S = 10 * 60
+
+
+# ---------------------------------------------------------------- 合并进来的是谁发布的(与 docker/syncstatus.py 同一规则)
+
+def origin(merged_from: Optional[dict], me: Optional[str] = None) -> str:
+    """self(全是本人发布的 = 本环境上次发布其实成功了、只是没收到回执)/ others / ""(说不清)。
+    状态文件里有 root 侧按本人工号算好的 origin 就用它;kb.py sync-now 直接拿到的结果没有,按本环境的工号算。"""
+    if not merged_from:
+        return ""
+    if merged_from.get("origin") is not None:
+        return str(merged_from.get("origin") or "")
+    me = os.environ.get("GSDB_USER_ID", "") if me is None else me
+    if not merged_from.get("complete") or not me:
+        return ""                                 # 记录不全、或不知道本人是谁:不下结论
+    return "self" if list(merged_from.get("users") or []) == [me] else "others"
+
+
+def others(merged_from: Optional[dict], me: Optional[str] = None) -> str:
+    me = os.environ.get("GSDB_USER_ID", "") if me is None else me
+    return "、".join(u for u in (merged_from or {}).get("users") or [] if u != me)
+
+
+def merged_note(merged_from: Optional[dict], me: Optional[str] = None) -> str:
+    """一句话说清合并进来的是什么。2026-12-03 现场:发布等回包超时,其实服务端写成了,下一轮 409、合并 ——
+    以前一律说成「别的管理员先发布了」。"""
+    mf = merged_from or {}
+    who = origin(mf, me)
+    if who == "self":
+        return "本环境上次发布其实已经成功(v%s),只是没收到回执" % mf.get("to")
+    if who == "others":
+        return "先合并了别的管理员 %s 发布的新内容(到 v%s)" % (others(mf, me), mf.get("to"))
+    return "先合并了服务端的新内容" + ("(到 v%s)" % mf["to"] if mf.get("to") else "")
+
+
+def source_text(merged_from: Optional[dict], me: Optional[str] = None) -> str:
+    """取回的新内容是谁发布的。"""
+    who = origin(merged_from, me)
+    return {"self": "本人在别处发布的", "others": "别的管理员 %s 发布的" % others(merged_from, me)}.get(who, "别处发布的")
+
+
+def stale_stuck(kb: dict, now: float) -> bool:
+    """发布一直被拒:连续 STALE_ROUNDS 轮,或从第一次被拒起已有 STALE_ALERT_S。"""
+    if kb.get("result") != "stale":
+        return False
+    since = _num(kb.get("since")) or now
+    return int(kb.get("fails") or 0) >= STALE_ROUNDS or now - since >= STALE_ALERT_S
 
 
 def load(path: Optional[str] = None) -> Optional[dict]:
@@ -68,13 +118,22 @@ def _dead(st: dict, now: float) -> bool:
 
 def _publish_text(kb: dict, now: float) -> str:
     result, pending, ver = kb.get("result"), int(kb.get("pending") or 0), kb.get("version")
+    mf = kb.get("merged_from")
     if result in ("published", "merged"):
-        merged = "(先合并了别的管理员的新内容)" if result == "merged" else ""
+        merged = "(%s)" % merged_note(mf) if result == "merged" else ""
         return "%s 已发布 v%s%s,本地没有待发布的改动" % (_hm(kb.get("at"), now), ver, merged)
     if result == "unchanged":
+        if origin(mf) == "self":
+            return "本地没有待发布的改动(知识库 v%s;%s)" % (ver, merged_note(mf))
         return "本地没有待发布的改动(知识库 v%s,上次成功同步 %s)" % (ver, _hm(kb.get("last_ok_at"), now))
     if result == "refreshed":
-        return "本地没有待发布的改动;%s 已取到别的管理员发布的 v%s" % (_hm(kb.get("at"), now), ver)
+        return "本地没有待发布的改动;%s 已取到%s v%s" % (_hm(kb.get("at"), now), source_text(mf), ver)
+    if result == "stale":
+        left = ";本地有 %d 个文件的改动还没发布" % pending if pending else ""
+        if stale_stuck(kb, now):
+            return ("⚠ 连续 %d 轮发布被拒(从 %s 起):自动合并没追上,可能同步异常或有人在持续发布%s,大盘与诊断环境暂时看不到。"
+                    "执行 kb.py sync-check 看怎么修" % (int(kb.get("fails") or 1), _hm(kb.get("since"), now), left))
+        return "%s 发布被拒(%s)%s;一分钟内自动再合并、发布" % (_hm(kb.get("at"), now), kb.get("error") or "服务端版本变了", left)
     if result == "locked":
         return "正在导入,导完自动发布" + (";本地有 %d 个文件的改动待发布" % pending if pending else "")
     if result == "busy":
@@ -127,7 +186,7 @@ def health_lines(st: Optional[dict], kb_dir: Optional[pathlib.Path] = None, now:
                      "请核对,需要的内容并进来后删掉这个目录" % (_hm(c.get("at"), now), int(c["count"]), where))
     since = _num(kb.get("reindex_since"))
     if importing and since and kb_dir is not None and _index_older_than(kb_dir, since):
-        lines.append("检索索引    : ⚠ %s 合并进来别的管理员发布的内容,本地检索索引还没重建:请执行 kb.py index"
+        lines.append("检索索引    : ⚠ %s 合并进来别处发布的内容,本地检索索引还没重建:请执行 kb.py index"
                      "(只算缺的那部分,建完自动发布)" % _hm(since, now))
     if kb.get("skipped_names"):
         lines.append("[warn ] %d 个文件名不是 UTF-8,发布时跳过了:请改成正常的文件名后重新导入" % int(kb["skipped_names"]))
@@ -157,4 +216,5 @@ def dashboard(st: Optional[dict], now: Optional[float] = None) -> Optional[dict]
             "ok": not stuck, "hint": hint}
 
 
-__all__ = ["ENV", "load", "health_lines", "dashboard"]
+__all__ = ["ENV", "load", "health_lines", "dashboard", "origin", "others", "merged_note", "source_text", "stale_stuck",
+           "STALE_ROUNDS", "STALE_ALERT_S"]

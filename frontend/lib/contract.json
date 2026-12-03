@@ -22,7 +22,10 @@
     "sub_skills[].error",
     "uncovered_capabilities?",
     "kb_refs.status.attached?",
-    "kb_refs.items?"
+    "kb_refs.items?",
+    "whitelist.items[].text?",
+    "whitelist.items[].script?",
+    "whitelist.fix?"
   ],
   "topsql": [
     "conn",

@@ -45,6 +45,7 @@ for _anc in _HERE.parents:                      # locate common/（仓库根或�
 
 from common.access import DEFAULT_SKILL_TIMEOUT_SECONDS  # noqa: E402
 from common.finding import findings_from_json  # noqa: E402
+from common.grmp import stale  # noqa: E402
 
 # 子进程的墙钟上限 = 语句超时 + 这点余量(起解释器、建连、序列化)。
 PROCESS_GRACE_SECONDS = 15
@@ -78,6 +79,8 @@ class SubSkillResult:
     ok: bool
     findings: list = field(default_factory=list)
     error: str = ""
+    # 子 skill 在自己进程里认出的白名单问题(common/grmp/stale,v1.5.9):并进健康检查开头的「白名单没对齐」
+    whitelist: list = field(default_factory=list)
 
 
 def script_path(skill: str) -> pathlib.Path:
@@ -162,7 +165,8 @@ def run_sub_skill(skill: str, conn: str, timeout: Optional[int] = None,
             skill=skill, ok=False, findings=[],
             error="解析子 skill 输出失败（%s）：%s" % (type(exc).__name__, exc))
 
-    return SubSkillResult(skill=skill, ok=True, findings=findings, error="")
+    return SubSkillResult(skill=skill, ok=True, findings=findings, error="",
+                          whitelist=stale.from_json(proc.stdout))
 
 
 def collect_all(conn: str, timeout: Optional[int] = None) -> list:

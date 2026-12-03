@@ -380,9 +380,12 @@ def copy_tree(src_root_fd: int, dst_root_fd: int, *, stats: Stats,
 
 
 def prune(root_fd: int, keep: Set[str], *, stats: Stats,
-          protect: Optional[Callable[[str], bool]] = None) -> None:
-    """删掉 root 下不在 keep 里的非目录条目(含链接本身,不跟随);protect 为真的跳过。目录保留。"""
-    for rel, dfd, name, _st in walk(root_fd):
+          protect: Optional[Callable[[str], bool]] = None,
+          skip_dir: Optional[Callable[[str], bool]] = None) -> None:
+    """删掉 root 下不在 keep 里的非目录条目(含链接本身,不跟随);protect 为真的跳过。目录保留。
+    skip_dir(相对路径) 为真的子目录整个不进入(里面一个都不删):受保护的大目录不用逐个文件走一遍 ——
+    知识库的 docsets/(官方文档,上万个文件)在 NAS 上走一遍要几分钟(2026-12-03 现场发布超时)。"""
+    for rel, dfd, name, _st in walk(root_fd, skip_dir=skip_dir):
         if rel in keep or (protect is not None and protect(rel)):
             continue
         try:
