@@ -112,6 +112,9 @@ class HealthEvidence:
     # 检查时刻(本机时间 'YYYY-MM-DD HH:MM:SS';2026-12-01 v1.5.5):报告抬头写一行,健康的库简短作答时要说
     # 「什么时候查的」。空 = 不写(时段体检有自己的评估时段)。进 to_dict(有才出,只增)。
     checked_at: str = ""
+    # 白名单没对齐(v1.5.9):这次取数时认出的没登记 / 还是旧版本的脚本(common/grmp/stale.Finding)。
+    # 报告开头一节、大盘一条提醒;进 to_dict 的 whitelist(有才出,只增)。
+    whitelist: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         d = {"conn": self.conn, "target": self.target,
@@ -120,6 +123,9 @@ class HealthEvidence:
              "overall": int(self.overall)}
         if self.checked_at:
             d["checked_at"] = self.checked_at
+        if self.whitelist:
+            from common.grmp import stale
+            d["whitelist"] = {"items": [f.to_dict() for f in self.whitelist], "fix": stale.fix(self.whitelist)}
         return d
 
 

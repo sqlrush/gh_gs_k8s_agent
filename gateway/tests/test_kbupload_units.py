@@ -23,7 +23,7 @@ sys.path.insert(0, str(_ROOT))
 
 from gateway import config as gwconfig  # noqa: E402
 from gateway import identity as idt     # noqa: E402
-from gateway import importenv, kbupload, kbupload_pages, legacy, pods, poolrouter, server  # noqa: E402
+from gateway import compaction_view, importenv, kbupload, kbupload_pages, legacy, pods, poolrouter, server  # noqa: E402
 from gateway.tests.test_fuyao_router_units import env  # noqa: E402,F401  —— Fuyao 路由器的夹具
 from gateway.tests.test_legacy_units import INDEX  # noqa: E402
 from gateway.tests.test_pods_units import FakeKube  # noqa: E402
@@ -314,8 +314,8 @@ def test_only_the_import_chat_page_gets_the_upload_button(monkeypatch, pool, com
         _c, _h, imp = _call(port, "/", dict(ADMIN_H, Cookie="gsa_target=kb-import"))
         _c, _h, diag = _call(port, "/", ADMIN_H)
         _c, _h, user = _call(port, "/", dict(USER_H, Cookie="gsa_target=kb-import"))
-        want = ((legacy.TAG,) if compat == "1" else ()) + (kbupload.BUTTON_TAG,)
-        assert imp.encode() == legacy.inject(INDEX, want), "导入环境:按钮(兼容补丁开着时补丁在前)"
+        want = ((legacy.TAG,) if compat == "1" else ()) + (compaction_view.TAG, kbupload.BUTTON_TAG)
+        assert imp.encode() == legacy.inject(INDEX, want), "导入环境:兼容补丁(开着时)→ 不显示压缩摘要 → 按钮"
         assert kbupload.BUTTON_TAG.decode() not in diag and kbupload.BUTTON_TAG.decode() not in user, \
             "诊断环境、非管理员(被转回诊断环境)都没有按钮"
     finally:

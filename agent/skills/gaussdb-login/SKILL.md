@@ -110,7 +110,7 @@ python3 {baseDir}/scripts/selfcheck.py --session <句柄> --brief
 ### 其他
 
 ```bash
-python3 {baseDir}/scripts/login.py --status --session <句柄>   # 看本对话的会话；不带句柄只会回「本对话未登录」
+python3 {baseDir}/scripts/login.py --status --session <句柄>   # 看本对话的会话（含登录时记下的版本、账号、主备，不查库）；不带句柄只会回「本对话未登录」
 python3 {baseDir}/scripts/login.py --logout --session <句柄>   # 退出本对话的会话（必须带句柄）
 python3 {baseDir}/scripts/login.py --logout --all              # 运维清空沙箱里全部会话，会退掉其他用户——**不要主动用**，用户明确要求才做
 ```
@@ -120,6 +120,11 @@ python3 {baseDir}/scripts/login.py --logout --all              # 运维清空沙
 登录输出里有一行「主备」（登录时顺手跑一次已注册的 `health.overview` 看 `pg_is_in_recovery()`）。显示**备机**时要告诉用户：
 `dbe_perf.statement_history` 是 unlogged 表备机读不到，sqlfetch / sqltune / sqlreview / proctune 取 SQL 文本会退到归一化文本，
 要真实参数值需用主库 IP 重新登录。显示「未探测」只是没判断出来（脚本没注册或版本没这列），不是失败，照常用。
+
+登录输出里还有「数据库版本」「登录账号」两行（登录时取一次，写进会话）；`--status --session <句柄>` 直接读登录时记下的版本、账号、主备和取数的库，
+**不再查库**。用户问版本、主备、账号、当前库、会话状态时，就按这几行回答，一两步结束；不要去翻技能源码、白名单文档，也不要拿不存在的对象名
+触发报错探测。「当前角色」指主备还是账号权限要分清：主备照「主备」一行答；账号的权限或角色成员目前没有脚本能查，如实说查不了。
+`--status` 写「登录时没有记下」时，重新登录一次即可。
 
 告诉用户现在连的是哪个库（应用 / 实例 IP / 数据库名称 / 模式），然后正常继续
 他原本要做的事。**记住登录输出里的会话句柄，本次对话里后续每条 skill 命令都带 `--session <句柄>`**；

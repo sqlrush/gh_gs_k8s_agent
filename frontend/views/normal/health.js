@@ -9,6 +9,7 @@ import * as insight from '../../lib/insight.js';
 import { title, metricName, keyFig, fPrompt, countsOf, naLegend, hDigPrompt, hRedoPrompt, hAbout } from '../../pages/health.js';
 import { pageHead, tile, insightCard, heroStats, emptyHero, errorHero, runPicker, rangeHero, goneHero } from './common.js';
 import { missedBanner, reportLabel } from '../../lib/missed.js';
+import { whitelistBanner } from '../../lib/whitelist.js';
 
 function hero(m) {
   const cnt = {};
@@ -73,7 +74,7 @@ export function render(root, m, ctx) {
   root.innerHTML = head((m.span ? '<span class="tag blue">时段体检</span> ' : '') + tag(m.level) + naTag,
     runPicker('health', m.entry, m.span ? '时段体检' : '巡检') + `<button class="btn"${dig(hRedoPrompt(m), '健康检查')}>${I.redo}重新巡检</button>` + primary(hDigPrompt(m), '在会话里深挖', '健康检查'),
     desc)
-    + missedBanner(m) + hero(m)
+    + missedBanner(m) + whitelistBanner(r) + hero(m)
     + `<div class="bento">${tile({ span: 'b8', title: `需要处理的发现<span class="cnt">${m.findings.length}</span>`, desc: '脚本按阈值判定，模型不改级别；指标上停留可看证据', body: findingsTable(m), flush: !!m.findings.length })}
       ${tile({ span: 'b4', title: m.span ? '时段体检记录' : '巡检节奏', desc: `最近 ${Math.min(20, m.idx.length)} 次，点格子切换报告`, body: rhythm('health', m.idx, m.entry && m.entry.file) })}
       ${tile({ span: 'b9', title: '维度状态', desc: `共 ${m.dims.length} 个维度，点击查看明细`, body: tiles })}

@@ -197,3 +197,47 @@ def test_kb_py_wires_the_new_commands(tmp_path, capsys, monkeypatch):
     _conflict(kb)
     assert kbq.main(["sync-restore", "20261202-153000-v5", "--kb", str(kb)]) == 0
     assert (kb / "rules" / "r.yaml").exists()
+
+
+# ---------------------------------------------------------------- v1.5.9:sync-now 说清合并进来的是谁发布的;等得够久
+
+@pytest.mark.parametrize("out, want", [
+    ({"ok": True, "version": 10, "published": 1, "removed": 0, "merged": 1,
+      "merged_from": {"base": 8, "to": 9, "users": ["u0099"], "complete": True}},
+     "已发布 v10(写入 1、删除 0);本环境上次发布其实已经成功(v9),只是没收到回执"),
+    ({"ok": True, "skipped": "unchanged", "merged": 1, "refresh": {"skipped": "current"},
+      "merged_from": {"base": 8, "to": 9, "users": ["u0099"], "complete": True}},
+     "本地没有别的改动要发布;本环境上次发布其实已经成功(v9),只是没收到回执"),
+    ({"ok": True, "version": 10, "published": 1, "removed": 0, "merged": 1,
+      "merged_from": {"base": 8, "to": 9, "users": ["u0002"], "complete": True}},
+     "先合并了别的管理员 u0002 发布的新内容(到 v9)"),
+    ({"ok": False, "stale": True, "server_version": 12, "merged_from": {"base": 8, "to": 12, "users": ["u0002"], "complete": True}},
+     "还是晚一步:别的管理员 u0002 正连着发布(服务端已到 v12)"),
+    ({"ok": True, "skipped": "unchanged", "refresh": {"version": 9, "fetched": 2,
+                                                     "merged_from": {"base": 8, "to": 9, "users": ["u0002"], "complete": True}}},
+     "本地没有要发布的改动;取到别的管理员 u0002 发布的 v9(新取 2 个文件)"),
+])
+def test_sync_now_names_who_published_what_was_merged(monkeypatch, tmp_path, out, want):
+    prog = tmp_path / "gsdb-kb-admin"
+    prog.write_text("")
+    monkeypatch.setattr(sa, "ADMIN", str(prog))
+    monkeypatch.setenv("GSDB_USER_ID", "u0099")
+    _code, lines = sa.sync_cmd(_runner(json.dumps(out)))
+    text = "\n".join(lines)
+    assert want in text and "别人" not in text, text
+
+
+def test_sync_now_waits_longer_than_the_slowest_publish():
+    """root 侧先等本机另一个发布进程(至多 60 秒),发布等回包至多 kbsync.PUBLISH_TIMEOUT_MAX_S:sudo 子进程不能先被杀掉。"""
+    import importlib.util
+    docker = _ROOT.parent / "docker"
+    sys.path.insert(0, str(docker))
+    try:
+        spec = importlib.util.spec_from_file_location("kbsync_for_timeout", docker / "kbsync.py")
+        kbsync = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kbsync)
+        kbadmin_src = (docker / "kbadmin.py").read_text(encoding="utf-8")
+    finally:
+        sys.path.remove(str(docker))
+    wait = int(kbadmin_src.split("SYNC_WAIT_S = ", 1)[1].split()[0])
+    assert sa.TIMEOUT_S["sync"] >= wait + kbsync.PUBLISH_TIMEOUT_MAX_S + 60

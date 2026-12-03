@@ -154,6 +154,11 @@ class GrmpClient:
     def signer(self) -> Optional[Any]:
         return self._signer
 
+    def cap_timeout(self, seconds: int) -> None:
+        """把这个对象每次请求中间件的超时压到 seconds 以内。登录时顺手做的探测(认白名单正文新旧,v1.5.9)用:
+        中间件慢或卡住时不能把登录拖住。只影响这一个对象。"""
+        self._timeout = min(self._timeout, max(1, int(seconds)))
+
     # -- 传输 -------------------------------------------------------------
 
     def _headers(self, path: str) -> Dict[str, str]:

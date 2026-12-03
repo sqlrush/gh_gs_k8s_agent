@@ -50,6 +50,8 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
         --agents-md /opt/agent/config/opencode/AGENTS.md >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; } \
     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
 COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
+# opencode 插件(v1.5.9):答完后的压缩不再自动续跑。不依赖 npm;路径与 podctl.OPENCODE_PLUGINS 一致,下一行统一归 root、只读
+COPY docker/opencode-plugins/ /opt/agent/opencode-plugins/
 # 权限按镜像统一:构建目录里的文件可能是 0600(编辑器 / sed -i 重写过),槽位 uid 2000+ 读不到就起不来
 # (2026-10-25 测试环境:/opt/agent/kboutline.py 0600,报告端口反复崩、所有人的槽位 opencode_not_ready)
 # **归 root、所有人只读**(1.5.7):程序文件只由镜像提供,运行时不改。容器版根文件系统本来只读,不受影响

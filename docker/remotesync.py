@@ -99,8 +99,9 @@ class Client:
         h.update(extra or {})
         return h
 
-    def _open(self, method: str, path: str, body=None, headers=None, length: Optional[int] = None):
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout_s)
+    def _open(self, method: str, path: str, body=None, headers=None, length: Optional[int] = None,
+              timeout_s: Optional[float] = None):
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout_s or self.timeout_s)
         h = self._headers(headers)
         if length is not None:
             h["Content-Length"] = str(length)
@@ -132,11 +133,13 @@ class Client:
         finally:
             conn.close()
 
-    def upload(self, method: str, path: str, file_path: str, headers: Optional[Dict[str, str]] = None) -> Tuple[int, dict]:
+    def upload(self, method: str, path: str, file_path: str, headers: Optional[Dict[str, str]] = None,
+               timeout_s: Optional[float] = None) -> Tuple[int, dict]:
+        """timeout_s:这一次的等待上限(发布知识库按包大小放宽,见 kbsync.publish_timeout);不给就用客户端默认的。"""
         size = os.path.getsize(file_path)
         with open(file_path, "rb") as f:
             conn, resp = self._open(method, path, body=f, headers=dict(headers or {}, **{"Content-Type": "application/x-tar"}),
-                                    length=size)
+                                    length=size, timeout_s=timeout_s)
         try:
             raw = resp.read()
             try:

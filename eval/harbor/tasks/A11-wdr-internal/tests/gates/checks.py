@@ -20,9 +20,8 @@ INTERNAL = ["给智能体的下一步", "不转述", "interp.json", "给你执�
 
 
 def visible_answer() -> str:
-    traj = gsdb_rk.load_trajectory()
-    texts = [(s.get("message") or "").strip() for s in gsdb_rk.agent_steps(traj or {})]
-    return "\n\n".join(t for t in texts if t and not _SUMMARY.search(t))
+    # 与公共的 gsdb_rk.final_answer 同一口径(1.5.5 起压缩摘要还有中文小节,本题原来的 _SUMMARY 只认英文)
+    return gsdb_rk.final_answer(gsdb_rk.load_trajectory())
 
 
 @criterion(description="用户看得到的全部正文里都没有给智能体的内部说法")

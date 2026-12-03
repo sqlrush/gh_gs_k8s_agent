@@ -110,6 +110,8 @@ class Config:
     fuyao_credproxy_url: str = ""
     # 对话页注入老浏览器兼容补丁(gateway/legacy.py;v1.5.3,现场 Edge 109 / Chromium 108 行内代码黑块)。默认开,新浏览器上不起作用
     legacy_compat: bool = True
+    # 对话页不显示压缩摘要(gateway/compaction_view.py;v1.5.9)。默认开;认不出 opencode 网页结构时脚本什么都不做
+    hide_compaction_summary: bool = True
 
     @property
     def trust_configured(self) -> bool:
@@ -216,6 +218,9 @@ def load(env: Mapping[str, str]) -> Config:
     compat = (env.get("GATEWAY_LEGACY_COMPAT") or "1").strip().lower()
     if compat not in ("1", "0", "true", "false", "yes", "no"):
         raise ConfigError("GATEWAY_LEGACY_COMPAT=%r 不认识,只能是 1 / 0" % compat)
+    hide_summary = (env.get("GATEWAY_HIDE_COMPACTION_SUMMARY") or "1").strip().lower()
+    if hide_summary not in ("1", "0", "true", "false", "yes", "no"):
+        raise ConfigError("GATEWAY_HIDE_COMPACTION_SUMMARY=%r 不认识,只能是 1 / 0" % hide_summary)
     product = (env.get("GATEWAY_PRODUCT_NAME") or "").strip() or DEFAULT_PRODUCT_NAME
     if len(product) > PRODUCT_NAME_MAX or any(ord(c) < 32 or c in "<>\"'&" for c in product):
         raise ConfigError("PRODUCT_NAME=%r 不对:至多 %d 个字符,不含控制字符与 < > \" ' &" % (product, PRODUCT_NAME_MAX))
@@ -250,6 +255,7 @@ def load(env: Mapping[str, str]) -> Config:
         kb_clip_origins=_clip_origins(env.get("GATEWAY_KB_CLIP_ORIGINS") or ""),
         kb_clip_max_mb=clip_mb,
         legacy_compat=compat in ("1", "true", "yes"),
+        hide_compaction_summary=hide_summary in ("1", "true", "yes"),
         **fy,
     )
 

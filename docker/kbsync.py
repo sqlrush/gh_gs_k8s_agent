@@ -36,6 +36,33 @@ SYNC_LOCK_OWNER = "知识库同步(合并服务端的新内容)"
 # 并标记「要重建索引」(kb.py health 提示;索引按内容哈希增量,重建只算缺的)
 L0_FILE = "L0-总索引.md"
 GENERATED_MARK = "> 由 `kb.py index` 生成,勿手工编辑"
+# 发布时等状态服务回包的上限(v1.5.9):以前是客户端统一的 120 秒。2026-12-03 现场客户端 15:19:32 超时,服务端
+# 15:20:30 才写完 v9 —— 回包丢了,下一轮 409、合并才对齐。服务端收完包之后还要清理(以前连 docsets/ 都逐个走一遍)、
+# 写版本;这里按包的大小放宽:至少 5 分钟,每 MB 再加 10 秒,最多 10 分钟。等待期间同步进程照常报到、续独占
+# (fuyao._Loop 的心跳),状态文件也照常刷新,不会被当成「同步进程停了」。
+PUBLISH_TIMEOUT_MIN_S = 300.0
+PUBLISH_TIMEOUT_PER_MB_S = 10.0
+PUBLISH_TIMEOUT_MAX_S = 600.0
+
+
+def publish_timeout(size: int) -> float:
+    """发布包 size 字节时等回包的上限(秒)。"""
+    return min(PUBLISH_TIMEOUT_MAX_S, PUBLISH_TIMEOUT_MIN_S + PUBLISH_TIMEOUT_PER_MB_S * max(0, size) / (1 << 20))
+
+
+def _publishers(server: dict, base: int, upto: int) -> dict:
+    """服务端 base 之后到 upto 的这几版各是谁发布的(状态服务的发布记录,只有导入环境拿得到)。
+    → {"base", "to", "users": 发布者工号(去重、按版本先后), "complete": 每一版都查得到};调用方据此说清是本人
+    (上次发布其实成功了、只是没收到回执)还是别的管理员先发布了。"""
+    by_v: Dict[int, str] = {}
+    for r in server.get("recent") or []:
+        try:
+            by_v[int(r.get("v"))] = str(r.get("user") or "")
+        except (TypeError, ValueError):
+            continue
+    users = [by_v.get(v, "") for v in range(base + 1, upto + 1)]
+    return {"base": base, "to": upto, "users": list(dict.fromkeys(u for u in users if u)),
+            "complete": bool(users) and all(users)}
 
 
 # -- 知识库 -------------------------------------------------------------------------------------------
@@ -278,7 +305,8 @@ def _publish_once(client: Client, kfd: int, state_path: str) -> dict:
             treetar.add_meta(tar, "publish.json", {"keep": sorted(cur)})
             treetar.pack(tar, kfd, "", only=set(changed), skip=_kb_skip, skip_dir=_kb_skip_dir)
         code, out = client.upload("POST", "/v1/kb/publish", tar_path,
-                                  headers={HDR_KB_BASE: str(state.get("version", 0))})
+                                  headers={HDR_KB_BASE: str(state.get("version", 0))},
+                                  timeout_s=publish_timeout(os.path.getsize(tar_path)))
     finally:
         os.unlink(tar_path)
     if code == 409:
@@ -307,6 +335,7 @@ def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tup
         if kb_locked(kb_dir):
             n, files = kb_pending_list(kb_dir, state_path)
             return {"skipped": "locked", "pending": n, "pending_files": files}
+        base0 = int(_read_json(state_path).get("version") or 0)
         merges: List[dict] = []
         out: dict = {}
         for _ in range(PUBLISH_TRIES):
@@ -334,6 +363,10 @@ def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tup
                 out = dict(out, server=_server_summary(_manifest(client)))
             except StateError:
                 pass
+        if merges or out.get("stale"):
+            # 合并进来的(或仍晚一步时服务端已到的)那几版是谁发布的:全是本人 = 上次发布其实成功了、只是没收到回执
+            upto = int(((out.get("server") or {}).get("version") if out.get("stale") else merges[-1]["version"]) or 0)
+            out = dict(out, merged_from=_publishers(out.get("server") or {}, base0, upto))
         return _with_reindex(out, state_path)
 
 
@@ -355,9 +388,13 @@ def kb_refresh(client: Client, kb_dir: str, state_path: str, owner: Optional[Tup
         if kb_locked(kb_dir):
             return {"skipped": "locked"}
         man = _manifest(client)
-        if int(man.get("version") or 0) == int(_read_json(state_path).get("version") or 0):
+        base0 = int(_read_json(state_path).get("version") or 0)
+        if int(man.get("version") or 0) == base0:
             return {"skipped": "current", "version": man.get("version", 0), "server": _server_summary(man)}
-        return _with_reindex(_merge(client, kb_dir, state_path, owner, man=man), state_path)
+        out = _merge(client, kb_dir, state_path, owner, man=man)
+        if not out.get("skipped"):
+            out = dict(out, merged_from=_publishers(out.get("server") or {}, base0, int(out.get("version") or 0)))
+        return _with_reindex(out, state_path)
 
 
 # -- 合并:服务端比手上的新时,把服务端的改动并进本地,本地改动保留 --------------------------------------------

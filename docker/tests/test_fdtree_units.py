@@ -216,6 +216,22 @@ def test_prune_removes_unkept_files_and_links_but_never_follows_them(roots):
     assert stats.deleted == 4
 
 
+def test_prune_does_not_even_enter_a_skipped_directory(roots):
+    """v1.5.9:知识库发布时 docsets/(上万个受保护的文件)不再逐个走一遍 —— 进不去的目录也不该挡住发布。"""
+    _src, dst, _other, _s, d = roots
+    (dst / "docsets" / "G1").mkdir(parents=True)
+    (dst / "docsets" / "G1" / "a.md").write_bytes(b"x")
+    (dst / "gone").write_bytes(b"g")
+    os.chmod(dst / "docsets", 0)
+    try:
+        stats = fdtree.Stats()
+        fdtree.prune(d, set(), stats=stats, skip_dir=lambda rel: rel == "docsets")
+        assert stats.deleted == 1 and not (dst / "gone").exists()
+    finally:
+        os.chmod(dst / "docsets", 0o755)
+    assert (dst / "docsets" / "G1" / "a.md").exists()
+
+
 # --- 小文件 -------------------------------------------------------------------
 
 def test_read_small_refuses_links_and_oversized_files(roots):

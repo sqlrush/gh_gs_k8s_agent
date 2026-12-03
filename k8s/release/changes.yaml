@@ -12,6 +12,16 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.5.9
+    mixed_with: [agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关只改了注入对话页的脚本(与池子管家的协议不变);会话格式不变
+    required: []                  # HIDE_COMPACTION_SUMMARY 可选,默认开
+    steps: [rebuild_kb_import]    # 导入镜像改了(答完不续跑的插件、知识库同步)
+    whitelist: []                 # 白名单不变(135 条)
+    notes:
+      - "升级前先在诊断环境跑一次部署自检,并请中间件团队执行交付目录里的 scripts-align.sql 把白名单对齐到 135 条(第一部分整段执行,第二部分只补自检报缺的那几条);本版白名单不变,本版起健康检查、部署自检、登录会点名没对齐的脚本"
+      - "(可选)gateway-config 的 HIDE_COMPACTION_SUMMARY:对话页不显示压缩摘要,默认开,填 \"0\" 关"
+      - "Fuyao 模式:状态服务(statesvc)与网关同批换成本版镜像;用本版模板包注册 gsdb-runtime-v1-5-9 / gsdb-import-v1-5-9;还在 1.5.6 及更早的先按 Fuyao沙箱部署手册 §10.4 救出导入沙箱里没发布的改动"
+      - "答完后不再自动续跑的插件是否生效:opencode.log 里有 gsdb-no-autocontinue loaded"
   - version: agent-v1.5.8
     mixed_with: [agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 只改了网关注入的兼容补丁(与池子管家的协议不变);会话格式不变
     required: []

@@ -7,6 +7,8 @@
   "permission": { "external_directory": "allow" },
   // 会话压缩那次调用的系统提示:opencode 内置原文照抄,末尾追加「摘要与小节标题用中文」(podctl.COMPACTION_PROMPT)
   "agent": { "compaction": { "prompt": "<opencode 内置压缩提示词原文 + 中文要求>" } },
+  // 答完后的压缩不再自动续跑:镜像里的本地插件(不依赖 npm),见 docker/opencode-plugins/no-autocontinue.js
+  "plugin": ["file:///opt/agent/opencode-plugins/no-autocontinue.js"],
   "provider": {
     "model-service": {
       "npm": "@ai-sdk/openai-compatible",

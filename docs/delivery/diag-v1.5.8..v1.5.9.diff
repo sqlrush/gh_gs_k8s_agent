@@ -1,0 +1,1333 @@
+diff --git a/.delivery.json b/.delivery.json
+index 343aec9..4ebaabb 100644
+--- a/.delivery.json
++++ b/.delivery.json
+@@ -3,20 +3,20 @@
+   "package": "diag",
+-  "version": "diag-v1.5.8",
++  "version": "diag-v1.5.9",
+   "source": {
+     "repo": "gh_agent_k8s",
+-    "ref": "agent-v1.5.8",
+-    "commit": "a147e2cdd74f462c3b6a63ec3d42ac1b1787da38",
+-    "date": "2026-12-03T16:13:32+08:00"
++    "ref": "agent-v1.5.9",
++    "commit": "ac213d7e1e57875015113bdead9a96c1f67bcd50",
++    "date": "2026-12-04T01:32:13+08:00"
+   },
+   "base": {
+-    "version": "diag-v1.5.7",
++    "version": "diag-v1.5.8",
+     "source": {
+       "repo": "gh_agent_k8s",
+-      "ref": "agent-v1.5.7",
+-      "commit": "ffd293825b8a893ef188bd4c53719cedc810dd7b",
+-      "date": "2026-12-03T11:34:32+08:00"
++      "ref": "agent-v1.5.8",
++      "commit": "a147e2cdd74f462c3b6a63ec3d42ac1b1787da38",
++      "date": "2026-12-03T16:13:32+08:00"
+     }
+   },
+-  "files": 464,
+-  "digest": "ef7714e12e165a32e89073c2992765b3204eac0cb5d4dd0d05f42fca2aba7b08"
++  "files": 466,
++  "digest": "7eeb2a95d22b7047059e399d34439bbf63b60602b2736a45833768da2372f85b"
+ }
+diff --git a/AGENTS.md b/AGENTS.md
+index e207c1e..df7d162 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -176,2 +176,7 @@ permission:
+    双引号标识符。登录输出没有这一行、或写「未知」时按 A 库写，并在回答里说明是按 A 库写的。
++6. **问基本信息，一两步答完。** 用户问数据库版本、主备、登录账号、当前库、会话状态这类基本信息时：本对话已登录就跑
++   `login.py --status --session <句柄>`，没登录就先登录。登录输出和 `--status` 里都有「数据库版本」「登录账号」「主备」和库名，照着答。
++   **不要**为了找办法去 grep 技能源码、读白名单文档、拿不存在的对象名触发报错来探测。
++   「当前角色」有歧义：先按主备答（主库 / 备机），再说登录账号是哪个；问的是账号的权限或角色成员时，目前没有脚本能查，
++   如实说「这项目前查不了」，需要的话请 DBA 查。脚本没覆盖的信息同样直说，不绕路去找。
+ 
+@@ -261,2 +266,5 @@ permission:
+    这个实例这次一项都没查到、原因、找谁；不列维度名、不画维度表、不下任何健康结论。
++   **报告开头（或登录表格）有「白名单没对齐」时**，照实转述：哪条脚本、在中间件上没登记还是旧版本、属于哪份增量、
++   请中间件团队执行 `scripts-align.sql`（第一部分整段，第二部分只补点名的那几条）；不要自己改成「请导入最新增量」这类笼统说法，
++   也不要让用户按顺序导各份增量。
+ 6. **某一项取不到、某件事做不到时（权限不足、本实例没有这个视图或列、功能没开、中间件不支持）**：生产环境的权限与参数是固定的，
+diff --git a/common/VERSION b/common/VERSION
+index a78dc7f..05da693 100644
+--- a/common/VERSION
++++ b/common/VERSION
+@@ -1 +1 @@
+-agent-v1.5.8
++agent-v1.5.9
+diff --git a/common/grmp/client.py b/common/grmp/client.py
+index e5d140b..a78610a 100644
+--- a/common/grmp/client.py
++++ b/common/grmp/client.py
+@@ -156,2 +156,7 @@ class GrmpClient:
+ 
++    def cap_timeout(self, seconds: int) -> None:
++        """把这个对象每次请求中间件的超时压到 seconds 以内。登录时顺手做的探测(认白名单正文新旧,v1.5.9)用:
++        中间件慢或卡住时不能把登录拖住。只影响这一个对象。"""
++        self._timeout = min(self._timeout, max(1, int(seconds)))
++
+     # -- 传输 -------------------------------------------------------------
+diff --git a/common/grmp/stale.py b/common/grmp/stale.py
+new file mode 100644
+index 0000000..3c36a33
+--- /dev/null
++++ b/common/grmp/stale.py
+@@ -0,0 +1,380 @@
++"""白名单没对齐要一眼看到:哪条脚本没登记、哪条在中间件上还是旧版本、属于哪份增量、最省事怎么对齐(v1.5.9)。
++
++**为什么要有。** 11-30、12-03 两次现场问题都是中间件没导白名单增量:12-03 那次 health.unused_index 还是 11-25 之前的
++旧 SQL,M 兼容库上布尔列取回 [B@…,健康检查只报「布尔列转换错误」,要模型去猜「请导入最新增量」。这里把信号认出来
++(脚本没登记;取回的值是 Java 对象文字 [B@…,说明这条脚本还没换成输出 1/0 的新正文),写明是哪条、本版在哪份增量里
++新增 / 更新过它(common/grmp/deltas.py,与 docs/delivery 的增量文件逐份核对),以及最省事的做法:执行本版交付目录里的
++scripts-align.sql —— 第一部分(按脚本名更新正文)整段执行,第二部分只补没登记的那几条。
++
++三处共用:健康检查(Guard 包住取数器,报告开头一节)、部署自检、登录(登录表格一行)。
++发现过的旧脚本按实例记在本机状态目录(remember / recall):登录、自检读得到上次健康检查发现的,不用等再跑一遍才知道;
++之后某次取数正常了就从记录里删掉。输出里不出现中间件地址、端口与接口路径。
++"""
++from __future__ import annotations
++
++import json
++import re
++import time
++from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
++
++from . import deltas
++from .errors import QueryError
++from .values import is_java_object_text
++
++MISSING, STALE = "missing", "stale"
++_DIR = "whitelist"
++_STAMP = "%Y-%m-%d %H:%M"
++_SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
++SECTION_TITLE = "## 白名单没对齐"
++
++
++class Finding(NamedTuple):
++    script: str
++    kind: str              # MISSING / STALE
++    detail: str = ""       # STALE:哪一列取回了什么
++    seen_at: str = ""      # 发现的时刻(本机时间)
++
++    def to_dict(self) -> dict:
++        return dict(self._asdict(), delta=delta_of(self), text=describe(self))
++
++
++# ---------------------------------------------------------------- 认信号
++
++def java_columns(rows) -> List[str]:
++    """取回的行里哪些列是 [B@… 这类 Java 对象文字(值已丢失)。"""
++    bad: List[str] = []
++    for row in rows or []:
++        if isinstance(row, dict):
++            bad.extend(k for k, v in row.items() if k not in bad and is_java_object_text(v))
++    return bad
++
++
++def stale_finding(script: str, rows, cols: Sequence[str]) -> Finding:
++    sample = next((str(r.get(c)) for r in rows or [] if isinstance(r, dict) for c in cols
++                   if is_java_object_text(r.get(c))), "[B@…")
++    detail = "列 %s 取回来是 %s(Java 对象文字,原值已丢失)" % ("、".join(cols), sample)
++    return Finding(script, STALE, detail, time.strftime(_STAMP))
++
++
++def missing_finding(script: str) -> Finding:
++    return Finding(script, MISSING, "", time.strftime(_STAMP))
++
++
++# ---------------------------------------------------------------- 缺本版新加的列
++
++_ALIAS = re.compile(r'\bAS\s+("?)(\w+)\1$', re.I)
++_BARE = re.compile(r'^(?:\w+\.)?("?)(\w+)\1$')
++_SELECT = re.compile(r"\bselect\b", re.I)
++
++
++def _select_items(sql: str) -> Optional[List[str]]:
++    """最外层第一个 SELECT 与 FROM 之间的输出项(跳过括号与引号内)。WITH / EXPLAIN 开头的不认(返回 None)。"""
++    s = "\n".join(line.split("--", 1)[0] for line in sql.splitlines()).strip().rstrip(";")
++    if re.match(r"\s*(with|explain)\b", s, re.I):
++        return None
++    m = _SELECT.search(s)
++    if not m:
++        return None
++    i, depth, start, items, quote = m.end(), 0, m.end(), [], None
++    while i < len(s):
++        ch = s[i]
++        if quote:
++            quote = None if ch == quote else quote
++        elif ch in "'\"":
++            quote = ch
++        elif ch == "(":
++            depth += 1
++        elif ch == ")":
++            depth -= 1
++        elif depth == 0 and ch == ",":
++            items.append(s[start:i].strip())
++            start = i + 1
++        elif depth == 0 and not re.match(r"\w", s[i - 1]):
++            word = re.match(r"(from|union|intersect|except)\b", s[i:], re.I)
++            if word:                              # 第一个 SELECT 没有 FROM 时在 UNION 处收住
++                items.append(s[start:i].strip())
++                return items
++        i += 1
++    items.append(s[start:].strip())
++    return items
++
++
++def _column_of(item: str) -> Optional[str]:
++    """一个输出项的列名:有别名取别名,裸列取列名;表达式没写别名、带模板占位、select * 一律认不出(None)。"""
++    item = re.sub(r"^distinct\s+", "", item.strip(), flags=re.I)
++    if "{{" in item or item.endswith("*"):
++        return None
++    m = _ALIAS.search(item) or _BARE.match(item)
++    if not m:
++        return None
++    quoted, name = m.group(1), m.group(2)
++    return name if quoted else name.lower()
++
++
++_EXPECTED: dict = {}
++
++
++def expected_columns(script: str) -> Optional[Tuple[str, ...]]:
++    """本版定义里这条脚本输出哪些列;有一项认不出就整条不认(返回 None)—— 宁可不查,不能误报「缺列」。"""
++    if script not in _EXPECTED:
++        try:
++            from .registry import Registry
++            items = _select_items(Registry().find(script).script_content)
++        except Exception:                       # noqa: BLE001 —— 本地定义读不到:不查
++            items = None
++        cols = [_column_of(x) for x in items] if items else None
++        _EXPECTED[script] = tuple(cols) if cols and all(cols) else None
++    return _EXPECTED[script]
++
++
++def missing_columns(script: str, rows) -> List[str]:
++    """取回了行、却少了本版定义里的列 —— 中间件上这条还是旧正文。没取回行、定义认不出时不判(空列表)。"""
++    first = next((r for r in rows or [] if isinstance(r, dict)), None)
++    want = expected_columns(script) if first is not None else None
++    if not want:
++        return []
++    have = {str(k).lower() for k in first}
++    return [c for c in want if c.lower() not in have]
++
++
++# ---------------------------------------------------------------- 登录时认正文新旧(只读一行)
++
++# 11-25 那份增量把业务库脚本的布尔列改成输出 1/0(M 兼容库上布尔列经中间件取回 [B@…)。procinfo.locate_schema 是其中
++# 最轻的一条:按名字查 pg_namespace 一行,查 pg_catalog 一定有。新正文 usage 是 1/0;旧正文是布尔 ——
++# A 兼容库取回 t / f,M 兼容库取回 [B@…。业务库类脚本,只在切到业务库时跑得了。
++BODY_PROBE = ("procinfo.locate_schema", {"schema": "pg_catalog"}, "usage")
++_OLD_BOOL = frozenset({"t", "f", "true", "false"})
++
++
++def judge_body(rows) -> Optional[Finding]:
++    """探针取回的一行 → 旧正文的发现;新正文或认不出(没取回行、列不在)返回 None,不猜。"""
++    script, _values, col = BODY_PROBE
++    row = next((r for r in rows or [] if isinstance(r, dict)), None)
++    if row is None or col not in row:
++        return None
++    value = str(row.get(col) or "").strip()
++    if is_java_object_text(value):
++        return stale_finding(script, rows, [col])
++    if value.lower() in _OLD_BOOL:
++        return Finding(script, STALE, "列 %s 取回来是 %r(布尔;本版这一列输出 1/0)" % (col, value), time.strftime(_STAMP))
++    return None
++
++
++def siblings(f: Finding) -> int:
++    """同一份增量里还更新了几条别的脚本 —— 一条认出是旧正文,同一份里的多半都没导。"""
++    d = delta_of(f)
++    hit = next((x for x in deltas.DELTAS if x.file == d), None)
++    return max(0, len(set(hit.added + hit.changed) - {f.script})) if hit else 0
++
++
++# ---------------------------------------------------------------- 属于哪份增量、怎么对齐
++
++def delta_of(f: Finding) -> str:
++    """没登记的:本版在哪份增量里新增;旧版本的:本版最近一次在哪份增量里更新。认不出返回空串。"""
++    hits = [d.file for d in deltas.DELTAS
++            if f.script in (d.added if f.kind == MISSING else d.added + d.changed)]
++    if not hits:
++        return ""
++    return hits[0] if f.kind == MISSING else hits[-1]
++
++
++def describe(f: Finding) -> str:
++    """一条:哪条脚本、怎么了、属于哪份增量。"""
++    d = delta_of(f)
++    if f.kind == MISSING:
++        return "%s:中间件白名单里没有登记%s" % (f.script, ("(本版在 %s 里新增)" % d) if d else "")
++    return "%s:中间件上还是旧版本 —— %s%s" % (
++        f.script, f.detail or "取回的值不对", ("；本版最近一次在 %s 里更新它" % d) if d else "")
++
++
++def fix(findings: Iterable[Finding]) -> str:
++    """最省事的做法:对齐 SQL,第一部分整段执行,第二部分只补没登记的那几条(点名)。"""
++    missing = sorted({f.script for f in findings if f.kind == MISSING})
++    second = ("第二部分(补登记)只执行这 %d 条:%s" % (len(missing), "、".join(missing))) if missing else "第二部分不用执行"
++    return ("最省事的做法:请中间件团队执行本版交付目录里的 %s —— 第一部分(按脚本名更新正文)整段执行;%s。"
++            "不用按顺序导各份增量" % (deltas.ALIGN, second))
++
++
++def section(findings: Sequence[Finding], rerun: str = "健康检查") -> str:
++    """报告开头的一节;没有发现返回空串。"""
++    if not findings:
++        return ""
++    lines = "\n".join("- " + describe(f) for f in findings)
++    return ("%s\n\n这些脚本取不到可用的数,对应的部分这次查不了(见「无法查询的部分」):\n\n%s\n\n%s。导完再跑一次%s。\n\n"
++            % (SECTION_TITLE, lines, fix(findings), rerun))
++
++
++def one_line(findings: Sequence[Finding], prefix: str = "") -> str:
++    """登录表格 / 自检用的一格:几条怎么了 + 怎么对齐。"""
++    if not findings:
++        return ""
++    return "%s%s。%s" % (prefix, ";".join(describe(f) for f in findings), fix(findings))
++
++
++def short_reason(f: Finding) -> str:
++    """取数时抛出去的那句(进各部分的「无法查询」原因):短,指向报告开头那一节(健康检查与子技能都放在开头)。"""
++    what = "没有登记" if f.kind == MISSING else "还是旧版本(取回的值不能用)"
++    return "脚本 %s 在中间件白名单里%s,见报告开头「白名单没对齐」" % (f.script, what)
++
++
++# ---------------------------------------------------------------- 取数器包一层
++
++class StaleScriptError(QueryError):
++    """脚本没登记 / 还是旧版本。是 QueryError:各技能的降级逻辑照常接住,这一部分查不了。"""
++
++    def __init__(self, finding: Finding):
++        super().__init__(short_reason(finding))
++        self.finding = finding
++
++
++class Guard:
++    """包住取数器:跑之前看脚本登记了没有,跑完看取回的值像不像旧版本;认出来就记下并抛 StaleScriptError。
++    其余属性(client、兼容模式标记等)原样透传。直连取数器没有 client(本地定义就是本版),只看取回的值。"""
++
++    def __init__(self, inner):
++        self._inner = inner
++        self.found: List[Finding] = []
++        self.ok: set = set()
++
++    def __getattr__(self, name):
++        return getattr(self._inner, name)
++
++    def _registered(self, script: str) -> bool:
++        client = getattr(self._inner, "client", None)
++        check = getattr(client, "registered", None)
++        if check is None:
++            return True
++        try:
++            return bool(check(script))
++        except Exception:                       # noqa: BLE001 —— 清单取不到:让真正的取数去报真正的错
++            return True
++
++    def _note(self, f: Finding) -> Finding:
++        if all(x.script != f.script for x in self.found):
++            self.found.append(f)
++        return f
++
++    def run(self, script: str, values=None):
++        if not self._registered(script):
++            raise StaleScriptError(self._note(missing_finding(script)))
++        rows = self._inner.run(script, values)
++        cols = java_columns(rows)
++        if cols:
++            raise StaleScriptError(self._note(stale_finding(script, rows, cols)))
++        gone = missing_columns(script, rows)
++        if gone:
++            # 少了本版新加的列:旧正文。**记下但照常返回** —— 各技能对老白名单缺列本来就有兜底(如 health.long_xact
++            # 没有 waiting 列时当作没在等锁),抛出去会把能用的一维变成查不了;只在开头那一节点名、给对齐做法
++            self._note(Finding(script, STALE, "缺本版新加的列 %s" % "、".join(gone), time.strftime(_STAMP)))
++            return rows
++        self.ok.add(script)
++        return rows
++
++
++# ---------------------------------------------------------------- 子技能接入(vacuum / waitevent / lockwait,v1.5.9)
++
++def prepend(markdown: str, found: Sequence[Finding], rerun: str = "这项分析") -> str:
++    """把「白名单没对齐」一节放在报告标题下面(各技能 markdown 第一段是 # 标题)。没有发现原样返回。"""
++    block = section(found, rerun)
++    if not block:
++        return markdown
++    head, sep, rest = markdown.partition("\n\n")
++    if head.startswith("# ") and sep:
++        return head + "\n\n" + block + rest
++    return block + markdown
++
++
++def error_line(guard, exc) -> str:
++    """子技能取数失败时 stderr 的那一句。失败本身就是白名单没对齐(StaleScriptError)时整句说清(哪条、哪份增量、
++    怎么对齐)—— health 汇总只取 stderr 第一行当这个子技能的失败原因,这一句要自己说得清。别的失败照原样,
++    不拿顺手记下的「缺列」去盖住真正的原因。"""
++    if not isinstance(exc, StaleScriptError):
++        return "error: %s" % exc
++    found = list(getattr(guard, "found", []) or []) or [exc.finding]
++    return "error: 白名单没对齐:" + one_line(found)
++
++
++def json_with(text: str, found: Sequence[Finding]) -> str:
++    """在子技能的 findings JSON 信封里加 whitelist(有才加,只增);health 汇总读它,并进自己的「白名单没对齐」。"""
++    if not found:
++        return text
++    payload = json.loads(text)
++    payload["whitelist"] = {"items": [f.to_dict() for f in found], "fix": fix(found)}
++    return json.dumps(payload, ensure_ascii=False, indent=2)
++
++
++def from_json(text: str) -> List[Finding]:
++    """子技能 JSON 里的 whitelist → 发现。没有、形状不对一律空列表(这是附加信息,不影响 findings 的解析)。"""
++    try:
++        items = json.loads(text).get("whitelist", {}).get("items", [])
++        return [Finding(**{k: str(x.get(k, "")) for k in Finding._fields}) for x in items if isinstance(x, dict)]
++    except (ValueError, AttributeError, TypeError):
++        return []
++
++
++def target_of(conn_name: str) -> str:
++    """按实例记白名单问题的键:api 是实例 IP,直连是 host:port(与登录、自检同一个键)。取不到返回空串。"""
++    try:
++        from .. import config, session
++        return session.target_of(config.resolve(conn_name or None))
++    except Exception:                         # noqa: BLE001 —— 记不了就不记,不影响报告
++        return ""
++
++
++def record(guard, conn_name: str) -> None:
++    """这次取数认出的记下来、取数正常的从记录里删掉(登录、自检读)。"""
++    target = target_of(conn_name)
++    if target:
++        remember(target, getattr(guard, "found", []) or [], getattr(guard, "ok", ()) or ())
++
++
++# ---------------------------------------------------------------- 按实例记下来(登录、自检读)
++
++def _path(target: str):
++    from ..config import state_dir
++    return state_dir() / _DIR / ("%s.json" % (_SAFE.sub("-", target or "default").strip("-") or "default"))
++
++
++def recall(target: str) -> List[Finding]:
++    """这个实例上次发现、还没确认修好的。读不了一律当没有。"""
++    try:
++        data = json.loads(_path(target).read_text(encoding="utf-8"))
++        return [Finding(**{k: str(x.get(k, "")) for k in Finding._fields}) for x in data if isinstance(x, dict)]
++    except (OSError, ValueError, TypeError):
++        return []
++
++
++def _writable() -> bool:
++    """与诊断日志同一规矩(client._log_raw):设了状态目录、或默认状态目录在,才落文件 —— 开发机与单测上不往别处写。"""
++    import os
++    from ..config import state_dir
++    return bool(os.environ.get("GSDB_HOME") or os.environ.get("GDAA_HOME") or state_dir().is_dir())
++
++
++def remember(target: str, found: Iterable[Finding], ok: Iterable[str] = ()) -> Optional[List[Finding]]:
++    """并进记录:这次发现的加上(同名覆盖),这次取数正常的删掉。写不进去不影响主流程,返回 None。"""
++    if not _writable():
++        return None
++    ok = set(ok)
++    merged = {f.script: f for f in recall(target) if f.script not in ok}
++    merged.update({f.script: f for f in found})
++    items = sorted(merged.values(), key=lambda f: f.script)
++    try:
++        path = _path(target)
++        if not items:
++            if path.exists():
++                path.unlink()
++            return items
++        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
++        tmp = path.with_name(path.name + ".tmp")
++        tmp.write_text(json.dumps([f._asdict() for f in items], ensure_ascii=False), encoding="utf-8")
++        tmp.replace(path)
++    except OSError:
++        return None
++    return items
++
++
++__all__ = ["MISSING", "STALE", "Finding", "Guard", "StaleScriptError", "SECTION_TITLE", "BODY_PROBE",
++           "java_columns", "stale_finding", "missing_finding", "expected_columns", "missing_columns",
++           "judge_body", "siblings", "delta_of", "describe", "fix", "section", "one_line", "short_reason",
++           "prepend", "error_line", "json_with", "from_json", "target_of", "record", "recall", "remember"]
+diff --git a/common/kb/syncadmin.py b/common/kb/syncadmin.py
+index 35f66a4..8cf7f96 100644
+--- a/common/kb/syncadmin.py
++++ b/common/kb/syncadmin.py
+@@ -25,2 +25,3 @@ from typing import Callable, List, Optional, Tuple
+ from . import redact as rd
++from . import syncstatus as ss
+ 
+@@ -28,3 +29,5 @@ ADMIN = "/usr/local/sbin/gsdb-kb-admin"
+ CONFLICTS = ("inbox", "sync-conflicts")
+-TIMEOUT_S = {"status": 60, "log": 30, "sync": 180, "restart-sync": 60}
++# sync:root 侧先等本机另一个发布进程至多 60 秒,发布等回包至多 10 分钟(按包大小放宽,docker/kbsync.publish_timeout,
++# v1.5.9),再留出合并的时间;以前是 180 秒,发布慢时 sudo 子进程会先被杀掉
++TIMEOUT_S = {"status": 60, "log": 30, "sync": 900, "restart-sync": 60}
+ DETAIL_LOG_LINES = 20
+@@ -114,7 +117,11 @@ def sync_cmd(runner=None) -> Tuple[int, List[str]]:
+     lines = []
++    mf = d.get("merged_from")
+     if d.get("version") is not None and not d.get("stale"):
+         lines.append("已发布 v%s(写入 %s、删除 %s)%s" % (d["version"], d.get("published", 0), d.get("removed", 0),
+-                                                ";先合并了别人发布的内容" if d.get("merged") else ""))
++                                                ";" + ss.merged_note(mf) if d.get("merged") else ""))
+     elif d.get("stale"):
+-        lines.append("还是晚一步:别的管理员正连着发布(服务端已到 v%s),已合并,下一轮再发" % d.get("server_version"))
++        by = {"self": "服务端的新版本是本环境自己先前发布成功的(只是没收到回执)",
++              "others": "别的管理员 %s 正连着发布" % ss.others(mf)}.get(ss.origin(mf), "服务端版本一直在变")
++        lines.append("还是晚一步:%s(服务端已到 v%s),已合并,下一轮再发;连续几轮都这样执行 kb.py sync-check 看怎么修"
++                     % (by, d.get("server_version")))
+     elif d.get("skipped") == "locked":
+@@ -125,4 +132,5 @@ def sync_cmd(runner=None) -> Tuple[int, List[str]]:
+         ref = d.get("refresh") or {}
+-        got = "" if ref.get("skipped") else ";取到别人发布的 v%s(新取 %s 个文件)" % (ref.get("version"), ref.get("fetched", 0))
+-        lines.append("本地没有要发布的改动%s" % got)
++        got = "" if ref.get("skipped") else ";取到%s v%s(新取 %s 个文件)" % (ss.source_text(ref.get("merged_from")),
++                                                                        ref.get("version"), ref.get("fetched", 0))
++        lines.append(("本地没有别的改动要发布;" + ss.merged_note(mf) if d.get("merged") else "本地没有要发布的改动") + got)
+     if d.get("conflicts"):
+@@ -131,3 +139,3 @@ def sync_cmd(runner=None) -> Tuple[int, List[str]]:
+     if d.get("reindex_since"):
+-        lines.append("合并进来别人的内容后,检索索引要重建:kb.py index")
++        lines.append("合并进来别处发布的内容后,检索索引要重建:kb.py index")
+     return (0 if d.get("ok") else 2), rd.redact_lines(lines)
+diff --git a/common/kb/synccheck.py b/common/kb/synccheck.py
+index 2bb1925..1ae9ec3 100644
+--- a/common/kb/synccheck.py
++++ b/common/kb/synccheck.py
+@@ -28,4 +28,4 @@ LIST_MAX = 20                  # 没发布的文件、不上大盘的条目最
+ SYNC_NOW_WAIT_S = 150          # sync-now 最多等这么久(合并时要从状态服务取文件)
+-RESULT_TEXT = {"published": "已发布 v{version}", "merged": "合并了别人发布的内容后已发布 v{version}",
+-               "unchanged": "没有要发布的改动", "refreshed": "取到别人发布的 v{version}",
++RESULT_TEXT = {"published": "已发布 v{version}", "merged": "合并了服务端的新内容后已发布 v{version}",
++               "unchanged": "没有要发布的改动", "refreshed": "取到别处发布的 v{version}",
+                "locked": "正在导入,暂缓发布", "busy": "收尾正在发布,这一轮跳过",
+@@ -160,7 +160,14 @@ def _ago(ts: object, now: float) -> str:
+ def _event_text(ev: dict) -> str:
++    """一轮同步的结果。合并过的说清合并进来的是谁发布的:全是本人 = 上次发布其实成功了、只是没收到回执(v1.5.9)。"""
++    result, mf = str(ev.get("result")), ev.get("merged_from")
++    if mf and result in ("merged", "unchanged", "refreshed"):
++        if result == "refreshed":
++            return "取到%s v%s" % (ss.source_text(mf), ev.get("version"))
++        note = ss.merged_note(mf)
++        return note + (";之后的改动已发布 v%s" % ev.get("version") if result == "merged" else ";没有别的改动要发布")
+     try:
+-        return RESULT_TEXT.get(str(ev.get("result")), str(ev.get("result"))).format(
++        return RESULT_TEXT.get(result, result).format(
+             version=ev.get("version"), server_version=ev.get("server_version"), error=ev.get("error") or "原因不明")
+     except (KeyError, IndexError, ValueError):
+-        return str(ev.get("result"))
++        return result
+ 
+@@ -254,6 +261,3 @@ def _diagnose_sync(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float
+     elif result == "stale":
+-        others = sorted({r.get("user") for r in srv.get("recent") or [] if r.get("user") and r.get("user") != me})
+-        out.append(Finding(step, "发布被拒:%s已经发布到 v%s,这台合并了几轮仍晚一步" % (
+-            ("别的管理员 %s " % "、".join(others)) if others else "别人", srv.get("version") or "?"),
+-            "下一轮(一分钟内)自动再合并、发布", "不用动手;想马上再试执行 kb.py sync-now"))
++        out.append(_stale_finding(step, kb, srv, me, now, can_fix))
+     elif result == "locked" and pending:
+@@ -275,2 +279,26 @@ def _diagnose_sync(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float
+ 
++def _stale_finding(step: str, kb: dict, srv: dict, me: str, now: float, can_fix: bool) -> Finding:
++    """发布被拒、合并了几轮仍晚一步。头几轮下一轮自动再发;连续 STALE_ROUNDS 轮或 STALE_ALERT_S 以上就不再说「不用动手」
++    (v1.5.9:以前一直说不用动手,而连续被拒往往是同步出了问题、或有人一刻不停地在发布)。"""
++    mf = kb.get("merged_from") or {}
++    who = ss.origin(mf, me)
++    if who == "self":
++        by = "服务端的新版本是本环境自己先前发布成功的(只是没收到回执)"
++    elif who == "others":
++        by = "别的管理员 %s 已经发布到 v%s" % (ss.others(mf, me), srv.get("version") or "?")
++    else:
++        names = sorted({r.get("user") for r in srv.get("recent") or [] if r.get("user") and r.get("user") != me})
++        by = ("别的管理员 %s 已经" % "、".join(names) if names else "服务端已经") + "发布到 v%s" % (srv.get("version") or "?")
++    rounds, since = int(kb.get("fails") or 1), _num(kb.get("since")) or now
++    if not ss.stale_stuck(kb, now):
++        return Finding(step, "发布被拒:%s,这台合并了几轮仍晚一步(第 %d 轮)" % (by, rounds),
++                       "下一轮(一分钟内)自动再合并、发布", "不用动手;想马上再试执行 kb.py sync-now")
++    then = ("执行 kb.py sync-log 看日志、kb.py sync-restart 重启后台同步(本地改动不会丢)" if can_fix
++            else "请平台查看并重启这台沙箱的后台同步(本地改动不会丢)")
++    return Finding(step, "发布连续 %d 轮被拒(从 %s 起,已 %s;%s):自动合并没追上 —— 可能同步异常,或有人在持续发布" % (
++        rounds, _hm(since, now), _ago(since, now), by), "可能追不上,不会自己恢复",
++        "先执行 kb.py sync-now 立即重试;还不行," + then + ";如果是另一位管理员在持续导入,请他先停一下导入,"
++        "等这边发布成功后再继续")
++
++
+ def _lock_age(kb_dir: pathlib.Path) -> Optional[float]:
+@@ -297,2 +325,7 @@ def _notes(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float) -> Lis
+                      "(要换回另一份:kb.py sync-restore <批次目录或文件>)" % "、".join("%s 发布到 v%s" % kv for kv in last.items()))
++    lost = [e for e in st.get("history") or [] if ss.origin(e.get("merged_from"), me) == "self"]
++    if st.get("kind") == "kb-import" and lost:
++        e = lost[-1]
++        notes.append("%s:本环境上次发布其实已经成功(v%s),只是没收到回执(等状态服务回包超时);后台同步已自动对齐,"
++                     "本地改动没丢,不用动手" % (_hm(e.get("at"), now), (e.get("merged_from") or {}).get("to")))
+     return notes
+diff --git a/common/kb/syncstatus.py b/common/kb/syncstatus.py
+index 03984d6..cbedfa0 100644
+--- a/common/kb/syncstatus.py
++++ b/common/kb/syncstatus.py
+@@ -20,4 +20,54 @@ SCHEMA = 1
+ STALE_S = 10 * 60          # 诊断环境超过这么久没同步成功 → 提示
+-DEAD_S = 5 * 60            # 状态文件这么久没更新 → 后台同步没在跑(它每 5 秒写一次)
++DEAD_S = 5 * 60            # 状态文件这么久没更新 → 后台同步没在跑(它每 5 秒写一次;发布等回包时由心跳线程写)
+ CONFLICT_DIR_PREFIX = "inbox/sync-conflicts/"
++# 发布被拒(合并了几轮仍晚一步,stale)连续这么多轮、或从第一次被拒起已经这么久:不再说「下一轮自动再发、不用动手」,
++# 说明自动合并没追上(v1.5.9;每轮一分钟,5 轮约 5 分钟)
++STALE_ROUNDS = 5
++STALE_ALERT_S = 10 * 60
++
++
++# ---------------------------------------------------------------- 合并进来的是谁发布的(与 docker/syncstatus.py 同一规则)
++
++def origin(merged_from: Optional[dict], me: Optional[str] = None) -> str:
++    """self(全是本人发布的 = 本环境上次发布其实成功了、只是没收到回执)/ others / ""(说不清)。
++    状态文件里有 root 侧按本人工号算好的 origin 就用它;kb.py sync-now 直接拿到的结果没有,按本环境的工号算。"""
++    if not merged_from:
++        return ""
++    if merged_from.get("origin") is not None:
++        return str(merged_from.get("origin") or "")
++    me = os.environ.get("GSDB_USER_ID", "") if me is None else me
++    if not merged_from.get("complete") or not me:
++        return ""                                 # 记录不全、或不知道本人是谁:不下结论
++    return "self" if list(merged_from.get("users") or []) == [me] else "others"
++
++
++def others(merged_from: Optional[dict], me: Optional[str] = None) -> str:
++    me = os.environ.get("GSDB_USER_ID", "") if me is None else me
++    return "、".join(u for u in (merged_from or {}).get("users") or [] if u != me)
++
++
++def merged_note(merged_from: Optional[dict], me: Optional[str] = None) -> str:
++    """一句话说清合并进来的是什么。2026-12-03 现场:发布等回包超时,其实服务端写成了,下一轮 409、合并 ——
++    以前一律说成「别的管理员先发布了」。"""
++    mf = merged_from or {}
++    who = origin(mf, me)
++    if who == "self":
++        return "本环境上次发布其实已经成功(v%s),只是没收到回执" % mf.get("to")
++    if who == "others":
++        return "先合并了别的管理员 %s 发布的新内容(到 v%s)" % (others(mf, me), mf.get("to"))
++    return "先合并了服务端的新内容" + ("(到 v%s)" % mf["to"] if mf.get("to") else "")
++
++
++def source_text(merged_from: Optional[dict], me: Optional[str] = None) -> str:
++    """取回的新内容是谁发布的。"""
++    who = origin(merged_from, me)
++    return {"self": "本人在别处发布的", "others": "别的管理员 %s 发布的" % others(merged_from, me)}.get(who, "别处发布的")
++
++
++def stale_stuck(kb: dict, now: float) -> bool:
++    """发布一直被拒:连续 STALE_ROUNDS 轮,或从第一次被拒起已有 STALE_ALERT_S。"""
++    if kb.get("result") != "stale":
++        return False
++    since = _num(kb.get("since")) or now
++    return int(kb.get("fails") or 0) >= STALE_ROUNDS or now - since >= STALE_ALERT_S
+ 
+@@ -70,9 +120,18 @@ def _publish_text(kb: dict, now: float) -> str:
+     result, pending, ver = kb.get("result"), int(kb.get("pending") or 0), kb.get("version")
++    mf = kb.get("merged_from")
+     if result in ("published", "merged"):
+-        merged = "(先合并了别的管理员的新内容)" if result == "merged" else ""
++        merged = "(%s)" % merged_note(mf) if result == "merged" else ""
+         return "%s 已发布 v%s%s,本地没有待发布的改动" % (_hm(kb.get("at"), now), ver, merged)
+     if result == "unchanged":
++        if origin(mf) == "self":
++            return "本地没有待发布的改动(知识库 v%s;%s)" % (ver, merged_note(mf))
+         return "本地没有待发布的改动(知识库 v%s,上次成功同步 %s)" % (ver, _hm(kb.get("last_ok_at"), now))
+     if result == "refreshed":
+-        return "本地没有待发布的改动;%s 已取到别的管理员发布的 v%s" % (_hm(kb.get("at"), now), ver)
++        return "本地没有待发布的改动;%s 已取到%s v%s" % (_hm(kb.get("at"), now), source_text(mf), ver)
++    if result == "stale":
++        left = ";本地有 %d 个文件的改动还没发布" % pending if pending else ""
++        if stale_stuck(kb, now):
++            return ("⚠ 连续 %d 轮发布被拒(从 %s 起):自动合并没追上,可能同步异常或有人在持续发布%s,大盘与诊断环境暂时看不到。"
++                    "执行 kb.py sync-check 看怎么修" % (int(kb.get("fails") or 1), _hm(kb.get("since"), now), left))
++        return "%s 发布被拒(%s)%s;一分钟内自动再合并、发布" % (_hm(kb.get("at"), now), kb.get("error") or "服务端版本变了", left)
+     if result == "locked":
+@@ -129,3 +188,3 @@ def health_lines(st: Optional[dict], kb_dir: Optional[pathlib.Path] = None, now:
+     if importing and since and kb_dir is not None and _index_older_than(kb_dir, since):
+-        lines.append("检索索引    : ⚠ %s 合并进来别的管理员发布的内容,本地检索索引还没重建:请执行 kb.py index"
++        lines.append("检索索引    : ⚠ %s 合并进来别处发布的内容,本地检索索引还没重建:请执行 kb.py index"
+                      "(只算缺的那部分,建完自动发布)" % _hm(since, now))
+@@ -159,2 +218,3 @@ def dashboard(st: Optional[dict], now: Optional[float] = None) -> Optional[dict]
+ 
+-__all__ = ["ENV", "load", "health_lines", "dashboard"]
++__all__ = ["ENV", "load", "health_lines", "dashboard", "origin", "others", "merged_note", "source_text", "stale_stuck",
++           "STALE_ROUNDS", "STALE_ALERT_S"]
+diff --git a/common/session.py b/common/session.py
+index 857af01..71a577b 100644
+--- a/common/session.py
++++ b/common/session.py
+@@ -22,2 +22,3 @@ from __future__ import annotations
+ 
++import json
+ import os
+@@ -59,2 +60,6 @@ ROUTE_SUFFIX = ".route"
+ COMPAT_SUFFIX = compat.SUFFIX
++# 登录时取到的基本信息(数据库版本、登录账号、主备,v1.5.9)同理单独写 <句柄>.info(JSON):
++# `login.py --status` 直接读它回答「版本 / 账号 / 主备」,不再查库;旧版不读它,回滚时会话照旧可用。
++INFO_SUFFIX = ".info"
++_INFO_MAX = 4096
+ _ROUTE_MAX = 128
+@@ -164,4 +169,24 @@ def _read_compat(path: pathlib.Path):
+ 
++def _info_path(path: pathlib.Path) -> pathlib.Path:
++    return path.with_suffix(INFO_SUFFIX)
++
++
++def save_info(handle: str, info: dict) -> None:
++    """登录时取到的基本信息写进 <句柄>.info。只放字符串值;写不进去不挡登录(调用方接住 OSError)。"""
++    clean = {str(k): str(v) for k, v in (info or {}).items()}
++    _write_text(_info_path(path_for(handle)), json.dumps(clean, ensure_ascii=False) + "\n")
++
++
++def read_info(handle: str) -> dict:
++    """<句柄>.info 的内容;没有、读不了、格式不对都返回空字典(旧版登录的会话没有这个文件)。"""
++    try:
++        text = _info_path(path_for(handle)).read_text(encoding="utf-8")[:_INFO_MAX]
++        data = json.loads(text)
++    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError, ConfigError):
++        return {}
++    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
++
++
+ def _unlink(path: pathlib.Path) -> None:
+-    for p in (path, _route_path(path), _compat_path(path)):
++    for p in (path, _route_path(path), _compat_path(path), _info_path(path)):
+         try:
+@@ -257,2 +282,4 @@ def save(conn: Connection, handle: Optional[str] = None) -> str:
+         _compat_path(path).unlink()
++    if _info_path(path).exists():                # 基本信息属于上一次登录,由调用方按这次登录重写(save_info)
++        _info_path(path).unlink()
+     _write(path, payload)
+@@ -288,4 +315,5 @@ def list_sessions(prune: bool = True) -> List[SessionInfo]:
+         out.append(SessionInfo(handle=path.stem, conn=_read(path), last_used=last_used, path=path))
+-    if prune:                               # 旧版清掉过期会话时不认 .route / .compat,留下的孤儿顺手删
+-        for rp in list(d.glob("*" + ROUTE_SUFFIX)) + list(d.glob("*" + COMPAT_SUFFIX)):
++    if prune:                               # 旧版清掉过期会话时不认 .route / .compat / .info,留下的孤儿顺手删
++        for rp in (list(d.glob("*" + ROUTE_SUFFIX)) + list(d.glob("*" + COMPAT_SUFFIX))
++                   + list(d.glob("*" + INFO_SUFFIX))):
+             if HANDLE_RE.match(rp.stem) and not rp.with_suffix(".yaml").exists():
+diff --git a/skills/gaussdb-health/SKILL.md b/skills/gaussdb-health/SKILL.md
+index d045973..b13bd4c 100644
+--- a/skills/gaussdb-health/SKILL.md
++++ b/skills/gaussdb-health/SKILL.md
+@@ -135,2 +135,4 @@ metadata:
+ 
++- **报告开头有「白名单没对齐」一节时，照实转述**：哪条脚本、在中间件上没登记还是旧版本、属于哪份增量、请中间件团队执行
++  `scripts-align.sql`（第一部分整段，第二部分只补点名的那几条）；不要自己改成「请导入最新增量」这类笼统说法，也不要让用户按顺序导各份增量。
+ - **数值自相矛盾时，先说「这个数不可信」，不要替它编解释。** 例：2026-10-18 那轮测试里，空闲库上
+diff --git a/skills/gaussdb-health/scripts/aggregate.py b/skills/gaussdb-health/scripts/aggregate.py
+index 481c636..ac203e3 100644
+--- a/skills/gaussdb-health/scripts/aggregate.py
++++ b/skills/gaussdb-health/scripts/aggregate.py
+@@ -47,2 +47,3 @@ from common.access import DEFAULT_SKILL_TIMEOUT_SECONDS  # noqa: E402
+ from common.finding import findings_from_json  # noqa: E402
++from common.grmp import stale  # noqa: E402
+ 
+@@ -80,2 +81,4 @@ class SubSkillResult:
+     error: str = ""
++    # 子 skill 在自己进程里认出的白名单问题(common/grmp/stale,v1.5.9):并进健康检查开头的「白名单没对齐」
++    whitelist: list = field(default_factory=list)
+ 
+@@ -164,3 +167,4 @@ def run_sub_skill(skill: str, conn: str, timeout: Optional[int] = None,
+ 
+-    return SubSkillResult(skill=skill, ok=True, findings=findings, error="")
++    return SubSkillResult(skill=skill, ok=True, findings=findings, error="",
++                          whitelist=stale.from_json(proc.stdout))
+ 
+diff --git a/skills/gaussdb-health/scripts/health.py b/skills/gaussdb-health/scripts/health.py
+index 58b6a18..20eab6b 100644
+--- a/skills/gaussdb-health/scripts/health.py
++++ b/skills/gaussdb-health/scripts/health.py
+@@ -55,2 +55,3 @@ from common import cli  # noqa: E402
+ from common import reports  # noqa: E402
++from common.grmp import stale  # noqa: E402
+ import collectors  # noqa: E402
+@@ -258,2 +259,12 @@ def _split_dim_list(s: str) -> list[str]:
+ 
++def _with_whitelist(ev, runner, conn_name: str, sub_results=()):
++    """把这次认出的白名单问题挂到报告上,并按实例记下来(登录、自检读);这次取数正常的从记录里删掉。
++    子技能(vacuum / waitevent / lockwait)在各自进程里认出的,经它们 JSON 里的 whitelist 一并列出(v1.5.9)。"""
++    stale.record(runner, conn_name)
++    found = list(getattr(runner, "found", []) or [])
++    for r in sub_results:
++        found += [f for f in getattr(r, "whitelist", ()) or () if all(f.script != x.script for x in found)]
++    return dataclasses.replace(ev, whitelist=found)
++
++
+ CURRENT_VALUE_MARK = "【当前值，不是时段内的】"
+@@ -308,2 +319,3 @@ def _run_window(runner, args) -> int:
+     ev.conn = conn
++    ev = _with_whitelist(ev, runner, args.conn, subs)
+     d = health_dict(ev, sub_results=subs)
+@@ -354,3 +366,4 @@ def main(argv: Optional[list[str]] = None) -> int:
+     try:
+-        runner = access.for_conn(args.conn, timeout=args.timeout)
++        # Guard:认出没登记 / 还是旧版本的脚本(v1.5.9,白名单没对齐要一眼看到,见 common/grmp/stale.py)
++        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
+     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
+@@ -382,2 +395,3 @@ def main(argv: Optional[list[str]] = None) -> int:
+                         sub_results=sub_results)
++        ev = _with_whitelist(ev, runner, args.conn, sub_results)
+         ev.conn = common.config.resolved_name(args.conn)
+diff --git a/skills/gaussdb-health/scripts/model.py b/skills/gaussdb-health/scripts/model.py
+index 4a5486c..343dbcc 100644
+--- a/skills/gaussdb-health/scripts/model.py
++++ b/skills/gaussdb-health/scripts/model.py
+@@ -114,2 +114,5 @@ class HealthEvidence:
+     checked_at: str = ""
++    # 白名单没对齐(v1.5.9):这次取数时认出的没登记 / 还是旧版本的脚本(common/grmp/stale.Finding)。
++    # 报告开头一节、大盘一条提醒;进 to_dict 的 whitelist(有才出,只增)。
++    whitelist: list = field(default_factory=list)
+ 
+@@ -122,2 +125,5 @@ class HealthEvidence:
+             d["checked_at"] = self.checked_at
++        if self.whitelist:
++            from common.grmp import stale
++            d["whitelist"] = {"items": [f.to_dict() for f in self.whitelist], "fix": stale.fix(self.whitelist)}
+         return d
+diff --git a/skills/gaussdb-health/scripts/report.py b/skills/gaussdb-health/scripts/report.py
+index 581a764..25b08c7 100644
+--- a/skills/gaussdb-health/scripts/report.py
++++ b/skills/gaussdb-health/scripts/report.py
+@@ -235,3 +235,11 @@ def _nothing_collected_text(ev: HealthEvidence, sub_results) -> str:
+     items = local + subs
+-    return NOTHING_COLLECTED + "\n\n" + limits.unavailable_section(items, total=len(items)).strip("\n") + "\n"
++    return (NOTHING_COLLECTED + "\n\n" + _whitelist_section(ev)
++            + limits.unavailable_section(items, total=len(items)).strip("\n") + "\n")
++
++
++def _whitelist_section(ev: HealthEvidence) -> str:
++    """白名单没对齐(v1.5.9):哪条脚本没登记 / 还是旧版本、属于哪份增量、最省事怎么对齐 —— 放在报告最前面,一眼看到。
++    原先 12-03 现场只看得到「布尔列转换错误」,要模型去猜「请导入最新增量」。"""
++    from common.grmp import stale
++    return stale.section(ev.whitelist)
+ 
+@@ -243,2 +251,3 @@ def render_health(ev: HealthEvidence, sub_results=(), no_sub_note: str = "") ->
+     out += f"总体状态：{ev.overall.label()}\n\n"
++    out += _whitelist_section(ev)
+     # 顶部两段固定小节：先说清楚这次没查到什么、结构性覆盖不到什么，
+diff --git a/skills/gaussdb-lockwait/scripts/lockwait.py b/skills/gaussdb-lockwait/scripts/lockwait.py
+index 029c319..75c3fe7 100644
+--- a/skills/gaussdb-lockwait/scripts/lockwait.py
++++ b/skills/gaussdb-lockwait/scripts/lockwait.py
+@@ -59,2 +59,3 @@ from common import kbsection  # noqa: E402
+ from common.finding import Finding, Severity, findings_to_json  # noqa: E402
++from common.grmp import stale  # noqa: E402
+ from common.grmp.values import as_float, as_int, is_null  # noqa: E402
+@@ -861,12 +862,17 @@ def run_span(runner, args) -> int:
+     except (common.DBError, access.QueryError) as exc:
+-        # 现场环境没导入新增的三条白名单时落到这里:说清是缺脚本,不是「没有锁等待」
+-        print(f"error: 时段锁回溯取数失败({exc})。需要白名单里有 {' / '.join(histchain.SCRIPTS)} 三条脚本",
+-              file=sys.stderr)
++        # 现场环境没导入新增的三条白名单时落到这里:说清是缺脚本,不是「没有锁等待」。
++        # v1.5.9:取数器认出了是哪条没登记 / 还是旧版本时,点名属于哪份增量、怎么对齐(common/grmp/stale.py)
++        if isinstance(exc, stale.StaleScriptError):
++            print(stale.error_line(runner, exc), file=sys.stderr)
++        else:
++            print(f"error: 时段锁回溯取数失败({exc})。需要白名单里有 {' / '.join(histchain.SCRIPTS)} 三条脚本",
++                  file=sys.stderr)
+         return 2
+     findings = histchain.judge(rep, DIM, WAIT_WARN_S, WAIT_CRIT_S)
++    found = list(getattr(runner, "found", []) or [])
+     if args.format == "json":
+-        print(json.dumps(span_dict(rep, findings), ensure_ascii=False, indent=2))
++        print(stale.json_with(json.dumps(span_dict(rep, findings), ensure_ascii=False, indent=2), found))
+         return 0
+     out = histrender.render_markdown(rep, findings, common.config.resolved_name(args.conn), args.limit)
+-    print(out + (kb_section(findings) if findings else ""), end="")
++    print(stale.prepend(out + (kb_section(findings) if findings else ""), found), end="")
+     return 0
+@@ -897,3 +903,4 @@ def main(argv: Optional[list] = None) -> int:
+     try:
+-        runner = access.for_conn(args.conn, timeout=args.timeout)
++        # Guard:认出没登记 / 还是旧版本的脚本,与健康检查同一口径(v1.5.9,common/grmp/stale.py)
++        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
+     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
+@@ -902,3 +909,5 @@ def main(argv: Optional[list] = None) -> int:
+     if args.from_:
+-        return run_span(runner, args)
++        rc = run_span(runner, args)
++        stale.record(runner, args.conn)
++        return rc
+     try:
+@@ -906,9 +915,11 @@ def main(argv: Optional[list] = None) -> int:
+     except (common.DBError, access.QueryError) as exc:
+-        print(f"error: {exc}", file=sys.stderr)
++        stale.record(runner, args.conn)
++        print(stale.error_line(runner, exc), file=sys.stderr)
+         return 2
++    stale.record(runner, args.conn)
+     try:
+         if args.format == "json":
+-            print(to_json(rep))
++            print(stale.json_with(to_json(rep), runner.found))
+         else:
+-            print(render_markdown(rep), end="")
++            print(stale.prepend(render_markdown(rep), runner.found), end="")
+         return 0
+diff --git a/skills/gaussdb-login/SKILL.md b/skills/gaussdb-login/SKILL.md
+index c4d4e1d..75528cd 100644
+--- a/skills/gaussdb-login/SKILL.md
++++ b/skills/gaussdb-login/SKILL.md
+@@ -112,3 +112,3 @@ python3 {baseDir}/scripts/selfcheck.py --session <句柄> --brief
+ ```bash
+-python3 {baseDir}/scripts/login.py --status --session <句柄>   # 看本对话的会话；不带句柄只会回「本对话未登录」
++python3 {baseDir}/scripts/login.py --status --session <句柄>   # 看本对话的会话（含登录时记下的版本、账号、主备，不查库）；不带句柄只会回「本对话未登录」
+ python3 {baseDir}/scripts/login.py --logout --session <句柄>   # 退出本对话的会话（必须带句柄）
+@@ -123,2 +123,7 @@ python3 {baseDir}/scripts/login.py --logout --all              # 运维清空沙
+ 
++登录输出里还有「数据库版本」「登录账号」两行（登录时取一次，写进会话）；`--status --session <句柄>` 直接读登录时记下的版本、账号、主备和取数的库，
++**不再查库**。用户问版本、主备、账号、当前库、会话状态时，就按这几行回答，一两步结束；不要去翻技能源码、白名单文档，也不要拿不存在的对象名
++触发报错探测。「当前角色」指主备还是账号权限要分清：主备照「主备」一行答；账号的权限或角色成员目前没有脚本能查，如实说查不了。
++`--status` 写「登录时没有记下」时，重新登录一次即可。
++
+ 告诉用户现在连的是哪个库（应用 / 实例 IP / 数据库名称 / 模式），然后正常继续
+diff --git a/skills/gaussdb-login/scripts/login.py b/skills/gaussdb-login/scripts/login.py
+index 802e62e..46330a6 100644
+--- a/skills/gaussdb-login/scripts/login.py
++++ b/skills/gaussdb-login/scripts/login.py
+@@ -31,2 +31,3 @@ for _anc in _HERE.parents:
+ import render  # noqa: E402
++import sessinfo  # noqa: E402
+ from common import access, compat, config, session  # noqa: E402
+@@ -37,2 +38,3 @@ from common.grmp import proxy as grmp_proxy  # noqa: E402
+ from common.grmp import routing  # noqa: E402
++from common.grmp import stale  # noqa: E402
+ from common.version import package_version  # noqa: E402
+@@ -199,5 +201,5 @@ def _verify_direct(conn: Connection) -> tuple:
+     try:
+-        _, rows = db.query("SELECT version()")
+-        version = str(rows[0][0]) if rows else ""
+-        return True, "连接正常%s" % (("；" + version[:70]) if version else "")
++        db.query("SELECT 1")
++        # 版本不再塞进「验证」一栏:与 api 模式一样单列一行「数据库版本」(sessinfo.probe_version,v1.5.9)
++        return True, "连接正常"
+     except Exception as exc:
+@@ -223,2 +225,3 @@ class DbCheck(NamedTuple):
+     target: str = ""                  # routed 时:实例库清单里的写法(大小写以清单为准)
++    user: str = ""                    # 同一条脚本带回的 current_user —— 登录表格的「登录账号」(v1.5.9)
+ 
+@@ -249,10 +252,11 @@ def _check_database(conn: Connection) -> DbCheck:
+         dbs = tuple(x.strip() for x in str(rows[0].get("databases") or "").split(",") if x.strip())
++        usr = str(rows[0].get("usr") or "").strip()
+         if actual == conn.database:
+-            return DbCheck("ok", actual, dbs)
++            return DbCheck("ok", actual, dbs, user=usr)
+         if actual.lower() == conn.database.lower():
+-            return DbCheck("case", actual, dbs)
++            return DbCheck("case", actual, dbs, user=usr)
+         listed = next((d for d in dbs if d.lower() == conn.database.lower()), "")
+         if listed:
+-            return DbCheck("routed", actual, dbs, target=listed)
+-        return DbCheck("unlisted", actual, dbs)
++            return DbCheck("routed", actual, dbs, target=listed, user=usr)
++        return DbCheck("unlisted", actual, dbs, user=usr)
+     return DbCheck("unknown", note=last)
+@@ -401,4 +405,37 @@ def _handle_banner(handle: str, conn: Connection) -> str:
+ 
++def _whitelist_note(conn: Connection, names: List[str], body: Optional["stale.Finding"] = None) -> str:
++    """登录时就看得出的白名单没对齐(v1.5.9):本版要用、清单里却没有的脚本;切到业务库时顺手认出的旧正文(body,
++    见 _probe_body);之前在这个实例上取数时认出的旧版本脚本。
++
++    清单接口只回脚本名、不回正文;健康检查、部署自检认出过的按实例记在本机(common/grmp/stale.remember),
++    登录读出来提醒 —— 不用等到再跑一次健康检查才发现。没有问题返回空串(不出这一行)。"""
++    missing: List[str] = []
++    try:
++        from selfcheck import used_names          # 「本版要用哪些」与部署自检同一个口径
++        from common.grmp.registry import Registry
++        missing = sorted(used_names(Registry()) - set(names))
++    except Exception:                             # noqa: BLE001 —— 本地脚本定义读不到:只看之前记下的
++        missing = []
++    found = [stale.missing_finding(n) for n in missing]
++    now = [body] if body is not None else []
++    skip = set(missing) | {f.script for f in now}
++    old = [f for f in stale.recall(session.target_of(conn)) if f.script not in skip]
++    if not found and not now and not old:
++        return ""
++    parts = [";".join(stale.describe(f) for f in found)] if found else []
++    for f in now:
++        more = stale.siblings(f)
++        parts.append("登录时核对发现:%s%s" % (stale.describe(f), (
++            "(同一份增量还更新了另外 %d 条脚本,多半也没导)" % more) if more else ""))
++    if old:
++        when = "、".join(sorted({f.seen_at for f in old if f.seen_at})) or "之前"
++        parts.append("%s 取数时发现:%s" % (when, ";".join(stale.describe(f) for f in old)))
++    return "**没对齐**:%s。%s" % ("。".join(parts), stale.fix(found + now + old))
++
++
+ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "",
+-              db_note: str = "") -> str:
++              db_note: str = "", facts: Optional["sessinfo.Facts"] = None,
++              names: Optional[List[str]] = None, wl_note: str = "") -> str:
++    # 数据库版本、登录账号两种模式同样的两行(v1.5.9,2026-12-03 现场:问版本 / 账号时模型没处取,翻了十几轮源码)
++    basics = sessinfo.rows(facts or sessinfo.Facts())
+     out = "# 已登录\n\n"
+@@ -422,3 +459,5 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
+          ["验证", note],
+-         ["主备", role or "未探测"]])
++         *([["白名单", wl_note]] if wl_note else []),
++         ["主备", role or "未探测"],
++         *basics])
+     else:
+@@ -433,5 +472,5 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
+          ["驱动", conn.driver],
+-         ["用户", conn.user],
+          ["验证", note],
+-         ["主备", role or "未探测"]])
++         ["主备", role or "未探测"],
++         *basics])
+    
+@@ -451,3 +490,3 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
+         try:
+-            names = whitelist(conn)
++            names = whitelist(conn) if names is None else names
+             out += "## 这个库的 SQL 白名单（%d 条）\n\n" % len(names)
+@@ -488,2 +527,48 @@ def _kb_note() -> str:
+ 
++# 认正文新旧的那一次取数最多等这么久(秒):中间件慢或卡住时宁可不认,不能拖住登录
++BODY_PROBE_TIMEOUT = 5
++
++
++def _probe_body(conn: Connection) -> Optional["stale.Finding"]:
++    """切到业务库时顺手认一下白名单正文新旧(v1.5.9):跑一条 11-25 改过布尔列的业务库脚本、只取一行
++    (common/grmp/stale.BODY_PROBE),布尔列取回 t / f / [B@… 就是旧正文。只在 api 模式、切到业务库时跑;
++    短超时;没登记(由「缺的脚本」那条说)、查不动、认不出都返回 None —— 不挡登录、不猜。认出了按实例记下。"""
++    if conn.driver != "grmp" or not conn.route_db:
++        return None
++    script, values, _col = stale.BODY_PROBE
++    try:
++        runner = access.runner_for(conn)
++        client = getattr(runner, "client", None)
++        if client is not None and hasattr(client, "cap_timeout"):
++            client.cap_timeout(BODY_PROBE_TIMEOUT)
++        if client is not None and not client.registered(script):
++            return None
++        found = stale.judge_body(runner.run(script, values))
++    except Exception:                             # noqa: BLE001 —— 认不了就不认
++        return None
++    if found is not None:
++        stale.remember(session.target_of(conn), [found])
++    return found
++
++
++def _whitelist_check(conn: Connection, no_verify: bool):
++    """(白名单脚本名, 登录表格「白名单」一格)。只在中间件模式下做;清单取不到时名单给 None(表格下面照旧说取不到)。"""
++    if conn.driver != "grmp" or no_verify:
++        return None, ""
++    try:
++        names = whitelist(conn)
++    except Exception:                             # noqa: BLE001 —— _describe 会再试一次并如实写取不到
++        return None, ""
++    return names, _whitelist_note(conn, names, _probe_body(conn))
++
++
++def _facts(conn: Connection, role: str, account: str, no_verify: bool) -> "sessinfo.Facts":
++    """登录这一刻的基本信息,写进会话给 --status 用。--no-verify 不查库:版本写「未取」,--status 会提示重新登录。"""
++    if no_verify:
++        return sessinfo.Facts(checked_at=sessinfo.now())
++    return sessinfo.Facts(version=sessinfo.probe_version(conn), account=account, role=role,
++                          exec_db=conn.route_db or conn.exec_database or conn.database,
++                          checked_at=sessinfo.now())
++
++
+ def _status(handle: str) -> int:
+@@ -502,2 +587,4 @@ def _status(handle: str) -> int:
+                          time.strftime("%m-%d %H:%M", time.localtime(info.last_used))]]))
++    # 版本、账号、主备:登录时记下的,直接读,不查库(v1.5.9)
++    print(sessinfo.status_table(sessinfo.load(info.handle)), end="")
+     return 0
+@@ -621,2 +708,3 @@ def main(argv: Optional[List[str]] = None) -> int:
+         db_note = ""
++        account = conn.user if conn.driver != "grmp" else ""
+         if conn.driver == "grmp":
+@@ -626,2 +714,3 @@ def main(argv: Optional[List[str]] = None) -> int:
+                 chk = _check_database(conn)
++                account = chk.user or ("取不到（%s）" % chk.note if chk.note else "取不到")
+                 if chk.status == "unlisted":
+@@ -650,4 +739,8 @@ def main(argv: Optional[List[str]] = None) -> int:
+         role = "未探测（--no-verify）" if args.no_verify else _probe_role(conn)
++        facts = _facts(conn, role, account, args.no_verify)
++        names, wl_note = _whitelist_check(conn, args.no_verify)
+         handle = session.save(conn)
+-        print(_describe(conn, note, session.path_for(handle), role, handle=handle, db_note=db_note))
++        sessinfo.save(handle, facts)
++        print(_describe(conn, note, session.path_for(handle), role, handle=handle, db_note=db_note, facts=facts,
++                        names=names, wl_note=wl_note))
+         return 0
+diff --git a/skills/gaussdb-login/scripts/selfcheck.py b/skills/gaussdb-login/scripts/selfcheck.py
+index 58915b6..c563a92 100644
+--- a/skills/gaussdb-login/scripts/selfcheck.py
++++ b/skills/gaussdb-login/scripts/selfcheck.py
+@@ -32,5 +32,5 @@ for _anc in _HERE.parents:
+ import render  # noqa: E402
+-from common import access, cli, compat, config  # noqa: E402
++from common import access, cli, compat, config, session  # noqa: E402
+ from common.version import package_version  # noqa: E402
+-from common.grmp import deltas, routing  # noqa: E402
++from common.grmp import deltas, routing, stale  # noqa: E402
+ from common.grmp.registry import Registry, RegistryError  # noqa: E402
+@@ -173,4 +173,7 @@ def check_whitelist(conn, registry: Registry) -> List[Item]:
+                      "就与本版一致" % (len(want), len(have), deltas.ALIGN))]
+-    return [Item("白名单", FAIL, "缺 %d 条(中间件 %d 条,本版本要 %d 条):%s%s。%s"
++    # 每条属于哪份增量(v1.5.9):现场拿着文件名就能核对导没导过那一份
++    owned = sorted({stale.delta_of(stale.missing_finding(n)) for n in missing} - {""})
++    return [Item("白名单", FAIL, "缺 %d 条(中间件 %d 条,本版本要 %d 条):%s%s%s。%s"
+                  % (len(missing), len(have), len(want), "、".join(missing[:8]), "等" if len(missing) > 8 else "",
++                    ("(本版在 %s 里新增)" % "、".join(owned)) if owned else "",
+                     deltas.advice(missing=missing)), MIDDLEWARE)]
+@@ -178,4 +181,16 @@ def check_whitelist(conn, registry: Registry) -> List[Item]:
+ 
+-def check_scripts(runner) -> List[Item]:
++class Tally(NamedTuple):
++    """自检取数时认出的旧版本脚本与取数正常的脚本,收尾时按实例记下(common/grmp/stale.remember)。"""
++    found: list
++    ok: set
++
++
++def _stale_item(what: str, finding, mark: str = FAIL) -> Item:
++    """还是旧版本的脚本:哪条、怎么认出来的、属于哪份增量、最省事怎么对齐(v1.5.9)。"""
++    return Item(what, mark, "%s。%s" % (stale.describe(finding), stale.fix([finding])), MIDDLEWARE)
++
++
++def check_scripts(runner, tally: Optional[Tally] = None) -> List[Item]:
+     items = []
++    tally = tally or Tally([], set())
+     # v1.4.13 起不再交付两语句脚本(现场中间件拦截一条脚本里的两段 SQL),「中间件能否跑多条语句」这一项不再检查
+@@ -187,7 +202,14 @@ def check_scripts(runner) -> List[Item]:
+             continue
++        java = stale.java_columns(rows)
++        if java:                                  # 取回 [B@…:这条还是旧正文(v1.5.9,12-03 现场)
++            tally.found.append(stale.stale_finding(name, rows, java))
++            items.append(_stale_item(what, tally.found[-1]))
++            continue
+         gone = [c for c in new_cols if rows and c not in rows[0]]
+         if gone:
+-            items.append(Item(what, WARN, "%s 是旧版本(缺列 %s):相关列显示「—」,导入本版本的白名单增量后恢复"
+-                              % (name, "、".join(gone)), MIDDLEWARE))
++            f = stale.Finding(name, stale.STALE, "缺本版新加的列 %s,相关列显示「—」" % "、".join(gone))
++            tally.found.append(f)
++            items.append(_stale_item(what, f, WARN))
+         elif name == "health.storage" and any(r.get("bytes") in (None, "") for r in rows or []):
++            tally.ok.add(name)
+             n = sum(1 for r in rows if r.get("bytes") in (None, ""))
+@@ -195,2 +217,3 @@ def check_scripts(runner) -> List[Item]:
+         else:
++            tally.ok.add(name)
+             items.append(Item(what, OK, "%s 正常" % name))
+@@ -199,2 +222,13 @@ def check_scripts(runner) -> List[Item]:
+ 
++def check_remembered(conn, tally: Tally) -> List[Item]:
++    """之前(健康检查、上次自检)在这个实例上认出、这次自检没碰到的旧版本脚本:点名、属于哪份增量、怎么对齐(v1.5.9)。
++    清单接口不返回正文,自检自己只能从少数几条试跑的取回值里认出旧版本 —— 别的技能认出过的,在这里一并说。"""
++    seen = {f.script for f in tally.found}
++    old = [f for f in stale.recall(session.target_of(conn)) if f.script not in seen and f.script not in tally.ok]
++    if not old:
++        return []
++    when = "、".join(sorted({f.seen_at for f in old if f.seen_at})) or "之前"
++    return [Item("脚本正文(之前取数时发现)", FAIL, "%s 取数时发现:%s" % (when, stale.one_line(old)), MIDDLEWARE)]
++
++
+ def check_routing(conn, runner, used: Optional[set] = None, marks: bool = True) -> List[Item]:
+@@ -311,3 +345,3 @@ def _used_or_none(registry) -> Optional[set]:
+ 
+-def trial_business(conn, runner, registry) -> List[List[str]]:
++def trial_business(conn, runner, registry, tally: Optional[Tally] = None) -> List[List[str]]:
+     """--m-trial:业务库脚本各跑一次。返回表格行 [脚本, 结果, 说明]。只读:目录查询与不执行的估算计划。
+@@ -349,5 +383,10 @@ def trial_business(conn, runner, registry) -> List[List[str]]:
+         if broken:
+-            rows.append([name, FAIL, "取回来的值不对:列 %s 是 %s —— 中间件把这一列按 Java 对象转成了文字,原值已丢失"
+-                         "(白名单没导入最新增量,或这条脚本还有没转成文字 / 整数的列)" % ("、".join(broken), _first_bad(got, broken))])
++            # v1.5.9:点名属于哪份增量(这条脚本本版最近一次在哪份里更新),收尾时按实例记下
++            f = stale.stale_finding(name, got, broken)
++            if tally is not None:
++                tally.found.append(f)
++            rows.append([name, FAIL, stale.describe(f)])
+             continue
++        if tally is not None:
++            tally.ok.add(name)
+         rows.append([name, OK, "%d 行" % len(got or []) if got else "0 行(安全参数下没有数据,取值形态无从核对)"])
+@@ -471,3 +510,4 @@ def main(argv: Optional[List[str]] = None) -> int:
+             items += _safe("业务库切换", lambda: check_routing(conn, runner, used_names(registry)))
+-    items += _safe("关键脚本试跑", check_scripts, runner) + _safe("数据库监控开关", check_switches, runner)
++    tally = Tally([], set())
++    items += _safe("关键脚本试跑", check_scripts, runner, tally) + _safe("数据库监控开关", check_switches, runner)
+     trial = None
+@@ -475,3 +515,3 @@ def main(argv: Optional[List[str]] = None) -> int:
+         try:
+-            trial = trial_business(conn, runner, registry)
++            trial = trial_business(conn, runner, registry, tally)
+             items += trial_summary(trial, conn)
+@@ -479,2 +519,6 @@ def main(argv: Optional[List[str]] = None) -> int:
+             items.append(Item("业务库脚本试跑", FAIL, "试跑出错:%s" % _err(exc), DEPLOY))
++    if conn.driver == "grmp":
++        # 之前在这个实例上认出过的旧版本脚本一并说;这次认出的记下来,登录与健康检查读得到(v1.5.9)
++        items += _safe("脚本正文(之前取数时发现)", check_remembered, conn, tally)
++        stale.remember(session.target_of(conn), tally.found, tally.ok)
+     print(render_brief(items) if args.brief else render_report(items, trial), end="")
+diff --git a/skills/gaussdb-login/scripts/sessinfo.py b/skills/gaussdb-login/scripts/sessinfo.py
+new file mode 100644
+index 0000000..99e37ef
+--- /dev/null
++++ b/skills/gaussdb-login/scripts/sessinfo.py
+@@ -0,0 +1,94 @@
++"""登录时取一次、之后 `--status` 直接回答的基本信息:数据库版本、登录账号、主备、取数的库(v1.5.9)。
++
++**为什么要有(2026-12-03 现场):** 用户问「请确认当前数据库会话状态,并显示数据库版本和当前角色」,登录结果里
++没有版本和账号,模型就去 grep 技能源码、读白名单文档,十几轮后用一个不存在的对象名触发报错才带出 current_user,
++耗时好几分钟。基本信息登录时顺手取齐、写进会话,`login.py --status` 直接读 —— 一两步答完,不再查库。
++
++取数全部复用已登记的白名单脚本,**不新增白名单**:
++  · 版本:`sqltune.version` / `proctune.db_version`(都是 SELECT version(),一条取不到试另一条);
++  · 账号:api 模式取自登录库名核对已经跑过的 `procinfo.locate_context`(current_user);gsql 模式是配置里的用户;
++  · 主备:登录时已有的 `health.overview`(pg_is_in_recovery)。
++"""
++from __future__ import annotations
++
++import re
++import time
++from typing import List, NamedTuple
++
++from common import access, session
++
++VERSION_SCRIPTS = ("sqltune.version", "proctune.db_version")
++_PAREN = re.compile(r"\(([^()]*(?:GaussDB|openGauss|MogDB)[^()]*)\)", re.I)
++_VERSION_MAX = 80
++_STAMP = "%Y-%m-%d %H:%M:%S"
++
++
++class Facts(NamedTuple):
++    # NamedTuple 而不是 dataclass:测试按文件路径加载 login.py、不登记 sys.modules(同 login.DbCheck 的说明)
++    version: str = ""
++    account: str = ""
++    role: str = ""
++    exec_db: str = ""
++    checked_at: str = ""
++
++
++def short_version(raw: str) -> str:
++    """version() 的长串 → 能直接给用户看的一段。
++
++    'PostgreSQL 9.2.4 (GaussDB Kernel 505.2.1 build 1a2b3c) compiled at … on x86_64…, 64-bit'
++    → 'GaussDB Kernel 505.2.1 build 1a2b3c';括号里没有产品名的,截前 80 字。"""
++    text = " ".join(str(raw or "").split())
++    m = _PAREN.search(text)
++    if m:
++        return m.group(1).strip()
++    return text[:_VERSION_MAX] + ("…" if len(text) > _VERSION_MAX else "")
++
++
++def probe_version(conn) -> str:
++    """登录时取一次版本。取不到写「取不到(原因)」,不挡登录、不猜。"""
++    last = ""
++    for script in VERSION_SCRIPTS:
++        try:
++            rows = access.runner_for(conn).run(script)
++        except Exception as exc:                      # noqa: BLE001 —— 取不到就说取不到
++            last = str(exc).splitlines()[0][:80] if str(exc) else type(exc).__name__
++            continue
++        raw = str((rows or [{}])[0].get("version") or "").strip()
++        if raw:
++            return short_version(raw)
++        last = "%s 没返回版本" % script
++    return "取不到（%s）" % last if last else "取不到"
++
++
++def now() -> str:
++    return time.strftime(_STAMP)
++
++
++def rows(facts: Facts) -> List[List[str]]:
++    """登录表格与 --status 里的两行(版本、账号)。主备、库名各自已有一行。"""
++    return [["数据库版本", facts.version or "未取"], ["登录账号", facts.account or "未取"]]
++
++
++def save(handle: str, facts: Facts) -> None:
++    """写进会话的 .info;写不进去(只读盘)不挡登录 —— --status 那时如实说「登录时没有记下」。"""
++    try:
++        session.save_info(handle, facts._asdict())
++    except OSError:
++        pass
++
++
++def load(handle: str) -> Facts:
++    info = session.read_info(handle)
++    return Facts(**{k: info.get(k, "") for k in Facts._fields})
++
++
++def status_table(facts: Facts) -> str:
++    """--status 的基本信息一节。没记下(旧版登录 / --no-verify / 写不进去)就明说,不去查库。"""
++    if not (facts.version or facts.account or facts.role):
++        return ("\n登录时没有记下数据库版本、登录账号与主备（旧版本登录的会话，或登录时用了 --no-verify）。"
++                "要看这些，重新运行 gaussdb-login 登录。\n")
++    out = "\n| 项 | 值 |\n|---|---|\n"
++    for k, v in rows(facts) + [["主备", facts.role or "未探测"], ["取数的库", facts.exec_db or "—"]]:
++        out += "| %s | %s |\n" % (k, str(v).replace("|", "\\|"))
++    return out + ("\n以上是登录时（%s）取到的，没有重新查库；主备切换或版本升级后要最新的，重新登录即可。\n"
++                  % (facts.checked_at or "时间未记"))
+diff --git a/skills/gaussdb-vacuum/scripts/vacuum.py b/skills/gaussdb-vacuum/scripts/vacuum.py
+index 35ad611..c34664d 100644
+--- a/skills/gaussdb-vacuum/scripts/vacuum.py
++++ b/skills/gaussdb-vacuum/scripts/vacuum.py
+@@ -58,2 +58,3 @@ from common import kbsection  # noqa: E402
+ from common.finding import findings_to_json  # noqa: E402
++from common.grmp import stale  # noqa: E402
+ # 结果值全是字符串：bool("f") 是 True、NULL 渲染成空串而不是 None。
+@@ -456,3 +457,4 @@ def main(argv: Optional[list] = None) -> int:
+     try:
+-        runner = access.for_conn(args.conn, timeout=args.timeout)
++        # Guard:认出没登记 / 还是旧版本的脚本,与健康检查同一口径(v1.5.9,common/grmp/stale.py)
++        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
+     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
+@@ -463,9 +465,11 @@ def main(argv: Optional[list] = None) -> int:
+     except (common.DBError, access.QueryError) as exc:
+-        print(f"error: {exc}", file=sys.stderr)
++        stale.record(runner, args.conn)
++        print(stale.error_line(runner, exc), file=sys.stderr)
+         return 2
++    stale.record(runner, args.conn)
+     try:
+         if args.format == "json":
+-            print(findings_to_json(rep.findings, skill=SKILL))
++            print(stale.json_with(findings_to_json(rep.findings, skill=SKILL), runner.found))
+         else:
+-            print(render_markdown(rep), end="")
++            print(stale.prepend(render_markdown(rep), runner.found), end="")
+         return 0
+diff --git a/skills/gaussdb-waitevent/scripts/waitevent.py b/skills/gaussdb-waitevent/scripts/waitevent.py
+index 2c12d8a..ed8a91f 100644
+--- a/skills/gaussdb-waitevent/scripts/waitevent.py
++++ b/skills/gaussdb-waitevent/scripts/waitevent.py
+@@ -55,2 +55,3 @@ from common import kbsection  # noqa: E402
+ from common.finding import findings_to_json  # noqa: E402
++from common.grmp import stale  # noqa: E402
+ # 结果值全是字符串：bool("f") 是 True、int("3704.0") 会抛异常。
+@@ -288,3 +289,4 @@ def main(argv: Optional[list] = None) -> int:
+     try:
+-        runner = access.for_conn(args.conn, timeout=args.timeout)
++        # Guard:认出没登记 / 还是旧版本的脚本,与健康检查同一口径(v1.5.9,common/grmp/stale.py)
++        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
+     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
+@@ -299,4 +301,6 @@ def main(argv: Optional[list] = None) -> int:
+     except (common.DBError, access.QueryError, ValueError) as exc:
+-        print(f"error: {exc}", file=sys.stderr)
++        stale.record(runner, args.conn)
++        print(stale.error_line(runner, exc), file=sys.stderr)
+         return 2
++    stale.record(runner, args.conn)
+ 
+@@ -304,5 +308,5 @@ def main(argv: Optional[list] = None) -> int:
+         if args.format == "json":
+-            print(findings_to_json(rep.findings, skill=SKILL))
++            print(stale.json_with(findings_to_json(rep.findings, skill=SKILL), runner.found))
+         else:
+-            print(render_markdown(rep), end="")
++            print(stale.prepend(render_markdown(rep), runner.found), end="")
+         return 0

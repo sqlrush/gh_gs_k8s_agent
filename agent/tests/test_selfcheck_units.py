@@ -129,7 +129,9 @@ def test_the_bank_environment_is_explained_item_by_item(monkeypatch, tmp_path, c
     assert "按补充说明「SQL 白名单」一节导入增量" not in out
     assert "多条语句" not in out, "v1.4.13 起不再交付两语句脚本,自检不再探测"
     assert "health.slow_sql 执行失败" in out and "中间件日志" in out
-    assert "topsql.top_sql 是旧版本" in out and "user_name" in out
+    # v1.5.9:点名属于哪份增量,给最省事的对齐做法
+    assert "topsql.top_sql:中间件上还是旧版本" in out and "user_name" in out
+    assert "本版最近一次在 scripts-delta-" in out and "scripts-align.sql" in out
     assert "1 个库 / 表空间没有权限查看" in out and "运维 DBA" in out
     assert "track_functions" in out and "存储过程排行" in out
     assert "知识库目录" in out and "不存在" in out
@@ -177,7 +179,7 @@ def test_a_missing_script_registry_does_not_stop_the_report(monkeypatch, tmp_pat
 
 
 def test_an_unexpected_error_in_one_check_only_marks_that_check(monkeypatch, tmp_path, capsys):
-    def boom(runner):
+    def boom(runner, *_tally):
         raise RuntimeError("意外")
     monkeypatch.setattr(sc, "check_scripts", boom)
     rc, out = _run(monkeypatch, tmp_path, _Runner(Registry().names()), capsys)
@@ -319,3 +321,42 @@ def test_failures_with_different_owners_are_separate_sentences():
     text = sc.conclusion(items)
     assert text.startswith("结论:白名单、Top SQL用不了:原因各不相同,见完整自检;找中间件团队。")
     assert "GSDB_SKILLS_DIR用不了:没设;找部署方" in text
+
+
+# ---------------------------------------------------------------- 白名单没对齐(v1.5.9,12-03 现场)
+# 认出「没登记」「还是旧版本」时写明哪条脚本、属于哪份增量、最省事怎么对齐;健康检查认出过的,自检一并说。
+
+class _StaleRunner(_Runner):
+    def run(self, script, values=None):
+        if script == "health.overview":
+            return [{"in_recovery": "[B@276fe535", "numbackends": "3"}]
+        return super().run(script, values)
+
+
+def test_a_probe_that_returns_java_objects_names_the_script_its_delta_and_the_fix(monkeypatch, tmp_path, capsys):
+    from common.grmp import stale
+    monkeypatch.setenv("GSDB_HOME", str(tmp_path / "home"))
+    rc, out = _run(monkeypatch, tmp_path, _StaleRunner(Registry().names()), capsys)
+    line = next(ln for ln in out.splitlines() if ln.startswith("| 健康检查总览 |"))
+    assert "| ✕ |" in line and "health.overview:中间件上还是旧版本 —— 列 in_recovery 取回来是 [B@276fe535" in line
+    assert "scripts-align.sql —— 第一部分(按脚本名更新正文)整段执行" in line
+    assert [f.script for f in stale.recall(CONN.data_ip)] == ["health.overview"], "记下来,登录读得到"
+
+
+def test_a_stale_script_found_by_an_earlier_health_check_is_reported_with_its_delta(monkeypatch, tmp_path, capsys):
+    from common.grmp import stale
+    monkeypatch.setenv("GSDB_HOME", str(tmp_path / "home"))
+    stale.remember(CONN.data_ip, [stale.Finding("health.unused_index", stale.STALE,
+                                                "列 indisprimary 取回来是 [B@276fe535", "2026-12-03 10:20")])
+    rc, out = _run(monkeypatch, tmp_path, _Runner(Registry().names()), capsys)
+    line = next(ln for ln in out.splitlines() if ln.startswith("| 脚本正文(之前取数时发现) |"))
+    assert "| ✕ |" in line and "2026-12-03 10:20 取数时发现:health.unused_index:中间件上还是旧版本" in line
+    assert "本版最近一次在 scripts-delta-20261125.sql 里更新它" in line and "| 中间件团队 |" in line
+    assert rc == 1 and "脚本正文(之前取数时发现)用不了" in out, "结论里也点到"
+
+
+def test_missing_scripts_are_tied_to_the_delta_that_adds_them(monkeypatch, tmp_path, capsys):
+    names = [n for n in Registry().names() if n != "memanalyze.sql_sort_hash"]
+    rc, out = _run(monkeypatch, tmp_path, _Runner(names), capsys)
+    line = next(ln for ln in out.splitlines() if ln.startswith("| 白名单 |"))
+    assert "memanalyze.sql_sort_hash(本版在 scripts-delta-20261201.sql 里新增)" in line

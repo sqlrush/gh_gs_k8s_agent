@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional, Tuple
 
 from . import identity as idt
-from . import kbclip, kbupload, legacy, pods, poolrouter, proxy
+from . import compaction_view, kbclip, kbupload, legacy, pods, poolrouter, proxy
 from .diagnose import NotReady
 
 _MAX_BODY = 64 * 1024 * 1024        # 上传走网关的话,单请求上限;超过直接 413
@@ -303,6 +303,8 @@ class _Handler(BaseHTTPRequestHandler):
         bare = self.path.split("?", 1)[0]
         if bare == legacy.SCRIPT_PATH and self.app.cfg.legacy_compat:
             return self._legacy_script()                # 老浏览器兼容补丁:网关自己出,不进用户环境
+        if bare == compaction_view.SCRIPT_PATH and self.app.cfg.hide_compaction_summary:
+            return self._own_script(compaction_view.script())   # 对话页不显示压缩摘要:同上
         if bare.startswith(DASH_API):
             return self._dash_api(who, bare)            # 大盘的数据接口:网关自己答,不转前端、不建沙箱、不记活动
         if kbupload.handles(bare):
@@ -382,9 +384,22 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def _own_script(self, data: bytes) -> None:
+        """网关自己出的对话页脚本(与 _legacy_script 同样的响应头)。"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
     def _page_tags(self, kind: str) -> tuple:
-        """对话页要插的脚本引用:老浏览器兼容补丁(开关 GATEWAY_LEGACY_COMPAT);导入环境另有「上传文件」按钮。"""
+        """对话页要插的脚本引用,按顺序:老浏览器兼容补丁(开关 GATEWAY_LEGACY_COMPAT)、不显示压缩摘要
+        (开关 GATEWAY_HIDE_COMPACTION_SUMMARY);导入环境另有「上传文件」按钮。"""
         tags = (legacy.TAG,) if self.app.cfg.legacy_compat else ()
+        tags += (compaction_view.TAG,) if self.app.cfg.hide_compaction_summary else ()
         return tags + ((kbupload.BUTTON_TAG,) if kind == pods.KIND_KB_IMPORT else ())
 
     def _relay(self, resp, who: idt.Identity, touch, per_bytes: bool, compat: bool = False,
