@@ -9,15 +9,16 @@
  * - CSS:color-mix() 换成运行时算好的颜色变量;light-dark() 按页面当前的深浅色取对应的值。
  * - JS 接口:Promise.withResolvers、AbortSignal.any、Set 集合运算、Array 的 toSorted 等不改原数组的方法、
  *   Symbol.dispose、URL.canParse / URL.parse、ReadableStream 的 for await、Iterator 辅助方法、
- *   Object.groupBy / Map.groupBy、Array.fromAsync、Promise.try、String 的 isWellFormed / toWellFormed、
- *   crypto.randomUUID(http 访问时浏览器不提供)。
+ *   Object.groupBy / Map.groupBy、Array.fromAsync、Promise.try、String 的 isWellFormed / toWellFormed。
+ * - http 加 IP 访问(不是安全上下文)时浏览器不提供的:crypto.randomUUID;crypto.subtle 只补 SHA-256 摘要
+ *   (opencode 给对话框附件算 id 用它,缺了附件一声不响地加不上);navigator.clipboard 只补 writeText(execCommand 复制)。
  *
  * 与 dsh-docker 的 compat/legacy-compat.js 同源(那边在真 Chromium 108 上验过 dsh 网页),这一份另把 light-dark()
  * 改成跟随深浅色。结果写在 window.__legacyCompat,便于排查。
  */
 (function () {
   "use strict";
-  var report = { version: "2", js: [], css: { colorMix: false, lightDark: false, dark: false, styles: 0, links: 0, colors: 0, unresolved: 0 }, errors: [] };
+  var report = { version: "3", js: [], css: { colorMix: false, lightDark: false, dark: false, styles: 0, links: 0, colors: 0, unresolved: 0 }, errors: [] };
   window.__legacyCompat = report;
 
   function warn(what, err) {
@@ -35,6 +36,16 @@
 
   function guarded(label, fn) {
     try { fn(); } catch (err) { warn(label, err); }
+  }
+
+  // 与浏览器原生一致的错误(DOMException 带名字);老内核不支持带名字构造时退成 Error
+  function domError(message, name) {
+    if (typeof DOMException === "function") {
+      try { return new DOMException(message, name); } catch (_) { /* 退成 Error */ }
+    }
+    var err = new Error(message);
+    err.name = name;
+    return err;
   }
 
   // ---------------------------------------------------------------- Promise
@@ -271,6 +282,158 @@
       var h = Array.from(b, function (x) { return (x + 0x100).toString(16).slice(1); }).join("");
       return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
     }, "crypto.randomUUID");
+  });
+
+  // ---------------------------------------------------------------- crypto.subtle:只补 digest("SHA-256")(非 https 页面上浏览器不提供)
+  // opencode 给对话框附件(「+」、粘贴、拖入的图片)算 id 用 crypto.subtle.digest("SHA-256", 文件内容);http 加 IP 访问时
+  // crypto.subtle 不存在,附件一声不响地加不上。这个摘要只当附件在浏览器本地存储里的键,纯 JS 算就够。
+  // 其他算法与方法照旧不提供:调用时返回说清原因的失败(与原生一样是失败的 Promise,不同步抛)。
+  var SUBTLE_HINT = "http 加 IP 访问时浏览器不提供 crypto.subtle,兼容补丁只补了 SHA-256 摘要;要用其他功能请改用 https 访问";
+  var SUBTLE_OTHERS = ["encrypt", "decrypt", "sign", "verify", "generateKey", "deriveKey", "deriveBits",
+                       "importKey", "exportKey", "wrapKey", "unwrapKey"];
+  var SHA256_K = new Int32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]);
+  var SHA256_H0 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+
+  // 原文 + 0x80 + 若干 0 + 64 位大端比特长度,凑满 64 字节的整数倍;顺带把原文复制下来(调用时就取下内容,与原生一致)
+  function sha256Pad(src) {
+    var n = src.length, total = Math.ceil((n + 9) / 64) * 64, buf = new Uint8Array(total);
+    buf.set(src);
+    buf[n] = 0x80;
+    var hi = Math.floor(n / 0x20000000), lo = (n << 3) >>> 0;
+    for (var i = 0; i < 4; i++) {
+      buf[total - 8 + i] = hi >>> (24 - 8 * i);
+      buf[total - 4 + i] = lo >>> (24 - 8 * i);
+    }
+    return buf;
+  }
+
+  // 压缩一个 64 字节块(32 位运算一律 |0 截断)
+  function sha256Block(h, w, buf, off) {
+    var i;
+    for (i = 0; i < 16; i++) {
+      var j = off + 4 * i;
+      w[i] = (buf[j] << 24) | (buf[j + 1] << 16) | (buf[j + 2] << 8) | buf[j + 3];
+    }
+    for (i = 16; i < 64; i++) {
+      var x = w[i - 15], y = w[i - 2];
+      var s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      var s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+    for (i = 0; i < 64; i++) {
+      var big1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      var t1 = (k + big1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) | 0;
+      var big0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      var t2 = (big0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+    h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + k) | 0;
+  }
+
+  // Uint8Array → 32 字节摘要的 ArrayBuffer
+  function sha256(src) {
+    var buf = sha256Pad(src), h = new Int32Array(SHA256_H0), w = new Int32Array(64);
+    for (var off = 0; off < buf.length; off += 64) sha256Block(h, w, buf, off);
+    var out = new Uint8Array(32);
+    for (var i = 0; i < 8; i++) {
+      out[4 * i] = h[i] >>> 24; out[4 * i + 1] = h[i] >>> 16; out[4 * i + 2] = h[i] >>> 8; out[4 * i + 3] = h[i];
+    }
+    return out.buffer;
+  }
+
+  // ArrayBuffer、TypedArray、DataView 都按它们看到的那段字节算(带 byteOffset 的视图只取视图内的);别的返回 null
+  function bytesOf(data) {
+    var tag = Object.prototype.toString.call(data);
+    if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") return new Uint8Array(data);
+    if (typeof ArrayBuffer.isView === "function" && ArrayBuffer.isView(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    return null;
+  }
+
+  function makeSubtle() {
+    var subtle = {
+      digest: function digest(algorithm, data) {
+        var name = typeof algorithm === "string" ? algorithm : (algorithm && typeof algorithm === "object" ? algorithm.name : undefined);
+        if (typeof name !== "string" || name.toUpperCase() !== "SHA-256") {
+          return Promise.reject(domError("crypto.subtle.digest 不支持算法「" + String(name) + "」:" + SUBTLE_HINT, "NotSupportedError"));
+        }
+        var bytes = bytesOf(data);
+        if (!bytes) return Promise.reject(new TypeError("crypto.subtle.digest 的数据要是 ArrayBuffer、TypedArray 或 DataView"));
+        try { return Promise.resolve(sha256(bytes)); } catch (err) { return Promise.reject(err); }
+      }
+    };
+    SUBTLE_OTHERS.forEach(function (m) {
+      subtle[m] = function () { return Promise.reject(domError("crypto.subtle." + m + " 不可用:" + SUBTLE_HINT, "NotSupportedError")); };
+    });
+    return subtle;
+  }
+
+  guarded("crypto.subtle", function () {
+    var c = globalThis.crypto;
+    if (!c || c.subtle) return;                  // 原生的在(https、localhost)就不动
+    var target = typeof Crypto === "function" && c instanceof Crypto ? Crypto.prototype : c;
+    define(target, "subtle", makeSubtle(), "crypto.subtle.digest(SHA-256)");
+  });
+
+  // ---------------------------------------------------------------- navigator.clipboard.writeText(非 https 页面上浏览器不提供)
+  // opencode 的「复制路径」、可复制的输入框、工具出错卡片等处直接调 navigator.clipboard.writeText,http 加 IP 访问时
+  // navigator.clipboard 不存在,一点就报错。这里用老办法:放一个看不见的 textarea,选中后 execCommand("copy"),
+  // 复制完把焦点和选区还回去。只补 writeText;读剪贴板(readText / read)与 write 照旧不提供。
+  var CLIP_HINT = "http 加 IP 访问时浏览器不提供剪贴板接口,兼容补丁改用 execCommand 复制;仍不行请手动选中复制,或改用 https 访问";
+
+  function execCopy(text) {
+    var doc = document, host = doc.body || doc.documentElement;
+    if (!host || typeof doc.execCommand !== "function") return false;
+    var active = doc.activeElement, sel = doc.getSelection ? doc.getSelection() : null, ranges = [];
+    for (var i = 0; sel && i < sel.rangeCount; i++) ranges.push(sel.getRangeAt(i));
+    var ta = doc.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.setAttribute("aria-hidden", "true");
+    ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none";
+    host.appendChild(ta);
+    try {
+      ta.focus();
+      ta.select();
+      return doc.execCommand("copy") === true;
+    } finally {
+      host.removeChild(ta);
+      if (active && active !== ta && typeof active.focus === "function") {
+        try { active.focus({ preventScroll: true }); } catch (_) { /* 还焦点失败不影响复制结果 */ }
+      }
+      if (sel) {
+        try { sel.removeAllRanges(); ranges.forEach(function (r) { sel.addRange(r); }); } catch (_) { /* 同上 */ }
+      }
+    }
+  }
+
+  guarded("navigator.clipboard", function () {
+    var nav = globalThis.navigator;
+    if (!nav || typeof document === "undefined") return;
+    var writeText = function writeText(text) {
+      return new Promise(function (resolve, reject) {
+        if (execCopy(String(text))) resolve();
+        else reject(domError("复制没有成功(浏览器不让 execCommand 复制):" + CLIP_HINT, "NotAllowedError"));
+      });
+    };
+    if (nav.clipboard) {                          // 原生的在就只看 writeText 缺不缺
+      define(nav.clipboard, "writeText", writeText, "navigator.clipboard.writeText");
+      return;
+    }
+    var target = typeof Navigator === "function" && nav instanceof Navigator ? Navigator.prototype : nav;
+    define(target, "clipboard", { writeText: writeText }, "navigator.clipboard.writeText");
   });
 
   // ================================================================ CSS:color-mix() / light-dark()
