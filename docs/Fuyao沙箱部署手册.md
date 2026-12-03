@@ -1,6 +1,6 @@
 # Fuyao 沙箱部署手册：从零到上线（预览）
 
-> 本文随本仓库标签 `agent-v1.5.6` 发布。文中提到的 `k8s/`、`docker/`、`scripts/`、`gateway/`、`e2b/` 等路径，指本仓库或离线交付包里的同名目录。
+> 本文随本仓库标签 `agent-v1.5.7` 发布。文中提到的 `k8s/`、`docker/`、`scripts/`、`gateway/`、`e2b/` 等路径，指本仓库或离线交付包里的同名目录。
 
 > **预览**：Fuyao 沙箱模式随 `agent-v1.5.0` 发布，属于**预览**功能。平台的三项安全前提（envd 认证、沙箱出网限制、OpenSandbox 认证）落实之前，**只用于测试环境**：只用测试账号、测试库与模拟中间件，不接生产数据库与真实的中间件令牌。按需、固定池化两种模式不受影响。
 
@@ -72,7 +72,7 @@ flowchart LR
 |---|---|---|---|
 | `gsdb-agent` | `agent`（uid 1000，无 sudo） | 4096 对话、4097 报告；导入环境另有 4095 剪藏 | opencode 与诊断技能 |
 | `gsdb-credrelay` | root | 4099、`/run/credproxy/credproxy.sock` | 把技能的中间件 / 模型请求加上沙箱令牌转给凭据代理 |
-| `gsdb-statesync` | root | — | 每 5 秒报到、30 秒续独占、60 秒增量回写、60 秒刷新或发布知识库 |
+| `gsdb-statesync` | root | — | 每 5 秒报到、30 秒续独占、60 秒增量回写、60 秒刷新或发布知识库；`Restart=always`，每一步出错只算这一轮失败；结果写进 agent 读得到的状态文件（`kb.py health` 的「知识库发布 / 同步」行、大盘知识库页的「最近同步」） |
 | envd | 平台自带 | 49983 | 网关经它下发配置、启动、收尾 |
 
 ### 0.4 与另外两种模式的区别
@@ -178,7 +178,7 @@ Fuyao 模式里出现的「承载 Pod」是**平台的**对象（每个承载 Po
 
 镜像有三种取法：用我方发布的离线包（本节）；能连外网时从 `ghcr.io/sqlrush` 直接拉，K8s 镜像与两个沙箱模板镜像都有，见 **§2.3**；或现场从源码自己制作，见 **§16**。
 三种做法得到的镜像内容相同，后续步骤也相同。
-离线包的全部文件（含沙箱模板 OCI 包、`release.yaml`、`MANIFEST.txt` 与各 `.sha256`）也挂在联合仓库对应版本的发布页上，可以直接下载，例如 v1.5.6：<https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.5.6>。下载到同一目录后 `shasum -a 256 -c *.sha256` 核对；`e2b/` 目录取联合仓库同一标签下的 `e2b/`（与离线包相同）。
+离线包的全部文件（含沙箱模板 OCI 包、`release.yaml`、`MANIFEST.txt` 与各 `.sha256`）也挂在联合仓库对应版本的发布页上，可以直接下载，例如 v1.5.7：<https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.5.7>。下载到同一目录后 `shasum -a 256 -c *.sha256` 核对；`e2b/` 目录取联合仓库同一标签下的 `e2b/`（与离线包相同）。
 
 我方用 `scripts/package-images.sh <TAG> --e2b` 打包（`--e2b` 不能与 `--without-kbstd` 同用）。包目录 `gaussdb-agent-v<版本>-oc1.18.27/` 下：
 
@@ -192,12 +192,12 @@ Fuyao 模式里出现的「承载 Pod」是**平台的**对象（每个承载 Po
 | `rootspec-overlay.sh` | 换根规范；包里有模板 OCI 包时在它上面换规范、重新压层（不重装系统包、不联网） | 按需 |
 | `*.sha256`、`MANIFEST.txt` | 校验和、实际镜像标签 | 全程 |
 
-`<包名>`：标签以 `agent-` 开头时为 `gaussdb-<标签>`，例如标签 `agent-v1.5.6-oc1.18.27` 的包名是 `gaussdb-agent-v1.5.6-oc1.18.27`。
+`<包名>`：标签以 `agent-` 开头时为 `gaussdb-<标签>`，例如标签 `agent-v1.5.7-oc1.18.27` 的包名是 `gaussdb-agent-v1.5.7-oc1.18.27`。
 
 ### 2.2 校验（跳板机上）
 
 ```bash
-cd gaussdb-agent-v1.5.6-oc1.18.27
+cd gaussdb-agent-v1.5.7-oc1.18.27
 shasum -a 256 -c *.sha256          # Linux 也可 sha256sum -c *.sha256
 cat MANIFEST.txt
 ```
@@ -207,18 +207,18 @@ cat MANIFEST.txt
 
 ### 2.3 不用离线包：从 GHCR 直接拉
 
-能连外网的机器可以直接从 GHCR 拉，不用传离线包。镜像公开，**不用登录**。版本 `agent-v1.5.6` 的地址：
+能连外网的机器可以直接从 GHCR 拉，不用传离线包。镜像公开，**不用登录**。版本 `agent-v1.5.7` 的地址：
 
 | 镜像 | 地址 | 架构 | 用在 |
 |---|---|---|---|
-| runtime | `ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.5.6-oc1.18.27` | amd64、arm64 | 状态服务、凭据代理（§3） |
-| kb-import | `ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.5.6-oc1.18.27` | amd64、arm64 | 标准知识库安装 Job（§3） |
-| gateway | `ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.5.6-oc1.18.27` | amd64、arm64 | 网关（§3） |
-| frontend | `ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.5.6-oc1.18.27` | amd64、arm64 | 前端（§3） |
-| kbstd | `ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.5.6-oc1.18.27` | amd64、arm64 | 标准知识库安装 Job（§3） |
-| runtime-e2b | `ghcr.io/sqlrush/gaussdb-agent-runtime-e2b:agent-v1.5.6-oc1.18.27` | 只有 arm64 | 诊断沙箱模板（§4） |
-| kb-import-e2b | `ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b:agent-v1.5.6-oc1.18.27` | 只有 arm64 | 导入沙箱模板（§4） |
-| release（可选） | `ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.5.6-oc1.18.27` | amd64、arm64 | 发版台，升级用（§10） |
+| runtime | `ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.5.7-oc1.18.27` | amd64、arm64 | 状态服务、凭据代理（§3） |
+| kb-import | `ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.5.7-oc1.18.27` | amd64、arm64 | 标准知识库安装 Job（§3） |
+| gateway | `ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.5.7-oc1.18.27` | amd64、arm64 | 网关（§3） |
+| frontend | `ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.5.7-oc1.18.27` | amd64、arm64 | 前端（§3） |
+| kbstd | `ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.5.7-oc1.18.27` | amd64、arm64 | 标准知识库安装 Job（§3） |
+| runtime-e2b | `ghcr.io/sqlrush/gaussdb-agent-runtime-e2b:agent-v1.5.7-oc1.18.27` | 只有 arm64 | 诊断沙箱模板（§4） |
+| kb-import-e2b | `ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b:agent-v1.5.7-oc1.18.27` | 只有 arm64 | 导入沙箱模板（§4） |
+| release（可选） | `ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.5.7-oc1.18.27` | amd64、arm64 | 发版台，升级用（§10） |
 
 前五个是多架构镜像，`docker pull` 会按本机架构自动取；也有带后缀的单架构标签（`…-oc1.18.27-arm64`、`…-oc1.18.27-amd64`），在 x86 跳板机上要拉 arm64 时用。
 两个沙箱模板镜像只出 arm64，另有同内容的 `…-oc1.18.27-arm64` 标签。
@@ -226,7 +226,7 @@ cat MANIFEST.txt
 **K8s 镜像**：拉下来推进内网仓库，再按 §3 往后做（`docker load` 那一行换成 `docker pull`）：
 
 ```bash
-TAG=agent-v1.5.6-oc1.18.27
+TAG=agent-v1.5.7-oc1.18.27
 REG=registry.example/gaussdb-agent         # 内网仓库前缀,按现场填
 ARCH=arm64                                 # 集群节点的架构(鲲鹏为 arm64)
 for img in runtime kb-import gateway frontend kbstd; do
@@ -240,8 +240,8 @@ done
 得到的文件与离线包里的 `<包名>-e2b-arm64.oci.tar` 等价，再按 §4.1 用 `--from-oci` 注册。下面两种工具任选一种：
 
 ```bash
-TAG=agent-v1.5.6-oc1.18.27
-OUT=gaussdb-agent-v1.5.6-oc1.18.27-e2b-arm64.oci.tar
+TAG=agent-v1.5.7-oc1.18.27
+OUT=gaussdb-agent-v1.5.7-oc1.18.27-e2b-arm64.oci.tar
 R=ghcr.io/sqlrush/gaussdb-agent-runtime-e2b:$TAG
 K=ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b:$TAG
 
@@ -259,10 +259,10 @@ ctr -n gsdb-e2b images rm $R $K                       # 导出后可删
 
 **预期**：`tar -tf $OUT | grep -c '^blobs/sha256/'` 不少于 5；`tar -xOf $OUT index.json` 里能看到两个镜像名。
 `--from-oci` 按镜像名最后一段（`gaussdb-agent-runtime-e2b`、`gaussdb-agent-kb-import-e2b`）和标签找镜像，带 `ghcr.io/sqlrush/` 前缀不影响。
-模板注册脚本不在镜像里：从联合仓库 [gh_gs_k8s_agent](https://github.com/sqlrush/gh_gs_k8s_agent) 标签 `agent-v1.5.6` 的 `e2b/` 目录取（与离线包的 `e2b/` 目录逐字节相同），整个目录拷到构建主机，§4.1 的命令照用：
+模板注册脚本不在镜像里：从联合仓库 [gh_gs_k8s_agent](https://github.com/sqlrush/gh_gs_k8s_agent) 标签 `agent-v1.5.7` 的 `e2b/` 目录取（与离线包的 `e2b/` 目录逐字节相同），整个目录拷到构建主机，§4.1 的命令照用：
 
 ```bash
-git clone -b agent-v1.5.6 --depth 1 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-src
+git clone -b agent-v1.5.7 --depth 1 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-src
 cp -r gaussdb-src/e2b /root/gsdb-e2b/
 ```
 
@@ -273,11 +273,11 @@ cp -r gaussdb-src/e2b /root/gsdb-e2b/
 与《部署手册-从零到上线》§1.2–§1.3 相同，五个镜像都要导入并推进内网仓库（不用离线包、直接从 GHCR 拉的见 §2.3）：
 
 ```bash
-TAG=agent-v1.5.6-oc1.18.27
+TAG=agent-v1.5.7-oc1.18.27
 REG=registry.example/gaussdb-agent         # 内网仓库前缀,按现场填
 SFX=-arm64                                 # MANIFEST.txt 里标签没有后缀时写空:SFX=
 
-gunzip -c gaussdb-agent-v1.5.6-oc1.18.27-arm64.tar.gz | docker load
+gunzip -c gaussdb-agent-v1.5.7-oc1.18.27-arm64.tar.gz | docker load
 for img in runtime kb-import gateway frontend kbstd; do
   docker tag gaussdb-agent-$img:$TAG$SFX $REG/gaussdb-agent-$img:$TAG
   docker push $REG/gaussdb-agent-$img:$TAG
@@ -287,7 +287,7 @@ done
 节点用 containerd、又没有内网仓库时，在**每个可能调度到的节点**上导入：
 
 ```bash
-gunzip -c gaussdb-agent-v1.5.6-oc1.18.27-arm64.tar.gz | ctr -n k8s.io images import -
+gunzip -c gaussdb-agent-v1.5.7-oc1.18.27-arm64.tar.gz | ctr -n k8s.io images import -
 ctr -n k8s.io images ls -q | grep gaussdb-agent      # 预期五行
 ```
 
@@ -318,13 +318,13 @@ root 权限；`/root/.e2b/config.json` 里有团队 API Key（`teamApiKey`）；
 
 ```bash
 cd /root/gsdb-e2b
-python3 e2b/scripts/build-e2b-template.py --tag agent-v1.5.6-oc1.18.27 --arch arm64 \
-    --from-oci gaussdb-agent-v1.5.6-oc1.18.27-e2b-arm64.oci.tar --cpu 2 --memory 4096
+python3 e2b/scripts/build-e2b-template.py --tag agent-v1.5.7-oc1.18.27 --arch arm64 \
+    --from-oci gaussdb-agent-v1.5.7-oc1.18.27-e2b-arm64.oci.tar --cpu 2 --memory 4096
 ```
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--tag` | 必填 | 版本标签。模板名由它派生：`agent-v1.5.6-…` → `gsdb-runtime-v1-5-6`、`gsdb-import-v1-5-6`；不以 `agent-v<主>.<次>.<修订>` 开头的标签按字面转成小写连字符 |
+| `--tag` | 必填 | 版本标签。模板名由它派生：`agent-v1.5.7-…` → `gsdb-runtime-v1-5-7`、`gsdb-import-v1-5-7`；不以 `agent-v<主>.<次>.<修订>` 开头的标签按字面转成小写连字符 |
 | `--from-oci` | 空 | 离线包里的模板 OCI 包，或按 §2.3 从 GHCR 导出的（tar 或已解开的目录）。**推荐用这个**：构建服务没有根证书，拉不了公网仓库（实测 `x509 unknown authority`），脚本在本机 `127.0.0.1:5050` 起只读临时仓库供它拉取 |
 | `--arch` | `arm64` | 与包一致。非本机架构的镜像标签带 `-<架构>` 后缀，脚本两种写法都认 |
 | `--cpu` / `--memory` | `2` / `4096`（MB） | **虚拟机的实际规格**。沙箱组的每台上限（§5）与 `FUYAO_CPU` / `FUYAO_MEMORY`（§6.2）要与它一致 |
@@ -339,10 +339,10 @@ python3 e2b/scripts/build-e2b-template.py --tag agent-v1.5.6-oc1.18.27 --arch ar
 **预期输出**（每种模板先一行「注册模板 …」，构建完一行「就绪」，最后打印两个模板的 JSON）：
 
 ```
-模板构建:注册模板 gsdb-runtime-v1-5-6(…,2 vCPU / 4096 MB),构建服务拉取并制作快照,通常几分钟
-模板构建:模板 gsdb-runtime-v1-5-6 就绪(55 秒,templateID …)
-模板构建:注册模板 gsdb-import-v1-5-6(…)…
-模板构建:模板 gsdb-import-v1-5-6 就绪(…秒,templateID …)
+模板构建:注册模板 gsdb-runtime-v1-5-7(…,2 vCPU / 4096 MB),构建服务拉取并制作快照,通常几分钟
+模板构建:模板 gsdb-runtime-v1-5-7 就绪(55 秒,templateID …)
+模板构建:注册模板 gsdb-import-v1-5-7(…)…
+模板构建:模板 gsdb-import-v1-5-7 就绪(…秒,templateID …)
 模板构建:把模板名填进 gateway-config:FUYAO_RUNTIME_TEMPLATE / FUYAO_IMPORT_TEMPLATE
 ```
 
@@ -468,8 +468,8 @@ Fuyao 相关键（默认值取自 `k8s/base/configmap-gateway.yaml`，下限由�
 |---|---|---|---|
 | `RUNTIME_MODE` | `ondemand` | 是 | 设 `fuyao`（overlay `k8s/overlays/fuyao` 已设） |
 | `FUYAO_API` | 空 | 是 | OpenSandbox 地址，如 `http://opensandbox-server.flux-system.svc:80` |
-| `FUYAO_RUNTIME_TEMPLATE` | 空 | 是 | 诊断模板名（§4），如 `gsdb-runtime-v1-5-6`；发版台升级时自动改 |
-| `FUYAO_IMPORT_TEMPLATE` | 空 | 是 | 导入模板名，如 `gsdb-import-v1-5-6`；发版台升级时自动改 |
+| `FUYAO_RUNTIME_TEMPLATE` | 空 | 是 | 诊断模板名（§4），如 `gsdb-runtime-v1-5-7`；发版台升级时自动改 |
+| `FUYAO_IMPORT_TEMPLATE` | 空 | 是 | 导入模板名，如 `gsdb-import-v1-5-7`；发版台升级时自动改 |
 | `FUYAO_RUNTIME_GROUP` | 空 | 是 | 诊断沙箱组名（§5） |
 | `FUYAO_IMPORT_GROUP` | 空 | 是 | 导入沙箱组名；可与诊断组相同 |
 | `FUYAO_CPU` | `2` | 否 | 建沙箱请求里的资源字段（平台要求必填），与虚拟机规格一致 |
@@ -519,7 +519,7 @@ Fuyao 相关键（默认值取自 `k8s/base/configmap-gateway.yaml`，下限由�
 解开 `<包名>-k8s.tar.gz`，在 `k8s/overlays/` 下建现场目录 `site/`（名字自定），以仓库的 `k8s/overlays/fuyao` 为底：
 
 ```bash
-mkdir deploy && tar xzf gaussdb-agent-v1.5.6-oc1.18.27-k8s.tar.gz -C deploy && cd deploy
+mkdir deploy && tar xzf gaussdb-agent-v1.5.7-oc1.18.27-k8s.tar.gz -C deploy && cd deploy
 mkdir k8s/overlays/site
 ```
 
@@ -541,11 +541,11 @@ resources:
   - ../fuyao                     # = base + k8s/fuyao(状态服务、凭据代理、网络策略、平台只读授权)+ 网关切 fuyao
   - nas-pv-nfs.yaml              # 有 RWX StorageClass 时去掉这一行,改 base/nas-pvc.yaml 的 storageClassName
 images:
-  - {name: gaussdb-agent-gateway,   newName: registry.example/gaussdb-agent/gaussdb-agent-gateway,   newTag: agent-v1.5.6-oc1.18.27}
-  - {name: gaussdb-agent-frontend,  newName: registry.example/gaussdb-agent/gaussdb-agent-frontend,  newTag: agent-v1.5.6-oc1.18.27}
-  - {name: gaussdb-agent-runtime,   newName: registry.example/gaussdb-agent/gaussdb-agent-runtime,   newTag: agent-v1.5.6-oc1.18.27}
-  - {name: gaussdb-agent-kb-import, newName: registry.example/gaussdb-agent/gaussdb-agent-kb-import, newTag: agent-v1.5.6-oc1.18.27}
-  - {name: gaussdb-agent-kbstd,     newName: registry.example/gaussdb-agent/gaussdb-agent-kbstd,     newTag: agent-v1.5.6-oc1.18.27}
+  - {name: gaussdb-agent-gateway,   newName: registry.example/gaussdb-agent/gaussdb-agent-gateway,   newTag: agent-v1.5.7-oc1.18.27}
+  - {name: gaussdb-agent-frontend,  newName: registry.example/gaussdb-agent/gaussdb-agent-frontend,  newTag: agent-v1.5.7-oc1.18.27}
+  - {name: gaussdb-agent-runtime,   newName: registry.example/gaussdb-agent/gaussdb-agent-runtime,   newTag: agent-v1.5.7-oc1.18.27}
+  - {name: gaussdb-agent-kb-import, newName: registry.example/gaussdb-agent/gaussdb-agent-kb-import, newTag: agent-v1.5.7-oc1.18.27}
+  - {name: gaussdb-agent-kbstd,     newName: registry.example/gaussdb-agent/gaussdb-agent-kbstd,     newTag: agent-v1.5.7-oc1.18.27}
 patches:
   - path: configmap-gateway-site.yaml
   - path: configmap-agent-site.yaml          # 不在 overlay 里改 agent-config 时删掉这一行
@@ -573,13 +573,13 @@ apiVersion: v1
 kind: ConfigMap
 metadata: {name: gateway-config, namespace: gaussdb-agent}
 data:
-  USER_IMAGE_TAG: "agent-v1.5.6-oc1.18.27"
+  USER_IMAGE_TAG: "agent-v1.5.7-oc1.18.27"
   USER_IMAGE_REGISTRY: "registry.example/gaussdb-agent"
   FUYAO_API: "http://opensandbox-server.flux-system.svc:80"
   FUYAO_RUNTIME_GROUP: "sg-gsdb-runtime"
   FUYAO_IMPORT_GROUP: "sg-gsdb-import"
-  FUYAO_RUNTIME_TEMPLATE: "gsdb-runtime-v1-5-6"
-  FUYAO_IMPORT_TEMPLATE: "gsdb-import-v1-5-6"
+  FUYAO_RUNTIME_TEMPLATE: "gsdb-runtime-v1-5-7"
+  FUYAO_IMPORT_TEMPLATE: "gsdb-import-v1-5-7"
   FUYAO_CPU: "2"
   FUYAO_MEMORY: "4Gi"
   PRODUCT_NAME: "XX智能体"
@@ -771,6 +771,18 @@ curl -s -o /dev/null -w "HTTP %{http_code} %{time_total}s\n" \
 3. NAS 的 `kb/` 下出现这条内容。
 4. 诊断用户的沙箱在 60 秒内拉到新版本：在诊断对话里检索这条内容能命中。
 5. 验证后在导入环境里删掉测试内容并重建索引，确认下一次发布记录里有「删除 1」、诊断环境检索不再命中。
+6. 同步状态（1.5.7 起）：导入环境里 `kb.py health` 的「知识库发布」一行应是「已发布 v<N>，本地没有待发布的改动」；
+   诊断环境的 `kb.py health` 有「知识库同步：… 已同步到 v<N>」，大盘知识库页顶部显示「最近发布」「本环境最近同步」。
+   发布或同步断了，这两处会写明从什么时候起、原因（如「连不上状态服务」）、本地还有几个改动没发出去；
+   两位管理员改了同一个文件时，以后发布的那位的版本为准，另一份存在导入环境知识库的 `inbox/sync-conflicts/<时间>-v<版本>/` 下（也会发布到 NAS），核对后删掉即可。
+7. 「导入成功了，大盘 / 诊断环境里却看不到」时，在导入环境或诊断环境里执行 `kb.py sync-check`（只读）：列出本环境知识库的数量、
+   按大盘规则不显示的条目及原因、已发布那份的版本与谁发布的（导入环境）、本地没发布出去的文件、最近几轮的结果、同步进程还在不在，
+   最后给出「问题出在哪一步、原因、能不能自己恢复、怎么修」。`kb.py sync-now` 请后台同步马上同步一轮并报结果。
+   导入环境(只给知识库管理员)另有 `kb.py sync-log`(同步服务日志)、`kb.py sync-restart`(重启同步服务)、`kb.py sync-restore`
+   (从 `inbox/sync-conflicts/` 换回文件),sync-check 也多一段同步服务详情(内部地址、目录照常显示,令牌、口令、密钥打码)。
+   要 root 的那几样经 sudo 调导入镜像里的 `/usr/local/sbin/gsdb-kb-admin`,`/etc/sudoers.d/gsdb-kb-admin` 只放行
+   `status`、`log`、`sync`、`restart-sync` 四条完整命令;诊断模板没有这个程序与规则。验收时在导入沙箱里 `sudo -l -U agent`
+   应只列出这四条(若平台模板另给了 agent 别的 sudo 权限,要去掉)。
 
 ### 8.6 报告页与剪藏
 
@@ -818,6 +830,8 @@ Fuyao 模式的差异：
 
 ## 10. 升级与换版
 
+> **从 1.5.6 及更早升级到 1.5.7 的，先做 §10.4**（救出导入沙箱里还没发布的知识库改动），再按 10.1 或 10.2 换版。
+
 ### 10.1 用发版台（推荐）
 
 发版台识别 `RUNTIME_MODE=fuyao` 后的步骤：
@@ -840,7 +854,7 @@ Fuyao 模式的差异：
 3. 四个 Deployment 换镜像，等滚动完成：
 
    ```bash
-   REG=registry.example/gaussdb-agent; TAG=agent-v1.5.6-oc1.18.27
+   REG=registry.example/gaussdb-agent; TAG=agent-v1.5.7-oc1.18.27
    kubectl -n $NS set image deploy/gateway   gateway=$REG/gaussdb-agent-gateway:$TAG
    kubectl -n $NS set image deploy/frontend  nginx=$REG/gaussdb-agent-frontend:$TAG
    kubectl -n $NS set image deploy/statesvc  statesvc=$REG/gaussdb-agent-runtime:$TAG
@@ -857,6 +871,69 @@ Fuyao 模式的差异：
 3. 新版本建的沙箱此时成了「旧版」，闲置后按回退后的模板重建。
 
 旧模板保留到 `outdated` 为 0 且过了回退观察期再删。
+
+### 10.4 升级到 1.5.7 之前：救出导入沙箱里没发布的知识库改动（一次性）
+
+1.5.6 及更早的导入沙箱有两处问题叠在一起：两位管理员交替发布之后，后发布的那台每一轮发布都被拒，导入的案例与条款只留在那台沙箱的本地盘上；
+而旧版的收尾在知识库发布被拒时仍报成功——换版后旧沙箱闲置时被收尾删除，这些改动就没了。所以**升级之前**，先把每台旧版导入沙箱里
+还没发布的改动存成一个包、回写到 NAS，升级后再并进新沙箱。诊断沙箱不发布知识库，不用做。
+
+救援脚本在离线包的 `e2b/scripts/fuyao-kb-rescue-save.py`（联合仓库同一标签下的 `e2b/scripts/` 里也有）。它只读知识库与同步记录、不改它们，
+旧版沙箱里就能跑。下面在沙箱里执行的命令都要 **root**（同步记录只有 root 读得到），请平台管理员用平台的沙箱终端或 envd 执行
+（网关只经 envd 跑固定的启动与收尾命令，不提供进沙箱的入口）。
+
+**升级之前（旧版本还在运行时）：**
+
+1. 列出导入沙箱：`curl -s -H "X-Admin-Token: $ADMIN" http://127.0.0.1:18080/admin/fuyao`，种类为导入环境的每一台都要做（§12.1）；
+   暂停着的先 `resume`（恢复本身不重跑启动器）。**救完之前不要让管理员进这台沙箱用**：网关判断 opencode 不健康时会重跑旧版启动器，
+   它会重新拉知识库、把服务端也改过的同名文件盖掉；也不要重启这台沙箱。
+2. 以 root 执行救援脚本。推荐从标准输入喂（默认参数就是沙箱里的路径，不用另加）：
+
+   ```bash
+   cd /tmp && python3 -I - < fuyao-kb-rescue-save.py
+   ```
+
+   执行通道传不了标准输入的，在 `sh -c` 里用 heredoc（`python3 -I - <<'EOF'` 接脚本全文，再接一行 `EOF`），
+   或先把脚本拷进沙箱再 `python3 -I /tmp/fuyao-kb-rescue-save.py`。
+
+   **预期输出**：「已存:/data/me/backup/kb-rescue-<时间>.tar.gz(… 字节)」，以及相对上次同步改过 / 新加、删掉的文件清单。
+   两项都是 0 的，说明这台没有卡住的改动，包留着也无害。以脚本结果为准；想先认出哪台有问题，可以看
+   `journalctl -u gsdb-statesync | grep -E "知识库发布被拒|独占已不在本沙箱手里"`（后一种旧版同步进程会直接退出，也会留下没发布的改动）。
+   有「文件名不是 UTF-8,没有收进去」的提示时，在沙箱里把那几个文件改名后重跑。
+3. 把包送到 NAS。先看 `systemctl is-active gsdb-statesync`：
+   - 是 `active`：等一分钟，后台同步把本人目录（含 `backup/`）回写到 NAS；
+   - 不是：**不要重启同步服务，也不要重跑启动器**（重启多半起不来或一续独占又退出；重跑启动器会拉知识库、盖掉本地改动）。
+     请平台用沙箱的文件下载或终端把 `/data/me/backup/kb-rescue-<时间>.tar.gz` 直接拷出来保存，升级后放进 NAS 的 `admins/<工号>/backup/`
+     （新沙箱载入本人目录时会带进来），或直接拷进新导入沙箱的 `/data/me/backup/`。
+
+   核对 NAS 上有了这个包：
+
+   ```bash
+   kubectl -n $NS exec deploy/statesvc -- ls -l /nas/admins/<工号>/backup/
+   ```
+
+   **预期**：列出同名的 `kb-rescue-<时间>.tar.gz`，大小与第 2 步一致（`backup/` 下只清理 `opencode.db.*` 对话库备份，不会清这个包）。
+4. 顺带请平台在这台旧版导入沙箱里执行 `sudo -l -U agent`（验收项）：应什么都不列（如「User agent is not allowed to run sudo」）。
+   列出了东西（例如 `(ALL) NOPASSWD: ALL`）是平台模板另给的，要去掉。两个版本的诊断沙箱同样应什么都不列。
+5. 每台导入沙箱都做完、包都保存好了，再按 10.1 或 10.2 换版。
+
+**换版之后：**
+
+6. 注册好本版导入模板后，请平台在用它起的导入沙箱里执行 `sudo -l -U agent`：应只列出 `/usr/local/sbin/gsdb-kb-admin` 的
+   `status`、`log`、`sync`、`restart-sync` 四条（知识库管理员的固定查看与修复动作）；多出别的要去掉。
+7. 请这位管理员登录导入环境，**进来后先什么都不做**。新沙箱载入本人目录时包随之回到 `/data/me/backup/`，先 `ls /data/me/backup/` 确认在，
+   再在新沙箱里以 root 执行：
+
+   ```bash
+   python3 -u /opt/agent/podctl.py fuyao-kb-restore --bundle /data/me/backup/kb-rescue-<时间>.tar.gz
+   ```
+
+   **预期输出**：「已并进旧沙箱 v<N> 之后的改动:写回 … 个文件、删掉 … 个」。别人后来也改过的文件以旧沙箱的版本为准，服务端那份另存在
+   知识库的 `inbox/sync-conflicts/<时间>-rescue-v<版本>/` 下，核对后可删，想换回来用 `kb.py sync-restore`。
+   恢复之前不要在新沙箱里导入或改文件：恢复只在「服务端后来改过」时另存那一份，新沙箱里先改了还没发布的同名文件会被包里的版本直接盖掉。
+   提示「知识库正被导入命令占着」时恢复不做、知识库不变，等导入做完再执行。
+8. 后台同步一分钟内发布。请管理员在导入环境执行 `kb.py sync-check` 确认「已发布」，再执行 `kb.py index` 重建检索索引；
+   最后在诊断环境执行 `kb.py sync-check`，确认已同步到最新版、大盘能看到这些内容。
 
 ---
 
@@ -889,9 +966,9 @@ kubectl -n flux-system get ssg | grep sg-gsdb-runtime      # PODS / CAPACITY 变
 虚拟机的 vCPU / 内存由模板决定。**同一版本**要改规格时，用离线包里同一个模板包按新规格另注册一个**新名字**的模板，不要覆盖在用的：
 
 ```bash
-python3 e2b/scripts/build-e2b-template.py --tag agent-v1.5.6-oc1.18.27 --arch arm64 \
-    --from-oci gaussdb-agent-v1.5.6-oc1.18.27-e2b-arm64.oci.tar \
-    --kind runtime --cpu 4 --memory 8192 --template-name gsdb-runtime-v1-5-6-c4m8
+python3 e2b/scripts/build-e2b-template.py --tag agent-v1.5.7-oc1.18.27 --arch arm64 \
+    --from-oci gaussdb-agent-v1.5.7-oc1.18.27-e2b-arm64.oci.tar \
+    --kind runtime --cpu 4 --memory 8192 --template-name gsdb-runtime-v1-5-7-c4m8
 ```
 
 然后：
@@ -1038,7 +1115,7 @@ curl -s -X POST -H "X-Admin-Token: $ADMIN" -H 'Content-Type: application/json' -
 | 架构 | 鲲鹏是 **arm64**。在 arm64 机器上构建最快；在 x86 机器上要交叉构建（`--platform linux/arm64`，需要 buildx 的 QEMU / binfmt 支持），会慢很多 |
 | 磁盘 | 预留 40 GB 以上（两个沙箱镜像各含 6 GB 占位文件，构建过程中要展开） |
 | 外网 | 构建期要访问：Docker Hub（基础镜像 `python:3.12-slim-bookworm`、`nginxinc/nginx-unprivileged:1.27-alpine`、Dockerfile 语法前端 `docker/dockerfile:1.7`）、Debian 软件源、GitHub（opencode 1.18.27 程序包）、`models.dev`（模型清单）、PyPI。**镜像里不保留任何外网依赖**，运行时不联外。内网构建要为以上地址配好代理或镜像源，否则请直接用离线包 |
-| 源码 | 联合仓库 [gh_gs_k8s_agent](https://github.com/sqlrush/gh_gs_k8s_agent) 的发布标签，例如 `agent-v1.5.6`（与离线包同一版本） |
+| 源码 | 联合仓库 [gh_gs_k8s_agent](https://github.com/sqlrush/gh_gs_k8s_agent) 的发布标签，例如 `agent-v1.5.7`（与离线包同一版本） |
 | 标准知识库包 | `kb-std-<代号>-<内容版本>.tar.gz`（官方文档集，如 `kb-std-G25132C-….tar.gz`）。**不在代码仓库里**（官方文档的派生内容），向我方索取；也可以不自己构建 kbstd 镜像，直接用离线包或 GHCR 上的同版本 kbstd 镜像（它的内容只随文档集变化，不随代码变化） |
 
 ### 16.2 取源码
@@ -1046,9 +1123,9 @@ curl -s -X POST -H "X-Admin-Token: $ADMIN" -H 'Content-Type: application/json' -
 ```bash
 git clone https://github.com/sqlrush/gh_gs_k8s_agent.git
 cd gh_gs_k8s_agent
-git checkout agent-v1.5.6
-cat agent/common/VERSION                 # 预期:agent-v1.5.6
-TAG=agent-v1.5.6-oc1.18.27               # 镜像标签 = 发布标签 + opencode 版本
+git checkout agent-v1.5.7
+cat agent/common/VERSION                 # 预期:agent-v1.5.7
+TAG=agent-v1.5.7-oc1.18.27               # 镜像标签 = 发布标签 + opencode 版本
 ```
 
 ### 16.3 制作容器镜像（5 个 + 发版台）
@@ -1073,7 +1150,7 @@ scripts/build-images.sh $TAG-arm64 --platform linux/arm64 --kbstd /path/to/kbstd
 ```bash
 docker image inspect gaussdb-agent-runtime:$TAG --format '{{.Architecture}}'      # 预期 arm64
 docker run --rm --entrypoint cat gaussdb-agent-runtime:$TAG \
-    /opt/agent/config/opencode/skills/common/VERSION                               # 预期 agent-v1.5.6
+    /opt/agent/config/opencode/skills/common/VERSION                               # 预期 agent-v1.5.7
 ```
 
 **推进内网镜像仓库**（任选其一）：
@@ -1092,7 +1169,7 @@ scripts/build-images.sh $TAG --registry registry.example/gaussdb-agent --platfor
 **打成离线包**（可选，格式与我方发布的相同）：
 
 ```bash
-scripts/package-images.sh $TAG --arch arm64 --e2b      # 产物在 dist/gaussdb-agent-v1.5.6-oc1.18.27/,同时做好 §16.4 的沙箱镜像
+scripts/package-images.sh $TAG --arch arm64 --e2b      # 产物在 dist/gaussdb-agent-v1.5.7-oc1.18.27/,同时做好 §16.4 的沙箱镜像
 ```
 
 ### 16.4 制作鲲鹏沙箱镜像（2 个，Fuyao 模板用）
@@ -1123,7 +1200,7 @@ for K in runtime:runtime-e2b kb-import:kbimport-e2b; do
     --build-arg KBSTD_IMAGE=gaussdb-agent-kbstd:$TAG \
     -t gaussdb-agent-${K%%:*}-e2b:$TAG .
 done
-docker save --platform linux/arm64 -o gaussdb-agent-v1.5.6-oc1.18.27-e2b-arm64.oci.tar \
+docker save --platform linux/arm64 -o gaussdb-agent-v1.5.7-oc1.18.27-e2b-arm64.oci.tar \
     gaussdb-agent-runtime-e2b:$TAG gaussdb-agent-kb-import-e2b:$TAG
 ```
 

@@ -48,8 +48,9 @@ ENV HOME=/data/home \
     GSDB_REPORTS_DIR=/data/reports \
     WORKSPACE=/data/workspace
 
+# /run/gsdb-status:鲲鹏沙箱里后台同步写知识库同步状态的目录(生产归 root、agent 只读);评测里由题目夹具的替身写,所以归 agent
 RUN mkdir -p /data/config/opencode /data/cache/opencode /data/home/.config /data/gdaa /data/reports \
-             /data/workspace /nas/kb /opt/eval/gdaa \
+             /data/workspace /nas/kb /opt/eval/gdaa /run/gsdb-status \
     && cp -R /opt/agent/config/opencode/. /data/config/opencode/ \
     && cp -R /opt/agent/cache/opencode/. /data/cache/opencode/ \
     && ln -s /data/config/opencode /data/home/.config/opencode
@@ -61,7 +62,7 @@ COPY sitecustomize.py /usr/local/lib/python3.12/site-packages/sitecustomize.py
 
 RUN chmod 0755 /opt/eval/eval-init.sh && chmod 0644 /opt/eval/gdaa/* \
     && chmod 0644 /usr/local/lib/python3.12/site-packages/sitecustomize.py \
-    && chown -R agent:agent /data /nas \
+    && chown -R agent:agent /data /nas /run/gsdb-status \
     && chmod 0700 /data/gdaa \
     && su agent -s /bin/sh -c 'git -C /data/workspace init -q && git -C /data/workspace -c user.name=agent -c user.email=agent@eval commit -q --allow-empty -m "workspace init"' \
     && test "$(ls -d /data/config/opencode/skills/gaussdb-* | wc -l)" -ge 1

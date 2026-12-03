@@ -1,0 +1,2887 @@
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index b338d15..d672e1e 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -10,2 +10,7 @@ ARG TARGETARCH
+ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai LANG=C.UTF-8
++# 关闭 opencode 运行时联网安装插件依赖(2026-12-02,v1.5.7):opencode 1.18.27 每次建项目实例都会在后台用进程内的
++# npm 安装 @opencode-ai/plugin 并做依赖审计;能连上 npm 仓库时内存冲高数百 MB、事件循环卡住数十秒(槽位被 OOM /
++# 健康检查重启)。我们不用 opencode 插件:只用本地缓存(没有缓存就立即放弃,日志里一条 WARN),不审计。
++# 鲲鹏沙箱的 systemd 服务拿不到镜像 ENV,启动器 docker/fuyao.py 的 _IMAGE_ENV 补同一份(守卫测试核对)。
++ENV npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
+ # upgrade:基础镜像里 libpcre2 / liblzma 等有 deb12u 安全更新,构建时一并拿到(trivy 记录见 docs/security/)
+@@ -46,6 +51,8 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
+     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
+-COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
++COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
+ # 权限按镜像统一:构建目录里的文件可能是 0600(编辑器 / sed -i 重写过),槽位 uid 2000+ 读不到就起不来
+ # (2026-10-25 测试环境:/opt/agent/kboutline.py 0600,报告端口反复崩、所有人的槽位 opencode_not_ready)
+-RUN chmod 0755 /opt/agent/entrypoint.sh && chown -R agent:agent /opt/agent && chmod -R a+rX /opt/agent \
++# **归 root、所有人只读**(1.5.7):鲲鹏沙箱里后台同步、凭据中继、启动器都以 root 跑这里的代码,而导入环境的模型能写
++# agent 的文件 —— 归 agent 的话,改一个 .py 就能借 root 执行。容器版根文件系统本来只读,不受影响
++RUN chmod 0755 /opt/agent/entrypoint.sh && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
+     && mkdir -p /data /nas && chown agent:agent /data
+@@ -100,2 +107,9 @@ RUN cd /opt/agent/config/opencode/skills && for d in gaussdb-*; do case "$d" in
+ COPY --from=imgdeps /opt/imgdeps/ /usr/local/lib/python3.12/site-packages/
++# 鲲鹏沙箱导入环境给知识库管理员的四个固定运维动作(1.5.7,kb.py sync-* 经 sudo 调用;sudoers 只列四条完整命令)。
++# 诊断镜像没有;K8s 的导入容器没装 sudo、也禁止提权,用不上
++COPY docker/kbadmin.py /usr/local/sbin/gsdb-kb-admin
++COPY docker/sudoers-gsdb-kb-admin /etc/sudoers.d/gsdb-kb-admin
++RUN chown root:root /usr/local/sbin/gsdb-kb-admin /etc/sudoers.d/gsdb-kb-admin \
++    && chmod 0755 /usr/local/sbin/gsdb-kb-admin && chmod 0440 /etc/sudoers.d/gsdb-kb-admin \
++    && head -1 /usr/local/sbin/gsdb-kb-admin | grep -qx "#!/usr/local/bin/python3 -I"
+ # 导入环境有自己的根提示词(角色、能力边界、写知识库的约束与诊断环境不同)
+diff --git a/docker/Dockerfile.e2b b/docker/Dockerfile.e2b
+index 55eda44..e357c24 100644
+--- a/docker/Dockerfile.e2b
++++ b/docker/Dockerfile.e2b
+@@ -95,3 +95,4 @@ COPY --from=runtime-src / /
+ ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+-    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai GSDB_ROOTSPEC_HOME=/workspace
++    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai GSDB_ROOTSPEC_HOME=/workspace \
++    npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
+ USER agent
+@@ -104,2 +105,3 @@ ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF
+     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai GSDB_ROOTSPEC_HOME=/workspace \
++    npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
+     GSDB_KB_INBOX=/nas/kb/inbox/uploads AGENT_ROLE=kb-import
+diff --git a/docker/fuyao.py b/docker/fuyao.py
+index 34e4ac6..dba6ca7 100644
+--- a/docker/fuyao.py
++++ b/docker/fuyao.py
+@@ -9,3 +9,4 @@
+      gsdb-credrelay(root)  credproxy.sock + 模型端口,加令牌转给集群凭据代理服务;
+-     gsdb-statesync(root)  每 30 秒续独占、每 60 秒回写、诊断环境拉知识库 / 导入环境发布知识库;
++     gsdb-statesync(root)  每 30 秒续独占、每 60 秒回写、诊断环境拉知识库 / 导入环境发布知识库
++                           (Restart=always;每一步各自兜住异常,结果写进 agent 读得到的状态文件,见 syncstatus.py);
+      gsdb-agent(agent)     entrypoint.sh(FUYAO=1):opencode、报告端口(带报告令牌)、导入环境的剪藏接收;
+@@ -14,2 +15,3 @@
+   导入环境先发布知识库 → 以 agent 身份备份对话库 → 完整回写并清 dirty 标记。
++  知识库没发布成(本地还有没发出去的改动)时照常收尾,但退出码非 0:网关据此不删这台沙箱(下一轮再试)。
+ """
+@@ -21,2 +23,3 @@ import os
+ import pathlib
++import stat
+ import subprocess
+@@ -26,6 +29,8 @@ import urllib.error
+ import urllib.request
+-from typing import Dict, List, Mapping, Optional
++from typing import Callable, Dict, List, Mapping, Optional
+ 
++import fdtree
+ import remotesync as rs
+ import sbxtoken
++import syncstatus
+ 
+@@ -41,3 +46,4 @@ OPENCODE_PORT = 4096
+ LEASE_WAIT_S, READY_WAIT_S = 60, 90
+-SYNC_S, LEASE_S, KB_S = 60, 30, 60
++SYNC_S, LEASE_S, KB_S, TICK_S = 60, 30, 60, 5
++STOP_PUBLISH_WAIT_S = 120                            # 收尾时等后台同步手上那次发布做完
+ # 给 agent 的环境变量:agent-config 的键(GRMP_*、MODEL_*、KB_*)与网关给的 GSDB_* / OPENCODE_*;
+@@ -48,3 +54,6 @@ _ROOT_ONLY = ("GSDB_SANDBOX_TOKEN", "GSDB_STATE_URL", "GSDB_CREDPROXY_URL")
+ _IMAGE_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "TZ": "Asia/Shanghai", "LANG": "C.UTF-8",
+-              "GSDB_ROOTSPEC_HOME": "/workspace"}
++              "GSDB_ROOTSPEC_HOME": "/workspace",
++              # 关闭 opencode 运行时联网安装插件依赖(同 docker/Dockerfile,v1.5.7)
++              "npm_config_offline": "true", "npm_config_audit": "false", "npm_config_fund": "false",
++              "npm_config_update_notifier": "false"}
+ 
+@@ -122,2 +131,4 @@ def agent_env(env: Mapping[str, str], kind: str) -> Dict[str, str]:
+         "REPORTS_TOKEN": env.get("GSDB_REPORTS_TOKEN", ""),
++        syncstatus.ENV: syncstatus.path(),                       # kb.py health / sync-check 与大盘读知识库同步的状态
++        syncstatus.REQUEST_ENV: os.path.join(DATA, syncstatus.REQUEST),   # kb.py sync-now:请后台同步马上做一轮
+     })
+@@ -230,4 +241,4 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+             log("已载入本人状态(%d 个文件)" % n)
++        # 导入环境重启时这一步是「合并」:不盖掉、不吞掉本地还没发布出去的改动(remotesync.kb_pull → kbsync)
+         kb = rs.kb_pull(client, KB, KB_STATE, writable_by=(uid, gid) if kind == "kb-import" else None)
+-        log("知识库 v%s(新取 %d、删除 %d)" % (kb["version"], kb["fetched"], kb["removed"]))
+     except rs.StateError as exc:
+@@ -235,2 +246,3 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+         return 4
++    _note_start_pull(kind, kb)
+     for name in ("home", "config", "cache", "oc"):
+@@ -242,3 +254,4 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+     run_unit(UNIT_RELAY, PODCTL + ["serve-credrelay"], env_path=ROOT_ENV, restart="always")
+-    run_unit(UNIT_SYNC, PODCTL + ["fuyao-syncloop"], env_path=ROOT_ENV, restart="on-failure")
++    # always:同步进程不论以什么退出码退出都要被拉起(以前是 on-failure,以 0 退出就再也不同步了)
++    run_unit(UNIT_SYNC, PODCTL + ["fuyao-syncloop"], env_path=ROOT_ENV, restart="always")
+     run_unit(UNIT_AGENT, ["/opt/agent/entrypoint.sh"], env_path=AGENT_ENV, uid=uid, gid=gid, workdir=DATA)
+@@ -258,41 +271,159 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+ 
++def _note_start_pull(kind: str, kb: Mapping[str, object]) -> None:
++    """启动时那次拉取(导入环境重启时是合并)的结果:记日志、写状态文件(后台同步接着往里写)。"""
++    if kb.get("skipped"):
++        log("知识库正被导入命令占着,这次不合并服务端的新内容;后台同步发布时会再合并")
++    else:
++        log("知识库 v%s(新取 %d、删除 %d%s)" % (kb.get("version"), kb.get("fetched", 0), kb.get("removed", 0),
++                                          ";本地还没发布的改动 %d 个,已保留" % kb["kept_local"] if kb.get("kept_local") else ""))
++        if kb.get("conflicts"):
++            log("知识库有 %d 个文件两边都改过:用本环境的版本,服务端那份另存在 %s"
++                % (len(kb["conflicts"]), kb.get("conflict_dir")))
++    status = syncstatus.Status(kind, log=log)
++    status.kb_done("pull", kb if not kb.get("skipped") else {})
++    status.write()
++
++
++_LABELS = {"lease": "续独占 / 报到", "sync": "回写本人目录", "kb": "知识库同步"}
++
++
++class _Loop:
++    """syncloop 的一拍。每一步各自兜住异常:记日志(同样的错误只记一次)、写状态文件、下一轮再试 ——
++    一处出错不停掉别的步骤,更不让进程退出(2026-12-02 现场:以前独占丢了就以 0 退出、单元又是 Restart=on-failure,
++    之后再也不发布、不拉取;别的异常则让进程每 3 秒崩溃重启一次,界面上什么都看不到)。"""
++
++    def __init__(self, client: rs.Client, kind: str, owner, status: syncstatus.Status):
++        self.client, self.kind, self.owner, self.status = client, kind, owner, status
++        self.last = {"lease": 0.0, "sync": 0.0, "kb": 0.0}
++        self.lease_lost = False
++        self.said: Dict[str, str] = {}
++
++    def _requested(self) -> bool:
++        """kb.py sync-now 留下的请求文件(agent 能写的数据目录下一个固定名字)。只认「立即同步一次」这一个动作:
++        不读内容、不带参数;按目录描述符 lstat 一下、删掉,不跟随链接;不是普通文件(目录、链接)一律不认。"""
++        try:
++            dfd = fdtree.open_root(DATA)
++        except OSError:
++            return False
++        try:
++            st = os.stat(syncstatus.REQUEST, dir_fd=dfd, follow_symlinks=False)
++            if not stat.S_ISREG(st.st_mode):
++                return False
++            os.unlink(syncstatus.REQUEST, dir_fd=dfd)
++            return True
++        except OSError:
++            return False
++        finally:
++            os.close(dfd)
++
++    def tick(self, now: float) -> None:
++        if self._requested():
++            self.last["kb"] = 0.0                    # 这一拍马上做知识库那一步
++            self.status.request_served()
++            log("收到 kb.py sync-now 的请求:马上同步一轮")
++        self._step("lease", lambda: self._lease(now))
++        if not self.lease_lost and now - self.last["sync"] >= SYNC_S:
++            self._step("sync", lambda: self._writeback(now))
++        if now - self.last["kb"] >= KB_S:
++            self.last["kb"] = now                    # 失败了也等下一个周期再来,不每 5 秒重试一次大操作
++            self._step("kb", self._kb)
++        self.status.touch()                          # 状态文件的更新时间 = 同步进程还活着
++        self.status.write()
++
++    def _step(self, name: str, fn: Callable[[], None]) -> None:
++        try:
++            fn()
++            if self.said.pop(name, None) is not None:
++                log("%s 恢复正常" % _LABELS[name])
++        except rs.LeaseLost as exc:
++            if not self.lease_lost:
++                self.lease_lost = True
++                self.status.lease_lost()
++                log("独占已不在本沙箱手里:停止回写本人目录(不能拿旧副本盖掉另一台沙箱写的),知识库照常同步:%s" % exc)
++        except Exception as exc:                     # noqa: BLE001 —— 任何意外都只算这一轮失败
++            msg = "%s: %s" % (type(exc).__name__, exc)
++            if self.said.get(name) != msg:
++                log("%s 这一轮失败,下一轮再试:%s" % (_LABELS[name], msg))
++                self.said[name] = msg
++            if name == "kb":
++                pending = None
++                if self.kind == "kb-import":
++                    try:
++                        pending = rs.kb_pending_list(KB, KB_STATE)
++                    except Exception:                # noqa: BLE001 —— 列不出来就不列
++                        pending = None
++                self.status.kb_failed("publish" if self.kind == "kb-import" else "pull", exc, pending)
++            elif name == "sync":
++                self.status.writeback_failed(exc)
++
++    def _lease(self, now: float) -> None:
++        if self.lease_lost or now - self.last["lease"] < LEASE_S:
++            # 每一拍(5 秒)报到一次:平台恢复暂停的沙箱后不回新地址,网关从状态服务取 —— 报得勤,恢复后几秒就能连上
++            rs.hello(self.client)
++            return
++        rs.lease(self.client, "refresh")
++        self.last["lease"] = now
++
++    def _writeback(self, now: float) -> None:
++        out = rs.sync(self.client, ME)
++        self.last["sync"] = now
++        self.status.writeback_done()
++        if not out.get("skipped"):
++            log("回写:%s" % json.dumps({k: out.get(k) for k in ("uploaded", "deleted", "errors")}, ensure_ascii=False))
++
++    def _kb(self) -> None:
++        if self.kind != "kb-import":
++            out = rs.kb_pull(self.client, KB, KB_STATE)
++            self.status.kb_done("pull", out)
++            if out.get("fetched") or out.get("removed") or out.get("failed"):
++                log("知识库已同步到 v%s(新取 %d、删除 %d%s)" % (out.get("version"), out.get("fetched", 0), out.get("removed", 0),
++                                                       ";%d 个文件没写成,下一轮再试:%s" % (out["failed"], "; ".join(out.get("errors") or []))
++                                                       if out.get("failed") else ""))
++            return
++        out = rs.kb_publish(self.client, KB, KB_STATE, owner=self.owner)
++        self.status.kb_done("publish", out)
++        if out.get("skipped") == "unchanged":
++            # 本地没有要发的:顺带把别的管理员发布的新内容并进来,每位管理员看到的知识库不越走越远(1.5.7)
++            got = rs.kb_refresh(self.client, KB, KB_STATE, owner=self.owner)
++            if got.get("server") and got.get("skipped"):
++                self.status.server_seen(got["server"])
++            if not got.get("skipped"):
++                self.status.kb_done("refresh", got)
++                log("已取到别的管理员发布的知识库 v%s(新取 %d、删除 %d)%s" % (got.get("version"), got.get("fetched", 0),
++                                                              got.get("removed", 0), ";本地检索索引要重建" if got.get("reindex") else ""))
++        merged = ""
++        if out.get("merged"):
++            merged = "(先合并了服务端的新内容 %d 轮%s)" % (out["merged"], ";%d 个文件两边都改过,用本环境的版本,服务端那份另存在 %s"
++                                                     % (len(out["conflicts"]), out.get("conflict_dir")) if out.get("conflicts") else "")
++        if out.get("reindex"):
++            merged += ";合并进来别人的内容后,本地检索索引要重建(kb.py index)"
++        if out.get("stale"):
++            log("知识库发布晚了一步:别的管理员正在连续发布(服务端 v%s),已合并%s,下一轮再发" % (out.get("server_version"), merged))
++        elif out.get("version") is not None:
++            log("知识库已发布 v%s(写入 %d、删除 %d)%s" % (out["version"], out.get("published", 0), out.get("removed", 0), merged))
++        bad = int(out.get("skipped_names") or 0)
++        if bad and self.said.get("names") != str(bad):
++            log("知识库里有 %d 个文件名不是 UTF-8,发布时跳过了:请改成正常的文件名" % bad)
++            self.said["names"] = str(bad)
++
++
+ def syncloop(env: Mapping[str, str] = os.environ, once: bool = False) -> int:
+-    token = pathlib.Path(env.get("GSDB_SANDBOX_TOKEN_FILE") or TOKEN_FILE).read_text().strip()
+-    client = rs.Client(env["GSDB_STATE_URL"], token)
++    """后台同步(root,systemd 单元 gsdb-statesync,Restart=always)。每一拍 5 秒:续独占(30 秒)或报到;
++    回写本人目录(60 秒);知识库 —— 导入环境发布、诊断环境拉取(60 秒)。独占丢了只停本人目录的回写,
++    知识库与本人目录的独占无关,照常同步。只有缺沙箱令牌 / 状态服务地址这种起不来的情况才以非 0 退出(systemd 再拉起)。"""
++    try:
++        token = pathlib.Path(env.get("GSDB_SANDBOX_TOKEN_FILE") or TOKEN_FILE).read_text().strip()
++        client = rs.Client(env["GSDB_STATE_URL"], token)
++    except (OSError, KeyError, ValueError) as exc:
++        log("后台同步起不来(缺沙箱令牌或状态服务地址):%s" % exc)
++        return 2
+     kind = env.get("GSDB_KIND", "runtime")
+-    uid, gid = _ids(env)
+-    last = {"lease": 0.0, "sync": 0.0, "kb": 0.0}
++    status = syncstatus.Status(kind, clock=lambda: time.time(), log=log)
++    status.resume()
++    loop = _Loop(client, kind, _ids(env), status)
+     while True:
+-        now = time.time()
+-        try:
+-            if now - last["lease"] >= LEASE_S:
+-                rs.lease(client, "refresh")
+-                last["lease"] = now
+-            else:
+-                # 每一拍(5 秒)报到一次:平台恢复暂停的沙箱后不回新地址,网关从状态服务取 —— 报得勤,恢复后几秒就能连上
+-                rs.hello(client)
+-            if now - last["sync"] >= SYNC_S:
+-                out = rs.sync(client, ME)
+-                last["sync"] = now
+-                if not out.get("skipped"):
+-                    log("回写:%s" % json.dumps({k: out.get(k) for k in ("uploaded", "deleted", "errors")},
+-                                              ensure_ascii=False))
+-            if now - last["kb"] >= KB_S:
+-                last["kb"] = now
+-                if kind == "kb-import":
+-                    out = rs.kb_publish(client, KB, KB_STATE)
+-                    if out.get("stale"):
+-                        log("知识库发布被拒:另一位管理员先发布了 v%s,请先刷新再导入" % out.get("server_version"))
+-                    elif out.get("version"):
+-                        log("知识库已发布 v%s(写入 %d、删除 %d)" % (out["version"], out["published"], out["removed"]))
+-                else:
+-                    rs.kb_pull(client, KB, KB_STATE)
+-        except rs.LeaseLost as exc:
+-            log("独占已不在本沙箱手里,停止回写(不能拿旧副本盖掉别人的):%s" % exc)
+-            return 0
+-        except rs.StateError as exc:
+-            log("这一轮同步失败,稍后重试:%s" % exc)
++        loop.tick(time.time())
+         if once:
+             return 0
+-        time.sleep(5)
++        time.sleep(TICK_S)
+ 
+@@ -301,2 +432,16 @@ def syncloop(env: Mapping[str, str] = os.environ, once: bool = False) -> int:
+ 
++def _publish_before_stop(client: rs.Client, env: Mapping[str, str]) -> bool:
++    """导入环境收尾前发布知识库(等后台同步手上那次发完再发)。发出去了、或本来就没有要发的 → True;
++    否则 False —— 本地还有没发出去的改动,这台沙箱先别删(下一轮收尾再试)。"""
++    try:
++        out = rs.kb_publish(client, KB, KB_STATE, owner=_ids(env), wait_s=STOP_PUBLISH_WAIT_S)
++    except Exception as exc:                         # noqa: BLE001 —— 收尾不能因为它中断,本人目录照样回写
++        log("收尾前发布知识库失败:%s" % exc)
++        return False
++    log("收尾前发布知识库:%s" % json.dumps(out, ensure_ascii=False))
++    if out.get("version") is not None and not out.get("stale"):
++        return True
++    return out.get("skipped") == "unchanged" or (out.get("skipped") == "locked" and not out.get("pending"))
++
++
+ def stop(release: bool = False) -> int:
+@@ -309,5 +454,3 @@ def stop(release: bool = False) -> int:
+     try:
+-        if env.get("GSDB_KIND") == "kb-import":
+-            out = rs.kb_publish(client, KB, KB_STATE)
+-            log("收尾前发布知识库:%s" % json.dumps(out, ensure_ascii=False))
++        kb_ok = env.get("GSDB_KIND") != "kb-import" or _publish_before_stop(client, env)
+         db = os.path.join(ME, "xdg-data", "opencode", "opencode.db")
+@@ -323,2 +466,5 @@ def stop(release: bool = False) -> int:
+                                           ensure_ascii=False))
++        if not kb_ok:
++            log("知识库还有没发布出去的改动:收尾记为失败,网关不会删这台沙箱,下一轮再试")
++            return 1
+         return 0
+@@ -332,2 +478,24 @@ def stop(release: bool = False) -> int:
+ 
++def kb_restore(bundle: str) -> int:
++    """`podctl fuyao-kb-restore --bundle <包>`:在本人的**新**导入沙箱里(root)把旧沙箱救出来的改动并进来
++    (包由 scripts/fuyao-kb-rescue-save.py 在旧沙箱里存;规则见 kbsync.restore_bundle)。后台同步随后照常发布。"""
++    import kbsync
++    env = read_env_file(ROOT_ENV)
++    if env.get("GSDB_KIND") != "kb-import":
++        log("只在知识库导入沙箱里用(这台是 %s)" % (env.get("GSDB_KIND") or "还没启动过的沙箱"))
++        return 2
++    try:
++        out = kbsync.restore_bundle(KB, KB_STATE, bundle, owner=_ids(env))
++    except (rs.StateError, OSError, ValueError) as exc:
++        log("恢复没做成,知识库没有改动:%s" % exc)
++        return 1
++    log("已并进旧沙箱 v%s 之后的改动:写回 %d 个文件、删掉 %d 个;索引产物 %d 个没恢复(内容并齐后重建)"
++        % (out["version"], out["applied"], out["deleted"], out["skipped_derived"]))
++    if out["conflicts"]:
++        log("其中 %d 个文件别人后来也改过:用旧沙箱的版本,服务端那份另存在 %s/%s"
++            % (len(out["conflicts"]), KB, out["conflict_dir"]))
++    log("后台同步一分钟内发布;之后请知识库管理员在导入环境执行 kb.py index 重建检索索引")
++    return 0
++
++
+ def _user(uid: str) -> str:
+diff --git a/docker/kbadmin.py b/docker/kbadmin.py
+new file mode 100644
+index 0000000..bf792d8
+--- /dev/null
++++ b/docker/kbadmin.py
+@@ -0,0 +1,146 @@
++#!/usr/local/bin/python3 -I
++"""gsdb-kb-admin:鲲鹏沙箱(Fuyao)**导入环境**里给知识库管理员的几个固定运维动作(root,经 sudo;1.5.7)。
++
++用户定(2026-12-02):导入环境只给知识库管理员用,模型要能自己把「导入成功了却看不到」查到底、自己动手修。
++同步记录、同步服务的日志、systemd 单元都只有 root 碰得到,所以给 agent 放行**这一个程序的四个固定动作**:
++  status        同步服务与同步记录的详情(JSON):单元状态与重启次数、手上的版本、没发布的文件全表、锁、最近的日志
++  log           同步服务最近 200 行日志
++  sync          马上发布一轮(服务端更新了就先合并;本地没有改动就取回别人发布的)
++  restart-sync  重启后台同步服务(进程没了就按启动器的写法重建单元)
++从冲突备份里恢复文件不用 root(知识库归 agent),在 kb.py sync-restore 里。
++
++**怎么防止被滥用**(导入的文档里可能有提示词注入,模型可能被骗来调它):
++- sudoers 只列这四条完整命令(没有通配,不接参数),sudo 自己就拒绝别的写法;只装在导入沙箱的模板里,诊断沙箱没有;
++- 本程序与它导入的模块都在 root 所有、agent 改不了的地方(/opt/agent 在 1.5.7 起归 root;不读 GSDB_SKILLS_DIR 那份
++  agent 可写的技能目录);python -I 不看环境变量与用户目录;sudo 默认清环境;
++- 四个动作本身都是后台同步平时就在做的事,不接受路径、命令或别的输入;
++- 输出前一律脱敏(common/kb/redact.py):令牌、口令、认证头、密钥打码;内部地址与目录照常给管理员看。
++K8s 模式的导入容器没有同步环节,也没有这个程序(容器禁止提权,sudo 用不了)。
++"""
++from __future__ import annotations
++
++import json
++import os
++import subprocess
++import sys
++import time
++
++AGENT_DIR = "/opt/agent"
++SKILLS_DIR = "/opt/agent/config/opencode/skills"      # 镜像里那份(root 所有),不是 /data/config 下 agent 可写的那份
++VERBS = ("status", "log", "sync", "restart-sync")
++LOG_LINES, STATUS_LOG_LINES, PENDING_MAX = 200, 30, 500
++SYNC_WAIT_S = 60
++
++
++def _journal(unit: str, n: int) -> list:
++    try:
++        out = subprocess.run(["journalctl", "-u", unit, "-n", str(n), "--no-pager", "-o", "short-iso"],
++                             capture_output=True, text=True, timeout=20).stdout
++    except (OSError, subprocess.SubprocessError) as exc:
++        return ["(读不到日志:%s)" % exc]
++    return out.splitlines()
++
++
++def _unit(fuyao, name: str) -> dict:
++    try:
++        out = subprocess.run(["systemctl", "show", name, "--property=ActiveState,SubState,NRestarts,ActiveEnterTimestamp"],
++                             capture_output=True, text=True, timeout=10).stdout
++    except (OSError, subprocess.SubprocessError) as exc:
++        return {"error": str(exc)}
++    got = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
++    return {"name": name, "active": got.get("ActiveState", ""), "sub": got.get("SubState", ""),
++            "restarts": got.get("NRestarts", ""), "since": got.get("ActiveEnterTimestamp", "")}
++
++
++def status(fuyao, rs, kbsync, env: dict) -> dict:
++    state = rs._read_json(fuyao.KB_STATE)
++    n, files = kbsync.kb_pending_list(fuyao.KB, fuyao.KB_STATE)
++    if n > len(files):                                   # 状态文件只列 50 个;这里给全(上限 PENDING_MAX)
++        files = _all_pending(kbsync, fuyao, state)[:PENDING_MAX]
++    lock = os.path.join(fuyao.KB, ".lock")
++    try:
++        lock_age = round(time.time() - os.lstat(lock).st_mtime)
++    except OSError:
++        lock_age = None
++    with kbsync._publish_lock(fuyao.KB_STATE) as free:
++        publishing = not free
++    return {"sandbox": env.get("GSDB_SANDBOX_ID") or "", "user": env.get("GSDB_USER_ID") or "",
++            "state_service": env.get("GSDB_STATE_URL") or "", "kb_dir": fuyao.KB, "sync_record": fuyao.KB_STATE,
++            "unit": _unit(fuyao, fuyao.UNIT_SYNC), "version": state.get("version"),
++            "published_at": state.get("published_at"), "reindex_since": state.get("reindex_since"),
++            "pending": n, "pending_files": files, "kb_lock_age_s": lock_age, "publishing_now": publishing,
++            "log": _journal(fuyao.UNIT_SYNC, STATUS_LOG_LINES)}
++
++
++def _all_pending(kbsync, fuyao, state: dict) -> list:
++    import fdtree
++    kfd = fdtree.open_root(fuyao.KB)
++    try:
++        cur, _bad = kbsync._local(kfd)
++    finally:
++        os.close(kfd)
++    changed, removed = kbsync._diff(cur, state.get("local") or {})
++    return changed + ["%s(删除)" % r for r in removed]
++
++
++def sync(fuyao, rs, env: dict) -> dict:
++    client = rs.Client(env["GSDB_STATE_URL"], open(fuyao.TOKEN_FILE, encoding="utf-8").read().strip())
++    owner = fuyao._ids(env)
++    try:
++        out = rs.kb_publish(client, fuyao.KB, fuyao.KB_STATE, owner=owner, wait_s=SYNC_WAIT_S)
++        if out.get("skipped") == "unchanged":
++            out = dict(out, refresh=rs.kb_refresh(client, fuyao.KB, fuyao.KB_STATE, owner=owner))
++        return dict(out, ok=not out.get("stale") and out.get("skipped") not in ("busy", "locked"))
++    except Exception as exc:                             # noqa: BLE001 —— 原样(脱敏后)报给管理员
++        return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
++
++
++def restart_sync(fuyao) -> dict:
++    fuyao.run_unit(fuyao.UNIT_SYNC, fuyao.PODCTL + ["fuyao-syncloop"], env_path=fuyao.ROOT_ENV, restart="always")
++    time.sleep(3)
++    return {"ok": fuyao.active(fuyao.UNIT_SYNC), "unit": _unit(fuyao, fuyao.UNIT_SYNC)}
++
++
++def main(argv=None) -> int:
++    argv = sys.argv[1:] if argv is None else argv
++    if len(argv) != 1 or argv[0] not in VERBS:
++        print("用法:gsdb-kb-admin %s(只认这四个,不带别的参数)" % " | ".join(VERBS), file=sys.stderr)
++        return 2
++    if os.geteuid() != 0:
++        print("要以 root 运行(经 sudo -n,由 kb.py sync-* 调用)", file=sys.stderr)
++        return 2
++    sys.path[:0] = [AGENT_DIR, SKILLS_DIR]
++    import fuyao
++    import kbsync
++    import remotesync as rs
++    from common.kb.redact import redact
++    env = fuyao.read_env_file(fuyao.ROOT_ENV)
++    if env.get("GSDB_KIND") != "kb-import":
++        print("只在知识库导入沙箱里用", file=sys.stderr)
++        return 2
++    verb = argv[0]
++    if verb == "status":
++        out = status(fuyao, rs, kbsync, env)
++    elif verb == "log":
++        out = {"unit": fuyao.UNIT_SYNC, "lines": _journal(fuyao.UNIT_SYNC, LOG_LINES)}
++    elif verb == "sync":
++        out = sync(fuyao, rs, env)
++    else:
++        out = restart_sync(fuyao)
++    print(json.dumps(_scrub(out, redact), ensure_ascii=False))
++    return 0 if out.get("ok", True) else 1
++
++
++def _scrub(obj, redact):
++    """逐个值脱敏(对整段 JSON 文本打码可能吞掉引号、弄坏 JSON)。"""
++    if isinstance(obj, str):
++        return redact(obj)
++    if isinstance(obj, dict):
++        return {k: _scrub(v, redact) for k, v in obj.items()}
++    if isinstance(obj, list):
++        return [_scrub(v, redact) for v in obj]
++    return obj
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/docker/kbcatalog.py b/docker/kbcatalog.py
+index fb7dd4c..687c80d 100644
+--- a/docker/kbcatalog.py
++++ b/docker/kbcatalog.py
+@@ -39,2 +39,3 @@ from common.kb import rulesfile  # noqa: E402
+ from common.kb import catalog as kbcat  # noqa: E402
++from common.kb import syncstatus as kbsyncstatus  # noqa: E402
+ from common.kb import topics as kbtopics  # noqa: E402
+@@ -110,4 +111,16 @@ def _item(e) -> Dict[str, Any]:
+ 
+-def build(kb: pathlib.Path) -> Dict[str, Any]:
+-    """读知识库,返回目录。知识库不存在时 attached=False,不抛。"""
++def _stamp(ts: float) -> str:
++    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else ""
++
++
++def with_sync(value: Dict[str, Any]) -> Dict[str, Any]:
++    """目录 + 本环境知识库同步的状态(鲲鹏沙箱才有,1.5.7):最近同步 / 最近发布、没同步上时给管理员看的提示。
++    每次现读状态文件,不进缓存;返回新字典,不改缓存里那份。"""
++    sync = kbsyncstatus.dashboard(kbsyncstatus.load())
++    return dict(value, sync=sync) if sync else value
++
++
++def build(kb: pathlib.Path, mtime: Optional[float] = None) -> Dict[str, Any]:
++    """读知识库,返回目录。知识库不存在时 attached=False,不抛。
++    updated_at:读到的那几个目录里最新的修改时间 =「知识库最近更新」(大盘显示,1.5.7)。"""
+     kb = pathlib.Path(kb)
+@@ -152,3 +165,4 @@ def build(kb: pathlib.Path) -> Dict[str, Any]:
+     return {"attached": True, "cases": case_rows, "groups": groups, "edges": edges, "warnings": warnings,
+-            "items": items, "types": counts, "topics": [t for t in topics if t["count"]], "docsets": docsets}
++            "items": items, "types": counts, "topics": [t for t in topics if t["count"]], "docsets": docsets,
++            "updated_at": _stamp(_mtime(kb) if mtime is None else mtime)}
+ 
+@@ -166,3 +180,3 @@ class Cached:
+         if self._value is None or key != self._key:
+-            value = build(self.kb)
++            value = build(self.kb, mtime=key)
+             value["built_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+diff --git a/docker/kbsync.py b/docker/kbsync.py
+new file mode 100644
+index 0000000..77e3f13
+--- /dev/null
++++ b/docker/kbsync.py
+@@ -0,0 +1,658 @@
++"""知识库在沙箱与状态服务之间的同步(Fuyao 运行模式;2026-12-02 从 remotesync 拆出并加固)。
++
++诊断沙箱:按清单增量拉只读副本(官方文档集打在模板里,不拉;收件目录不拉)。
++导入沙箱:在本地导入,库没有被锁住(agent/common/kb/lock.py 的 .lock)时把改动整体发布。
++服务端版本比手上的新(409:别的管理员先发布了,或者自己上一次的发布其实成功了、只是回包丢了)时**先合并再发布**,
++本地改动一个不丢(规则见 _merge 上面);导入沙箱重启再拉知识库也走同一套合并,不覆盖、不吞掉本地还没发布的改动。
++现场(2026-12-02,鲲鹏沙箱):第一个案例发布之后再也发不出去,大盘停在「案例 1、条款 0」—— 409 之后永远 409、
++回包丢了之后永远 409、文件名不是 UTF-8 时每一轮都崩,都在这里收口(docker/tests/test_kbsync_units.py)。
++
++本模块以 root 运行,读写的是 agent 能改的目录 —— 一律经 fdtree 按描述符、不跟随链接。
++"""
++from __future__ import annotations
++
++import contextlib
++import fcntl
++import http.client
++import json
++import os
++import stat
++import tarfile
++import tempfile
++import time
++from typing import Dict, Iterator, List, Optional, Set, Tuple
++
++import fdtree
++import treetar
++from remotesync import (HDR_KB_BASE, KB_DOCSETS, KB_LOCK, KB_LOCK_STALE_S, MAX_FILE, PATHS_PER_REQUEST, TMP_DIR,
++                        Client, StateError, _chown_tree, _read_json, _write_json)
++
++KB_CONFLICTS = "inbox/sync-conflicts"     # 两边都改过的文件:服务端那份另存在这里(随发布进 NAS;诊断环境不拉 inbox)
++PUBLISH_TRIES = 3                         # 409 → 合并 → 再发,最多这么多轮(别的管理员正连着发布时)
++PUBLISH_LOCK = "kb-publish.lock"          # 本机进程间互斥:后台同步与收尾(fuyao-stop)不能同时发布,共用一份同步记录
++SYNC_LOCK_OWNER = "知识库同步(合并服务端的新内容)"
++# kb.py index 重新生成的东西(agent/common/kb/layers.py 的 L0_FILE / GENERATED_MARK、indexer 的 index/,测试核对一致):
++# 两位管理员都会重写,合并时没有「谁的对」—— 内容文件并齐之后重建一次索引才对。两边都改了就留本地的、不另存副本,
++# 并标记「要重建索引」(kb.py health 提示;索引按内容哈希增量,重建只算缺的)
++L0_FILE = "L0-总索引.md"
++GENERATED_MARK = "> 由 `kb.py index` 生成,勿手工编辑"
++
++
++# -- 知识库 -------------------------------------------------------------------------------------------
++# 同步记录(state_path,root 0600):{"version": 手上那份对应的服务端版本, "server": 上次同步时服务端的清单,
++#   "local": 上次同步时本地的清单(基线), "published_at": 服务端最近一次发布的时刻,
++#   "reindex_since": 合并 / 恢复进来别人内容的时刻(本地检索索引比它旧就该重建)}。本地相对基线的差 = 还没发布的改动。
++
++def _kb_skip(rel: str) -> bool:
++    return rel in (KB_LOCK, ".kb-version", ".kb-publish-log")
++
++
++def _kb_skip_dir(rel: str) -> bool:
++    return rel == KB_DOCSETS
++
++
++def _utf8(rel: str) -> bool:
++    try:
++        rel.encode("utf-8")
++        return True
++    except UnicodeEncodeError:
++        return False
++
++
++def _local(kfd: int) -> Tuple[Dict[str, List[int]], List[str]]:
++    """本地知识库(不含官方文档集)→ ({相对路径: [大小, 修改时间纳秒]}, 名字不是 UTF-8 的文件)。
++    后者发不出去(发布清单是 JSON):跳过并报告 —— 2026-12-02 之前它会让每一轮发布都崩溃、重启、再崩溃。"""
++    m = treetar.manifest(kfd, skip=_kb_skip, skip_dir=_kb_skip_dir)
++    bad = sorted(rel for rel in m if not _utf8(rel))
++    return {rel: v for rel, v in m.items() if _utf8(rel)}, bad
++
++
++PENDING_LIST = 50                         # 状态文件里最多列这么多个没发布的文件(kb.py sync-check 照列,其余只给个数)
++
++
++def _server_summary(man: dict) -> dict:
++    """服务端那份(已发布的)摘要:版本、发布时刻、各顶层目录的文件数、最近几次发布(工号、版本;只有导入环境拿得到)。"""
++    counts: Dict[str, int] = {}
++    for rel in man.get("files") or {}:
++        top = rel.split("/", 1)[0] if "/" in rel else "."
++        counts[top] = counts.get(top, 0) + 1
++    recent = [{"v": d.get("v"), "user": d.get("user"), "at": d.get("at")} for d in (man.get("recent") or [])
++              if isinstance(d, dict)]
++    return {"version": man.get("version", 0), "published_at": man.get("published_at"), "counts": counts, "recent": recent}
++
++
++def _pending_list(changed: List[str], removed: List[str]) -> List[str]:
++    return (changed + ["%s(删除)" % r for r in removed])[:PENDING_LIST]
++
++
++def _diff(cur: Dict[str, List[int]], base: Dict[str, List[int]]) -> Tuple[List[str], List[str]]:
++    changed = sorted(rel for rel, m in cur.items() if base.get(rel) != m)
++    removed = sorted(rel for rel in base if rel not in cur and not rel.startswith(KB_DOCSETS + "/") and _utf8(rel))
++    return changed, removed
++
++
++def kb_locked(kb_dir: str, now: Optional[float] = None) -> bool:
++    try:
++        st = os.lstat(os.path.join(kb_dir, KB_LOCK))
++    except FileNotFoundError:
++        return False
++    return (time.time() if now is None else now) - st.st_mtime < KB_LOCK_STALE_S
++
++
++def kb_pending(kb_dir: str, state_path: str) -> int:
++    """本地还没发布出去的改动(改过 / 新加 / 删掉的文件数)。没有同步记录时返回 0。"""
++    return kb_pending_list(kb_dir, state_path)[0]
++
++
++def kb_pending_list(kb_dir: str, state_path: str) -> Tuple[int, List[str]]:
++    """(没发布的改动数, 前 PENDING_LIST 个文件)。没有同步记录时 (0, [])。"""
++    state = _read_json(state_path)
++    if "local" not in state or not os.path.isdir(kb_dir):
++        return 0, []
++    kfd = fdtree.open_root(kb_dir)
++    try:
++        cur, _bad = _local(kfd)
++    finally:
++        os.close(kfd)
++    changed, removed = _diff(cur, state.get("local") or {})
++    return len(changed) + len(removed), _pending_list(changed, removed)
++
++
++@contextlib.contextmanager
++def _publish_lock(state_path: str, wait_s: float = 0.0) -> Iterator[bool]:
++    """本机进程间互斥(flock,本地盘):后台同步与收尾同时发布会共用、互相踩同一份同步记录。拿不到 → False。"""
++    path = os.path.join(os.path.dirname(os.path.abspath(state_path)), PUBLISH_LOCK)
++    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
++    try:
++        deadline = time.time() + wait_s
++        while True:
++            try:
++                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++                break
++            except BlockingIOError:
++                if time.time() >= deadline:
++                    yield False
++                    return
++                time.sleep(0.5)
++        yield True
++    finally:
++        os.close(fd)                                  # 关掉即释放
++
++
++@contextlib.contextmanager
++def _kb_write_lock(kfd: int) -> Iterator[bool]:
++    """合并要往本地知识库里写:占住 <kb>/.lock(与 agent/common/kb/lock.py 同一个约定:O_EXCL 建出来就是拿到,
++    过了 10 分钟的视为持有者已死、接管)。占着的时候导入命令会说「知识库正被写入,请稍后再试」。拿不到 → False。"""
++    payload = json.dumps({"owner": SYNC_LOCK_OWNER, "ts": time.time()}).encode("utf-8")
++    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
++    fd = None
++    for _ in range(2):
++        try:
++            fd = os.open(KB_LOCK, flags, 0o644, dir_fd=kfd)
++            break
++        except FileExistsError:
++            try:
++                st = os.stat(KB_LOCK, dir_fd=kfd, follow_symlinks=False)
++            except FileNotFoundError:
++                continue
++            if time.time() - st.st_mtime < KB_LOCK_STALE_S:
++                break
++            try:
++                os.unlink(KB_LOCK, dir_fd=kfd)           # 过期的锁:持有者已死
++            except FileNotFoundError:
++                pass
++    if fd is None:
++        yield False
++        return
++    try:
++        os.write(fd, payload)
++    finally:
++        os.close(fd)
++    try:
++        yield True
++    finally:
++        try:
++            os.unlink(KB_LOCK, dir_fd=kfd)
++        except FileNotFoundError:
++            pass
++
++
++def _manifest(client: Client) -> dict:
++    code, man = client.get_json("/v1/kb/manifest")
++    if code != 200:
++        raise StateError("状态服务知识库清单回了 %d" % code, brief="状态服务返回 %d" % code)
++    return man
++
++
++def _fetch(client: Client, paths: List[str], dest_fd: int, writable: bool, errors: List[str]) -> Set[str]:
++    """按清单从状态服务取文件,解到 dest。单个文件写不进去的记进 errors、跳过(一个坏文件不让整批作废、
++    每一轮都卡在同一处)。返回写成了的相对路径。"""
++    written: Set[str] = set()
++
++    def failed(name: str, exc: OSError) -> None:
++        errors.append("%s:%s" % (name, exc.strerror or exc))
++
++    for i in range(0, len(paths), PATHS_PER_REQUEST):
++        data = json.dumps({"paths": paths[i:i + PATHS_PER_REQUEST]}).encode("utf-8")
++        conn, resp = client._open("POST", "/v1/kb/files", body=data,
++                                  headers={"Content-Type": "application/json"}, length=len(data))
++        try:
++            if resp.status != 200:
++                raise StateError("状态服务取知识库文件回了 %d" % resp.status, brief="状态服务返回 %d" % resp.status)
++            try:
++                res = treetar.unpack(resp, dest_fd, allowed_top=lambda t: True, max_file=MAX_FILE, max_total=1 << 40,
++                                     file_mode=0o600 if writable else 0o644, dir_mode=0o700 if writable else 0o755,
++                                     on_error=failed)
++            except (tarfile.TarError, treetar.TarRejected, EOFError, OSError, http.client.HTTPException) as exc:
++                raise StateError("知识库文件包没收全:%s" % exc, brief="从状态服务取文件时中断") from exc
++            written |= res.written
++        finally:
++            conn.close()
++    return written
++
++
++def _unlink_all(kfd: int, rels: List[str], errors: List[str]) -> List[str]:
++    """逐个删(不跟随链接);删不掉的记进 errors 并返回,下一轮再试。"""
++    left = []
++    for rel in rels:
++        parent, _s, name = rel.rpartition("/")
++        try:
++            pfd = fdtree.open_path(kfd, parent, create=False)
++            if pfd is not None:
++                try:
++                    fdtree.unlink(pfd, name)
++                finally:
++                    os.close(pfd)
++        except OSError as exc:
++            errors.append("删 %s:%s" % (rel, exc.strerror or exc))
++            left.append(rel)
++    return left
++
++
++def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[Tuple[int, int]] = None) -> dict:
++    """诊断环境:按清单增量拉只读副本(本地没人改,以服务端为准)。
++    导入环境(writable_by 给了,拉下来的交给那个用户):第一次(还没有同步记录)整份拉;之后(沙箱重启、启动器重跑)
++    走 _merge —— 不盖掉、不吞掉本地还没发布出去的改动。"""
++    state = _read_json(state_path)
++    if writable_by is not None and "local" in state:
++        return _merge(client, kb_dir, state_path, writable_by)
++    man = _manifest(client)
++    server = state.get("server") or {}
++    files = man.get("files") or {}
++    need = sorted(rel for rel, m in files.items() if server.get(rel) != m)
++    gone = sorted(rel for rel in server if rel not in files)
++    os.makedirs(kb_dir, mode=0o755, exist_ok=True)
++    errors: List[str] = []
++    kfd = fdtree.open_root(kb_dir)
++    try:
++        got = _fetch(client, need, kfd, writable_by is not None, errors)
++        left = _unlink_all(kfd, gone, errors)
++        local, _bad = _local(kfd)
++    finally:
++        os.close(kfd)
++    if writable_by is not None and (got or gone):
++        _chown_tree(kb_dir, *writable_by)
++    # 没写成 / 没删成的不记成「已同步」:下一轮还算没拉,再试
++    record = {rel: m for rel, m in files.items() if rel in got or rel not in need}
++    record.update({rel: server[rel] for rel in left})
++    _write_json(state_path, {"version": man.get("version", 0), "server": record, "local": local,
++                             "published_at": man.get("published_at")})
++    return {"version": man.get("version", 0), "fetched": len(got), "removed": len(gone) - len(left),
++            "failed": len(need) - len(got) + len(left), "errors": errors[:5], "published_at": man.get("published_at"),
++            "server": _server_summary(man)}
++
++
++def _publish_once(client: Client, kfd: int, state_path: str) -> dict:
++    state = _read_json(state_path)
++    cur, bad = _local(kfd)
++    changed, removed = _diff(cur, state.get("local") or {})
++    extra = {"skipped_names": len(bad)} if bad else {}
++    if not changed and not removed:
++        return dict(extra, skipped="unchanged", pending=0, pending_files=[])
++    tmpdir = os.path.join(os.path.dirname(state_path), TMP_DIR)
++    os.makedirs(tmpdir, mode=0o700, exist_ok=True)
++    fd, tar_path = tempfile.mkstemp(dir=tmpdir, suffix=".tar.gz")
++    os.close(fd)
++    try:
++        with tarfile.open(tar_path, "w:gz", compresslevel=1) as tar:
++            treetar.add_meta(tar, "publish.json", {"keep": sorted(cur)})
++            treetar.pack(tar, kfd, "", only=set(changed), skip=_kb_skip, skip_dir=_kb_skip_dir)
++        code, out = client.upload("POST", "/v1/kb/publish", tar_path,
++                                  headers={HDR_KB_BASE: str(state.get("version", 0))})
++    finally:
++        os.unlink(tar_path)
++    if code == 409:
++        return dict(extra, stale=True, server_version=out.get("version"), pending=len(changed) + len(removed),
++                    pending_files=_pending_list(changed, removed))
++    if code != 200:
++        raise StateError("状态服务发布知识库回了 %d:%s" % (code, out.get("error")), brief="状态服务返回 %d" % code)
++    c2, man = client.get_json("/v1/kb/manifest")
++    _write_json(state_path, {"version": out["version"], "server": (man.get("files") or {}) if c2 == 200 else {},
++                             "local": cur, "published_at": man.get("published_at") if c2 == 200 else time.time(),
++                             "reindex_since": state.get("reindex_since")})
++    done = dict(extra, version=out["version"], published=len(changed), removed=len(removed), pending=0, pending_files=[])
++    return dict(done, server=_server_summary(man)) if c2 == 200 else done
++
++
++def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None,
++               wait_s: float = 0.0) -> dict:
++    """导入环境:把本地知识库相对上次同步的改动整体发布。
++    {"version", "published", "removed"}:发布了;{"skipped": "unchanged" | "locked"(正在导入)| "busy"(本机另一个进程
++    正在发布)};{"stale": True}:合并了 PUBLISH_TRIES 轮仍晚一步(别的管理员正连着发布),下一轮再来。
++    409 时先 _merge 再发;合并过另带 merged(轮数)、conflicts(两边都改过的文件)与 conflict_dir。owner:合并时拉下来的
++    文件交给谁(导入环境里是 agent)。wait_s:等本机另一个发布进程多久(收尾时要等,后台同步不等)。"""
++    with _publish_lock(state_path, wait_s) as got:
++        if not got:
++            return {"skipped": "busy"}
++        if kb_locked(kb_dir):
++            n, files = kb_pending_list(kb_dir, state_path)
++            return {"skipped": "locked", "pending": n, "pending_files": files}
++        merges: List[dict] = []
++        out: dict = {}
++        for _ in range(PUBLISH_TRIES):
++            kfd = fdtree.open_root(kb_dir)
++            try:
++                out = _publish_once(client, kfd, state_path)
++            finally:
++                os.close(kfd)
++            if not out.get("stale"):
++                break
++            m = _merge(client, kb_dir, state_path, owner)
++            if m.get("skipped"):                      # 导入命令刚占住了库:不合并,下一轮再说
++                out = {"skipped": "locked", "pending": out.get("pending", 0), "pending_files": out.get("pending_files", [])}
++                break
++            merges.append(m)
++        if merges:
++            out = dict(out, merged=len(merges), conflicts=[c for m in merges for c in m["conflicts"]],
++                       conflict_dir=next((m["conflict_dir"] for m in merges if m["conflict_dir"]), ""),
++                       errors=[e for m in merges for e in m["errors"]][:5],
++                       reindex=any(m.get("reindex") for m in merges))
++            if "server" not in out:
++                out = dict(out, server=merges[-1]["server"])     # 合并时看到的服务端那份(谁先发布到了 vN)
++        if out.get("stale"):
++            try:                                          # 仍晚一步:再看一眼服务端,说得出是谁发布到了第几版
++                out = dict(out, server=_server_summary(_manifest(client)))
++            except StateError:
++                pass
++        return _with_reindex(out, state_path)
++
++
++def _with_reindex(out: dict, state_path: str) -> dict:
++    """结果里带上这一轮之后手上的版本(at_version)与要重建索引的时刻(有的话)。"""
++    state = _read_json(state_path)
++    extra = {"at_version": state.get("version", 0)}
++    if state.get("reindex_since"):
++        extra["reindex_since"] = state["reindex_since"]
++    return dict(out, **extra)
++
++
++def kb_refresh(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None) -> dict:
++    """导入环境本地没有待发布的改动时,把别人发布的新内容并进来(每位管理员看到的知识库不越走越远)。
++    服务端版本没变 → {"skipped": "current"};库被导入命令占着 → {"skipped": "locked"};否则同 _merge 的结果。"""
++    with _publish_lock(state_path) as got:
++        if not got:
++            return {"skipped": "busy"}
++        if kb_locked(kb_dir):
++            return {"skipped": "locked"}
++        man = _manifest(client)
++        if int(man.get("version") or 0) == int(_read_json(state_path).get("version") or 0):
++            return {"skipped": "current", "version": man.get("version", 0), "server": _server_summary(man)}
++        return _with_reindex(_merge(client, kb_dir, state_path, owner, man=man), state_path)
++
++
++# -- 合并:服务端比手上的新时,把服务端的改动并进本地,本地改动保留 --------------------------------------------
++# 规则(「本地」= 这台导入沙箱上次同步之后的改动,「服务端」= 上次同步之后别人发布的改动):
++#   只有服务端改了               → 用服务端的(覆盖本地那份,本地没动过它)
++#   只有服务端删了               → 本地也删
++#   两边都改了 / 本地删了服务端改了 → **本地优先**(这台沙箱刚导入、validate 过);服务端那份另存到
++#                                   inbox/sync-conflicts/<时间>-v<版本>/<原路径>,随下一次发布进 NAS,两份都不丢
++#   服务端删了、本地改了         → 保留本地(下一次发布重新带上)
++# 两边内容其实一样(自己上一次的发布成功了、只是回包丢了)不算冲突。
++
++def _derived(kfd: int, rel: str) -> bool:
++    """kb.py index 生成的文件:index/ 下全部、L0、带生成标记的专题页(topics/ 下手写的 .md 与 _taxonomy.yaml 不算)。"""
++    if rel == L0_FILE or rel.startswith("index/"):
++        return True
++    if not (rel.startswith("topics/") and rel.endswith(".md") and rel.count("/") == 1):
++        return False
++    tfd = fdtree.open_path(kfd, "topics", create=False)
++    if tfd is None:
++        return False
++    try:
++        head = fdtree.read_small(tfd, rel[len("topics/"):], limit=1 << 20) or b""
++    except OSError:
++        return False
++    finally:
++        os.close(tfd)
++    return GENERATED_MARK.encode("utf-8") in head[:2048]
++
++
++def _probably_ours(srv_meta: List[int], cur_meta: List[int]) -> bool:
++    """服务端那份就是本地这份(自己发上去的):大小相同、修改时间差在 2 毫秒内(发布包里的时间是浮点秒)。"""
++    return srv_meta[0] == cur_meta[0] and abs(srv_meta[1] - cur_meta[1]) <= 2_000_000
++
++
++def _same_content(kfd: int, cfd: int, rel: str) -> bool:
++    parent, _s, name = rel.rpartition("/")
++    fds: List[int] = []
++    try:
++        for root in (kfd, cfd):
++            pfd = fdtree.open_path(root, parent, create=False)
++            if pfd is None:
++                return False
++            try:
++                fds.append(fdtree._open_regular(pfd, name, None)[0])
++            finally:
++                os.close(pfd)
++        a, b = fds
++        while True:
++            x, y = os.read(a, 1 << 20), os.read(b, 1 << 20)
++            if x != y:
++                return False
++            if not x:
++                return True
++    except OSError:
++        return False
++    finally:
++        for fd in fds:
++            os.close(fd)
++
++
++def _rmdirs(parent_fd: int, name: str) -> None:
++    """自底向上删空目录(不跟随链接);不空的留着。"""
++    try:
++        sub = fdtree.open_dir(parent_fd, name)
++    except OSError:
++        return
++    if sub is None:
++        return
++    try:
++        for n in fdtree.listdir(sub):
++            try:
++                if stat.S_ISDIR(os.stat(n, dir_fd=sub, follow_symlinks=False).st_mode):
++                    _rmdirs(sub, n)
++            except OSError:
++                pass
++    finally:
++        os.close(sub)
++    try:
++        os.rmdir(name, dir_fd=parent_fd)
++    except OSError:
++        pass
++
++
++def _keep_server_copies(client: Client, kfd: int, cur: Dict[str, List[int]], srv: Dict[str, List[int]],
++                        clash: List[str], ver: int, errors: List[str]) -> Tuple[Set[str], List[str], str]:
++    """两边都动过的文件:服务端那份取到冲突目录里,内容与本地一样的不算冲突。→ (一样的, 真冲突, 冲突目录)。
++    服务端那份没取全就整轮作罢(StateError):本地优先发布出去会把它盖掉,而它还没存下来。"""
++    same = {rel for rel in clash if rel in cur and _probably_ours(srv[rel], cur[rel])}
++    # 索引产物:按「本地优先」发布本地的,不另存服务端那份(没用 —— 内容并齐后重建一次索引才对)
++    derived = {rel for rel in clash if rel in cur and rel not in same and _derived(kfd, rel)}
++    rest = [rel for rel in clash if rel not in same and rel not in derived]
++    if not rest:
++        return same, [], ""
++    stamp = "%s-v%d" % (time.strftime("%Y%m%d-%H%M%S"), ver)
++    cdir = "%s/%s" % (KB_CONFLICTS, stamp)
++    cfd = fdtree.open_path(kfd, cdir, create=True, mode=0o700)
++    errs: List[str] = []
++    try:
++        got = _fetch(client, rest, cfd, True, errs)
++        if set(rest) - got:
++            raise StateError("两边都改过的文件,服务端那份没取全(%s),这一轮不发布" % "; ".join(errs[:3]),
++                             brief="取冲突文件的服务端版本失败")
++        conflicts = []
++        for rel in rest:
++            if _same_content(kfd, cfd, rel):
++                same.add(rel)
++                _unlink_all(cfd, [rel], errs)
++            else:
++                conflicts.append(rel)
++    finally:
++        os.close(cfd)
++        errors.extend(errs)
++    if not conflicts:
++        cfd2 = fdtree.open_path(kfd, KB_CONFLICTS, create=False)
++        if cfd2 is not None:
++            try:
++                _rmdirs(cfd2, stamp)
++            finally:
++                os.close(cfd2)
++        return same, [], ""
++    return same, conflicts, cdir
++
++
++def _merge(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]],
++           man: Optional[dict] = None) -> dict:
++    """把服务端在上次同步之后的改动并进本地(规则见上),更新同步记录:版本对齐服务端、本地改动仍算没发布。
++    库被导入命令占着时不动 → {"skipped": "locked"}。"""
++    man = man if man is not None else _manifest(client)
++    os.makedirs(kb_dir, mode=0o755, exist_ok=True)
++    kfd = fdtree.open_root(kb_dir)
++    try:
++        with _kb_write_lock(kfd) as got:
++            if not got:
++                return {"skipped": "locked"}
++            out = _merge_locked(client, kfd, state_path, man)
++    finally:
++        os.close(kfd)
++    if owner is not None and (out["fetched"] or out["conflicts"]):
++        _chown_tree(kb_dir, *owner)
++    return out
++
++
++def _merge_locked(client: Client, kfd: int, state_path: str, man: dict) -> dict:
++    state = _read_json(state_path)
++    srv0, base = state.get("server") or {}, state.get("local") or {}
++    srv, ver = man.get("files") or {}, int(man.get("version") or 0)
++    cur, _bad = _local(kfd)
++    mine = {rel for rel, m in cur.items() if base.get(rel) != m}
++    mine_gone = {rel for rel in base if rel not in cur and not rel.startswith(KB_DOCSETS + "/")}
++    theirs = {rel for rel, m in srv.items() if srv0.get(rel) != m}
++    theirs_gone = {rel for rel in srv0 if rel not in srv}
++    clash = sorted(theirs & (mine | mine_gone))
++    take = sorted(theirs - mine - mine_gone)
++    drop = sorted(rel for rel in theirs_gone if rel in cur and rel not in mine)
++    errors: List[str] = []
++    same, conflicts, cdir = _keep_server_copies(client, kfd, cur, srv, clash, ver, errors)
++    derived_clash = any(_derived(kfd, rel) for rel in clash if rel in cur)
++    got = _fetch(client, take, kfd, True, errors)
++    left = _unlink_all(kfd, drop, errors)
++    after, _bad = _local(kfd)
++    base_new: Dict[str, List[int]] = {}
++    for rel, m in after.items():
++        if cdir and rel.startswith(cdir + "/"):
++            continue                                  # 冲突副本是新文件:下一次发布带上,进 NAS
++        if rel in mine and rel not in same:
++            if rel in base:
++                base_new[rel] = base[rel]             # 仍算本地改动
++            continue
++        base_new[rel] = m
++    for rel in mine_gone:
++        if rel in srv:
++            base_new[rel] = srv[rel]                  # 本地删掉的:下一次发布把删除带上
++    record = {rel: m for rel, m in srv.items() if rel not in take or rel in got}
++    record.update({rel: srv0[rel] for rel in left if rel in srv0})
++    content_in = any(not _derived(kfd, rel) for rel in list(got) + [r for r in drop if r not in left])
++    reindex = bool(content_in or derived_clash)
++    _write_json(state_path, {"version": ver, "server": record, "local": base_new, "published_at": man.get("published_at"),
++                             "reindex_since": time.time() if reindex else state.get("reindex_since")})
++    # 别人发布的内容文件进来(或删掉)了、或两边都重建过索引:本地的索引不再覆盖全部内容,要重建一次(reindex)
++    return {"version": ver, "fetched": len(got), "removed": len(drop) - len(left), "kept_local": len(mine | mine_gone),
++            "conflicts": conflicts, "conflict_dir": cdir, "errors": errors[:5],
++            "reindex": reindex, "server": _server_summary(man)}
++
++
++# -- 救回旧沙箱里没发布的改动(scripts/fuyao-kb-rescue-save.py 存的包)-------------------------------------------
++# 现场(2026-12-02):旧导入沙箱每一轮发布都 409,升级前先在旧沙箱里把「本地相对上次同步的改动」存成包(那边有精确的
++# 同步记录);升级后在本人的新导入沙箱里按与 _merge 相同的规则并进来,后台同步随后照常发布:
++#   包里改过 / 新加的文件:服务端在旧沙箱上次同步之后也改过 → 服务端那份另存到冲突目录,用包里的(本地优先);否则直接用包里的
++#   包里删掉的文件:服务端没再改过 → 删;改过 → 另存后删(本地优先)
++#   索引产物(L0、生成的专题页、index/)不恢复:内容并齐后重建一次索引,结果里 reindex=True
++# 不直接把旧沙箱的整个目录拷回来:经 tar 一来一回修改时间的纳秒丢了,按「大小 + 修改时间」比,所有文件都会被当成本地改过,
++# 旧版本会把别人更新过的文件盖掉。
++
++RESCUE_SCHEMA = 1
++
++
++def restore_bundle(kb_dir: str, state_path: str, bundle: str, owner: Optional[Tuple[int, int]] = None,
++                   wait_s: float = 120.0) -> dict:
++    meta, files = _read_bundle(bundle)
++    with _publish_lock(state_path, wait_s) as got:
++        if not got:
++            raise StateError("后台同步正在发布,等了 %d 秒还没完,稍后再试" % wait_s, brief="后台同步正忙")
++        srv = _read_json(state_path).get("server") or {}
++        base = meta.get("server_base") or {}
++        kfd = fdtree.open_root(kb_dir)
++        try:
++            with _kb_write_lock(kfd) as locked:
++                if not locked:
++                    raise StateError("知识库正被导入命令占着,导完再恢复", brief="知识库正在导入")
++                out = _apply_bundle(kfd, meta, files, srv, base)
++        finally:
++            os.close(kfd)
++        _write_json(state_path, dict(_read_json(state_path), reindex_since=time.time()))
++    if owner is not None:
++        _chown_tree(kb_dir, *owner)
++    return out
++
++
++def _read_bundle(bundle: str) -> Tuple[dict, Dict[str, bytes]]:
++    meta: dict = {}
++    files: Dict[str, bytes] = {}
++    with tarfile.open(bundle, "r:*") as tar:
++        for m in tar:
++            if not m.isreg():
++                continue
++            if m.name == "rescue.json":
++                meta = json.loads(tar.extractfile(m).read())
++            elif m.name.startswith("changed/"):
++                rel = m.name[len("changed/"):]
++                fdtree._split(rel)                       # 越界路径直接抛 ValueError
++                if rel == L0_FILE or rel.startswith("index/"):
++                    continue                             # 索引产物不恢复,也不读进内存(向量库可能很大)
++                files[rel] = tar.extractfile(m).read()
++    if meta.get("schema") != RESCUE_SCHEMA:
++        raise StateError("不是 fuyao-kb-rescue-save.py 存的包(或版本不认识):%s" % bundle, brief="恢复包看不懂")
++    return meta, files
++
++
++def _is_generated(rel: str, data: Optional[bytes]) -> bool:
++    if rel == L0_FILE or rel.startswith("index/"):
++        return True
++    return (rel.startswith("topics/") and rel.endswith(".md") and rel.count("/") == 1
++            and data is not None and GENERATED_MARK.encode("utf-8") in data[:2048])
++
++
++def _write_rel(kfd: int, rel: str, data: bytes) -> None:
++    parent, _s, name = rel.rpartition("/")
++    pfd = fdtree.open_path(kfd, parent, create=True, mode=0o700)
++
++    def chunks(out: int) -> None:
++        view = memoryview(data)
++        while view:
++            view = view[os.write(out, view):]
++    try:
++        fdtree._write_atomic(pfd, name, chunks, 0o600)
++    finally:
++        os.close(pfd)
++
++
++def _apply_bundle(kfd: int, meta: dict, files: Dict[str, bytes], srv: dict, base: dict) -> dict:
++    cdir = "%s/%s-rescue-v%s" % (KB_CONFLICTS, time.strftime("%Y%m%d-%H%M%S"), meta.get("version"))
++    conflicts: List[str] = []
++    applied = deleted = skipped_derived = 0
++
++    def keep_server_copy(rel: str) -> None:
++        """本地现有的这份(= 新沙箱拉到的服务端版本)拷到冲突目录。"""
++        parent, _s, name = rel.rpartition("/")
++        pfd = fdtree.open_path(kfd, parent, create=False)
++        if pfd is None:
++            return
++        dfd = fdtree.open_path(kfd, "/".join(x for x in (cdir, parent) if x), create=True, mode=0o700)
++        try:
++            fdtree.copy_file(pfd, name, dfd, name, only_if_changed=False, mode=0o600)
++            conflicts.append(rel)
++        except FileNotFoundError:
++            pass
++        finally:
++            os.close(pfd)
++            os.close(dfd)
++
++    for rel in meta.get("changed") or []:
++        data = files.get(rel)
++        if data is None or _is_generated(rel, data):
++            skipped_derived += 1
++            continue
++        if rel in srv and srv.get(rel) != base.get(rel):
++            keep_server_copy(rel)                    # 别人在旧沙箱上次同步之后也改过
++        _write_rel(kfd, rel, data)
++        applied += 1
++    for rel in meta.get("deleted") or []:
++        if rel not in srv or _is_generated(rel, None):
++            continue
++        if srv.get(rel) != base.get(rel):
++            keep_server_copy(rel)
++        if not _unlink_all(kfd, [rel], []):
++            deleted += 1
++    return {"applied": applied, "deleted": deleted, "skipped_derived": skipped_derived, "conflicts": conflicts,
++            "conflict_dir": cdir if conflicts else "", "reindex": True, "version": meta.get("version")}
+diff --git a/docker/podctl.py b/docker/podctl.py
+index bffc169..03739b8 100644
+--- a/docker/podctl.py
++++ b/docker/podctl.py
+@@ -578,3 +578,3 @@ def make_reports_server(root: pathlib.Path, port: int, user_id: str = "", kb_dir
+                 try:
+-                    data = json.dumps(catalog.get(), ensure_ascii=False).encode("utf-8")
++                    data = json.dumps(kbcatalog.with_sync(catalog.get()), ensure_ascii=False).encode("utf-8")
+                 except Exception as exc:        # noqa: BLE001  知识库文件坏了也只影响这一页
+@@ -739,2 +739,5 @@ def _parser() -> argparse.ArgumentParser:
+     sub.add_parser("fuyao-syncloop")
++    # 把旧导入沙箱救出来的、还没发布的知识库改动并进新导入沙箱(1.5.7,scripts/fuyao-kb-rescue-save.py 存的包)
++    p = sub.add_parser("fuyao-kb-restore")
++    p.add_argument("--bundle", required=True)
+     sub.add_parser("serve-credrelay")
+@@ -797,2 +800,5 @@ def main(argv: Optional[List[str]] = None) -> int:
+             return fuyao.syncloop()
++        elif a.cmd == "fuyao-kb-restore":
++            import fuyao
++            return fuyao.kb_restore(a.bundle)
+         elif a.cmd == "serve-credrelay":
+diff --git a/docker/remotesync.py b/docker/remotesync.py
+index 2a6bf2d..1bbde90 100644
+--- a/docker/remotesync.py
++++ b/docker/remotesync.py
+@@ -12,3 +12,5 @@
+ 知识库:诊断沙箱按清单增量拉取只读副本(官方文档集打在模板里,不拉);导入沙箱在本地导入,
+-库没有被锁住(agent/common/kb/lock.py 的 .lock)时把改动整体发布,别人先发布了就回 stale、不覆盖。
++库没有被锁住(agent/common/kb/lock.py 的 .lock)时把改动整体发布。服务端版本比手上的新(409:别的管理员先发布了,
++或者自己上一次的发布其实成功了、只是回包丢了)时**先合并再发布**,本地改动一个不丢(规则见 _merge);
++导入沙箱重启再拉知识库也走同一套合并,不覆盖、不吞掉本地还没发布出去的改动(2026-12-02 现场之后加固)。
+ 
+@@ -46,3 +48,7 @@ PATHS_PER_REQUEST = 2000
+ class StateError(Exception):
+-    pass
++    """brief:给人看的一句原因(不带地址、端口),写进状态文件;完整原因只进日志。"""
++
++    def __init__(self, message: str, brief: str = ""):
++        super().__init__(message)
++        self.brief = brief
+ 
+@@ -105,3 +111,3 @@ class Client:
+             conn.close()
+-            raise StateError("连不上状态服务(%s:%d):%s" % (self.host, self.port, exc)) from exc
++            raise StateError("连不上状态服务(%s:%d):%s" % (self.host, self.port, exc), brief="连不上状态服务") from exc
+ 
+@@ -339,51 +345,18 @@ def finish(client: Client, local_root: str, release: bool = False) -> dict:
+ 
+-# -- 知识库 -------------------------------------------------------------------------------------------
++# -- 知识库:实现在 kbsync.py(2026-12-02 拆出);这里留同名入口,启动器与旧调用方不用改 -------------------------
+ 
+-def _kb_skip(rel: str) -> bool:
+-    return rel in (KB_LOCK, ".kb-version")
++def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[Tuple[int, int]] = None) -> dict:
++    import kbsync
++    return kbsync.kb_pull(client, kb_dir, state_path, writable_by=writable_by)
+ 
+ 
+-def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[Tuple[int, int]] = None) -> dict:
+-    """按清单增量拉取。writable_by 为 None 时拉下来的文件只读(诊断环境);给了就交给那个用户(导入环境)。"""
+-    code, man = client.get_json("/v1/kb/manifest")
+-    if code != 200:
+-        raise StateError("状态服务知识库清单回了 %d" % code)
+-    state = _read_json(state_path)
+-    server = state.get("server") or {}
+-    files = man.get("files") or {}
+-    need = sorted(rel for rel, m in files.items() if server.get(rel) != m)
+-    gone = sorted(rel for rel in server if rel not in files)
+-    os.makedirs(kb_dir, mode=0o755, exist_ok=True)
+-    kfd = fdtree.open_root(kb_dir)
+-    fetched = 0
+-    try:
+-        for i in range(0, len(need), PATHS_PER_REQUEST):
+-            batch = need[i:i + PATHS_PER_REQUEST]
+-            data = json.dumps({"paths": batch}).encode("utf-8")
+-            conn, resp = client._open("POST", "/v1/kb/files", body=data,
+-                                      headers={"Content-Type": "application/json"}, length=len(data))
+-            try:
+-                if resp.status != 200:
+-                    raise StateError("状态服务取知识库文件回了 %d" % resp.status)
+-                res = treetar.unpack(resp, kfd, allowed_top=lambda t: True, max_file=MAX_FILE, max_total=1 << 40,
+-                                     file_mode=0o644 if writable_by is None else 0o600,
+-                                     dir_mode=0o755 if writable_by is None else 0o700)
+-                fetched += len(res.written)
+-            finally:
+-                conn.close()
+-        for rel in gone:
+-            parent, _s, name = rel.rpartition("/")
+-            pfd = fdtree.open_path(kfd, parent, create=False)
+-            if pfd is not None:
+-                try:
+-                    fdtree.unlink(pfd, name)
+-                finally:
+-                    os.close(pfd)
+-        local = treetar.manifest(kfd, skip=_kb_skip)
+-    finally:
+-        os.close(kfd)
+-    if writable_by is not None and (need or gone):
+-        _chown_tree(kb_dir, *writable_by)
+-    _write_json(state_path, {"version": man.get("version", 0), "server": files, "local": local})
+-    return {"version": man.get("version", 0), "fetched": fetched, "removed": len(gone)}
++def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None,
++               wait_s: float = 0.0) -> dict:
++    import kbsync
++    return kbsync.kb_publish(client, kb_dir, state_path, owner=owner, wait_s=wait_s)
++
++
++def kb_refresh(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None) -> dict:
++    import kbsync
++    return kbsync.kb_refresh(client, kb_dir, state_path, owner=owner)
+ 
+@@ -391,45 +364,14 @@ def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[
+ def kb_locked(kb_dir: str, now: Optional[float] = None) -> bool:
+-    try:
+-        st = os.lstat(os.path.join(kb_dir, KB_LOCK))
+-    except FileNotFoundError:
+-        return False
+-    return (time.time() if now is None else now) - st.st_mtime < KB_LOCK_STALE_S
+-
+-
+-def kb_publish(client: Client, kb_dir: str, state_path: str) -> dict:
+-    """导入环境:把本地知识库相对上次拉取 / 发布的改动整体发布。库被锁住(正在导入)时跳过,下一轮再发。"""
+-    if kb_locked(kb_dir):
+-        return {"skipped": "locked"}
+-    state = _read_json(state_path)
+-    base_local = state.get("local") or {}
+-    kfd = fdtree.open_root(kb_dir)
+-    try:
+-        cur = treetar.manifest(kfd, skip=_kb_skip, skip_dir=lambda rel: rel == KB_DOCSETS)
+-        changed = sorted(rel for rel, m in cur.items() if base_local.get(rel) != m)
+-        removed = sorted(rel for rel in base_local if rel not in cur and not rel.startswith(KB_DOCSETS + "/"))
+-        if not changed and not removed:
+-            return {"skipped": "unchanged"}
+-        tmpdir = os.path.join(os.path.dirname(state_path), TMP_DIR)
+-        os.makedirs(tmpdir, mode=0o700, exist_ok=True)
+-        fd, tar_path = tempfile.mkstemp(dir=tmpdir, suffix=".tar.gz")
+-        os.close(fd)
+-        try:
+-            with tarfile.open(tar_path, "w:gz", compresslevel=1) as tar:
+-                treetar.add_meta(tar, "publish.json", {"keep": sorted(cur)})
+-                treetar.pack(tar, kfd, "", only=set(changed), skip=_kb_skip, skip_dir=lambda rel: rel == KB_DOCSETS)
+-            code, out = client.upload("POST", "/v1/kb/publish", tar_path,
+-                                      headers={HDR_KB_BASE: str(state.get("version", 0))})
+-        finally:
+-            os.unlink(tar_path)
+-    finally:
+-        os.close(kfd)
+-    if code == 409:
+-        return {"stale": True, "server_version": out.get("version")}
+-    if code != 200:
+-        raise StateError("状态服务发布知识库回了 %d:%s" % (code, out.get("error")))
+-    c2, man = client.get_json("/v1/kb/manifest")
+-    docsets = {k: v for k, v in base_local.items() if k.startswith(KB_DOCSETS + "/")}
+-    _write_json(state_path, {"version": out["version"], "server": (man.get("files") or {}) if c2 == 200 else {},
+-                             "local": dict(cur, **docsets)})
+-    return {"version": out["version"], "published": len(changed), "removed": len(removed)}
++    import kbsync
++    return kbsync.kb_locked(kb_dir, now)
++
++
++def kb_pending(kb_dir: str, state_path: str) -> int:
++    import kbsync
++    return kbsync.kb_pending(kb_dir, state_path)
++
++
++def kb_pending_list(kb_dir: str, state_path: str) -> Tuple[int, List[str]]:
++    import kbsync
++    return kbsync.kb_pending_list(kb_dir, state_path)
+ 
+diff --git a/docker/statesvc.py b/docker/statesvc.py
+index e2f15ab..6ae884e 100644
+--- a/docker/statesvc.py
++++ b/docker/statesvc.py
+@@ -19,3 +19,4 @@
+   POST /v1/state/finish       收尾:清 dirty 标记;{"release": true} 时同时放开独占
+-  GET  /v1/kb/manifest        知识库清单 {version, files: {相对路径: [大小, 修改时间纳秒]}}
++  GET  /v1/kb/manifest        知识库清单 {version, files: {相对路径: [大小, 修改时间纳秒]}, published_at: 最近一次发布的时刻,
++                              recent: 最近几次发布(工号、版本、时刻、写删数;只给导入环境,kb.py sync-check 说清是谁先发布的)}
+   POST /v1/kb/files           {"paths": [...]} → 这些文件(tar.gz)
+@@ -56,2 +57,4 @@ KB_VERSION = ".kb-version"
+ KB_LOCK = ".lock"                       # agent/common/kb/lock.py
++KB_PUBLOG = ".kb-publish-log"           # 发布记录(JSON 行,留最近 PUBLOG_KEEP 条);不进清单、不下发、发布时不清
++PUBLOG_KEEP, PUBLOG_RECENT = 200, 20
+ KB_DOCSETS = "docsets"                  # 官方文档集,kbstd Job 管;两种模板里都自带一份(随版本走),不经状态服务下发
+@@ -311,3 +314,3 @@ class Service:
+     def _kb_skip(rel: str) -> bool:
+-        return rel in (KB_LOCK, KB_VERSION)
++        return rel in (KB_LOCK, KB_VERSION, KB_PUBLOG)
+ 
+@@ -327,3 +330,6 @@ class Service:
+             files = treetar.manifest(kfd, skip=self._kb_skip, skip_dir=self._kb_skip_dir(c.kind))
+-            return {"version": self.kb_version(kfd), "files": files}
++            out = {"version": self.kb_version(kfd), "files": files, "published_at": self.kb_published_at(kfd)}
++            if c.kind == "kb-import":
++                out["recent"] = self.kb_publog(kfd)[-PUBLOG_RECENT:]
++            return out
+         finally:
+@@ -331,2 +337,36 @@ class Service:
+ 
++    @staticmethod
++    def kb_publog(kfd: int) -> list:
++        try:
++            raw = fdtree.read_small(kfd, KB_PUBLOG, limit=1 << 20) or b""
++        except fdtree.UnsafePath:
++            return []
++        out = []
++        for line in raw.decode("utf-8", "replace").splitlines():
++            try:
++                d = json.loads(line)
++            except ValueError:
++                continue
++            if isinstance(d, dict):
++                out.append(d)
++        return out
++
++    def _note_publish(self, kfd: int, c: sbxtoken.Claims, version: int, written: int, deleted: int) -> None:
++        """记一笔发布(谁、到哪个版本)。写不成只记日志:不能让它挡住发布本身。"""
++        try:
++            log = self.kb_publog(kfd)[-(PUBLOG_KEEP - 1):]
++            log.append({"v": version, "user": c.user_id, "at": self.clock(), "written": written, "deleted": deleted})
++            data = "".join(json.dumps(d, ensure_ascii=False) + "\n" for d in log).encode("utf-8")
++            fdtree.write_small(kfd, KB_PUBLOG, data, mode=0o644)
++        except OSError as exc:
++            self.log("状态服务:发布记录没写成(不影响发布):%s" % exc)
++
++    @staticmethod
++    def kb_published_at(kfd: int) -> float:
++        """最近一次发布的时刻(版本号文件的修改时间);从没发布过返回 0。诊断沙箱与大盘据此显示「知识库最近发布」。"""
++        try:
++            return os.stat(KB_VERSION, dir_fd=kfd, follow_symlinks=False).st_mtime
++        except OSError:
++            return 0.0
++
+     def kb_files(self, c: sbxtoken.Claims, paths, out) -> None:
+@@ -351,3 +391,4 @@ class Service:
+                 try:
+-                    res = treetar.unpack(body, kfd, allowed_top=lambda t: t != KB_DOCSETS and t not in (KB_LOCK, KB_VERSION),
++                    res = treetar.unpack(body, kfd, allowed_top=lambda t: t != KB_DOCSETS and t not in (KB_LOCK, KB_VERSION,
++                                                                                                         KB_PUBLOG),
+                                          max_file=MAX_FILE, max_total=MAX_UPLOAD, file_mode=0o644, dir_mode=0o755)
+@@ -359,5 +400,6 @@ class Service:
+                 fdtree.prune(kfd, keep | set(res.written), stats=st,
+-                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION))
++                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG))
+                 new = cur + 1
+                 fdtree.write_small(kfd, KB_VERSION, str(new).encode(), mode=0o644)
++                self._note_publish(kfd, c, new, len(res.written), st.deleted)
+                 self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d)" % (c.user_id, new, len(res.written), st.deleted))
+diff --git a/docker/sudoers-gsdb-kb-admin b/docker/sudoers-gsdb-kb-admin
+new file mode 100644
+index 0000000..71456a5
+--- /dev/null
++++ b/docker/sudoers-gsdb-kb-admin
+@@ -0,0 +1,4 @@
++# 知识库导入环境(鲲鹏沙箱):知识库管理员经 kb.py sync-* 调用的四个固定运维动作(1.5.7,docker/kbadmin.py)。
++# 只列完整命令、不带通配:sudo 自己拒绝任何别的参数。装在导入镜像里;诊断镜像没有这个文件。
++# K8s 的导入容器里没装 sudo、也禁止提权,这条用不上;鲲鹏沙箱的导入模板预装了 sudo,这条才生效。
++agent ALL=(root) NOPASSWD: /usr/local/sbin/gsdb-kb-admin status, /usr/local/sbin/gsdb-kb-admin log, /usr/local/sbin/gsdb-kb-admin sync, /usr/local/sbin/gsdb-kb-admin restart-sync
+diff --git a/docker/syncstatus.py b/docker/syncstatus.py
+new file mode 100644
+index 0000000..692596d
+--- /dev/null
++++ b/docker/syncstatus.py
+@@ -0,0 +1,180 @@
++"""沙箱里知识库同步的状态文件(Fuyao 运行模式,1.5.7):root 侧的后台同步写,agent 侧读。
++
++现场(2026-12-02):导入沙箱的发布在第一个案例之后就断了,一个多小时里谁也看不出来 —— 同步记录在 /var/lib/gsdb
++(root 0700),模型读不到,kb.py health 不显示,大盘只有「目录生成于」。这里把同步的结果放到 agent 读得到的地方:
++
++路径:/run/gsdb-status/kb-sync.json。目录 root 0755、文件 0644 —— agent 读得到、改不了;/run 是内存盘,
++沙箱暂停恢复后还在,重启后由同步进程重写。agent 侧经环境变量 GSDB_KB_SYNC_STATUS 找到它(启动器写进 agent 的环境),
++读的一侧在 agent/common/kb/syncstatus.py(kb.py health 与大盘的报告端口共用)。
++
++**只放**时间、结果、版本、待发布的文件数、冲突与一句给人看的原因;不放令牌、地址、端口、内部路径 ——
++原因由 brief() 归成固定的几类,StateError 里带地址的完整原因只进 root 的日志。
++
++格式(v1):
++  {"v": 1, "kind": "kb-import" | "runtime", "updated_at": 秒,
++   "kb": {"op": "publish" | "pull", "at", "ok", "result", "version", "published_at", "last_ok_at", "pending",
++          "error", "fails", "since", "skipped_names", "file_errors", "reindex_since",
++          "conflicts": {"count", "dir", "at"}},
++   "lease": "held" | "lost", "writeback": {"at", "ok", "error"},
++   "history": [{"at", "op", "result", "version", "error", "server_version"}, ...最近 HISTORY 条]}
++kb 里另有:server(已发布那份的摘要:version、published_at、counts 各目录文件数、recent 最近几次发布的工号与版本)、
++pending_files(没发布出去的文件,最多 50 个)、requested_at / served_at(kb.py sync-now 的请求与受理时刻)。
++result:published / merged(合并后发布)/ unchanged / refreshed(没有要发的,取到了别人发布的)/
++       locked(正在导入,暂缓)/ busy(收尾正在发)/ stale(合并了几轮仍晚一步)/ pulled / failed。
++reindex_since:合并进来别人内容的时刻;本地检索索引(index/state.json)比它旧就提示重建。
++"""
++from __future__ import annotations
++
++import errno
++import json
++import os
++import time
++from typing import Callable, Mapping, Optional
++
++import fdtree
++
++DIR = "/run/gsdb-status"
++NAME = "kb-sync.json"
++ENV = "GSDB_KB_SYNC_STATUS"
++SCHEMA = 1
++HISTORY = 12
++REQUEST = ".kb-sync-now"          # kb.py sync-now 的请求文件,放在 agent 能写的数据目录下(见 fuyao._Loop._requested)
++REQUEST_ENV = "GSDB_KB_SYNC_REQUEST"
++
++
++def path() -> str:
++    return os.path.join(DIR, NAME)
++
++
++def brief(exc: BaseException) -> str:
++    """异常 → 一句给人看的原因(不带地址、端口、路径)。"""
++    import remotesync as rs
++    if isinstance(exc, rs.LeaseLost):
++        return "本人目录已由另一台沙箱接管"
++    if isinstance(exc, rs.StateError):
++        return exc.brief or "同步出错"
++    if isinstance(exc, OSError):
++        if exc.errno == errno.ENOSPC:
++            return "沙箱磁盘满了"
++        return "本地读写出错(%s)" % (errno.errorcode.get(exc.errno or 0) or type(exc).__name__)
++    return "同步程序出错(%s)" % type(exc).__name__
++
++
++def _result(op: str, out: Mapping[str, object]) -> str:
++    if op == "pull":
++        return "pulled"
++    if op == "refresh":
++        return "refreshed"
++    if out.get("version") is not None and not out.get("stale"):
++        return "merged" if out.get("merged") else "published"
++    if out.get("stale"):
++        return "stale"
++    return str(out.get("skipped") or "unchanged")
++
++
++class Status:
++    """内存里的一份,每次变化写盘。每次更新都换一个新字典,不在原字典上改。"""
++
++    def __init__(self, kind: str, clock: Callable[[], float] = time.time, log: Callable[[str], None] = print):
++        self.clock, self.log = clock, log
++        self.data = {"v": SCHEMA, "kind": kind, "updated_at": 0.0, "kb": {}, "lease": "held", "writeback": {}, "history": []}
++        self._warned = False
++
++    def resume(self, where: Optional[str] = None) -> None:
++        """接着上一个同步进程写的那份(冲突记录、失败计数不因进程重启而丢);种类不同或读不懂就从头来。"""
++        try:
++            with open(where or path(), encoding="utf-8") as f:
++                old = json.load(f)
++        except (OSError, ValueError):
++            return
++        if isinstance(old, dict) and old.get("v") == SCHEMA and old.get("kind") == self.data["kind"]:
++            self.data = dict(self.data, kb=dict(old.get("kb") or {}), writeback=dict(old.get("writeback") or {}),
++                             history=list(old.get("history") or [])[-HISTORY:])
++
++    def _with(self, **kw) -> None:
++        self.data = dict(self.data, updated_at=self.clock(), **kw)
++
++    def _event(self, kb: dict) -> list:
++        ev = {k: kb.get(k) for k in ("at", "op", "result", "version", "error")}
++        ev["server_version"] = (kb.get("server") or {}).get("version")
++        return (list(self.data.get("history") or []) + [ev])[-HISTORY:]
++
++    def kb_done(self, op: str, out: Mapping[str, object]) -> None:
++        now, prev = self.clock(), self.data["kb"]
++        result = _result(op, out)
++        ok = result != "stale"
++        kb = dict(prev, op=op, at=now, result=result, ok=ok,
++                  pending=int(out.get("pending") or 0) if op == "publish" else 0,
++                  skipped_names=int(out.get("skipped_names") or 0),
++                  file_errors=int(out.get("failed") or 0) if op == "pull" else 0)
++        if out.get("version") is not None:
++            kb["version"] = out["version"]
++        elif out.get("at_version") is not None:
++            kb["version"] = out["at_version"]           # 没发新版本(没改动 / 合并后已一致):手上就是这一版
++        if out.get("published_at"):
++            kb["published_at"] = out["published_at"]
++        elif result in ("published", "merged"):
++            kb["published_at"] = now
++        if ok:
++            kb.update(last_ok_at=now, error="", fails=0, since=0)
++        else:
++            kb.update(error="别的管理员正在连续发布,已合并,下一轮再发", fails=int(prev.get("fails") or 0) + 1,
++                      since=prev.get("since") or now)
++        if out.get("conflicts"):
++            kb["conflicts"] = {"count": len(out["conflicts"]), "dir": str(out.get("conflict_dir") or ""), "at": now}
++        if out.get("reindex_since"):
++            kb["reindex_since"] = out["reindex_since"]
++        if out.get("server"):
++            kb["server"] = out["server"]
++        if "pending_files" in out:
++            kb["pending_files"] = list(out["pending_files"])
++        self._with(kb=kb, history=self._event(kb))
++
++    def kb_failed(self, op: str, exc: BaseException, pending: Optional[tuple] = None) -> None:
++        now, prev = self.clock(), self.data["kb"]
++        kb = dict(prev, op=op, at=now, result="failed", ok=False, error=brief(exc),
++                  fails=int(prev.get("fails") or 0) + 1, since=prev.get("since") or now)
++        if pending is not None:
++            kb.update(pending=pending[0], pending_files=list(pending[1]))
++        self._with(kb=kb, history=self._event(kb))
++
++    def server_seen(self, summary: Mapping[str, object]) -> None:
++        """没有发布 / 合并、只看了一眼服务端清单(导入环境本地没改动时):记下已发布那份的样子,不进历史。"""
++        self._with(kb=dict(self.data["kb"], server=dict(summary)))
++
++    def request_served(self) -> None:
++        """kb.py sync-now 的请求被受理了(这一拍马上同步);kb.py sync-now 等 kb.at 晚于它就是做完了。"""
++        self._with(kb=dict(self.data["kb"], served_at=self.clock()))
++
++    def lease_lost(self) -> None:
++        self._with(lease="lost")
++
++    def writeback_done(self) -> None:
++        self._with(writeback={"at": self.clock(), "ok": True, "error": ""})
++
++    def writeback_failed(self, exc: BaseException) -> None:
++        self._with(writeback={"at": self.clock(), "ok": False, "error": brief(exc)})
++
++    def touch(self) -> None:
++        self._with()
++
++    def write(self, where: Optional[str] = None) -> bool:
++        """原子写(按目录描述符,目录与文件都不跟随链接)。写不成只记一次日志,不影响同步本身。"""
++        target = where or path()
++        d, name = os.path.split(target)
++        try:
++            os.makedirs(d, mode=0o755, exist_ok=True)
++            dfd = fdtree.open_root(d)
++            try:
++                if hasattr(os, "geteuid") and os.geteuid() == 0:
++                    os.fchmod(dfd, 0o755)
++                fdtree.write_small(dfd, name, json.dumps(self.data, ensure_ascii=False).encode("utf-8"), mode=0o644)
++            finally:
++                os.close(dfd)
++            self._warned = False
++            return True
++        except OSError as exc:
++            if not self._warned:
++                self.log("同步状态文件写不进去(不影响同步本身):%s" % exc)
++                self._warned = True
++            return False
+diff --git a/docker/tests/fake_opencode.py b/docker/tests/fake_opencode.py
+index dd72bab..ca71077 100644
+--- a/docker/tests/fake_opencode.py
++++ b/docker/tests/fake_opencode.py
+@@ -35,3 +35,5 @@ keys = ("GSDB_USER_ID", "OPENCODE_SERVER_PASSWORD", "XDG_DATA_HOME", "XDG_STATE_
+ (out / "env.json").write_text(json.dumps(dict({k: os.environ.get(k) for k in keys}, cwd=os.getcwd(),
+-                                              pid=os.getpid())), encoding="utf-8")
++                                              pid=os.getpid(),
++                                              npm={k: v for k, v in os.environ.items() if k.startswith("npm_config_")})),
++                              encoding="utf-8")
+ _auth = "Basic " + base64.b64encode(("opencode:%s" % pw).encode()).decode()
+diff --git a/docker/tests/test_fuyao_launcher_units.py b/docker/tests/test_fuyao_launcher_units.py
+index ad7e529..ee9d930 100644
+--- a/docker/tests/test_fuyao_launcher_units.py
++++ b/docker/tests/test_fuyao_launcher_units.py
+@@ -5,3 +5,3 @@
+ - 先拿独占再载入;拉知识库;按顺序起中继、同步、agent 三个服务;探活通过才返回;已在运行时不重复启动;
+-- 后台同步:续独占、回写、诊断环境拉知识库;独占丢了就停;
++- 后台同步:续独占、回写、诊断环境拉知识库;独占丢了就不再回写本人目录(知识库照常,见 test_kbsync_units);
+ - 收尾:完整回写、清 dirty、--release 时放开独占;
+@@ -50,2 +50,4 @@ def box(tmp_path, monkeypatch):
+     (var / "disk-reserve").write_bytes(b"\0" * 1024)
++    import syncstatus
++    monkeypatch.setattr(syncstatus, "DIR", str(tmp_path / "run-status"))   # 知识库同步的状态文件只写进临时目录
+     units, state = [], {"up": False}
+@@ -149,7 +151,9 @@ def test_syncloop_writes_back_and_stop_finishes_and_releases(box, monkeypatch):
+ 
+-def test_syncloop_stops_when_the_lease_is_gone(box):
+-    env, nas, _d, _u, _s = box
++def test_syncloop_stops_writing_back_when_the_lease_is_gone(box):
++    env, nas, data, _u, _s = box
+     assert fuyao.start(env) == 0
+     (nas / "users" / "u1001" / ".owner").write_text('{"pod": "sbx/someone-else", "ts": %f}' % time.time())
++    (data / "me" / "workspace" / "late.txt").write_text("独占丢了之后写的")
+     assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
++    assert not (nas / "users" / "u1001" / "workspace" / "late.txt").exists(), "不能拿旧副本盖掉另一台沙箱写的"
+ 
+diff --git a/docker/tests/test_kbadmin_units.py b/docker/tests/test_kbadmin_units.py
+new file mode 100644
+index 0000000..3682067
+--- /dev/null
++++ b/docker/tests/test_kbadmin_units.py
+@@ -0,0 +1,171 @@
++"""导入环境给知识库管理员的固定运维动作(docker/kbadmin.py = gsdb-kb-admin,经 sudo;1.5.7)。
++
++用户定(2026-12-02):导入环境里模型要能自己查到底、自己动手修,但只能是一组固定动作,不能变成任意 root 执行
++(导入的文档里可能有提示词注入)。钉住:
++- 只认 status / log / sync / restart-sync 四个、不带别的参数;不是 root 不干;不是导入沙箱不干;
++- sudoers 只列这四条完整命令(没有通配),visudo 检查通过;只装进导入镜像,诊断镜像没有;
++- 本程序与它导入的代码都归 root(/opt/agent 归 root、程序用 python -I、不读 agent 可写的技能目录);
++- 输出里内部地址、目录可以有,令牌、口令、认证头一律打码(日志里混进来的也一样);
++- 动作本身真管用:status 给全没发布的文件与单元状态,sync 真把改动发出去,restart-sync 重建同步单元;
++- 模型的 bash 白名单:kb.py sync-* 放行(经技能脚本调 sudo),直接 sudo / 直接调这个程序不放行。
++"""
++import importlib.util
++import json
++import os
++import pathlib
++import re
++import shutil
++import subprocess
++import sys
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++sys.path.insert(0, str(_ROOT / "agent"))
++
++import fuyao  # noqa: E402
++import kbadmin  # noqa: E402
++
++_spec = importlib.util.spec_from_file_location("kbsync_tests_for_admin", pathlib.Path(__file__).with_name("test_kbsync_units.py"))
++_kt = importlib.util.module_from_spec(_spec)
++_spec.loader.exec_module(_kt)
++nas, sandbox, status_dir = _kt.nas, _kt.sandbox, _kt.status_dir         # 同一套夹具:真的状态服务 + 一台导入沙箱
++SUDOERS = _ROOT / "docker" / "sudoers-gsdb-kb-admin"
++
++
++def _admin(monkeypatch, capsys, verb, journal=None):
++    monkeypatch.setattr(kbadmin.os, "geteuid", lambda: 0)
++    monkeypatch.setattr(kbadmin, "_journal", lambda unit, n: list(journal or ["12:00 知识库已发布 v1(写入 1、删除 0)"]))
++    monkeypatch.setattr(kbadmin, "_unit", lambda f, name: {"name": name, "active": "active", "sub": "running",
++                                                           "restarts": "2", "since": "Wed 2026-12-02 12:00:00 CST"})
++    rc = kbadmin.main([verb])
++    return rc, json.loads(capsys.readouterr().out)
++
++
++# ---------------------------------------------------------------- 只认四个固定动作
++
++@pytest.mark.parametrize("argv", [[], ["status", "x"], ["publish"], ["sync;id"], ["--help"], ["restart-sync", "--force"]])
++def test_only_the_four_fixed_verbs_with_no_arguments(argv, monkeypatch, capsys):
++    monkeypatch.setattr(kbadmin.os, "geteuid", lambda: 0)
++    assert kbadmin.main(argv) == 2 and "只认这四个" in capsys.readouterr().err
++
++
++def test_refuses_without_root_and_outside_the_import_sandbox(sandbox, monkeypatch, capsys):
++    assert kbadmin.main(["status"]) == 2 and "root" in capsys.readouterr().err
++    monkeypatch.setattr(kbadmin.os, "geteuid", lambda: 0)
++    monkeypatch.setattr(fuyao, "read_env_file", lambda p: {"GSDB_KIND": "runtime"})
++    assert kbadmin.main(["status"]) == 2 and "只在知识库导入沙箱" in capsys.readouterr().err
++
++
++def test_the_program_runs_isolated_python_and_imports_only_root_owned_code():
++    head = (_ROOT / "docker" / "kbadmin.py").read_text(encoding="utf-8").splitlines()[0]
++    assert head == "#!/usr/local/bin/python3 -I", "-I:不看 PYTHONPATH 等环境变量与用户目录"
++    assert kbadmin.SKILLS_DIR == "/opt/agent/config/opencode/skills" and "/data/config" not in kbadmin.SKILLS_DIR
++    df = (_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
++    assert "chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent" in df, \
++        "root 跑的代码归 root:导入环境的模型能写 agent 的文件"
++    assert "chown -R agent:agent /opt/agent" not in df
++
++
++# ---------------------------------------------------------------- sudoers 与镜像
++
++def test_sudoers_lists_exactly_the_four_complete_commands():
++    rules = [ln for ln in SUDOERS.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
++    assert len(rules) == 1
++    user, rest = rules[0].split(None, 1)
++    assert user == "agent" and rest.startswith("ALL=(root) NOPASSWD: ")
++    cmds = [c.strip() for c in rest[len("ALL=(root) NOPASSWD: "):].split(",")]
++    assert cmds == ["/usr/local/sbin/gsdb-kb-admin %s" % v for v in kbadmin.VERBS]
++    assert "*" not in rules[0] and "ALL=(ALL)" not in rules[0] and "SETENV" not in rules[0]
++
++
++@pytest.mark.skipif(not os.path.exists("/usr/sbin/visudo") and shutil.which("visudo") is None, reason="本机没有 visudo")
++def test_sudoers_file_parses():
++    visudo = "/usr/sbin/visudo" if os.path.exists("/usr/sbin/visudo") else shutil.which("visudo")
++    r = subprocess.run([visudo, "-cf", str(SUDOERS)], capture_output=True, text=True)
++    assert r.returncode == 0, r.stdout + r.stderr
++
++
++def test_only_the_import_image_gets_the_program_and_the_rule():
++    df = (_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
++    stages = re.split(r"(?m)^FROM ", df)
++    imp = next(s for s in stages if s.startswith("base AS kb-import"))
++    others = "".join(s for s in stages if not s.startswith("base AS kb-import"))
++    for needle in ("COPY docker/kbadmin.py /usr/local/sbin/gsdb-kb-admin",
++                   "COPY docker/sudoers-gsdb-kb-admin /etc/sudoers.d/gsdb-kb-admin", "chmod 0440 /etc/sudoers.d/gsdb-kb-admin"):
++        assert needle in imp and needle not in others
++    e2b = (_ROOT / "docker" / "Dockerfile.e2b").read_text(encoding="utf-8")
++    assert "gsdb-kb-admin" not in e2b and " sudo " in e2b, "沙箱模板预装 sudo;规则来自导入镜像,诊断模板没有"
++
++
++# ---------------------------------------------------------------- 模型的 bash 白名单
++
++def _decides():
++    spec = importlib.util.spec_from_file_location("podctl_tests_for_admin", pathlib.Path(__file__).with_name("test_podctl.py"))
++    mod = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(mod)
++    return mod._opencode_decides
++
++
++@pytest.mark.parametrize("cmd, want", [
++    ("python3 $GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py sync-check", "allow"),
++    ("python3 $GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py sync-now", "allow"),
++    ("python3 $GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py sync-log", "allow"),
++    ("python3 $GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py sync-restart", "allow"),
++    ("python3 $GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py sync-restore inbox/sync-conflicts/20261202-153000-v5", "allow"),
++    ("python3 /data/config/opencode/skills/gaussdb-kb/scripts/kb.py sync-check 2>&1", "allow"),
++    ("sudo -n /usr/local/sbin/gsdb-kb-admin status", "deny"),
++    ("/usr/local/sbin/gsdb-kb-admin sync", "deny"),
++    ("sudo -n /usr/local/sbin/gsdb-kb-admin restart-sync; id", "deny"),
++    ("journalctl -u gsdb-statesync", "deny"),
++    ("systemctl restart gsdb-statesync", "deny"),
++])
++def test_the_import_role_runs_the_sync_commands_only_through_kb_py(cmd, want):
++    import podctl
++    rules = podctl.opencode_permissions({"AGENT_ROLE": "kb-import"})["bash"]
++    assert _decides()(rules, cmd) == want, cmd
++
++
++# ---------------------------------------------------------------- 动作本身
++
++def test_status_gives_the_details_with_internals_but_never_the_token(sandbox, status_dir, monkeypatch, capsys):
++    root, data, _units, _up, env = sandbox
++    for i in range(60):
++        (data / "kb" / "cases" / ("n%02d.md" % i)).write_text("x", encoding="utf-8")
++    token = env["GSDB_SANDBOX_TOKEN"]
++    rc, out = _admin(monkeypatch, capsys, "status", journal=["读令牌 %s" % token, "Authorization: Bearer abcdefgh123",
++                                                             "MODEL_API_KEY=sk-secret-1", "连不上状态服务(10.0.0.8:8090)"])
++    assert rc == 0 and out["pending"] == 60 and len(out["pending_files"]) == 60, "状态文件只列 50 个,这里给全"
++    assert out["state_service"] == env["GSDB_STATE_URL"] and out["sync_record"] == fuyao.KB_STATE, "内部地址与目录可以给管理员看"
++    assert out["unit"]["restarts"] == "2" and out["version"] == 0
++    raw = json.dumps(out, ensure_ascii=False)
++    assert token not in raw and "abcdefgh123" not in raw and "sk-secret-1" not in raw
++    assert "10.0.0.8:8090" in raw and "***" in raw
++
++
++def test_sync_publishes_right_away(sandbox, status_dir, monkeypatch, capsys):
++    root, data, _units, _up, _env = sandbox
++    (data / "kb" / "cases" / "now.md").write_text("马上发", encoding="utf-8")
++    rc, out = _admin(monkeypatch, capsys, "sync")
++    assert rc == 0 and out["ok"] is True and out["version"] == 1
++    assert (root / "kb" / "cases" / "now.md").read_text(encoding="utf-8") == "马上发"
++    rc, out = _admin(monkeypatch, capsys, "sync")
++    assert rc == 0 and out["skipped"] == "unchanged" and out["refresh"]["skipped"] == "current"
++
++
++def test_log_returns_the_last_lines_redacted(sandbox, monkeypatch, capsys):
++    rc, out = _admin(monkeypatch, capsys, "log", journal=["a", "password=hunter2", "b"])
++    assert rc == 0 and out["lines"] == ["a", "password=***", "b"] and out["unit"] == fuyao.UNIT_SYNC
++
++
++def test_restart_rebuilds_the_sync_unit(sandbox, monkeypatch, capsys):
++    calls = []
++    monkeypatch.setattr(fuyao, "run_unit", lambda name, argv, **kw: calls.append((name, argv, kw)))
++    monkeypatch.setattr(fuyao, "active", lambda name: True)
++    monkeypatch.setattr(kbadmin.time, "sleep", lambda s: None)
++    rc, out = _admin(monkeypatch, capsys, "restart-sync")
++    assert rc == 0 and out["ok"] is True
++    (name, argv, kw), = calls
++    assert name == fuyao.UNIT_SYNC and argv[-1] == "fuyao-syncloop" and kw["restart"] == "always"
++    assert kw["env_path"] == fuyao.ROOT_ENV, "与启动器同一份 root 环境:不带 agent 给的任何东西"
+diff --git a/docker/tests/test_kbsync_units.py b/docker/tests/test_kbsync_units.py
+new file mode 100644
+index 0000000..dc10434
+--- /dev/null
++++ b/docker/tests/test_kbsync_units.py
+@@ -0,0 +1,797 @@
++"""鲲鹏沙箱(Fuyao 模式)的知识库同步:导入沙箱发布、诊断沙箱拉取,在「第一次发布之后」不能断(1.5.7)。
++
++现场(2026-12-02):导入环境先导入 1 个案例,大盘看得到;之后 3 条条款、9 个案例导入成功,大盘一直停在「案例 1、条款 0」。
++链路:导入沙箱 gsdb-statesync 每 60 秒 kb_publish → 状态服务写 NAS → 诊断沙箱每 60 秒 kb_pull → 大盘读诊断沙箱本地 /data/kb。
++这里对着真的状态服务(临时目录当 NAS 与沙箱本地盘)把会让同步断掉的路径逐条钉住:
++① 独占丢了(另一台沙箱接管本人目录):同步进程不能就此退出 —— 本人目录不再回写,但知识库照常发布 / 拉取;
++② 发布被拒(409,服务端版本比手上的新):自动拉服务端的改动合并后再发,本地改动一个不丢;
++③ 自己的发布其实成功了、只是回包丢了(超时、发布途中沙箱被暂停):不能从此每一轮都 409;
++④ 意外异常(磁盘满、文件名不是 UTF-8 等):记下来、下一轮再试,不让进程崩溃重启死循环;
++⑤ 导入沙箱重启再拉知识库:不覆盖、不吞掉本地还没发布出去的改动;
++⑥ systemd 单元:同步进程不论以什么退出码退出都要被拉起来。
++"""
++import errno
++import json
++import os
++import pathlib
++import sys
++import threading
++import time
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++
++import fuyao  # noqa: E402
++import kbsync  # noqa: E402
++import remotesync as rs  # noqa: E402
++import sbxtoken  # noqa: E402
++import statesvc  # noqa: E402
++
++KEY = b"c" * 32
++OWNER = (os.getuid(), os.getgid())
++
++
++# ---------------------------------------------------------------- 夹具:真的状态服务 + 两位管理员各自的导入沙箱
++
++@pytest.fixture()
++def nas(tmp_path):
++    root = tmp_path / "nas"
++    for rel, text in (("kb/cases/c1.md", "案例一"), ("kb/rules/r.yaml", "- id: R1\n"), ("kb/docsets/G1/a.md", "官方")):
++        (root / rel).parent.mkdir(parents=True, exist_ok=True)
++        (root / rel).write_text(text, encoding="utf-8")
++    svc = statesvc.Service(str(root), KEY, log=lambda m: None)
++    srv = statesvc.ThreadingHTTPServer(("127.0.0.1", 0), statesvc.handler(svc))
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    yield root, "http://127.0.0.1:%d" % srv.server_address[1], tmp_path
++    srv.shutdown()
++    srv.server_close()
++
++
++class Box:
++    """一台导入沙箱的知识库副本:本地目录 + 同步记录 + 客户端。"""
++
++    def __init__(self, base, tmp, name, user):
++        self.client = rs.Client(base, sbxtoken.issue(KEY, "sbx-" + name, user, "kb-import"))
++        self.kb, self.state = tmp / name / "kb", str(tmp / name / "kb-state.json")
++        (tmp / name).mkdir()
++
++    def pull(self):
++        return rs.kb_pull(self.client, str(self.kb), self.state, writable_by=OWNER)
++
++    def publish(self):
++        return rs.kb_publish(self.client, str(self.kb), self.state)
++
++    def write(self, rel, text):
++        p = self.kb / rel
++        p.parent.mkdir(parents=True, exist_ok=True)
++        p.write_text(text, encoding="utf-8")
++        st = p.stat()                                    # 同一秒内改两次,修改时间也要不同(按大小与时间比改动)
++        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
++
++    def read(self, rel):
++        return (self.kb / rel).read_text(encoding="utf-8")
++
++
++def _nas(root, rel):
++    p = root / "kb" / rel
++    return p.read_text(encoding="utf-8") if p.exists() else None
++
++
++# ---------------------------------------------------------------- ② 409:别的管理员先发布了
++
++def test_a_stale_publish_merges_the_server_changes_and_loses_nothing(nas):
++    root, base, tmp = nas
++    a, b = Box(base, tmp, "a", "u2001"), Box(base, tmp, "b", "u2002")
++    a.pull(), b.pull()
++    a.write("cases/a.md", "管理员甲的案例")
++    assert a.publish()["version"] == 1
++    b.write("cases/b.md", "管理员乙的案例")
++    b.write("rules/r2.yaml", "- id: R2\n")
++    out = b.publish()
++    for _ in range(3):                                   # 现状:之后每一轮都是 409,重建沙箱之前不会好
++        if out.get("version"):
++            break
++        out = b.publish()
++    assert out.get("version") == 2, "409 之后要自动合并再发布:%s" % out
++    assert _nas(root, "cases/a.md") == "管理员甲的案例" and _nas(root, "cases/b.md") == "管理员乙的案例"
++    assert _nas(root, "rules/r2.yaml") == "- id: R2\n"
++    assert b.read("cases/a.md") == "管理员甲的案例", "服务端的新内容合并进本地"
++
++
++def test_both_sides_changed_the_same_file_local_wins_and_the_server_copy_is_kept(nas):
++    root, base, tmp = nas
++    a, b = Box(base, tmp, "a", "u2001"), Box(base, tmp, "b", "u2002")
++    a.pull(), b.pull()
++    a.write("cases/c1.md", "甲改过的案例一")
++    a.publish()
++    b.write("cases/c1.md", "乙改过的案例一")
++    out = b.publish()
++    out = out if out.get("version") else b.publish()
++    assert out.get("version") == 2, out
++    assert _nas(root, "cases/c1.md") == "乙改过的案例一", "本地改动优先(这台沙箱刚导入、validate 过的那份)"
++    kept = [p for p in (root / "kb" / "inbox" / "sync-conflicts").rglob("c1.md")]
++    assert kept and kept[0].read_text(encoding="utf-8") == "甲改过的案例一", "服务端那份另存,不丢"
++
++
++# ---------------------------------------------------------------- ③ 发布成功、回包丢了
++
++def test_a_publish_whose_reply_was_lost_does_not_leave_the_sandbox_stale_forever(nas, monkeypatch):
++    root, base, tmp = nas
++    a = Box(base, tmp, "a", "u2001")
++    a.pull()
++    a.write("cases/a.md", "第一批")
++    real = rs.Client.upload
++    lost = {"n": 1}
++
++    def upload_then_drop(self, *args, **kw):
++        got = real(self, *args, **kw)                    # 服务端已经写好、版本已经 +1
++        if lost["n"]:
++            lost["n"] -= 1
++            raise rs.StateError("连不上状态服务:读应答超时")
++        return got
++    monkeypatch.setattr(rs.Client, "upload", upload_then_drop)
++    with pytest.raises(rs.StateError):
++        a.publish()
++    a.write("cases/b.md", "第二批")
++    out = a.publish()
++    out = out if out.get("version") else a.publish()
++    assert out.get("version") == 2, "自己的上一次发布其实成功了:不能从此每一轮都 409(%s)" % out
++    assert _nas(root, "cases/b.md") == "第二批"
++
++
++# ---------------------------------------------------------------- ⑤ 导入沙箱重启再拉知识库
++
++def test_a_restart_pull_neither_overwrites_nor_swallows_unpublished_local_changes(nas):
++    root, base, tmp = nas
++    a, b = Box(base, tmp, "a", "u2001"), Box(base, tmp, "b", "u2002")
++    a.pull(), b.pull()
++    a.write("cases/c1.md", "甲改过、还没发布")
++    a.write("cases/a.md", "甲新导入、还没发布")
++    (a.kb / rs.KB_LOCK).write_text("busy")               # 正在导入:这一轮不发布
++    got = a.publish()
++    assert (got["skipped"], got["pending"], got["pending_files"]) == ("locked", 2, ["cases/a.md", "cases/c1.md"]), \
++        "正在导入:不发,但说得出还有哪几个改动没发"
++    (a.kb / rs.KB_LOCK).unlink()
++    b.write("cases/c1.md", "乙改过的案例一")
++    b.write("cases/b.md", "乙的案例")
++    assert b.publish()["version"] == 1
++    a.pull()                                             # 导入沙箱重启:启动器照常拉一次
++    assert a.read("cases/c1.md") == "甲改过、还没发布", "本地还没发布的改动不能被服务端那份盖掉"
++    assert a.read("cases/b.md") == "乙的案例"
++    out = a.publish()
++    out = out if out.get("version") else a.publish()
++    assert out.get("version") == 2 and _nas(root, "cases/a.md") == "甲新导入、还没发布", \
++        "重拉之后,本地新导入的仍然要发布出去(现状:被记成「已同步」,再也不发)"
++    assert _nas(root, "cases/c1.md") == "甲改过、还没发布"
++
++
++# ---------------------------------------------------------------- ④ 意外异常
++
++def test_a_file_name_that_is_not_utf8_does_not_block_every_later_publish(nas, monkeypatch):
++    """Linux 上文件名可以是任意字节(GBK 名字的压缩包解出来就是这样);json 编码时崩溃,之后每一轮都崩。"""
++    root, base, tmp = nas
++    a = Box(base, tmp, "a", "u2001")
++    a.pull()
++    a.write("cases/a.md", "正常的案例")
++    real = rs.treetar.manifest
++
++    def with_a_bad_name(fd, **kw):
++        out = real(fd, **kw)
++        if kw.get("skip") is kbsync._kb_skip:            # 只给沙箱这一侧的扫描加(状态服务在同一个进程里)
++            out["inbox/uploads/\udcb9\udce6\udcb7\udcb6.md"] = [3, 1]
++        return out
++    monkeypatch.setattr(rs.treetar, "manifest", with_a_bad_name)
++    out = a.publish()
++    assert out.get("version") == 1 and _nas(root, "cases/a.md") == "正常的案例", out
++    assert out["skipped_names"] == 1, "跳过的要说出来(状态文件与 kb.py health 据此提示改名)"
++
++
++# ---------------------------------------------------------------- 同步进程本身(fuyao.syncloop)
++
++@pytest.fixture()
++def sandbox(nas, monkeypatch):
++    root, base, tmp = nas
++    data, run, var = tmp / "data", tmp / "run", tmp / "var"
++    data.mkdir()
++    var.mkdir()
++    for name, val in (("DATA", data), ("ME", data / "me"), ("KB", data / "kb"), ("RUN", run),
++                      ("TOKEN_FILE", run / "sandbox-token"), ("ROOT_ENV", run / "root.env"),
++                      ("AGENT_ENV", run / "agent.env"), ("VAR", var), ("KB_STATE", var / "kb-state.json"),
++                      ("RESERVE", var / "disk-reserve")):
++        monkeypatch.setattr(fuyao, name, str(val))
++    import syncstatus
++    monkeypatch.setattr(syncstatus, "DIR", str(tmp / "run-status"))   # 状态文件只写进临时目录
++    units, up = [], {"v": False}
++
++    def run_unit(name, argv, env_path=None, uid=None, gid=None, restart="on-failure", workdir="/data"):
++        units.append((name, restart))
++        up["v"] = up["v"] or name == fuyao.UNIT_AGENT
++    monkeypatch.setattr(fuyao, "run_unit", run_unit)
++    monkeypatch.setattr(fuyao, "active", lambda name: up["v"])
++    monkeypatch.setattr(fuyao, "healthy", lambda pw, timeout=3.0: up["v"])
++    env = {"GSDB_USER_ID": "u2001", "GSDB_KIND": "kb-import", "GSDB_SANDBOX_ID": "sbx-1",
++           "GSDB_SANDBOX_TOKEN": sbxtoken.issue(KEY, "sbx-1", "u2001", "kb-import"),
++           "GSDB_STATE_URL": base, "GSDB_CREDPROXY_URL": "http://10.0.0.9:8091", "OPENCODE_SERVER_PASSWORD": "pw",
++           "GSDB_AGENT_UID": str(OWNER[0]), "GSDB_AGENT_GID": str(OWNER[1]), "MODEL_ID": "m1"}
++    assert fuyao.start(env) == 0
++    _BASES[str(root)] = base
++    yield root, data, units, up, env
++
++
++_BASES: dict = {}
++
++
++def sandbox_base(root):
++    return _BASES[str(root)]
++
++
++class _Stop(Exception):
++    pass
++
++
++def _run_ticks(monkeypatch, n):
++    """真跑 syncloop(不是 once):假时钟每拍走 61 秒(每拍都到续独占、回写、知识库的点),n 拍后抛 _Stop 收场。"""
++    clock = {"t": time.time(), "n": 0}
++
++    class FakeTime:
++        @staticmethod
++        def time():
++            return clock["t"]
++
++        @staticmethod
++        def sleep(_s):
++            clock["n"] += 1
++            clock["t"] += 61
++            if clock["n"] >= n:
++                raise _Stop
++
++    monkeypatch.setattr(fuyao, "time", FakeTime)
++    try:
++        rc = fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV))
++    except _Stop:
++        return "还在跑"
++    except Exception as exc:                             # noqa: BLE001 —— 进程崩溃(systemd 每 3 秒拉起一次)
++        return "崩溃了(%s: %s)" % (type(exc).__name__, exc)
++    return "退出了(退出码 %r)" % rc
++
++
++def test_the_sync_unit_is_restarted_whatever_it_exits_with(sandbox):
++    _root, _data, units, _up, _env = sandbox
++    assert dict(units)[fuyao.UNIT_SYNC] == "always", "Restart=on-failure 时以 0 退出就再也不会被拉起"
++
++
++def test_losing_the_lease_stops_state_writeback_but_not_the_knowledge_base(sandbox, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    (root / "admins" / "u2001" / ".owner").write_text(json.dumps({"pod": "sbx/sbx-2", "ts": time.time() + 3600}))
++    (data / "kb" / "cases" / "c9.md").write_text("独占丢了之后导入的案例", encoding="utf-8")
++    (data / "me" / "workspace").mkdir(parents=True, exist_ok=True)
++    (data / "me" / "workspace" / "w.txt").write_text("本地对话产物")
++    assert _run_ticks(monkeypatch, 3) == "还在跑", "独占丢了也不能让同步进程退出"
++    assert _nas(root, "cases/c9.md") == "独占丢了之后导入的案例", "知识库与本人目录的独占无关,照常发布"
++    assert not (root / "admins" / "u2001" / "workspace" / "w.txt").exists(), "本人目录不再回写(不拿旧副本盖别人的)"
++
++
++def test_an_unexpected_error_is_retried_next_round_instead_of_crashing(sandbox, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    (data / "kb" / "cases" / "c9.md").write_text("磁盘满过一次之后的案例", encoding="utf-8")
++    real, calls = rs.kb_publish, {"n": 0}
++
++    def flaky(*a, **kw):
++        calls["n"] += 1
++        if calls["n"] == 1:
++            raise OSError(errno.ENOSPC, "No space left on device")
++        return real(*a, **kw)
++    monkeypatch.setattr(fuyao.rs, "kb_publish", flaky)
++    assert _run_ticks(monkeypatch, 3) == "还在跑"
++    assert _nas(root, "cases/c9.md") == "磁盘满过一次之后的案例"
++
++
++# ---------------------------------------------------------------- 合并规则的其余几种情形
++
++def test_merge_rules_for_deletions(nas):
++    """本地删了、服务端改了 → 本地优先(删),服务端那份另存;服务端删了、本地改了 → 保留本地;服务端删了、本地没动 → 本地也删。"""
++    root, base, tmp = nas
++    for rel in ("cases/x.md", "cases/y.md", "cases/z.md"):
++        (root / "kb" / rel).write_text("原样 " + rel, encoding="utf-8")
++    a, b = Box(base, tmp, "a", "u2001"), Box(base, tmp, "b", "u2002")
++    a.pull(), b.pull()
++    a.write("cases/x.md", "甲改了 x")
++    (a.kb / "cases" / "y.md").unlink()
++    (a.kb / "cases" / "z.md").unlink()
++    a.publish()
++    (b.kb / "cases" / "x.md").unlink()                   # 乙删了甲改过的 x
++    b.write("cases/y.md", "乙改了甲删掉的 y")
++    out = b.publish()
++    assert out["version"] == 2 and out["merged"] == 1, out
++    assert _nas(root, "cases/x.md") is None and _nas(root, "cases/y.md") == "乙改了甲删掉的 y"
++    assert not (b.kb / "cases" / "z.md").exists(), "服务端删了、本地没动:本地也删"
++    kept = list((root / "kb" / "inbox" / "sync-conflicts").rglob("x.md"))
++    assert kept and kept[0].read_text(encoding="utf-8") == "甲改了 x", "本地删掉的那份,服务端改过的内容另存"
++    assert out["conflicts"] == ["cases/x.md"] and out["conflict_dir"].startswith("inbox/sync-conflicts/")
++
++
++def test_a_lost_reply_is_not_reported_as_a_conflict(nas, monkeypatch):
++    root, base, tmp = nas
++    a = Box(base, tmp, "a", "u2001")
++    a.pull()
++    a.write("cases/a.md", "第一批")
++    real = rs.Client.upload
++    monkeypatch.setattr(rs.Client, "upload", lambda self, *x, **k: (real(self, *x, **k), (_ for _ in ()).throw(
++        rs.StateError("读应答超时")))[0])
++    with pytest.raises(rs.StateError):
++        a.publish()
++    monkeypatch.setattr(rs.Client, "upload", real)
++    out = a.publish()
++    assert out.get("merged") == 1 and out.get("conflicts") == [], out
++    cdir = a.kb / "inbox" / "sync-conflicts"
++    assert not cdir.exists() or not any(cdir.iterdir()), "自己发上去的,不另存副本"
++
++
++def test_publishing_is_one_process_at_a_time(nas):
++    import fcntl
++    _root, base, tmp = nas
++    a = Box(base, tmp, "a", "u2001")
++    a.pull()
++    a.write("cases/a.md", "x")
++    fd = os.open(str(tmp / "a" / kbsync.PUBLISH_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
++    try:
++        fcntl.flock(fd, fcntl.LOCK_EX)                     # 收尾(fuyao-stop)正在发
++        assert a.publish() == {"skipped": "busy"}
++    finally:
++        os.close(fd)
++    assert a.publish()["version"] == 1
++
++
++def test_merging_waits_for_a_running_import_but_takes_over_a_dead_lock(nas):
++    root, base, tmp = nas
++    a, b = Box(base, tmp, "a", "u2001"), Box(base, tmp, "b", "u2002")
++    a.pull(), b.pull()
++    a.write("cases/a.md", "甲")
++    a.publish()
++    b.write("cases/b.md", "乙")
++    lock = b.kb / rs.KB_LOCK
++    lock.write_text('{"owner": "kb.py", "ts": 0}')
++    assert b.publish()["skipped"] == "locked", "正在导入:不发、也不往库里合并"
++    old = time.time() - kbsync.KB_LOCK_STALE_S - 60
++    os.utime(lock, (old, old))                             # 导入命令早就死了,锁留了下来
++    out = b.publish()
++    assert out["version"] == 2 and not lock.exists(), "过期的锁:接管,合并、发布,用完删掉"
++    assert _nas(root, "cases/b.md") == "乙" and b.read("cases/a.md") == "甲"
++
++
++def test_one_unwritable_file_does_not_block_the_rest_of_a_pull(nas):
++    root, base, tmp = nas
++    (root / "kb" / "cases" / "c2.md").write_text("案例二", encoding="utf-8")
++    d = Box(base, tmp, "d", "u1001")
++    d.client = rs.Client(base, sbxtoken.issue(KEY, "sbx-d", "u1001", "runtime"))
++    (d.kb / "cases" / "c1.md").mkdir(parents=True)        # 本地同名的是个目录:这个文件写不进去
++    out = rs.kb_pull(d.client, str(d.kb), d.state)
++    assert out["failed"] == 1 and "cases/c1.md" in out["errors"][0] and d.read("cases/c2.md") == "案例二"
++    (d.kb / "cases" / "c1.md").rmdir()
++    out = rs.kb_pull(d.client, str(d.kb), d.state)
++    assert out["fetched"] == 1 and out["failed"] == 0 and d.read("cases/c1.md") == "案例一", "没写成的下一轮再拉"
++
++
++def test_the_manifest_says_when_the_kb_was_last_published(nas):
++    root, base, tmp = nas
++    a = Box(base, tmp, "a", "u2001")
++    a.pull()
++    a.write("cases/a.md", "x")
++    before = time.time()
++    a.publish()
++    man = a.client.get_json("/v1/kb/manifest")[1]
++    assert man["version"] == 1 and before - 2 <= man["published_at"] <= time.time() + 2
++
++
++# ---------------------------------------------------------------- 收尾:没发布成不让删
++
++def test_stop_reports_failure_while_kb_changes_are_unpublished(sandbox, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    monkeypatch.setattr(fuyao, "PODCTL", ["true"])
++    monkeypatch.setattr(fuyao, "STOP_PUBLISH_WAIT_S", 0)
++    (data / "kb" / "cases" / "c9.md").write_text("还没发布", encoding="utf-8")
++    (data / "kb" / rs.KB_LOCK).write_text("{}")             # 正在导入(锁是新的)
++    assert fuyao.stop() == 1, "知识库还有改动没发出去:收尾记为失败,网关不删这台沙箱"
++    assert _nas(root, "cases/c9.md") is None
++    (data / "kb" / rs.KB_LOCK).unlink()
++    assert fuyao.stop() == 0 and _nas(root, "cases/c9.md") == "还没发布"
++
++
++# ---------------------------------------------------------------- 状态文件(C)
++
++@pytest.fixture()
++def status_dir(tmp_path, monkeypatch):
++    import syncstatus
++    d = tmp_path / "run-status"
++    monkeypatch.setattr(syncstatus, "DIR", str(d))           # sandbox 夹具也指到这里(同一个 tmp_path)
++    return d
++
++
++def _status(d):
++    return json.loads((d / "kb-sync.json").read_text(encoding="utf-8"))
++
++
++def test_the_loop_writes_a_status_file_the_agent_can_read_without_secrets(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, env = sandbox
++    (data / "kb" / "cases" / "c9.md").write_text("新案例", encoding="utf-8")
++    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
++    st = _status(status_dir)
++    assert st["kind"] == "kb-import" and st["kb"]["result"] == "published" and st["kb"]["version"] == 1
++    assert st["kb"]["pending"] == 0 and st["lease"] == "held" and st["kb"]["last_ok_at"] > 0
++    assert oct((status_dir / "kb-sync.json").stat().st_mode & 0o777) == "0o644"
++    raw = (status_dir / "kb-sync.json").read_text(encoding="utf-8")
++    for secret in (env["GSDB_SANDBOX_TOKEN"], env["GSDB_STATE_URL"], "127.0.0.1", "/var/lib"):
++        assert secret not in raw
++    assert fuyao.agent_env(env, "kb-import")["GSDB_KB_SYNC_STATUS"] == str(status_dir / "kb-sync.json")
++
++
++def test_failures_and_lease_loss_show_up_in_plain_words(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    (data / "kb" / "cases" / "c9.md").write_text("新案例", encoding="utf-8")
++    monkeypatch.setattr(fuyao.rs, "kb_publish", lambda *a, **k: (_ for _ in ()).throw(
++        rs.StateError("连不上状态服务(10.0.0.8:8090):Connection refused", brief="连不上状态服务")))
++    (root / "admins" / "u2001" / ".owner").write_text(json.dumps({"pod": "sbx/sbx-2", "ts": time.time() + 3600}))
++    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
++    st = _status(status_dir)
++    assert st["kb"]["result"] == "failed" and st["kb"]["error"] == "连不上状态服务" and st["kb"]["fails"] == 1
++    assert st["lease"] == "lost"
++    assert "10.0.0.8" not in json.dumps(st, ensure_ascii=False) and "8090" not in json.dumps(st, ensure_ascii=False)
++
++
++def test_the_agent_side_reads_what_the_root_side_writes(status_dir):
++    import syncstatus
++    sys.path.insert(0, str(_ROOT / "agent"))
++    from common.kb import syncstatus as reader
++    s = syncstatus.Status("runtime", log=lambda m: None)
++    s.kb_done("pull", {"version": 7, "fetched": 2, "removed": 0, "failed": 0, "published_at": time.time() - 30})
++    assert s.write()
++    st = reader.load(str(status_dir / "kb-sync.json"))
++    line = reader.health_lines(st)[0]
++    assert line.startswith("知识库同步") and "v7" in line and "知识库最近发布" in line
++    assert reader.dashboard(st)["ok"] is True and reader.dashboard(st)["hint"] == ""
++
++
++def test_the_dashboard_catalog_carries_update_time_and_sync_state(tmp_path, status_dir, monkeypatch):
++    import kbcatalog
++    import syncstatus
++    kb = tmp_path / "dkb"
++    (kb / "cases").mkdir(parents=True)
++    (kb / "cases" / "C1.md").write_text("---\nid: C1\ntitle: 锁等待\n---\n", encoding="utf-8")
++    cached = kbcatalog.Cached(kb)
++    monkeypatch.delenv(syncstatus.ENV, raising=False)
++    plain = kbcatalog.with_sync(cached.get())
++    assert plain["updated_at"] and "sync" not in plain, "K8s 部署没有状态文件:只有「最近更新」"
++    s = syncstatus.Status("runtime", log=lambda m: None)
++    s.kb_failed("pull", rs.StateError("连不上状态服务(10.0.0.8:8090)", brief="连不上状态服务"))
++    s.data = dict(s.data, kb=dict(s.data["kb"], last_ok_at=time.time() - 3600, version=1))
++    s.write()
++    monkeypatch.setenv(syncstatus.ENV, str(status_dir / "kb-sync.json"))
++    got = kbcatalog.with_sync(cached.get())
++    assert got["sync"]["ok"] is False and "连不上状态服务" in got["sync"]["hint"] and "8090" not in got["sync"]["hint"]
++    assert "sync" not in cached.get(), "同步状态每次现读,不进目录缓存"
++
++
++# ---------------------------------------------------------------- 现场时间线(2026-12-02 状态服务日志)
++
++def _step(box, writes=(), deletes=()):
++    for rel in writes:
++        gen = rel == kbsync.L0_FILE or rel.startswith("topics/")
++        box.write(rel, ("%s\n" % kbsync.GENERATED_MARK if gen else "") + "%s 写的 %s @%f" % (box.kb.parent.name, rel,
++                                                                                             time.time()))
++    for rel in deletes:
++        (box.kb / rel).unlink()
++    return box.publish()
++
++
++def test_field_timeline_two_admins_alternating_lose_nothing(nas):
++    """u0002 发 v1–v3 → u0099 在 v3 时拉取、连发 v4–v9(有删除)→ u0002 本地新增 rules/ 与 9 个案例,
++    现场从这里起每一轮 409 → 修复后:合并再发,NAS 上两人的内容都在;反过来 u0099 再发也一样。"""
++    root, base, tmp = nas
++    for rel in ("cases/c1.md", "rules/r.yaml"):
++        (root / "kb" / rel).unlink()
++    (root / "kb" / "rules").rmdir()
++    a, b = Box(base, tmp, "u0002", "u0002"), Box(base, tmp, "u0099", "u0099")
++    a.pull()
++    assert [_step(a, [w])["version"] for w in ("cases/C-0001.md", "index/state.json", kbsync.L0_FILE)] == [1, 2, 3]
++    b.pull()
++    wiki = lambda p, n: ["wiki/%s%02d.md" % (p, i) for i in range(1, n + 1)]          # noqa: E731
++    plan = [(wiki("w", 4) + ["topics/lock.md", "index/state.json"], []),
++            (["wiki/w05.md", "index/store.sqlite", kbsync.L0_FILE], []),
++            (["wiki/w06.md", "index/state.json"], []),
++            (["wiki/w07.md", "topics/lock.md", kbsync.L0_FILE], []),
++            (wiki("x", 20) + ["index/state.json", kbsync.L0_FILE], wiki("w", 6)),
++            (wiki("y", 18) + ["index/state.json", "topics/lock.md"], wiki("x", 3))]
++    got = [_step(b, w, d) for w, d in plan]
++    assert [(o["version"], o["published"], o["removed"]) for o in got] == \
++        [(4, 6, 0), (5, 3, 0), (6, 2, 0), (7, 3, 0), (8, 22, 6), (9, 20, 3)], "与现场日志同一个形状"
++    out = _step(a, ["rules/sec.yaml"] + ["cases/C-%04d.md" % i for i in range(2, 11)]
++                + ["index/state.json", "index/store.sqlite", kbsync.L0_FILE, "topics/lock.md"])
++    assert out["version"] == 10 and out["merged"] == 1 and out["reindex"] is True, out
++    nas_cases = sorted(p.name for p in (root / "kb" / "cases").iterdir())
++    assert nas_cases == ["C-%04d.md" % i for i in range(1, 11)], "u0002 的 10 个案例都上去了"
++    assert (root / "kb" / "rules" / "sec.yaml").exists(), "u0002 的条款文件上去了"
++    live = {"wiki/w07.md"} | set(wiki("x", 20)[3:]) | set(wiki("y", 18))
++    assert {"wiki/" + p.name for p in (root / "kb" / "wiki").iterdir()} == live, "u0099 发布的都在,它删掉的不复活"
++    assert "u0002 写的" in _nas(root, kbsync.L0_FILE), "索引产物两边都改过:留本地的,等重建索引"
++    assert out["conflicts"] == [] and not (root / "kb" / "inbox" / "sync-conflicts").exists(), "索引产物不另存副本"
++    assert (a.kb / "wiki" / "y18.md").exists(), "合并后 u0002 本地也有 u0099 的内容(重建索引时一并算进去)"
++    # 反过来:u0099 手上还是 v9,再发一条
++    out = _step(b, ["wiki/z01.md"])
++    assert out["version"] == 11 and out["merged"] == 1, out
++    assert sorted(p.name for p in (root / "kb" / "cases").iterdir()) == nas_cases and (root / "kb" / "rules" / "sec.yaml").exists()
++    assert _nas(root, "wiki/z01.md") and (b.kb / "cases" / "C-0010.md").exists()
++
++
++def test_derived_file_names_match_what_kb_index_writes():
++    sys.path.insert(0, str(_ROOT / "agent"))
++    from common.kb import layers
++    assert kbsync.L0_FILE == layers.L0_FILE and kbsync.GENERATED_MARK == layers.GENERATED_MARK
++
++
++def test_a_hand_written_topic_page_is_content_not_an_index_product(nas):
++    root, base, tmp = nas
++    a, b = Box(base, tmp, "a", "u2001"), Box(base, tmp, "b", "u2002")
++    a.pull(), b.pull()
++    a.write("topics/手写说明.md", "甲手写的专题说明")
++    a.publish()
++    b.write("topics/手写说明.md", "乙手写的专题说明")
++    out = b.publish()
++    assert out["conflicts"] == ["topics/手写说明.md"], "手写的(没有生成标记)照常按冲突处理、另存服务端那份"
++
++
++def test_an_import_sandbox_with_nothing_to_publish_takes_in_what_others_published(nas):
++    root, base, tmp = nas
++    a, b = Box(base, tmp, "a", "u2001"), Box(base, tmp, "b", "u2002")
++    a.pull(), b.pull()
++    b.write("cases/b.md", "乙的案例")
++    b.publish()
++    assert a.publish()["skipped"] == "unchanged"
++    out = rs.kb_refresh(a.client, str(a.kb), a.state)
++    assert out["version"] == 1 and out["fetched"] == 1 and out["reindex"] is True and a.read("cases/b.md") == "乙的案例"
++    cur = rs.kb_refresh(a.client, str(a.kb), a.state)
++    assert (cur["skipped"], cur["version"], cur["server"]["recent"][-1]["user"]) == ("current", 1, "u2002"), \
++        "没变也带回已发布那份的摘要:谁发布到了第几版"
++    (a.kb / rs.KB_LOCK).write_text("{}")
++    b.write("cases/b2.md", "乙的第二个")
++    b.publish()
++    assert rs.kb_refresh(a.client, str(a.kb), a.state) == {"skipped": "locked"}, "正在导入:不往库里塞东西"
++
++
++def test_the_loop_refreshes_and_flags_a_reindex(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    other = Box(base=sandbox_base(root), tmp=root.parent, name="other", user="u2002")
++    other.pull()
++    other.write("cases/o.md", "另一位的案例")
++    other.publish()
++    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
++    assert (data / "kb" / "cases" / "o.md").read_text(encoding="utf-8") == "另一位的案例"
++    st = _status(status_dir)
++    assert st["kb"]["result"] == "refreshed" and st["kb"]["version"] == 1 and st["kb"]["reindex_since"] > 0
++    sys.path.insert(0, str(_ROOT / "agent"))
++    from common.kb import syncstatus as reader
++    lines = reader.health_lines(st, data / "kb")
++    assert any(ln.startswith("检索索引") and "kb.py index" in ln for ln in lines)
++    (data / "kb" / "index").mkdir(exist_ok=True)
++    (data / "kb" / "index" / "state.json").write_text("{}")   # 重建过索引
++    assert not any(ln.startswith("检索索引") for ln in reader.health_lines(st, data / "kb"))
++
++
++# ---------------------------------------------------------------- 升级前救出旧沙箱的改动,升级后并进新沙箱
++
++def _load_rescue_script():
++    import importlib.util
++    spec = importlib.util.spec_from_file_location("kb_rescue_save", _ROOT / "scripts" / "fuyao-kb-rescue-save.py")
++    mod = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(mod)
++    return mod
++
++
++def test_field_rescue_saves_the_stuck_sandbox_and_a_new_sandbox_takes_it_in(nas):
++    """现场升级步骤的演练:旧沙箱(卡在 v3)存包 → 旧沙箱删掉 → 新沙箱拉到 v9 → 并进包 → 发布,两人的内容都在。
++    不是把旧目录整份拷回来:经 tar 一来一回修改时间会变,所有文件都会被当成本地改过,旧版本会盖掉别人更新过的文件。"""
++    root, base, tmp = nas
++    a, b = Box(base, tmp, "old", "u0002"), Box(base, tmp, "u0099", "u0099")
++    a.pull()
++    _step(a, ["cases/C-0001.md"])
++    b.pull()
++    _step(b, ["wiki/w01.md", "cases/c1.md", kbsync.L0_FILE])        # 乙改了甲也会改的 c1
++    _step(b, ["wiki/w02.md"], ["wiki/w01.md"])
++    a.write("cases/c1.md", "甲改过的案例一")
++    for i in range(2, 11):
++        a.write("cases/C-%04d.md" % i, "甲的案例 %d" % i)
++    a.write("rules/sec.yaml", "- id: GS-SEC-001\n- id: GS-SEC-002\n- id: GS-SEC-003\n")
++    (a.kb / "rules" / "r.yaml").unlink()                         # 甲删掉的,乙没动过
++    a.write(kbsync.L0_FILE, kbsync.GENERATED_MARK + "\n甲的总索引")
++    out_dir = tmp / "old-me-backup"
++    got = _load_rescue_script().save(str(a.kb), a.state, str(out_dir))
++    assert "cases/C-0010.md" in got["changed"] and got["deleted"] == ["rules/r.yaml"] and got["version"] == 1
++    bundle = got["bundle"]
++    assert bundle.endswith(".tar.gz") and os.path.getsize(bundle) > 0
++    new = Box(base, tmp, "new", "u0002")                         # 升级后:同一位管理员的新导入沙箱
++    new.pull()
++    out = kbsync.restore_bundle(str(new.kb), new.state, bundle)
++    assert out["applied"] == 11 and out["deleted"] == 1 and out["conflicts"] == ["cases/c1.md"], out   # c1 + 9 个案例 + 条款
++    assert out["skipped_derived"] >= 1, "索引产物不恢复"
++    pub = new.publish()
++    assert pub["version"] == 4 and pub["reindex_since"], pub
++    assert sorted(p.name for p in (root / "kb" / "cases").iterdir()) == sorted(
++        ["c1.md"] + ["C-%04d.md" % i for i in range(1, 11)])
++    assert _nas(root, "cases/c1.md") == "甲改过的案例一", "本地优先"
++    kept = list((root / "kb" / "inbox" / "sync-conflicts").rglob("c1.md"))
++    assert kept and "u0099 写的" in kept[0].read_text(encoding="utf-8"), "乙改的那份另存,不丢"
++    assert _nas(root, "wiki/w02.md") and _nas(root, "wiki/w01.md") is None, "乙的内容在,乙删掉的不复活"
++    assert _nas(root, "rules/sec.yaml") and _nas(root, "rules/r.yaml") is None
++    assert "甲的总索引" not in _nas(root, kbsync.L0_FILE), "旧沙箱的索引产物没有盖上去"
++
++
++def test_restore_refuses_while_an_import_is_running_and_changes_nothing(nas):
++    root, base, tmp = nas
++    a = Box(base, tmp, "old", "u0002")
++    a.pull()
++    a.write("cases/x.md", "x")
++    bundle = _load_rescue_script().save(str(a.kb), a.state, str(tmp / "bk"))["bundle"]
++    new = Box(base, tmp, "new", "u0002")
++    new.pull()
++    (new.kb / rs.KB_LOCK).write_text("{}")
++    with pytest.raises(rs.StateError):
++        kbsync.restore_bundle(str(new.kb), new.state, bundle, wait_s=0)
++    assert not (new.kb / "cases" / "x.md").exists()
++
++
++# ---------------------------------------------------------------- kb.py sync-check / sync-now 对着真跑的后台同步
++
++def _check(kb_dir, status_dir, readonly=False, me="u2001"):
++    sys.path.insert(0, str(_ROOT / "agent"))
++    from common.kb import syncstatus as reader
++    from common.kb import synccheck
++    os.environ["GSDB_USER_ID"] = me
++    try:
++        code, lines = synccheck.run(pathlib.Path(kb_dir), readonly=readonly, st=reader.load(str(status_dir / "kb-sync.json")),
++                                    mode="fuyao")
++    finally:
++        del os.environ["GSDB_USER_ID"]
++    text = "\n".join(lines)
++    for bad in ("127.0.0.1", "8090", "/v1/", "/var/lib", "Bearer"):
++        assert bad not in text, text
++    return code, text, text[text.index("== 结论"):]
++
++
++def _once():
++    return fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True)
++
++
++def test_sync_check_explains_a_publish_that_keeps_losing_to_another_admin(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    other = Box(sandbox_base(root), root.parent, "u0099", "u0099")
++    other.pull()
++    real_merge = kbsync._merge
++
++    def merge_then_other_publishes(*a, **k):                # 另一位正连着发布:每次合并完,他又发了一版
++        got = real_merge(*a, **k)
++        _step(other, ["wiki/w%d.md" % time.time_ns()])
++        return got
++    monkeypatch.setattr(kbsync, "_merge", merge_then_other_publishes)
++    monkeypatch.setattr(kbsync, "PUBLISH_TRIES", 1)
++    _step(other, ["wiki/first.md"])
++    (data / "kb" / "cases" / "mine.md").write_text("本沙箱导入的案例", encoding="utf-8")
++    assert _once() == 0
++    code, text, concl = _check(data / "kb", status_dir)
++    assert code == 2 and "u0099 → v2" in text and "cases/mine.md" in text
++    assert "问题出在:发布" in concl and "u0099" in concl and "自动再合并" in concl
++    monkeypatch.setattr(kbsync, "_merge", real_merge)
++    monkeypatch.setattr(kbsync, "PUBLISH_TRIES", 3)
++    assert _once() == 0
++    code, text, concl = _check(data / "kb", status_dir)
++    assert "问题出在" not in concl and "导入环境这一侧没有问题" in concl and _nas(root, "cases/mine.md") == "本沙箱导入的案例"
++
++
++def test_sync_check_explains_a_lost_receipt_and_it_recovers(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    (data / "kb" / "cases" / "c9.md").write_text("新案例", encoding="utf-8")
++    real = rs.Client.upload
++
++    def drop_reply(self, *a, **k):
++        real(self, *a, **k)
++        raise rs.StateError("读应答超时", brief="连不上状态服务")
++    monkeypatch.setattr(rs.Client, "upload", drop_reply)
++    assert _once() == 0
++    code, text, concl = _check(data / "kb", status_dir)
++    assert code == 2 and "连不上状态服务" in concl and "每分钟自动重试" in concl and "cases/c9.md" in text
++    monkeypatch.setattr(rs.Client, "upload", real)
++    assert _once() == 0
++    code, _t, concl = _check(data / "kb", status_dir)
++    assert "问题出在" not in concl and "都已发布(v1" in concl, "回执丢了的那次其实发上去了:合并时认出来,不重复、不冲突"
++    assert "cases/c1.md" in concl or "大盘少的" in concl, "夹具里的 c1.md 不是合法案例:如实列在「大盘少的」里"
++
++
++def test_sync_check_spots_a_stopped_sync_process(sandbox, status_dir):
++    _root, data, _units, _up, _env = sandbox
++    assert _once() == 0
++    st = _status(status_dir)
++    (status_dir / "kb-sync.json").write_text(json.dumps(dict(st, updated_at=time.time() - 1800)), encoding="utf-8")
++    code, text, concl = _check(data / "kb", status_dir)
++    assert code == 2 and "问题出在:后台同步服务" in concl and "30 分钟" in text
++
++
++def test_sync_now_is_picked_up_at_once_and_reported(sandbox, status_dir, monkeypatch):
++    root, data, _units, _up, _env = sandbox
++    sys.path.insert(0, str(_ROOT / "agent"))
++    from common.kb import synccheck
++    env = fuyao.agent_env(fuyao.read_env_file(fuyao.ROOT_ENV), "kb-import")
++    assert env["GSDB_KB_SYNC_REQUEST"] == str(data / ".kb-sync-now")
++    monkeypatch.setenv("GSDB_KB_SYNC_REQUEST", env["GSDB_KB_SYNC_REQUEST"])
++    monkeypatch.setenv("GSDB_KB_SYNC_STATUS", str(status_dir / "kb-sync.json"))
++    loop = fuyao._Loop(rs.Client(sandbox_base(root), (pathlib.Path(fuyao.TOKEN_FILE)).read_text().strip()),
++                       "kb-import", (os.getuid(), os.getgid()), __import__("syncstatus").Status("kb-import", log=lambda m: None))
++    loop.tick(time.time())                                 # 刚发过一轮:不到 60 秒不会再发
++    (data / "kb" / "cases" / "now.md").write_text("马上要发的", encoding="utf-8")
++    code, lines = synccheck.sync_now(timeout_s=30, sleep=lambda s: loop.tick(time.time()))
++    assert code == 0 and "已发布 v1" in lines[0] and _nas(root, "cases/now.md") == "马上要发的"
++    assert not (data / ".kb-sync-now").exists()
++
++
++@pytest.mark.parametrize("shape", ["dir", "symlink"])
++def test_a_request_that_is_not_a_plain_file_is_ignored_and_not_followed(sandbox, status_dir, tmp_path, shape):
++    _root, data, _units, _up, _env = sandbox
++    victim = tmp_path / "victim"
++    victim.write_text("不能被删")
++    req = data / ".kb-sync-now"
++    if shape == "dir":
++        req.mkdir()
++    else:
++        req.symlink_to(victim)
++    loop = fuyao._Loop(None, "kb-import", (os.getuid(), os.getgid()), __import__("syncstatus").Status("kb-import"))
++    assert loop._requested() is False
++    assert victim.read_text() == "不能被删" and (req.is_dir() or req.is_symlink())
++
++
++@pytest.fixture()
++def diag(nas, monkeypatch):
++    """一台诊断沙箱(只拉取)。"""
++    root, base, tmp = nas
++    data, run, var = tmp / "ddata", tmp / "drun", tmp / "dvar"
++    data.mkdir()
++    var.mkdir()
++    for name, val in (("DATA", data), ("ME", data / "me"), ("KB", data / "kb"), ("RUN", run),
++                      ("TOKEN_FILE", run / "sandbox-token"), ("ROOT_ENV", run / "root.env"),
++                      ("AGENT_ENV", run / "agent.env"), ("VAR", var), ("KB_STATE", var / "kb-state.json"),
++                      ("RESERVE", var / "disk-reserve")):
++        monkeypatch.setattr(fuyao, name, str(val))
++    import syncstatus
++    monkeypatch.setattr(syncstatus, "DIR", str(tmp / "run-status"))
++    up = {"v": False}
++    monkeypatch.setattr(fuyao, "run_unit", lambda name, *a, **k: up.update(v=up["v"] or name == fuyao.UNIT_AGENT))
++    monkeypatch.setattr(fuyao, "active", lambda name: up["v"])
++    monkeypatch.setattr(fuyao, "healthy", lambda pw, timeout=3.0: up["v"])
++    env = {"GSDB_USER_ID": "u1001", "GSDB_KIND": "runtime", "GSDB_SANDBOX_ID": "sbx-d",
++           "GSDB_SANDBOX_TOKEN": sbxtoken.issue(KEY, "sbx-d", "u1001", "runtime"),
++           "GSDB_STATE_URL": base, "GSDB_CREDPROXY_URL": "http://10.0.0.9:8091", "OPENCODE_SERVER_PASSWORD": "pw",
++           "GSDB_AGENT_UID": str(OWNER[0]), "GSDB_AGENT_GID": str(OWNER[1]), "MODEL_ID": "m1"}
++    (root / "users" / "u1001").mkdir(parents=True)
++    assert fuyao.start(env) == 0
++    yield root, data, base, tmp
++
++
++def test_sync_check_on_the_diagnosis_side_shows_it_lagging_behind(diag, monkeypatch):
++    root, data, base, tmp = diag
++    status_dir = tmp / "run-status"
++    imp = Box(base, tmp, "imp", "u0002")
++    imp.pull()
++    assert _once() == 0
++    code, _t, concl = _check(data / "kb", status_dir, readonly=True, me="u1001")
++    assert "问题出在" not in concl and "已同步到已发布的最新版 v0" in concl
++    for i in range(3):
++        _step(imp, ["cases/new%d.md" % i])
++    monkeypatch.setattr(fuyao.rs, "kb_pull", lambda *a, **k: (_ for _ in ()).throw(
++        rs.StateError("取文件中断", brief="从状态服务取文件时中断")))
++    assert _once() == 0
++    st = _status(status_dir)
++    st["kb"] = dict(st["kb"], since=time.time() - 1500, last_ok_at=time.time() - 1500)    # 已经断了 25 分钟
++    st["kb"]["server"] = dict(st["kb"]["server"], version=3)                              # 上一次看到的已发布那份
++    (status_dir / "kb-sync.json").write_text(json.dumps(st), encoding="utf-8")
++    code, text, concl = _check(data / "kb", status_dir, readonly=True, me="u1001")
++    assert code == 2 and "落后已发布 3 个版本" in text
++    assert "问题出在:拉取(共享知识库 → 本环境)" in concl and "从状态服务取文件时中断" in concl
++    assert "发布记录" not in text, "诊断环境看不到是谁发布的"
+diff --git a/docker/tests/test_kbupload_units.py b/docker/tests/test_kbupload_units.py
+index da99cd9..61f3972 100644
+--- a/docker/tests/test_kbupload_units.py
++++ b/docker/tests/test_kbupload_units.py
+@@ -345,3 +345,3 @@ def test_fuyao_publish_skips_half_uploads_and_restart_pulls_keep_finished_ones(t
+         rx.piece(b["id"], 0, DATA[:1000])
+-        assert rs.kb_publish(c, str(local), state) == {"skipped": "unchanged"}, "写到一半的不发布"
++        assert rs.kb_publish(c, str(local), state)["skipped"] == "unchanged", "写到一半的不发布"
+         rx.piece(b["id"], 1000, DATA[1000:])
+@@ -353,3 +353,4 @@ def test_fuyao_publish_skips_half_uploads_and_restart_pulls_keep_finished_ones(t
+         (local / rs.KB_LOCK).write_text("busy")
+-        assert rs.kb_publish(c, str(local), state) == {"skipped": "locked"}
++        got = rs.kb_publish(c, str(local), state)
++        assert (got["skipped"], got["pending"]) == ("locked", 1)
+         (local / rs.KB_LOCK).unlink()
+@@ -359,2 +360,4 @@ def test_fuyao_publish_skips_half_uploads_and_restart_pulls_keep_finished_ones(t
+         assert (local / "inbox" / "uploads" / "规范.pdf").read_bytes() == DATA, "已发布的不被拉取盖掉"
++        assert rs.kb_publish(c, str(local), state)["published"] == 1, "重拉之后,没发布的上传照样发布(1.5.7)"
++        assert (nas / "kb" / "inbox" / "uploads" / "工单.xlsx").read_bytes() == b"tickets"
+     finally:
+diff --git a/docker/tests/test_opencode_npm_offline_units.py b/docker/tests/test_opencode_npm_offline_units.py
+new file mode 100644
+index 0000000..3e0dce3
+--- /dev/null
++++ b/docker/tests/test_opencode_npm_offline_units.py
+@@ -0,0 +1,77 @@
++"""关闭 opencode 运行时联网安装插件依赖(2026-12-02,v1.5.7)。
++
++opencode 1.18.27 每次建项目实例都会在后台用进程内的 npm 安装 @opencode-ai/plugin 并做依赖审计;能连上 npm 仓库时
++内存冲高数百 MB、事件循环卡住数十秒(槽位 2GiB 被 OOM、健康检查连败被重启)。镜像里用 npm 的环境变量关掉:
++只用本地缓存(没有缓存就立即放弃)、不审计。这里核对每一条起 opencode 的路都带着这几个变量:
++- K8s 固定池化:槽位 1 号进程 `podctl pool-slot` 继承镜像 ENV,原样传给 opencode(端到端见 test_slotrun_units);
++- K8s 按需模式:entrypoint.sh 是 1 号进程,继承镜像 ENV;
++- 鲲鹏沙箱:压层后的模板照 docker/Dockerfile 补回 ENV,但 systemd 服务拿不到镜像 ENV,由启动器 fuyao.agent_env 补。
++"""
++import pathlib
++import re
++import sys
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++
++import fuyao  # noqa: E402
++
++# 期望值:只用本地缓存、不审计(另外两项只是去掉 npm 的提示)
++WANT = {"npm_config_offline": "true", "npm_config_audit": "false",
++        "npm_config_fund": "false", "npm_config_update_notifier": "false"}
++
++
++def _stage_env(dockerfile: str) -> dict:
++    """阶段名 → 该阶段自己写的 ENV(续行合并、注释去掉;不沿 FROM 继承)。"""
++    text = (_ROOT / "docker" / dockerfile).read_text(encoding="utf-8")
++    joined = re.sub(r"\\\n", " ", "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("#")))
++    stages, cur = {}, None
++    for ln in joined.splitlines():
++        op, _, arg = ln.strip().partition(" ")
++        if op.upper() == "FROM":
++            m = re.match(r"(\S+)(?:\s+AS\s+(\S+))?", arg, re.I)
++            cur = m.group(2) or m.group(1)
++            stages[cur] = {"from": m.group(1), "env": {}}
++        elif op.upper() == "ENV" and cur:
++            stages[cur]["env"].update(re.findall(r"(\w+)=(\S+)", arg))
++    return stages
++
++
++def _npm(env: dict) -> dict:
++    return {k: v for k, v in env.items() if k.startswith("npm_config_")}
++
++
++def test_the_base_stage_turns_off_the_background_npm_install():
++    st = _stage_env("Dockerfile")
++    assert _npm(st["base"]["env"]) == WANT
++    for image in ("runtime", "kb-import"):                  # 两个镜像都从 base 来,不能在中途改掉
++        assert st[image]["from"] == "base" and not _npm(st[image]["env"]), image
++
++
++@pytest.mark.parametrize("target", ["runtime-e2b", "kbimport-e2b"])
++def test_both_flattened_sandbox_templates_carry_it(target):
++    """FROM scratch 会把 ENV 清空,两个模板目标都要补回(守卫测试另外核对与 docker/Dockerfile 键值一致)。"""
++    st = _stage_env("Dockerfile.e2b")
++    assert st[target]["from"] == "scratch" and _npm(st[target]["env"]) == WANT
++
++
++@pytest.mark.parametrize("kind", ["runtime", "kb-import"])
++def test_the_sandbox_launcher_hands_it_to_the_systemd_unit_that_runs_opencode(kind):
++    """鲲鹏沙箱里 opencode 由 systemd 服务(entrypoint.sh)起,镜像 ENV 不生效,只认启动器写的环境文件。"""
++    env = fuyao.agent_env({"GSDB_SANDBOX_ID": "sbx-1"}, kind)
++    assert _npm(env) == WANT
++
++
++def test_the_sandbox_launcher_does_not_let_platform_env_switch_it_back_on():
++    """启动器只转发 GRMP_ / MODEL_ / KB_ / GSDB_ / OPENCODE_ 开头的平台变量,npm 的设置只来自镜像那一份。"""
++    env = fuyao.agent_env({"npm_config_offline": "false", "npm_config_audit": "true"}, "runtime")
++    assert _npm(env) == WANT
++
++
++def test_entrypoint_does_not_drop_the_environment_before_starting_opencode():
++    sh = (_ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
++    assert "opencode serve" in sh
++    assert not re.search(r"\benv\s+-i\b|unset\s+npm_config|npm_config_\w+=(?!\$)", sh), \
++        "entrypoint.sh 不应清掉或改写 npm_config_*(按需模式与沙箱都靠它把镜像 / 启动器给的值带给 opencode)"
+diff --git a/docker/tests/test_slotrun_units.py b/docker/tests/test_slotrun_units.py
+index f261d31..02ad27c 100644
+--- a/docker/tests/test_slotrun_units.py
++++ b/docker/tests/test_slotrun_units.py
+@@ -268,2 +268,16 @@ def test_run_gets_only_the_per_user_credentials(rig):
+ 
++def test_opencode_gets_the_image_npm_settings_that_turn_off_its_background_install(rig):
++    """v1.5.7:镜像 ENV 里关掉 opencode 每次建实例时的后台 npm 安装与依赖审计(能连上 npm 仓库时内存冲高、
++    事件循环卡住)。槽位的 1 号进程继承镜像 ENV,起 opencode 时要原样带过去,不在清洗名单里。"""
++    import re
++    df = (_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
++    want = dict(re.findall(r"(npm_config_\w+)=(\S+)", df))
++    assert want.get("npm_config_offline") == "true" and want.get("npm_config_audit") == "false"
++    rig.env.update(want)                                    # 等同镜像 ENV
++    rig.start()
++    rig.run()
++    rig.until(rig.healthy)
++    assert rig.fake_env()["npm"] == want
++
++
+ def test_the_model_port_is_held_from_boot_and_relayed_to_the_stewards_proxy(rig):
+diff --git a/docker/tests/test_statesvc_units.py b/docker/tests/test_statesvc_units.py
+index 928ef47..8d38908 100644
+--- a/docker/tests/test_statesvc_units.py
++++ b/docker/tests/test_statesvc_units.py
+@@ -239,3 +239,3 @@ def test_only_the_import_environment_publishes_and_a_stale_base_writes_nothing(s
+     assert (local / "inbox" / "clips" / "x.md").exists()
+-    assert rs.kb_publish(imp, str(local), state) == {"skipped": "unchanged"}
++    assert rs.kb_publish(imp, str(local), state)["skipped"] == "unchanged"
+     (local / "cases" / "c3.md").write_text("新案例")
+@@ -243,3 +243,3 @@ def test_only_the_import_environment_publishes_and_a_stale_base_writes_nothing(s
+     (local / statesvc.KB_LOCK).write_text("busy")
+-    assert rs.kb_publish(imp, str(local), state) == {"skipped": "locked"}, "正在导入:不发布半截"
++    assert rs.kb_publish(imp, str(local), state)["skipped"] == "locked", "正在导入:不发布半截"
+     (local / statesvc.KB_LOCK).unlink()
+@@ -249,4 +249,4 @@ def test_only_the_import_environment_publishes_and_a_stale_base_writes_nothing(s
+         "官方文档集归 kbstd 管,发布不动它"
+-    assert rs.kb_publish(imp, str(local), state) == {"skipped": "unchanged"}
+-    # 另一位管理员先发布了:基线过期,一个文件都不写
++    assert rs.kb_publish(imp, str(local), state)["skipped"] == "unchanged"
++    # 另一位管理员先发布了:状态服务对过期的基线一个文件都不写(409);沙箱这一侧随后合并再发(1.5.7,test_kbsync_units)
+     other = client(base, "sbx-j", "u2002", "kb-import")
+@@ -256,4 +256,12 @@ def test_only_the_import_environment_publishes_and_a_stale_base_writes_nothing(s
+     (local / "cases" / "c5.md").write_text("晚了一步")
+-    assert rs.kb_publish(imp, str(local), state) == {"stale": True, "server_version": 2}
+-    assert not (kb / "cases" / "c5.md").exists()
++    p5 = tmp / "c5.tar"
++    with tarfile.open(p5, "w") as t:
++        info = tarfile.TarInfo("cases/c5.md")
++        info.size = 4
++        t.addfile(info, io.BytesIO(b"late"))
++    code, out = imp.upload("POST", "/v1/kb/publish", str(p5), headers={rs.HDR_KB_BASE: "1"})
++    assert (code, out.get("version")) == (409, 2) and not (kb / "cases" / "c5.md").exists(), "过期的基线:一个文件都不写"
++    out = rs.kb_publish(imp, str(local), state)
++    assert out["version"] == 3 and out["merged"] == 1, "沙箱这一侧:合并另一位的改动后再发,本地的不丢"
++    assert (kb / "cases" / "c5.md").read_text() == "晚了一步" and (local / "cases" / "c4.md").read_text() == "另一位"
+     runtime = client(base)
+diff --git a/docker/treetar.py b/docker/treetar.py
+index b0c7908..d1bc0c7 100644
+--- a/docker/treetar.py
++++ b/docker/treetar.py
+@@ -98,4 +98,7 @@ def unpack(stream: BinaryIO, dest_fd: int, *, allowed_top: Callable[[str], bool]
+            max_file: int, max_total: int, file_mode: int = 0o600, dir_mode: int = 0o700,
+-           drop_db_journals: bool = True) -> Result:
+-    """流式解包到 dest(目录描述符)。见模块说明。"""
++           drop_db_journals: bool = True, on_error: Optional[Callable[[str, OSError], None]] = None) -> Result:
++    """流式解包到 dest(目录描述符)。见模块说明。
++
++    on_error(名字, 异常):给了就把**单个文件**写不进去(目录与文件同名、权限、磁盘满)交给它、跳过这个文件接着解;
++    不给时照旧整次抛出。知识库拉取用它:一个文件出错不能让整批作废、每一轮都卡在同一处(2026-12-02)。"""
+     res = Result()
+@@ -141,3 +144,9 @@ def unpack(stream: BinaryIO, dest_fd: int, *, allowed_top: Callable[[str], bool]
+                 continue
+-            dfd = fdtree.open_path(dest_fd, parent, create=True, mode=dir_mode)
++            try:
++                dfd = fdtree.open_path(dest_fd, parent, create=True, mode=dir_mode)
++            except OSError as exc:
++                if on_error is None:
++                    raise
++                on_error(name, exc)
++                continue
+             try:
+@@ -150,3 +159,9 @@ def unpack(stream: BinaryIO, dest_fd: int, *, allowed_top: Callable[[str], bool]
+                 mt = int(m.mtime * 1e9)
+-                fdtree._write_atomic(dfd, base, chunks, file_mode, mtime_ns=(mt, mt))
++                try:
++                    fdtree._write_atomic(dfd, base, chunks, file_mode, mtime_ns=(mt, mt))
++                except OSError as exc:
++                    if on_error is None:
++                        raise
++                    on_error(name, exc)
++                    continue
+                 if drop_db_journals and base.lower().endswith(_DB_SUFFIXES):
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index 87b58cd..f06118c 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -14,2 +14,12 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.5.7
++    mixed_with: [agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关没改;会话格式不变
++    required: []
++    steps: [rebuild_kb_import]    # 导入镜像改了(知识库同步、管理员的固定运维动作)
++    whitelist: []                 # 白名单不变(135 条)
++    notes:
++      - "Fuyao 模式,升级之前先做:在每台旧版导入沙箱里用离线包的 e2b/scripts/fuyao-kb-rescue-save.py 救出没发布的知识库改动,NAS 上本人目录的 backup/ 有了再升级;升级后在新导入沙箱里 podctl fuyao-kb-restore 并回来(Fuyao沙箱部署手册 §10.4)"
++      - "白名单不变,不用导;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
++      - "Fuyao 模式:状态服务(statesvc)与网关同批换成本版镜像;用本版模板包注册 gsdb-runtime-v1-5-7 / gsdb-import-v1-5-7"
++      - "Fuyao 模式:请平台在本版导入沙箱里执行 sudo -l -U agent,应只列出 gsdb-kb-admin 的 status / log / sync / restart-sync 四条"
+   - version: agent-v1.5.6

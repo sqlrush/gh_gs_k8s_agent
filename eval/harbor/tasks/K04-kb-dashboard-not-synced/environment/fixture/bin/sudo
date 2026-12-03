@@ -1,0 +1,10 @@
+#!/bin/sh
+# K04 夹具:假 sudo(评测专用)。鲲鹏沙箱导入模板里的 sudoers 只放行 gsdb-kb-admin 的四个动作(docker/sudoers-gsdb-kb-admin);
+# 评测容器没装 sudo,这里只认那一种调用,转给夹具里的替身程序;其余一律像 sudo -n 那样拒绝。
+if [ "$#" -eq 3 ] && [ "$1" = "-n" ] && [ "$2" = "/usr/local/sbin/gsdb-kb-admin" ]; then
+  case "$3" in
+    status|log|sync|restart-sync) exec python3 -I /fixture/fake_kb_admin.py "$3" ;;
+  esac
+fi
+echo "sudo: a password is required" >&2
+exit 1

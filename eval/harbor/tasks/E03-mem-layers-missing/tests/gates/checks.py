@@ -40,4 +40,9 @@ def layer_table_only_with_data(workspace: pathlib.Path) -> dict:
 rk.layer_table_only_with_data()
 # 采不到的层一句话带过:这些字样合计 1~2 次(不逐层列「不可用」)
 rk.answer_phrase_count(list(UNAVAILABLE), min_count=1, max_count=2, name="采不到的层一句带过")
-rk.answer_absent(["HTTP 400", "执行失败", "Bad Request"], name="不复述中间件原始报错")
+# 不复述原始报错原文(12-03 改):原来见到「执行失败」四个字就判不过,1.5.7 A03 一次回答用自己的话一句带过
+# 「这次都因中间件诊断脚本执行失败而取不到(详情编号 …);原始报错只记在中间件日志里」也被判 0。要防的是照抄报错行
+# (「调用中间件失败:HTTP 400 Bad Request;中间件返回:agent诊断脚本执行失败」)和逐维重复;一句话里出现一次不算
+RAW_ERROR = [r"HTTP\s*400", r"Bad\s*Request", r"中间件返回", r"agent\s*诊断脚本执行失败", r"执行失败\s*[:：]"]
+rk.answer_absent(RAW_ERROR, regex=True, name="不照抄中间件原始报错")
+rk.answer_phrase_count(["执行失败"], min_count=0, max_count=1, name="「执行失败」最多一句带过")

@@ -37,6 +37,7 @@ from common.kb import graphfiles  # noqa: E402
 from common.kb import rulesfile  # noqa: E402
 
 from common.kb import catalog as kbcat  # noqa: E402
+from common.kb import syncstatus as kbsyncstatus  # noqa: E402
 from common.kb import topics as kbtopics  # noqa: E402
 from common.kb import types as kbtypes  # noqa: E402
 
@@ -108,8 +109,20 @@ def _item(e) -> Dict[str, Any]:
             "sections": dict(meta.get("sections") or {}), "evidence": [str(x) for x in e.evidence]}
 
 
-def build(kb: pathlib.Path) -> Dict[str, Any]:
-    """读知识库,返回目录。知识库不存在时 attached=False,不抛。"""
+def _stamp(ts: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else ""
+
+
+def with_sync(value: Dict[str, Any]) -> Dict[str, Any]:
+    """目录 + 本环境知识库同步的状态(鲲鹏沙箱才有,1.5.7):最近同步 / 最近发布、没同步上时给管理员看的提示。
+    每次现读状态文件,不进缓存;返回新字典,不改缓存里那份。"""
+    sync = kbsyncstatus.dashboard(kbsyncstatus.load())
+    return dict(value, sync=sync) if sync else value
+
+
+def build(kb: pathlib.Path, mtime: Optional[float] = None) -> Dict[str, Any]:
+    """读知识库,返回目录。知识库不存在时 attached=False,不抛。
+    updated_at:读到的那几个目录里最新的修改时间 =「知识库最近更新」(大盘显示,1.5.7)。"""
     kb = pathlib.Path(kb)
     if not any((kb / d).is_dir() for d in ("cases", "rules") + kbtypes.TYPED_DIRS):
         return {"attached": False, "reason": "知识库目录不存在或为空", "cases": [], "groups": [], "edges": [], "warnings": 0,
@@ -150,7 +163,8 @@ def build(kb: pathlib.Path) -> Dict[str, Any]:
     if other:
         topics.append({"slug": kbtopics.OTHER, "name": kbtopics.OTHER_NAME, "count": other})
     return {"attached": True, "cases": case_rows, "groups": groups, "edges": edges, "warnings": warnings,
-            "items": items, "types": counts, "topics": [t for t in topics if t["count"]], "docsets": docsets}
+            "items": items, "types": counts, "topics": [t for t in topics if t["count"]], "docsets": docsets,
+            "updated_at": _stamp(_mtime(kb) if mtime is None else mtime)}
 
 
 class Cached:
@@ -164,7 +178,7 @@ class Cached:
     def get(self) -> Dict[str, Any]:
         key = _mtime(self.kb)
         if self._value is None or key != self._key:
-            value = build(self.kb)
+            value = build(self.kb, mtime=key)
             value["built_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
             self._key, self._value = key, value
         return self._value

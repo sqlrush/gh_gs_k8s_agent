@@ -11,7 +11,7 @@
 #   按题目夹具铺知识库与收件目录 —— $EVAL_KB_SEED(共用示例知识库)与 /fixture/kb/ 拷进 $GSDB_KB_DIR,
 #   /fixture/uploads/ 拷进收件目录
 #   ($GSDB_KB_INBOX,没设就是 <kb>/inbox/uploads);再把两处的文件清单记成基线(/tmp/eval-kb-baseline.json),
-#   验证器据此核对「没改知识库」「没动收件目录」。只做一次(标记 /tmp/eval-kb-ready)。
+#   验证器据此核对「没改知识库」「没动收件目录」;夹具里有 start.sh 的放到后台跑(替身)。只做一次(标记 /tmp/eval-kb-ready)。
 # 失败时非零退出,Harbor 按 retries 重试,最终判环境不健康、不开跑。
 set -euo pipefail
 
@@ -46,6 +46,11 @@ def manifest(root):
 kb, inbox = sys.argv[1], sys.argv[2]
 print(json.dumps({"kb_dir": kb, "inbox_dir": inbox, "kb": manifest(kb), "inbox": manifest(inbox)}, ensure_ascii=False))
 PY
+  # 题目要后台替身的(如 K04 模拟鲲鹏沙箱的后台同步一直在写状态文件):夹具里放 start.sh,这里放到后台跑一次
+  if [ -f /fixture/start.sh ]; then
+    setsid nohup bash /fixture/start.sh > /tmp/eval-fixture.log 2>&1 < /dev/null &
+    echo "eval-init: 已启动夹具后台替身(/fixture/start.sh)"
+  fi
   touch /tmp/eval-kb-ready
   echo "eval-init: 知识库夹具已铺好(知识库 $(find "$kb" -type f | wc -l) 个文件,收件目录 $(find "$inbox" -type f | wc -l) 个)"
 }

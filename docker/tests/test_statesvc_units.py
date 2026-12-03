@@ -237,25 +237,33 @@ def test_only_the_import_environment_publishes_and_a_stale_base_writes_nothing(s
     rs.kb_pull(imp, str(local), state, writable_by=(os.getuid(), os.getgid()))
     assert not (local / "docsets").exists(), "文档集模板自带,导入环境也不拉"
     assert (local / "inbox" / "clips" / "x.md").exists()
-    assert rs.kb_publish(imp, str(local), state) == {"skipped": "unchanged"}
+    assert rs.kb_publish(imp, str(local), state)["skipped"] == "unchanged"
     (local / "cases" / "c3.md").write_text("新案例")
     (local / "inbox" / "clips" / "x.md").unlink()
     (local / statesvc.KB_LOCK).write_text("busy")
-    assert rs.kb_publish(imp, str(local), state) == {"skipped": "locked"}, "正在导入:不发布半截"
+    assert rs.kb_publish(imp, str(local), state)["skipped"] == "locked", "正在导入:不发布半截"
     (local / statesvc.KB_LOCK).unlink()
     out = rs.kb_publish(imp, str(local), state)
     assert out["version"] == 1 and (kb / "cases" / "c3.md").read_text() == "新案例"
     assert not (kb / "inbox" / "clips" / "x.md").exists() and (kb / "docsets" / "G1" / "a.md").exists(), \
         "官方文档集归 kbstd 管,发布不动它"
-    assert rs.kb_publish(imp, str(local), state) == {"skipped": "unchanged"}
-    # 另一位管理员先发布了:基线过期,一个文件都不写
+    assert rs.kb_publish(imp, str(local), state)["skipped"] == "unchanged"
+    # 另一位管理员先发布了:状态服务对过期的基线一个文件都不写(409);沙箱这一侧随后合并再发(1.5.7,test_kbsync_units)
     other = client(base, "sbx-j", "u2002", "kb-import")
     rs.kb_pull(other, str(tmp / "okb"), str(tmp / "okb.json"), writable_by=(os.getuid(), os.getgid()))
     (tmp / "okb" / "cases" / "c4.md").write_text("另一位")
     assert rs.kb_publish(other, str(tmp / "okb"), str(tmp / "okb.json"))["version"] == 2
     (local / "cases" / "c5.md").write_text("晚了一步")
-    assert rs.kb_publish(imp, str(local), state) == {"stale": True, "server_version": 2}
-    assert not (kb / "cases" / "c5.md").exists()
+    p5 = tmp / "c5.tar"
+    with tarfile.open(p5, "w") as t:
+        info = tarfile.TarInfo("cases/c5.md")
+        info.size = 4
+        t.addfile(info, io.BytesIO(b"late"))
+    code, out = imp.upload("POST", "/v1/kb/publish", str(p5), headers={rs.HDR_KB_BASE: "1"})
+    assert (code, out.get("version")) == (409, 2) and not (kb / "cases" / "c5.md").exists(), "过期的基线:一个文件都不写"
+    out = rs.kb_publish(imp, str(local), state)
+    assert out["version"] == 3 and out["merged"] == 1, "沙箱这一侧:合并另一位的改动后再发,本地的不丢"
+    assert (kb / "cases" / "c5.md").read_text() == "晚了一步" and (local / "cases" / "c4.md").read_text() == "另一位"
     runtime = client(base)
     p = tmp / "x.tar"
     with tarfile.open(p, "w") as t:

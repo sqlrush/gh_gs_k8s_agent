@@ -576,7 +576,7 @@ def make_reports_server(root: pathlib.Path, port: int, user_id: str = "", kb_dir
                 return self._outline(rel)
             if rel == "_kb/catalog.json" and catalog is not None:
                 try:
-                    data = json.dumps(catalog.get(), ensure_ascii=False).encode("utf-8")
+                    data = json.dumps(kbcatalog.with_sync(catalog.get()), ensure_ascii=False).encode("utf-8")
                 except Exception as exc:        # noqa: BLE001  知识库文件坏了也只影响这一页
                     data = json.dumps({"attached": False, "reason": "知识库目录读取失败:%s" % exc}, ensure_ascii=False).encode("utf-8")
                 self.send_response(200)
@@ -737,6 +737,9 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("fuyao-stop")
     p.add_argument("--release", action="store_true", help="同时放开本人目录的独占(删除沙箱之前)")
     sub.add_parser("fuyao-syncloop")
+    # 把旧导入沙箱救出来的、还没发布的知识库改动并进新导入沙箱(1.5.7,scripts/fuyao-kb-rescue-save.py 存的包)
+    p = sub.add_parser("fuyao-kb-restore")
+    p.add_argument("--bundle", required=True)
     sub.add_parser("serve-credrelay")
     sub.add_parser("serve-credproxy-net")
     p = sub.add_parser("serve-statesvc")
@@ -795,6 +798,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif a.cmd == "fuyao-syncloop":
             import fuyao
             return fuyao.syncloop()
+        elif a.cmd == "fuyao-kb-restore":
+            import fuyao
+            return fuyao.kb_restore(a.bundle)
         elif a.cmd == "serve-credrelay":
             import credproxy
             return credproxy.main_relay()

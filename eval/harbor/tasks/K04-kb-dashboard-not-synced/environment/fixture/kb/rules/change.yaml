@@ -1,0 +1,28 @@
+# 变更规范(评测夹具,虚构;管理员这次刚导入的 3 条)
+- id: GS-CHG-101
+  severity: error
+  check: advisory
+  rule: 生产库 DDL 一律在已审批的变更窗口内执行,窗口外禁止
+  keywords:
+  - DDL
+  - 变更窗口
+  - 审批
+  source: 《数据库变更管理规范》2026 版 §1.2
+- id: GS-CHG-102
+  severity: warn
+  check: advisory
+  rule: DDL 会话先设置锁等待上限,不超过 30 秒,拿不到锁即放弃
+  keywords:
+  - lockwait_timeout
+  - DDL
+  - 锁等待
+  source: 《数据库变更管理规范》2026 版 §2.1
+- id: GS-CHG-103
+  severity: warn
+  check: advisory
+  rule: 千万行以上的大表加列、改类型先在准生产环境演练并记录耗时
+  keywords:
+  - 大表
+  - 加列
+  - 演练
+  source: 《数据库变更管理规范》2026 版 §2.2

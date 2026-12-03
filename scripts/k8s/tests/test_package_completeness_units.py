@@ -168,6 +168,20 @@ def test_the_sso_simulator_ships_with_the_package():
     assert "k8s/tools/sso-sim.py" in (_ROOT / "docs" / "现场测试-模拟SSO.md").read_text(encoding="utf-8")
 
 
+def test_the_fuyao_kb_rescue_script_ships_in_the_e2b_dir():
+    """升级到 1.5.7 之前要在旧导入沙箱里跑 fuyao-kb-rescue-save.py 救出没发布的知识库改动(Fuyao沙箱部署手册 §10)。
+
+    脚本只在代码仓库里、不进离线包,现场照手册做到这一步就拿不到它。和模板注册脚本放在一起:e2b/scripts/。
+    """
+    assert (_ROOT / "scripts" / "fuyao-kb-rescue-save.py").is_file()
+    body = _PACKAGER.read_text(encoding="utf-8")
+    m = re.search(r'install -m 0755 ((?:"\$HERE/scripts/[^"]+"\s*(?:\\\n\s*)?)+)"\$DIST/e2b/scripts/"', body)
+    assert m, "package-images.sh 里找不到往 e2b/scripts/ 装脚本的那一行"
+    assert "fuyao-kb-rescue-save.py" in m.group(1), "救援脚本没装进离线包的 e2b/scripts/"
+    doc = (_ROOT / "docs" / "Fuyao沙箱部署手册.md").read_text(encoding="utf-8")
+    assert "e2b/scripts/fuyao-kb-rescue-save.py" in doc, "Fuyao沙箱部署手册的升级一节要写明救援脚本在包里的位置"
+
+
 def test_packaged_files_are_readable_by_everyone():
     """离线包里的 k8s/ 与 docs/ 要对所有人可读(tar 原样保留权限)。
 
