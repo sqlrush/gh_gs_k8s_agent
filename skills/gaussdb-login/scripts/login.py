@@ -29,12 +29,14 @@ for _anc in _HERE.parents:
         break
 
 import render  # noqa: E402
+import sessinfo  # noqa: E402
 from common import access, compat, config, session  # noqa: E402
 from common.config import MODE_API, MODE_GSQL, ConfigError, Connection  # noqa: E402
 from common.credential import secret_for  # noqa: E402
 from common.db import Database  # noqa: E402
 from common.grmp import proxy as grmp_proxy  # noqa: E402
 from common.grmp import routing  # noqa: E402
+from common.grmp import stale  # noqa: E402
 from common.version import package_version  # noqa: E402
 
 
@@ -197,9 +199,9 @@ def _verify_direct(conn: Connection) -> tuple:
     except Exception as exc:
         return False, "连库失败：%s" % exc
     try:
-        _, rows = db.query("SELECT version()")
-        version = str(rows[0][0]) if rows else ""
-        return True, "连接正常%s" % (("；" + version[:70]) if version else "")
+        db.query("SELECT 1")
+        # 版本不再塞进「验证」一栏:与 api 模式一样单列一行「数据库版本」(sessinfo.probe_version,v1.5.9)
+        return True, "连接正常"
     except Exception as exc:
         return False, "连上了但查询失败：%s" % exc
     finally:
@@ -221,6 +223,7 @@ class DbCheck(NamedTuple):
     databases: Tuple[str, ...] = ()
     note: str = ""
     target: str = ""                  # routed 时:实例库清单里的写法(大小写以清单为准)
+    user: str = ""                    # 同一条脚本带回的 current_user —— 登录表格的「登录账号」(v1.5.9)
 
 
 def _check_database(conn: Connection) -> DbCheck:
@@ -247,14 +250,15 @@ def _check_database(conn: Connection) -> DbCheck:
             last = "%s 没返回库名" % script
             continue
         dbs = tuple(x.strip() for x in str(rows[0].get("databases") or "").split(",") if x.strip())
+        usr = str(rows[0].get("usr") or "").strip()
         if actual == conn.database:
-            return DbCheck("ok", actual, dbs)
+            return DbCheck("ok", actual, dbs, user=usr)
         if actual.lower() == conn.database.lower():
-            return DbCheck("case", actual, dbs)
+            return DbCheck("case", actual, dbs, user=usr)
         listed = next((d for d in dbs if d.lower() == conn.database.lower()), "")
         if listed:
-            return DbCheck("routed", actual, dbs, target=listed)
-        return DbCheck("unlisted", actual, dbs)
+            return DbCheck("routed", actual, dbs, target=listed, user=usr)
+        return DbCheck("unlisted", actual, dbs, user=usr)
     return DbCheck("unknown", note=last)
 
 
@@ -399,8 +403,41 @@ def _handle_banner(handle: str, conn: Connection) -> str:
         % (handle, session.target_of(conn), conn.database, handle, handle))
 
 
+def _whitelist_note(conn: Connection, names: List[str], body: Optional["stale.Finding"] = None) -> str:
+    """登录时就看得出的白名单没对齐(v1.5.9):本版要用、清单里却没有的脚本;切到业务库时顺手认出的旧正文(body,
+    见 _probe_body);之前在这个实例上取数时认出的旧版本脚本。
+
+    清单接口只回脚本名、不回正文;健康检查、部署自检认出过的按实例记在本机(common/grmp/stale.remember),
+    登录读出来提醒 —— 不用等到再跑一次健康检查才发现。没有问题返回空串(不出这一行)。"""
+    missing: List[str] = []
+    try:
+        from selfcheck import used_names          # 「本版要用哪些」与部署自检同一个口径
+        from common.grmp.registry import Registry
+        missing = sorted(used_names(Registry()) - set(names))
+    except Exception:                             # noqa: BLE001 —— 本地脚本定义读不到:只看之前记下的
+        missing = []
+    found = [stale.missing_finding(n) for n in missing]
+    now = [body] if body is not None else []
+    skip = set(missing) | {f.script for f in now}
+    old = [f for f in stale.recall(session.target_of(conn)) if f.script not in skip]
+    if not found and not now and not old:
+        return ""
+    parts = [";".join(stale.describe(f) for f in found)] if found else []
+    for f in now:
+        more = stale.siblings(f)
+        parts.append("登录时核对发现:%s%s" % (stale.describe(f), (
+            "(同一份增量还更新了另外 %d 条脚本,多半也没导)" % more) if more else ""))
+    if old:
+        when = "、".join(sorted({f.seen_at for f in old if f.seen_at})) or "之前"
+        parts.append("%s 取数时发现:%s" % (when, ";".join(stale.describe(f) for f in old)))
+    return "**没对齐**:%s。%s" % ("。".join(parts), stale.fix(found + now + old))
+
+
 def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "",
-              db_note: str = "") -> str:
+              db_note: str = "", facts: Optional["sessinfo.Facts"] = None,
+              names: Optional[List[str]] = None, wl_note: str = "") -> str:
+    # 数据库版本、登录账号两种模式同样的两行(v1.5.9,2026-12-03 现场:问版本 / 账号时模型没处取,翻了十几轮源码)
+    basics = sessinfo.rows(facts or sessinfo.Facts())
     out = "# 已登录\n\n"
     if handle:
         out += _handle_banner(handle, conn)
@@ -420,7 +457,9 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
          *([["兼容模式", _compat_cell(conn)]] if conn.route_db else []),
          *([["库名核对", db_note]] if db_note else []),
          ["验证", note],
-         ["主备", role or "未探测"]])
+         *([["白名单", wl_note]] if wl_note else []),
+         ["主备", role or "未探测"],
+         *basics])
     else:
          out += render.table(
         ["项", "值"],
@@ -431,9 +470,9 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
          ["目标", "%s:%s/%s" % (conn.host, conn.port, conn.database)],
          *([["兼容模式", compat.label(conn)]] if compat.mode_of(conn) else []),
          ["驱动", conn.driver],
-         ["用户", conn.user],
          ["验证", note],
-         ["主备", role or "未探测"]])
+         ["主备", role or "未探测"],
+         *basics])
    
     if conn.exec_database:
         out += ROUTED_NOTE % {"target": conn.database, "exec": conn.exec_database}
@@ -449,7 +488,7 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
         # 白名单决定了这个库上**哪些 skill 真的能用** —— 现场环境里各库注册的
         # 脚本可以不一样，不摆出来的话，某个 skill 报「脚本不存在」时才发现。
         try:
-            names = whitelist(conn)
+            names = whitelist(conn) if names is None else names
             out += "## 这个库的 SQL 白名单（%d 条）\n\n" % len(names)
             out += _by_skill(names)
             out += ("\n> 只有清单里的脚本能执行。某个 skill 需要的脚本没注册时，"
@@ -486,6 +525,52 @@ def _kb_note() -> str:
             "用户问起知识库时再如实说。\n" % reason)
 
 
+# 认正文新旧的那一次取数最多等这么久(秒):中间件慢或卡住时宁可不认,不能拖住登录
+BODY_PROBE_TIMEOUT = 5
+
+
+def _probe_body(conn: Connection) -> Optional["stale.Finding"]:
+    """切到业务库时顺手认一下白名单正文新旧(v1.5.9):跑一条 11-25 改过布尔列的业务库脚本、只取一行
+    (common/grmp/stale.BODY_PROBE),布尔列取回 t / f / [B@… 就是旧正文。只在 api 模式、切到业务库时跑;
+    短超时;没登记(由「缺的脚本」那条说)、查不动、认不出都返回 None —— 不挡登录、不猜。认出了按实例记下。"""
+    if conn.driver != "grmp" or not conn.route_db:
+        return None
+    script, values, _col = stale.BODY_PROBE
+    try:
+        runner = access.runner_for(conn)
+        client = getattr(runner, "client", None)
+        if client is not None and hasattr(client, "cap_timeout"):
+            client.cap_timeout(BODY_PROBE_TIMEOUT)
+        if client is not None and not client.registered(script):
+            return None
+        found = stale.judge_body(runner.run(script, values))
+    except Exception:                             # noqa: BLE001 —— 认不了就不认
+        return None
+    if found is not None:
+        stale.remember(session.target_of(conn), [found])
+    return found
+
+
+def _whitelist_check(conn: Connection, no_verify: bool):
+    """(白名单脚本名, 登录表格「白名单」一格)。只在中间件模式下做;清单取不到时名单给 None(表格下面照旧说取不到)。"""
+    if conn.driver != "grmp" or no_verify:
+        return None, ""
+    try:
+        names = whitelist(conn)
+    except Exception:                             # noqa: BLE001 —— _describe 会再试一次并如实写取不到
+        return None, ""
+    return names, _whitelist_note(conn, names, _probe_body(conn))
+
+
+def _facts(conn: Connection, role: str, account: str, no_verify: bool) -> "sessinfo.Facts":
+    """登录这一刻的基本信息,写进会话给 --status 用。--no-verify 不查库:版本写「未取」,--status 会提示重新登录。"""
+    if no_verify:
+        return sessinfo.Facts(checked_at=sessinfo.now())
+    return sessinfo.Facts(version=sessinfo.probe_version(conn), account=account, role=role,
+                          exec_db=conn.route_db or conn.exec_database or conn.database,
+                          checked_at=sessinfo.now())
+
+
 def _status(handle: str) -> int:
     """只看本对话的会话。不带句柄就是未登录——沙箱里别人的会话一个字不提(2026-09-11 行方反馈的越权)。"""
     import time
@@ -500,6 +585,8 @@ def _status(handle: str) -> int:
     print(render.table(["句柄", "应用", "目标", "数据库", "最后使用"],
                        [[info.handle, info.conn.app or "—", session.target_of(info.conn), info.conn.database,
                          time.strftime("%m-%d %H:%M", time.localtime(info.last_used))]]))
+    # 版本、账号、主备:登录时记下的,直接读,不查库(v1.5.9)
+    print(sessinfo.status_table(sessinfo.load(info.handle)), end="")
     return 0
 
 
@@ -619,11 +706,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                     % (conn.qualified, note))
 
         db_note = ""
+        account = conn.user if conn.driver != "grmp" else ""
         if conn.driver == "grmp":
             if args.no_verify:
                 db_note = "未核实（--no-verify）"
             else:
                 chk = _check_database(conn)
+                account = chk.user or ("取不到（%s）" % chk.note if chk.note else "取不到")
                 if chk.status == "unlisted":
                     db_note = _unlisted_cell(conn, chk)
                     conn = replace(conn, exec_database=chk.actual)
@@ -648,8 +737,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         if conn.driver != "grmp" and not args.no_verify:
             conn = _detect_compat_direct(conn)
         role = "未探测（--no-verify）" if args.no_verify else _probe_role(conn)
+        facts = _facts(conn, role, account, args.no_verify)
+        names, wl_note = _whitelist_check(conn, args.no_verify)
         handle = session.save(conn)
-        print(_describe(conn, note, session.path_for(handle), role, handle=handle, db_note=db_note))
+        sessinfo.save(handle, facts)
+        print(_describe(conn, note, session.path_for(handle), role, handle=handle, db_note=db_note, facts=facts,
+                        names=names, wl_note=wl_note))
         return 0
 
     except ConfigError as exc:

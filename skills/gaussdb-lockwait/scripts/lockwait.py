@@ -57,6 +57,7 @@ from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import kbsection  # noqa: E402
 from common.finding import Finding, Severity, findings_to_json  # noqa: E402
+from common.grmp import stale  # noqa: E402
 from common.grmp.values import as_float, as_int, is_null  # noqa: E402
 from common.lockmodes import conflicts  # noqa: E402
 import chain  # noqa: E402
@@ -859,16 +860,21 @@ def run_span(runner, args) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except (common.DBError, access.QueryError) as exc:
-        # 现场环境没导入新增的三条白名单时落到这里:说清是缺脚本,不是「没有锁等待」
-        print(f"error: 时段锁回溯取数失败({exc})。需要白名单里有 {' / '.join(histchain.SCRIPTS)} 三条脚本",
-              file=sys.stderr)
+        # 现场环境没导入新增的三条白名单时落到这里:说清是缺脚本,不是「没有锁等待」。
+        # v1.5.9:取数器认出了是哪条没登记 / 还是旧版本时,点名属于哪份增量、怎么对齐(common/grmp/stale.py)
+        if isinstance(exc, stale.StaleScriptError):
+            print(stale.error_line(runner, exc), file=sys.stderr)
+        else:
+            print(f"error: 时段锁回溯取数失败({exc})。需要白名单里有 {' / '.join(histchain.SCRIPTS)} 三条脚本",
+                  file=sys.stderr)
         return 2
     findings = histchain.judge(rep, DIM, WAIT_WARN_S, WAIT_CRIT_S)
+    found = list(getattr(runner, "found", []) or [])
     if args.format == "json":
-        print(json.dumps(span_dict(rep, findings), ensure_ascii=False, indent=2))
+        print(stale.json_with(json.dumps(span_dict(rep, findings), ensure_ascii=False, indent=2), found))
         return 0
     out = histrender.render_markdown(rep, findings, common.config.resolved_name(args.conn), args.limit)
-    print(out + (kb_section(findings) if findings else ""), end="")
+    print(stale.prepend(out + (kb_section(findings) if findings else ""), found), end="")
     return 0
 
 
@@ -895,22 +901,27 @@ def main(argv: Optional[list] = None) -> int:
     cli.apply_session_arg(args)
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        # Guard:认出没登记 / 还是旧版本的脚本,与健康检查同一口径(v1.5.9,common/grmp/stale.py)
+        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.from_:
-        return run_span(runner, args)
+        rc = run_span(runner, args)
+        stale.record(runner, args.conn)
+        return rc
     try:
         rep = collect(runner, args.limit)
     except (common.DBError, access.QueryError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        stale.record(runner, args.conn)
+        print(stale.error_line(runner, exc), file=sys.stderr)
         return 2
+    stale.record(runner, args.conn)
     try:
         if args.format == "json":
-            print(to_json(rep))
+            print(stale.json_with(to_json(rep), runner.found))
         else:
-            print(render_markdown(rep), end="")
+            print(stale.prepend(render_markdown(rep), runner.found), end="")
         return 0
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)

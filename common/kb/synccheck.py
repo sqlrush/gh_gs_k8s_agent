@@ -26,8 +26,8 @@ from . import syncstatus as ss
 REQUEST_ENV = "GSDB_KB_SYNC_REQUEST"
 LIST_MAX = 20                  # 没发布的文件、不上大盘的条目最多列这么多个
 SYNC_NOW_WAIT_S = 150          # sync-now 最多等这么久(合并时要从状态服务取文件)
-RESULT_TEXT = {"published": "已发布 v{version}", "merged": "合并了别人发布的内容后已发布 v{version}",
-               "unchanged": "没有要发布的改动", "refreshed": "取到别人发布的 v{version}",
+RESULT_TEXT = {"published": "已发布 v{version}", "merged": "合并了服务端的新内容后已发布 v{version}",
+               "unchanged": "没有要发布的改动", "refreshed": "取到别处发布的 v{version}",
                "locked": "正在导入,暂缓发布", "busy": "收尾正在发布,这一轮跳过",
                "stale": "被拒(已发布到 v{server_version}),合并了几轮仍晚一步", "pulled": "已同步到 v{version}",
                "failed": "失败:{error}"}
@@ -158,11 +158,18 @@ def _ago(ts: object, now: float) -> str:
 
 
 def _event_text(ev: dict) -> str:
+    """一轮同步的结果。合并过的说清合并进来的是谁发布的:全是本人 = 上次发布其实成功了、只是没收到回执(v1.5.9)。"""
+    result, mf = str(ev.get("result")), ev.get("merged_from")
+    if mf and result in ("merged", "unchanged", "refreshed"):
+        if result == "refreshed":
+            return "取到%s v%s" % (ss.source_text(mf), ev.get("version"))
+        note = ss.merged_note(mf)
+        return note + (";之后的改动已发布 v%s" % ev.get("version") if result == "merged" else ";没有别的改动要发布")
     try:
-        return RESULT_TEXT.get(str(ev.get("result")), str(ev.get("result"))).format(
+        return RESULT_TEXT.get(result, result).format(
             version=ev.get("version"), server_version=ev.get("server_version"), error=ev.get("error") or "原因不明")
     except (KeyError, IndexError, ValueError):
-        return str(ev.get("result"))
+        return result
 
 
 def _counts_text(counts: Dict[str, int]) -> str:
@@ -252,10 +259,7 @@ def _diagnose_sync(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float
         out.append(Finding(step, "最近 %d 次都失败:%s(从 %s 起)" % (int(kb.get("fails") or 1), kb.get("error") or "原因不明",
                                                               _hm(kb.get("since"), now)), auto, fix))
     elif result == "stale":
-        others = sorted({r.get("user") for r in srv.get("recent") or [] if r.get("user") and r.get("user") != me})
-        out.append(Finding(step, "发布被拒:%s已经发布到 v%s,这台合并了几轮仍晚一步" % (
-            ("别的管理员 %s " % "、".join(others)) if others else "别人", srv.get("version") or "?"),
-            "下一轮(一分钟内)自动再合并、发布", "不用动手;想马上再试执行 kb.py sync-now"))
+        out.append(_stale_finding(step, kb, srv, me, now, can_fix))
     elif result == "locked" and pending:
         since = _lock_age(kb_dir)
         out.append(Finding(step, "知识库正被导入命令占着%s,这时不发布;%d 个改动等着" % (
@@ -271,6 +275,30 @@ def _diagnose_sync(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float
         out.append(Finding(step, "%d 个文件名不是 UTF-8,发不出去" % int(kb["skipped_names"]), "不会自己恢复",
                            "把这些文件改成正常的文件名后重新导入"))
     return out
+
+
+def _stale_finding(step: str, kb: dict, srv: dict, me: str, now: float, can_fix: bool) -> Finding:
+    """发布被拒、合并了几轮仍晚一步。头几轮下一轮自动再发;连续 STALE_ROUNDS 轮或 STALE_ALERT_S 以上就不再说「不用动手」
+    (v1.5.9:以前一直说不用动手,而连续被拒往往是同步出了问题、或有人一刻不停地在发布)。"""
+    mf = kb.get("merged_from") or {}
+    who = ss.origin(mf, me)
+    if who == "self":
+        by = "服务端的新版本是本环境自己先前发布成功的(只是没收到回执)"
+    elif who == "others":
+        by = "别的管理员 %s 已经发布到 v%s" % (ss.others(mf, me), srv.get("version") or "?")
+    else:
+        names = sorted({r.get("user") for r in srv.get("recent") or [] if r.get("user") and r.get("user") != me})
+        by = ("别的管理员 %s 已经" % "、".join(names) if names else "服务端已经") + "发布到 v%s" % (srv.get("version") or "?")
+    rounds, since = int(kb.get("fails") or 1), _num(kb.get("since")) or now
+    if not ss.stale_stuck(kb, now):
+        return Finding(step, "发布被拒:%s,这台合并了几轮仍晚一步(第 %d 轮)" % (by, rounds),
+                       "下一轮(一分钟内)自动再合并、发布", "不用动手;想马上再试执行 kb.py sync-now")
+    then = ("执行 kb.py sync-log 看日志、kb.py sync-restart 重启后台同步(本地改动不会丢)" if can_fix
+            else "请平台查看并重启这台沙箱的后台同步(本地改动不会丢)")
+    return Finding(step, "发布连续 %d 轮被拒(从 %s 起,已 %s;%s):自动合并没追上 —— 可能同步异常,或有人在持续发布" % (
+        rounds, _hm(since, now), _ago(since, now), by), "可能追不上,不会自己恢复",
+        "先执行 kb.py sync-now 立即重试;还不行," + then + ";如果是另一位管理员在持续导入,请他先停一下导入,"
+        "等这边发布成功后再继续")
 
 
 def _lock_age(kb_dir: pathlib.Path) -> Optional[float]:
@@ -295,6 +323,11 @@ def _notes(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float) -> Lis
             last[user] = v
         notes.append("别的管理员也在发布:%s。两边改了同一个文件时,以后发布的那份为准,另一份另存在收件目录的 sync-conflicts/ 下"
                      "(要换回另一份:kb.py sync-restore <批次目录或文件>)" % "、".join("%s 发布到 v%s" % kv for kv in last.items()))
+    lost = [e for e in st.get("history") or [] if ss.origin(e.get("merged_from"), me) == "self"]
+    if st.get("kind") == "kb-import" and lost:
+        e = lost[-1]
+        notes.append("%s:本环境上次发布其实已经成功(v%s),只是没收到回执(等状态服务回包超时);后台同步已自动对齐,"
+                     "本地改动没丢,不用动手" % (_hm(e.get("at"), now), (e.get("merged_from") or {}).get("to")))
     return notes
 
 

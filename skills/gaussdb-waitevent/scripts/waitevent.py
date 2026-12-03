@@ -53,6 +53,7 @@ from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import kbsection  # noqa: E402
 from common.finding import findings_to_json  # noqa: E402
+from common.grmp import stale  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、int("3704.0") 会抛异常。
 # 类型还原一律走这里，不用裸 int()/float()/bool()。
 from common.grmp.values import as_int  # noqa: E402
@@ -286,7 +287,8 @@ def main(argv: Optional[list] = None) -> int:
     cli.apply_session_arg(args)
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        # Guard:认出没登记 / 还是旧版本的脚本,与健康检查同一口径(v1.5.9,common/grmp/stale.py)
+        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -297,14 +299,16 @@ def main(argv: Optional[list] = None) -> int:
     # dbtime.breakdown() 发现的数据缺项/空值——两者都是"取到的数据不能用
     # 来算窗口"，同一类失败，同一个退出码。
     except (common.DBError, access.QueryError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        stale.record(runner, args.conn)
+        print(stale.error_line(runner, exc), file=sys.stderr)
         return 2
+    stale.record(runner, args.conn)
 
     try:
         if args.format == "json":
-            print(findings_to_json(rep.findings, skill=SKILL))
+            print(stale.json_with(findings_to_json(rep.findings, skill=SKILL), runner.found))
         else:
-            print(render_markdown(rep), end="")
+            print(stale.prepend(render_markdown(rep), runner.found), end="")
         return 0
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)

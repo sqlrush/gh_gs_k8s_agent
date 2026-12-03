@@ -56,6 +56,7 @@ from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import kbsection  # noqa: E402
 from common.finding import findings_to_json  # noqa: E402
+from common.grmp import stale  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、NULL 渲染成空串而不是 None。
 # 类型/空值还原一律走这里，不用裸 int()/float()/`is None`/`or 默认值`。
 from common.grmp.values import as_float, is_null  # noqa: E402
@@ -454,20 +455,23 @@ def main(argv: Optional[list] = None) -> int:
     cli.apply_session_arg(args)
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        # Guard:认出没登记 / 还是旧版本的脚本,与健康检查同一口径(v1.5.9,common/grmp/stale.py)
+        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
         rep = collect(runner, args.limit, default_thresholds())
     except (common.DBError, access.QueryError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        stale.record(runner, args.conn)
+        print(stale.error_line(runner, exc), file=sys.stderr)
         return 2
+    stale.record(runner, args.conn)
     try:
         if args.format == "json":
-            print(findings_to_json(rep.findings, skill=SKILL))
+            print(stale.json_with(findings_to_json(rep.findings, skill=SKILL), runner.found))
         else:
-            print(render_markdown(rep), end="")
+            print(stale.prepend(render_markdown(rep), runner.found), end="")
         return 0
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
