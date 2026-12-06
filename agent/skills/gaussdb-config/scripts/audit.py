@@ -256,6 +256,47 @@ def audit(st: Dict[str, Setting]) -> List[Finding]:
     return out
 
 
+def audit_with_kb(
+    st: Dict[str, Setting],
+    kb_rules: List[dict] = (),
+    *,
+    env_profile: object = None,
+) -> tuple:
+    """先核对本地知识库参数规范,再叠加客观安全基线;仅报违规项并附环境行为摘要,不全列默认偏离。"""
+    kb_findings: List[Finding] = []
+    checked_params: set = set()
+    for r in kb_rules or ():
+        if not isinstance(r, dict):
+            continue
+        pname = str(r.get("param") or r.get("name") or "").strip().lower()
+        expected = str(r.get("expected") or r.get("value") or "").strip()
+        rid = str(r.get("id") or "").strip()
+        if not pname or not expected or pname not in st:
+            continue
+        checked_params.add(pname)
+        cur = st[pname]
+        if cur.raw.strip().lower() != expected.lower():
+            kb_findings.append(Finding(
+                DIMENSION, "CFG_KB_NORM_MISMATCH", Severity.WARN,
+                "%s 与本地规范不符" % pname, cur.raw, expected,
+                "本地规范 %s 要求 %s=%s，当前为 %s。处置：与本地配置规范不符，请运维核对（%s）。"
+                % (rid or "规范", pname, expected, cur.raw, how_to_apply(cur)),
+            ))
+
+    base_findings = audit(st)
+    # 若某参数已在本地规范中显式判定,不重复报告同参数的低级基线提醒
+    merged = kb_findings + [
+        f for f in base_findings
+        if not (f.code == "CFG_NO_TIMEOUT" and any(p in f.metric for p in checked_params))
+    ]
+    behavior_notes: List[str] = []
+    if env_profile is not None:
+        summary = getattr(env_profile, "summary_line", "")
+        if summary:
+            behavior_notes.append("当前实例画像：%s" % summary)
+    return merged, behavior_notes
+
+
 def _b(n: float) -> str:
     f = float(n)
     for u in ("B", "K", "M", "G", "T"):

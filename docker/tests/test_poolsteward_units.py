@@ -977,3 +977,35 @@ def test_config_from_env():
                 {"SANDBOX_CONTROL_KEY": "k" * 32, "SLOTS_PER_POD": "x"}):
         with pytest.raises(poolsteward.ConfigError):
             poolsteward.Config.from_env(bad)
+
+
+def test_slot_readiness_contacts_only_its_assigned_service(monkeypatch):
+    from types import SimpleNamespace
+    received = []
+
+    class LocalHealth(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append((self.path, self.headers.get("Authorization")))
+            self.send_response(302 if self.path == "/global/health" else 200)
+            self.send_header("Location", "/unexpected")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalHealth) as server:
+        th = threading.Thread(target=server.serve_forever, daemon=True)
+        th.start()
+        port = server.server_port
+        slot = SimpleNamespace(ports=(port, 0), s=SimpleNamespace(host="127.0.0.1"))
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+        monkeypatch.setenv("no_proxy", "")
+        monkeypatch.setenv("NO_PROXY", "")
+        try:
+            assert not poolslot.Slot._http_ok(slot, port, "local-test")
+            slot.ports = (0, port)
+            assert poolslot.Slot._http_ok(slot, port, "local-test")
+        finally:
+            server.shutdown()
+            th.join()
+    assert received == [("/global/health", "local-test"), ("/whoami.json", "local-test")]

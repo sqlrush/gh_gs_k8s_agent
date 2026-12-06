@@ -25,10 +25,14 @@ import json
 
 import aggregate
 import render
-from model import ENV_DIMS, HealthEvidence, dim_label
+from model import (
+    DIM_CONCURRENCY, DIM_CONN, DIM_LOCKS, DIM_OVERVIEW, DIM_WIN_COVER, DIM_XACT,
+    ENV_DIMS, HealthEvidence, dim_label,
+)
 from util import HINT_MARK
 
 from common import limits
+from common.reports import metric_text
 from common.grmp.hints import ITEM_SCOPE
 
 UNAVAILABLE_TITLE = "无法查询的部分"
@@ -37,7 +41,10 @@ NOTHING_COLLECTED = "总体状态：无法判断（这次一项都没查到，�
 ENV_TITLE = "## 环境说明"
 
 
-def _uncovered_section() -> str:
+def _uncovered_section(*, compact: bool = False) -> str:
+    if compact:
+        names = "、".join(aggregate.NEEDS_TARGET)
+        return (f"## 未纳入汇总的能力\n\n以下需指定目标对象的技能本次未纳入汇总（**不代表无问题**）：{names}。\n\n")
     out = "## 未纳入汇总的能力\n\n"
     out += ("以下 skill 需要用户指定 SQL / sql_id / 存储过程才能运行，health "
            "没有这类输入，本次未纳入汇总 —— **不代表这些方面没有问题，只是没有"
@@ -145,6 +152,9 @@ def health_dict(ev: HealthEvidence, sub_results=()) -> dict:
     d["uncovered_capabilities"] = list(aggregate.NEEDS_TARGET)
     d["kb_refs"] = kb_section(ev.findings)[1]
     d["unavailable"] = _unavailable_dict(ev, sub_results)
+    idle = _idle_transaction_context(ev, sub_results)
+    if idle:
+        d["idle_transaction_context"] = idle
     return d
 
 
@@ -186,15 +196,36 @@ def _quiet_env(d) -> bool:
 _UNAVAILABLE_WORDS = ("回看不了",)
 
 
-def _dim_text(d) -> str:
+def _compact_dim_detail(d) -> str:
+    """干净维度在 compact 模式下保留精确数字与关键明细，省去冗余表格框架。"""
+    extras: list[str] = []
+    if d.dimension == DIM_OVERVIEW and d.headers and d.rows and d.headers[0] == "cache_hit%":
+        extras.append(f"精确缓存命中率 {d.rows[0][0]}%")
+    elif d.dimension == DIM_CONN:
+        for row in d.rows:
+            if len(row) >= 2 and str(row[0]).startswith("线程池"):
+                extras.append(f"{row[0]}：{row[1]}")
+    elif d.dimension == DIM_CONCURRENCY:
+        for row in d.rows:
+            if len(row) >= 2 and any(k in str(row[0]) for k in ("commit/rollback", "距上次", "判定")):
+                extras.append(f"{row[0]} {row[1]}")
+    elif d.rows:
+        extras.append(f"共 {len(d.rows)} 项均在阈值内")
+    head = metric_text(d.headline) if d.headline else "正常"
+    return f"{head}（{'；'.join(extras)}）" if extras else head
+
+
+def _dim_text(d, *, compact: bool = False) -> str:
     if _quiet_env(d):
         return ""                       # 在「环境说明」里一行带过
     out = f"## {d.dimension}\n\n"
     if not d.available:
         word = d.headline if d.headline in _UNAVAILABLE_WORDS else "不可用"
         return out + "> " + word + UNAVAILABLE_REF + "\n\n"
+    if compact and not d.findings:
+        return out + f"{_compact_dim_detail(d)}\n\n"
     if d.headline:
-        out += f"{d.headline}\n\n"
+        out += f"{metric_text(d.headline)}\n\n"
     if d.headers and d.rows:
         out += render.table(d.headers, d.rows) + "\n"
     return out
@@ -208,13 +239,22 @@ def _env_section(dims) -> str:
     return (ENV_TITLE + "\n\n" + "\n".join(lines) + "\n\n") if lines else ""
 
 
-def _findings_section(findings) -> str:
+def _findings_section(findings, exempted=()) -> str:
     out = "## Deterministic Findings\n\n"
     if not findings:
-        return out + "无（所有维度未越阈值）。\n\n"
-    rows = [[f.severity.label(), f.dimension, f.code, f.metric, f.value,
-             f.threshold, _evidence_with_source(f)] for f in findings]
-    return out + render.table(["严重度", "维度", "Code", "指标", "值", "阈值", "证据"], rows) + "\n"
+        out += "无（所有维度未越阈值）。\n\n"
+    else:
+        rows = [[f.severity.label(), f.dimension, metric_text(f.metric), f.value,
+                 f.threshold, metric_text(_evidence_with_source(f))] for f in findings]
+        out += render.table(["严重度", "维度", "指标", "值", "阈值", "证据"], rows) + "\n"
+    if exempted:
+        parts = []
+        for item in exempted:
+            src = "共享豁免" if item.get("source") == "shared" else "本地豁免"
+            reason = (" — " + item["reason"]) if item.get("reason") else ""
+            parts.append("%s（来源：%s%s）" % (item.get("object", "*"), src, reason))
+        out += "> 已按豁免清单静默 %d 项：%s\n\n" % (len(exempted), "；".join(parts))
+    return out
 
 
 def _collection_notes(dims, sub_results) -> str:
@@ -229,6 +269,51 @@ def _collection_notes(dims, sub_results) -> str:
     return "## Collection Notes\n\n" + "\n".join(lines or ["- 全部维度采集成功。"]) + "\n"
 
 
+def _idle_lock_coverage(ev, sub_results):
+    live = next((r for r in sub_results if r.skill == "gaussdb-lockwait"), None)
+    if live is None:
+        lines = ["未纳入同期锁采集，当前阻塞关系未知。"]
+    elif not live.ok:
+        lines = ["同期锁采集失败，当前阻塞关系未知。"]
+    elif not live.findings:
+        lines = ["同期锁采集已完成，汇总未报告同期阻塞关系。"]
+    else:
+        lines = ["同期锁采样的发现按各自会话和对象解释。与空闲事务的关联须核对会话标识。"]
+        lines.extend(f"{metric_text(f.metric)} {f.value}：{metric_text(f.evidence)}"
+                     for f in live.findings if f in ev.findings)
+    window = any(d.dimension == DIM_WIN_COVER for d in ev.dims)
+    history = next((d for d in ev.dims if window and d.dimension == DIM_LOCKS), None)
+    if history is None:
+        lines.append("未提供故障时段的锁样本，此前卡顿的根因尚待核实。请按实际发生时段核对等待方、持锁方和冲突对象。")
+    elif history.available:
+        lines.append("时段锁采样：" + metric_text(history.headline))
+    else:
+        lines.append("该时段的阻塞关系尚无法确认。" + (history.note or history.headline))
+    return lines
+
+
+def _idle_transaction_context(ev, sub_results):
+    idle = [f for f in ev.findings if f.dimension == DIM_XACT and f.code == "XACT_IDLE"]
+    if not idle:
+        return []
+    queries = {f"pid {row[0]} {row[2]}": str(row[4]) for d in ev.dims if d.dimension == DIM_XACT and d.available
+               for row in d.rows if len(row) >= 5 and row[2] == "idle in transaction"}
+    lines = []
+    for finding in idle:
+        line = f"{finding.metric}，从进入空闲状态至采样经过 {finding.value}。"
+        query = queries.get(finding.metric)
+        if query:
+            label = "最后语句可见片段（已截断）" if query.endswith("…") else "最后可见语句"
+            line += f"{label}：{query}"
+        lines.append(line)
+    lines.extend(_idle_lock_coverage(ev, sub_results))
+    lines.append("最后可见语句未记录执行结果和受影响行数，具体冲突行以同期锁样本为准。")
+    lines.append("空闲事务仍未结束，后来的请求若与它持有的锁冲突便会等待。")
+    lines.append("登录画像给出了已采到的超时参数，个别会话可能单独设置。")
+    lines.append("先请应用负责人核对连接归属和这笔业务事务，决定提交或回滚，再复查空闲事务和阻塞链。只有应用侧无法处理、核实目标仍在阻塞、评估回滚影响并取得本次明确授权后，DBA 才可人工中断。")
+    return lines
+
+
 def _nothing_collected_text(ev: HealthEvidence, sub_results) -> str:
     """一项都没查到:只给实例级一句话,不出空的维度小节、空的发现表。"""
     local, subs = unavailable_items(ev, sub_results)
@@ -241,10 +326,20 @@ def _whitelist_section(ev: HealthEvidence) -> str:
     """白名单没对齐(v1.5.9):哪条脚本没登记 / 还是旧版本、属于哪份增量、最省事怎么对齐 —— 放在报告最前面,一眼看到。
     原先 12-03 现场只看得到「布尔列转换错误」,要模型去猜「请导入最新增量」。"""
     from common.grmp import stale
-    return stale.section(ev.whitelist)
+    section = stale.section(ev.whitelist)
+    if section:
+        section += "\n以上步骤只涵盖本次巡检命中的白名单项。登录清单如另有未登记项，第二部分还需补登记那些脚本。\n\n"
+    return section
 
 
-def render_health(ev: HealthEvidence, sub_results=(), no_sub_note: str = "") -> str:
+def render_health(
+    ev: HealthEvidence,
+    sub_results=(),
+    no_sub_note: str = "",
+    *,
+    compact: bool = False,
+    detail_file: str = "",
+) -> str:
     out = _title(ev)
     if nothing_collected(ev, sub_results):
         return out + _nothing_collected_text(ev, sub_results)
@@ -253,13 +348,18 @@ def render_health(ev: HealthEvidence, sub_results=(), no_sub_note: str = "") -> 
     # 顶部两段固定小节：先说清楚这次没查到什么、结构性覆盖不到什么，
     # 再进正文——不能让读者先看到一份干净的报告，才在最后发现漏了什么。
     out += _missing_section(sub_results, no_sub_note)
-    out += _uncovered_section()
+    out += _uncovered_section(compact=compact)
     # 第三段固定小节:本行知识库对每条发现怎么说(条款 / 相似案例 / 本行历史路径)。未接入时不出。
     # 放在维度正文之前——处置建议要以它为首选依据,不能让读者(模型)先看完通用分析再想起它。
     out += kb_section(ev.findings)[0]
-    out += "".join(_dim_text(d) for d in ev.dims)
+    out += "".join(_dim_text(d, compact=compact) for d in ev.dims)
     out += _env_section(ev.dims)
     out += _block(limits.unavailable_section(unavailable_items(ev)[0]))
-    out += _findings_section(ev.findings)
+    out += _findings_section(ev.findings, exempted=getattr(ev, "exempted", ()))
     out += _collection_notes(ev.dims, sub_results)
+    idle = _idle_transaction_context(ev, sub_results)
+    if idle:
+        out += "\n## 空闲事务的实测与处置\n\n" + "\n".join(idle) + "\n"
+    if compact and detail_file:
+        out += f"\n> 完整体检明细表已落盘：`{detail_file}`（需要查看完整表格可用 read 工具或加 `--full` 重跑）。\n"
     return out

@@ -437,7 +437,8 @@ def test_report_sorts_findings_worst_first():
         model.Finding("L1", "B", model.Severity.CRITICAL, "m", "v", "t", "e"),
     ]
     out = report.render_markdown(_evidence(findings=fs))
-    assert out.index("| B ") < out.index("| A ")
+    assert out.index("| " + model.Severity.CRITICAL.label()) < out.index("| " + model.Severity.NOTICE.label())
+    assert "| B " not in out and "| A " not in out
 
 
 def test_report_json_round_trips():

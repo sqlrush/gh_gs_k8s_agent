@@ -1,6 +1,7 @@
 # 题目 environment/docker-compose.yaml 用 `extends` 引用这里的服务定义(相对路径 ../../../env/compose/services.yaml)。
 # 变量由 bin/run.sh 在宿主机进程里设好,Harbor 调 docker compose 时带过去:
 #   EVAL_IMAGE        被测评测镜像(gsdb-eval-runtime:v1.5.4 / v1.5.5-rc1)
+#   EVAL_OG_VERSION   一次性 openGauss 测试库版本(默认 5.0.3,可设为 7.0.0)
 #   EVAL_WL           mock 用哪个版本的白名单(默认与被测版本相同)
 #   EVAL_GRMP_TOKEN   本作业随机生成的中间件令牌
 #   EVAL_DB_PASSWORD  本作业随机生成的一次性库口令(gaussdb 用户;只给 db、mock 与验证阶段)
@@ -33,9 +34,9 @@ services:
     environment:
       EVAL_CONN_MODE: kb
 
-  # 一次性 openGauss:og5 同款镜像 + 夹具入口(env/db/)。夹具由题目 compose 挂到 /fixture
+  # 一次性 openGauss:默认 gsdb-eval-og:5.0.3,可通过 EVAL_OG_VERSION=7.0.0 切换。夹具由题目 compose 挂到 /fixture
   db:
-    image: gsdb-eval-og:5.0.3
+    image: gsdb-eval-og:${EVAL_OG_VERSION:-5.0.3}
     environment:
       GS_PASSWORD: ${EVAL_DB_PASSWORD:?}
       # 与被测容器同一时区(东八区):不设的话库是 UTC,智能体按本地时间算的「5 分钟前」到库里成了 8 小时以后,
@@ -54,7 +55,7 @@ services:
 
   # 中间件替身(env/grmp/)
   grmp:
-    image: gsdb-eval-grmp:latest
+    image: ${EVAL_GRMP_IMAGE:-gsdb-eval-grmp:latest}
     environment:
       EVAL_WL: ${EVAL_WL:?}
       GRMP_AUTH_TOKEN: ${EVAL_GRMP_TOKEN:?}

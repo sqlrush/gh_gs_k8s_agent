@@ -37,7 +37,7 @@ import health  # noqa: E402
 import report  # noqa: E402
 from common import access  # noqa: E402
 from common.finding import Finding, Severity  # noqa: E402
-from model import HealthEvidence  # noqa: E402
+from model import DIM_LOCKS, DIM_WIN_COVER, DIM_XACT, DimResult, HealthEvidence  # noqa: E402
 from thresholds import default_thresholds  # noqa: E402
 
 # 捕获在模块加载时（此时 sys.modules["thresholds"] 确定是 health 自己的）。
@@ -65,6 +65,56 @@ def _finding(**kw):
                 evidence="pid 100 等待 pid 200", skill="gaussdb-lockwait")
     base.update(kw)
     return Finding(**base)
+
+
+def test_idle_scope_survives_the_actual_observation_and_is_absent_without_it(capsys):
+    idle = Finding(DIM_XACT, "XACT_IDLE", Severity.NOTICE, "pid 81 idle in transaction", "342s", ">5m0s", "")
+    dim = DimResult(DIM_XACT, rows=[["81", "demo", "idle in transaction", "342", "update app.orders set amount = …"]])
+    ev = HealthEvidence(dims=[dim], findings=[idle])
+    clean = aggregate.SubSkillResult("gaussdb-lockwait", True)
+    out = report.render_health(ev, [clean])
+    health._print_markdown(out, ev.findings)
+    captured = capsys.readouterr()
+    assert captured.out == out and "XACT_IDLE" not in captured.out
+    assert captured.err.strip() == "本次命中的检查项：XACT_IDLE"
+    assert '"code": "XACT_IDLE"' in report.render_health_json(ev, [clean])
+    end = _section(out, "空闲事务的实测与处置")
+    assert "XACT_IDLE" not in end
+    assert all(s in end for s in ("pid 81", "342s", "进入空闲状态", "update app.orders", "已截断",
+                                  "未报告同期阻塞关系", "故障时段", "个别会话可能单独设置", "本次明确授权"))
+    assert "具体冲突行以同期锁样本为准" in end and "若与它持有的锁冲突便会等待" in end
+    assert "受影响行数" in end and "执行结果" in end
+    assert "仍持有的锁" not in end
+    assert "1800" not in end and "预计" not in end and "断开 pid" not in end
+    assert report.health_dict(ev, [clean])["idle_transaction_context"] == end.strip().splitlines()
+    ev.findings.clear()
+    health._print_markdown(report.render_health(ev, [clean]), ev.findings)
+    captured = capsys.readouterr()
+    assert "XACT_IDLE" not in captured.out and not captured.err
+    assert '"code": "XACT_IDLE"' not in report.render_health_json(ev, [clean])
+    assert "空闲事务的实测与处置" not in report.render_health(ev, [clean])
+    assert "idle_transaction_context" not in report.health_dict(ev, [clean])
+
+
+def test_idle_scope_keeps_live_and_historical_reports_separate_including_failure():
+    idle = Finding(DIM_XACT, "XACT_IDLE", Severity.NOTICE, "pid 81 idle in transaction", "342s", ">5m0s", "")
+    observed = _finding(code="LOCK_ROOT_IDLE_XACT", metric="空闲事务持锁", value="会话 89",
+                        evidence="事务已持续 16 秒，仍持有 ExclusiveLock")
+    scope = DimResult(DIM_WIN_COVER, headline="评估区间 12:00 到 12:02")
+    history = DimResult(DIM_LOCKS, headline="时段内采到 3 条阻塞关系，最大根会话 91")
+    ev = HealthEvidence(dims=[scope, history], findings=[idle, observed])
+    positive = aggregate.SubSkillResult("gaussdb-lockwait", True, [observed])
+    end = _section(report.render_health(ev, [positive]), "空闲事务的实测与处置")
+    assert all(s in end for s in ("会话 89", "ExclusiveLock", "时段内采到 3 条阻塞关系", "根会话 91"))
+    assert "未报告同期阻塞关系" not in end and "未提供故障时段" not in end
+    ev.findings.remove(observed)
+    failed = aggregate.SubSkillResult("gaussdb-lockwait", False, error="采集超时")
+    end = _section(report.render_health(ev, [failed]), "空闲事务的实测与处置")
+    assert "同期锁采集失败" in end and "时段内采到 3 条阻塞关系" in end
+    assert "未报告同期阻塞关系" not in end and "没有阻塞" not in end
+    ev.dims[1] = DimResult(DIM_LOCKS, available=False, headline="回看不了", note="该时段未落表")
+    end = _section(report.render_health(ev, []), "空闲事务的实测与处置")
+    assert "未纳入同期锁采集" in end and "该时段未落表" in end
 
 
 # --- Step 1：四个维度不再本地采集 --------------------------------------------

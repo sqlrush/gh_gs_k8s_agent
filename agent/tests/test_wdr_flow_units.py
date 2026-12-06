@@ -122,6 +122,28 @@ def test_render_reads_the_judgement_from_stdin_and_writes_no_file(monkeypatch, t
     assert {p for p in tmp_path.rglob("*") if p.is_file()} == before, "render 不写任何文件"
 
 
+def test_overview_collect_and_render_uses_window_codes_and_only_anchored_advice(monkeypatch):
+    monkeypatch.setattr(wdr.access, "for_conn", lambda conn, timeout=None: object())
+    monkeypatch.setattr(wdr, "collect_evidence", lambda runner, opt: _ev())
+    rc, evidence, instructions = _run(["collect", "--begin", "11", "--end", "12", "--focus", "overview"])
+    assert rc == 0 and "## Deterministic Findings" in evidence
+    assert "WDR_DEADLOCK：死锁数 6" in instructions and "WDR_DEADLOCK" not in evidence
+    assert "vacuum.py" not in instructions and "health.py" not in instructions
+    assert "数据库日志" in instructions
+    draft = json.loads(instructions.split("--interp - <<'JSON'\n")[1].split("\nJSON")[0])
+    assert draft["findings"] == [{"code": "WDR_DEADLOCK", "rootCause": ""}]
+    submitted = json.loads(json.dumps(_INTERP))
+    submitted["findings"][0]["suggestions"].append({
+        "text": "未验证的索引", "validation": {"method": "hypopg", "status": "failed"},
+    })
+    submitted["findings"].append({"code": "UNKNOWN", "rootCause": "没有实测支持的归因"})
+    rc, overview, err = _run(_render_command(instructions), stdin_text=json.dumps(submitted))
+    assert rc == 0, err
+    assert "快照 11" in overview and "统一更新顺序" in overview and "需人工执行" in overview
+    for internal in ("没有实测支持", "未验证的索引", "WDR_DEADLOCK", "判断校验", "应用视角：", "/tmp/"):
+        assert internal not in overview
+
+
 def test_the_old_two_file_flow_still_works(monkeypatch, tmp_path):
     monkeypatch.setattr(wdr.access, "for_conn", lambda conn, timeout=None: object())
     monkeypatch.setattr(wdr, "collect_evidence", lambda runner, opt: _ev())
@@ -290,3 +312,15 @@ def test_a_window_that_cannot_be_read_is_one_unavailable_part_not_a_crash():
     assert ev.window_error and any(d.available for d in ev.dims)
     out = report.render_evidence(ev)
     assert "（快照时间读不到）" in out and wdr_degrade.WINDOW_PART in out and "## Database Stat" in out
+
+
+def test_render_with_session_accepts_only_evidence_from_the_same_connection(monkeypatch):
+    monkeypatch.setattr(wdr.access, "for_conn", lambda conn, timeout=None: object())
+    monkeypatch.setattr(wdr, "collect_evidence", lambda runner, opt: _ev())
+    _, _, err = _run(["collect", "--begin", "11", "--end", "12"])
+    command = _render_command(err) + ["--session", "samplehandle"]
+    judgment = json.dumps(_INTERP, ensure_ascii=False)
+    assert _run(command, stdin_text=judgment)[0] == 0
+    monkeypatch.setattr(wdr.common.config, "resolved_name", lambda c: "other")
+    rc, _, message = _run(command, stdin_text=judgment)
+    assert rc == 1 and "不同连接" in message

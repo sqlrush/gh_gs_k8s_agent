@@ -28,7 +28,7 @@ def stats_section(r: TrendReport) -> str:
     s = r.stats
     if s is None:
         return out + "> 现状数据%s\n\n" % (r.stats_note or "暂不可得。")
-    out += render.table(["执行次数", "平均耗时", "最大耗时", "最小耗时", "总耗时", "CPU 时间", "数据 IO 时间"],
+    out += render.table(["执行次数", "单次平均耗时", "单次最大耗时", "单次最小耗时", "所有调用累计耗时", "累计 CPU 时间", "累计数据 IO 时间"],
                         [[str(s.calls), _ms(s.avg_ms), _ms(s.max_ms), _ms(s.min_ms), _ms(s.total_ms),
                           _ms(s.cpu_ms), _ms(s.io_ms)]])
     out += "\n> 口径:dbe_perf.statement 自上次统计清零(实例重启或统计重置)以来的累计,实测值。\n"

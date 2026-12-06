@@ -1,13 +1,7 @@
-# WDR 报告(快照 {{re:--begin (\d+) --end \d+}} → {{re:--begin \d+ --end (\d+)}})
+**窗口排名**
 
-**短结论**:这段时间最耗时、最耗 CPU 的都是报表应用 bi-report 那条按店铺汇总事件流水的 SQL(sql_id {{re:DB time:(\d+)}}),其次是一条订单表自连接的统计查询。
+快照 {{re:--begin (\d+) --end \d+}} 到 {{re:--begin \d+ --end (\d+)}} 之间，耗时和 CPU 排第一的都是按店铺汇总 `app.order_events` 的查询，语句标识为 `{{re:\| ([\d.]+) \| [^\n]*select shop_id}}`。它执行 {{re:\| (?:[\d.]+ \| )([\d.]+) \| [^\n]*select shop_id}} 次，累计耗时 {{re:\| (?:[\d.]+ \| )(?:[\d.]+ \| )([\d.]+) \| [^\n]*select shop_id}} 秒、CPU {{re:\| (?:[\d.]+ \| )(?:[\d.]+ \| )(?:[\d.]+ \| )([\d.]+) \| [^\n]*select shop_id}} 秒，CPU 时间相当于耗时的 {{re:CPU 时间/耗时 ([\d.]+)%}}%。CPU 时间可以跨线程累加。并行执行能解释它为何超过经过时间，这个比例本身正常。本次没有该语句在这个窗口内的执行计划，实际并行度和算子用时仍待核实。
 
-## Top SQL
+订单自连接排在其后。语句 `{{re:\| ([\d.]+) \| [^\n]*select a\.customer_id}}` 对 `app.orders` 的订单按用户编号分组，执行 {{re:\| (?:[\d.]+ \| )([\d.]+) \| [^\n]*select a\.customer_id}} 次，累计耗时 {{re:\| (?:[\d.]+ \| )(?:[\d.]+ \| )([\d.]+) \| [^\n]*select a\.customer_id}} 秒、CPU {{re:\| (?:[\d.]+ \| )(?:[\d.]+ \| )(?:[\d.]+ \| )([\d.]+) \| [^\n]*select a\.customer_id}} 秒。
 
-1. **sql_id {{re:DB time:(\d+)}}**(bi-report):`select shop_id, count(*), max(md5(payload || …)) from app.order_events group by shop_id order by 2 desc limit 20`,窗口内跑了 14 次,耗时和 CPU 都排第一。它的 CPU 时间/耗时约 {{re:CPU 时间/耗时 (\d+%)}}——这条语句开了并行,多个线程的 CPU 时间累加在同一条语句上,所以 CPU 时间超过耗时是正常的,不是统计错误。
-2. **sql_id {{re:\| (\d+) \|[^\n]*from app\.orders a}}**:订单表 app.orders 自连接后按 customer_id 计数的统计查询,跑了 1 次,串行执行,CPU 与耗时基本相当。
-
-## 建议
-
-- bi-report 的按店铺汇总:评估调用频率与并行度,考虑做预聚合,或放到业务低峰跑。
-- 订单表自连接那条:按 sql_id 做 SQL 调优,看能否改写掉自连接。
+请报表负责人核对按店铺汇总的刷新频率。如果业务允许，可先错开高峰或复用上一次汇总结果，再对照相近业务量的窗口，看总 CPU 时间和报表响应是否改善。

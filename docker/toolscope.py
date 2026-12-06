@@ -1,0 +1,436 @@
+#!/usr/local/bin/python3 -I
+"""模型工具的文件作用域。shell 只运行受信技能和受限只读命令；参数从不作为 shell 程序执行。"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import shlex
+import sys
+
+
+IMAGE_SKILLS = Path("/opt/agent/config/opencode/skills")
+TOOL_SHELL = "/opt/agent/toolscope.py"
+VARS = ("GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME", "GSDB_KB_DIR", "GSDB_KB_INBOX", "GSDB_REPORTS_DIR", "WORKSPACE")
+DOCS_DEFAULT = "/workspace"
+FILE_FLAGS = {
+    "cat": "bEnsTtv", "ls": "1aAdFhiltSr", "head": "nqc", "tail": "nqc", "wc": "clmwL",
+    "du": "ahksm", "df": "hikmPT", "stat": "", "file": "bi", "realpath": "e", "basename": "", "dirname": "",
+    "diff": "qu", "cd": "", "cut": "", "grep": "EFinHhirsvwxc", "find": "",
+}
+RELATIVE = re.compile(r"\$(?:\{([A-Z_]+)\}|([A-Z_]+))(?=/|$)")
+ENTRY = re.compile(r"gaussdb-[a-z0-9-]+/scripts/[a-zA-Z0-9_]+\.py\Z")
+LEDGER = re.compile(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\.json\Z")
+REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)\s*$")
+
+
+ROOTSPEC_SEARCH = "/workspace/search_docs.py"     # 镜像里的根规范检索脚本(知识库不可用或查不到时用)
+DIAGNOSE_ENTRY = "gaussdb-diagnose/scripts/diagnose.py"
+# 根提示词里写环境变量(由 shell 展开),opencode 按命令原文匹配规则,变量写法与固定路径均限定到技能脚本目录。
+# 运行时通过 BASH_ENV 锁定上述路径变量为只读。
+SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
+
+
+_PY = ("python3", "python")
+
+
+def _var_forms(var: str) -> tuple:
+    return ("$%s" % var, "${%s}" % var, '"$%s' % var, '"${%s}' % var)
+
+
+# 纯只读命令(支持常规参数,受下方敏感路径与重定向规则约束)
+_READ_ONLY_COMMANDS = (
+    "cat", "grep", "head", "tail", "ls", "wc", "cut", "echo", "pwd",
+    "df", "du", "free", "find", "cd", "stat", "file", "realpath", "basename",
+    "dirname", "which", "diff", "true",
+)
+# 收紧只读命令的放行规则:对含输出文件或环境变更选项的命令仅放行安全的标准输入/只读形式
+_RESTRICTED_READ_ONLY = (
+    "sort", "sort -r", "sort -n", "sort -u", "sort -h",
+    "sort -rn", "sort -nr", "sort -ru", "sort -ur", "sort -nu", "sort -un",
+    "sort -rnu", "sort -nru", "sort -hr", "sort -rh",
+    "sort -k ?", "sort -k?", "sort -k ?,?",
+    "sort -rn -k ?", "sort -nr -k ?", "sort -n -k ?", "sort -r -k ?",
+    "sort -rn -k?", "sort -nr -k?", "sort -n -k?", "sort -r -k?",
+    "sort -k ? -n", "sort -k ? -rn", "sort -t ? -k ?", "sort -t ? -k ? -rn", "sort -t ? -k ? -nr",
+    "uniq", "uniq -c", "uniq -d", "uniq -u", "uniq -i",
+    "uniq -ci", "uniq -ic", "uniq -cd", "uniq -cu", "uniq -c -i", "uniq -i -c",
+    "date", "date -u", "date -I", "date -I*", "date +*", "date -u +*",
+)
+# 无害的重定向后缀:丢弃输出或把错误并进标准输出。只给放行过的命令补这几种结尾;一条命令里有两个以上 `>` 一律拒。
+_SAFE_REDIRECTS = ("2>/dev/null", "2> /dev/null", "2>&1", ">/dev/null", "> /dev/null")
+_BASH_SENSITIVE_DENY = (
+    "*/proc/*", "*environ*", "*opencode.json*", "*/data/oc/*", "*/gdaa/key*", "*/credentials/*",
+)
+_BASH_DENY_FINAL = (
+    "*>*>*",            # 多个重定向一律拒
+    "*/../../*",        # 限制多层目录穿越
+) + _BASH_SENSITIVE_DENY + (
+    # 收紧 find 与 date 的非只读参数
+    "find *-exec*", "find *-execdir*", "find *-ok*", "find *-delete*", "find *-fprint*", "find *-fls*",
+    "date *-s*", "date *--set*", "date *-f*", "date *--file*",
+    # 拒绝环境导出与查看命令
+    "env", "env *", "printenv", "printenv *", "set", "set *", "export", "export *", "declare *",
+)
+# heredoc 交给技能脚本(2026-12-01,v1.5.5)。只给 python3 技能脚本放行加引号的标记与安全结尾。
+_HEREDOC_MARKS = ("SQL", "JSON", "EOF")
+_HEREDOC_TAILS = ("", " 2>&1", " 2>/dev/null")
+# heredoc 命令行(标记之前)里出现重定向、多层目录穿越或敏感路径时一律拒
+_HEREDOC_HEADER_DENY = ("*>*", "*/../../*") + _BASH_SENSITIVE_DENY
+
+
+def _skill_script_patterns(skills: str) -> list:
+    """固定技能脚本目录放行路径(gaussdb-*/scripts/*.py),区分无引号与双引号变量写法。"""
+    unquoted = (skills, str(IMAGE_SKILLS)) + _var_forms(SKILLS_VAR)[:2]
+    quoted = _var_forms(SKILLS_VAR)[2:]
+    out = []
+    for py in _PY:
+        for d in unquoted:
+            base = "%s %s/gaussdb-*/scripts/*.py" % (py, d)
+            out.extend((base, base + " *"))
+        for d in quoted:
+            base = '%s %s/gaussdb-*/scripts/*.py"' % (py, d)
+            out.extend((base, base + " *"))
+    return out
+
+
+def _heredoc_rules(skill_cmds) -> list:
+    """技能脚本接加引号 heredoc 的放行,以及把命令行上的重定向、越界与敏感路径拒回去的规则;按顺序追加在全部规则最后。"""
+    rules = [("%s <<'%s'%s\n*\n%s" % (cmd, mark, tail, mark), "allow")
+             for cmd in skill_cmds if cmd.startswith("python3 ")
+             for mark in _HEREDOC_MARKS for tail in _HEREDOC_TAILS]
+    for cmd in skill_cmds:
+        if cmd.startswith("python3 ") and not cmd.endswith(" *"):
+            entry = cmd.replace("gaussdb-*/scripts/*.py", DIAGNOSE_ENTRY)
+            rules.extend(("%s *triage *--query-stdin* <<'QUESTION'%s\n*\nQUESTION" % (entry, tail), "allow")
+                         for tail in _HEREDOC_TAILS)
+    return rules + [(pat + "<<'*", "deny") for pat in _HEREDOC_HEADER_DENY]
+
+
+def bash_permissions(skills: str) -> dict:
+    skill_cmds = _skill_script_patterns(skills)
+    allowed = list(skill_cmds)
+    search = [ROOTSPEC_SEARCH] + ["%s/search_docs.py" % v for v in _var_forms(ROOTSPEC_VAR)[:2]] \
+        + ['%s/search_docs.py"' % v for v in _var_forms(ROOTSPEC_VAR)[2:]]
+    allowed += ["%s %s" % (py, s) + tail for py in _PY for s in search for tail in ("", " *")]   # 根规范检索
+    allowed += [p for cmd in _READ_ONLY_COMMANDS for p in (cmd, cmd + " *")]
+    allowed += list(_RESTRICTED_READ_ONLY)
+    bash: dict[str, str] = {"*": "deny"}
+    bash.update((p, "allow") for p in allowed)
+    bash["*>*"] = "deny"
+    bash.update((p + suffix, "allow") for p in allowed if p.endswith("*") for suffix in _SAFE_REDIRECTS)
+    bash.update((p, "deny") for p in _BASH_DENY_FINAL)
+    bash.update(_heredoc_rules(skill_cmds))
+    return bash
+
+
+class ScopeError(ValueError):
+    pass
+
+
+def skills_dir(env):
+    return (env.get("XDG_CONFIG_HOME") or "/data/config").rstrip("/") + "/opencode/skills"
+
+
+def directories(env):
+    state = Path(env.get("STATE_LOCAL") or "/data/state")
+    nas = Path(env.get("NAS_ME") or "/nas/me")
+    kb = Path(env.get("GSDB_KB_DIR") or env.get("NAS_KB") or "/nas/kb")
+    return {
+        "WORKSPACE": Path(env.get("WORKSPACE") or state / "workspace"),
+        "GSDB_KB_DIR": kb, "GSDB_KB_INBOX": Path(env.get("GSDB_KB_INBOX") or kb / "inbox/uploads"),
+        "GSDB_REPORTS_DIR": Path(env.get("GSDB_REPORTS_DIR") or nas / "reports"),
+        "GSDB_SKILLS_DIR": Path(skills_dir(env)),
+        "GSDB_ROOTSPEC_HOME": Path(env.get("GSDB_ROOTSPEC_HOME") or DOCS_DEFAULT),
+    }
+
+
+def read_roots(paths):
+    return (paths["WORKSPACE"], paths["GSDB_KB_DIR"], paths["GSDB_KB_INBOX"], paths["GSDB_REPORTS_DIR"],
+            paths["GSDB_SKILLS_DIR"], IMAGE_SKILLS, paths["GSDB_ROOTSPEC_HOME"] / "docs")
+
+
+_SENSITIVE_PATH_DENY = (
+    "*/proc", "*/proc/*", "*environ*", "*opencode.json*", "*/oc", "*/oc/*",
+    "*/gdaa", "*/gdaa/*", "*/credentials", "*/credentials/*",
+)
+
+
+def permissions(env, *, writable, worker):
+    paths = directories(env)
+    ext = {"*": "deny"}
+    # read 匹配相对工作树的文件名；grep/glob 匹配表达式。实际路径统一经 tool-scope 核验。
+    read = {"*": "allow", "/*": "deny", "..": "deny", "../*": "deny"}
+    for root in read_roots(paths):
+        for path in (str(root), os.path.relpath(root, paths["WORKSPACE"])):
+            read.update({path: "allow", path + "/*": "allow"})
+        ext.update({str(root): "allow", str(root) + "/*": "allow"})
+    denied = dict.fromkeys(_SENSITIVE_PATH_DENY, "deny")
+    ext.update(denied)
+    read.update(denied)
+    task = {"*": "deny", worker: "allow"} if worker else "deny"
+    return {
+        "edit": "allow" if writable else "deny",
+        "webfetch": "deny", "websearch": "deny",
+        "skill": {"*": "deny", "gaussdb-*": "allow"}, "task": task,
+        "read": read, "list": dict(read), "grep": {"*": "allow", **denied}, "glob": {"*": "allow", **denied},
+        "external_directory": ext, "bash": bash_permissions(str(paths["GSDB_SKILLS_DIR"])),
+    }
+
+
+def _inside(path, root):
+    return path == root or root in path.parents
+
+
+def protected(path, env):
+    config = Path(env.get("OPENCODE_CONFIG") or "/data/oc/opencode.json").resolve()
+    discovery = directories(env)["GSDB_SKILLS_DIR"].resolve()
+    if _inside(path, config.parent) and not (discovery.parent == config.parent and _inside(path, discovery)):
+        return True
+    private = (Path("/proc"), Path(env.get("GSDB_HOME") or "/nas/me/gdaa").resolve(),
+               Path("/run/credproxy"), Path("/run/sandbox"), Path("/run/gsdb"), Path("/var/run/secrets"))
+    return (any(_inside(path, item) for item in private)
+            or any(p in (".opencode", ".git") or p in ("opencode.json", "opencode.jsonc") for p in path.parts))
+
+
+class Scope:
+    def __init__(self, env, workdir=None):
+        self.env = env
+        self.paths = directories(env)
+        self.roots = tuple(root.resolve() for root in read_roots(self.paths))
+        self.workdir = self.paths["WORKSPACE"].resolve()
+        if workdir:
+            self.workdir = self.path(workdir)
+
+    def path(self, raw, *, write=False, evidence=""):
+        name = str(raw)
+        match = RELATIVE.match(name)
+        if match:
+            key = match.group(1) or match.group(2)
+            if key not in self.paths:
+                raise ScopeError("目录变量未授权")
+            name = str(self.paths[key]) + name[match.end():]
+        path = (self.workdir / name).resolve()
+        if evidence:
+            stores = [Path(self.env.get("GSDB_HOME") or "/nas/me/gdaa") / evidence]
+            if evidence == "wdr-evidence":
+                stores.append(Path("/tmp") / ("gsdb-wdr-evidence-%d" % os.getuid()))
+            for store in stores:
+                store = store.parent.resolve() / store.name
+                if path.is_relative_to(store) and LEDGER.fullmatch(str(path.relative_to(store))):
+                    return path
+        roots = self.roots
+        if write:
+            if self.env.get("AGENT_ROLE") != "kb-import":
+                raise ScopeError("诊断角色只读")
+            if _inside(path, self.paths["GSDB_SKILLS_DIR"].resolve()) or _inside(path, IMAGE_SKILLS):
+                raise ScopeError("预置技能只读")
+            roots = tuple(self.paths[k].resolve() for k in ("WORKSPACE", "GSDB_KB_DIR", "GSDB_KB_INBOX"))
+        if protected(path, self.env) or not any(_inside(path, root) for root in roots):
+            raise ScopeError("路径超出授权目录")
+        return path
+
+    def skill(self, raw):
+        if raw in (str(self.paths["GSDB_ROOTSPEC_HOME"] / "search_docs.py"), "$GSDB_ROOTSPEC_HOME/search_docs.py",
+                    "${GSDB_ROOTSPEC_HOME}/search_docs.py"):
+            return self.paths["GSDB_ROOTSPEC_HOME"] / "search_docs.py"
+        # 技能入口只从镜像执行。用户态的技能目录是 opencode 的发现/展示目录。
+        base = self.paths["GSDB_SKILLS_DIR"].resolve()
+        image_path = Path(raw)
+        if image_path.is_absolute() and image_path.is_relative_to(IMAGE_SKILLS):
+            script = image_path.resolve()
+            base = IMAGE_SKILLS
+        else:
+            script = self.path(raw)
+        if not script.is_relative_to(base):
+            raise ScopeError("只允许预置技能入口")
+        relative = str(script.relative_to(base))
+        if not ENTRY.fullmatch(relative):
+            raise ScopeError("只允许预置技能入口")
+        return IMAGE_SKILLS / relative
+
+    def skill_args(self, script, args):
+        checked = []
+        last = ""
+        for arg in args:
+            if arg == "environ":
+                raise ScopeError("进程环境不在工具作用域内")
+            option, sep, val = arg.partition("=") if arg.startswith("--") else ("", "", arg)
+            value = val if sep else arg
+            # SQL/JSON 正文通过引号或标准输入传递。路径参数保留工作区内的相对写法。
+            filearg = (value.startswith(("/", "./", "../", "$", "~")) or "/" in value and not any(c.isspace() for c in value)
+                       or value and not value.startswith("-") and (self.workdir / value).is_symlink())
+            if filearg:
+                flag = option if sep else last
+                evidence = "evidence" if flag == "--ledger" else ""
+                if flag == "--evidence" and script.name == "wdr.py":
+                    evidence = "wdr-evidence"
+                value = str(self.path(value, evidence=evidence))
+                arg = option + "=" + value if sep else value
+            checked.append(arg)
+            last = arg
+        return checked
+
+    def command(self, words):
+        name, args = words[0], words[1:]
+        if name in ("python3", "python") and args:
+            script = self.skill(args[0])
+            return ["/usr/local/bin/python3", "-E", "-s", str(script), *self.skill_args(script, args[1:])]
+        if name in ("true", "pwd", "free") and not args:
+            return [name]
+        if name == "echo":
+            return [name, *(str(self.paths[a[1:]]) if a.startswith("$") and a[1:] in VARS else a for a in args)]
+        if name == "which" and args in (["python"], ["python3"]):
+            return [name, *args]
+        if name == "date" and all(a in ("-u", "-I", "-Iseconds") or a.startswith("+") for a in args):
+            return [name, *args]
+        if name in ("sort", "uniq", "cut"):
+            grammar = {"sort": r"(?:-[rnuh]+|-k[0-9]+(?:,[0-9]+)?|-k [0-9]+(?:,[0-9]+)?|-t .)(?: |$)",
+                       "uniq": r"-[cdui]+(?: |$)", "cut": r"(?:-[fcb] ?[0-9,-]+|-d .)(?: |$)"}[name]
+            if re.fullmatch("(?:" + grammar + ")*", " ".join(args)):
+                return [name, *args]
+            raise ScopeError("只允许标准输入与只读选项")
+        if name not in FILE_FLAGS:
+            raise ScopeError("命令未授权")
+        return self.file_command(name, args)
+
+    def file_command(self, name, args):
+        out = [name]
+        pattern = name == "grep"
+        value_for = ""
+        for arg in args:
+            if value_for:
+                if value_for == "n" and not re.fullmatch(r"[0-9]+", arg):
+                    raise ScopeError("行数须为数字")
+                out.append(arg)
+                value_for = ""
+            elif name == "find" and arg in ("-type", "-name", "-iname", "-newermt"):
+                out.append(arg)
+                value_for = "literal"
+            elif arg == "--":
+                raise ScopeError("请直接给出只读参数或使用内置读取工具")
+            elif arg.startswith("-") and arg != "-":
+                allowed = FILE_FLAGS[name]
+                count = name in ("head", "tail") and re.fullmatch(r"-(?:[nc])?[0-9]+", arg)
+                if not count and (not allowed or not re.fullmatch("-[" + allowed + "]+", arg)):
+                    raise ScopeError("命令选项未授权")
+                if name in ("head", "tail") and arg in ("-c", "-n"):
+                    value_for = "n"
+                out.append(arg)
+            elif pattern:
+                out.extend(("-e", arg))
+                pattern = False
+            elif arg == "-" and name in ("cat", "wc", "head", "tail"):
+                out.append(arg)
+            else:
+                out.append(str(self.path(arg)))
+        if value_for or pattern or name == "cd" and len(out) != 2:
+            raise ScopeError("缺少参数")
+        if name == "cd" and len(out) == 2:
+            self.workdir = Path(out[1])
+        return out
+
+    def shell(self, command, *, classify=False):
+        if len(command.encode()) > 65000:
+            raise ScopeError("命令过长")
+        # 仅接受技能的单个字面 heredoc；正文中的 SQL 与 JSON 从不重新分词或展开。
+        first, newline, body = command.partition("\n")
+        simple = re.search(r"\s+<<(SQL|JSON|EOF)\s*$", first)
+        if simple and not re.search(r"[\x24`\\<>]", body):
+            first = first[:simple.start()] + " <<'" + simple[1] + "'"
+        heredoc = re.search(r"\s+<<'(SQL|JSON|EOF|QUESTION)'(?:\s+(2>&1|2>/dev/null))?\s*$", first)
+        tail = ""
+        if heredoc:
+            mark = heredoc[1]
+            rows = body.rstrip("\n").split("\n")
+            if not newline or not rows or rows[-1] != mark or mark in rows[:-1]:
+                raise ScopeError("输入块须以独立标记结束")
+            tail = " <<'" + mark + "'\n" + "\n".join(rows)
+            first = first[:heredoc.start()] + (" " + heredoc[2] if heredoc[2] else "")
+        elif newline and body.strip():
+            raise ScopeError("跨行输入请使用技能的引号输入块")
+        redirect = REDIRECT.search(first)
+        if redirect:
+            tail = " " + redirect[1] + tail
+            first = first[:redirect.start()]
+        lexer = shlex.shlex(first, posix=True, punctuation_chars=";&|<>()")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        parts, words = [], []
+        for item in lexer:
+            if item in (";", "|", "&&"):
+                if not words:
+                    raise ScopeError("命令不完整")
+                parts.extend((shlex.join(self.command(words)), item))
+                words = []
+            elif item and all(c in ";&|<>()" for c in item):
+                raise ScopeError("仅允许只读管道或技能输入块")
+            else:
+                words.append(item)
+        if not words:
+            raise ScopeError("命令不完整")
+        if heredoc and (parts or len(words) < 2 or words[0] != "python3" or
+                        not self.skill(words[1]).is_relative_to(IMAGE_SKILLS)):
+            raise ScopeError("输入块只能交给一个技能")
+        if heredoc and heredoc[1] == "QUESTION":
+            args = words[2:]
+            if (self.skill(words[1]) != IMAGE_SKILLS / DIAGNOSE_ENTRY or "--query-stdin" not in args
+                    or "triage" not in args[:args.index("--query-stdin")]):
+                raise ScopeError("题面输入块只供主诊 triage --query-stdin 使用")
+        return _shell_result(parts, self.command(words), tail, classify)
+
+
+def _shell_result(parts, final, tail, classify):
+    if classify:
+        if not parts and final[:4] == ["/usr/local/bin/python3", "-E", "-s",
+                                      str(IMAGE_SKILLS / "gaussdb-changes/scripts/changes.py")]:
+            return "changes-environment"
+        target = ["/usr/local/bin/python3", "-E", "-s", str(IMAGE_SKILLS / DIAGNOSE_ENTRY)]
+        args = final[len(target):]
+        if args[:1] == ["--session"]:
+            args = args[2:]
+        elif args and args[0].startswith("--session="):
+            args = args[1:]
+        if not parts and final[:len(target)] == target and args[:1] in (["render"], ["triage"]):
+            kind = "diagnose-" + args[0]
+            if args[0] == "render":
+                for index in range(len(args) - 1, 0, -1):
+                    if args[index].startswith("--ledger="):
+                        return kind + "\n" + args[index].partition("=")[2]
+                    if args[index] == "--ledger" and index + 1 < len(args):
+                        return kind + "\n" + args[index + 1]
+            return kind
+        if not parts and final[:len(target)] == target and args[:1] == ["emergency"] and not tail:
+            # 仅返回同一已校验入口与参数的首诊形式；调用方附原题后仍要走常规权限检查。
+            prefix = final[len(target):len(final) - len(args)]
+            return "diagnose-emergency\n" + shlex.join([
+                "python3", target[-1], *prefix, "triage", *args[1:], "--query-stdin",
+            ])
+        return ""
+    return " ".join([*parts, shlex.join(final)]) + tail
+
+
+def main():
+    try:
+        if sys.argv[1:2] == ["path"] and len(sys.argv) == 5:
+            scope = Scope(os.environ, sys.argv[2])
+            print(scope.path(sys.argv[4], write=sys.argv[3] == "write"))
+            return 0
+        if sys.argv[1:2] == ["check"] and len(sys.argv) == 3:
+            Scope(os.environ, sys.argv[2]).shell(sys.stdin.read(65001))
+            return 0
+        if sys.argv[1:2] == ["classify"] and len(sys.argv) == 3:
+            print(Scope(os.environ, sys.argv[2]).shell(sys.stdin.read(65001), classify=True))
+            return 0
+        if len(sys.argv) != 3 or sys.argv[1] != "-c":
+            return 2
+        safe = Scope(os.environ, os.getcwd()).shell(sys.argv[2])
+        os.execve("/bin/bash", ["bash", "--noprofile", "--norc", "-c", safe],
+                  dict(os.environ, PATH="/usr/local/bin:/usr/bin:/bin", BASH_ENV="/opt/agent/readonly-env.sh"))
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError):
+        print("工具权限拒绝：请使用已授权目录和只读技能入口。", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

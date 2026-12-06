@@ -38,7 +38,7 @@ def test_root_prompts_carry_no_version_or_change_marks(path):
 @pytest.mark.parametrize("path", ROOT_PROMPTS, ids=lambda p: p.name)
 def test_retrieval_order_is_kb_then_root_specs_then_model(path):
     text = path.read_text(encoding="utf-8")
-    assert "本行知识库 → 镜像里的根规范 → 模型自带知识" in text
+    assert "知识库 → 镜像里的根规范 → 模型自带知识" in text
     kb, spec, fallback = (text.index("kb.py query"), text.index("python3 $GSDB_ROOTSPEC_HOME/search_docs.py"),
                           text.index("知识库中未找到相关内容,以下为通用知识,仅供参考".replace(",", "，")))
     assert kb < spec < fallback, "顺序:知识库 → 根规范 → 兜底"
@@ -76,6 +76,27 @@ def test_runtime_prompt_leaves_report_generation_to_the_front_end():
     """「帮我生成报告」以后由行方自己的前端调用,根提示词里不再教模型怎么出报告、给链接。"""
     text = (_ROOT / "AGENTS.md").read_text(encoding="utf-8")
     assert "帮我生成报告" not in text and "[打开报告]" not in text
+
+
+def test_instance_symptoms_and_precedent_route_to_measurement_before_knowledge():
+    prompt = (_ROOT / "AGENTS.md").read_text()
+    route = next(line for line in prompt.splitlines() if line.startswith("- 用户只问类似案例"))
+    assert "优先使用 `gaussdb-kb`" in route
+    assert route.index("先登录采数") < route.index("gaussdb-health") < route.index("再核对先例")
+    diagnosis = (_ROOT / "skills/gaussdb-diagnose/SKILL.md").read_text()
+    knowledge = (_ROOT / "skills/gaussdb-kb/SKILL.md").read_text()
+    assert "先采实例数据，再把证据与先例、规范对照" in diagnosis
+    assert "先用 gaussdb-login 登录、由诊断技能实测，再回到这里核对适用先例与规范" in knowledge
+
+
+def test_fast_root_cause_request_reserves_a_step_to_submit_the_judgment():
+    prompt = (_ROOT / "AGENTS.md").read_text()
+    skill = (_ROOT / "skills/gaussdb-diagnose/SKILL.md").read_text()
+    route = next(line for line in prompt.splitlines() if line.startswith("| 应急止血 |"))
+    assert "明确要求先留证、先止血" in route
+    assert "正在卡死" not in route and "线上故障" not in route
+    assert "登录、首诊、`render`" in prompt and "最后一个工具步留给提交" in prompt
+    assert "最后一步始终留给提交" in skill and "取得本轮写作素材后" in skill
 
 
 ENV_PATHS = re.compile(r"/data/|/workspace|/nas/|/opt/agent|/run/|/home/")

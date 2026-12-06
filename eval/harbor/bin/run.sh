@@ -19,19 +19,28 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export PATH="$HOME/.orbstack/bin:/opt/homebrew/bin:$HOME/.local/bin:$PATH"
 
 CRED_DIR=${EVAL_CRED_DIR:-$HOME/.config/gsdb-eval}
-for f in deepseek.env vertex.env og5.env; do
-  [ -r "$CRED_DIR/$f" ] || { echo "缺凭据文件 $CRED_DIR/$f(README「凭据怎么传」)" >&2; exit 1; }
-done
-set -a
-. "$CRED_DIR/deepseek.env"; . "$CRED_DIR/vertex.env"; . "$CRED_DIR/og5.env"
-set +a
+if [ "${1:-}" = "--with-model-proxy" ]; then
+  shift
+  : "${MODEL_PROXY_URL:?缺评测模型代理地址}"
+else
+  for f in deepseek.env vertex.env og5.env; do
+    [ -r "$CRED_DIR/$f" ] || { echo "缺凭据文件 $CRED_DIR/$f(README「凭据怎么传」)" >&2; exit 1; }
+  done
+  set -a
+  . "$CRED_DIR/deepseek.env"; . "$CRED_DIR/vertex.env"; . "$CRED_DIR/og5.env"
+  set +a
+  exec python3 -E -s "$ROOT/../../docker/modelbroker.py" --harbor-job "$BASH" "$0" --with-model-proxy "$@"
+fi
 
 VERSION=${VERSION:-v1.5.5-rc4}
 KIND=${KIND:-runtime}
 case "$KIND" in runtime|kbimport) ;; *) echo "KIND 只能是 runtime / kbimport:$KIND" >&2; exit 2 ;; esac
 export EVAL_IMAGE=${EVAL_IMAGE:-gsdb-eval-$KIND:$VERSION}
 export EVAL_WL=${EVAL_WL:-$VERSION}
-JOB=${JOB:-$VERSION-$(date +%Y%m%d-%H%M%S)}
+export EVAL_OG_VERSION=${OG_VERSION:-${EVAL_OG_VERSION:-5.0.3}}
+_OG_SUFFIX=""
+[ "$EVAL_OG_VERSION" != "5.0.3" ] && _OG_SUFFIX="-og${EVAL_OG_VERSION}"
+JOB=${JOB:-${VERSION}${_OG_SUFFIX}-$(date +%Y%m%d-%H%M%S)}
 
 # 本作业的临时口令:中间件令牌、一次性库 gaussdb 口令(openGauss 要求大小写、数字、特殊字符)
 # (umask 只在子 shell 里收紧:Harbor 写的轨迹若是 0600,传回容器后验证器以 agent 身份读不了)
@@ -53,20 +62,20 @@ PROVIDER=${MODEL_PROVIDER_NAME:-deepseek}
 MODEL=${MODEL:-$PROVIDER/${MODEL_ID:?}}
 TASKS=${TASKS:-tasks}
 
-for img in "$EVAL_IMAGE" gsdb-eval-og:5.0.3 gsdb-eval-grmp:latest; do
+for img in "$EVAL_IMAGE" "gsdb-eval-og:$EVAL_OG_VERSION" gsdb-eval-grmp:latest; do
   docker image inspect "$img" >/dev/null 2>&1 || { echo "没有镜像 $img,先跑 env/build.sh" >&2; exit 1; }
 done
 "$ROOT/bin/sync_lib.sh"
 
 # 生产同款 opencode 配置(权限白名单 + provider + 1.5.5 起的上下文上限),密钥是占位符;模型 id / 地址不是密钥
-OC_ENV=(-e MODEL_ID="${MODEL#*/}" -e MODEL_BASE_URL="${MODEL_BASE_URL:?}" -e MODEL_PROVIDER_NAME="$PROVIDER"
+OC_ENV=(-e MODEL_ID="${MODEL#*/}" -e MODEL_PROXY_URL -e MODEL_PROVIDER_NAME="$PROVIDER"
         -e MODEL_INPUT_MODALITIES="${MODEL_INPUT_MODALITIES:-text,image}")
 [ -n "${MODEL_CONTEXT_LIMIT:-}" ] && OC_ENV+=(-e MODEL_CONTEXT_LIMIT="$MODEL_CONTEXT_LIMIT")
 [ -n "${MODEL_OUTPUT_LIMIT:-}" ] && OC_ENV+=(-e MODEL_OUTPUT_LIMIT="$MODEL_OUTPUT_LIMIT")
 OC_JSON=$(docker run --rm --entrypoint python3 "${OC_ENV[@]}" \
   -v "$ROOT/bin/oc_config_in_image.py:/tmp/oc_config_in_image.py:ro" "$EVAL_IMAGE" -I /tmp/oc_config_in_image.py)
 
-echo "作业 $JOB:被测 $EVAL_IMAGE,白名单 $EVAL_WL,模型 $MODEL,题目 $TASKS"
+echo "作业 $JOB:被测 $EVAL_IMAGE,测试库 gsdb-eval-og:$EVAL_OG_VERSION,白名单 $EVAL_WL,模型 $MODEL,题目 $TASKS"
 cd "$ROOT"
 mkdir -p "$ROOT/jobs"
 # 超时兜底:Harbor 的 [agent].timeout_sec 有时打断不了卡住的 docker exec(见 bin/watchdog.py),

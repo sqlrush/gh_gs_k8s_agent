@@ -3,7 +3,7 @@
 四项各自守着一种**现在完全没有信号**的故障：
 
   · 同步提交无同步备 —— 主库提交会一直等下去，写入全部挂住；
-  · 复制槽未活跃/落后 —— WAL 只增不减，直到把盘填满；
+  · 复制槽未活跃/落后 —— 本次保留量可测，持续写入且保留位置不动时可能进一步增长；
   · 线程池用满     —— 新请求排队，现场表现「库没响应」，而连接数看着离
                       max_connections 还很远，连接维度一片绿；
   · 库/表空间占用  —— 只是占用量，**不是**「盘快满了」。
@@ -148,6 +148,22 @@ def _slot(name="s1", active="t", lag=0):
             "active": active, "lag_bytes": str(lag)}
 
 
+@pytest.mark.parametrize("timed,requested,expected,alert", [
+    (None, 4, "未取得", False), (0, 0, "样本不足", False), (0, 4, "样本不足", False),
+    (0, 9, "样本不足", False), (10, 0, "0.00%", False), (6, 4, "40.00%", True),
+])
+def test_checkpoint_rate_requires_observed_counters_and_ten_samples(timed, requested, expected, alert):
+    data = _Runner(**{"health.bgwriter": [{"checkpoints_timed": timed, "checkpoints_req": requested}]})
+    result = C.collect_logs(data, _th(), 5)
+    assert expected in dict(result.rows)["checkpoint req 占比"]
+    assert any(f.code == "CKPT_PRESSURE" for f in result.findings) is alert
+    if timed is None or timed + requested < 10:
+        assert "%" not in result.headline
+    if alert:
+        assert f"定时 {timed} 次、请求 {requested} 次" in result.findings[0].evidence
+        assert "业务写入引起" not in result.findings[0].evidence
+
+
 def test_no_slots_at_all_reports_nothing():
     """og5 这种单机库一个槽都没有 —— 零行是「没有槽」，不是取数失败。"""
     d, n = _logs(_Runner(**{"health.wal_slots": []}))
@@ -155,13 +171,13 @@ def test_no_slots_at_all_reports_nothing():
 
 
 def test_an_inactive_slot_is_a_warning_regardless_of_how_little_it_lags():
-    """未活跃的槽最危险：消费端已经没了，槽却还钉着 WAL 回收，
-    而且没有任何东西会自动清掉它。刚建的 inactive 槽落后很少，但它会一直涨 ——
-    所以这一条**不看落后量**。"""
+    """本次连接为空且槽仍有保留量时告警，后续占用取决于写入和保留位置。"""
     d, _ = _logs(_Runner(**{"health.wal_slots": [_slot(active="f", lag=1024)]}))
     codes = [f.code for f in d.findings]
     assert codes == ["WAL_SLOT_INACTIVE"]
-    assert "填满磁盘" in d.findings[0].evidence
+    assert "本次采样时没有活跃的消费连接" in d.findings[0].evidence
+    assert "如果写入继续且槽的保留位置没有推进" in d.findings[0].evidence
+    assert "消费端已不在" not in d.findings[0].evidence
 
 
 def test_an_active_slot_lagging_a_lot_is_graded_by_size():

@@ -1,22 +1,8 @@
 """The 8 read-only health collectors — port of internal/probe/health/*.go.
 
-Each collector takes (runner, thresholds, top) and returns a DimResult. Collectors
-never raise: on query failure they return degraded(dim, reason) so one missing
-view / permission gap cannot abort the whole check.
-
-**waits / lwlock / bloat / locks 不在这里了。** 它们交给了各自专门的 skill
-自己查、自己判断阈值：
-
-    waits, lwlock -> gaussdb-waitevent（多窗口 DB time 分解 + 等待事件下钻，
-                      两者是同一份报告里锁/轻量锁耗时占比的两个切面，拆不开）
-    bloat         -> gaussdb-vacuum（死元组 / autovacuum 健康度评估）
-    locks         -> gaussdb-lockwait（锁堵塞分析：谁挡了谁、阻塞链的根在哪）
-
-health 通过 aggregate.py 以子进程调用它们、把它们的 findings 并入自己的
-汇总报告，不再自己维护这 4 份 SQL 与阈值判断 —— 两份采集迟早会给出不一致
-的数字，而这种不一致是静默的。详见 aggregate.py 顶部的说明、health.py 里
-的 `_sub_skill_in_scope`（--include/--exclude 仍认这四个老维度名，只是
-改成路由到对应子 skill）。
+Each collector takes (runner, thresholds, top) and returns a DimResult, degrading on error.
+waits/lwlock (-> gaussdb-waitevent), bloat (-> gaussdb-vacuum), and locks (-> gaussdb-lockwait)
+are delegated via aggregate.py so SQL and thresholds stay single-sourced.
 """
 from __future__ import annotations
 
@@ -59,10 +45,7 @@ def _f(x, default: float = 0.0) -> float:
     """Coerce a possibly-None numeric (Decimal/float) to float."""
     return default if x is None else float(x)
 
-
 # --- overview ----------------------------------------------------------------
-
-
 
 
 def collect_overview(runner, th: Thresholds, _top: int) -> DimResult:
@@ -195,7 +178,6 @@ def _completed_slowsql(runner, th: Thresholds, top: int, fetched) -> DimResult:
 # --- long & idle transactions ------------------------------------------------
 
 
-
 def _xact_threshold(code: str, sev: Severity, th: Thresholds) -> str:
     n, w, c = th.long_xact_notice, th.long_xact_warn, th.long_xact_crit
     if code == "XACT_IDLE":
@@ -235,9 +217,10 @@ def collect_xact(runner, th: Thresholds, top: int) -> DimResult:
         if secs > max_secs:
             max_secs = secs
         if sev != Severity.OK:
+            clock = "从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样" if code == "XACT_IDLE" else "从事务开始计时"
             d.findings.append(Finding(DIM_XACT, code, sev, f"pid {pid} {state}",
                                       dur_str + "s", _xact_threshold(code, sev, th),
-                                      f"pg_stat_activity pid={pid}"))
+                                      f"pg_stat_activity pid={pid}，{clock}"))
             if sev > worst_sev:
                 worst_sev = sev
                 worst_line = f"{code} pid {pid} {dur_str}s"
@@ -348,7 +331,6 @@ def _pool_size(attr: str):
     n = int(head)
     return n if n > 0 else None
 
-
 # --- checkpoint / WAL / archiving --------------------------------------------
 
 def collect_logs(runner, th: Thresholds, _top: int) -> DimResult:
@@ -357,22 +339,30 @@ def collect_logs(runner, th: Thresholds, _top: int) -> DimResult:
         rows = runner.run("health.bgwriter")
     except access.QueryError as exc:
         return degraded(DIM_LOGS, summarize_err(exc))
-    timed, req = (as_int(rows[0]["checkpoints_timed"]),
-                  as_int(rows[0]["checkpoints_req"]))
-    req_pct = 100.0 * req / (timed + req) if timed + req > 0 else 0.0
-    d.rows.append(["checkpoint timed/req", f"{timed}/{req}"])
-    d.rows.append(["checkpoint req 占比", f2(req_pct) + "%"])
+    row = rows[0] if rows else {}
+    timed = None if is_null(row.get("checkpoints_timed")) else as_int(row["checkpoints_timed"])
+    req = None if is_null(row.get("checkpoints_req")) else as_int(row["checkpoints_req"])
+    total_ckpt = timed + req if timed is not None and req is not None else None
+    req_pct = 100.0 * req / total_ckpt if total_ckpt else None
+    counts = "/".join("未取得" if n is None else str(n) for n in (timed, req))
+    pct_label = "未取得" if req_pct is None else f"{req_pct:.0f}%"
+    pct_detail = "未取得" if req_pct is None else f2(req_pct) + "%"
+    if total_ckpt is not None and total_ckpt < th.ckpt_floor:
+        pct_label = pct_detail = f"样本不足（定时/请求 {counts}）"
+    d.rows.append(["checkpoint timed/req", counts])
+    d.rows.append(["checkpoint req 占比", pct_detail])
     sev = Severity.OK
     thr = th.ckpt_req_notice
-    if req_pct > th.ckpt_req_warn:
-        sev, thr = Severity.WARN, th.ckpt_req_warn
-    elif req_pct > th.ckpt_req_notice:
-        sev = Severity.NOTICE
+    if req_pct is not None and total_ckpt >= th.ckpt_floor:
+        if req_pct > th.ckpt_req_warn:
+            sev, thr = Severity.WARN, th.ckpt_req_warn
+        elif req_pct > th.ckpt_req_notice:
+            sev = Severity.NOTICE
     if sev != Severity.OK:
         d.findings.append(Finding(DIM_LOGS, "CKPT_PRESSURE", sev, "checkpoint 请求占比",
                                   f2(req_pct) + "%", f">{thr:.0f}%",
-                                  "pg_stat_bgwriter checkpoints_req。checkpoint 被频繁强制触发 = xlog 涨得快,"
-                                  "多是业务写入引起的:写入来源(哪些表、哪些 SQL、有没有大字段)见本报告 WAL 维度"))
+                                  f"pg_stat_bgwriter 累计定时 {timed} 次、请求 {req} 次。"
+                                  "核对同窗 WAL 生成量和手工检查点记录，可进一步判断请求的来源。"))
     am = "未知"
     try:
         _am = runner.run("health.archive_mode")
@@ -384,7 +374,7 @@ def collect_logs(runner, th: Thresholds, _top: int) -> DimResult:
         pass
     slots = _wal_slots(runner, th, d)
     void = sum(1 for s in d.slots if not s["retains_wal"])
-    d.headline = (f"checkpoint req 占比 {req_pct:.0f}%、归档 {am}"
+    d.headline = (f"checkpoint req 占比 {pct_label}、归档 {am}"
                   + (f"、复制槽 {slots} 个" if slots else "")
                   + (f"（{void} 个保留位置无效，不保留 WAL）" if void else ""))
     return d
@@ -397,7 +387,6 @@ def _wal_slots(runner, th: Thresholds, d: DimResult) -> int:
 
 
 # --- replication / standby ---------------------------------------------------
-
 
 
 def collect_repl(runner, th: Thresholds, _top: int) -> DimResult:
@@ -514,16 +503,6 @@ def _sync_commit_parts(runner, d: DimResult, repl_rows: list) -> tuple:
 
 _SCHEMA_SYS_FILTER = ("('pg_catalog','information_schema','snapshot','dbe_perf',"
                       "'dbe_pldeveloper','cstore','pg_toast')")
-
-
-#_UNUSED_IDX_Q = """
-#SELECT s.schemaname||'.'||s.indexrelname, pg_relation_size(s.indexrelid)
-#FROM pg_stat_user_indexes s
-#JOIN pg_index i ON i.indexrelid = s.indexrelid
-#WHERE s.idx_scan=0 AND pg_relation_size(s.indexrelid) > %s
-#  AND NOT i.indisprimary AND NOT i.indisunique
-#  AND s.schemaname NOT IN """ + _SCHEMA_SYS_FILTER + """
-#ORDER BY pg_relation_size(s.indexrelid) DESC LIMIT %s"""
 
 
 def collect_schema(runner, th: Thresholds, top: int) -> DimResult:
@@ -709,7 +688,7 @@ def collect_concurrency(runner, th: Thresholds, _top: int) -> DimResult:
     total = commit + rollback
     rb_pct = 100.0 * rollback / total if total > 0 else 0.0
     d.rows.append(["deadlocks", i64(deadlocks)])
-    d.rows.append(["commit/rollback", f"{commit}/{rollback} ({rb_pct:.1f}%回滚)"])
+    d.rows.append(["commit/rollback", f"{commit}/{rollback}（当前实例的本库自统计重置以来累计，回滚率 {rb_pct:.1f}%）"])
     # 原始值带给收尾处理算「距上次新增」(health.py 的 annotate_counters)
     d.raw.update({"deadlocks": deadlocks, "xact_commit": commit, "xact_rollback": rollback})
     if deadlocks > 0:
@@ -781,14 +760,13 @@ def collect_storage(runner, th: Thresholds, top: int) -> DimResult:
                 DIM_STORAGE, "STORAGE_LARGE", sev,
                 ("库 " if kind == "database" else "表空间 ") + name,
                 human_bytes(n), ">" + human_bytes(thr),
-                "pg_%s_size —— 只是占用量；**本内核取不到文件系统剩余空间**"
-                "（pg_stat_file 需 initial account），所以这不是「盘快满了」的判定，"
+                "pg_%s_size —— 只采集占用量，**本次取不到文件系统剩余空间**，所以这不是「盘快满了」的判定，"
                 "请结合操作系统侧的磁盘监控看"
                 % ("database" if kind == "database" else "tablespace")))
     if not d.rows:
         d.headline = "取不到占用量"
         return d
-    d.headline = ("%d 个库、%d 个表空间，最大 %s（剩余空间不可知，见证据）"
+    d.headline = ("%d 个库、%d 个表空间，最大 %s（仅采集占用量，剩余空间不可知）"
                   % (dbs, tss, human_bytes(biggest)))
     if hidden:
         d.note = ("执行账号对 %d 个库 / 表空间没有权限查看占用（%s），这几项未计入；需要时由运维用有权限的账号确认"
@@ -797,12 +775,7 @@ def collect_storage(runner, th: Thresholds, top: int) -> DimResult:
 
 
 def registry():
-    """Ordered (key, collector_fn) list — order is the report's section order.
-
-    Only the 8 dimensions health still collects itself. waits/lwlock/bloat/locks
-    are gone — see the module docstring for where they went and health.py's
-    `_sub_skill_in_scope` for how --include/--exclude still route those 4 names.
-    """
+    """Ordered (key, collector_fn) list for the direct dimensions."""
     return [
         ("overview", collect_overview),
         ("slowsql", collect_slowsql),

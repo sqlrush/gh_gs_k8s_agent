@@ -10,6 +10,7 @@ sqltune:证据之后、结论性小节之前;其余见各用例)。另钉一条:
 走 --format json,JSON 里不检索 —— health 自己对汇总后的发现查一次,不能同一份发现查两遍。
 """
 import importlib
+import json
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -329,8 +330,10 @@ def test_wdr_evidence_places_kb_section_after_findings(monkeypatch, load):
 def test_wdr_evidence_unattached_still_renders(monkeypatch, load):
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     report = load("gaussdb-wdr", "report")
-    out = report.render_evidence(_wdr_ev(sys.modules["model"]))
-    assert "WDR_DEADLOCK" in out and "## Collection Notes" in out
+    evidence = _wdr_ev(sys.modules["model"])
+    out = report.render_evidence(evidence)
+    assert "死锁数" in out and "WDR_DEADLOCK" not in out and "## Collection Notes" in out
+    assert json.loads(report.render_evidence_json(evidence))["findings"][0]["code"] == "WDR_DEADLOCK"
     assert "本行知识库参照" not in out and "知识库未接入" not in out
 
 
@@ -356,8 +359,11 @@ def test_memanalyze_places_kb_section_after_findings(monkeypatch, load):
 def test_memanalyze_unattached_still_renders(monkeypatch, load):
     monkeypatch.setenv("GSDB_KB_DIR", "/nonexistent/kb")
     report = load("gaussdb-memanalyze", "report")
-    out = report.render_markdown(sys.modules["model"].MemEvidence(conn="og", findings=[_mem_finding()]))
-    assert "MEM_SQL_SPILL" in out and "本行知识库参照" not in out and "知识库未接入" not in out
+    evidence = sys.modules["model"].MemEvidence(conn="og", findings=[_mem_finding()])
+    out = report.render_markdown(evidence)
+    assert "排序落盘 512MB" in out and "MEM_SQL_SPILL" not in out
+    assert "知识库参照" not in out and "知识库未接入" not in out
+    assert json.loads(report.render_json(evidence))["findings"][0]["code"] == "MEM_SQL_SPILL"
 
 
 # ---------------------------------------------------------------- proctune

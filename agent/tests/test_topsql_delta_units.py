@@ -27,9 +27,11 @@ import delta as D  # noqa: E402
 
 def S(at, **rows):
     """造一刻采样:S("t1", a=(调用次数, 总秒数, 行数))。"""
-    return D.Sample(at=at, rows={k: D.Counters(calls=v[0], total_sec=v[1], rows=v[2],
-                                               query="sql " + k)
-                                 for k, v in rows.items()})
+    def measured(key, counts):
+        calls, elapsed, returned = counts
+        member = D.participant_counts.Participant("n", "user", calls, round(elapsed * 1e6), returned, None, None)
+        return D.Counters(calls, elapsed, returned, query="sql " + key, participants=(member,))
+    return D.Sample(at=at, rows={key: measured(key, values) for key, values in rows.items()})
 
 
 # ---------------------------------------------------------------- 窗口写法
@@ -61,17 +63,17 @@ def test_delta_is_the_change_not_the_total():
 
 
 def test_a_statement_that_appeared_inside_the_window_counts_in_full():
-    """**这是 gaussdb-wdr 那个内连接 bug 的同一个教训。**
-
-    拿两端取交集的话,窗口里新上来的语句(基线里没有它)会被整批丢掉 —— 而冲高的
-    往往正是新上来的那批。它必须整条计入,并标成「新」。
-    """
+    """只在末端出现保留其累计量，同一对象的起点实测零才确认新活动。"""
     before = S("t1", old=(100, 1000.0, 0))
     after = S("t2", old=(100, 1000.0, 0), spike=(40, 7.31, 40))
     res = D.diff(before, after, 11)
-    assert [r.sql_id for r in res.rows] == ["spike"], "老语句没动过,不该进榜"
-    assert res.rows[0].is_new is True
-    assert res.rows[0].total_sec == pytest.approx(7.31)
+    assert res.rows == []
+    obs, = res.endpoint_observations
+    assert (obs.sql_id, obs.window_status, obs.end_calls, obs.end_total_sec) == ("spike", "end_only", 40, 7.31)
+    before.rows["spike"] = S("t1", spike=(0, 0.0, 0)).rows["spike"]
+    measured, = D.diff(before, after, 11).rows
+    assert measured.sql_id == "spike" and measured.is_new
+    assert (measured.calls, measured.total_sec) == (40, pytest.approx(7.31))
 
 
 def test_a_spike_buried_in_the_cumulative_board_surfaces_in_the_delta():
@@ -79,7 +81,9 @@ def test_a_spike_buried_in_the_cumulative_board_surfaces_in_the_delta():
     before = S("t1", heavy=(76, 5963.14, 0))
     after = S("t2", heavy=(76, 5963.14, 0), spike=(40, 7.31, 40))
     res = D.diff(before, after, 11, by="time")
-    assert res.rows[0].sql_id == "spike"
+    assert res.endpoint_observations[0].sql_id == "spike" and res.rows == []
+    before.rows["spike"] = S("t1", spike=(0, 0.0, 0)).rows["spike"]
+    assert D.diff(before, after, 11, by="time").rows[0].sql_id == "spike"
 
 
 def test_statements_that_did_not_move_are_left_out():
@@ -98,7 +102,19 @@ def test_counters_going_backwards_is_reported_as_a_reset_not_as_zero():
     after = S("t2", a=(3, 12.0, 0))
     res = D.diff(before, after, 600)
     assert res.reset is True and res.rows == []
-    assert "清零" in res.note and "不是" in res.note
+    obs, = res.endpoint_observations
+    assert (obs.sql_id, obs.window_status, obs.end_calls, obs.end_total_sec) == ("a", "counter_decreased", 3, 12.0)
+    assert "倒退" in res.note
+
+
+def test_a_decreased_or_missing_counter_preserves_other_measured_changes():
+    before = S("t1", good=(10, 3.0, 0), reset=(10, 9.0, 5), empty=(None, 0.0, 0))
+    after = S("t2", good=(13, 3.015, 0), reset=(1, 0.4, 0), empty=(9, 8.0, 2))
+    res = D.diff(before, after, 60)
+    measured, = res.rows
+    assert measured.sql_id == "good" and measured.calls == 3 and measured.total_sec == pytest.approx(0.015)
+    assert {o.sql_id: o.window_status for o in res.endpoint_observations} == {
+        "reset": "counter_decreased", "empty": "missing_counters"}
 
 
 def test_a_new_statement_alone_is_not_mistaken_for_a_reset():
@@ -127,6 +143,9 @@ def test_delta_refuses_a_sort_key_whose_raw_column_is_not_collected():
 def test_limit_caps_the_rows():
     before = S("t1")
     after = S("t2", **{"s%d" % i: (1, float(i), 0) for i in range(20)})
+    result = D.diff(before, after, 60, limit=5)
+    assert not result.rows and len(result.endpoint_observations) == 5
+    before = S("t1", **{sid: (0, 0.0, 0) for sid in after.rows})
     assert len(D.diff(before, after, 60, limit=5).rows) == 5
 
 

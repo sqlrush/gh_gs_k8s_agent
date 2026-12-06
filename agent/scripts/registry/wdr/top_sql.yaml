@@ -1,26 +1,62 @@
-# SQL 取自 common/sql.py 的 skill_wdr_004。列名齐全，未改动。
+# 按同一 SQL、节点和用户逐端点求差。末端新出现的语句单列，两个集合分别限行。
 name: wdr.top_sql
-description: 窗口内耗时增量最大的语句
+description: 窗口实测耗时榜及端点不全的可见语句
 sql: |
-  WITH b AS (SELECT snap_unique_sql_id AS sid, max(snap_query) AS query,
-                    sum(snap_n_calls) AS calls, sum(snap_total_elapse_time) AS elapsed, sum(snap_cpu_time) AS cpu,
-                    sum(COALESCE(snap_sort_spill_size,0)+COALESCE(snap_hash_spill_size,0)) AS spill,
-                    sum(snap_n_blocks_fetched-snap_n_blocks_hit) AS phys
-               FROM snapshot.snap_summary_statement WHERE snapshot_id={{b}} GROUP BY snap_unique_sql_id),
-       e AS (SELECT snap_unique_sql_id AS sid, max(snap_query) AS query,
-                    sum(snap_n_calls) AS calls, sum(snap_total_elapse_time) AS elapsed, sum(snap_cpu_time) AS cpu,
-                    sum(COALESCE(snap_sort_spill_size,0)+COALESCE(snap_hash_spill_size,0)) AS spill,
-                    sum(snap_n_blocks_fetched-snap_n_blocks_hit) AS phys
-               FROM snapshot.snap_summary_statement WHERE snapshot_id={{e}} GROUP BY snap_unique_sql_id)
-  SELECT e.sid, e.query,
-         (e.calls   - COALESCE(b.calls,   0)) AS calls,
-         (e.elapsed - COALESCE(b.elapsed, 0)) AS elapsed_us,
-         (e.cpu     - COALESCE(b.cpu,     0)) AS cpu_us,
-         (e.spill   - COALESCE(b.spill,   0)) AS spill_kb,
-         (e.phys    - COALESCE(b.phys,    0)) AS phys_blocks
-  FROM e LEFT JOIN b USING (sid)
-  WHERE (e.elapsed - COALESCE(b.elapsed, 0)) > 0
-  ORDER BY elapsed_us DESC LIMIT {{top}};
+  WITH endpoints AS (
+    SELECT snap_unique_sql_id AS sid, snap_node_name, snap_user_name,
+           count(CASE WHEN snapshot_id={{b}} THEN 1 END) AS nb,
+           count(CASE WHEN snapshot_id={{e}} THEN 1 END) AS ne,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_query END) AS query,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_total_elapse_time END) AS end_elapsed,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_n_calls END) -
+             max(CASE WHEN snapshot_id={{b}} THEN snap_n_calls END) AS calls,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_total_elapse_time END) -
+             max(CASE WHEN snapshot_id={{b}} THEN snap_total_elapse_time END) AS elapsed,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_cpu_time END) -
+             max(CASE WHEN snapshot_id={{b}} THEN snap_cpu_time END) AS cpu,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_sort_spill_size END) -
+             max(CASE WHEN snapshot_id={{b}} THEN snap_sort_spill_size END) AS sort_kb,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_hash_spill_size END) -
+             max(CASE WHEN snapshot_id={{b}} THEN snap_hash_spill_size END) AS hash_kb,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_n_blocks_fetched END) -
+             max(CASE WHEN snapshot_id={{b}} THEN snap_n_blocks_fetched END) AS fetched,
+           max(CASE WHEN snapshot_id={{e}} THEN snap_n_blocks_hit END) -
+             max(CASE WHEN snapshot_id={{b}} THEN snap_n_blocks_hit END) AS hit
+      FROM snapshot.snap_summary_statement
+     WHERE snapshot_id IN ({{b}}, {{e}})
+     GROUP BY snap_unique_sql_id, snap_node_name, snap_user_name
+  ), checked AS (
+    SELECT *, nb=1 AND ne=1 AND snap_node_name IS NOT NULL AND snap_user_name IS NOT NULL AS paired,
+           coalesce(calls<0,false) OR coalesce(elapsed<0,false) OR coalesce(cpu<0,false)
+           OR coalesce(sort_kb<0,false) OR coalesce(hash_kb<0,false)
+           OR coalesce(fetched<0,false) OR coalesce(hit<0,false) AS decreased
+      FROM endpoints
+  ), totals AS (
+    SELECT sid, max(query) AS query,
+           count(CASE WHEN nb>0 THEN 1 END) AS begin_groups,
+           count(CASE WHEN ne>0 THEN 1 END) AS end_groups,
+           count(CASE WHEN paired THEN 1 END) AS paired_groups,
+           bool_and(paired) AS complete, bool_or(decreased) AS decreased,
+           CASE WHEN bool_and(ne=0 OR (ne=1 AND end_elapsed IS NOT NULL)) THEN sum(end_elapsed) END AS end_elapsed_us,
+           CASE WHEN bool_and(paired AND NOT decreased AND calls IS NOT NULL) THEN sum(calls) END AS calls,
+           CASE WHEN bool_and(paired AND NOT decreased AND elapsed IS NOT NULL) THEN sum(elapsed) END AS elapsed_us,
+           CASE WHEN bool_and(paired AND NOT decreased AND cpu IS NOT NULL) THEN sum(cpu) END AS cpu_us,
+           CASE WHEN bool_and(paired AND NOT decreased AND sort_kb IS NOT NULL AND hash_kb IS NOT NULL)
+                THEN sum(sort_kb + hash_kb) END AS spill_kb,
+           CASE WHEN bool_and(paired AND NOT decreased AND coalesce(fetched>=hit,false))
+                THEN sum(fetched - hit) END AS phys_blocks
+      FROM checked GROUP BY sid
+  ), ranked AS (
+    SELECT *, CASE WHEN begin_groups=0 THEN 'end_only' WHEN NOT complete THEN 'partial_endpoints'
+                   WHEN decreased THEN 'counter_decreased' WHEN elapsed_us IS NULL THEN 'missing_elapsed'
+                   ELSE 'measured' END AS window_status,
+           row_number() OVER (PARTITION BY (elapsed_us IS NULL) ORDER BY elapsed_us DESC NULLS LAST, sid) AS position
+      FROM totals WHERE end_groups>0 AND (elapsed_us IS NULL OR elapsed_us>0)
+  )
+  SELECT sid, query, calls, elapsed_us, cpu_us, spill_kb, phys_blocks, window_status,
+         begin_groups, end_groups, paired_groups, end_elapsed_us
+    FROM ranked WHERE position<={{top}}
+   ORDER BY elapsed_us DESC NULLS LAST, sid;
 params:
   - key: b
     type: INTEGER

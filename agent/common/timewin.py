@@ -83,8 +83,15 @@ class Coverage(NamedTuple):
 
 # ---------------------------------------------------------------- 解析用户的说法
 
-def parse_time(text: str, what: str) -> _dt.datetime:
+def parse_time(text: str, what: str, now: Optional[_dt.datetime] = None) -> _dt.datetime:
     raw = (text or "").strip()
+    if now is not None and raw.lower().endswith("-ago"):
+        amount = _WINDOW_RE.fullmatch(raw[:-4])
+        if amount:
+            try:
+                return now - _dt.timedelta(seconds=int(amount[1]) * _UNIT_S[amount[2].lower()])
+            except (OverflowError, ValueError) as exc:
+                raise ValueError("%s超出可表示的日期范围" % what) from exc
     for fmt in _TIME_FORMATS:
         try:
             return _dt.datetime.strptime(raw, fmt)
@@ -119,8 +126,8 @@ def parse_span(from_text: str, to_text: str, window_text: str,
         return now - _dt.timedelta(seconds=secs), now
     if not from_text:
         raise ValueError("要给 --from(或 --window)")
-    a = parse_time(from_text, "开始时间")
-    b = parse_time(to_text, "结束时间") if to_text else now
+    a = parse_time(from_text, "开始时间", now)
+    b = parse_time(to_text, "结束时间", now) if to_text else now
     if a > b:
         raise ValueError("开始时间 %s 晚于结束时间 %s" % (from_text, to_text))
     if a > now:

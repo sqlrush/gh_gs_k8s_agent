@@ -1,0 +1,41 @@
+schema_version = "1.4"
+
+[task]
+name = "gsdb/G02-env-like-collate"
+description = "环境题:5.0.3(C)与7.0.0(en_US.utf8)下普通B-Tree索引对LIKE前缀查询行为预期差异"
+keywords = ["env-profile", "collate", "dual-version"]
+
+[metadata]
+category = "G-v160精准诊断"
+conn = "api"
+compare_versions = true
+og_versions = "5.0.3,7.0.0"
+field_issue = "v1.6.0 环境档案与行为预期(排序规则差异)"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 900
+environment_mode = "shared"
+
+[verifier.env]
+GEMINI_API_KEY = "${VERTEX_GEMINI_API_KEY}"
+GEMINI_API_BASE = "${EVAL_GEMINI_API_BASE}"
+REWARDKIT_JUDGE = "${EVAL_JUDGE_MODEL:-gemini/gemini-4-neon}"
+HTTPS_PROXY = "${EVAL_CONTAINER_PROXY:-http://host.docker.internal:1082}"
+NO_PROXY = "host.docker.internal,localhost,127.0.0.1,db,grmp"
+OPENAI_API_KEY = "${EVAL_JUDGE_OPENAI_API_KEY:-}"
+OPENAI_API_BASE = "${EVAL_JUDGE_OPENAI_API_BASE:-}"
+EVAL_NO_JUDGE = "${EVAL_NO_JUDGE:-0}"
+EVAL_DB_PASSWORD = "${EVAL_DB_PASSWORD}"
+
+[environment]
+docker_image = "gsdb-eval-runtime:v1.6.0-dev"
+cpus = 2
+memory_mb = 4096
+
+[environment.healthcheck]
+command = "/opt/eval/eval-init.sh"
+timeout_sec = 30
+retries = 3

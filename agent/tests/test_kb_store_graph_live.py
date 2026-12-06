@@ -90,6 +90,11 @@ def test_illegal_kind_or_rel_rejected(graph):
 
 def test_paths_full_chain_with_case_support(graph):
     _seed(graph)
+    partial, = graph.paths(["symptom:update_slow"], today="2026-09-02")
+    assert set(partial.cases) == {"S1-A"}
+    # 第二份材料原先只支持根因。补入它自己确认的处置后，两份材料均支持整条链。
+    graph.upsert_edges([sg.EdgeRow("rootcause:autovac_lock", "handled_by", "action:raise_threshold",
+                                   1.0, "cases/S1-B.md#处置", "S1-B", status=OK)])
     hits = graph.paths(["symptom:update_slow"], today="2026-09-02")
     assert len(hits) == 1
     p = hits[0]

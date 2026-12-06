@@ -8,10 +8,10 @@
 > 一直走到浏览器里出健康检查大盘。输出都是那次的原样；`<...>` 是需要你换成自己的值的地方。
 > x86_64（amd64）与 ARM（arm64）两种架构的镜像都构建并验证过。验证记录见附录 C。
 >
-> **当前发布版本 `agent-v1.5.9`（2026-12-03）。** 第 2 章 `git checkout agent-v1.5.9` 后按本手册构建，`TAG` 就是 `agent-v1.5.9-oc1.18.27`；
+> **当前发布版本 `agent-v1.6.0`（2026-12-05）。** 第 2 章 `git checkout agent-v1.6.0` 后按本手册构建，`TAG` 就是 `agent-v1.6.0-oc1.18.27`；
 > 第 3 章的镜像验证输出按 v1.3.0 重跑（之后各版构建步骤相同；v1.3.2 起镜像里多了 sqlite-vec，导入镜像多了 pillow / pillow-heif；v1.4.2 起多了第 5 个镜像——标准知识库，不从源码构建，见 3.5）。**不想自己构建**的，直接拉已发布的镜像（两种架构）：
-> `ghcr.io/sqlrush/gaussdb-agent-{runtime,kb-import,gateway,frontend,kbstd}:agent-v1.5.9-oc1.18.27`，从第 4 章开始。
-> 部署前还要让**中间件团队导入诊断脚本白名单**（本版 135 条，见 1.3 与 5.0）。
+> `ghcr.io/sqlrush/gaussdb-agent-{runtime,kb-import,gateway,frontend,kbstd}:agent-v1.6.0-oc1.18.27`，从第 4 章开始。
+> 部署前还要让**中间件团队导入诊断脚本白名单**（本版 155 条，见 1.3 与 5.0）。
 
 | 你要做的 | 章节 | 大约用时 |
 |---|---|---|
@@ -57,7 +57,7 @@ flowchart LR
 
 | # | 镜像 | 从哪来 | 里面是什么 | 大小（arm64 实测） | 在集群里的形态 |
 |---|---|---|---|---|---|
-| 1 | `gaussdb-agent-runtime` | `docker/Dockerfile` 的 `runtime` 阶段 | opencode 1.18.27 + 18 个诊断技能 + 知识库只读查询（含 sqlite-vec） | 674 MB | 每个工号一个，登录时由网关创建 |
+| 1 | `gaussdb-agent-runtime` | `docker/Dockerfile` 的 `runtime` 阶段 | opencode 1.18.27 + 20 个诊断技能 + 知识库只读查询（含 sqlite-vec，共 21 个技能） | 674 MB | 每个工号一个，登录时由网关创建 |
 | 2 | `gaussdb-agent-kb-import` | `docker/Dockerfile` 的 `kb-import` 阶段 | opencode + 知识库查询 / 导入 / 入库前标准化 3 个技能（含 sqlite-vec，写索引） | 674 MB | 只给知识库管理员，每人一个 |
 | 3 | `gaussdb-agent-gateway` | `docker/Dockerfile.gateway` | 网关（Python 标准库 + PyYAML），带用户 Pod 模板 | 227 MB | 常驻 2 副本 |
 | 4 | `gaussdb-agent-frontend` | `docker/Dockerfile.frontend` | nginx（非 root）+ `frontend/` 静态文件 | 78.4 MB | 常驻 1 副本 |
@@ -67,7 +67,7 @@ flowchart LR
 flowchart TB
     subgraph DF["docker/Dockerfile (一个文件两个产物)"]
         BASE["base 阶段<br/>python:3.12-slim · apt 工具 · opencode 二进制<br/>models.json · Python 依赖 · 安装全部技能 · 启动脚本"]
-        BASE --> R["runtime 阶段<br/>删掉知识库导入/标准化技能，断言剩 18 个"]
+        BASE --> R["runtime 阶段<br/>删掉知识库导入/标准化技能，断言剩 21 个"]
         BASE --> K["kb-import 阶段<br/>只留知识库 3 个技能，断言剩 3 个"]
     end
     G["docker/Dockerfile.gateway<br/>python:3.12-slim + gateway/ + k8s/templates/"]
@@ -123,7 +123,7 @@ flowchart TB
 | 中间件（GRMP）的 IP 与端口 | 中间件团队 | 5.5、5.6 |
 | 中间件要求签名时：Appkey 与 SM2 私钥 | 中间件团队 | 5.4、5.5 |
 | 第一个要开通的工号，及该工号的中间件令牌 | 中间件团队 | 5.9 |
-| **诊断脚本白名单已导入**（本版 135 条；从 v1.5.5 ~ v1.5.8 升级不用导；已导入过 v1.5.4 那 133 条的只导增量，新增 5、更新 2） | 中间件团队 | 5.0 |
+| **诊断脚本白名单已导入**（本版 155 条；从 v1.5.5 ~ v1.5.9 那 135 条升级的导增量 `scripts-delta-20261204.sql`，新增 20、更新 2；拿不准版本的直接用 `scripts-align.sql` 一步对齐） | 中间件团队 | 5.0 |
 
 ---
 
@@ -167,7 +167,7 @@ TAG=$(git describe --tags --always)-oc1.18.27
 echo $TAG
 ```
 
-> 切在发布标签上时就是 `agent-v1.5.9-oc1.18.27`；不在标签上时形如 `agent-v1.4.3-2-g1a2b3c4-oc1.18.27`
+> 切在发布标签上时就是 `agent-v1.6.0-oc1.18.27`；不在标签上时形如 `agent-v1.4.3-2-g1a2b3c4-oc1.18.27`
 > （最近的发布标签 + 之后的提交数 + 提交号）。`oc1.18.27` 是镜像里的 opencode 版本。
 > 也可以自己定，例如 `TAG=v20261015-oc1.18.27`，只要后面一直用同一个值。
 
@@ -184,7 +184,7 @@ bash scripts/build-images.sh "$TAG"
 最后一行：
 
 ```
-built: gaussdb-agent-{runtime,kb-import,gateway,frontend}:agent-v1.5.9-oc1.18.27
+built: gaussdb-agent-{runtime,kb-import,gateway,frontend}:agent-v1.6.0-oc1.18.27
 ```
 
 验证时从零构建（不带缓存）用了 96 秒；网络慢时 5–10 分钟，主要花在下载上。
@@ -195,10 +195,10 @@ docker images | grep "gaussdb-agent.*$TAG"
 
 > 4 行：
 > ```
-> gaussdb-agent-frontend    agent-v1.5.9-oc1.18.27   78.4MB
-> gaussdb-agent-gateway     agent-v1.5.9-oc1.18.27   227MB
-> gaussdb-agent-kb-import   agent-v1.5.9-oc1.18.27   674MB
-> gaussdb-agent-runtime     agent-v1.5.9-oc1.18.27   674MB
+> gaussdb-agent-frontend    agent-v1.6.0-oc1.18.27   78.4MB
+> gaussdb-agent-gateway     agent-v1.6.0-oc1.18.27   227MB
+> gaussdb-agent-kb-import   agent-v1.6.0-oc1.18.27   674MB
+> gaussdb-agent-runtime     agent-v1.6.0-oc1.18.27   674MB
 > ```
 
 ### 3.2 这条命令做了什么
@@ -207,7 +207,7 @@ docker images | grep "gaussdb-agent.*$TAG"
 
 | 镜像 | 构建命令（脚本里） | 关键步骤 |
 |---|---|---|
-| runtime | `-f docker/Dockerfile --target runtime` | ① `python:3.12-slim-bookworm` 上装 curl、git、ripgrep，建 uid 1000 的用户 `agent` ② 下载 opencode 1.18.27 官方 release（按架构选 x64 / arm64）③ 预取模型清单 `models.json` ④ `pip install` psycopg2-binary、cryptography、PyYAML、sqlite-vec（当场加载一次 sqlite-vec，加载不了构建就失败），装完删掉 pip ⑤ 用 `agent/install-opencode.sh` 把技能装进 `/opt/agent/config/opencode/skills` ⑥ 拷启动脚本与 `docker/*.py` ⑦ 删掉知识库导入与标准化两个技能，**断言剩 18 个**，少一个构建就失败 |
+| runtime | `-f docker/Dockerfile --target runtime` | ① `python:3.12-slim-bookworm` 上装 curl、git、ripgrep，建 uid 1000 的用户 `agent` ② 下载 opencode 1.18.27 官方 release（按架构选 x64 / arm64）③ 预取模型清单 `models.json` ④ `pip install` psycopg2-binary、cryptography、PyYAML、sqlite-vec（当场加载一次 sqlite-vec，加载不了构建就失败），装完删掉 pip ⑤ 用 `agent/install-opencode.sh` 把技能装进 `/opt/agent/config/opencode/skills` ⑥ 拷启动脚本与 `docker/*.py` ⑦ 删掉知识库导入与标准化两个技能，**断言剩 21 个**，少一个构建就失败 |
 | kb-import | `-f docker/Dockerfile --target kb-import` | ①–⑥ 与 runtime 共用（Docker 会复用这些层）⑦ 只留知识库 3 个技能，断言剩 3 个 |
 | gateway | `-f docker/Dockerfile.gateway` | `python:3.12-slim` 上装 PyYAML，拷 `gateway/` 与 `k8s/templates/`，非 root（uid 1000）运行 |
 | frontend | `-f docker/Dockerfile.frontend` | `nginx-unprivileged` 上拷 `frontend/` 与 nginx 配置，没有编译步骤 |
@@ -222,7 +222,7 @@ docker run --rm --entrypoint sh gaussdb-agent-runtime:$TAG -c 'opencode --versio
 
 > ```
 > 1.18.27
-> 18
+> 21
 > uid=1000(agent) gid=1000(agent) groups=1000(agent)
 > ```
 
@@ -316,10 +316,10 @@ flowchart TD
 
 | 情况 | 用哪份 | 条数 |
 |---|---|---|
-| 第一次部署 | `scripts.sql`（全量） | 135 |
-| 已导入过 v1.5.5 ~ v1.5.8 那 135 条 | 不用导（v1.5.6 ~ v1.5.9 白名单都没变）；升级前仍先跑部署自检，报缺或报旧正文的照「拿不准导到了哪一份」那一行用 `scripts-align.sql` 对齐 | 135 |
-| 已导入过 v1.5.4 那 133 条 | `scripts-delta-20261201.sql`（带每条说明与导入后自检；第四部分列出本版不再使用的 `lockwait.asp_pairs` / `asp_sessions` / `asp_status`，停用语句默认注释掉，没登记过就不用管） | 新增 5、更新 2 |
-| 拿不准导到了哪一份 | `scripts-align.sql`（第一部分整段执行，第二部分只补部署自检报缺的那几条） | 对齐到 135 |
+| 第一次部署 | `scripts.sql`（全量） | 155 |
+| 已导入过 v1.5.5 ~ v1.5.9 那 135 条 | `scripts-delta-20261204.sql`（新增 20 条：16 条 `postgres` + 4 条 `appbusiness`；更新 5 条：`explain.plan_from_history`、`topsql.snap_statement`、`topsql.top_sql`、`wdr.plan_in_window`、`wdr.top_sql`）；也可直接用 `scripts-align.sql` 一步对齐 | 新增 20、更新 2 |
+| 已导入过 v1.5.4 那 133 条 | 先 `scripts-delta-20261201.sql`（新增 5、更新 2；第四部分列出本版不再使用的 `lockwait.asp_pairs` / `asp_sessions` / `asp_status`，停用语句默认注释掉，没登记过就不用管），再导 `scripts-delta-20261204.sql` | 对齐到 155 |
+| 拿不准导到了哪一份 | `scripts-align.sql`（第一部分整段执行，第二部分只补部署自检报缺的那几条） | 对齐到 155 |
 | 已导入过 128 条（v1.4.3 ~ v1.4.6） | `scripts-delta-20261105.sql`（带每条说明与导入后自检） | 新增 9、更新 2 |
 | 已导入过 126 条（v1.4.0 ~ v1.4.2） | 先 `scripts-delta-20261030.sql`，再 `scripts-delta-20261105.sql` | 新增 2，再按上一行 |
 | 已导入过 123 条（v1.3.1 / v1.3.2） | 先 `scripts-delta-20261024.sql`，再 `scripts-delta-20261026.sql`，再按上一行的两份 | 更新 12，新增 3，再按上一行 |
@@ -327,7 +327,7 @@ flowchart TD
 | 已导入过更早的 105 条 | 最先 `scripts-delta-20261018.sql`，再依次导上面五份 | 新增 13、更新 9，再按上两行 |
 
 文件在本仓库的 `docs/delivery/`（交付给行内的诊断技能包里在 `whitelist/`），逐条的用途、参数与 SQL 全文见同目录
-`白名单脚本清单.md`。导完用增量文件末尾的自检 SQL 核对：总数应为 135。
+`白名单脚本清单.md`。导完用增量文件末尾的自检 SQL 核对：总数应为 155。
 
 ### 5.1 清单指向镜像仓库
 
@@ -347,12 +347,12 @@ grep -rn "image:\|USER_IMAGE_REGISTRY:\|USER_IMAGE_TAG:" k8s/base/ | grep -v ":\
 
 > 6 行，地址都以你的 `REG` 开头、版本都是你的 `TAG`：
 > ```
-> k8s/base/configmap-gateway.yaml:12:  USER_IMAGE_TAG: "agent-v1.5.9-oc1.18.27"
+> k8s/base/configmap-gateway.yaml:12:  USER_IMAGE_TAG: "agent-v1.6.0-oc1.18.27"
 > k8s/base/configmap-gateway.yaml:16:  USER_IMAGE_REGISTRY: "<REG>"
-> k8s/base/frontend.yaml:25:          image: <REG>/gaussdb-agent-frontend:agent-v1.5.9-oc1.18.27
-> k8s/base/gateway.yaml:91:          image: <REG>/gaussdb-agent-gateway:agent-v1.5.9-oc1.18.27
-> k8s/base/kbstd-install.yaml:29:          image: <REG>/gaussdb-agent-kbstd:agent-v1.5.9-oc1.18.27
-> k8s/base/kbstd-install.yaml:41:          image: <REG>/gaussdb-agent-kb-import:agent-v1.5.9-oc1.18.27
+> k8s/base/frontend.yaml:25:          image: <REG>/gaussdb-agent-frontend:agent-v1.6.0-oc1.18.27
+> k8s/base/gateway.yaml:91:          image: <REG>/gaussdb-agent-gateway:agent-v1.6.0-oc1.18.27
+> k8s/base/kbstd-install.yaml:29:          image: <REG>/gaussdb-agent-kbstd:agent-v1.6.0-oc1.18.27
+> k8s/base/kbstd-install.yaml:41:          image: <REG>/gaussdb-agent-kb-import:agent-v1.6.0-oc1.18.27
 > ```
 > 后两行是标准知识库安装 Job（第 5.7 节知识库）：部署后它把官方文档集装进 NAS，用到标准知识库镜像与导入镜像。
 
@@ -596,7 +596,7 @@ kubectl -n gaussdb-agent logs -l app=agent-gateway --tail=2
 
 > 最后出现：
 > ```
-> 网关就绪:0.0.0.0:8080 · 命名空间 gaussdb-agent · 用户镜像标签 agent-v1.5.9-oc1.18.27 · 回收 scale(闲置 1800 秒)· 信任来源 共享密钥 · 控制 API 已启用
+> 网关就绪:0.0.0.0:8080 · 命名空间 gaussdb-agent · 用户镜像标签 agent-v1.6.0-oc1.18.27 · 回收 scale(闲置 1800 秒)· 信任来源 共享密钥 · 控制 API 已启用
 > ```
 
 ```bash
@@ -678,7 +678,7 @@ kubectl -n gaussdb-agent get deploy runtime-$STAFF -o wide
 > 403
 > 200
 > NAME            READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES
-> runtime-u0002   1/1     1            1           8s    opencode     <REG>/gaussdb-agent-runtime:agent-v1.5.9-oc1.18.27
+> runtime-u0002   1/1     1            1           8s    opencode     <REG>/gaussdb-agent-runtime:agent-v1.6.0-oc1.18.27
 > ```
 > - `403`：不带信任凭据的请求被拒，**必须是 403**；
 > - `200`：首次登录网关为这个工号新建容器，实测 8 秒；

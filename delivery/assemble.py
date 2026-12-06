@@ -58,9 +58,12 @@ def _skill_files(agent: pathlib.Path, skill: str, exclude) -> List[pathlib.Path]
 
 
 def referenced_scripts(agent: pathlib.Path, skills) -> List[str]:
-    """交付技能实际调用的白名单脚本:脚本全名出现在这些技能的 .py 里(与 grmp_register 的交付闸门同一判据)。"""
-    text = "\n".join(p.read_text(encoding="utf-8", errors="replace")
-                     for s in skills for p in (agent / "skills" / s).rglob("*.py") if "__pycache__" not in p.parts)
+    """从本包技能和它们的共享历史采集器中查找实际引用的白名单脚本。"""
+    sources = [p for s in skills for p in (agent / "skills" / s).rglob("*.py") if "__pycache__" not in p.parts]
+    history = agent / "common" / "histchain.py"
+    if history.is_file() and {"gaussdb-diagnose", "gaussdb-lockwait"}.intersection(skills):
+        sources.append(history)
+    text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sources)
     names = ["%s.%s" % (f.parent.name, f.stem) for f in sorted((agent / "scripts" / "registry").glob("*/*.yaml"))]
     return [n for n in names if n in text]
 

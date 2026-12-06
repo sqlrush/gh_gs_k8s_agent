@@ -22,15 +22,23 @@ def test_each_delta_file_is_read_in_order_and_the_newest_bodies_match_the_full_s
         "sqltune.indexes", "sqltune.stats_freshness", "sqltune.tables", "topproc.top_procs", "vacuum.bloat_estimate",
         "vacuum.dead_tuples"]                                    # v1.5.2 增量 20261125:M 兼容业务库输出列收口
     assert list(d1125["added"]) == ["sqltune.plan_yaml"]
-    last = deltas[-1]
+    d1201 = next(d for d in deltas if d["file"] == "scripts-delta-20261201.sql")
     # v1.5.5 增量 20261201:时段锁回看改读落表 gs_asp 的三条新脚本;复制槽保留位置无效时不算落后量;
     # 内存分析按会话拆上下文、SQL 排序 / 哈希统计两条新脚本,activity 多取 unique_sql_id
-    assert last["file"] == "scripts-delta-20261201.sql"
-    assert sorted(last["added"]) == ["lockwait.hist_pairs", "lockwait.hist_sessions", "lockwait.hist_status",
-                                     "memanalyze.session_ctx_top", "memanalyze.sql_sort_hash"]
-    assert sorted(last["changed"]) == ["health.wal_slots", "memanalyze.activity"]
-    for name, md5 in last["changed"].items():
-        assert md5 == full[name].md5, "最新一份增量导完后的正文就是全量里的正文:%s" % name
+    assert sorted(d1201["added"]) == ["lockwait.hist_pairs", "lockwait.hist_sessions", "lockwait.hist_status",
+                                      "memanalyze.session_ctx_top", "memanalyze.sql_sort_hash"]
+    assert sorted(d1201["changed"]) == ["health.wal_slots", "memanalyze.activity"]
+    for name, md5 in d1201["changed"].items():
+        assert md5 == full[name].md5, "20261201 增量导完后的正文应与全量一致:%s" % name
+    last = deltas[-1]
+    # v1.6.0 增量 20261204:集中新增 20 条只读白名单(16 postgres + 4 appbusiness)，更新两条历史计划查询和三条 Top SQL 查询
+    assert last["file"] == "scripts-delta-20261204.sql"
+    assert len(last["added"]) == 20
+    assert set(last["changed"]) == {
+        "explain.plan_from_history", "topsql.snap_statement", "topsql.top_sql", "wdr.plan_in_window", "wdr.top_sql",
+    }
+    for name, md5 in {**last["added"], **last["changed"]}.items():
+        assert md5 == full[name].md5, "最新一份增量新增的正文就是全量里的正文:%s" % name
     d1111 = next(d for d in deltas if d["file"] == "scripts-delta-20261111.sql")
     assert list(d1111["added"]) == ["login.current_db"] and len(d1111["changed"]) == 71
     assert d1111["params"]["sqltune.indexes"][0] == ["dbName", "String"], "改执行库的那份带参数定义"

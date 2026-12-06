@@ -413,7 +413,7 @@ def collect(runner, db, sql_text: str, do_analyze: bool, schema: str = "") -> Ev
 def evidence_report(ev: Evidence) -> str:
     out = (
         "# Tuning Evidence Bundle\n\n## Environment\n\n- Version: " + ev.version +
-        "\n- Analyzed: " + str(ev.analyzed).lower() + "\n" +
+        "\n- EXPLAIN Analyzed: " + str(ev.analyzed).lower() + "（仅指是否执行了 SQL；表统计见 Statistics Freshness）\n" +
         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
         # 计划性质写成一句人话(2026-12-01 v1.5.6,Harbor E04):这是现在做的 EXPLAIN,不是当时实际执行的计划
         "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
@@ -454,6 +454,8 @@ def evidence_report(ev: Evidence) -> str:
                render.truncate(ix.definition, 120)] for ix in ev.indexes]
     out += "\n## Indexes\n\n" + render.table(
         ["TABLE", "INDEX", "UNIQUE", "PRIMARY", "PAGES", "TUPLES", "DEF"], i_rows)
+    if i_rows:
+        out += "\n> 对照计划各别名的扫描节点；Index Scan using 后点名的索引已用于该路径。\n"
 
     c_rows = []
     for c in ev.columns:
@@ -461,7 +463,7 @@ def evidence_report(ev: Evidence) -> str:
         c_rows.append([c.table, c.column, f"{c.n_distinct:.2f}",
                        f"{c.null_frac:.3f}", str(c.avg_width), corr])
     out += "\n## Column Statistics\n\n" + render.table(
-        ["TABLE", "COLUMN", "N_DISTINCT", "NULL_FRAC", "AVG_WIDTH", "CORRELATION"], c_rows)
+        ["TABLE", "COLUMN", "N_DISTINCT", "NULL_FRAC", "AVG_WIDTH (bytes)", "CORRELATION"], c_rows)
 
     g_rows = [[g.name, g.setting, g.unit] for g in ev.gucs]
     out += "\n## Key Parameters (GUC)\n\n" + render.table(

@@ -48,7 +48,8 @@ def test_the_asp_recent_gap_names_the_span_why_and_what_to_do_instead():
     """2026-12-01 v1.5.5:时段锁回看只读落表的 gs_asp;最近还没落表的那段看不到,原因是生产禁查 ASP 内存视图。"""
     text = limits.note("asp_recent_gap", gap="11-30 18:40 – 19:00")
     assert "回看 11-30 18:40 – 19:00 这一段的锁阻塞" in text
-    assert "没有落进 gs_asp" in text and "主备倒换" in text and "不开放" in text
+    assert "gs_asp 中没有这段时间的落表样本" in text and "主备倒换" in text and "不开放" in text
+    assert "内存中是否有样本" in text and "样本还在数据库内存里" not in text
     assert "已落表的部分照常回看" in text and "数据库运行日志与应用日志" in text and "现在谁挡了谁" in text
     assert "asp_forbidden" not in limits.LIMITS, "「整项不开放」的旧说法已换掉"
 

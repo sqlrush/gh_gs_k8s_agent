@@ -136,7 +136,7 @@ def _screener(runner, include_system: bool):
 
     def run(rows, want):
         return syssql.screen(rows, want=want, sql_id=lambda r: r.sql_id, text=lambda r: r.query, user=lambda r: getattr(r, "user", ""),
-                             shown_chars=QUERY_CHARS, full_text=lookup, seconds=lambda r: r.total_sec,
+                             shown_chars=QUERY_CHARS, full_text=lookup, seconds=lambda r: getattr(r, "total_sec", None),
                              cache=cache)
     return run
 
@@ -168,8 +168,8 @@ def _note_after(system_sql: Optional[dict]) -> None:
 def _sample(runner, at: str) -> "delta_mod.Sample":
     """采一刻的累计值。**按累计耗时取宽一些**(SAMPLE_WIDTH),增量再在这批里算 ——
     累计榜靠后的语句完全可能是本窗口的冲高元凶。"""
-    rows = top_sql(runner, "time", delta_mod.SAMPLE_WIDTH)
-    return delta_mod.to_sample(at, rows)
+    rows = runner.run(TOP_SQL_SCRIPT, {"order": _SORT_COLS["time"], "limit": delta_mod.SAMPLE_WIDTH})
+    return delta_mod.from_rows(at, rows)
 
 
 def _now() -> str:
@@ -238,22 +238,38 @@ def row_json(row_dict: dict) -> dict:
     return dict(row_dict, **syssql.plan_hint_fields(row_dict.get("query", "")))
 
 
+_OBS_STATUS = {"participants_changed": "两端节点或执行用户不同", "participant_scope_unknown": "缺少节点或执行用户的计数",
+               "end_only": "仅在终点榜可见", "counter_decreased": "累计计数倒退", "missing_counters": "缺少可比计数"}
+
+
+def _observation_table(observations) -> str:
+    if not observations:
+        return ""
+    body = [[r.sql_id, _OBS_STATUS[r.window_status], str(r.end_calls) if r.end_calls is not None else "未知",
+             "%.2f" % r.end_total_sec if r.end_total_sec is not None else "未知",
+             str(r.end_rows) if r.end_rows is not None else "未知",
+             ("%d 组，%d 次，%.2f 秒" % (r.paired_participants, r.paired_calls, r.paired_total_sec)
+              if r.paired_calls is not None else "—"), render.truncate(r.query, QUERY_CHARS)]
+            for r in observations]
+    return ("\n### 窗口增量未知的 SQL\n\n" +
+            render.table(["SQL_ID", "端点情况", "末端累计调用", "末端累计耗时(s)", "末端累计返回行", "可比参与方的窗口增量", "QUERY"], body) + "\n")
+
+
 def delta_table(title: str, res: "delta_mod.DeltaResult", by: str) -> str:
-    """增量结果的表格。**表头写明是增量**,不让人误读成累计值。"""
-    if res.reset:
-        return "## %s\n\n%s\n" % (title, res.note)
+    """窗口内实测增量与端点受限的 SQL 分表呈现。"""
+    observations = _observation_table(res.endpoint_observations)
     if not res.rows:
-        return ("## %s\n\n这个窗口里没有语句产生新的耗时(增量为零)。%s\n"
-                % (title, res.note))
+        return ("## %s\n\n可比端点中未见调用增加。%s\n" % (title, res.note) +
+                observations + _screen_line(res.system_sql))
     hints = _hints(res.rows)
     body = [[str(i + 1), r.sql_id, str(r.calls), "%.2f" % r.avg_ms, "%.2f" % r.total_sec,
              waits.sec_cell(r.self_sec), waits.share_cell(waits.wait_ratio(r.total_sec, r.self_sec)),
-             str(r.rows), ("新" if r.is_new else "")] + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
+             str(r.rows) if r.rows is not None else "未知", ("新" if r.is_new else "")] + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
             for i, r in enumerate(res.rows)]
     head = (["#", "SQL_ID", "窗口内调用", "窗口内平均(ms)", "窗口内耗时(s)", "窗口内CPU+IO(s)",
              "等待占比", "窗口内返回行", "窗口内新出现"] + ([PLAN_COL] if any(hints) else []) + ["QUERY"])
     return ("## " + title + "\n\n" + render.table(head, body) +
-            "\n" + res.note + "\n" + waits.board_note(res.rows, by) + _query_foot(hints) + _screen_line(res.system_sql))
+            "\n" + res.note + "\n" + waits.board_note(res.rows, by) + _query_foot(hints) + observations + _screen_line(res.system_sql))
 
 
 def stmt_table(title: str, rows: list[StmtRow], by: str = "time") -> str:
@@ -328,6 +344,10 @@ def _run_span(runner, args, conn_name: str) -> Optional[int]:
         print("## Top SQL（时间段）\n\n口径：%s\n" % cov.note)
         return 0
 
+    return _span_endpoints(runner, args, conn_name, bpath, (want_from, want_to), cov)
+
+
+def _span_endpoints(runner, args, conn_name, bpath, wanted, cov) -> int:
     live = {}
 
     def live_sample():
@@ -346,6 +366,17 @@ def _run_span(runner, args, conn_name: str) -> Optional[int]:
     if "s" in live:                       # 此刻的采样留进历史,下次问「最近」能贴得更近
         delta_mod.save_baseline(bpath, live["s"])
 
+    return _publish_span(args, conn_name, wanted, cov, res)
+
+
+def _delta_data(res) -> dict:
+    return {"system_sql": res.system_sql,
+            "rows": [row_json(r._asdict()) for r in res.rows],
+            "endpoint_observations": [row_json(r._asdict()) for r in res.endpoint_observations]}
+
+
+def _publish_span(args, conn_name, wanted, cov, res) -> int:
+    want_from, want_to = wanted
     payload = {"conn": conn_name, "by": args.by, "limit": args.limit, "mode": "span",
                "want_from": want_from.strftime("%Y-%m-%d %H:%M:%S"),
                "want_to": want_to.strftime("%Y-%m-%d %H:%M:%S"),
@@ -357,8 +388,7 @@ def _run_span(runner, args, conn_name: str) -> Optional[int]:
                "window": {"begin_ts": cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
                           "end_ts": cov.end.at.strftime("%Y-%m-%d %H:%M:%S")},
                "window_s": int(cov.span_s), "reset": res.reset,
-               "system_sql": res.system_sql,
-               "rows": [row_json(r._asdict()) for r in res.rows]}
+               **_delta_data(res)}
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
@@ -385,68 +415,21 @@ def _run_delta(runner, args, conn_name: str) -> int:
     inst_key = reports.instance_key(conn_name)
     bpath = delta_mod.baseline_path(base_dir, inst_key)
 
-    extra = ""
-    if args.live_sample:
-        # 显式「盯着采 N 秒」。**只有用户点名要等的时候才阻塞**,且有上限。
-        try:
-            span = delta_mod.parse_window(args.live_sample)
-        except ValueError as exc:
-            print("error: %s" % exc, file=sys.stderr)
-            return 2
-        if span > delta_mod.MAX_LIVE_EXPLICIT_S:
-            print("error: --live-sample 最多 %d 秒（再长会把对话挂死；要看更长的一段，"
-                  "先跑一次留下基线，过一会儿再用 --since-last）"
-                  % delta_mod.MAX_LIVE_EXPLICIT_S, file=sys.stderr)
-            return 2
-        before = _sample(runner, _now())
-        print("已采第一次样，等 %d 秒后再采一次 …" % span, file=sys.stderr)
-        time.sleep(span)
-        after = _sample(runner, _now())
-        label = "现场采样 %s" % args.live_sample
-    elif args.window:
-        try:
-            want = delta_mod.parse_window(args.window)
-        except ValueError as exc:
-            print("error: %s" % exc, file=sys.stderr)
-            return 2
-        # 从**采样历史**里挑一刻最合适的 —— 不是「最近那一刻」。
-        # 只留一刻的话,连着问两次时第二次读到的基线是刚写下的(年龄 1 秒),
-        # 又退回现场采样,回看功能等于永远用不上(实测过)。
-        now_at = _now()
-        hist = delta_mod.load_history(bpath)
-        cached, age = delta_mod.pick_baseline(
-            hist, want, lambda s: _span_seconds(s.at, now_at) if s.at else None)
-        # age 为 None = 历史里一刻可用的都没有(空文件 / 时间戳都解析不了);
-        # 挑不出但 age 有值 = 有采样但都太新或太旧,choose_source 会分别说明是哪一种。
-        src = delta_mod.choose_source(want, age)
-        extra = src.note
-        if src.kind == "baseline" and cached is not None:
-            before, after = cached, _sample(runner, now_at)
-            span = src.span_s
-            label = "最近 %s" % delta_mod.human_span(src.span_s)
-        else:
-            # **不等满用户问的时长。** 过去回看不了就老实采一小段,并说明这是多长一段。
-            if not hist:
-                extra = "还没有采样历史,这是第一次对这个实例取数。" + extra
-            before = _sample(runner, _now())
-            print("无法回看，改为现场采 %d 秒 …" % int(src.wait_s), file=sys.stderr)
-            time.sleep(src.wait_s)
-            after = _sample(runner, _now())
-            span = _span_seconds(before.at, after.at) or src.span_s
-            label = "现场采样 %s" % delta_mod.human_span(span)
-    else:
-        before, why = delta_mod.load_baseline(bpath)
-        after = _sample(runner, _now())
-        if before is None:
-            # 第一次跑:留下基线,**明确告诉用户这次给不出增量**,不要悄悄退回累计榜
-            delta_mod.save_baseline(bpath, after)
-            print("无法给出增量:%s。\n已留下基线,下次用 `--since-last` 就能算出"
-                  "「距上次」的增量;要立刻看最近一段时间,用 `--window 10m`。" % why)
-            return 0
-        span = max(0.0, _span_seconds(before.at, after.at))
-        label = "距上次采样(%s)" % (before.at or "未知时刻")
-
     try:
+        if args.live_sample:
+            before, after, span, label, extra = _live_window(runner, args.live_sample)
+        elif args.window:
+            before, after, span, label, extra = _recent_window(runner, args.window, bpath)
+        else:
+            before, why = delta_mod.load_baseline(bpath)
+            after = _sample(runner, _now())
+            if before is None:
+                delta_mod.save_baseline(bpath, after)
+                print("无法给出增量:%s。\n已留下基线,下次用 `--since-last` 就能算出"
+                      "「距上次」的增量;要立刻看最近一段时间,用 `--window 10m`。" % why)
+                return 0
+            span = max(0.0, _span_seconds(before.at, after.at))
+            label, extra = "距上次采样(%s)" % (before.at or "未知时刻"), ""
         res = delta_mod.diff(before, after, span, by=args.by, limit=args.limit,
                              screen=_screener(runner, args.include_system))
     except ValueError as exc:
@@ -458,14 +441,44 @@ def _run_delta(runner, args, conn_name: str) -> int:
         delta_mod.save_baseline(bpath, before)
     delta_mod.save_baseline(bpath, after)
 
+    return _publish_delta(args, conn_name, before, after, label, extra, res)
+
+
+def _live_window(runner, duration):
+    span = delta_mod.parse_window(duration)
+    if span > delta_mod.MAX_LIVE_EXPLICIT_S:
+        raise ValueError("--live-sample 最多 %d 秒；要看更长的一段，先留下基线，之后用 --since-last。" %
+                         delta_mod.MAX_LIVE_EXPLICIT_S)
+    before = _sample(runner, _now())
+    print("已采第一次样，等 %d 秒后再采一次 …" % span, file=sys.stderr)
+    time.sleep(span)
+    return before, _sample(runner, _now()), span, "现场采样 %s" % duration, ""
+
+
+def _recent_window(runner, window, bpath):
+    want, now_at = delta_mod.parse_window(window), _now()
+    hist = delta_mod.load_history(bpath)
+    cached, age = delta_mod.pick_baseline(hist, want, lambda s: _span_seconds(s.at, now_at) if s.at else None)
+    src = delta_mod.choose_source(want, age)
+    if src.kind == "baseline" and cached is not None:
+        return cached, _sample(runner, now_at), src.span_s, "最近 %s" % delta_mod.human_span(src.span_s), src.note
+    extra = src.note if hist else "还没有采样历史,这是第一次对这个实例取数。" + src.note
+    before = _sample(runner, _now())
+    print("无法回看，改为现场采 %d 秒 …" % int(src.wait_s), file=sys.stderr)
+    time.sleep(src.wait_s)
+    after = _sample(runner, _now())
+    span = _span_seconds(before.at, after.at) or src.span_s
+    return before, after, span, "现场采样 %s" % delta_mod.human_span(span), extra
+
+
+def _publish_delta(args, conn_name, before, after, label, extra, res) -> int:
     payload = {"conn": conn_name, "by": args.by, "limit": args.limit,
                "mode": "delta", "window_s": int(res.span_s), "reset": res.reset,
                "sampled_at": after.at, "baseline_at": before.at,
                "span_note": extra,          # 实际口径,大盘上也要看得到
-               "system_sql": res.system_sql,
-               "rows": [row_json(r._asdict()) for r in res.rows]}
+               **_delta_data(res)}
     if args.format == "json":
-        print(json.dumps(payload["rows"], ensure_ascii=False, indent=2))
+        print(json.dumps(payload["rows"] + payload["endpoint_observations"], ensure_ascii=False, indent=2))
         _note_after(res.system_sql)
     else:
         print(delta_table("Top SQL(%s,按%s)" % (label, args.by), res, args.by), end="")

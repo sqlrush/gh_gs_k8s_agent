@@ -63,7 +63,7 @@ from common.lockmodes import conflicts  # noqa: E402
 import chain  # noqa: E402
 import deadlocklog  # noqa: E402
 import deadlockreport  # noqa: E402
-import histchain  # noqa: E402
+from common import histchain  # noqa: E402
 import histrender  # noqa: E402
 import locktypes  # noqa: E402
 import recovery  # noqa: E402
@@ -187,24 +187,24 @@ def _ddl_findings(pairs: list) -> list:
         out.append(Finding(
             DIM, "LOCK_QUEUE_BEHIND_DDL", Severity.WARN, "排在等锁 DDL 后面的会话数", str(len(ps)), ">0",
             "%s 上的 DDL(会话 %s%s,%s)自己在等锁,后面排着 %d 个业务会话%s —— 它们与已持锁者并不冲突,"
-            "是被这条等锁的 DDL 挡在队列里。处置:先由 DBA 取消这条 DDL 的语句(会话 %s)即可放行后面的业务;"
-            "DDL 改到业务低峰执行,并在执行 DDL 的会话上设锁等待上限(会话级 lockwait_timeout),等不到锁就自己退出、不堵业务。"
+            "是被这条等锁的 DDL 挡在队列里。先请应用负责人或变更负责人核对这次请求，决定能否由原连接安全撤回并改到低峰执行。"
+            "重新排期时可评估 DDL 所在连接的会话级 lockwait_timeout。%s考虑取消这条 DDL 的语句，再复查队列。"
             % (d.get("lock_object") or d.get("locktype"), sid,
                ("，应用 %s" % d.get("holder_app")) if d.get("holder_app") else "",
-               ("已等 %s 秒" % wait) if not is_null(wait) and wait != "" else "等待时长未知",
-               len(ps), ("(应用 %s)" % "、".join(apps[:5])) if apps else "", sid)))
+               ("等待方语句已运行 %s 秒" % wait) if not is_null(wait) and wait != "" else "等待时长未知",
+               len(ps), ("(应用 %s)" % "、".join(apps[:5])) if apps else "", recovery.DBA_FALLBACK)))
     held = {}
     for p in pairs:
-        if not p.get("queued_behind") and is_ddl(p.get("holder_query")):
+        if not p.get("queued_behind") and p.get("holder_state") == "active" and is_ddl(p.get("holder_query")):
             held.setdefault(as_int(p.get("holder_sessionid")), []).append(p)
     for sid, ps in held.items():
         p = ps[0]
         out.append(Finding(
             DIM, "LOCK_DDL_HOLDER", Severity.WARN, "执行中的 DDL 持锁挡住的会话数", str(len(ps)), ">0",
-            "会话 %s%s 正在执行 DDL(%s),持有 %s 挡住 %d 个会话。处置:DDL 改到业务低峰执行;"
-            "现在要放行业务的,由 DBA 评估后取消这条 DDL 的语句(会话 %s)。"
+            "会话 %s%s 正在执行 DDL(%s),持有 %s 挡住 %d 个会话。先请应用负责人或变更负责人核对进度和事务影响，"
+            "决定能否安全结束事务并改到低峰执行。%s考虑取消这条 DDL 的语句，再复查阻塞关系。"
             % (sid, ("（应用 %s）" % p.get("holder_app")) if p.get("holder_app") else "",
-               render.truncate(p.get("holder_query") or "", 60), p.get("holder_mode"), len(ps), sid)))
+               render.truncate(p.get("holder_query") or "", 60), p.get("holder_mode"), len(ps), recovery.DBA_FALLBACK)))
     return out
 
 
@@ -276,7 +276,7 @@ def _judge(pairs: list, deadlocks: list) -> list:
         value = "%.1fs" % longest_known
 
     out.append(Finding(
-        DIM, code, sev, "最长锁等待", value, thr,
+        DIM, code, sev, "等待方最长语句运行时间", value, thr,
         "%d 个会话被阻塞；最久的一条等在 %s 上"
         % (len(pairs), pairs[0].get("lock_object") or pairs[0].get("locktype"))))
 
@@ -381,7 +381,14 @@ def render_markdown(rep: LockReport) -> str:
     if kb:
         out.append(kb)
 
-    body = []
+    out.extend(_pair_details(rep))
+    out.extend(_root_sections(rep, root_groups))
+    out.append("\n" + _render_recovery_section(rep))
+    return "\n".join(out)
+
+
+def _pair_details(rep: LockReport) -> list:
+    out, body = [], []
     for p in rep.pairs:
         body.append([
             str(p.get("waiter_sessionid")),
@@ -395,7 +402,7 @@ def render_markdown(rep: LockReport) -> str:
     out.append("## 阻塞明细\n")
     out.append(render.table(
         ["等待会话", "持有会话", "模式对(waiter←holder)", "锁对象",
-         "等待秒", "根阻塞会话", "持有者正在执行"], body))
+         "等待方语句运行秒数", "根阻塞会话", "持有方最后可见语句"], body))
 
     out.append("\n## 互斥关系\n")
     for p in rep.pairs[:5]:
@@ -410,7 +417,11 @@ def render_markdown(rep: LockReport) -> str:
                    % (p.get("waiter_sessionid"), p.get("holder_sessionid"),
                       reason, detail))
 
-    out.append("\n## 阻塞链与根\n")
+    return out
+
+
+def _root_sections(rep: LockReport, root_groups: dict) -> list:
+    out = ["\n## 阻塞链与根\n"]
     if not root_groups:
         out.append("没有可归纳的阻塞链（`lockwait.chain` 未给出可用的边，"
                    "「根阻塞会话」栏留空）。\n")
@@ -421,29 +432,18 @@ def render_markdown(rep: LockReport) -> str:
                           ", ".join(str(s) for s in blocked)))
     out.append("")
 
-    # DDL 引起的锁等待单列一节(2026-11-05):锁队列里被 DDL 挡住的业务会话,处置先取消等锁的 DDL ——
-    # 比处理根会话影响小(根会话常是业务的长事务),这一句要在恢复操作之前被看到。
     ddl = [f for f in rep.findings if f.code in ("LOCK_QUEUE_BEHIND_DDL", "LOCK_DDL_HOLDER")]
     if ddl:
         out.append("## DDL 引起的锁等待\n")
         for f in ddl:
-            out.append("- **%s**（%s）：%s" % (f.code, f.severity.label(), f.evidence))
+            out.append("- **%s**（%s）：%s" % (f.metric, f.severity.label(), f.evidence))
         out.append("")
 
-    out.append("\n" + _render_recovery_section(rep))
-    return "\n".join(out)
+    return out
 
 
 def _direct_blockers(edges: list) -> dict:
-    """(waiter, blocker) 边表 → waiter → 它被记录到的**全部**直接阻塞者。
-
-    与 `chain._blocker_of()` 只留第一条边（`setdefault`）的差别是有意的，
-    因为两者回答的不是同一个问题：chain 要给出"根是谁"这**一个**答案，
-    只能挑一条边；这里要回答的是"处理掉根会话之后，这个 holder 会不会
-    跟着解开"——那是一句会写进恢复语句小节的**肯定断言**，只要有任何
-    一条被记录下来的等待边不通向那个根，这句断言就不成立。在这里跟着
-    丢掉第二条边，只会让断言看起来成立。
-    """
+    """保留每个等待会话的全部直接阻塞者，以便核对中间节点和共同阻塞者。"""
     out: dict = {}
     for waiter, blocker in edges:
         bucket = out.setdefault(waiter, [])
@@ -453,23 +453,7 @@ def _direct_blockers(edges: list) -> dict:
 
 
 def _released_by_killing(blockers: dict, node: int, target: int) -> bool:
-    """只凭阻塞链数据判断：处理掉 `target` 之后，`node` 是否**必定**不再
-    卡在等待上（因而它持有的锁会随之释放）。
-
-    True 的充要条件是：从 node 出发，**每一条**被记录下来的等待边最终都
-    落到 target 上。两种情况一律返回 False，都是"数据没说"而不是"数据说
-    了不"：
-
-      - node 根本没被记录成等待者（`blockers` 里没有它）——chain 没说它
-        在等谁，就不能替它断言"它会跟着解开"。**这正是 review 给出的那
-        个复现**：一个 waiter 同时被 200 和 201 独立挡着，chain 只记下
-        200；201 自己不在等任何人，杀掉 200 之后它照样挡着。
-      - 顺着边绕回了已经走过的会话（环）却没碰到 target——环里的会话互相
-        等着，处理 target 解不开它们。
-
-    不用递归：真实的阻塞链很短，但报告不能因为一条畸形的长链就抛
-    RecursionError。
-    """
+    """仅检查所有已采等待路径是否都通向目标。没有出边或遇到环时不推定依赖。"""
     stack = [(node, frozenset())]
     while stack:
         cur, visiting = stack.pop()
@@ -487,53 +471,7 @@ def _released_by_killing(blockers: dict, node: int, target: int) -> bool:
 
 
 def _classify_pairs(rep: LockReport) -> dict:
-    """把 `rep.pairs` 里**每一对**都归到唯一一类——这是一个全函数
-    （total function）：并集覆盖全部 pairs，各类互不重叠，任何一对都不
-    会因为落在两类判据的缝隙里而消失。
-
-    前几轮的教训：先是只分 confirmed/unconfirmed 两类，遗漏了"根已确认
-    但没出现在 pairs 里"的第三种情况；后来在渲染层用 `kills`/`reasons`
-    两个聚合状态去判断该不该提示，又在"两条链混在一份报告里、一条成功
-    给出恢复操作、另一条恰好落进第三类"时失效——聚合判断只关心"整体有没有
-    话可说"，看不见"某一条具体的 pair 有没有被照顾到"。于是把判断挪到
-    最细的粒度：**每一对**必属其一，渲染层只管照着这些类如实转述，不再
-    做任何整体性的"还有没有话说"式推断。
-
-    round 4 补上的是另一半：不但"不能少说"，而且"不能多说"。上一版把
-    `intermediate` 的判据写成"这个 waiter 的根**恰好**也出现在某一对的
-    holder 列里"，从来没有验证过**这一对自己的 holder** 与那个根之间有
-    任何关系——于是会对一个独立的共同阻塞者说"处理掉根就顺带解决了它"，
-    而事实是杀掉根之后它照样挡着。根源是两条查询的不对称：
-    `lockwait.pairs`（`pg_locks` 自连接）一个 waiter 可以有好几个真冲突
-    的 holder（一条 DDL 等 AccessExclusive、被好几个 AccessShare 读者
-    同时挡住，是最平常的现场），而 `lockwait.chain`
-    （`pg_thread_wait_status`）每个等待者只记一个阻塞者。现在这句"已被
-    覆盖"要过 `_released_by_killing()` 那一关：数据连不上就不许说。
-
-    五类（对每一对 (waiter, holder)）：
-
-      root          holder 本身就是（某条链的）确认根——是 恢复操作的
-                    直接对象。
-      data_gap      chain 里完全没有这个 waiter 的数据（waiter_sid 不在
-                    rep.roots 里）——不知道这个 holder 是不是根。
-      coblocker     chain 给出了这个 waiter 的根，但**没有任何数据**表明
-                    这个 holder 会随着那个根一起解开——它是一个独立的
-                    共同阻塞者（或者只是 chain 没覆盖到它），必须当成
-                    "还没被处理的阻塞者"单独摆出来，绝不能算进已覆盖。
-      intermediate  chain 给出了这个 waiter 的根，且数据可以确认这个
-                    holder 自己也在（传递地）等那个根，那个根又**确实**
-                    作为某一对的 holder 出现在了 rep.pairs 里——这个
-                    holder 是链条中间节点，处理根时会一并解开，真正该
-                    处理的根有另一对负责给出恢复操作/说明。
-      orphan_root   同上，但那个根**没有**作为任何一对的 holder 出现在
-                    rep.pairs 里——根已确认，却没有材料（pid/状态/
-                    query……）给出恢复操作，需要人工继续查。
-
-    `lockwait.pairs` 与 `lockwait.chain` 是两条**独立、不同视图**上的
-    查询，覆盖面不保证一致：data_gap、coblocker、orphan_root 都是这种
-    不一致的直接后果，三者的共同点是"我们不知道"，处理方式一律是如实
-    说出不知道什么，而不是挑一个看起来合理的说法填上去。
-    """
+    """每对等待关系出现一次。对照 pairs 和 chain 的覆盖，区分根、中间节点、共同阻塞者和缺口。"""
     root_ids = set(rep.roots.values())
     holder_sids_in_pairs = {as_int(p.get("holder_sessionid")) for p in rep.pairs}
     blockers = _direct_blockers(rep.edges)
@@ -560,8 +498,7 @@ def _classify_pairs(rep: LockReport) -> dict:
 
 
 def _dedup_by_holder(pairs: list) -> list:
-    """按 holder 去重——生成 恢复操作只需要一条，同一个根挡了几个
-    waiter 不该重复杀。"""
+    """按已采根会话去重，避免把同一事务重复列为不同的应用核对事项。"""
     seen, out = set(), []
     for p in pairs:
         h = as_int(p.get("holder_sessionid"))
@@ -585,10 +522,7 @@ def _dedup_by_waiter_and_holder(pairs: list) -> list:
 
 
 def _waiters_by_holder(pairs: list) -> dict:
-    """holder_sessionid -> 被它挡住的 waiter_sessionid 列表（保留原始
-    字符串、去重、按出现顺序）。用来在 恢复操作/失败说明旁边标注
-    "这条语句预计解除了哪些会话"——`recovery.kill_for()` 只知道 holder，
-    不知道被它挡住的是谁，这段追加要在 lockwait.py 这一层做。"""
+    """按根会话保留实测等待方，去重并保持原采样顺序。"""
     out: dict = {}
     for p in pairs:
         h = as_int(p.get("holder_sessionid"))
@@ -600,22 +534,7 @@ def _waiters_by_holder(pairs: list) -> dict:
 
 
 def _kill_statements(root_holders: list):
-    """给已确认的根 holder 生成 恢复操作。
-
-    recovery.kill_for() 内部是裸 `int(holder.get("holder_pid") or 0)`——
-    在 brief 起草时输入还是假想的，可以不管；这里接的是真实查询结果，
-    协议把所有列值都渲染成字符串。两类输入都不能悄悄变成一个编造的 0：
-
-      - 非数字字符串（取数异常留下的脏值）：as_int() 会抛，这里接住。
-      - NULL（协议里是空串 ""，见 common.grmp.values.is_null()）：
-        as_int() 对空串/None 的默认行为是返回 0，而不是抛——那正是
-        本函数要避免的"悄悄编一个 0"，所以在调用 as_int() 之前先用
-        is_null() 单独挡一道，NULL 一律算失败，不让它混进 as_int()
-        的默认值路径。
-
-    两种情况都不给出恢复操作，把原因摆出来让人工核对，而不是生成一条看着
-    正常、其实指向假会话（pid=0）的 恢复操作。
-    """
+    """已确认根的 pid 和 sessionid 均须来自采样。保留缺失或格式错误的原因以便人工核对。"""
     kills, failures = [], []
     for p in root_holders:
         pid_raw = p.get("holder_pid")
@@ -636,166 +555,14 @@ def _kill_statements(root_holders: list):
 
 
 def _render_recovery_section(rep: LockReport) -> str:
-    """渲染「## 快速恢复操作」整段。
-
-    **两条不变量（这是本函数存在的唯一理由）：**
-
-      1. `rep.pairs` 里的每一对，要么被一条已生成的 恢复操作覆盖，要么
-         有一句写明的理由说明为什么没有。不允许任何一对因为"恰好还有
-         别的对生成了语句/给出了理由"就被聚合状态判断悄悄放过。
-      2. **没有任何一对可以在数据没有真正建立起连接的情况下被说成"已被
-         别处覆盖"。** 少说一句是沉默，说错一句是在读的人正准备结束故障
-         的那一节里给他一个错的肯定 —— 后者更糟。判据交给
-         `_released_by_killing()`，连不上就归 coblocker 段如实说明。
-
-    这是本函数第三次因为同一类问题被改：
-      round 1：只判断"有没有 unconfirmed"，漏了"confirmed 但全部生成
-        失败"这个分支。
-      round 2：把裸"无"堵死了，但用 `kills`/`reasons` 两个**聚合**布尔
-        状态去决定要不要打印某一类说明——两条独立的阻塞链混在一份报告
-        里、一条成功生成了语句时，`kills` 非空，另一条恰好落进"根已
-        确认但不在 pairs 里"这个兜底分支就被跳过了，因为兜底分支的
-        触发条件写的是 `if not kills and not reasons`，只要**别的**pair
-        让 kills 非空，这一对就静默消失。
-      round 3：不再用任何聚合状态做判断。`_classify_pairs()`
-        把每一对都放进四个互斥的桶（root / data_gap / intermediate /
-        orphan_root），下面对四个桶**各自独立**地渲染说明——桶 A 是否
-        非空只取决于桶 A 里有没有 pair，与桶 B 是否非空无关。这样不管
-        一份报告里同时出现多少条独立的阻塞链、各自处于什么状态，每一对
-        都有自己对应的一句话，不会因为报告里别的部分"看起来正常"就被
-        捎带着忽略。
-      round 4（本次）：前三轮都在补"不能少说"，这轮补的是"不能多说"。
-        `intermediate` 那一桶对读者说的是一句肯定断言（"不用单独管，
-        处理掉根就顺带解开了"），而它的判据只看"这个 waiter 的根恰好
-        也出现在某个 holder 列里"，从来没有验证过**这一对自己的
-        holder** 与那个根有任何关系 —— 一个 waiter 被两个会话独立挡住、
-        chain 只跟踪了其中一个时，另一个会被说成"已覆盖"，而杀掉根它
-        照样挡着。现在这句话要过 `_released_by_killing()` 那一关，过不
-        了的归 coblocker，当成还没被处理的独立阻塞者摆出来。
-    """
+    """每个实测的等待方和持有方都列出，只有已确认的根进入处置核对。"""
     if not rep.pairs:
-        return recovery.render_kills([])   # 真正的"无"：没有阻塞对
-
+        return recovery.render_kills([])
     buckets = _classify_pairs(rep)
-    root_pairs = _dedup_by_holder(buckets["root"])
-    waiters_by_holder = _waiters_by_holder(buckets["root"])
-    kills, kill_failures = _kill_statements(root_pairs)
-
-    if kills:
-        section = recovery.render_kills(kills)
-        notes = []
-        for k in kills:
-            waiters = waiters_by_holder.get(k.target_sessionid, [])
-            if waiters:
-                # 措辞按**这一对**来写，不写成"解除了 X 的阻塞"：同一个
-                # waiter 完全可以同时被好几个会话独立挡着（pg_locks 里
-                # 一个 waiter 可以配出多个真冲突的 holder），这条语句只
-                # 解除它自己那一份。别的那几份在本节其余条目里各自有话。
-                notes.append(
-                    "> 处理会话 %s 解除的是**它自己**挡住的这几个会话："
-                    "%s（这些会话若同时还被别的会话挡着，那部分见本节其余说明）"
-                    % (k.target_sessionid, "、".join(str(w) for w in waiters)))
-        if notes:
-            section += "\n" + "\n".join(notes)
-    else:
-        section = ("## 快速恢复操作\n\n"
-                   "> **未生成任何 恢复操作**——原因见下，不代表当前"
-                   "无需处理：\n")
-
-    if kill_failures:
-        lines = []
-        for p, reason in kill_failures:
-            h = as_int(p.get("holder_sessionid"))
-            waiters = waiters_by_holder.get(h) or [p.get("waiter_sessionid")]
-            lines.append("> - 会话 %s（挡住 %s）：%s"
-                         % (h, "、".join(str(w) for w in waiters), reason))
-        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
-        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
-        section += "\n\n" + (
-            "> **%d 个根 holder 的 恢复操作未能生成**（pid/sessionid "
-            "缺失或不是合法数字，为避免编造数据已跳过，请人工核对该会话）：\n"
-            % len(kill_failures) + "\n".join(lines))
-
-    coblocker = _dedup_by_waiter_and_holder(buckets["coblocker"])
-    if coblocker:
-        lines = []
-        for p in coblocker:
-            w = p.get("waiter_sessionid")
-            h = p.get("holder_sessionid")
-            r = rep.roots[as_int(w)]
-            lines.append(
-                "> - 会话 %s ← %s（阻塞链数据只说会话 %s 在等会话 %s，"
-                "没有任何一条边说会话 %s 也在等会话 %s）" % (w, h, w, r, h, r))
-        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
-        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
-        section += "\n\n" + (
-            "> **%d 对阻塞关系没有被上面任何一条恢复操作覆盖 —— 这些持有者是"
-            "独立的阻塞者，要各自单独处理**：`lockwait.pairs`（`pg_locks`）"
-            "显示它们与等待者的锁模式确实互斥，等待者必须等它们释放；但"
-            "`lockwait.chain`（`pg_thread_wait_status`）里没有任何数据表明"
-            "它们自己在等对应的根会话 —— 那张视图每个等待者只记**一个**"
-            "阻塞者，而同一个等待者在 `pg_locks` 里可以被好几个会话同时"
-            "挡着（一条 DDL 等 AccessExclusive、被好几个 AccessShare 读者"
-            "一起挡住是最平常的现场），链路数据里只会留下其中一个。**所以"
-            "不能说处理掉根会话就顺带解决了它们**；也不给它们凭猜测生成 "
-            "恢复操作（它们自己可能同样在等别人，处理了也不解堵）。请逐条确认"
-            "这个会话在等谁、要不要单独处理：\n" % len(coblocker)
-            + "\n".join(lines))
-
-    data_gap = _dedup_by_waiter_and_holder(buckets["data_gap"])
-    if data_gap:
-        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
-        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
-        section += "\n\n" + (
-            "> **%d 对阻塞关系因阻塞链数据缺失，未能确认根 holder，"
-            "未生成对应 恢复操作**（`lockwait.pairs` 与 `lockwait.chain` "
-            "是两条独立查询，覆盖面可能不一致；不能因为 chain 没提到就"
-            "当作「不是根」处理，也不能猜它是根去给出恢复操作）：\n"
-            % len(data_gap)
-            + "\n".join(
-                "> - 会话 %s ← %s（%s %s）"
-                % (p.get("waiter_sessionid"), p.get("holder_sessionid"),
-                   p.get("locktype"), p.get("lock_object") or "")
-                for p in data_gap))
-
-    intermediate = _dedup_by_waiter_and_holder(buckets["intermediate"])
-    if intermediate:
-        # 只有走到这里的对才允许说"已经被别处覆盖" —— 判据是
-        # _released_by_killing()：阻塞链数据能确认这个持有者自己也在等
-        # 那个根，处理根之后它必定跟着解开。连不上的一律进上面的
-        # coblocker 段，当成还没被处理的独立阻塞者摆出来。
-        lines = []
-        for p in intermediate:
-            w = p.get("waiter_sessionid")
-            h = p.get("holder_sessionid")
-            r = rep.roots[as_int(w)]
-            lines.append(
-                "> - 会话 %s ← %s：阻塞链数据可确认会话 %s 自己也在（传递地）"
-                "等会话 %s，处理根会话 %s 之后它会一并解开" % (w, h, h, r, r))
-        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
-        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
-        section += "\n\n" + (
-            "> %d 对是阻塞链的中间节点，**已被针对根会话的处理覆盖**，因此"
-            "不单独给出恢复操作（处理中间节点不解堵）；根会话本身的恢复操作或说明见"
-            "本节其他条目：\n" % len(intermediate)
-            + "\n".join(lines))
-
-    orphan_root = _dedup_by_waiter_and_holder(buckets["orphan_root"])
-    if orphan_root:
-        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
-        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
-        section += "\n\n" + (
-            "> **%d 对阻塞关系的根会话已被阻塞链数据确认，但该根未出现在"
-            "「阻塞明细」的持有者列里**（它可能持有的是链条上游、不在"
-            "本次 pairs 明细范围内的另一把锁），没有材料生成 恢复操作，"
-            "需人工进一步排查：\n" % len(orphan_root)
-            + "\n".join(
-                "> - 会话 %s ← %s（根是会话 %s，未出现在明细持有者列里）"
-                % (p.get("waiter_sessionid"), p.get("holder_sessionid"),
-                   rep.roots[as_int(p.get("waiter_sessionid"))])
-                for p in orphan_root))
-
-    return section
+    waiters = _waiters_by_holder(buckets["root"])
+    kills, failures = _kill_statements(_dedup_by_holder(buckets["root"]))
+    pairs = {name: _dedup_by_waiter_and_holder(rows) for name, rows in buckets.items()}
+    return recovery.render_roots(kills, failures, waiters, rep.roots, pairs)
 
 
 def _read_log(path: str) -> str:

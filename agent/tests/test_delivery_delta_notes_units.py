@@ -47,6 +47,17 @@ def test_the_notes_in_the_repo_have_no_duplicates_and_cover_this_round():
     assert set(asp) == {"lockwait.asp_pairs", "lockwait.asp_sessions", "lockwait.asp_status"}
     for name, why in asp.items():
         assert "local_active_session" in why and "lockwait.hist_" in why, name
+    # v1.6.0 这一轮(scripts-delta-20261204):新增 20 条只读白名单说明完整
+    v160_added = (
+        "login.account_privs", "env.version_probe", "env.fingerprint", "env.os_runtime", "env.top_tables",
+        "env.app_connections", "env.scheduled_jobs", "env.obs_coverage", "env.wdr_coverage", "env.wdr_load_series",
+        "diag.wdr_wait_series", "diag.sql_plan_drift", "diag.sql_baseline_compare", "lockwait.root_clues",
+        "change.recent_ddl", "change.recent_stats", "change.config_diff", "diag.table_impact",
+        "diag.xact_rollback_risk", "emergency.snapshot_capture",
+    )
+    for name in v160_added:
+        title, reads, purpose = notes["added"][name]
+        assert title and reads and "只读" in purpose, name
 
 
 # ---- 文件头按实际改了哪些字段写(2026-11-19):本版 4 条只改脚本正文,模板却写「UPDATE 会同时写 database_type 与

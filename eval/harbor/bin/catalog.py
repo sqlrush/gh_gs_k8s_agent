@@ -110,10 +110,12 @@ def main() -> int:
     for t in tasks:
         toml = (t / "task.toml").read_text(encoding="utf-8")
         cmp_ = re.search(r"compare_versions\s*=\s*(\w+)", toml)
+        og_v = field(toml, "og_versions")
+        ver_col = ("仅 %s" % og_v) if og_v else ("1.5.4 对比" if cmp_ and cmp_.group(1) == "true" else "")
         out.append("| %s | %s | %s | %s | %s | %s |" % (
             t.name, field(toml, "category"), field(toml, "description"), field(toml, "field_issue"),
             CONN_LABEL.get(field(toml, "conn"), field(toml, "conn") or "-"),
-            "1.5.4 对比" if cmp_ and cmp_.group(1) == "true" else ""))
+            ver_col))
     out += ["", "## 逐题明细", ""]
     for t in tasks:
         toml = (t / "task.toml").read_text(encoding="utf-8")

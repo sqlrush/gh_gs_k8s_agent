@@ -49,20 +49,21 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
         --path-as /data/config/opencode/skills \
         --agents-md /opt/agent/config/opencode/AGENTS.md >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; } \
     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
-COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
+COPY docker/podctl.py docker/toolscope.py docker/modelbroker.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh docker/readonly-env.sh /opt/agent/
 # opencode 插件(v1.5.9):答完后的压缩不再自动续跑。不依赖 npm;路径与 podctl.OPENCODE_PLUGINS 一致,下一行统一归 root、只读
 COPY docker/opencode-plugins/ /opt/agent/opencode-plugins/
 # 权限按镜像统一:构建目录里的文件可能是 0600(编辑器 / sed -i 重写过),槽位 uid 2000+ 读不到就起不来
 # (2026-10-25 测试环境:/opt/agent/kboutline.py 0600,报告端口反复崩、所有人的槽位 opencode_not_ready)
 # **归 root、所有人只读**(1.5.7):程序文件只由镜像提供,运行时不改。容器版根文件系统本来只读,不受影响
-RUN chmod 0755 /opt/agent/entrypoint.sh && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
+RUN chmod 0755 /opt/agent/entrypoint.sh /opt/agent/toolscope.py && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
     && mkdir -p /data /nas && chown agent:agent /data
 # 根规范:随镜像发布、不依赖 NAS。本行知识库不可用或查不到时,智能体用 /workspace/search_docs.py 检索 /workspace/docs/。
 # 镜像里只放三个模板(带 ROOTSPEC-TEMPLATE 标记,检索时跳过);行内部署时用 scripts/rootspec-overlay.sh 换成正式规范。
 # 只读:root 所有、所有人可读,容器根文件系统本来就是只读挂载
 COPY docker/search_docs.py /workspace/search_docs.py
 # 提示词里只写变量不写路径:$GSDB_ROOTSPEC_HOME/search_docs.py 与 $GSDB_ROOTSPEC_HOME/docs/(podctl 放行这种写法)
-ENV GSDB_ROOTSPEC_HOME=/workspace
+ENV GSDB_ROOTSPEC_HOME=/workspace \
+    BASH_ENV=/opt/agent/readonly-env.sh
 COPY docker/rootspec/ /workspace/docs/
 RUN chmod 0755 /workspace /workspace/docs && chmod 0644 /workspace/search_docs.py /workspace/docs/* \
     && test "$(ls /workspace/docs | wc -l)" = "3" && python3 /workspace/search_docs.py --list
@@ -91,14 +92,14 @@ USER root
 # 知识库的导入与入库前标准化只属于管理员镜像:runtime 里必须没有,否则模型会引导用户去跑写知识库的命令
 RUN rm -rf /opt/agent/config/opencode/skills/gaussdb-kb-import \
            /opt/agent/config/opencode/skills/gaussdb-kb-init \
-    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "18"
+    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "21"
 USER agent
 # image.source 不只是元数据:GHCR 靠它把镜像**关联到仓库**,关联之后镜像继承仓库的访问权限。
 # 没有它,镜像是游离的用户级 package,只能靠单独发令牌来授权 —— 而那种令牌要么权限过宽,
 # 要么要额外管一套轮换。关联之后,把人加成仓库只读协作者即可,按人授权、可审计、可单独回收。
 LABEL org.opencontainers.image.title="gaussdb-agent-runtime" \
       org.opencontainers.image.source="https://github.com/sqlrush/gh_agent_k8s" \
-      org.opencontainers.image.description="opencode + 17 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
+      org.opencontainers.image.description="opencode + 20 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
 
 # ---------------------------------------------------------------- kb-import:知识库查询 + 导入
 FROM base AS kb-import

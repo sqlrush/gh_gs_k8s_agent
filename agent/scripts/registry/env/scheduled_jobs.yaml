@@ -1,0 +1,25 @@
+# 查询库内 pg_job 定时任务、调度周期、启停状态与失败计数。在 postgres 库执行。只读。
+name: env.scheduled_jobs
+description: 库内 pg_job 定时作业、调度周期、启停状态与失败计数
+readonly: true
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回作业条数上限
+sql: |
+  SELECT j.job_id,
+         COALESCE(row_to_json(j)->>'job_name', '') AS job_name,
+         COALESCE(j.dbname::text, '') AS dbname,
+         COALESCE(j.log_user::text, '') AS log_user,
+         COALESCE(j.job_status::text, '') AS job_status,
+         CASE WHEN (row_to_json(j)->>'enable') IN ('true', 't')
+                OR ((row_to_json(j)->>'enable') IS NULL AND COALESCE(j.job_status::text, '') <> 'd')
+              THEN 1 ELSE 0 END AS is_enabled,
+         COALESCE(j.interval::text, '') AS interval_expr,
+         COALESCE(to_char(j.last_start_date, 'YYYY-MM-DD HH24:MI:SS'), '') AS last_start,
+         COALESCE(to_char(j.last_end_date, 'YYYY-MM-DD HH24:MI:SS'), '') AS last_end,
+         COALESCE(to_char(j.next_run_date, 'YYYY-MM-DD HH24:MI:SS'), '') AS next_run,
+         COALESCE(j.failure_count, 0)::bigint AS failure_count
+    FROM pg_catalog.pg_job j
+   ORDER BY j.job_id
+   LIMIT {{limit}};

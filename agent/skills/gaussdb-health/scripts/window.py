@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -292,7 +293,7 @@ def dim_waits(wd: Dict[str, Dict], th: WinThresholds, idle: bool) -> DimResult:
 # 终点在过去时,报告顶部「本次未采集到的维度」的说明(子 skill 只看此刻,不是被 --include 排除的)。
 # 2026-12-01 v1.5.5:锁阻塞从落表的活跃会话采样(gs_asp)回看;碰到最近还没落表的那段时,lockwait 给出的
 # 限制说明(common/limits.py 的 asp_recent_gap)由 past_sub_note(dims) 接在这段后面,没碰到就不出。
-PAST_SUB_NOTE = ("回看过去的时段：锁阻塞改从落表的活跃会话采样（gs_asp）回看，见「%s」；膨胀这类子 skill 只能看此刻，"
+PAST_SUB_NOTE = ("回看过去的时段：按你要求的起止时间从落表的活跃会话采样（gs_asp）回看锁阻塞，见「%s」；膨胀这类子 skill 只能看此刻，"
                  "本次没有运行 —— 对应的维度标了「回看不了」，原因见下面「无法查询的部分」；等待分布见「%s」。"
                  % (DIM_LOCKS, DIM_WIN_WAITS))
 
@@ -321,6 +322,37 @@ def dims_unavailable_instant() -> List[DimResult]:
 
 # ---------------------------------------------------------------- Top SQL(子进程)
 
+def _window_value(raw, pattern):
+    try:
+        n = float(raw)
+    except (TypeError, ValueError):
+        return "未测"
+    return format(n, pattern) if math.isfinite(n) and n >= 0 else "未测"
+
+
+def _endpoint_summary(rows):
+    notes = []
+    for row in rows:
+        sid = str(row.get("sql_id") or "")
+        if not sid:
+            continue
+        calls = _window_value(row.get("end_calls"), ".0f")
+        seconds = _window_value(row.get("end_total_sec"), ".2f")
+        values = []
+        if calls != "未测":
+            values.append(f"调用 {calls} 次")
+        if seconds != "未测":
+            values.append(f"耗时 {seconds} 秒")
+        note = f"语句 {sid} 末端累计" + ("、".join(values) if values else "量未测得")
+        matched = _window_value(row.get("paired_participants"), ".0f")
+        calls = _window_value(row.get("paired_calls"), ".0f")
+        seconds = _window_value(row.get("paired_total_sec"), ".2f")
+        if matched not in ("未测", "0") and "未测" not in (calls, seconds):
+            note += f"，其中两端可比的 {matched} 组参与方合计 {calls} 次、{seconds} 秒"
+        notes.append(note)
+    return "。".join(notes)
+
+
 def topsql_dim(cov: timewin.Coverage, top: int, script_path, timeout: int,
                conn: str = "") -> DimResult:
     """交给 gaussdb-topsql 算同一个窗口。**传的是实际评估窗口**,两边用的是同一段时间。
@@ -344,11 +376,17 @@ def topsql_dim(cov: timewin.Coverage, top: int, script_path, timeout: int,
     d = DimResult(dimension=DIM_WIN_TOPSQL, available=True,
                   headers=["sql_id", "窗口内调用", "窗口内耗时(s)", "平均(ms)", "新出现", "query"])
     for r in data["rows"][:top]:
-        d.rows.append([str(r.get("sql_id", "")), "%d" % as_int(r.get("calls")),
-                       "%.2f" % float(r.get("total_sec") or 0), "%.2f" % float(r.get("avg_ms") or 0),
+        d.rows.append([str(r.get("sql_id", "")), _window_value(r.get("calls"), ".0f"),
+                       _window_value(r.get("total_sec"), ".2f"), _window_value(r.get("avg_ms"), ".2f"),
                        "新" if r.get("is_new") else "", str(r.get("query") or "")[:80]])
     d.headline = ("按耗时排的前 %d 条。要看全文、执行计划或调优，直接说「看 sql_id … 的执行计划」"
-                  % len(d.rows)) if d.rows else "窗口内没有语句产生新的耗时"
+                  % len(d.rows)) if d.rows else "可比较的语句样本中未见正向耗时增量"
+    endpoints = data.get("endpoint_observations") or []
+    if endpoints:
+        d.raw["endpoint_observations"] = endpoints[:top]
+        detail = _endpoint_summary(endpoints[:top])
+        if detail:
+            d.headline += "。以下语句缺少完整可比的端点，未计入窗口排名。" + detail
     # topsql 已排除内核系统 SQL;2026-12-01 v1.5.5 N5 起用末尾那一行(footer,不列 sql_id),旧存档没有就退回 brief
     sysq = data.get("system_sql") or {}
     brief = str(sysq.get("footer") or sysq.get("brief") or "")
@@ -369,8 +407,8 @@ LOCK_CHAIN_ROWS = 8
 def _lockwait_json(cov: timewin.Coverage, script_path, timeout: int, conn: str):
     """(lockwait --from/--to 的 JSON 或 None, 出错时的最后一行报错)。"""
     argv = [sys.executable, str(script_path), "--format", "json",
-            "--from", cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
-            "--to", cov.end.at.strftime("%Y-%m-%d %H:%M:%S")]
+            "--from", cov.want_from.strftime("%Y-%m-%d %H:%M:%S"),
+            "--to", cov.want_to.strftime("%Y-%m-%d %H:%M:%S")]
     if conn:
         argv += ["-c", conn]
     try:
@@ -383,7 +421,7 @@ def _lockwait_json(cov: timewin.Coverage, script_path, timeout: int, conn: str):
 
 
 def lock_dim(cov: timewin.Coverage, script_path, timeout: int, conn: str = "") -> DimResult:
-    """过去时段的锁阻塞:交给 gaussdb-lockwait --from/--to 读落表的活跃会话采样(gs_asp),同一个评估窗口。
+    """过去时段的锁阻塞按用户给的起止读落表采样；锁记录毋须把时段放宽到累计计数器的快照。
 
     2026-12-01 v1.5.5:生产环境禁止查询 ASP 内存视图(厂商说明:dbe_perf.local_active_session 等概率触发死循环、
     内存耗尽、主备倒换),lockwait 只读落表的 gs_asp(lockwait.hist_*)。最近还没落表的那段看不到:标题里点名
@@ -403,9 +441,9 @@ def lock_dim(cov: timewin.Coverage, script_path, timeout: int, conn: str = "") -
 
 
 def _gap_note(asp: dict) -> str:
-    """时段里还没落表(在内存里)、看不到的那段:接在标题后面。"""
+    """将落表记录覆盖不到的最近时段列在标题后面。"""
     recent = [g for g in asp.get("gaps") or [] if g.get("kind") == "recent"]
-    return "".join("；时段里 %s – %s 这一段的样本还没落表，看不到（见限制说明）"
+    return "".join("；时段里 %s – %s 这一段没有落表样本（见限制说明）"
                    % (str(g.get("begin") or "")[5:16], str(g.get("end") or "")[5:16]) for g in recent)
 
 
@@ -421,7 +459,7 @@ def _lock_dim_from(asp: dict, findings: list) -> DimResult:
         lock = " ".join(x for x in (c.get("lock"), c.get("lock_object")) if x)
         q = str(c.get("query") or "")
         d.rows.append([" → ".join(path), str(root.get("state") or "未采到"), lock,
-                       "%.0fs" % float(c.get("wait_s") or 0),
+                       "%.0fs" % float(c["wait_s"]) if c.get("wait_s") is not None else "未测得",
                        "%s – %s" % (str(c.get("first") or "")[11:], str(c.get("last") or "")[11:]),
                        ("%s %s" % (c.get("sql_id") or "", q[:60])).strip()])
     if not chains:
@@ -429,10 +467,11 @@ def _lock_dim_from(asp: dict, findings: list) -> DimResult:
                       % asp.get("samples", "?")) + _gap_note(asp)
         return d
     waiters = {p.get("waiter") for p in asp.get("pairs") or []}
-    top = max(chains, key=lambda c: float(c.get("wait_s") or 0))
+    longest = max((float(c["wait_s"]) for c in chains if c.get("wait_s") is not None), default=None)
+    duration = "，最长约 %.0f 秒" % longest if longest is not None else ""
     r0 = max(asp.get("roots") or [{}], key=lambda r: as_int(r.get("blocked")))
-    d.headline = ("活跃会话采样（gs_asp）回看：%d 条阻塞链、%d 个会话被挡，最长约 %.0f 秒；最大的根是会话 %s（%s，挡住 %s 个）"
-                  % (len(chains), len(waiters), float(top.get("wait_s") or 0), r0.get("sessionid", "?"),
+    d.headline = ("活跃会话采样（gs_asp）回看：%d 条阻塞链、%d 个会话被挡%s；最大的根是会话 %s（%s，挡住 %s 个）"
+                  % (len(chains), len(waiters), duration, r0.get("sessionid", "?"),
                      r0.get("state") or "状态未采到", r0.get("blocked", "?"))) + _gap_note(asp)
     return d
 
@@ -454,8 +493,7 @@ def collect(runner, cov: timewin.Coverage, th: WinThresholds = WinThresholds()) 
     if dl.reset:
         ev.dims.append(DimResult(
             dimension=DIM_WIN_LOAD, available=False, headline="不可用",
-            note="窗口内有计数器变小 —— 统计被重置过（pg_stat_reset 或实例重启），"
-                 "这段时间的增量算不出来，**不是「没有活动」**"))
+            note="窗口内有计数器变小，这段时间的增量算不出来，**不是「没有活动」**。请核对统计重置时间和实例启动记录。"))
         return ev
     load, idle = dim_load(dl, cov.span_s, th)
     io = attribute_spill(runner, cov, dim_io(dl, th, idle), dl.get("temp_bytes", 0))
@@ -474,10 +512,18 @@ def _spill_extra(runner, cov: timewin.Coverage, temp_bytes: float) -> Tuple[str,
     except access.QueryError:
         return "取语句级落盘失败，归不到具体语句；用同一时段的 WDR 定位", ""
     items, pool = [], []
+    partial = False
     for r in rows or []:
+        if r.get("window_status") != "measured":
+            partial = True
+            continue
         try:
-            it = (str(r["sid"]), float(r.get("spill_kb") or 0) * 1024)
+            amount = float(r["spill_kb"]) * 1024
+            if not math.isfinite(amount) or amount < 0 or not r.get("sid"):
+                raise ValueError("缺少有效语句测量")
+            it = (str(r["sid"]), amount)
         except (KeyError, TypeError, ValueError):
+            partial = True
             continue
         items.append(it)
         # 冠军不从内核系统 SQL 里挑(2026-10-22 行方要求);它们的落盘仍算进「能归到语句的」总量
@@ -486,8 +532,13 @@ def _spill_extra(runner, cov: timewin.Coverage, temp_bytes: float) -> Tuple[str,
             pool.append(it)
     stmt = sum(b for _, b in items)
     champ = max(pool, key=lambda x: x[1]) if pool else None
-    return (spillnote.describe(temp_bytes, stmt, champ, capped=len(items) >= SPILL_WIDTH),
-            champ[0] if champ and champ[1] > 0 and stmt > 0 else "")
+    if not items:
+        return "本次没有可同时核对端点和落盘量的语句，无法归到具体语句", ""
+    if partial or len(items) >= SPILL_WIDTH:
+        return f"能核对两端的语句落盘合计至少 {stmt / (1 << 20):.2f}MiB，样本覆盖不足，无法按落盘量给全部业务语句排名。", ""
+    if not champ or champ[1] <= 0:
+        return "本次可核对的业务语句未记录正向落盘量，库级落盘无法归到具体语句", ""
+    return spillnote.describe(temp_bytes, stmt, champ), champ[0]
 
 
 def attribute_spill(runner, cov: timewin.Coverage, d: DimResult, temp_bytes: float) -> DimResult:

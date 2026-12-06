@@ -42,7 +42,7 @@ sql: |
     ROUND(cpu_time/1000000::numeric, 2) AS cpu_sec,
     ROUND(data_io_time/1000000::numeric, 2) AS io_sec,
     n_tuples_written AS rows_written,
-    user_name
+    user_name, participant_counters
   FROM (SELECT unique_sql_id,
                max(query)             AS query,
                sum(n_calls)           AS n_calls,
@@ -53,7 +53,9 @@ sql: |
                sum(cpu_time)          AS cpu_time,
                sum(data_io_time)      AS data_io_time,
                sum(n_tuples_inserted + n_tuples_updated + n_tuples_deleted) AS n_tuples_written,
-               CASE WHEN count(DISTINCT user_name) = 1 THEN max(user_name) END AS user_name
+               CASE WHEN count(DISTINCT user_name) = 1 THEN max(user_name) END AS user_name,
+               json_agg(json_build_array(node_name, user_name, n_calls, total_elapse_time,
+                                         n_returned_rows, cpu_time, data_io_time))::text AS participant_counters
           FROM dbe_perf.statement
          GROUP BY unique_sql_id) s
   WHERE n_calls > 0

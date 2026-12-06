@@ -8,7 +8,8 @@
 #   3. 记一份基线到共享卷 /eval-share/baseline_*.tsv(验证器比对「智能体有没有改库」),然后 touch 就绪标记。
 # compose 的 healthcheck 等就绪标记,所以 Harbor 开跑智能体时场景一定已经造好。
 set -Eeuo pipefail
-export GAUSSHOME=/usr/local/opengauss PATH=/usr/local/opengauss/bin:$PATH LD_LIBRARY_PATH=/usr/local/opengauss/lib
+export GAUSSHOME=/usr/local/opengauss PATH=/usr/local/opengauss/bin:$PATH
+export LD_LIBRARY_PATH=/usr/local/opengauss/lib:/scws/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 READY=/tmp/eval-ready
 SHARE=${EVAL_SHARE_DIR:-/eval-share}
 rm -f "$READY"

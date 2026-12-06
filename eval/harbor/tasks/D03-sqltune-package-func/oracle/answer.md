@@ -1,8 +1,3 @@
-结论:这条 SQL 本身只是调用函数 `app.calc_settlement`,慢在函数内部,要按**存储过程调优**来看,单看这条 SELECT 调不出东西。
+外层 SQL 调用的是 `app.calc_settlement`。存储过程调优读到的函数源码显示，它通过一个游标按 `merchant_id` 从 `app.payments` 取数，再逐行把 PAID 的金额加上、把 REFUND 的金额减去。商户记录多时，这个循环值得优先核查。本次没有嵌套语句的调用计数或耗时，不能把外层耗时直接分给这一步。
 
-函数里逐行循环 `select amount, status from app.payments where merchant_id = p_merchant`,在过程里一条条累加 PAID / REFUND 的金额——行数一多就慢。
-
-建议(先应用侧):
-1. 把循环改成一条聚合:`sum(case when status = 'PAID' then amount when status = 'REFUND' then -amount else 0 end)`,由数据库一次算完;
-2. 确认 app.payments 在 merchant_id 上有合适的索引,统计信息是新的;
-3. 改写后按存储过程调优再对比一次耗时。
+建议在测试库试用条件聚合替代逐行累加，同时保留原函数对空结果、空金额和其他状态的处理。用同一商户、相同数据核对结算结果及耗时，再决定是否改写。

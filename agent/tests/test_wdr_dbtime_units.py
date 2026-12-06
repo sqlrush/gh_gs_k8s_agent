@@ -119,9 +119,9 @@ def test_load_profile_publishes_db_time_for_top_sql():
 # ---------------------------------------------------------------- Top SQL 分母
 
 _TOPSQL_ROWS = [
-    {"sid": "3832110783", "query": "TRUNCATE fl.wal_log", "calls": "1",
+    {"window_status": "measured", "sid": "3832110783", "query": "TRUNCATE fl.wal_log", "calls": "1",
      "elapsed_us": "1010000", "cpu_us": "180000", "spill_kb": "0", "phys_blocks": "0"},
-    {"sid": "4280455894", "query": "select 1", "calls": "18",
+    {"window_status": "measured", "sid": "4280455894", "query": "select 1", "calls": "18",
      "elapsed_us": "240000", "cpu_us": "100000", "spill_kb": "0", "phys_blocks": "0"},
 ]
 
@@ -192,12 +192,19 @@ def test_consistency_check_needs_both_numbers():
 # ---------------------------------------------------------------- 注册脚本守卫
 
 def test_top_sql_registry_uses_a_left_join():
-    """内连接会把窗口中途才出现的语句整批丢掉(实测 147 条只剩 55 条)。
-    这条守卫防的是有人「顺手」把它改回内连接。"""
+    """沿用原节点名，守住左连接当时保护的行为：只有末端观测的语句也能取到。"""
     sql = (_ROOT / "scripts" / "registry" / "wdr" / "top_sql.yaml").read_text(encoding="utf-8")
-    assert "LEFT JOIN b USING (sid)" in sql
     assert "FROM e JOIN b USING (sid)" not in sql
-    assert sql.count("COALESCE(b.") >= 5, "b 侧每一列都要 COALESCE,否则相减得 NULL"
+    assert "WHEN begin_groups=0 THEN 'end_only'" in sql
+    assert "elapsed_us IS NULL OR elapsed_us>0" in sql
+
+
+def test_top_sql_registry_keeps_end_only_rows_and_partitions_endpoints():
+    """每个节点、用户均须可比。末端累计通过单独字段保留。"""
+    sql = (_ROOT / "scripts" / "registry" / "wdr" / "top_sql.yaml").read_text(encoding="utf-8")
+    assert "GROUP BY snap_unique_sql_id, snap_node_name, snap_user_name" in sql
+    assert "paired_groups, end_elapsed_us" in sql
+    assert "bool_and(paired AND NOT decreased AND elapsed IS NOT NULL)" in sql
 
 
 def test_load_profile_registry_is_marked_deprecated_and_unused():
@@ -252,10 +259,10 @@ def test_top_sql_flags_long_elapsed_with_near_zero_cpu_below_the_share_threshold
     原来「高耗时但 CPU 极低」这条判定挂在同一个门槛后面,于是分母修对之后整个
     Top SQL 维度反而一条发现都不出了。被锁住等几千秒,和它占 DB time 多少无关。
     """
-    rows = [{"sid": "3167133288", "query": "UPDATE fl.acct SET bal = bal + ? WHERE id = ?",
+    rows = [{"window_status": "measured", "sid": "3167133288", "query": "UPDATE fl.acct SET bal = bal + ? WHERE id = ?",
              "calls": "76", "elapsed_us": "5963140000", "cpu_us": "30000",
              "spill_kb": "0", "phys_blocks": "33"},
-            {"sid": "648622204", "query": "SELECT pg_advisory_lock(?)", "calls": "4",
+            {"window_status": "measured", "sid": "648622204", "query": "SELECT pg_advisory_lock(?)", "calls": "4",
              "elapsed_us": "2882260000", "cpu_us": "0", "spill_kb": "0", "phys_blocks": "1"}]
     opt = _opt(db_time_us=23_517_792_505)
     d = C.collect_topsql(Runner(**{"wdr.top_sql": rows}), opt)
@@ -267,7 +274,7 @@ def test_top_sql_flags_long_elapsed_with_near_zero_cpu_below_the_share_threshold
 
 def test_top_sql_does_not_flag_a_short_cpu_light_statement():
     """几百毫秒的小语句 CPU 占比低是正常的,不要报成被锁住。"""
-    rows = [{"sid": "1", "query": "select 1", "calls": "1", "elapsed_us": "300000",
+    rows = [{"window_status": "measured", "sid": "1", "query": "select 1", "calls": "1", "elapsed_us": "300000",
              "cpu_us": "1000", "spill_kb": "0", "phys_blocks": "0"}]
     d = C.collect_topsql(Runner(**{"wdr.top_sql": rows}), _opt(db_time_us=23_517_792_505))
     assert "WDR_TOPSQL_LOW_CPU" not in [f.code for f in d.findings]

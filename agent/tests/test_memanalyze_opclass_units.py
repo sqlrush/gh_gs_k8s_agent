@@ -319,8 +319,11 @@ def test_history_without_any_source_is_one_sentence():
 
 def test_huge_sort_or_hash_per_execution_is_a_finding():
     row = dict(_STATS[1], n_calls="1", hash_mem_used=str(2 * 1024 * 1024))
-    d = _history_l5(_Runner({opinfer.SORT_HASH_SCRIPT: [row]}), [])
+    d = _history_l5(_Runner({opinfer.SORT_HASH_SCRIPT: [row],
+                             opinfer.PLAN_SCRIPT: [{"query_plan": _PLAN_HASHAGG}]}), [])
     assert [f.code for f in d.findings] == ["MEM_SQL_SORT_HASH"]
+    assert "内存 + 落盘，实测统计" in d.findings[0].evidence
+    assert "按执行计划推断：HashAggregate" in d.findings[0].evidence
 
 
 # --------------------------------------------------------------------------

@@ -40,10 +40,10 @@ ROOTSPEC_SCRIPT = ("docker/search_docs.py", "rootspec/search_docs.py",
 EXTRACT = ("agent", "delivery", WHITELIST_DIR, ROOTSPEC_SCRIPT[0])
 
 DIAG_SKILLS = (
-    "gaussdb-config", "gaussdb-explain", "gaussdb-health", "gaussdb-kb", "gaussdb-lockwait", "gaussdb-login",
-    "gaussdb-memanalyze", "gaussdb-procinfo", "gaussdb-proctune", "gaussdb-slowsql", "gaussdb-sqlfetch",
-    "gaussdb-sqlreview", "gaussdb-sqltune", "gaussdb-topproc", "gaussdb-topsql", "gaussdb-vacuum",
-    "gaussdb-waitevent", "gaussdb-wdr",
+    "gaussdb-changes", "gaussdb-config", "gaussdb-diagnose", "gaussdb-explain", "gaussdb-health", "gaussdb-kb",
+    "gaussdb-lockwait", "gaussdb-login", "gaussdb-logparse", "gaussdb-memanalyze", "gaussdb-procinfo",
+    "gaussdb-proctune", "gaussdb-slowsql", "gaussdb-sqlfetch", "gaussdb-sqlreview", "gaussdb-sqltune",
+    "gaussdb-topproc", "gaussdb-topsql", "gaussdb-vacuum", "gaussdb-waitevent", "gaussdb-wdr",
 )
 KBIMPORT_SKILLS = ("gaussdb-kb", "gaussdb-kb-import", "gaussdb-kb-init")
 
@@ -73,12 +73,13 @@ SKILL_EXCLUDE_DIRS = ("testdata", "tests", "__pycache__")
 COMMON = {
     "shared": (
         "__init__.py", "audit.py", "compat.py", "config.py", "credential.py", "credential_cli.py", "db.py", "finding.py",
-        "reports.py", "session.py", "version.py", "VERSION",
+        "cli.py", "io_util.py", "reports.py", "session.py", "version.py", "VERSION",
         "backends/__init__.py", "backends/base.py", "backends/gsql_backend.py", "backends/gsql_protocol.py",
         "backends/psycopg2_backend.py",
         "kb/__init__.py", "kb/atomic.py", "kb/bm25.py", "kb/cases.py", "kb/catalog.py", "kb/chmdoc.py",
-        "kb/citestyle.py", "kb/config.py", "kb/docindex.py", "kb/docnav.py", "kb/docset.py", "kb/docsplit.py",
-        "kb/embed.py", "kb/extract.py", "kb/graphfiles.py", "kb/htmldoc.py", "kb/inbox.py", "kb/indexer.py",
+        "kb/citestyle.py", "kb/config.py", "kb/defect_match.py", "kb/docindex.py", "kb/docnav.py", "kb/docset.py",
+        "kb/docsplit.py", "kb/embed.py", "kb/env_weight.py", "kb/extract.py", "kb/feature_recall.py", "kb/graphfiles.py", "kb/htmldoc.py",
+        "kb/inbox.py", "kb/indexer.py",
         "kb/layers.py", "kb/lock.py", "kb/query.py", "kb/redact.py", "kb/render.py", "kb/rulesfile.py", "kb/store.py", "kb/store_files.py",
         "kb/store_graph.py", "kb/store_sqlite.py", "kb/supersede.py", "kb/syncadmin.py", "kb/synccheck.py", "kb/syncstatus.py", "kb/text.py",
         "kb/topics.py",
@@ -87,21 +88,30 @@ COMMON = {
         "config.yaml", "config.example.yaml", "red_lines.md", "answer_templates/*",
     ),
     "diag": (
-        "access.py", "catalog_scope.py", "cli.py", "exec_db.py", "explain_actual.py", "guc_policy.py", "kbsection.py",
-        "kernel_funcs.py",
-        "limits.py", "lockmodes.py", "plankind.py", "plantree.py", "proc_locate.py", "proc_source.py", "proccall.py", "procname.py",
+        "access.py", "action_risk.py", "catalog_scope.py", "exec_db.py", "explain_actual.py",
+        "finding_triage.py", "guc_policy.py", "histchain.py",
+        "kbsection.py", "kernel_funcs.py",
+        "limits.py", "lockmodes.py", "output_split.py", "plankind.py", "plantree.py", "proc_locate.py", "proc_source.py", "proccall.py", "procname.py",
         "rewrite_cost.py", "rewritediff.py",
         "schema_infer.py", "search_path.py", "sqlpair.py",
         "spillnote.py", "sqlnotfound.py", "sqlqualify.py", "sqlrefs.py", "sysdict.py", "sysobjects.py",
-        "syssql.py", "timewin.py", "windata.py",
+        "syssql.py", "timeline.py", "timewin.py", "windata.py",
+        "triage/__init__.py", "triage/assessment.py", "triage/budget.py", "triage/candidates.py", "triage/changes.py", "triage/compare.py", "triage/detail.py", "triage/dispatch.py",
+        "triage/history.py", "triage/knowledge.py", "triage/lock_chain.py", "triage/pack.py", "triage/sql_delta.py", "triage/summary.py", "triage/time_model.py",
+        "evidence/__init__.py", "evidence/action_policy.py", "evidence/deferred.py", "evidence/gate.py", "evidence/grounding.py", "evidence/kb_policy.py", "evidence/ledger.py", "evidence/lock_scope.py", "evidence/pack.py",
+        "evidence/peer_review.py", "evidence/public_answer.py", "evidence/renderer.py", "evidence/schema.py", "evidence/corrections.py", "evidence/submission.py",
+        "memory/__init__.py", "memory/exemptions.py", "memory/store.py",
         # 交互耗时报告(v1.4.14):运维在终端里运行,不是技能(模型看不到)
         "timing/__init__.py", "timing/analysis.py", "timing/cli.py", "timing/grmplog.py", "timing/mask.py",
         "timing/render.py", "timing/store.py", "timing/report.html",
         "sql.py",           # 已清空,但 13 个诊断技能按「common/sql.py 存在」定位 common 目录,不能删
         "grmp/__init__.py", "grmp/client.py", "grmp/columns.py", "grmp/deltas.py", "grmp/errors.py", "grmp/hints.py",
-        "grmp/params.py", "grmp/paths.py", "grmp/placeholder.py", "grmp/proxy.py", "grmp/registry.py", "grmp/routing.py",
-        "grmp/runner.py", "grmp/script.py", "grmp/serialize.py", "grmp/settings.py", "grmp/signing.py",
-        "grmp/sm2.py", "grmp/sm3.py", "grmp/stale.py", "grmp/statement.py", "grmp/timing.py", "grmp/userid.py", "grmp/values.py",
+        "grmp/ops_cache.py", "grmp/params.py", "grmp/paths.py", "grmp/placeholder.py", "grmp/proxy.py",
+        "grmp/registry.py", "grmp/routing.py", "grmp/runner.py", "grmp/safe_call.py", "grmp/script.py",
+        "grmp/serialize.py", "grmp/settings.py", "grmp/signing.py", "grmp/sm2.py", "grmp/sm3.py", "grmp/stale.py",
+        "grmp/statement.py", "grmp/timing.py", "grmp/userid.py", "grmp/values.py",
+        "env_profile/__init__.py", "env_profile/collector.py", "env_profile/expectations.py",
+        "env_profile/parsers.py", "env_profile/schema.py", "env_profile/store.py",
     ),
     "kbimport": (
         "kb/docset_pack.py", "kb/imgconv.py", "kb/ingest.py", "kb/initstd.py", "kb/pdfpages.py",
@@ -174,6 +184,11 @@ ENV = {
     "GRMP_USER_ID_PARAM": (("diag",), "否", "调用人工号放进哪个报文键"),
     "G_EXPORT_DIR": (("diag",), "否", "慢 SQL 导出文件的目录"),
     "GSDB_PLATFORM_ACCOUNTS": (("diag",), "否", "云平台运维账号(逗号分隔),它们执行的 SQL 不进业务 Top SQL / 慢 SQL;默认已含 rdsAdmin、rdsBackup、rdsMetric、rdsRepl、rdsProxy,这里填的是额外再加的"),
+    "GSDB_FANOUT_MAX": (("diag",), "否", "主诊并行子代理分支数上限(默认 3, 0 表示关闭并行退回单支串行)"),
+    "GSDB_TRIAGE_CONCURRENCY": (("diag",), "否", "首诊包内部并发采集线程数(默认 3, 范围 1-6;中间件限流时可调低)"),
+    "GSDB_RENDER_CALL": (("diag",), "运行时注入", "关联本次主诊工具调用与结论包。运行时为每次调用临时提供，普通命令行可省略"),
+    "GSDB_ENV_QUESTION": (("diag",), "运行时注入", "变更追溯以本次问题核对可公开的实例名称"),
+    "GSDB_ENV_NAMES": (("diag",), "运行时注入", "在当前对话按实例及数据库复用此前已确认公开的名称"),
     "KB_CLIP_ORIGINS": (("kbimport",), "否", "允许剪藏的网站来源(逗号分隔);空 = 网页剪藏关闭"),
     "KB_CLIP_RECEIVER": (("kbimport",), "否", "设为 1 表示本环境有剪藏接收服务(容器部署由平台设置)"),
 }

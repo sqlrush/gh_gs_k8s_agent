@@ -54,7 +54,7 @@ _AGENT_PREFIXES = ("GRMP_", "MODEL_", "KB_", "GSDB_", "OPENCODE_")
 _ROOT_ONLY = ("GSDB_SANDBOX_TOKEN", "GSDB_STATE_URL", "GSDB_CREDPROXY_URL")
 # 镜像里 Dockerfile 的 ENV 在 systemd 起的服务里不生效,这里补上
 _IMAGE_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "TZ": "Asia/Shanghai", "LANG": "C.UTF-8",
-              "GSDB_ROOTSPEC_HOME": "/workspace",
+              "GSDB_ROOTSPEC_HOME": "/workspace", "BASH_ENV": "/opt/agent/readonly-env.sh",
               # 关闭 opencode 运行时联网安装插件依赖(同 docker/Dockerfile,v1.5.7)
               "npm_config_offline": "true", "npm_config_audit": "false", "npm_config_fund": "false",
               "npm_config_update_notifier": "false"}

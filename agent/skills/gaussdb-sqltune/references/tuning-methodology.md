@@ -11,6 +11,7 @@
 - 每个 Sort:是否已有索引按 Sort Key 排序(`## Indexes` 的 DEF)?没有且该 sort 是热点,考虑建索引;查 `work_mem` 是否溢出(EXPLAIN ANALYZE 显示 "Sort Method: external")。
 - Nested Loop:内层行数 × 外层循环数;内层若是 Seq Scan,连接键索引通常能赢。
 - Hash Join 一般没问题;确认 build 侧能放进 work_mem。
+- 自连接按别名分别核对扫描节点与已有索引。同表同列上的类型转换不能证明两侧列类型不同。给最终建议前对照 Index Scan 中实际采用的索引，已有覆盖的索引无需重复创建。
 
 ## 2. 基数核对
 

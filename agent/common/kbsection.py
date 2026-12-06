@@ -68,14 +68,14 @@ def report_text(text: str, d: Dict[str, Any]) -> str:
     return text if is_attached(d) else ""
 
 
-def section(findings: Sequence[Any]) -> Tuple[str, Dict[str, Any]]:
+def section(findings: Sequence[Any], env_ctx: Any = None) -> Tuple[str, Dict[str, Any]]:
     """(markdown 小节, JSON 字典)。findings 只要有 code / metric / value / evidence / severity 这几个属性。
     未接入时 markdown 是空串,JSON 的 status.attached=false、reason 写原因。"""
     try:
         from common.kb import query as kbquery
     except ImportError as exc:                       # 旧安装没有 common/kb,或缺它的依赖
         return "", _unattached(f"common/kb 未安装:{exc}")
-    text, d = kbquery.section_for(_distinct(findings), alias=current_alias())
+    text, d = kbquery.section_for(_distinct(findings), alias=current_alias(), env_ctx=env_ctx)
     return report_text(text, d), d
 
 
@@ -120,6 +120,6 @@ def current_alias() -> str:
         return ""
 
 
-def markdown(findings: Sequence[Any]) -> str:
+def markdown(findings: Sequence[Any], env_ctx: Any = None) -> str:
     """只要 markdown 小节(JSON 输出不带知识库的脚本用,理由见模块说明)。未接入时空串。"""
-    return section(findings)[0]
+    return section(findings, env_ctx=env_ctx)[0]

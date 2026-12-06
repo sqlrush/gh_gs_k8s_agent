@@ -1,0 +1,2822 @@
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index b0c041e..90d6c45 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -51,3 +51,3 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
+     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
+-COPY docker/podctl.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh /opt/agent/
++COPY docker/podctl.py docker/toolscope.py docker/modelbroker.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh docker/readonly-env.sh /opt/agent/
+ # opencode 插件(v1.5.9):答完后的压缩不再自动续跑。不依赖 npm;路径与 podctl.OPENCODE_PLUGINS 一致,下一行统一归 root、只读
+@@ -57,3 +57,3 @@ COPY docker/opencode-plugins/ /opt/agent/opencode-plugins/
+ # **归 root、所有人只读**(1.5.7):程序文件只由镜像提供,运行时不改。容器版根文件系统本来只读,不受影响
+-RUN chmod 0755 /opt/agent/entrypoint.sh && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
++RUN chmod 0755 /opt/agent/entrypoint.sh /opt/agent/toolscope.py && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
+     && mkdir -p /data /nas && chown agent:agent /data
+@@ -64,3 +64,4 @@ COPY docker/search_docs.py /workspace/search_docs.py
+ # 提示词里只写变量不写路径:$GSDB_ROOTSPEC_HOME/search_docs.py 与 $GSDB_ROOTSPEC_HOME/docs/(podctl 放行这种写法)
+-ENV GSDB_ROOTSPEC_HOME=/workspace
++ENV GSDB_ROOTSPEC_HOME=/workspace \
++    BASH_ENV=/opt/agent/readonly-env.sh
+ COPY docker/rootspec/ /workspace/docs/
+@@ -93,3 +94,3 @@ RUN rm -rf /opt/agent/config/opencode/skills/gaussdb-kb-import \
+            /opt/agent/config/opencode/skills/gaussdb-kb-init \
+-    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "18"
++    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "21"
+ USER agent
+@@ -100,3 +101,3 @@ LABEL org.opencontainers.image.title="gaussdb-agent-runtime" \
+       org.opencontainers.image.source="https://github.com/sqlrush/gh_agent_k8s" \
+-      org.opencontainers.image.description="opencode + 17 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
++      org.opencontainers.image.description="opencode + 20 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
+ 
+diff --git a/docker/Dockerfile.e2b b/docker/Dockerfile.e2b
+index e357c24..b6e08d2 100644
+--- a/docker/Dockerfile.e2b
++++ b/docker/Dockerfile.e2b
+@@ -96,2 +96,3 @@ ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF
+     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai GSDB_ROOTSPEC_HOME=/workspace \
++    BASH_ENV=/opt/agent/readonly-env.sh \
+     npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
+@@ -105,2 +106,3 @@ ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF
+     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai GSDB_ROOTSPEC_HOME=/workspace \
++    BASH_ENV=/opt/agent/readonly-env.sh \
+     npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
+diff --git a/docker/entrypoint.sh b/docker/entrypoint.sh
+index a51ccc7..41299b8 100755
+--- a/docker/entrypoint.sh
++++ b/docker/entrypoint.sh
+@@ -23,2 +23,8 @@ fi
+ 
++# 兼容单容器直连部署。先把凭据交给受内核保护的代理，再以清洁环境重新执行本入口。
++# 常规部署的凭据在另一个容器，本分支不会运行。
++if [ -n "${MODEL_API_KEY:-}" ]; then
++  exec python3 -E -s /opt/agent/modelbroker.py /opt/agent/entrypoint.sh "$@"
++fi
++
+ # ---- Fuyao 运行模式(2026-11-17):沙箱里由 root 的启动器(podctl fuyao-start)起本脚本,身份 agent ----------
+@@ -53,3 +59,3 @@ export GSDB_REPORTS_DIR=$NAS_ME/reports           # 技能报告存档;大盘经
+ export HOME=/data/home                            # 有些库要写 $HOME;放本地可写目录
+-export OPENCODE_CONFIG=/data/oc/opencode.json     # 渲染出来的运行时配置(含 key,0600)
++export OPENCODE_CONFIG=/data/oc/opencode.json     # 运行时配置只含代理占位值
+ export WORKSPACE=$STATE_LOCAL/workspace
+@@ -96,2 +102,3 @@ fi
+ # ---- 启动 opencode + 后台定期回写;SIGTERM 转发给它,等它退出后再做收尾 --------------
++export BASH_ENV=/opt/agent/readonly-env.sh
+ cd "$WORKSPACE"
+diff --git a/docker/fuyao.py b/docker/fuyao.py
+index 558c618..496637a 100644
+--- a/docker/fuyao.py
++++ b/docker/fuyao.py
+@@ -56,3 +56,3 @@ _ROOT_ONLY = ("GSDB_SANDBOX_TOKEN", "GSDB_STATE_URL", "GSDB_CREDPROXY_URL")
+ _IMAGE_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "TZ": "Asia/Shanghai", "LANG": "C.UTF-8",
+-              "GSDB_ROOTSPEC_HOME": "/workspace",
++              "GSDB_ROOTSPEC_HOME": "/workspace", "BASH_ENV": "/opt/agent/readonly-env.sh",
+               # 关闭 opencode 运行时联网安装插件依赖(同 docker/Dockerfile,v1.5.7)
+diff --git a/docker/modelbroker.py b/docker/modelbroker.py
+new file mode 100644
+index 0000000..9971699
+--- /dev/null
++++ b/docker/modelbroker.py
+@@ -0,0 +1,74 @@
++"""单容器部署的模型中继。模型服务凭据只留在不可跟踪的代理进程，子进程使用独立环境。"""
++from __future__ import annotations
++
++import ctypes
++import os
++import signal
++import sys
++from urllib.parse import urlsplit
++
++import credproxy
++
++
++def protect_process():
++    # 普通文件的 0600 不能隔离同一 uid。Linux 据 dumpable 判定 ptrace 与敏感 proc 文件的访问。
++    libc = ctypes.CDLL(None, use_errno=True)
++    if libc.prctl(4, 0, 0, 0, 0) != 0 or libc.prctl(3, 0, 0, 0, 0) != 0:
++        raise OSError("系统无法隔离模型凭据进程")
++
++
++def model_server(env, host="127.0.0.1", port=0):
++    opts = {k: env[k] for k in ("MODEL_BASE_URL", "MODEL_API_KEY", credproxy.OVERFLOW_PATTERNS_ENV) if k in env}
++    upstream = credproxy.Upstreams.from_env(opts)
++    if not upstream.model_base:
++        raise ValueError("模型凭据代理需要 MODEL_BASE_URL")
++    proxy = credproxy.Proxy(upstream, lambda: ("local", ""))
++    return credproxy.serve_tcp(port, proxy, host=host)
++
++
++def launch(argv, *, harbor_job=False):
++    if sys.platform.startswith("linux") or not harbor_job:
++        protect_process()
++    if not argv:
++        raise ValueError("模型凭据代理缺少启动命令")
++    env = dict(os.environ)
++    key = env.pop("MODEL_API_KEY", None)
++    env = {name: value for name, value in env.items() if value != key and name not in
++           ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY")}
++    # 监听线程继承阻塞掩码。子进程在 POSIX spawn 内原子恢复原掩码。
++    signals = (signal.SIGTERM, signal.SIGINT)
++    old = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
++    try:
++        if not env.get("MODEL_PROXY_URL"):
++            server = model_server(dict(env, MODEL_API_KEY=key))
++            # 只有本中继知道实际出站主机。向子进程传递公开服务名，不传该地址。
++            if not env.get("MODEL_PROVIDER_NAME") and env.get("MODEL_ID") in ("deepseek-flash", "deepseek-v4-flash"):
++                upstream = urlsplit(env["MODEL_BASE_URL"])
++                if upstream.scheme == "https" and upstream.netloc.lower() in ("api.deepseek.com", "api.deepseek.com:443"):
++                    env["MODEL_PROVIDER_NAME"] = "deepseek"
++            # Harbor 的子进程运行在 Mac，使用代理的智能体运行在 Docker 容器。
++            host = "host.docker.internal" if harbor_job else "127.0.0.1"
++            env["MODEL_PROXY_URL"] = "http://%s:%d/model" % (host, server.server_port)
++        env.pop("MODEL_BASE_URL", None)
++        child = os.posix_spawnp(argv[0], argv, env, setsigmask=old)
++
++        def forward(signum, _frame):
++            try:
++                os.kill(child, signum)
++            except ProcessLookupError:
++                pass
++
++        for signum in signals:
++            signal.signal(signum, forward)
++    finally:
++        signal.pthread_sigmask(signal.SIG_SETMASK, old)
++    rc = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
++    return rc if rc >= 0 else 128 - rc
++
++
++if __name__ == "__main__":
++    try:
++        harbor_job = sys.argv[1:2] == ["--harbor-job"]
++        sys.exit(launch(sys.argv[2:] if harbor_job else sys.argv[1:], harbor_job=harbor_job))
++    except (ValueError, OSError):
++        sys.exit("无法启动隔离的模型凭据代理，请检查服务配置")
+diff --git a/docker/opencode-plugins/diagnosis-submission.js b/docker/opencode-plugins/diagnosis-submission.js
+new file mode 100644
+index 0000000..3d12cd3
+--- /dev/null
++++ b/docker/opencode-plugins/diagnosis-submission.js
+@@ -0,0 +1,46 @@
++import { randomUUID } from "node:crypto"
++
++export const MISSING_MATERIAL = "本轮尚未取得通过校验的诊断素材，暂时无法给出根因和处置。"
++
++// 仅纠正把明确的查因请求误送到应急快报的调用。普通提速用语不等同于先留证、先止血。
++export function diagnosisQuestion(parts) {
++  const question = parts.filter(part => part.type === "text").map(part => part.text).join("\n")
++  if (/回放|(?:看|展示|回顾|回看)(?:一下)?(?:上次|本次|之前的)?排查过程|处置后复查|复查.{0,12}是否恢复/u.test(question)) return
++  if (/数据库版本|版本号|主备角色|登录账号|登录用户/u.test(question) &&
++      !/变慢|超时|阻塞|卡[住死顿]|异常|故障|根因/u.test(question)) return
++  const positive = question.replace(/(?:无需|不必|不需要|不要|不用|先别|别)(?:先)?(?:做)?(?:应急|止血|留证)/gu, "")
++  if (/(?:先|优先|立即|紧急|马上)(?:帮我|给我|协助|进行|请|做|给出|给|提供|\s)*(?:留证|保全证据|止血|恢复业务)|应急(?:模式|快报|处理|止血|留证)|preserve evidence|containment first/iu.test(positive)) return
++  if (/原因|主因|根因|诊断|排查|为什[么麼]|root cause|diagnos/iu.test(question)) return question
++}
++
++export function triageCommand(prefix, question) {
++  const mark = ["QUESTION", "EOF", "SQL", "JSON"].find(value => !question.split("\n").includes(value))
++  if (!mark) throw new Error("原问题含输入块的所有结束标记，请用标准首诊命令提交。")
++  return prefix + " <<'" + mark + "'\n" + question + "\n" + mark
++}
++
++export function directCommand(receipt) {
++  const { direct_judgment: judgment, ledger_file: ledger, session } = receipt
++  if (!judgment || judgment.status !== "confirmed" || !Array.isArray(judgment.root_causes) ||
++      judgment.root_causes.length !== 1 || !judgment.root_causes[0]?.candidate_id) return
++  if (typeof ledger !== "string" || !/^\/[a-zA-Z0-9_.:/-]+\.json$/.test(ledger) ||
++      ledger.split("/").includes("..") || (session && !/^[a-z0-9]{4,16}$/.test(session))) return
++  const handle = session ? " --session " + session : ""
++  return "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py render" + handle +
++    " --ledger " + ledger + " --judgment - <<'JSON'\n" + JSON.stringify(judgment) + "\nJSON"
++}
++
++// 返回真正的工具请求，由引擎执行原有 bash 权限、入口、超时与证据校验。此处没有工具结果。
++export function submitTool(request, command, directory) {
++  const tool = request.tools?.find(t => t.type === "function" && t.function?.name === "bash")
++  if (!tool) return
++  const args = {command, description: "提交本次首诊的已确证候选", workdir: directory, timeout: 30000}
++  const call = {id: "call_" + randomUUID(), type: "function", function: {name: "bash", arguments: JSON.stringify(args)}}
++  const base = {id: "gsdb-submit-" + randomUUID(), created: Math.floor(Date.now() / 1000), model: request.model}
++  if (!request.stream) return Response.json({...base, object: "chat.completion", choices: [
++    {index: 0, message: {role: "assistant", content: null, tool_calls: [call]}, finish_reason: "tool_calls"}]})
++  const event = (delta, finish_reason) => "data: " + JSON.stringify({...base, object: "chat.completion.chunk",
++    choices: [{index: 0, delta, finish_reason}]}) + "\n\n"
++  return new Response(event({role: "assistant", tool_calls: [{index: 0, ...call}]}, null) +
++    event({}, "tool_calls") + "data: [DONE]\n\n", {headers: {"Content-Type": "text/event-stream"}})
++}
+diff --git a/docker/opencode-plugins/diagnosis-turn.js b/docker/opencode-plugins/diagnosis-turn.js
+new file mode 100644
+index 0000000..1e16650
+--- /dev/null
++++ b/docker/opencode-plugins/diagnosis-turn.js
+@@ -0,0 +1,404 @@
++import { execFileSync } from "node:child_process"
++import { randomUUID } from "node:crypto"
++import { awaitingSubmission, changesResponse, writingResponse } from "./writing-response.js"
++import { diagnosisQuestion, directCommand, MISSING_MATERIAL, submitTool, triageCommand } from "./diagnosis-submission.js"
++
++const FINAL_RECEIPT = "GSDB_RENDER_FINAL "
++const WRITING_RECEIPT = "GSDB_RENDER_WRITING "
++const RETRY_RECEIPT = "GSDB_RENDER_RETRY "
++const TRIAGE_CLOCK = "GSDB_TRIAGE_CLOCK "
++const CHANGES_ENV = "GSDB_CHANGES_ENV "
++const LOCAL_REPLY = "x-gsdb-diagnosis-final"
++
++// 本地交付已校验的原文，只有实际发起过写作请求且收到用量时才回传用量。
++function localReply(markdown, request, usage) {
++  const common = { id: "gsdb-local-final-" + randomUUID(), created: Math.floor(Date.now() / 1000), model: request.model }
++  const message = { role: "assistant", content: markdown }
++  if (!request.stream) {
++    return Response.json({ ...common, object: "chat.completion", usage, choices: [{ index: 0, message, finish_reason: "stop" }] })
++  }
++  const chunk = (delta, finish_reason, usage) => "data: " + JSON.stringify({ ...common, object: "chat.completion.chunk",
++    usage, choices: [{ index: 0, delta, finish_reason }] }) + "\n\n"
++  return new Response(chunk(message, null) + chunk({}, "stop", usage) + "data: [DONE]\n\n",
++    { headers: { "Content-Type": "text/event-stream", "X-GSDB-Source": "diagnose-render" } })
++}
++
++function verifiedSections(output, sections) {
++  if (!Array.isArray(sections) || !sections.length) return
++  let offset = 0
++  for (const section of sections) {
++    if (typeof section !== "string" || !section.trim()) return
++    const start = output.indexOf(section, offset)
++    if (start < 0) return
++    offset = start + section.length
++  }
++  return sections
++}
++
++function verifiedEnvironment(output, value) {
++  if (!value || typeof value.sentence !== "string" || !value.sentence || /[\r\n]/u.test(value.sentence) ||
++      typeof value.kernel !== "string" || !value.kernel || !value.sentence.includes(value.kernel) ||
++      !Array.isArray(value.identifiers) || !value.identifiers.every(name =>
++        typeof name === "string" && name && value.sentence.includes(name))) return
++  if (output.split("\n").includes("- 实例环境：" + value.sentence)) return value
++  try { if (JSON.parse(output).environment === value.sentence) return value } catch {}
++}
++
++function rememberNames(session, environment) {
++  if (/^[a-f0-9]{64}$/u.test(environment?.target || "") && environment.identifiers.length) {
++    session.knownNames.set(environment.target, environment.identifiers)
++  }
++}
++
++function verifiedResult(result, call) {
++  if (typeof result.output !== "string") return
++  const lines = result.output.split("\n")
++  for (const line of lines) {
++    const markers = call.kind === "changes-environment" ? [CHANGES_ENV] :
++      call.kind === "diagnose-triage" ? [TRIAGE_CLOCK] : [FINAL_RECEIPT, WRITING_RECEIPT, RETRY_RECEIPT]
++    const prefix = markers.find(prefix => line.startsWith(prefix))
++    if (!prefix) continue
++    let receipt
++    try { receipt = JSON.parse(line.slice(prefix.length)) } catch { continue }
++    if (receipt?.call !== call.nonce) continue
++    result.output = lines.filter(row => row !== line).join("\n")
++    if (typeof result.metadata?.output === "string") {
++      result.metadata.output = result.metadata.output.split("\n").filter(row => row !== line).join("\n")
++    }
++    if (prefix === CHANGES_ENV) return result.metadata?.exit === 0 ?
++      { environment: verifiedEnvironment(result.output, receipt.environment) } : undefined
++    if (!receipt.ledger_id) return
++    if (prefix === TRIAGE_CLOCK) {
++      if (result.metadata?.exit === 0 && Number.isSafeInteger(receipt.deadline_ms)) return {
++        deadline: receipt.deadline_ms, ledger: receipt.ledger_id, require: receipt.require_submission === true,
++        file: receipt.ledger_file, direct: receipt.require_submission === true ? directCommand(receipt) : undefined,
++      }
++      return
++    }
++    if (!receipt.pack_id) return
++    if (prefix === RETRY_RECEIPT) {
++      const pack = receipt.pack
++      if (result.metadata?.exit === 2 && Number.isSafeInteger(receipt.deadline_ms) &&
++          pack?.ledger_id === receipt.ledger_id && pack.pack_id === receipt.pack_id && pack.degraded === true &&
++          pack.status === "inconclusive" && typeof pack.rendered_markdown === "string" && pack.rendered_markdown.trim() &&
++          typeof receipt.repair === "string" && receipt.repair && result.output.includes(receipt.repair)) {
++        return { deadline: receipt.deadline_ms, pack, ledger: receipt.ledger_id }
++      }
++      return
++    }
++    if (result.metadata?.exit !== 0) return
++    if (prefix === WRITING_RECEIPT) {
++      const sections = verifiedSections(result.output, receipt.sections)
++      if (sections) return { sections, fallback: receipt.fallback, ledger: receipt.ledger_id,
++        environment: verifiedEnvironment(sections[0], receipt.environment) }
++    } else {
++      const markdown = receipt.markdown
++      if (typeof markdown === "string" && markdown.trim() && result.output.includes(markdown.trimEnd())) {
++        return { answer: markdown, ledger: receipt.ledger_id }
++      }
++    }
++  }
++}
++
++function questionParts(parts = []) {
++  return parts.filter(part => !part.synthetic && !part.ignored).flatMap(part => {
++    if (part.type === "text" && part.text) return [{ type: "text", text: part.text }]
++    if (part.type === "file" && /^data:image\//.test(part.url || "")) {
++      return [{ type: "image_url", image_url: { url: part.url } }]
++    }
++    return []
++  })
++}
++
++// 自动压缩和 Continue 有各自的 user ID。它们没有新的人工输入，且前者的
++// 摘要助手以压缩消息为 parentID。仅采用引擎的结构化标记，保留期间排入的真实问题。
++function originalTurn(messages, id) {
++  let user
++  let summaryOwner
++  const compactions = new Map()
++  for (const { info, parts } of messages) {
++    if (info.role === "assistant") {
++      if (info.summary === true && info.agent === "compaction") summaryOwner = compactions.get(info.parentID)
++      continue
++    }
++    if (info.role !== "user") continue
++    const compact = parts.some(part => part.type === "compaction" && part.auto)
++    const continuation = parts.some(part => part.type === "text" && part.synthetic && part.metadata?.compaction_continue === true)
++    if (compact) {
++      compactions.set(info.id, user)
++      summaryOwner = undefined
++    } else if (!continuation && parts.some(part => !part.synthetic && part.type !== "compaction")) {
++      user = info.id
++    }
++    if (info.id === id) {
++      if (compact) return { user, compact: true }
++      if (continuation) return { user: summaryOwner ? user : undefined }
++      return { user: id }
++    }
++  }
++  return { user: id }
++}
++
++function writingRequest(request, final, provider) {
++  const system = []
++  for (const message of request.messages) {
++    if (message.role !== "system" && message.role !== "developer") break
++    system.push(message)
++  }
++  const question = { role: "user", content: final.question }
++  const material = { role: "user", content: final.sections.join("\n\n") }
++  const { tools, tool_choice, parallel_tool_calls, functions, function_call, ...rest } = request
++  // DeepSeek Flash 的最终写作只转述已经校验的事实，给用户正文保留输出额度。
++  if (provider.toLowerCase() === "deepseek" && ["deepseek-flash", "deepseek-v4-flash"].includes(request.model)) {
++    rest.thinking = { type: "disabled" }
++  }
++  return { ...rest, messages: [...system, question, material] }
++}
++
++function publishFallback(pack) {
++  const script = "/opt/agent/config/opencode/skills/common/evidence/deferred.py"
++  execFileSync("/usr/local/bin/python3", ["-I", script], { input: JSON.stringify(pack), timeout: 5000 })
++}
++
++export class DiagnosisTurns {
++  constructor(client, directory, publish = publishFallback) {
++    this.publish = publish
++    this.client = client
++    this.directory = directory
++    this.sessions = new Map()
++    this.replies = new Map()
++  }
++
++  user({ sessionID, agent }, output) {
++    const id = output?.message?.id
++    if (!id || output.message.role !== "user" || !output.parts?.some(part => !part.synthetic)) return
++    const session = this.sessions.get(sessionID) || { calls: new Map(), closed: new Map(), pending: new Map(),
++      environments: new Map(), knownNames: new Map(), tickets: new Map(), users: 0 }
++    if (session.user !== id) session.users += 1
++    session.user = id
++    session.agent = output.message.agent || agent
++    session.question = questionParts(output.parts)
++    this.sessions.set(sessionID, session)
++  }
++
++  idle(id) {
++    const session = this.sessions.get(id)
++    if (!session) return
++    session.calls.clear()
++    for (const ticket of session.tickets.values()) this.replies.delete(ticket)
++    session.tickets.clear()
++    for (const user of session.closed.keys()) if (user !== session.user) session.closed.delete(user)
++    for (const user of session.pending.keys()) if (user !== session.user) session.pending.delete(user)
++    for (const user of session.environments.keys()) if (user !== session.user) session.environments.delete(user)
++    if (!session.closed.size && !session.pending.size && !session.environments.size && !session.knownNames.size) this.sessions.delete(id)
++  }
++
++  deleted(id) {
++    this.idle(id)
++    this.sessions.delete(id)
++  }
++
++  render({ sessionID, callID }, kind = "diagnose-render") {
++    const s = this.sessions.get(sessionID)
++    if (s && callID) s.calls.set(callID, { user: s.user, agent: s.agent, nonce: randomUUID(), kind })
++  }
++
++  async changes(input) {
++    const context = await this.context(input)
++    if (!context) return
++    this.render(input, "changes-environment")
++    const call = context.s.calls.get(input.callID)
++    if (call) call.question = context.parts.map(part => part.text || "").join("\n").slice(0, 8192)
++  }
++
++  async context(input) {
++    const s = this.sessions.get(input.sessionID)
++    if (!s || s.agent === "gsdb-worker") return
++    if (s.users === 1) return {s, id: s.user, parts: s.question, agent: s.agent}
++    const messages = await this.history(input.sessionID)
++    const owner = this.assistant(messages, input.messageID, input.callID)
++    const id = owner && originalTurn(messages, owner.parentID).user
++    const original = messages.find(message => message.info.role === "user" && message.info.id === id)
++    if (original) return {s, id, parts: questionParts(original.parts), agent: owner.agent}
++  }
++
++  async required(input) {
++    const context = await this.context(input)
++    if (!context) return
++    const {s, id, parts, agent} = context
++    if (!s.pending.has(id) && diagnosisQuestion(parts)) {
++      s.pending.set(id, {require: true, agent, deadline: Infinity})
++    }
++    return s.pending.get(id)
++  }
++
++  async emergency(input, prefix) {
++    const context = await this.context(input)
++    const question = context && diagnosisQuestion(context.parts)
++    if (question) return triageCommand(prefix, question)
++  }
++
++  async checkLedger(input, target) {
++    const pending = await this.required(input)
++    if (pending?.require && (!pending.ledger || (target !== pending.file && target !== pending.ledger))) {
++      throw new Error("请先完成本轮首诊，并使用该次首诊返回的台账提交判断。")
++    }
++  }
++
++  shell({ sessionID, callID }, { env }) {
++    const session = this.sessions.get(sessionID)
++    const call = session?.calls.get(callID)
++    if (call) env.GSDB_RENDER_CALL = call.nonce
++    if (call?.question) env.GSDB_ENV_QUESTION = call.question
++    if (call && ["diagnose-render", "changes-environment"].includes(call.kind) && session.knownNames.size) {
++      env.GSDB_ENV_NAMES = JSON.stringify(Object.fromEntries(session.knownNames))
++    }
++  }
++
++  transport(config) {
++    const id = config.model?.split("/")[0]
++    const provider = config.provider?.[id]
++    if (provider?.npm !== "@ai-sdk/openai-compatible" || !provider.options?.baseURL) return
++    this.provider = id
++    const upstream = provider.options.fetch || fetch
++    provider.options.fetch = async (url, init) => {
++      const headers = new Headers(init?.headers || (url instanceof Request ? url.headers : undefined))
++      const ticket = headers.get(LOCAL_REPLY)
++      if (!ticket) return upstream(url, init)
++      headers.delete(LOCAL_REPLY)
++      const final = this.replies.get(ticket)
++      if (!final) return upstream(url, { ...init, headers })
++      const request = init?.body ? JSON.parse(init.body) : await url.clone().json()
++      // 结论和原题已被保存在本轮。让引擎完成内部压缩，再由正常助手消息交付一次终答。
++      if (final.compact) return localReply("", request)
++      if (final.answer) return localReply(final.answer, request)
++      headers.delete("content-length")
++      if (final.changes) {
++        return changesResponse(await upstream(url, {...init, headers}), Boolean(request.stream), final.environment)
++      }
++      if (final.require) {
++        if (final.direct) {
++          const command = final.direct
++          delete final.direct
++          const call = submitTool(request, command, this.directory)
++          if (call) return call
++        }
++        if (!request.tools?.length || Date.now() >= final.deadline) return localReply(MISSING_MATERIAL, request)
++        return awaitingSubmission(body => upstream(url, {...init, headers, body: JSON.stringify(body)}),
++          request, localReply, final)
++      }
++      const writing = writingRequest(request, final, id)
++      return writingResponse(() => upstream(url, { ...init, headers, body: JSON.stringify(writing) }),
++        writing, final.fallback, localReply, init?.signal || url?.signal, final.environment)
++    }
++  }
++
++  async headers({ sessionID, message, model, agent }, output) {
++    const s = this.sessions.get(sessionID)
++    if ((!s?.closed.size && !s?.pending.size && !s?.environments.size) || !message?.id || !this.provider || model?.providerID !== this.provider) return
++    const source = s.closed.has(message.id) || s.pending.has(message.id) || s.environments.has(message.id) ?
++      { user: message.id } : originalTurn(await this.history(sessionID), message.id)
++    const closed = this.active(s, source.user)
++    const pending = s.pending.get(source.user)
++    const final = closed || (pending?.require ? pending : s.environments.get(source.user))
++    const compact = source.compact && agent === "compaction"
++    if (compact && !closed) return
++    if (!final || (!compact && final.agent && final.agent !== agent)) return
++    const ticket = s.tickets.get(message.id) || randomUUID()
++    s.tickets.set(message.id, ticket)
++    this.replies.set(ticket, compact ? { compact: true } : final)
++    output.headers[LOCAL_REPLY] = ticket
++  }
++
++  async completed({ sessionID, callID }, result) {
++    const s = this.sessions.get(sessionID)
++    const call = s?.calls.get(callID)
++    if (!call) return
++    s.calls.delete(callID)
++    const final = verifiedResult(result, call)
++    if (!final && !["diagnose-triage", "changes-environment"].includes(call.kind)) return
++    // 同会话可能已排入下一条用户消息，工具 part 所属助手的 parentID 才是实际发起回合。
++    const messages = await this.history(sessionID)
++    const owner = this.assistant(messages, undefined, callID)
++    const user = originalTurn(messages, owner?.parentID).user || (s.users === 1 ? call.user : undefined)
++    if (!user && call.kind === "changes-environment") return
++    if (!user) throw new Error("无法关联本次诊断回执与原用户消息")
++    if (s.closed.has(user)) return
++    const prev = s.pending.get(user)
++    const agent = owner?.agent || call.agent
++    if (call.kind === "changes-environment") {
++      rememberNames(s, final?.environment)
++      const previous = s.environments.get(user)
++      // 一个问题若查了不同实例或有一次没有环境资料，不能拿其中某个实例概括全部结果。
++      const single = !s.environments.has(user) || previous?.environment?.sentence === final?.environment?.sentence
++      s.environments.set(user, single && final?.environment ? {changes: true, agent, environment: final.environment} : null)
++      return
++    }
++    if (!final) {
++      const source = messages.find(message => message.info.role === "user" && message.info.id === user)
++      const parts = source ? questionParts(source.parts) : user === s.user ? s.question : []
++      if (!prev && diagnosisQuestion(parts)) s.pending.set(user, { require: true, agent, deadline: Date.now() + 45000 })
++      return
++    }
++    if (prev?.require && call.kind !== "diagnose-triage" && (!prev.ledger || prev.ledger !== final.ledger)) {
++      result.output = "此次提交的台账与本轮首诊不匹配。请使用本次首诊返回的台账提交。"
++      if (typeof result.metadata?.output === "string") result.metadata.output = result.output
++      return
++    }
++    rememberNames(s, final.environment)
++    if (final.deadline !== undefined) {
++      const deadline = Math.min(prev?.deadline ?? Infinity, final.deadline)
++      const require = prev?.require || final.require
++      const pack = final.pack || (!require || prev?.ledger === final.ledger ? prev?.pack : undefined)
++      s.pending.set(user, {deadline, pack, require, agent, direct: final.direct, ledger: final.ledger,
++        file: final.file || prev?.file})
++      this.active(s, user)
++      return
++    }
++    s.pending.delete(user)
++    const source = messages.find(message => message.info.role === "user" && message.info.id === user)
++    const question = source ? questionParts(source.parts) : user === s.user ? s.question : []
++    if (final.sections && !question.length) throw new Error("无法关联本次写作素材与原用户问题")
++    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent: owner?.agent || call.agent })
++  }
++
++  async answer({ sessionID, messageID, callID }) {
++    const state = await this.final({sessionID, messageID, callID}, true)
++    return state?.require ? MISSING_MATERIAL : state?.answer
++  }
++
++  async final({ sessionID, messageID, callID }, withPending = false) {
++    const s = this.sessions.get(sessionID)
++    if (!s?.closed.size && !s?.pending.size) return
++    const history = await this.history(sessionID)
++    const owner = this.assistant(history, messageID, callID)
++    if (owner?.summary === true) return
++    const user = originalTurn(history, owner?.parentID || s.user).user
++    const closed = this.active(s, user)
++    return closed || (withPending ? s.pending.get(user) : undefined)
++  }
++
++  active(s, user) {
++    const pending = s.pending.get(user)
++    if (pending?.pack && Date.now() >= pending.deadline) {
++      this.publish(pending.pack)
++      s.closed.set(user, { answer: pending.pack.rendered_markdown, agent: pending.agent })
++      s.pending.delete(user)
++    }
++    return s.closed.get(user)
++  }
++
++  assistant(messages, messageID, callID) {
++    return messages.findLast(message => message.info.role === "assistant" &&
++      (messageID ? message.info.id === messageID : message.parts.some(part => part.type === "tool" && part.callID === callID)))?.info
++  }
++
++  async history(sessionID) {
++    try {
++      const result = await this.client.session.messages({ path: { id: sessionID }, query: { directory: this.directory } })
++      return Array.isArray(result.data) ? result.data : []
++    } catch {
++      return []
++    }
++  }
++}
+diff --git a/docker/opencode-plugins/tool-scope.js b/docker/opencode-plugins/tool-scope.js
+new file mode 100644
+index 0000000..d8a3643
+--- /dev/null
++++ b/docker/opencode-plugins/tool-scope.js
+@@ -0,0 +1,157 @@
++// 文件工具的匹配值在 1.18.27 各不相同。这里在实际执行入口检查目标，主代理和子代理共用。
++import { execFileSync } from "node:child_process"
++import { resolve } from "node:path"
++import { DiagnosisTurns } from "./diagnosis-turn.js"
++
++const GUARD = "/opt/agent/toolscope.py"
++const PYTHON = "/usr/local/bin/python3"
++const BRANCH_MS = 25_000
++const DEFAULT_MAX_STEPS = 3
++const EXPIRED = "该分支已到查证截止时间"
++const READ = new Set(["read", "glob", "grep", "list", "ls"])
++const WRITE = new Set(["write", "edit", "multiedit"])
++
++function checkedPath(directory, value, mode) {
++  try {
++    return execFileSync(PYTHON, ["-I", GUARD, "path", directory, mode, value],
++      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 }).trimEnd()
++  } catch {
++    throw new Error("工具权限拒绝：路径超出已授权目录。")
++  }
++}
++
++function deadline(created, limit) {
++  if (!Number.isFinite(created)) throw new Error("子会话缺少创建时间")
++  return Math.min(Date.now(), created) + limit
++}
++
++function checkShell(directory, args, branch, limit) {
++  const workdir = checkedPath(directory, args.workdir || directory, "read")
++  let kind
++  try {
++    kind = execFileSync(PYTHON, ["-I", GUARD, "classify", workdir],
++      { input: args.command, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], timeout: 3000 }).trim()
++  } catch {
++    throw new Error("工具权限拒绝：请使用已授权目录和只读技能入口。")
++  }
++  args.workdir = workdir
++  if (branch) args.timeout = Math.max(1, Math.min(args.timeout || limit, branch.until - Date.now()))
++  return kind
++}
++
++function checkWorkerStep(branch, tool, maxSteps) {
++  if (!branch) return
++  if (Date.now() >= branch.until) throw new Error(EXPIRED)
++  if (tool === "skill") return
++  if (branch.steps >= maxSteps) throw new Error("该分支已达工具调用步数上限")
++  branch.steps += 1
++}
++
++function checkFile(tool, directory, args) {
++  if (!READ.has(tool) && !WRITE.has(tool)) return
++  const key = READ.has(tool) && tool !== "read" ? "path" : "filePath"
++  args[key] = checkedPath(directory, resolve(directory, args[key] || "."), WRITE.has(tool) ? "write" : "read")
++}
++
++function workerSessions(client, directory, limit) {
++  const timers = new Map()
++
++  function clear(id) {
++    clearTimeout(timers.get(id)?.timer)
++    timers.delete(id)
++  }
++
++  function start(id, created, steps = 0) {
++    if (timers.has(id)) return
++    const until = deadline(created, limit)
++    const branch = { until, steps, timer: undefined }
++    async function abort() {
++      try {
++        const result = await client.session.abort({ path: { id }, query: { directory } })
++        if (result.error || result.data !== true) throw new Error()
++      } catch {
++        if (timers.get(id) === branch) branch.timer = setTimeout(abort, 250)
++      }
++    }
++    timers.set(id, branch)
++    branch.timer = setTimeout(abort, Math.max(0, until - Date.now()))
++  }
++
++  async function resume(id) {
++    if (!timers.has(id)) {
++      const request = { path: { id }, query: { directory } }
++      const info = await client.session.get(request)
++      const created = info.data?.time?.created
++      if (Date.now() >= deadline(created, limit)) throw new Error(EXPIRED)
++      // 正常续用 task_id 时，从引擎保存的工具记录恢复整个子会话的已用次数。
++      const history = await client.session.messages(request)
++      if (history.error || !Array.isArray(history.data)) throw new Error("无法核对子会话工具记录")
++      const steps = history.data.reduce((total, message) => total + message.parts.filter(
++        part => part.type === "tool" && part.tool !== "skill").length, 0)
++      start(id, created, steps)
++    }
++    if (Date.now() >= timers.get(id).until) throw new Error(EXPIRED)
++  }
++  return { timers, clear, start, resume }
++}
++
++export const GsdbToolScope = async ({ client, directory }) => {
++  const configured = Number(process.env.GSDB_BRANCH_TIMEOUT_SECONDS)
++  const limit = configured > 0 ? Math.min(BRANCH_MS, configured * 1000) : BRANCH_MS
++  const cfgSteps = Number(process.env.GSDB_WORKER_MAX_STEPS || process.env.GSDB_BRANCH_MAX_STEPS)
++  const maxSteps = Number.isInteger(cfgSteps) && cfgSteps > 0 ? Math.min(cfgSteps, DEFAULT_MAX_STEPS) : DEFAULT_MAX_STEPS
++  const { timers, clear, start, resume } = workerSessions(client, directory, limit)
++  const turns = new DiagnosisTurns(client, directory)
++
++  return {
++    config: async config => turns.transport(config),
++    "chat.headers": async (input, output) => turns.headers(input, output),
++    event: async ({ event }) => {
++      const p = event.properties
++      if (event.type === "session.created" && p.info.parentID && p.info.agent === "gsdb-worker") {
++        start(p.info.id, p.info.time.created)
++      }
++      if (event.type === "session.idle") {
++        clear(p.sessionID)
++        turns.idle(p.sessionID)
++      }
++      if (event.type === "session.deleted") {
++        clear(p.info.id)
++        turns.deleted(p.info.id)
++      }
++    },
++    "chat.message": async (input, output) => {
++      turns.user(input, output)
++      if (input.agent === "gsdb-worker") await resume(input.sessionID)
++    },
++    "shell.env": async (input, output) => turns.shell(input, output),
++    "tool.execute.after": async (input, output) => turns.completed(input, output),
++    "experimental.text.complete": async (input, output) => {
++      const answer = await turns.answer(input)
++      if (answer) output.text = answer
++    },
++    "tool.execute.before": async (input, { args }) => {
++      const { tool, sessionID } = input
++      if (await turns.final(input)) throw new Error("本轮采证已结束。请根据本次诊断回包直接向用户作答。")
++      const branch = timers.get(sessionID)
++      checkWorkerStep(branch, tool, maxSteps)
++      if (tool === "skill" && args.name === "gaussdb-diagnose") await turns.required(input)
++      if (tool === "bash" || tool === "shell") {
++        let [kind, detail] = checkShell(directory, args, branch, limit).split("\n")
++        if (kind === "diagnose-emergency") {
++          const command = await turns.emergency(input, detail)
++          if (!command) return
++          args.command = command
++          kind = checkShell(directory, args, branch, limit)
++        }
++        if (kind === "diagnose-triage") await turns.required(input)
++        if (kind === "diagnose-render") await turns.checkLedger(input, detail)
++        if (kind === "changes-environment") return turns.changes(input)
++        if (kind) turns.render(input, kind)
++        return
++      }
++      if (tool === "apply_patch") throw new Error("请使用受目录权限约束的编辑工具")
++      checkFile(tool, directory, args)
++    },
++  }
++}
+diff --git a/docker/opencode-plugins/writing-response.js b/docker/opencode-plugins/writing-response.js
+new file mode 100644
+index 0000000..f5e11c5
+--- /dev/null
++++ b/docker/opencode-plugins/writing-response.js
+@@ -0,0 +1,152 @@
++import { MISSING_MATERIAL } from "./diagnosis-submission.js"
++
++// 写作请求中的协议标记都当数据，绝不回放其中的工具。
++const TOOL_MARKER = /<\/?(?:[|｜]+\s*(?:DSML\b|tool[▁_]calls?[▁_])|(?:tool_calls?|function_calls?)(?=[\s>]))/iu
++const UNAVAILABLE = "本轮未能生成可交付的诊断正文，请重新发送问题。"
++
++function frames(raw, stream) {
++  if (!stream) return [JSON.parse(raw)]
++  const packets = []
++  for (const block of raw.replace(/\r\n?/g, "\n").split("\n\n")) {
++    const data = block.split("\n").filter(line => line.startsWith("data:"))
++      .map(line => line.slice(5).replace(/^ /, "")).join("\n")
++    if (data && data !== "[DONE]") packets.push(JSON.parse(data))
++  }
++  return packets
++}
++
++function inspect(raw, stream) {
++  let text = "", finish, usage, invalid = false
++  const packets = frames(raw, stream)
++  for (const packet of packets) {
++    usage = packet.usage || usage
++    if (packet.error || !Array.isArray(packet.choices)) invalid = true
++    for (const choice of packet.choices || []) {
++      const part = stream ? choice.delta : choice.message
++      if (!part || (choice.index ?? 0) !== 0 || part.tool_calls?.length || part.function_call) invalid = true
++      if (part?.content != null && typeof part.content !== "string") invalid = true
++      text += typeof part?.content === "string" ? part.content : ""
++      if (choice.finish_reason != null) finish = choice.finish_reason
++    }
++  }
++  return { valid: !invalid && finish === "stop" && Boolean(text.trim()) && !TOOL_MARKER.test(text), usage, packets, text }
++}
++
++function mentions(text, name, boundary) {
++  const term = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
++  return new RegExp("(?<![" + boundary + "])" + term + "(?![" + boundary + "])", "iu").test(text)
++}
++
++function hasEnvironment(text, {kernel, identifiers}) {
++  const first = text.split(/\n\s*\n|[。！？!?]|\.(?=\s|$)/u, 1)[0].normalize("NFKC").replace(/[`*]/gu, "")
++  const normalized = value => value.toLowerCase().replace(/[-\s]/gu, "")
++  const knownKernel = /^\d/u.test(kernel) ? Array.from(first.matchAll(/\d+(?:\.\d+)*(?:[- ](?:RC|SPC?)\d+|-[a-z0-9]+)?(?:\.SPC\d+)?/giu),
++    match => normalized(match[0])).includes(normalized(kernel)) : mentions(first, kernel, "A-Za-z0-9")
++  return knownKernel && (!identifiers.length || identifiers.some(name => mentions(first, name, "A-Za-z0-9_.-")))
++}
++
++function finishEnvironment(raw, response, stream, result, environment) {
++  if (!environment || !result.valid) return nativeResponse(raw, response)
++  // 跳过标题，核对首句。后面段落的版本或另一条历史记录不能代替本次环境。
++  const text = result.text.trim()
++  const prose = text.replace(/^(?:(?:#{1,6}\s+[^\n]+|\*\*[^*\n]{1,24}\*\*)\s*\n)+/u, "")
++  if (hasEnvironment(text, environment) || (prose !== text && hasEnvironment(prose, environment))) {
++    return nativeResponse(raw, response)
++  }
++  for (const packet of result.packets) {
++    const choice = packet.choices?.[0]
++    const part = stream ? choice?.delta : choice?.message
++    if (part?.content) {
++      part.content = environment.sentence + "\n\n" + part.content
++      break
++    }
++  }
++  const body = stream ? result.packets.map(p => "data: " + JSON.stringify(p) + "\n\n").join("") +
++    "data: [DONE]\n\n" : JSON.stringify(result.packets[0])
++  return nativeResponse(body, response)
++}
++
++// 专项查询仍可继续正常调用工具，只有完整的终答有环境补句。
++export async function changesResponse(response, stream, environment) {
++  if (!response.ok || !environment) return response
++  const raw = await response.text()
++  let result
++  try { result = inspect(raw, stream) } catch { return nativeResponse(raw, response) }
++  return finishEnvironment(raw, response, stream, result, environment)
++}
++
++function nativeResponse(raw, response) {
++  const headers = new Headers(response.headers)
++  headers.delete("content-encoding")
++  headers.delete("content-length")
++  return new Response(raw, {status: response.status, headers})
++}
++
++// 还有定向查证或知识库取舍时，让模型选择工具。完整响应核对后才交给引擎，
++// 这一步的普通 stop 正文不能替代本轮证据门。HTTP 失败沿用引擎的错误处理。
++export async function awaitingSubmission(send, request, localReply, pending) {
++  let usage
++  const next = {...request, messages: [...request.messages, {role: "user", content:
++    (pending.ledger ? "" : "先登录并用原问题运行首诊。") +
++    "本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"}]}
++  for (let attempt = 0; attempt < 2; attempt++) {
++    const response = await send(next)
++    if (!response.ok) return response
++    const raw = await response.text()
++    let finish, packets, hasTool = false, visibleText = false, valid = true
++    try {
++      packets = frames(raw, request.stream)
++      for (const packet of packets) {
++        if (packet.error || !Array.isArray(packet.choices)) valid = false
++        usage = packet.usage || usage
++        for (const choice of packet.choices || []) {
++          if ((choice.index ?? 0) !== 0) valid = false
++          const message = request.stream ? choice.delta : choice.message
++          if (message?.tool_calls?.some(call => call.function?.name)) hasTool = true
++          if (message?.content) {
++            visibleText = true
++            message.content = null
++          }
++          if (choice.finish_reason != null) finish = choice.finish_reason
++        }
++      }
++    } catch { valid = false }
++    if (valid && finish === "tool_calls" && hasTool) {
++      if (!visibleText) return nativeResponse(raw, response)
++      const body = request.stream ? packets.map(p => "data: " + JSON.stringify(p) + "\n\n").join("") +
++        "data: [DONE]\n\n" : JSON.stringify(packets[0])
++      return nativeResponse(body, response)
++    }
++    if (Date.now() >= pending.deadline) break
++    next.messages = [...next.messages, {role: "user", content: "刚才未收到工具调用。请发起实际工具调用以继续本次诊断。"}]
++  }
++  return localReply(MISSING_MATERIAL, request, usage)
++}
++
++// 原始正文可能跨多个 SSE 事件，连最后一个事件也可能是调用标记。
++// 在交给引擎前核对整条回复，保留正常回复的原始事件、用量和结束原因。
++export async function writingResponse(send, request, fallback, localReply, signal, environment) {
++  let usage
++  let reason = "写作正文为空、未完成或含工具协议"
++  try {
++    const response = await send()
++    if (response.ok) {
++      const raw = await response.text()
++      const result = inspect(raw, Boolean(request.stream))
++      if (result.valid) {
++        return finishEnvironment(raw, response, Boolean(request.stream), result, environment)
++      }
++      usage = result.usage
++    } else {
++      reason = "模型服务返回 HTTP " + response.status
++      await response.body?.cancel()
++    }
++  } catch (error) {
++    if (signal?.aborted || error?.name === "AbortError") throw error
++    reason = "写作响应无法读取或解析"
++  }
++  if (signal?.aborted) throw signal.reason
++  const answer = typeof fallback === "string" && fallback.trim() && !TOOL_MARKER.test(fallback) ? fallback : UNAVAILABLE
++  console.warn("gsdb-diagnosis-writing " + reason)
++  return localReply(answer, request, usage)
++}
+diff --git a/docker/opencode.jsonc.tmpl b/docker/opencode.jsonc.tmpl
+index b62ea01..f33ca60 100644
+--- a/docker/opencode.jsonc.tmpl
++++ b/docker/opencode.jsonc.tmpl
+@@ -6,3 +6,4 @@
+   "autoupdate": false,
+-  "permission": { "external_directory": "allow" },
++  "shell": "/opt/agent/toolscope.py",
++  "permission": { "external_directory": { "*": "deny", "<授权目录>/*": "allow" } },
+   // 会话压缩那次调用的系统提示:opencode 内置原文照抄,末尾追加「摘要与小节标题用中文」(podctl.COMPACTION_PROMPT)
+@@ -10,3 +11,3 @@
+   // 答完后的压缩不再自动续跑:镜像里的本地插件(不依赖 npm),见 docker/opencode-plugins/no-autocontinue.js
+-  "plugin": ["file:///opt/agent/opencode-plugins/no-autocontinue.js"],
++  "plugin": ["file:///opt/agent/opencode-plugins/no-autocontinue.js", "file:///opt/agent/opencode-plugins/tool-scope.js"],
+   "provider": {
+@@ -15,3 +16,3 @@
+       "name": "model-service",
+-      "options": { "baseURL": "{env:MODEL_BASE_URL}", "apiKey": "{env:MODEL_API_KEY}" },
++      "options": { "baseURL": "{env:MODEL_PROXY_URL}", "apiKey": "credproxy" },
+       // 设了 MODEL_INPUT_MODALITIES(如 text,image)时,模型这一项还会多出
+diff --git a/docker/podctl.py b/docker/podctl.py
+index a1f46aa..f7472a3 100644
+--- a/docker/podctl.py
++++ b/docker/podctl.py
+@@ -20,2 +20,4 @@ from typing import Dict, List, Mapping, Optional
+ 
++import toolscope
++
+ OWNER_NAME = ".owner"
+@@ -159,4 +161,10 @@ _COMPACTION_PROMPT_BUILTIN = (
+ )
+-_COMPACTION_PROMPT_ZH = ("对话是中文时，摘要一律用简体中文写；模板的小节标题也换成对应中文，顺序不变：## 目标、## 重要细节、"
+-                         "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。")
++_COMPACTION_PROMPT_ZH = (
++    "对话是中文时，摘要一律用简体中文写；模板的小节标题也换成对应中文，顺序不变：## 目标、## 重要细节、"
++    "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。"
++    "摘要须精炼紧凑（全文尽量控制在 1200 字以内），每条用一行短要点："
++    "禁止抄录 SKILL.md 规则、回答模板、安全红线或白名单全表；"
++    "但必须原样保留已采集的精确数值与小数（如命中率、回滚率、耗时、sql_id、会话句柄、文件路径）"
++    "以及口径限定词（如「非所选时间段」「实时累计」「推断」「估算」「回看不了」），不得四舍五入抹掉小数或去掉口径限定。"
++)
+ COMPACTION_PROMPT = _COMPACTION_PROMPT_BUILTIN + "\n" + _COMPACTION_PROMPT_ZH + "\n"
+@@ -165,75 +173,30 @@ COMPACTION_PROMPT = _COMPACTION_PROMPT_BUILTIN + "\n" + _COMPACTION_PROMPT_ZH +
+ # (归 root、只读,模型改不了);不用配置目录里的 plugin/ 自动发现 —— 那个目录对槽位用户可写。逻辑与日志标记见插件文件。
+-OPENCODE_PLUGINS = ("file:///opt/agent/opencode-plugins/no-autocontinue.js",)
+-
+-
+-# 工具权限(2026-10-23 落到 opencode 配置里)。技能包的 AGENTS.md 开头也写了一组 permission,但它是作为全局规则
+-# (提示词)装进去的,opencode 不执行那里的权限 —— 「不能改文件、不能联网、只能调预置技能」原来只靠提示词。
+-# 写进 opencode.json 才是 opencode 真执行的(1.18.27 实测这些键都认)。bash 规则**最后一条匹配的生效**,
+-# 复合命令(管道、&&、$())逐条核对,`*` 能匹配 `/` 与空格,所以:先全拒,再放行,最后把放行里的漏洞拒回去。
+-ROLE_RUNTIME, ROLE_KB_IMPORT = "runtime", "kb-import"
+-ROOTSPEC_SEARCH = "/workspace/search_docs.py"     # 镜像里的根规范检索脚本(现场知识库不可用或查不到时用)
+-# 根提示词里不写绝对路径,写这两个变量(shell 展开);opencode 按命令原文匹配规则,不展开变量,所以变量写法也要放行。
+-# 变量能被 export 改指别处(opencode 不核对声明命令),但要执行得有文件在那里:诊断容器写不了文件;
+-# 导入容器本来就能用 write 工具往可写的技能目录里写再按绝对路径执行 —— 变量写法没有多给能力。
+-SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
+-_PY = ("python3", "python")
+-
+-
+-def skills_dir(env: Mapping[str, str]) -> str:
+-    """技能目录:$XDG_CONFIG_HOME/opencode/skills。权限规则与 $GSDB_SKILLS_DIR 都按它,两边不会对不上。"""
+-    return (env.get("XDG_CONFIG_HOME") or "/data/config").rstrip("/") + "/opencode/skills"
+-
+-
+-def _var_forms(var: str) -> tuple:
+-    return ("$%s" % var, "${%s}" % var, '"$%s' % var, '"${%s}' % var)
+-_READ_ONLY_COMMANDS = ("cat", "grep", "head", "tail", "ls", "wc", "sort", "uniq", "cut", "date", "echo", "pwd",
+-                       "ps", "df", "du", "free", "find", "cd", "stat", "file", "tree", "realpath", "basename",
+-                       "dirname", "which", "diff", "true")
+-# 无害的重定向后缀:丢弃输出或把错误并进标准输出。模型几乎每条命令都爱加 `2>/dev/null` / `2>&1`,
+-# 一律拒掉时它会白撞一次再去掉重试(2026-10-24 测试环境导入工单时连撞三次)。只给放行过的命令补这几种结尾;
+-# 一条命令里有两个以上 `>` 一律拒(`cat > x.py 2>/dev/null` 这类借安全结尾夹带写文件的)。
+-_SAFE_REDIRECTS = ("2>/dev/null", "2> /dev/null", "2>&1", ">/dev/null", "> /dev/null")
+-_BASH_DENY_FINAL = (
+-    "*>*>*",            # 两个以上重定向:借安全结尾夹带写文件
+-    "*/../../*",        # 借技能目录跳出去执行别处的文件(技能之间的同级引用只有一层 ../)
+-    "*/proc/*", "*environ*",            # 读别的进程 / 自己的环境(带了安全结尾也拒)
+-    # find 能执行命令、删文件、把结果写进文件
+-    "find *-exec*", "find *-execdir*", "find *-ok*", "find *-delete*", "find *-fprint*", "find *-fls*",
+-    # export / declare 写了也拦不住:opencode 只给语法树里的「命令」节点生成匹配项,声明命令不核对
+-    # (scripts/check-opencode-permissions.py 实测)。环境里不放凭据(凭据代理)才是兜底。
+-    "env", "env *", "printenv", "printenv *", "set", "set *", "export", "export *", "declare *",
++OPENCODE_PLUGINS = tuple("file:///opt/agent/opencode-plugins/" + name
++                         for name in ("no-autocontinue.js", "tool-scope.js"))
++
++# 主诊受控并行子代理(v1.6.0, WP3S 实测验证):
++# 主代理仅放行自定义 gsdb-* 子代理(禁用内置 general/explore),子代理使用极短提示词、禁止嵌套 task、
++# steps=3；分支截止由镜像插件对该子会话调用 abort。GSDB_FANOUT_MAX=0 时可一键降级关闭。
++SUBAGENT_WORKER_NAME = "gsdb-worker"
++SUBAGENT_WORKER_STEPS = 3
++SUBAGENT_WORKER_PROMPT = (
++    "你是 GaussDB 专项查证子代理。严格只执行主代理指定的 1 项只读技能脚本，"
++    "禁止再派发子代理，不扩查无关项；完成后仅返回一条 ≤1 KB 的紧凑 JSON 对象"
++    "（含 branch_id、skill、status、hypothesis_verdict、summary、evidence）。\n"
+ )
+-# heredoc 交给技能脚本(2026-12-01,v1.5.5)。技能要求用 `<<'SQL'` 把 SQL / JSON / 死锁日志交给脚本的标准输入;
+-# opencode 拿去匹配的是整条「带重定向的语句」原文,heredoc 正文也在里面(1.18.27 源码:命令节点的父节点是
+-# redirected_statement 时取父节点全文),正文里的 `>`、`>=`、`<>`、`->` 撞上 `*>*` 整条被拒,模型只好改写条件。
+-# 只给技能脚本(python3)放行**加引号**的这几个标记:加引号时 bash 不展开正文,正文只是交给脚本的数据;
+-# 不加引号的 `<<SQL` 会展开 $(...),不放行。标记必须在命令行末尾,后面只许跟这几种安全结尾。
+-_HEREDOC_MARKS = ("SQL", "JSON", "EOF")
+-_HEREDOC_TAILS = ("", " 2>&1", " 2>/dev/null")
+-# 命令行(标记之前)里出现这些仍然拒:写文件的重定向、跳出技能目录、读别的进程 / 环境(同 _BASH_DENY_FINAL)
+-_HEREDOC_HEADER_DENY = ("*>*", "*/../../*", "*/proc/*", "*environ*")
+-
+-
+-def _heredoc_rules(skill_cmds) -> list:
+-    """技能脚本接加引号 heredoc 的放行,以及把命令行上的写文件、越界拒回去的规则;按顺序追加在全部规则最后。
+-
+-    放行写成 `<技能前缀> <<'SQL'<安全结尾>\\n*\\nSQL`:标记后面紧跟换行,正文任意,以结束标记收尾。
+-    `*` 能跨行,放行里的 `*` 也能吞下命令行上的 `> /tmp/x`,所以紧接着用 `*>*<<'*` 拒回去:放行要求文本里有一处
+-    「<<'标记'<结尾>换行」,命令行上的 `>` 不在这一处里面(结尾里的 2>&1 这类除外)就一定在它前面;正文里的 `>`
+-    都在它后面,不受影响(除非正文自己又有一行以 <<'... 结尾 —— 那是误拒,不是放过)。
+-    heredoc 之后另起一行的命令、管道、$(...) 是 opencode 单独核对的命令,走原来的规则。
+-    """
+-    rules = [("%s <<'%s'%s\n*\n%s" % (cmd, mark, tail, mark), "allow")
+-             for cmd in skill_cmds if cmd.startswith("python3 ")
+-             for mark in _HEREDOC_MARKS for tail in _HEREDOC_TAILS]
+-    return rules + [(pat + "<<'*", "deny") for pat in _HEREDOC_HEADER_DENY]
+ 
+ 
+-def opencode_permissions(env: Mapping[str, str]) -> dict:
+-    """按容器角色给 opencode 的工具权限。AGENT_ROLE 由镜像定(kb-import 镜像里是 kb-import)。
++def fanout_enabled(env: Mapping[str, str]) -> bool:
++    """GSDB_FANOUT_MAX=0(或负值)时关闭子代理并发;未设或正整数默认开启。"""
++    raw = (env.get("GSDB_FANOUT_MAX") or "").strip()
++    if not raw:
++        return True
++    try:
++        return int(raw) > 0
++    except ValueError:
++        return True
+ 
+-    诊断容器:不能编辑文件;导入容器:kb-init 要用 write 工具写草稿(draft/NNN.json),编辑放行(只有知识库管理员进得来)。
+-    两者都不能联网、只能用 gaussdb-* 技能;bash 只放行技能脚本与几个只读命令。凭据本来就不在这个容器里
+-    (凭据代理,docker/credproxy.py),这一层是纵深防御。
+-    """
++
++def opencode_agents(env: Mapping[str, str]) -> dict:
++    """按容器角色与 GSDB_FANOUT_MAX 生成 opencode.json 的 agent 段。"""
+     role = (env.get("AGENT_ROLE") or ROLE_RUNTIME).strip()
+@@ -241,25 +204,30 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
+         raise ConfigError("AGENT_ROLE=%r 不认识,只能是 %s / %s" % (role, ROLE_RUNTIME, ROLE_KB_IMPORT))
+-    skills = skills_dir(env)
+-    # 顺序就是规则:先全拒 → 放行技能脚本与只读命令 → 拒掉一切重定向 → 给放行过的命令补安全结尾 → 再拒漏洞
+-    # → 技能脚本接加引号的 heredoc(正文里可以有 `>`)→ 把 heredoc 命令行上的重定向与越界拒回去。
+-    skill_cmds = ["%s %s/gaussdb-*" % (py, d) for py in _PY for d in (skills,) + _var_forms(SKILLS_VAR)]
+-    allowed = list(skill_cmds)
+-    search = [ROOTSPEC_SEARCH] + ["%s/search_docs.py" % v for v in _var_forms(ROOTSPEC_VAR)[:2]] \
+-        + ['%s/search_docs.py"' % v for v in _var_forms(ROOTSPEC_VAR)[2:]]
+-    allowed += ["%s %s" % (py, s) + tail for py in _PY for s in search for tail in ("", " *")]   # 根规范检索
+-    allowed += [p for cmd in _READ_ONLY_COMMANDS for p in (cmd, cmd + " *")]
+-    bash: Dict[str, str] = {"*": "deny"}
+-    bash.update((p, "allow") for p in allowed)
+-    bash["*>*"] = "deny"                                # 重定向写文件:`cat > x.py` 写出脚本再借技能路径执行
+-    bash.update((p + suffix, "allow") for p in allowed if p.endswith("*") for suffix in _SAFE_REDIRECTS)
+-    bash.update((p, "deny") for p in _BASH_DENY_FINAL)
+-    bash.update(_heredoc_rules(skill_cmds))
+-    return {
+-        "edit": "deny" if role == ROLE_RUNTIME else "allow",
+-        "webfetch": "deny", "websearch": "deny",               # 数据不出域
+-        "skill": {"*": "deny", "gaussdb-*": "allow"},
+-        "read": "allow", "glob": "allow", "grep": "allow", "list": "allow",
+-        "external_directory": "allow",          # 知识库 $GSDB_KB_DIR 与根规范 $GSDB_ROOTSPEC_HOME/docs 在项目目录之外,模型要能读原文
+-        "bash": bash,
++    agents: Dict[str, dict] = {
++        "compaction": {"prompt": COMPACTION_PROMPT},
++        "general": {"disable": True},
++        "explore": {"disable": True},
+     }
++    if role == ROLE_RUNTIME and fanout_enabled(env):
++        agents[SUBAGENT_WORKER_NAME] = {
++            "description": "GaussDB 专项只读查证子代理(单支查证、≤1 KB JSON 返回、禁止嵌套)",
++            "mode": "subagent",
++            "steps": SUBAGENT_WORKER_STEPS,
++            "prompt": SUBAGENT_WORKER_PROMPT,
++            "permission": dict(opencode_permissions(env), task="deny"),
++        }
++    return agents
++
++
++ROLE_RUNTIME, ROLE_KB_IMPORT = "runtime", "kb-import"
++skills_dir = toolscope.skills_dir
++_SENSITIVE_PATH_DENY = toolscope._SENSITIVE_PATH_DENY
++_HEREDOC_HEADER_DENY = toolscope._HEREDOC_HEADER_DENY
++
++
++def opencode_permissions(env: Mapping[str, str]) -> dict:
++    role = (env.get("AGENT_ROLE") or ROLE_RUNTIME).strip()
++    if role not in (ROLE_RUNTIME, ROLE_KB_IMPORT):
++        raise ConfigError("不认识的 AGENT_ROLE")
++    worker = SUBAGENT_WORKER_NAME if role == ROLE_RUNTIME and fanout_enabled(env) else None
++    return toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker)
+ 
+@@ -267,3 +235,3 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
+ def render_opencode_config(env: Mapping[str, str]) -> dict:
+-    """opencode.json。设了 MODEL_PROXY_URL(凭据代理)时模型 Key 不进这个文件 —— 它在模型能读到的容器里。"""
++    """所有路由均经凭据代理；运行时文件、配置 API 与工具进程只见占位值。"""
+     proxy = (env.get("MODEL_PROXY_URL") or "").strip()
+@@ -279,4 +247,3 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
+         model_def["modalities"] = {"input": mods, "output": ["text"]}
+-    options = ({"baseURL": proxy, "apiKey": "credproxy"} if proxy          # 占位:真 Key 由代理加
+-               else {"baseURL": env["MODEL_BASE_URL"], "apiKey": env["MODEL_API_KEY"]})
++    options = {"baseURL": proxy or "http://127.0.0.1:4099/model", "apiKey": "credproxy"}
+     return {
+@@ -285,4 +252,5 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
+         "autoupdate": False,                              # 内网,且版本由镜像钉死
++        "shell": toolscope.TOOL_SHELL,
+         "permission": opencode_permissions(env),
+-        "agent": {"compaction": {"prompt": COMPACTION_PROMPT}},   # 压缩摘要用中文写(见 COMPACTION_PROMPT)
++        "agent": opencode_agents(env),                      # 压缩摘要用中文写;runtime 开启并行时注册 gsdb-worker 子代理
+         "plugin": list(OPENCODE_PLUGINS),                 # 答完后的压缩不再自动续跑(见 OPENCODE_PLUGINS)
+diff --git a/docker/poolrun.py b/docker/poolrun.py
+index 5544b1e..1467a86 100644
+--- a/docker/poolrun.py
++++ b/docker/poolrun.py
+@@ -172,2 +172,3 @@ class Supervisor:
+         env["GSDB_SKILLS_DIR"] = podctl.skills_dir(env)     # 提示词里写 $GSDB_SKILLS_DIR,与权限规则同一算法
++        env["BASH_ENV"] = "/opt/agent/readonly-env.sh"
+         return env
+diff --git a/docker/poolslot.py b/docker/poolslot.py
+index 5367e6e..db259bc 100644
+--- a/docker/poolslot.py
++++ b/docker/poolslot.py
+@@ -34,2 +34,3 @@ from __future__ import annotations
+ import base64
++import http.client
+ import json
+@@ -40,3 +41,2 @@ import threading
+ import time
+-import urllib.request
+ from dataclasses import dataclass
+@@ -246,9 +246,11 @@ class Slot:
+         path = "/global/health" if port == self.ports[0] else "/whoami.json"
+-        req = urllib.request.Request("http://%s:%d%s" % (self.s.host, port, path))
+-        req.add_header("Authorization", header)
++        # 只向分配给当前槽位的地址探活；代理和重定向都不能接收槽位凭据。
++        conn = http.client.HTTPConnection(self.s.host, port, timeout=2)
+         try:
+-            with urllib.request.urlopen(req, timeout=2) as resp:
+-                return resp.status == 200
+-        except OSError:
++            conn.request("GET", path, headers={"Authorization": header})
++            return conn.getresponse().status == 200
++        except (OSError, http.client.HTTPException):
+             return False
++        finally:
++            conn.close()
+ 
+diff --git a/docker/readonly-env.sh b/docker/readonly-env.sh
+new file mode 100644
+index 0000000..59bce4c
+--- /dev/null
++++ b/docker/readonly-env.sh
+@@ -0,0 +1,4 @@
++# 入口先生成路径；模型运行的非交互 shell 继承这些值之后才将其锁定。
++if [ "$0" != /opt/agent/entrypoint.sh ]; then
++  readonly GSDB_SKILLS_DIR GSDB_ROOTSPEC_HOME OPENCODE_CONFIG BASH_ENV 2>/dev/null || true
++fi
+diff --git a/docker/slotrun.py b/docker/slotrun.py
+index 94ed24e..c7da4c8 100644
+--- a/docker/slotrun.py
++++ b/docker/slotrun.py
+@@ -40,2 +40,3 @@ import credproxy
+ import fdtree
++import modelbroker
+ import podctl
+@@ -57,3 +58,4 @@ _PLACEHOLDER_REPLY = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: applic
+ # 凭据(中间件令牌、SM2 私钥、模型 Key)一律不进槽位:它们在管家那里,经凭据代理加到请求上(docker/credproxy.py)
+-_SCRUB_ENV = ("GRMP_AUTH_TOKEN", "GRMP_SM2_PRIVATE_KEY", "MODEL_API_KEY", "OPENCODE_SERVER_PASSWORD", "REPORTS_TOKEN",
++_SCRUB_ENV = ("GRMP_AUTH_TOKEN", "GRMP_SM2_PRIVATE_KEY", "MODEL_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY",
++              "ANTHROPIC_API_KEY", "OPENCODE_SERVER_PASSWORD", "REPORTS_TOKEN",
+               "SANDBOX_CONTROL_KEY", "POOL_CONTROL_KEY", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONUSERBASE")
+@@ -128,2 +130,4 @@ class SlotSupervisor(poolrun.Supervisor):
+                               "HOME": str(d / "home"), "OPENCODE_CONFIG": str(d / "oc" / "opencode.json"),
++                              "WORKSPACE": str(self.cfg.state / "workspace"), "GSDB_HOME": str(self.cfg.state / "gdaa"),
++                              "GSDB_KB_DIR": str(self.cfg.kb_dir), "GSDB_REPORTS_DIR": str(self.cfg.state / "reports"),
+                               "MODEL_PROXY_URL": "http://127.0.0.1:%d%s" % (self.model_port, credproxy.MODEL_PREFIX),
+@@ -435,2 +439,6 @@ def main() -> int:
+     try:
++        if sys.platform.startswith("linux"):
++            modelbroker.protect_process()
++        for name in _SCRUB_ENV:
++            os.environ.pop(name, None)
+         return SlotSupervisor(SlotConfig.from_env(os.environ)).run_forever()
+diff --git a/docker/tests/test_diagnosis_submission_units.py b/docker/tests/test_diagnosis_submission_units.py
+new file mode 100644
+index 0000000..8dcc111
+--- /dev/null
++++ b/docker/tests/test_diagnosis_submission_units.py
+@@ -0,0 +1,184 @@
++"""以隔离只读取数夹具跑主诊入口、提交和写作回执；不连数据库或模型。"""
++import importlib.util
++import io
++import json
++import os
++from pathlib import Path
++import shlex
++import subprocess
++import sys
++
++
++ROOT = Path(__file__).resolve().parents[2]
++SCOPE = ROOT / "docker/toolscope.py"
++PLUGIN = ROOT / "docker/opencode-plugins/tool-scope.js"
++
++
++def fixture_command():
++    from unittest.mock import patch
++    sys.path[:0] = [str(ROOT / "docker"), str(ROOT / "agent")]
++    import toolscope
++    from common import config, env_profile
++
++    scope = toolscope.Scope(os.environ, os.environ["WORKSPACE"])
++    safe = scope.shell(sys.stdin.read())
++    header, _, body = safe.partition("\n")
++    args, marker = header.rsplit(" <<", 1)
++    argv = shlex.split(args)
++    assert argv[:4] == ["/usr/local/bin/python3", "-E", "-s", str(toolscope.IMAGE_SKILLS / toolscope.DIAGNOSE_ENTRY)]
++    rows = body.splitlines()
++    assert rows[-1] == shlex.split(marker)[0]
++    sys.stdin = io.StringIO("\n".join(rows[:-1]))
++    cli_path = ROOT / "agent/skills" / toolscope.DIAGNOSE_ENTRY
++    spec = importlib.util.spec_from_file_location("test_diagnose_entry", cli_path)
++    cli = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(cli)
++    conn = config.Connection(name="unit", type="gaussdb", host="localhost", database="demo", port=5432, user="demo")
++
++    class Runner:
++        def run(self, name, values):
++            return {
++                "lockwait.chain": [{"sessionid": "8", "block_sessionid": "7"}],
++                "lockwait.pairs": [{"holder_pid": "7", "holder_sessionid": "7", "holder_state": "idle in transaction",
++                                    "holder_query": "update app.demo set due=3", "waiter_pid": "8", "holder_app": "demo-api"}],
++                "emergency.snapshot_capture": [{"sessionid": "8", "state": "active", "block_sessionid": "7", "client_connection": 1}],
++            }.get(name, [])
++
++    with patch.object(cli, "_resolve_runner_and_key", return_value=(Runner(), env_profile.store.instance_key_for(conn), None)), \
++         patch.object(cli.gconfig, "resolve", return_value=conn):
++        return cli.main(argv[4:])
++
++
++# 钩子的固定镜像路径在本机映射到同版 guard；命令分类和路径许可仍执行真实实现。
++HOOKS = r"""
++import assert from "node:assert/strict"
++import cp from "node:child_process"
++import fs from "node:fs"
++import {syncBuiltinESMExports} from "node:module"
++const [python, thisFile, scopeFile, moduleUrl] = process.argv.slice(2)
++const params = JSON.parse(fs.readFileSync(0, "utf8"))
++const real = cp.execFileSync
++cp.execFileSync = (file, args, options) => {
++  assert.equal(file, "/usr/local/bin/python3")
++  assert.deepEqual(args.slice(0, 2), ["-I", "/opt/agent/toolscope.py"])
++  return real(python, ["-I", scopeFile, ...args.slice(2)], options)
++}
++syncBuiltinESMExports()
++const {GsdbToolScope} = await import(moduleUrl)
++const history = []
++const hooks = await GsdbToolScope({directory:process.env.WORKSPACE,client:{session:{messages:async()=>({data:history})}}})
++const user = {id:"user",role:"user",agent:"build"}
++const parts = [{type:"text",text:params.question}]
++history.push({info:user,parts})
++await hooks["chat.message"]({sessionID:"s",agent:"build"},{message:user,parts})
++const session = {sessionID:"s"}
++let upstream = 0, upstreamBody
++const options = {baseURL:"fixture",fetch:async (_url, init) => {
++  upstream++; upstreamBody = JSON.parse(init.body)
++  return Response.json({choices:[{index:0,message:{role:"assistant",content:"原问题的答复"},finish_reason:"stop"}]})
++}}
++await hooks.config({model:"test/test",provider:{test:{npm:"@ai-sdk/openai-compatible",options}}})
++async function headers() {
++  const out = {headers:{}}
++  await hooks["chat.headers"]({...session,message:user,agent:"build",model:{providerID:"test"}},out)
++  return out.headers
++}
++const request = {model:"test",messages:[{role:"system",content:"演练"},{role:"user",content:params.question}],
++  tools:[{type:"function",function:{name:"bash"}}]}
++async function fetcher(stream = false) {
++  return options.fetch("unused",{headers:await headers(),body:JSON.stringify({...request, stream})})
++}
++let serial = 0
++const toolSteps = []
++async function start(command) {
++  const id = "a" + ++serial
++  const input = {...session, callID:"c"+id, messageID:id, tool:"bash"}
++  history.push({info:{id,role:"assistant",parentID:user.id,agent:"build"},parts:[{type:"tool",callID:input.callID}]})
++  const args = {command, workdir:process.env.WORKSPACE}
++  await hooks["tool.execute.before"](input,{args})
++  return {args,input}
++}
++async function run(call) {
++  const env = {}
++  hooks["shell.env"](call.input,{env})
++  assert(env.GSDB_RENDER_CALL)
++  const result = cp.spawnSync(python,[thisFile],{input:call.args.command,encoding:"utf8",env:{...process.env,...env}})
++  assert.equal(result.status,0,result.stderr+"\n"+result.stdout)
++  const out = {output:result.stdout, metadata:{exit:result.status,output:result.stdout}}
++  await hooks["tool.execute.after"](call.input,out)
++  assert(!out.output.includes("GSDB_")); assert(!out.metadata.output.includes("GSDB_"))
++  return out.output
++}
++await hooks["tool.execute.before"]({...session,tool:"skill"},{args:{name:"gaussdb-diagnose"}})
++if (params.mode === "direct") {
++  const original = await start(params.emergency)
++  assert.equal(original.args.command, params.emergency)
++  assert.deepEqual(await headers(),{})
++} else if (params.mode === "fact") {
++  assert.deepEqual(await headers(),{})
++} else {
++  // 已完成的登录命令像引擎一样经 guard；实例登录本身由轨迹或测试句柄提供。
++  await start(params.login)
++  toolSteps.push("login")
++  const triage = await start(params.emergency)
++  assert(triage.args.command.includes(" triage "))
++  assert(triage.args.command.includes(params.question.trim()))
++  const summary = await run(triage)
++  toolSteps.push("triage")
++  assert(summary.includes("STOP_EXPLAINED") || summary.includes("直接 render"))
++  const response = await fetcher(params.stream)
++  let tool
++  if (params.stream) {
++    const lines = (await response.text()).split("\n").filter(l => l.startsWith("data: {"))
++    tool = JSON.parse(lines[0].slice(6)).choices[0].delta.tool_calls[0]
++    assert.equal(JSON.parse(lines[1].slice(6)).choices[0].finish_reason,"tool_calls")
++  } else {
++    const [{message,finish_reason}] = (await response.json()).choices
++    assert.equal(finish_reason,"tool_calls")
++    tool = message.tool_calls[0]
++  }
++  assert.equal(upstream,0)
++  assert.equal(tool.function.name,"bash")
++  const command = JSON.parse(tool.function.arguments).command
++  await assert.rejects(start(command.replace(/ --ledger \S+ /, " --ledger old-ledger ")),/本轮首诊/)
++  const writing = await run(await start(command))
++  toolSteps.push("render")
++  assert(writing.includes("写作素材"))
++  await fetcher()
++  assert.equal(upstream,1)
++  assert.equal(upstreamBody.tools,undefined)
++  assert(upstreamBody.messages.at(-1).content.includes("demo-api"))
++  console.log(JSON.stringify({toolSteps,realRender:true,writerCalls:upstream}))
++}
++"""
++
++
++def run_route(tmp_path, question, *, mode="diagnosis", stream=False, login=None, emergency=None):
++    prefix = "python3 $GSDB_SKILLS_DIR"
++    params = {"question": question, "mode": mode, "stream": stream,
++              "login": login or prefix + "/gaussdb-login/scripts/login.py --app demo",
++              "emergency": emergency or prefix + "/gaussdb-diagnose/scripts/diagnose.py emergency --session demo123"}
++    env = {**os.environ, "WORKSPACE": str(tmp_path), "GSDB_HOME": str(tmp_path / "state"),
++           "GSDB_KB_DIR": str(tmp_path / "no-kb"), "GSDB_SESSION": ""}
++    script = tmp_path / "route.mjs"
++    script.write_text(HOOKS, encoding="utf-8")
++    result = subprocess.run(["node", str(script), sys.executable, str(Path(__file__).resolve()), str(SCOPE), PLUGIN.as_uri()],
++                            input=json.dumps(params), capture_output=True, text=True, env=env, timeout=10)
++    assert result.returncode == 0, result.stderr
++    return json.loads(result.stdout) if result.stdout else None
++
++
++def test_rushed_diagnosis_reaches_a_real_render_from_the_same_triage_in_three_tools(tmp_path):
++    for stream in (False, True):
++        result = run_route(tmp_path, "更新现在卡住，尽快定位原因，确定主因后直接给结论。", stream=stream)
++        assert result == {"toolSteps": ["login", "triage", "render"], "realRender": True, "writerCalls": 1}
++
++
++def test_explicit_emergency_and_simple_environment_questions_keep_their_direct_route(tmp_path):
++    run_route(tmp_path, "更新正在卡死，先留证并给出止血方案，之后再定位根因。", mode="direct")
++    run_route(tmp_path, "请用诊断工具确认当前数据库版本、主备角色。", mode="fact")
++    run_route(tmp_path, "请回放上次定位根因的排查过程。", mode="fact")
++
++
++if __name__ == "__main__":
++    sys.exit(fixture_command())
+diff --git a/docker/tests/test_kbadmin_units.py b/docker/tests/test_kbadmin_units.py
+index 3682067..7b033cb 100644
+--- a/docker/tests/test_kbadmin_units.py
++++ b/docker/tests/test_kbadmin_units.py
+@@ -125,4 +125,8 @@ def test_the_import_role_runs_the_sync_commands_only_through_kb_py(cmd, want):
+     import podctl
+-    rules = podctl.opencode_permissions({"AGENT_ROLE": "kb-import"})["bash"]
+-    assert _decides()(rules, cmd) == want, cmd
++    scope = podctl.toolscope.Scope({"AGENT_ROLE": "kb-import"})
++    if want == "allow":
++        assert scope.shell(cmd)
++    else:
++        with pytest.raises(ValueError):
++            scope.shell(cmd)
+ 
+diff --git a/docker/tests/test_opencode_autocontinue_units.py b/docker/tests/test_opencode_autocontinue_units.py
+index df9228f..bbb17a0 100644
+--- a/docker/tests/test_opencode_autocontinue_units.py
++++ b/docker/tests/test_opencode_autocontinue_units.py
+@@ -9,2 +9,3 @@ import pathlib
+ import re
++import subprocess
+ import sys
+@@ -27,3 +28,3 @@ def test_every_rendered_config_loads_the_plugin_from_the_image(role):
+     cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE=role))
+-    assert cfg["plugin"] == list(podctl.OPENCODE_PLUGINS) == ["file://" + _PLUGIN_DIR + _SRC.name]
++    assert cfg["plugin"] == list(podctl.OPENCODE_PLUGINS) == ["file://" + _PLUGIN_DIR + name for name in (_SRC.name, "tool-scope.js")]
+ 
+@@ -38,2 +39,3 @@ def test_the_plugin_is_an_image_file_owned_by_root_not_the_writable_config_dir()
+     assert _SRC.is_file()
++    assert _SRC.with_name("diagnosis-turn.js").is_file()
+     for spec in podctl.OPENCODE_PLUGINS:
+@@ -68 +70,533 @@ def test_the_plugin_leaves_searchable_marks_in_the_opencode_log():
+     assert re.search(r"catch \(e\) \{\s*await log\(client, \"error\"", src), "出错要留一行再按默认续跑"
++
++
++@pytest.mark.parametrize("worker,branch,limit", [(None, None, 3), ("2", None, 2), (None, "2", 2), ("8", "2", 3)])
++def test_worker_budget_follows_the_session_across_idle(monkeypatch, worker, branch, limit):
++    for key, value in (("GSDB_WORKER_MAX_STEPS", worker), ("GSDB_BRANCH_MAX_STEPS", branch)):
++        monkeypatch.delenv(key, raising=False)
++        if value is not None:
++            monkeypatch.setenv(key, value)
++    source = """
++import assert from "node:assert/strict"
++const {GsdbToolScope} = await import(process.argv[2])
++const limit = Number(process.argv[3])
++const created = Date.now()
++const history = []
++const session = {
++  get: async () => ({data: {time: {created}}}),
++  messages: async () => ({data: history}),
++  abort: async () => ({data: true}),
++}
++const hooks = await GsdbToolScope({client: {session}, directory: "/tmp"})
++const send = () => hooks["chat.message"]({sessionID: "child", agent: "gsdb-worker"})
++const idle = () => hooks.event({event: {type: "session.idle", properties: {sessionID: "child"}}})
++async function tool(name, id = "child") {
++  await hooks["tool.execute.before"]({tool: name, sessionID: id}, {args: {}})
++  if (id === "child") history.push({parts: [{type: "tool", tool: name}]})
++}
++await send()
++await tool("skill")
++for (let i = 0; i < limit - 1; i++) await tool("fixture_probe")
++await idle()
++await send()
++await tool("fixture_probe")
++await assert.rejects(tool("fixture_probe"), /步数上限/)
++await tool("fixture_probe", "parent")
++await idle()
++session.get = async () => ({data: {time: {created: created - 26000}}})
++await assert.rejects(send(), /截止时间/)
++session.get = async () => ({data: {time: {created}}})
++session.messages = async () => ({error: {message: "fixture"}})
++await assert.rejects(send(), /无法核对/)
++"""
++    script = _SRC.with_name("tool-scope.js").as_uri()
++    result = subprocess.run(["node", "--input-type=module", "-", script, str(limit)], input=source,
++                            text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_diagnosis_receipt_requires_the_same_call_and_the_completed_output():
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const client = {session: {messages: async () => ({data: []})}}
++const turns = new DiagnosisTurns(client, "/tmp")
++const call = {sessionID: "s", callID: "one"}
++const text = "**结论**\n测试结论。\n"
++const user = id => turns.user(call, {message: {role: "user", id}, parts: [{type: "text"}]})
++const receipt = (nonce, actual, exit) => ({metadata: {exit}, output: actual + "\nGSDB_RENDER_FINAL " +
++  JSON.stringify({call: nonce, ledger_id: "L1", pack_id: "C1", markdown: text})})
++function begin() {
++  turns.render(call)
++  const env = {}
++  turns.shell(call, {env})
++  return env.GSDB_RENDER_CALL
++}
++user("first")
++await turns.completed(call, receipt("unknown", text, 0))
++assert.equal(await turns.answer(call), undefined)
++begin()
++await turns.completed(call, receipt("different", text, 0))
++assert.equal(await turns.answer(call), undefined)
++await turns.completed(call, receipt(begin(), text, 3))
++assert.equal(await turns.answer(call), undefined)
++await turns.completed(call, receipt(begin(), "不同的正文", 0))
++assert.equal(await turns.answer(call), undefined)
++const result = receipt(begin(), text, 0)
++await turns.completed(call, result)
++assert.equal(await turns.answer(call), text)
++assert(!result.output.includes("GSDB_RENDER_FINAL"))
++turns.user(call, {message: {role: "user", id: "system"}, parts: [{type: "text", synthetic: true}]})
++assert.equal(await turns.answer(call), text)
++user("next")
++assert.equal(await turns.answer(call), undefined)
++"""
++    script = _SRC.with_name("diagnosis-turn.js").as_uri()
++    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
++                            text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_local_diagnosis_response_only_serves_the_bound_turn_and_provider():
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const turns = new DiagnosisTurns({}, "/tmp")
++const call = {sessionID: "primary", callID: "render"}
++turns.user(call, {message: {id: "u1", role: "user", agent: "build"}, parts: [{type: "text"}]})
++turns.render(call)
++const env = {}
++turns.shell(call, {env})
++const answer = "已确认事实与待补记录。"
++const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", markdown: answer})
++await turns.completed(call, {metadata: {exit: 0}, output: answer + "\nGSDB_RENDER_FINAL " + receipt})
++let requests = 0
++const upstream = async () => { requests++; return Response.json({ordinary: true}) }
++const provider = () => ({npm: "@ai-sdk/openai-compatible", options: {baseURL: "http://localhost", fetch: upstream}})
++const config = {model: "active/m", provider: {active: provider(), other: provider()}}
++turns.transport(config)
++assert.equal(config.provider.other.options.fetch, upstream)
++const input = {sessionID: "primary", agent: "build", message: {id: "u1"}, model: {providerID: "active"}}
++for (const other of [{agent: "title"}, {message: {id: "u2"}}, {sessionID: "another"}, {model: {providerID: "other"}}]) {
++  const out = {headers: {}}
++  await turns.headers({...input, ...other}, out)
++  assert.deepEqual(out.headers, {})
++}
++const out = {headers: {}}
++await turns.headers(input, out)
++const fetcher = config.provider.active.options.fetch
++const local = await (await fetcher("unused", {...out, body: JSON.stringify({model: "m"})})).json()
++assert.equal(local.choices[0].message.content, answer)
++assert.equal(local.usage, undefined)
++assert.equal(requests, 0)
++assert.deepEqual(await (await fetcher("unused", {})).json(), {ordinary: true})
++assert.equal(requests, 1)
++"""
++    script = _SRC.with_name("diagnosis-turn.js").as_uri()
++    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
++                            text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_queued_user_does_not_inherit_an_earlier_assistants_diagnosis():
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const history = [
++  {info: {id: "a-old", role: "assistant", parentID: "first", agent: "build"}, parts: [{type: "tool", callID: "old"}]},
++  {info: {id: "a-new", role: "assistant", parentID: "second", agent: "build"}, parts: [{type: "tool", callID: "new"}]},
++]
++const turns = new DiagnosisTurns({session: {messages: async () => ({data: history})}}, "/tmp")
++const call = {sessionID: "s", callID: "old"}
++for (const id of ["first", "second"]) {
++  turns.user(call, {message: {id, role: "user", agent: "build"}, parts: [{type: "text"}]})
++}
++turns.render(call)
++const env = {}
++turns.shell(call, {env})
++const answer = "前一个回合的实际缺证说明。"
++const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", markdown: answer})
++await turns.completed(call, {metadata: {exit: 0}, output: answer + "\nGSDB_RENDER_FINAL " + receipt})
++assert.equal(await turns.answer({sessionID: "s", messageID: "a-old"}), answer)
++assert.equal(await turns.answer({sessionID: "s", messageID: "a-new"}), undefined)
++assert.equal(await turns.answer({sessionID: "s", callID: "new"}), undefined)
++"""
++    script = _SRC.with_name("diagnosis-turn.js").as_uri()
++    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
++                            text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_approved_writing_keeps_current_question_and_ordered_positive_sections():
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const call = {sessionID: "s", callID: "render"}
++const user = {id: "u", role: "user", agent: "build"}
++const parts = [{type: "text", text: "排查本次等待。"}, {type: "text", text: "旧草稿", synthetic: true}]
++const turns = new DiagnosisTurns({}, "/tmp")
++turns.user(call, {message: user, parts})
++const output = "实测事实\n禁写审计\n适用写作要求"
++async function submit(sections) {
++  turns.render(call)
++  const env = {}
++  turns.shell(call, {env})
++  const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", sections})
++  await turns.completed(call, {metadata: {exit: 0}, output: output + "\nGSDB_RENDER_WRITING " + receipt})
++}
++await submit(["适用写作要求", "实测事实"])
++assert.equal(await turns.final(call), undefined)
++await submit(["回包不存在的内容"])
++assert.equal(await turns.final(call), undefined)
++await submit(["实测事实", "适用写作要求"])
++let seen
++const native = "data: " + JSON.stringify({choices: [{delta: {content: "原生作答"}, finish_reason: "stop"}],
++  usage: {completion_tokens: 7}}) + "\n\ndata: [DONE]\n\n"
++const options = {baseURL: "http://localhost", fetch: async (_url, init) => {
++  seen = JSON.parse(init.body); return new Response(native, {headers: {"content-type": "text/event-stream"}})
++}}
++turns.transport({model: "active/m", provider: {active: {npm: "@ai-sdk/openai-compatible", options}}})
++const out = {headers: {}}
++await turns.headers({...call, message: user, agent: "build", model: {providerID: "active"}}, out)
++const system = {role: "system", content: "运行安全要求"}
++const request = {messages: [system, {role: "tool", content: "其他回包"}, {role: "assistant", content: "被挡 20.9 秒"}],
++  model: "m", stream: true, temperature: 0.3, tools: [{}], tool_choice: "auto", parallel_tool_calls: true}
++assert.equal(await (await options.fetch("unused", {...out, body: JSON.stringify(request)})).text(), native)
++assert.deepEqual(seen, {model: "m", stream: true, temperature: 0.3, messages: [system,
++  {role: "user", content: [{type: "text", text: "排查本次等待。"}]}, {role: "user", content: "实测事实\n\n适用写作要求"}]})
++assert.equal(await turns.answer(call), undefined)
++"""
++    script = _SRC.with_name("diagnosis-turn.js").as_uri()
++    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
++                            text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++@pytest.mark.parametrize("kind", ["diagnose-render", "changes-environment"])
++def test_environment_is_prepended_only_to_a_missing_opening_of_the_same_turn(kind):
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const kind = process.argv[3], changes = kind === "changes-environment"
++const call = {sessionID:"s", callID:"tool"}, user = {id:"u",role:"user",agent:"build"}
++const question = {type:"text",text:"请查 inventory 的变更记录。"}
++const history = [{info:user,parts:[question]}, {info:{role:"assistant",parentID:user.id,agent:"build"},
++  parts:[{type:"tool",callID:"tool"}]}]
++const turns = new DiagnosisTurns({session:{messages:async () => ({data:history})}}, "/tmp")
++turns.user(call,{message:user,parts:[question]})
++if (changes) await turns.changes(call)
++else turns.render(call)
++const env = {}; turns.shell(call,{env})
++if (changes) assert.equal(env.GSDB_ENV_QUESTION, question.text)
++const environment = {sentence:"本次核对的是 inventory 库（openGauss 7.0.0-RC3，A 兼容，主库）。",
++  kernel:"7.0.0-RC3",identifiers:["inventory"],target:"a".repeat(64)}
++const facts = "- 实例环境：" + environment.sentence
++const receipt = {call:env.GSDB_RENDER_CALL,environment,ledger_id:"L",pack_id:"C",sections:[facts]}
++const output = {metadata:{exit:0},output:facts+"\n"+(changes?"GSDB_CHANGES_ENV ":"GSDB_RENDER_WRITING ")+JSON.stringify(receipt)}
++await turns.completed(call,output)
++assert.equal(output.output,facts)
++let upstream
++const route = {baseURL:"http://localhost",fetch:async () => new Response(upstream)}
++turns.transport({model:"p/m",provider:{p:{npm:"@ai-sdk/openai-compatible",options:route}}})
++async function deliver(message, stream) {
++  const h = {headers:{}}
++  await turns.headers({...call,message,model:{providerID:"p"},agent:"build"},h)
++  return (await route.fetch("unused",{...h,body:JSON.stringify({stream,messages:[{role:"user",content:question.text}]})})).text()
++}
++const complete = text => JSON.stringify({choices:[{message:{content:text},finish_reason:"stop"}],usage:{completion_tokens:8}})
++const existing = "## 结论\n\ninventory 运行 openGauss 7.0.0 RC3，当前为主库。下文详述。"
++upstream = complete(existing)
++assert.equal(await deliver(user,false),upstream)
++const text = "**根因**\n\n本次是事务阻塞。\n\ninventory 运行 openGauss 7.0.0-RC3。"
++upstream = complete(text)
++const updated = JSON.parse(await deliver(user,false))
++assert.equal(updated.choices[0].message.content,environment.sentence+"\n\n"+text)
++assert.equal(updated.usage.completion_tokens,8)
++const event = data => "data: "+JSON.stringify(data)+"\n\n"
++upstream = event({choices:[{delta:{role:"assistant"}}]}) + event({choices:[{delta:{content:"会话"}}]}) +
++  event({choices:[{delta:{content:"等待。"},finish_reason:"stop"}]}) + event({choices:[],usage:{completion_tokens:3}})+"data: [DONE]\n\n"
++const streamed = await deliver(user,true)
++assert(streamed.includes(JSON.stringify(environment.sentence+"\n\n会话")))
++assert(streamed.includes('"completion_tokens":3') && streamed.includes("等待。"))
++if (changes) {
++  upstream = JSON.stringify({choices:[{message:{tool_calls:[{}]},finish_reason:"tool_calls"}]})
++  assert.equal(await deliver(user,false),upstream)
++}
++const later = {id:"later",role:"user",agent:"build"}, next = [{type:"text",text:"下一题。"}]
++history.push({info:later,parts:next})
++turns.user(call,{message:later,parts:next})
++upstream = complete("新问题的正文。")
++assert.equal(await deliver(later,false),upstream)
++turns.render({...call,callID:"next"})
++const nextEnv = {}
++turns.shell({...call,callID:"next"},{env:nextEnv})
++assert.deepEqual(JSON.parse(nextEnv.GSDB_ENV_NAMES),{["a".repeat(64)]:["inventory"]})
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri(), kind],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_only_approved_writing_disables_reasoning_on_the_configured_flash_route():
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const call = {sessionID: "s", callID: "render"}
++const user = {id: "u", role: "user", agent: "build"}
++const turns = new DiagnosisTurns({}, "/tmp")
++turns.user(call, {message: user, parts: [{type: "text", text: "解释本次实测。"}]})
++turns.render(call)
++const env = {}
++turns.shell(call, {env})
++const text = "本次采到的事实"
++const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", sections: [text]})
++await turns.completed(call, {metadata: {exit: 0}, output: text + "\nGSDB_RENDER_WRITING " + receipt})
++const request = {messages: [{role: "user", content: "解释本次实测。"}], tools: [{}]}
++const native = {choices: [{message: {role: "assistant", content: "实际回答"}, finish_reason: "stop"}]}
++let seen
++for (const [id, model, disabled] of [["deepseek", "deepseek-flash", true], ["deepseek", "deepseek-v4-flash", true],
++                                     ["other", "deepseek-flash", false], ["deepseek", "other-model", false]]) {
++  const route = {baseURL: "http://localhost", fetch: async (_url, init) => {seen = JSON.parse(init.body); return Response.json(native)}}
++  turns.transport({model: id + "/" + model, provider: {[id]: {npm: "@ai-sdk/openai-compatible", options: route}}})
++  const original = {...request, model, thinking: {type: "enabled"}}
++  const input = {...call, agent: "build", model: {providerID: id}}
++  for (const [message, isWriting] of [[{id: "another"}, false], [user, true]]) {
++    const output = {headers: {}}
++    await turns.headers({...input, message}, output)
++    assert.deepEqual(await (await route.fetch("unused", {...output, body: JSON.stringify(original)})).json(), native)
++    assert.deepEqual(seen.thinking, {type: isWriting && disabled ? "disabled" : "enabled"})
++    assert.equal(seen.model, model)
++    assert.equal(seen.tools === undefined, isWriting)
++  }
++}
++"""
++    script = _SRC.with_name("diagnosis-turn.js").as_uri()
++    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
++                            text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_automatic_compaction_and_continuation_keep_the_original_diagnosis():
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const text = (text, extra = {}) => ({type: "text", text, ...extra})
++const user = (id, part) => ({info: {role: "user", id, agent: "build"}, parts: [part]})
++const assistant = (id, parentID, parts, info = {}) => ({info: {role: "assistant", id, parentID, agent: "build", ...info}, parts})
++const marker = {type: "compaction", auto: true}
++const proceed = text("继续处理", {synthetic: true, metadata: {compaction_continue: true}})
++const summary = {agent: "compaction", summary: true}
++const first = user("u", text("原问题"))
++const messages = [first, user("compress-1", marker), assistant("summary-1", "compress-1", [], summary),
++  user("retry-1", proceed), assistant("tool", "retry-1", [{type: "tool", callID: "call"}])]
++const turns = new DiagnosisTurns({session: {messages: async () => ({data: messages})}}, "/tmp")
++turns.user({sessionID: "s"}, {message: first.info, parts: first.parts})
++const call = {sessionID: "s", callID: "call"}
++turns.render(call)
++const env = {}
++turns.shell(call, {env})
++const answer = "确有缺证。"
++const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", markdown: answer})
++await turns.completed(call, {metadata: {exit: 0}, output: answer + "\nGSDB_RENDER_FINAL " + receipt})
++assert.equal(await turns.answer({sessionID: "s", messageID: "tool"}), answer)
++const options = {baseURL: "http://localhost", fetch: () => {throw Error("closed turn reached upstream")}}
++turns.transport({model: "p/m", provider: {p: {npm: "@ai-sdk/openai-compatible", options}}})
++async function request(id, agent = "build") {
++  const out = {headers: {}}
++  await turns.headers({sessionID: "s", message: {id}, agent, model: {providerID: "p"}}, out)
++  if (!Object.keys(out.headers).length) return
++  const response = await options.fetch("unused", {...out, body: JSON.stringify({model: "m"})})
++  return (await response.json()).choices[0].message.content
++}
++messages.push(user("compress-2", marker), assistant("summary-2", "compress-2", [], summary), user("retry-2", proceed))
++assert.equal(await request("compress-2", "compaction"), "")
++assert.equal(await request("retry-2"), answer)
++const second = user("next", text("Continue if you have next steps"))
++messages.push(second)
++turns.user({sessionID: "s"}, {message: second.info, parts: second.parts})
++assert.equal(await request("next"), undefined)
++messages.push(user("interleaved", proceed))
++assert.equal(await request("interleaved"), undefined)
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++@pytest.fixture
++def retry_protocol():
++    return r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++let now = 1000
++Date.now = () => now
++const saved = []
++const history = []
++const client = {session:{messages:async()=>({data:history})}}
++const turns = new DiagnosisTurns(client, "/tmp", pack => saved.push(pack))
++const call = {sessionID: "one", callID: "command"}
++const user = id => {
++  const info = {id,role:"user",agent:"build"}, parts=[{type:"text",text:"原问题"}]
++  turns.user(call,{message:info,parts});history.push({info,parts},{info:{id:"a-"+id,role:"assistant",parentID:id,agent:"build"},parts:[{type:"tool",callID:"command"}]})
++}
++const options = {baseURL: "http://localhost", fetch: () => { throw Error("unexpected upstream") }}
++turns.transport({model: "p/m", provider: {p: {npm: "@ai-sdk/openai-compatible", options}}})
++async function receive(kind, prefix, exit, data, body, wrong = false) {
++  turns.render(call, kind)
++  const env = {}; turns.shell(call, {env})
++  const receipt = {...data, call: wrong ? "not-this-call" : env.GSDB_RENDER_CALL}
++  const result = {metadata: {exit}, output: body + "\n" + prefix + JSON.stringify(receipt)}
++  await turns.completed(call, result)
++  return result
++}
++async function clock(deadline) {
++  return receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {ledger_id: "first", deadline_ms: deadline}, "首诊摘要")
++}
++async function retry(ledger, deadline, extra = {}) {
++  const pack = {pack_id: "pack-" + ledger, ledger_id: ledger, status: "inconclusive", degraded: true, rendered_markdown: ledger + "的已核验事实"}
++  return receive(extra.kind || "diagnose-render", "GSDB_RENDER_RETRY ", extra.exit ?? 2,
++    {ledger_id: ledger, pack_id: pack.pack_id, pack, deadline_ms: deadline, repair: "实际字段退回"}, extra.body || "实际字段退回", extra.wrong)
++}
++"""
++
++
++def test_retry_keeps_the_first_triage_deadline_and_only_publishes_the_latest_verified_fallback(retry_protocol):
++    source = retry_protocol + r"""
++user("a")
++assert.equal((await clock(46000)).output, "首诊摘要")
++await retry("first", 46000)
++await clock(55000)
++await retry("latest", 59000)
++await retry("wrong", 1, {wrong:true}); await retry("wrong", 1, {kind:"diagnose-triage"})
++await retry("wrong", 1, {exit:0}); await retry("wrong", 1, {body:"没有这条校验"})
++now = 45999
++assert.equal(await turns.final(call), undefined); assert.equal(saved.length, 0)
++now = 46000
++assert.equal(await turns.answer(call), "latest的已核验事实")
++assert.equal(await turns.answer(call), "latest的已核验事实"); assert.deepEqual(saved.map(p=>p.ledger_id), ["latest"])
++user("b")
++assert.equal(await turns.answer(call), undefined)
++await retry("pending", 50000)
++await receive("diagnose-render", "GSDB_RENDER_WRITING ", 0, {ledger_id:"b",pack_id:"success",sections:["准用事实"]}, "准用事实")
++now = 60000
++assert.deepEqual((await turns.final(call)).sections,["准用事实"]); assert.equal(saved.length,1)
++assert.equal(await turns.final({...call,sessionID:"another"}),undefined)
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_invalid_writer_delivers_only_the_current_verified_result_without_running_tools():
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const turns = new DiagnosisTurns({}, "/tmp")
++const call = {sessionID: "s", callID: "render"}, user = {id: "u", role: "user", agent: "build"}
++turns.user(call, {message: user, parts: [{type:"text", text:"查一下阻塞"}]})
++turns.render(call)
++const env = {}; turns.shell(call, {env})
++const facts = "已实测到空闲事务持锁。", fallback = facts + "请应用负责人核对该事务。"
++const receipt = {call: env.GSDB_RENDER_CALL, ledger_id:"L",pack_id:"C",sections:[facts],fallback}
++await turns.completed(call, {metadata:{exit:0},output:facts+"\nGSDB_RENDER_WRITING "+JSON.stringify(receipt)})
++let getResponse, count = 0
++const options = {baseURL:"http://localhost", fetch: async (_url, init) => {
++  count++
++  assert.equal(JSON.parse(init.body).tools, undefined)
++  return getResponse()
++}}
++turns.transport({model:"p/m",provider:{p:{npm:"@ai-sdk/openai-compatible",options}}})
++const out = {headers:{}}
++await turns.headers({...call,message:user,agent:"build",model:{providerID:"p"}},out)
++const usage = {prompt_tokens:80,completion_tokens:16}
++const literal = '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="read">'
++const sse = data => "data: "+JSON.stringify(data)+"\r\n\r\n"
++const request = stream => options.fetch("unused", {...out,body:JSON.stringify({model:"m",stream,
++  tools:[{}],messages:[{role:"user",content:"查一下阻塞"}]})})
++for (const stream of [false,true]) {
++  for (const content of ["", " \n ", literal, "我先读取相关说明。\n"+literal, "以下是实测结果。\n"+literal]) {
++    const choice = {message:{role:"assistant",content},finish_reason:"stop"}
++    const chunks = Array.from(content, ch => sse({choices:[{index:0,delta:{content:ch},finish_reason:null}]})).join("")
++      + sse({choices:[{index:0,delta:{},finish_reason:"stop"}]}) + sse({choices:[],usage}) + "data: [DONE]\r\n\r\n"
++    getResponse = () => stream ? new Response(chunks) : Response.json({choices:[choice], usage})
++    const response = await request(stream)
++    if (stream) {
++      const raw = await response.text()
++      assert(!raw.includes("DSML")); assert(raw.includes(fallback)); assert(!raw.includes("我先"))
++      assert(raw.includes('"completion_tokens":16'))
++    } else {
++      const data = await response.json()
++      assert.equal(data.choices[0].message.content, fallback); assert.deepEqual(data.usage, usage)
++    }
++  }
++}
++for (const response of [Response.json({choices:[{message:{content:"",tool_calls:[{}]},finish_reason:"tool_calls"}]}),
++                         new Response("中断的数据"), new Response(null, {status:503})]) {
++  getResponse = () => response
++  assert.equal((await (await request(false)).json()).choices[0].message.content, fallback)
++}
++getResponse = () => {throw new DOMException("取消", "AbortError")}
++await assert.rejects(request(true), {name:"AbortError"})
++assert.equal(count, 14)
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_required_diagnosis_never_treats_unverified_or_earlier_material_as_the_answer(retry_protocol):
++    source = retry_protocol + r"""
++const {MISSING_MATERIAL} = await import(new URL("./diagnosis-submission.js",process.argv[2]))
++user("a")
++const diagnosis = history[0]
++diagnosis.parts[0].text = "请诊断更新卡顿的根因。"
++turns.user(call, {message:diagnosis.info,parts:diagnosis.parts})
++await turns.required({...call,messageID:"a-a"})
++const mark = {ledger_id:"current",ledger_file:"/store/current.json",deadline_ms:46000,require_submission:true}
++await receive("diagnose-triage","GSDB_TRIAGE_CLOCK ",2,mark,"采集失败")
++await assert.rejects(turns.checkLedger(call,mark.ledger_file),/本轮首诊/)
++await receive("diagnose-triage","GSDB_TRIAGE_CLOCK ",0,mark,"含多个分支的首诊",true)
++assert.equal(await turns.answer(call),MISSING_MATERIAL)
++await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"stale",pack_id:"old",sections:["旧素材"]},"旧素材")
++assert.equal(await turns.answer(call),MISSING_MATERIAL)
++await receive("diagnose-triage","GSDB_TRIAGE_CLOCK ",0,mark,"含多个分支的首诊")
++await turns.checkLedger(call,mark.ledger_file)
++await assert.rejects(turns.checkLedger(call,"/store/old.json"),/本轮首诊/)
++const stale = await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"old",pack_id:"old",sections:["旧素材"]},"旧素材")
++assert(!stale.output.includes("旧素材"))
++await receive("diagnose-render","GSDB_RENDER_WRITING ",2,{ledger_id:"current",pack_id:"bad",sections:["伪素材"]},"伪素材")
++await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"current",pack_id:"bad",sections:["假正文"]},"没有这段话")
++assert.equal(await turns.answer(call),MISSING_MATERIAL)
++let select, requests = 0
++const route = {baseURL:"fixture",fetch:async () => {
++  requests++
++  if (select === "http") return new Response(null,{status:503})
++  const choice = select === "branch" ? {message:{tool_calls:[{type:"function",function:{name:"task",arguments:"{}"}}]},
++      finish_reason:"tool_calls"} : {message:{content:"没过证据门就宣称根因已确定"},finish_reason:"stop"}
++  return Response.json({choices:[choice]})
++}}
++turns.transport({model:"p/m",provider:{p:{npm:"@ai-sdk/openai-compatible",options:route}}})
++async function start() {
++  const out = {headers:{}}
++  await turns.headers({...call,message:{id:"a"},agent:"build",model:{providerID:"p"}},out)
++  return route.fetch("fixture",{...out,body:JSON.stringify({model:"m",tools:[{type:"function",function:{name:"task"}}],messages:[]})})
++}
++select = "branch"
++assert.equal((await (await start()).json()).choices[0].finish_reason,"tool_calls")
++select = "http"
++assert.equal((await start()).status,503)
++select = "premature"
++assert.equal((await (await start()).json()).choices[0].message.content,MISSING_MATERIAL)
++now = 46001
++const before = requests
++assert.equal((await (await start()).json()).choices[0].message.content,MISSING_MATERIAL)
++assert.equal(requests,before)
++const actual = await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"current",pack_id:"verified",sections:["本轮事实"]},"本轮事实")
++assert.equal(actual.output,"本轮事实")
++assert.deepEqual((await turns.final(call)).sections,["本轮事实"])
++user("b")
++assert.equal(await turns.final(call),undefined)
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
+diff --git a/docker/tests/test_podctl.py b/docker/tests/test_podctl.py
+index 7133293..64fe402 100644
+--- a/docker/tests/test_podctl.py
++++ b/docker/tests/test_podctl.py
+@@ -22,6 +22,6 @@ def test_render_opencode_config_uses_env_and_disables_share():
+     assert cfg["share"] == "disabled" and cfg["autoupdate"] is False
+-    assert cfg["permission"]["external_directory"] == "allow"
++    assert cfg["permission"]["external_directory"]["*"] == "deny"
+     prov = cfg["provider"]["model-service"]
+     assert prov["npm"] == "@ai-sdk/openai-compatible"
+-    assert prov["options"] == {"baseURL": "http://llm.internal/v1", "apiKey": "k"}
++    assert prov["options"] == {"baseURL": "http://127.0.0.1:4099/model", "apiKey": "credproxy"}
+     assert "qwen3-32b" in prov["models"] and cfg["model"] == "model-service/qwen3-32b"
+@@ -109,6 +109,34 @@ def test_compaction_prompt_is_opencode_builtin_verbatim_plus_chinese():
+ 
+-@pytest.mark.parametrize("role", ["runtime", "kb-import"])
+-def test_rendered_config_overrides_only_the_compaction_agent_prompt(role):
+-    cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE=role))
+-    assert cfg["agent"] == {"compaction": {"prompt": podctl.COMPACTION_PROMPT}}   # 别的代理、别的字段都不动
++def test_rendered_config_agent_section_by_role():
++    kb_cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE="kb-import"))
++    assert kb_cfg["agent"] == {
++        "compaction": {"prompt": podctl.COMPACTION_PROMPT},
++        "general": {"disable": True},
++        "explore": {"disable": True},
++    }
++    assert kb_cfg["permission"]["task"] == "deny"
++
++    rt_cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE="runtime"))
++    assert set(rt_cfg["agent"]) == {"compaction", "general", "explore", podctl.SUBAGENT_WORKER_NAME}
++    assert rt_cfg["agent"]["compaction"] == {"prompt": podctl.COMPACTION_PROMPT}
++    assert rt_cfg["agent"]["general"] == {"disable": True}
++    assert rt_cfg["agent"]["explore"] == {"disable": True}
++    worker = rt_cfg["agent"][podctl.SUBAGENT_WORKER_NAME]
++    assert worker["mode"] == "subagent"
++    assert worker["steps"] == podctl.SUBAGENT_WORKER_STEPS
++    assert worker["permission"] == dict(rt_cfg["permission"], task="deny")
++    for name in ("edit", "webfetch", "websearch", "task"):
++        assert worker["permission"][name] == "deny"
++    assert "≤1 KB" in worker["prompt"]
++    assert rt_cfg["permission"]["task"] == {"*": "deny", "gsdb-worker": "allow"}
++
++
++def test_fanout_max_zero_disables_subagent_and_task_permission():
++    cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE="runtime", GSDB_FANOUT_MAX="0"))
++    assert cfg["agent"] == {
++        "compaction": {"prompt": podctl.COMPACTION_PROMPT},
++        "general": {"disable": True},
++        "explore": {"disable": True},
++    }
++    assert cfg["permission"]["task"] == "deny"
+ 
+@@ -390,3 +418,5 @@ def test_permissions_by_role():
+         assert p["skill"] == {"*": "deny", "gaussdb-*": "allow"}
+-        assert p["external_directory"] == "allow" and p["read"] == "allow"
++        assert p["external_directory"]["*"] == "deny"
++        assert isinstance(p["read"], dict) and p["read"]["*"] == "allow"
++        assert p["read"]["*opencode.json*"] == "deny" and p["read"]["*/proc/*"] == "deny"
+         assert p["bash"] == run["bash"]
+@@ -414,2 +444,11 @@ def _opencode_decides(rules: dict, command: str) -> str:
+ 
++def _shell_verdict(cmd, **env):
++    # 只编译权限决策，不执行命令。
++    try:
++        podctl.toolscope.Scope({"GSDB_REPORTS_DIR": "/data/reports", **env}).shell(cmd)
++        return "allow"
++    except (ValueError, OSError):
++        return "deny"
++
++
+ _SKILLS = "/data/config/opencode/skills"
+@@ -441,3 +480,3 @@ _SKILLS = "/data/config/opencode/skills"
+ def test_bash_allows_skill_scripts_and_read_only_commands(cmd):
+-    assert _opencode_decides(podctl.opencode_permissions({})["bash"], cmd) == "allow", cmd
++    assert _shell_verdict(cmd) == "allow", cmd
+ 
+@@ -467,3 +506,3 @@ def test_bash_allows_skill_scripts_and_read_only_commands(cmd):
+ def test_bash_denies_env_reads_writes_and_anything_else(cmd):
+-    assert _opencode_decides(podctl.opencode_permissions({})["bash"], cmd) == "deny", cmd
++    assert _shell_verdict(cmd) == "deny", cmd
+ 
+@@ -481,4 +520,3 @@ _BODY = "select * from t where a > 5 and b >= 6 and c <> 7 and d->>'k' = 'v'"
+ def _all_allowed(segments) -> bool:
+-    rules = podctl.opencode_permissions({})["bash"]
+-    return all(_opencode_decides(rules, s) == "allow" for s in segments)
++    return all(_shell_verdict(s) == "allow" for s in segments)
+ 
+@@ -507,3 +545,4 @@ def _all_allowed(segments) -> bool:
+ ])
+-def test_heredoc_body_with_gt_reaches_skill_scripts(segments):
++def test_heredoc_body_with_gt_reaches_skill_scripts(segments, monkeypatch):
++    monkeypatch.setattr(podctl.toolscope.os, "getuid", lambda: 1000)
+     assert _all_allowed(segments), segments
+@@ -561,6 +600,16 @@ def test_heredoc_rules_come_last_and_cover_only_python3_skill_scripts():
+     assert all(rules[k] == "deny" for k in tail)
+-    heredoc_allow = [k for k in keys if "\n" in k]
+-    assert heredoc_allow and all(k.startswith("python3 ") and "/gaussdb-*" in k for k in heredoc_allow)
+-    assert all(rules[k] == "allow" for k in heredoc_allow)
+-    assert keys.index(heredoc_allow[0]) > keys.index("*>*>*")        # 在「再拒漏洞」之后,才盖得过它
++    heredocs = [k for k in keys if "\n" in k]
++    assert heredocs and all(k.startswith("python3 ") and ("/gaussdb-*" in k or
++                            "/gaussdb-diagnose/scripts/diagnose.py" in k and "<<'QUESTION'" in k) for k in heredocs)
++    assert all(rules[k] == "allow" for k in heredocs)
++    assert keys.index(heredocs[0]) > keys.index("*>*>*")
++    sql = "select 8 > 3"
++    block = " <<'SQL'\n" + sql + "\nSQL"
++    scope = podctl.toolscope.Scope({})
++    program = scope.shell(_SQLTUNE + block)
++    assert program.startswith("/usr/local/bin/python3 -E -s /opt/agent/config/opencode/skills/")
++    assert program.endswith(block)
++    for header in (_SQLTUNE.replace("python3", "python", 1), "python3 /workspace/search_docs.py", "cat"):
++        with pytest.raises(podctl.toolscope.ScopeError):
++            scope.shell(header + block)
+ 
+@@ -579,4 +628,4 @@ def test_skill_path_follows_xdg_config_home():
+     rules = podctl.opencode_permissions({"XDG_CONFIG_HOME": "/pool/cfg/"})["bash"]
+-    assert _opencode_decides(rules, "python3 /pool/cfg/opencode/skills/gaussdb-a/scripts/a.py") == "allow"
+-    assert _opencode_decides(rules, "python3 %s/gaussdb-a/scripts/a.py" % _SKILLS) == "deny"
++    assert _shell_verdict("python3 /pool/cfg/opencode/skills/gaussdb-a/scripts/a.py", XDG_CONFIG_HOME="/pool/cfg") == "allow"
++    assert _shell_verdict("python3 %s/gaussdb-a/scripts/a.py" % _SKILLS, XDG_CONFIG_HOME="/pool/cfg") == "deny"
+     assert list(rules)[0] == "*"                       # 先全拒:最后一条匹配的生效
+diff --git a/docker/tests/test_podctl_permissions_units.py b/docker/tests/test_podctl_permissions_units.py
+new file mode 100644
+index 0000000..19724a7
+--- /dev/null
++++ b/docker/tests/test_podctl_permissions_units.py
+@@ -0,0 +1,220 @@
++"""容器工具权限与路径收紧规则的单元测试。"""
++from __future__ import annotations
++
++import json
++import os
++import pathlib
++import re
++import subprocess
++import sys
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++
++import podctl  # noqa: E402
++
++
++def _eval_glob_rules(rules: dict, target: str) -> str:
++    """按 opencode 的通配顺序(最后一条匹配生效)求值权限表。"""
++    verdict = "ask"
++    target = target.replace("\\", "/")
++    for pat, action in rules.items():
++        pat = pat.replace("\\", "/")
++        rx = "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in pat)
++        if pat.endswith(" *"):
++            rx = rx[:-len(re.escape(" ") + ".*")] + "( .*)?"
++        if re.fullmatch(rx, target, re.S):
++            verdict = action
++    return verdict
++
++
++@pytest.mark.parametrize("cmd", [
++    "sort", "sort -r", "sort -n", "sort -u", "sort -rn", "sort -nr",
++    "sort -k 2", "sort -rn -k 2", "sort -t , -k 2 -rn",
++    "uniq", "uniq -c", "uniq -d", "uniq -u", "uniq -i", "uniq -ci",
++    "date", "date -u", "date -I", "date -Iseconds", "date +%Y-%m-%d", "date -u +%Y-%m-%dT%H:%M:%SZ",
++    "python3 /data/config/opencode/skills/gaussdb-login/scripts/login.py --list",
++    "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py triage --session s1",
++    'python3 "${GSDB_SKILLS_DIR}/gaussdb-explain/scripts/explain.py" --sql-stdin 2>&1',
++])
++def test_bash_allows_safe_restricted_read_only_and_skill_scripts(cmd):
++    assert podctl.toolscope.Scope({}).shell(cmd)
++
++
++@pytest.mark.parametrize("cmd", [
++    # sort 非只读参数
++    "sort -o /tmp/out.txt",
++    "sort -o/tmp/out.txt",
++    "sort -uo /tmp/out.txt",
++    "sort --output=/tmp/out.txt",
++    "sort --output /tmp/out.txt",
++    "sort --compress-program=sh -S 1",
++    "sort -T /tmp /etc/hostname",
++    # uniq 文件输出参数
++    "uniq - /tmp/out.txt",
++    "uniq /etc/hostname /tmp/out.txt",
++    "uniq -c /etc/hostname /tmp/out.txt",
++    # date 非只读或读文件参数
++    "date -s 2026-01-01",
++    "date --set=2026-01-01",
++    "date -u -s 2026-01-01",
++    "date +%s -s 2026-01-01",
++    "date -f /etc/hostname",
++    "date +%s -f /etc/hostname",
++    "date --file=/etc/hostname",
++    # 已移出白名单的命令
++    "ps", "ps -ef", "ps eww", "ps auxe",
++    "tree", "tree -o /tmp/out.txt",
++    # 非技能脚本目录路径
++    "python3 $GSDB_SKILLS_DIR/gaussdb-custom.py",
++    "python3 /data/config/opencode/skills/gaussdb-login/extra.py",
++    "python3 /tmp/gaussdb-login/scripts/login.py",
++    # 敏感配置文件路径
++    "cat /data/oc/opencode.json",
++    "head -50 /tmp/oc/opencode.json",
++    "grep apiKey /data/oc/opencode.json",
++    "cat /data/oc/other",
++    "cat /nas/me/gdaa/key",
++    "cat /nas/me/gdaa/credentials/a.enc",
++    # find 写/执行参数
++    "find /tmp -fprintf /tmp/a.txt '%p'",
++    "find /tmp -fls /tmp/a.txt",
++    "find /tmp -okdir id ;",
++    "find /tmp -execdir id ;",
++])
++def test_bash_denies_non_readonly_flags_and_sensitive_paths(cmd):
++    with pytest.raises(ValueError):
++        podctl.toolscope.Scope({}).shell(cmd)
++
++
++@pytest.mark.parametrize("path,want", [
++    ("/data/oc/opencode.json", "deny"),
++    ("/tmp/oc/opencode.json", "deny"),
++    ("/data/oc/runtime.cfg", "deny"),
++    ("/proc/1/environ", "deny"),
++    ("/nas/me/gdaa/key", "deny"),
++    ("/nas/me/gdaa/credentials/c1", "deny"),
++    ("/nas/kb/cases/case1.md", "allow"),
++    ("/workspace/docs/spec.md", "allow"),
++])
++def test_read_permission_blocks_sensitive_files_and_allows_kb(path, want):
++    rules = podctl.opencode_permissions({"AGENT_ROLE": "runtime"})["read"]
++    assert _eval_glob_rules(rules, path) == want, path
++
++
++def test_config_beside_installed_skills_allows_read_only_discovery_and_image_execution(tmp_path):
++    config = tmp_path / "config" / "opencode"
++    config.mkdir(parents=True)
++    env = {"XDG_CONFIG_HOME": str(config.parent), "OPENCODE_CONFIG": str(config / "opencode.json"),
++           "WORKSPACE": str(tmp_path), "AGENT_ROLE": "kb-import"}
++    scope = podctl.toolscope.Scope(env)
++    relative = pathlib.Path("gaussdb-wdr/scripts/wdr.py")
++    discovery = config / "skills" / relative
++    installed = podctl.toolscope.IMAGE_SKILLS / relative
++    assert scope.path(discovery) == discovery
++    assert scope.skill(str(discovery)) == scope.skill(str(installed)) == installed
++    assert _eval_glob_rules(podctl.opencode_permissions(env)["bash"], "python3 %s render --help" % installed) == "allow"
++    for private in (config, config / "opencode.json", config / "plugins"):
++        with pytest.raises(podctl.toolscope.ScopeError):
++            scope.path(private)
++    with pytest.raises(podctl.toolscope.ScopeError):
++        scope.path(discovery, write=True)
++
++
++@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
++def test_only_a_single_installed_diagnosis_render_gets_a_completion_receipt(root):
++    scope = podctl.toolscope.Scope({})
++    script = root + "/gaussdb-diagnose/scripts/diagnose.py"
++    for suffix in ("render --help", "--session handle render --help", "--session=handle render --help"):
++        assert scope.shell(f"python3 {script} {suffix}", classify=True) == "diagnose-render"
++    for command in (f"python3 {script} trace", f"python3 {script} render --help | wc -l", "echo GSDB_RENDER_FINAL"):
++        assert scope.shell(command, classify=True) == ""
++    changes = f"python3 {root}/gaussdb-changes/scripts/changes.py --hours 24"
++    assert scope.shell(changes, classify=True) == "changes-environment"
++    assert scope.shell(changes + " | wc -l", classify=True) == ""
++
++
++@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
++def test_diagnose_triage_accepts_the_documented_literal_question(root):
++    script = root + "/gaussdb-diagnose/scripts/diagnose.py"
++    block = " <<'QUESTION'\n查询 a > 5 的原因\nQUESTION"
++    header = "python3 %s triage --session fixture --query-stdin" % script
++    scope = podctl.toolscope.Scope({})
++    for active in (header, header.replace("triage --session fixture", "--session fixture triage")):
++        assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], active + block) == "allow"
++        assert scope.shell(active + block).endswith(block)
++        assert scope.shell(active + block, classify=True) == "diagnose-triage"
++    for other in (header.replace(" --query-stdin", ""), header.replace(" triage ", " render ")):
++        with pytest.raises(podctl.toolscope.ScopeError):
++            scope.shell(other + block)
++
++
++def test_readonly_env_script_locks_skill_and_rootspec_vars():
++    """验证 BASH_ENV 锁定脚本可将路径变量设为只读,禁止子 shell 改写。"""
++    script = _ROOT / "docker" / "readonly-env.sh"
++    assert script.is_file()
++    env = {
++        "PATH": "/usr/bin:/bin",
++        "GSDB_SKILLS_DIR": "/data/config/opencode/skills",
++        "GSDB_ROOTSPEC_HOME": "/workspace",
++        "OPENCODE_CONFIG": "/data/oc/opencode.json",
++        "BASH_ENV": str(script),
++    }
++    p1 = subprocess.run(
++        ["bash", "-c", "export GSDB_SKILLS_DIR=/tmp 2>/dev/null; echo $GSDB_SKILLS_DIR"],
++        env=env, capture_output=True, text=True, timeout=10,
++    )
++    assert "/tmp" not in p1.stdout
++    assert p1.stdout.strip() in ("", "/data/config/opencode/skills")
++    p2 = subprocess.run(
++        ["bash", "-c", "GSDB_ROOTSPEC_HOME=/tmp 2>/dev/null; echo $GSDB_ROOTSPEC_HOME"],
++        env=env, capture_output=True, text=True, timeout=10,
++    )
++    assert "/tmp" not in p2.stdout
++    assert p2.stdout.strip() in ("", "/workspace")
++    p3 = subprocess.run(
++        ["bash", "-c", "echo $GSDB_SKILLS_DIR; echo $GSDB_ROOTSPEC_HOME"],
++        env=env, capture_output=True, text=True, timeout=10,
++    )
++    assert p3.returncode == 0
++    assert [ln.strip() for ln in p3.stdout.splitlines() if ln.strip()] == [
++        "/data/config/opencode/skills", "/workspace",
++    ]
++    # 验证各启动路径均挂载了 BASH_ENV
++    assert "BASH_ENV=/opt/agent/readonly-env.sh" in (_ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
++    assert "readonly-env.sh" in (_ROOT / "docker" / "poolrun.py").read_text(encoding="utf-8")
++    assert "readonly-env.sh" in (_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
++    assert "readonly-env.sh" in (_ROOT / "eval" / "harbor" / "env" / "Dockerfile").read_text(encoding="utf-8")
++
++
++@pytest.mark.parametrize(("upstream", "model", "name", "proxy", "expected"), [
++    ("https://api.deepseek.com/v1", "deepseek-flash", None, None, "deepseek"),
++    ("https://api.deepseek.com:443/v1", "deepseek-v4-flash", None, None, "deepseek"),
++    ("https://api.deepseek.com/v1", "deepseek-flash", "company", None, "company"),
++    ("https://custom.invalid/v1", "deepseek-flash", None, None, "model-service"),
++    ("https://api.deepseek.com/v1", "other", None, None, "model-service"),
++    ("http://api.deepseek.com/v1", "deepseek-flash", None, None, "model-service"),
++    ("https://api.deepseek.com/v1", "deepseek-flash", None, "http://127.0.0.1:1/v1", "model-service"),
++    ("https://api.deepseek.com/v1", "deepseek-flash", "deepseek", "http://127.0.0.1:1/v1", "deepseek"),
++])
++def test_model_broker_publishes_only_the_known_upstream_identity(upstream, model, name, proxy, expected):
++    env = {"PATH": os.defpath, "MODEL_ID": model, "MODEL_BASE_URL": upstream, "MODEL_API_KEY": "offline-fixture"}
++    if name:
++        env["MODEL_PROVIDER_NAME"] = name
++    if proxy:
++        env["MODEL_PROXY_URL"] = proxy
++    child = """
++import json, os, sys
++sys.path.insert(0, sys.argv[1])
++import podctl
++assert 'MODEL_BASE_URL' not in os.environ and 'MODEL_API_KEY' not in os.environ
++print(json.dumps(podctl.render_opencode_config(os.environ)['model']))
++"""
++    docker = _ROOT / "docker"
++    process = subprocess.run([sys.executable, str(docker / "modelbroker.py"), "--harbor-job",
++                              sys.executable, "-c", child, str(docker)],
++                             env=env, text=True, capture_output=True, timeout=8)
++    assert process.returncode == 0, process.stderr
++    assert json.loads(process.stdout) == f"{expected}/{model}"
+diff --git a/docker/tests/test_poolsteward_units.py b/docker/tests/test_poolsteward_units.py
+index 9fe1260..5e25de7 100644
+--- a/docker/tests/test_poolsteward_units.py
++++ b/docker/tests/test_poolsteward_units.py
+@@ -979 +979,33 @@ def test_config_from_env():
+             poolsteward.Config.from_env(bad)
++
++
++def test_slot_readiness_contacts_only_its_assigned_service(monkeypatch):
++    from types import SimpleNamespace
++    received = []
++
++    class LocalHealth(http.server.BaseHTTPRequestHandler):
++        def do_GET(self):
++            received.append((self.path, self.headers.get("Authorization")))
++            self.send_response(302 if self.path == "/global/health" else 200)
++            self.send_header("Location", "/unexpected")
++            self.end_headers()
++
++        def log_message(self, *args):
++            pass
++
++    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalHealth) as server:
++        th = threading.Thread(target=server.serve_forever, daemon=True)
++        th.start()
++        port = server.server_port
++        slot = SimpleNamespace(ports=(port, 0), s=SimpleNamespace(host="127.0.0.1"))
++        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
++        monkeypatch.setenv("no_proxy", "")
++        monkeypatch.setenv("NO_PROXY", "")
++        try:
++            assert not poolslot.Slot._http_ok(slot, port, "local-test")
++            slot.ports = (0, port)
++            assert poolslot.Slot._http_ok(slot, port, "local-test")
++        finally:
++            server.shutdown()
++            th.join()
++    assert received == [("/global/health", "local-test"), ("/whoami.json", "local-test")]
+diff --git a/docker/toolscope.py b/docker/toolscope.py
+new file mode 100755
+index 0000000..078746f
+--- /dev/null
++++ b/docker/toolscope.py
+@@ -0,0 +1,436 @@
++#!/usr/local/bin/python3 -I
++"""模型工具的文件作用域。shell 只运行受信技能和受限只读命令；参数从不作为 shell 程序执行。"""
++from __future__ import annotations
++
++import os
++from pathlib import Path
++import re
++import shlex
++import sys
++
++
++IMAGE_SKILLS = Path("/opt/agent/config/opencode/skills")
++TOOL_SHELL = "/opt/agent/toolscope.py"
++VARS = ("GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME", "GSDB_KB_DIR", "GSDB_KB_INBOX", "GSDB_REPORTS_DIR", "WORKSPACE")
++DOCS_DEFAULT = "/workspace"
++FILE_FLAGS = {
++    "cat": "bEnsTtv", "ls": "1aAdFhiltSr", "head": "nqc", "tail": "nqc", "wc": "clmwL",
++    "du": "ahksm", "df": "hikmPT", "stat": "", "file": "bi", "realpath": "e", "basename": "", "dirname": "",
++    "diff": "qu", "cd": "", "cut": "", "grep": "EFinHhirsvwxc", "find": "",
++}
++RELATIVE = re.compile(r"\$(?:\{([A-Z_]+)\}|([A-Z_]+))(?=/|$)")
++ENTRY = re.compile(r"gaussdb-[a-z0-9-]+/scripts/[a-zA-Z0-9_]+\.py\Z")
++LEDGER = re.compile(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\.json\Z")
++REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)\s*$")
++
++
++ROOTSPEC_SEARCH = "/workspace/search_docs.py"     # 镜像里的根规范检索脚本(知识库不可用或查不到时用)
++DIAGNOSE_ENTRY = "gaussdb-diagnose/scripts/diagnose.py"
++# 根提示词里写环境变量(由 shell 展开),opencode 按命令原文匹配规则,变量写法与固定路径均限定到技能脚本目录。
++# 运行时通过 BASH_ENV 锁定上述路径变量为只读。
++SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
++
++
++_PY = ("python3", "python")
++
++
++def _var_forms(var: str) -> tuple:
++    return ("$%s" % var, "${%s}" % var, '"$%s' % var, '"${%s}' % var)
++
++
++# 纯只读命令(支持常规参数,受下方敏感路径与重定向规则约束)
++_READ_ONLY_COMMANDS = (
++    "cat", "grep", "head", "tail", "ls", "wc", "cut", "echo", "pwd",
++    "df", "du", "free", "find", "cd", "stat", "file", "realpath", "basename",
++    "dirname", "which", "diff", "true",
++)
++# 收紧只读命令的放行规则:对含输出文件或环境变更选项的命令仅放行安全的标准输入/只读形式
++_RESTRICTED_READ_ONLY = (
++    "sort", "sort -r", "sort -n", "sort -u", "sort -h",
++    "sort -rn", "sort -nr", "sort -ru", "sort -ur", "sort -nu", "sort -un",
++    "sort -rnu", "sort -nru", "sort -hr", "sort -rh",
++    "sort -k ?", "sort -k?", "sort -k ?,?",
++    "sort -rn -k ?", "sort -nr -k ?", "sort -n -k ?", "sort -r -k ?",
++    "sort -rn -k?", "sort -nr -k?", "sort -n -k?", "sort -r -k?",
++    "sort -k ? -n", "sort -k ? -rn", "sort -t ? -k ?", "sort -t ? -k ? -rn", "sort -t ? -k ? -nr",
++    "uniq", "uniq -c", "uniq -d", "uniq -u", "uniq -i",
++    "uniq -ci", "uniq -ic", "uniq -cd", "uniq -cu", "uniq -c -i", "uniq -i -c",
++    "date", "date -u", "date -I", "date -I*", "date +*", "date -u +*",
++)
++# 无害的重定向后缀:丢弃输出或把错误并进标准输出。只给放行过的命令补这几种结尾;一条命令里有两个以上 `>` 一律拒。
++_SAFE_REDIRECTS = ("2>/dev/null", "2> /dev/null", "2>&1", ">/dev/null", "> /dev/null")
++_BASH_SENSITIVE_DENY = (
++    "*/proc/*", "*environ*", "*opencode.json*", "*/data/oc/*", "*/gdaa/key*", "*/credentials/*",
++)
++_BASH_DENY_FINAL = (
++    "*>*>*",            # 多个重定向一律拒
++    "*/../../*",        # 限制多层目录穿越
++) + _BASH_SENSITIVE_DENY + (
++    # 收紧 find 与 date 的非只读参数
++    "find *-exec*", "find *-execdir*", "find *-ok*", "find *-delete*", "find *-fprint*", "find *-fls*",
++    "date *-s*", "date *--set*", "date *-f*", "date *--file*",
++    # 拒绝环境导出与查看命令
++    "env", "env *", "printenv", "printenv *", "set", "set *", "export", "export *", "declare *",
++)
++# heredoc 交给技能脚本(2026-12-01,v1.5.5)。只给 python3 技能脚本放行加引号的标记与安全结尾。
++_HEREDOC_MARKS = ("SQL", "JSON", "EOF")
++_HEREDOC_TAILS = ("", " 2>&1", " 2>/dev/null")
++# heredoc 命令行(标记之前)里出现重定向、多层目录穿越或敏感路径时一律拒
++_HEREDOC_HEADER_DENY = ("*>*", "*/../../*") + _BASH_SENSITIVE_DENY
++
++
++def _skill_script_patterns(skills: str) -> list:
++    """固定技能脚本目录放行路径(gaussdb-*/scripts/*.py),区分无引号与双引号变量写法。"""
++    unquoted = (skills, str(IMAGE_SKILLS)) + _var_forms(SKILLS_VAR)[:2]
++    quoted = _var_forms(SKILLS_VAR)[2:]
++    out = []
++    for py in _PY:
++        for d in unquoted:
++            base = "%s %s/gaussdb-*/scripts/*.py" % (py, d)
++            out.extend((base, base + " *"))
++        for d in quoted:
++            base = '%s %s/gaussdb-*/scripts/*.py"' % (py, d)
++            out.extend((base, base + " *"))
++    return out
++
++
++def _heredoc_rules(skill_cmds) -> list:
++    """技能脚本接加引号 heredoc 的放行,以及把命令行上的重定向、越界与敏感路径拒回去的规则;按顺序追加在全部规则最后。"""
++    rules = [("%s <<'%s'%s\n*\n%s" % (cmd, mark, tail, mark), "allow")
++             for cmd in skill_cmds if cmd.startswith("python3 ")
++             for mark in _HEREDOC_MARKS for tail in _HEREDOC_TAILS]
++    for cmd in skill_cmds:
++        if cmd.startswith("python3 ") and not cmd.endswith(" *"):
++            entry = cmd.replace("gaussdb-*/scripts/*.py", DIAGNOSE_ENTRY)
++            rules.extend(("%s *triage *--query-stdin* <<'QUESTION'%s\n*\nQUESTION" % (entry, tail), "allow")
++                         for tail in _HEREDOC_TAILS)
++    return rules + [(pat + "<<'*", "deny") for pat in _HEREDOC_HEADER_DENY]
++
++
++def bash_permissions(skills: str) -> dict:
++    skill_cmds = _skill_script_patterns(skills)
++    allowed = list(skill_cmds)
++    search = [ROOTSPEC_SEARCH] + ["%s/search_docs.py" % v for v in _var_forms(ROOTSPEC_VAR)[:2]] \
++        + ['%s/search_docs.py"' % v for v in _var_forms(ROOTSPEC_VAR)[2:]]
++    allowed += ["%s %s" % (py, s) + tail for py in _PY for s in search for tail in ("", " *")]   # 根规范检索
++    allowed += [p for cmd in _READ_ONLY_COMMANDS for p in (cmd, cmd + " *")]
++    allowed += list(_RESTRICTED_READ_ONLY)
++    bash: dict[str, str] = {"*": "deny"}
++    bash.update((p, "allow") for p in allowed)
++    bash["*>*"] = "deny"
++    bash.update((p + suffix, "allow") for p in allowed if p.endswith("*") for suffix in _SAFE_REDIRECTS)
++    bash.update((p, "deny") for p in _BASH_DENY_FINAL)
++    bash.update(_heredoc_rules(skill_cmds))
++    return bash
++
++
++class ScopeError(ValueError):
++    pass
++
++
++def skills_dir(env):
++    return (env.get("XDG_CONFIG_HOME") or "/data/config").rstrip("/") + "/opencode/skills"
++
++
++def directories(env):
++    state = Path(env.get("STATE_LOCAL") or "/data/state")
++    nas = Path(env.get("NAS_ME") or "/nas/me")
++    kb = Path(env.get("GSDB_KB_DIR") or env.get("NAS_KB") or "/nas/kb")
++    return {
++        "WORKSPACE": Path(env.get("WORKSPACE") or state / "workspace"),
++        "GSDB_KB_DIR": kb, "GSDB_KB_INBOX": Path(env.get("GSDB_KB_INBOX") or kb / "inbox/uploads"),
++        "GSDB_REPORTS_DIR": Path(env.get("GSDB_REPORTS_DIR") or nas / "reports"),
++        "GSDB_SKILLS_DIR": Path(skills_dir(env)),
++        "GSDB_ROOTSPEC_HOME": Path(env.get("GSDB_ROOTSPEC_HOME") or DOCS_DEFAULT),
++    }
++
++
++def read_roots(paths):
++    return (paths["WORKSPACE"], paths["GSDB_KB_DIR"], paths["GSDB_KB_INBOX"], paths["GSDB_REPORTS_DIR"],
++            paths["GSDB_SKILLS_DIR"], IMAGE_SKILLS, paths["GSDB_ROOTSPEC_HOME"] / "docs")
++
++
++_SENSITIVE_PATH_DENY = (
++    "*/proc", "*/proc/*", "*environ*", "*opencode.json*", "*/oc", "*/oc/*",
++    "*/gdaa", "*/gdaa/*", "*/credentials", "*/credentials/*",
++)
++
++
++def permissions(env, *, writable, worker):
++    paths = directories(env)
++    ext = {"*": "deny"}
++    # read 匹配相对工作树的文件名；grep/glob 匹配表达式。实际路径统一经 tool-scope 核验。
++    read = {"*": "allow", "/*": "deny", "..": "deny", "../*": "deny"}
++    for root in read_roots(paths):
++        for path in (str(root), os.path.relpath(root, paths["WORKSPACE"])):
++            read.update({path: "allow", path + "/*": "allow"})
++        ext.update({str(root): "allow", str(root) + "/*": "allow"})
++    denied = dict.fromkeys(_SENSITIVE_PATH_DENY, "deny")
++    ext.update(denied)
++    read.update(denied)
++    task = {"*": "deny", worker: "allow"} if worker else "deny"
++    return {
++        "edit": "allow" if writable else "deny",
++        "webfetch": "deny", "websearch": "deny",
++        "skill": {"*": "deny", "gaussdb-*": "allow"}, "task": task,
++        "read": read, "list": dict(read), "grep": {"*": "allow", **denied}, "glob": {"*": "allow", **denied},
++        "external_directory": ext, "bash": bash_permissions(str(paths["GSDB_SKILLS_DIR"])),
++    }
++
++
++def _inside(path, root):
++    return path == root or root in path.parents
++
++
++def protected(path, env):
++    config = Path(env.get("OPENCODE_CONFIG") or "/data/oc/opencode.json").resolve()
++    discovery = directories(env)["GSDB_SKILLS_DIR"].resolve()
++    if _inside(path, config.parent) and not (discovery.parent == config.parent and _inside(path, discovery)):
++        return True
++    private = (Path("/proc"), Path(env.get("GSDB_HOME") or "/nas/me/gdaa").resolve(),
++               Path("/run/credproxy"), Path("/run/sandbox"), Path("/run/gsdb"), Path("/var/run/secrets"))
++    return (any(_inside(path, item) for item in private)
++            or any(p in (".opencode", ".git") or p in ("opencode.json", "opencode.jsonc") for p in path.parts))
++
++
++class Scope:
++    def __init__(self, env, workdir=None):
++        self.env = env
++        self.paths = directories(env)
++        self.roots = tuple(root.resolve() for root in read_roots(self.paths))
++        self.workdir = self.paths["WORKSPACE"].resolve()
++        if workdir:
++            self.workdir = self.path(workdir)
++
++    def path(self, raw, *, write=False, evidence=""):
++        name = str(raw)
++        match = RELATIVE.match(name)
++        if match:
++            key = match.group(1) or match.group(2)
++            if key not in self.paths:
++                raise ScopeError("目录变量未授权")
++            name = str(self.paths[key]) + name[match.end():]
++        path = (self.workdir / name).resolve()
++        if evidence:
++            stores = [Path(self.env.get("GSDB_HOME") or "/nas/me/gdaa") / evidence]
++            if evidence == "wdr-evidence":
++                stores.append(Path("/tmp") / ("gsdb-wdr-evidence-%d" % os.getuid()))
++            for store in stores:
++                store = store.parent.resolve() / store.name
++                if path.is_relative_to(store) and LEDGER.fullmatch(str(path.relative_to(store))):
++                    return path
++        roots = self.roots
++        if write:
++            if self.env.get("AGENT_ROLE") != "kb-import":
++                raise ScopeError("诊断角色只读")
++            if _inside(path, self.paths["GSDB_SKILLS_DIR"].resolve()) or _inside(path, IMAGE_SKILLS):
++                raise ScopeError("预置技能只读")
++            roots = tuple(self.paths[k].resolve() for k in ("WORKSPACE", "GSDB_KB_DIR", "GSDB_KB_INBOX"))
++        if protected(path, self.env) or not any(_inside(path, root) for root in roots):
++            raise ScopeError("路径超出授权目录")
++        return path
++
++    def skill(self, raw):
++        if raw in (str(self.paths["GSDB_ROOTSPEC_HOME"] / "search_docs.py"), "$GSDB_ROOTSPEC_HOME/search_docs.py",
++                    "${GSDB_ROOTSPEC_HOME}/search_docs.py"):
++            return self.paths["GSDB_ROOTSPEC_HOME"] / "search_docs.py"
++        # 技能入口只从镜像执行。用户态的技能目录是 opencode 的发现/展示目录。
++        base = self.paths["GSDB_SKILLS_DIR"].resolve()
++        image_path = Path(raw)
++        if image_path.is_absolute() and image_path.is_relative_to(IMAGE_SKILLS):
++            script = image_path.resolve()
++            base = IMAGE_SKILLS
++        else:
++            script = self.path(raw)
++        if not script.is_relative_to(base):
++            raise ScopeError("只允许预置技能入口")
++        relative = str(script.relative_to(base))
++        if not ENTRY.fullmatch(relative):
++            raise ScopeError("只允许预置技能入口")
++        return IMAGE_SKILLS / relative
++
++    def skill_args(self, script, args):
++        checked = []
++        last = ""
++        for arg in args:
++            if arg == "environ":
++                raise ScopeError("进程环境不在工具作用域内")
++            option, sep, val = arg.partition("=") if arg.startswith("--") else ("", "", arg)
++            value = val if sep else arg
++            # SQL/JSON 正文通过引号或标准输入传递。路径参数保留工作区内的相对写法。
++            filearg = (value.startswith(("/", "./", "../", "$", "~")) or "/" in value and not any(c.isspace() for c in value)
++                       or value and not value.startswith("-") and (self.workdir / value).is_symlink())
++            if filearg:
++                flag = option if sep else last
++                evidence = "evidence" if flag == "--ledger" else ""
++                if flag == "--evidence" and script.name == "wdr.py":
++                    evidence = "wdr-evidence"
++                value = str(self.path(value, evidence=evidence))
++                arg = option + "=" + value if sep else value
++            checked.append(arg)
++            last = arg
++        return checked
++
++    def command(self, words):
++        name, args = words[0], words[1:]
++        if name in ("python3", "python") and args:
++            script = self.skill(args[0])
++            return ["/usr/local/bin/python3", "-E", "-s", str(script), *self.skill_args(script, args[1:])]
++        if name in ("true", "pwd", "free") and not args:
++            return [name]
++        if name == "echo":
++            return [name, *(str(self.paths[a[1:]]) if a.startswith("$") and a[1:] in VARS else a for a in args)]
++        if name == "which" and args in (["python"], ["python3"]):
++            return [name, *args]
++        if name == "date" and all(a in ("-u", "-I", "-Iseconds") or a.startswith("+") for a in args):
++            return [name, *args]
++        if name in ("sort", "uniq", "cut"):
++            grammar = {"sort": r"(?:-[rnuh]+|-k[0-9]+(?:,[0-9]+)?|-k [0-9]+(?:,[0-9]+)?|-t .)(?: |$)",
++                       "uniq": r"-[cdui]+(?: |$)", "cut": r"(?:-[fcb] ?[0-9,-]+|-d .)(?: |$)"}[name]
++            if re.fullmatch("(?:" + grammar + ")*", " ".join(args)):
++                return [name, *args]
++            raise ScopeError("只允许标准输入与只读选项")
++        if name not in FILE_FLAGS:
++            raise ScopeError("命令未授权")
++        return self.file_command(name, args)
++
++    def file_command(self, name, args):
++        out = [name]
++        pattern = name == "grep"
++        value_for = ""
++        for arg in args:
++            if value_for:
++                if value_for == "n" and not re.fullmatch(r"[0-9]+", arg):
++                    raise ScopeError("行数须为数字")
++                out.append(arg)
++                value_for = ""
++            elif name == "find" and arg in ("-type", "-name", "-iname", "-newermt"):
++                out.append(arg)
++                value_for = "literal"
++            elif arg == "--":
++                raise ScopeError("请直接给出只读参数或使用内置读取工具")
++            elif arg.startswith("-") and arg != "-":
++                allowed = FILE_FLAGS[name]
++                count = name in ("head", "tail") and re.fullmatch(r"-(?:[nc])?[0-9]+", arg)
++                if not count and (not allowed or not re.fullmatch("-[" + allowed + "]+", arg)):
++                    raise ScopeError("命令选项未授权")
++                if name in ("head", "tail") and arg in ("-c", "-n"):
++                    value_for = "n"
++                out.append(arg)
++            elif pattern:
++                out.extend(("-e", arg))
++                pattern = False
++            elif arg == "-" and name in ("cat", "wc", "head", "tail"):
++                out.append(arg)
++            else:
++                out.append(str(self.path(arg)))
++        if value_for or pattern or name == "cd" and len(out) != 2:
++            raise ScopeError("缺少参数")
++        if name == "cd" and len(out) == 2:
++            self.workdir = Path(out[1])
++        return out
++
++    def shell(self, command, *, classify=False):
++        if len(command.encode()) > 65000:
++            raise ScopeError("命令过长")
++        # 仅接受技能的单个字面 heredoc；正文中的 SQL 与 JSON 从不重新分词或展开。
++        first, newline, body = command.partition("\n")
++        simple = re.search(r"\s+<<(SQL|JSON|EOF)\s*$", first)
++        if simple and not re.search(r"[\x24`\\<>]", body):
++            first = first[:simple.start()] + " <<'" + simple[1] + "'"
++        heredoc = re.search(r"\s+<<'(SQL|JSON|EOF|QUESTION)'(?:\s+(2>&1|2>/dev/null))?\s*$", first)
++        tail = ""
++        if heredoc:
++            mark = heredoc[1]
++            rows = body.rstrip("\n").split("\n")
++            if not newline or not rows or rows[-1] != mark or mark in rows[:-1]:
++                raise ScopeError("输入块须以独立标记结束")
++            tail = " <<'" + mark + "'\n" + "\n".join(rows)
++            first = first[:heredoc.start()] + (" " + heredoc[2] if heredoc[2] else "")
++        elif newline and body.strip():
++            raise ScopeError("跨行输入请使用技能的引号输入块")
++        redirect = REDIRECT.search(first)
++        if redirect:
++            tail = " " + redirect[1] + tail
++            first = first[:redirect.start()]
++        lexer = shlex.shlex(first, posix=True, punctuation_chars=";&|<>()")
++        lexer.whitespace_split = True
++        lexer.commenters = ""
++        parts, words = [], []
++        for item in lexer:
++            if item in (";", "|", "&&"):
++                if not words:
++                    raise ScopeError("命令不完整")
++                parts.extend((shlex.join(self.command(words)), item))
++                words = []
++            elif item and all(c in ";&|<>()" for c in item):
++                raise ScopeError("仅允许只读管道或技能输入块")
++            else:
++                words.append(item)
++        if not words:
++            raise ScopeError("命令不完整")
++        if heredoc and (parts or len(words) < 2 or words[0] != "python3" or
++                        not self.skill(words[1]).is_relative_to(IMAGE_SKILLS)):
++            raise ScopeError("输入块只能交给一个技能")
++        if heredoc and heredoc[1] == "QUESTION":
++            args = words[2:]
++            if (self.skill(words[1]) != IMAGE_SKILLS / DIAGNOSE_ENTRY or "--query-stdin" not in args
++                    or "triage" not in args[:args.index("--query-stdin")]):
++                raise ScopeError("题面输入块只供主诊 triage --query-stdin 使用")
++        return _shell_result(parts, self.command(words), tail, classify)
++
++
++def _shell_result(parts, final, tail, classify):
++    if classify:
++        if not parts and final[:4] == ["/usr/local/bin/python3", "-E", "-s",
++                                      str(IMAGE_SKILLS / "gaussdb-changes/scripts/changes.py")]:
++            return "changes-environment"
++        target = ["/usr/local/bin/python3", "-E", "-s", str(IMAGE_SKILLS / DIAGNOSE_ENTRY)]
++        args = final[len(target):]
++        if args[:1] == ["--session"]:
++            args = args[2:]
++        elif args and args[0].startswith("--session="):
++            args = args[1:]
++        if not parts and final[:len(target)] == target and args[:1] in (["render"], ["triage"]):
++            kind = "diagnose-" + args[0]
++            if args[0] == "render":
++                for index in range(len(args) - 1, 0, -1):
++                    if args[index].startswith("--ledger="):
++                        return kind + "\n" + args[index].partition("=")[2]
++                    if args[index] == "--ledger" and index + 1 < len(args):
++                        return kind + "\n" + args[index + 1]
++            return kind
++        if not parts and final[:len(target)] == target and args[:1] == ["emergency"] and not tail:
++            # 仅返回同一已校验入口与参数的首诊形式；调用方附原题后仍要走常规权限检查。
++            prefix = final[len(target):len(final) - len(args)]
++            return "diagnose-emergency\n" + shlex.join([
++                "python3", target[-1], *prefix, "triage", *args[1:], "--query-stdin",
++            ])
++        return ""
++    return " ".join([*parts, shlex.join(final)]) + tail
++
++
++def main():
++    try:
++        if sys.argv[1:2] == ["path"] and len(sys.argv) == 5:
++            scope = Scope(os.environ, sys.argv[2])
++            print(scope.path(sys.argv[4], write=sys.argv[3] == "write"))
++            return 0
++        if sys.argv[1:2] == ["check"] and len(sys.argv) == 3:
++            Scope(os.environ, sys.argv[2]).shell(sys.stdin.read(65001))
++            return 0
++        if sys.argv[1:2] == ["classify"] and len(sys.argv) == 3:
++            print(Scope(os.environ, sys.argv[2]).shell(sys.stdin.read(65001), classify=True))
++            return 0
++        if len(sys.argv) != 3 or sys.argv[1] != "-c":
++            return 2
++        safe = Scope(os.environ, os.getcwd()).shell(sys.argv[2])
++        os.execve("/bin/bash", ["bash", "--noprofile", "--norc", "-c", safe],
++                  dict(os.environ, PATH="/usr/local/bin:/usr/bin:/bin", BASH_ENV="/opt/agent/readonly-env.sh"))
++    except (ValueError, OSError, KeyError, TypeError, RuntimeError):
++        print("工具权限拒绝：请使用已授权目录和只读技能入口。", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index df6dbde..0c1e2f4 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -14,2 +14,12 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.6.0
++    mixed_with: [agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变
++    required: []                  # GSDB_FANOUT_MAX / GSDB_TRIAGE_CONCURRENCY 均可选,有默认值
++    steps: [rebuild_kb_import]    # 导入镜像里的公共代码、知识库检索与容器权限模块更新
++    whitelist: [scripts-delta-20261204.sql]   # 新增 20、更新 2,共 155 条
++    notes:
++      - "白名单导 scripts-delta-20261204.sql(新增 20 条、更新 5 条,共 155 条);拿不准导到了哪一份,直接执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
++      - "(可选)agent-config 可设 GSDB_FANOUT_MAX(主诊并行子代理分支数上限,默认 3,上限 6,填 \"0\" 关闭并行退回单支串行)与 GSDB_TRIAGE_CONCURRENCY(首诊包内部并发采集线程数,默认 3,范围 1-6,中间件限流时可调低)"
++      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-6-0 / gsdb-import-v1-6-0;还在 1.5.6 及更早的先按 Fuyao沙箱部署手册 §10.4 救出导入沙箱里没发布的改动"
++      - "诊断技能包新增 gaussdb-diagnose、gaussdb-changes、gaussdb-logparse 三个技能(runtime 镜像共 21 个技能),换包或升级后新开对话"
+   - version: agent-v1.5.9

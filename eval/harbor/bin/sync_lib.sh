@@ -9,6 +9,12 @@ for t in "$ROOT"/tasks/*/; do
   mkdir -p "$t/tests"
   install -m 0755 "$ROOT/lib/test.sh" "$t/tests/test.sh"
   for f in "$ROOT"/lib/*.py "$ROOT"/env/db/baseline_*.sql; do install -m 0644 "$f" "$t/tests/$(basename "$f")"; done
+  # 题目单独定义了数字出处时打包其评分程序，其余题仍用同一份公共检查。
+  numbers="$t/scoring/numbers.py"
+  [ -f "$numbers" ] || numbers="$ROOT/lib/quality/numbers.py"
+  install -m 0644 "$numbers" "$t/tests/quality/numbers.py"
+  # 阈值判据只核对随版本发布的原始参考行，独立题包保留一份只读副本。
+  install -m 0444 "$ROOT/../../agent/skills/gaussdb-health/references/health-thresholds.md" "$t/tests/gsdb_health_thresholds.md"
   n=$((n + 1))
 done
 # 在 guest 挂载目录上用 sed -i 改过的文件会变成 0600,传进容器后验证器(agent 用户)读不了:统一放开读权限

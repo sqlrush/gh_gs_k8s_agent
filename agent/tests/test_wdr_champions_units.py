@@ -38,7 +38,7 @@ class Runner:
 
 
 def stmt(sid, elapsed_s, spill_mb=0.0, cpu_s=0.0, calls=1, phys=0, query="select * from fl.acct where id = ?"):
-    return {"sid": sid, "query": query, "calls": str(calls), "elapsed_us": str(int(elapsed_s * 1e6)),
+    return {"window_status": "measured", "sid": sid, "query": query, "calls": str(calls), "elapsed_us": str(int(elapsed_s * 1e6)),
             "cpu_us": str(int(cpu_s * 1e6)), "spill_kb": str(int(spill_mb * 1024)), "phys_blocks": str(phys)}
 
 
@@ -125,3 +125,50 @@ def test_followup_tunes_the_spill_champion_not_the_elapsed_leader():
     # 发现里没带 sql_id 时(老存档),从表里取 —— 表里有榜外的冠军行
     bare = [Finding(DIM_DBSTAT, "WDR_TEMP_SPILL", Severity.WARN, "m", "v", "t", "e")]
     assert any("sqltune.py 2858996927" in s.cmd for s in followup.plan(bare, None, d.headers, d.rows))
+
+
+def test_incomplete_and_old_snapshots_only_explain_visibility_and_measured_columns_rank():
+    measured = dict(stmt("41", 80, calls=4), cpu_us=None, spill_kb=None, phys_blocks=None)
+    fresh = dict(stmt("42", 900), window_status="end_only", end_elapsed_us=900000000)
+    partial = dict(stmt("43", 500), window_status="partial_endpoints", end_elapsed_us=500000000)
+    old = dict(stmt("44", 700))
+    del old["window_status"]
+    opt = _opt(db_time_us=100000000)
+    result = C.collect_topsql(Runner([measured, fresh, partial, old]), opt)
+    assert [row[0] for row in result.rows] == ["41"] and result.rows[0][3:6] == ["未采到"] * 3
+    assert {f.code for f in result.findings} == {"WDR_TOPSQL_DBTIME"}
+    assert "CPU:未采到" in result.headline and "调用:41(4次)" in result.headline
+    assert opt.stmt_rows_capped and not opt.spill_champ
+    spill = _spill_ev(opt, temp_bytes=1 << 30).findings[0]
+    assert not spill.sql_id and "缺少可比的窗口落盘差额" in spill.evidence and "都是 0" not in spill.evidence
+    gaps = {gap["sql_id"]: gap for gap in result.notes["window_gaps"]}
+    assert gaps["42"]["end_elapsed_us"] == 900000000 and "缺起点" in gaps["42"]["reason"]
+    assert "节点或用户" in gaps["43"]["reason"] and gaps["44"]["end_elapsed_us"] is None
+    assert "末端可见累计 900 秒" in result.footer
+
+
+def test_end_only_statement_is_visible_with_no_winner_or_alarm():
+    new = dict(stmt("51", 250), window_status="end_only", end_elapsed_us=250000000)
+    result = C.collect_topsql(Runner([new]), _opt())
+    assert not result.available and not result.rows and not result.findings
+    assert "无法确定耗时榜首" in result.headline and "新进入末端可见集合" in result.footer
+    assert result.notes["window_gaps"][0]["query"] == new["query"]
+
+
+def test_share_of_visible_list_does_not_trigger_instance_dbtime_alarm():
+    result = C.collect_topsql(Runner([stmt("61", 2)]), _opt(db_time_us=0))
+    assert "占本榜合计%" in result.headers and "本榜合计:61" in result.headline
+    assert not result.findings
+
+
+def test_measured_zero_has_no_named_winner_and_small_positive_measurements_remain_visible():
+    quiet = stmt("a", 1, calls=1)
+    mixed = dict(stmt("b", 1, cpu_s=0.5, spill_mb=1/1024, calls=2), phys_blocks=None)
+    zero = C.collect_topsql(Runner([quiet]), _opt(db_time_us=2_000_000))
+    assert "CPU:已测语句均为 0 s" in zero.headline
+    assert "溢出:已测语句均为 0 MB" in zero.headline and "物理读:已测语句均为 0 块" in zero.headline
+    assert zero.rows[0][3:6] == ["0.00", "0.00", "0"]
+    mixed_result = C.collect_topsql(Runner([quiet, mixed]), _opt(db_time_us=3_000_000))
+    assert "CPU:b(500ms)" in mixed_result.headline and "溢出:b(1KB)" in mixed_result.headline
+    assert "物理读:已测语句均为 0 块" in mixed_result.headline and "部分资源列未采到" in mixed_result.footer
+    assert "物理读:未采到" in C.collect_topsql(Runner([mixed]), _opt(db_time_us=2_000_000)).headline

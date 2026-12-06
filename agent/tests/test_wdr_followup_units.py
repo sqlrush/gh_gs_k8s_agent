@@ -141,7 +141,7 @@ def test_the_two_things_wdr_never_covers_are_always_checked():
 
 def test_the_same_command_is_not_sent_twice():
     steps = F.plan([_f("WDR_DEADLOCK"), _f("WDR_TOPSQL_LOW_CPU", "x")], _W)
-    assert _cmds(steps).count("python3 ../gaussdb-lockwait/scripts/lockwait.py") == 1
+    assert _cmds(steps).count("python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py") == 1
 
 
 # ---------------------------------------------------------------- 新鲜度

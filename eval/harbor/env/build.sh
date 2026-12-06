@@ -2,13 +2,14 @@
 # 构建评测用的全部镜像(在 Mac / OrbStack 上跑):
 #   gsdb-eval-runtime:<版本>    被测(诊断环境):产品 runtime 镜像 + 评测外壳(env/Dockerfile),每个被测版本一个
 #   gsdb-eval-kbimport:<版本>   被测(知识库导入环境):产品 kb-import 镜像 + 同一套评测外壳
-#   gsdb-eval-og:5.0.3          一次性 openGauss(env/db/)
+#   gsdb-eval-og:5.0.3 / 7.0.0  一次性 openGauss(env/db/,支持 5.0.3 与 7.0.0 双版本)
 #   gsdb-eval-grmp:latest       grmp_mock sidecar + 各版本白名单(env/grmp/,代码取自仓库 agent/)
 #
 #   env/build.sh                      全部
 #   env/build.sh runtime v1.5.6-rc1   只建某个版本的诊断环境被测镜像
 #   env/build.sh kbimport v1.5.6-rc1  只建某个版本的导入环境被测镜像
-#   env/build.sh og | grmp            只建 sidecar
+#   env/build.sh og [5.0.3|7.0.0|all] 只建数据库 sidecar(默认同时建本机已有的 5.0.3 / 7.0.0)
+#   env/build.sh grmp                 只建 grmp sidecar
 #
 # 产品镜像名按约定拼:gaussdb-agent-<runtime|kb-import>:agent-<版本>-oc1.18.27(OC_TAG 可改)。
 # 新增被测版本:ALL_VERSIONS(诊断,mock 白名单也按它取)/ KB_VERSIONS(导入)加一项,再 env/build.sh grmp 重建白名单。
@@ -19,8 +20,8 @@ REPO=$(cd "$HERE/../../.." && pwd)
 PROXY=${EVAL_BUILD_PROXY-http://host.docker.internal:1082}
 OC_TAG=${OC_TAG:-oc1.18.27}
 # v1.5.5-rc1 的产品镜像本机已清掉,不再列
-ALL_VERSIONS="v1.5.4 v1.5.5-rc3 v1.5.5-rc4 v1.5.5 v1.5.6-rc1 v1.5.7 v1.5.8 v1.5.9"
-KB_VERSIONS="v1.5.5 v1.5.6-rc2 v1.5.6 v1.5.7 v1.5.8 v1.5.9"
+ALL_VERSIONS="v1.5.4 v1.5.5-rc3 v1.5.5-rc4 v1.5.5 v1.5.6-rc1 v1.5.7 v1.5.8 v1.5.9 v1.6.0-dev"
+KB_VERSIONS="v1.5.5 v1.5.6-rc2 v1.5.6 v1.5.7 v1.5.8 v1.5.9 v1.6.0-dev"
 
 base_of() {  # base_of <runtime|kb-import> <版本>
   case "$2" in
@@ -58,10 +59,31 @@ build_eval() {  # build_eval <runtime|kbimport> <版本>
   echo "已构建 $title:$v(基于 $base)"
 }
 
+build_og_one() {  # build_og_one <5.0.3|7.0.0>
+  local tag=$1 base
+  case "$tag" in
+    5.0.3) base=${OG_503_BASE:-enmotech/opengauss-lite:5.0.3} ;;
+    7.0.0) base=${OG_700_BASE:-opengauss/opengauss-server:latest} ;;
+    *) echo "不支持的 openGauss 测试库版本 $tag(仅支持 5.0.3 / 7.0.0)" >&2; exit 2 ;;
+  esac
+  need_image "$base"
+  docker build --build-arg OG_IMAGE="$base" -t "gsdb-eval-og:$tag" "$HERE/db"
+  echo "已构建 gsdb-eval-og:$tag(基于 $base)"
+}
+
 build_og() {
-  need_image enmotech/opengauss-lite:5.0.3
-  docker build -t gsdb-eval-og:5.0.3 "$HERE/db"
-  echo "已构建 gsdb-eval-og:5.0.3"
+  local want=${1:-all}
+  case "$want" in
+    5.0.3|7.0.0) build_og_one "$want" ;;
+    all)
+      build_og_one 5.0.3
+      if docker image inspect "${OG_700_BASE:-opengauss/opengauss-server:latest}" >/dev/null 2>&1; then
+        build_og_one 7.0.0
+      else
+        echo "跳过 gsdb-eval-og:7.0.0:本机没有 ${OG_700_BASE:-opengauss/opengauss-server:latest}" >&2
+      fi ;;
+    *) echo "用法:env/build.sh og [5.0.3 | 7.0.0 | all]" >&2; exit 2 ;;
+  esac
 }
 
 # 白名单:从每个版本的产品 runtime 镜像里取 registry(对应「现场按该版本导入了白名单」),作为构建上下文 wlsrc 传进去
@@ -78,10 +100,11 @@ build_grmp() {
     docker rm "$cid" >/dev/null
     have="$have $v"
   done
-  img=$(base_of runtime "${ALL_VERSIONS##* }"); need_image "$img"
+  local current=${ALL_VERSIONS##* }
+  img=$(base_of runtime "$current"); need_image "$img"
   # mock 自己跑在最后一个版本的产品镜像的 Python 上(psycopg2 / PyYAML / cryptography 都在)
   docker build --build-context agent="$REPO/agent" --build-context wlsrc="$tmp" \
-    --build-arg MOCK_BASE="$img" --build-arg WL_VERSIONS="${have# }" -t gsdb-eval-grmp:latest "$HERE/grmp"
+    --build-arg MOCK_BASE="$img" --build-arg WL_VERSIONS="${have# }" -t gsdb-eval-grmp:latest -t "gsdb-eval-grmp:$current" "$HERE/grmp"
   rm -rf "$tmp"
   echo "已构建 gsdb-eval-grmp:latest(mock 代码取自 $REPO/agent;白名单${have})"
 }
@@ -89,10 +112,10 @@ build_grmp() {
 case "${1:-all}" in
   runtime) if [ -n "${2:-}" ]; then build_eval runtime "$2"; else for v in $ALL_VERSIONS; do build_eval runtime "$v"; done; fi ;;
   kbimport) if [ -n "${2:-}" ]; then build_eval kbimport "$2"; else for v in $KB_VERSIONS; do build_eval kbimport "$v"; done; fi ;;
-  og) build_og ;;
+  og) build_og "${2:-all}" ;;
   grmp) build_grmp ;;
   all) for v in $ALL_VERSIONS; do build_eval runtime "$v"; done
        for v in $KB_VERSIONS; do build_eval kbimport "$v"; done
-       build_og; build_grmp ;;
-  *) echo "用法:env/build.sh [all | runtime [版本] | kbimport [版本] | og | grmp]" >&2; exit 2 ;;
+       build_og all; build_grmp ;;
+  *) echo "用法:env/build.sh [all | runtime [版本] | kbimport [版本] | og [5.0.3|7.0.0|all] | grmp]" >&2; exit 2 ;;
 esac

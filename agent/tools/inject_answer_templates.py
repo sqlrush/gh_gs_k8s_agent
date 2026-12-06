@@ -47,7 +47,7 @@ SKILL_PARTS: Dict[str, Tuple[str, ...]] = {
 # SQL 审查按行方原有的「SQL 审查输出」格式(2026-10-26 定)。gaussdb-kb-import 只在容器线(gh_agent_k8s)有,
 # 是管理员的导入环境,与 gaussdb-kb-init 一样是操作流程。本文件两个仓库同一份。
 UNTEMPLATED = ("gaussdb-login", "gaussdb-sqlfetch", "gaussdb-kb-init", "gaussdb-kb-import", "gaussdb-procinfo",
-               "gaussdb-topproc", "gaussdb-sqlreview")
+               "gaussdb-topproc", "gaussdb-sqlreview", "gaussdb-changes", "gaussdb-diagnose", "gaussdb-logparse")
 AGENTS_PARTS = ("routing", "common", "fault", "related", "qa", "cite")
 KB_IMPORT_AGENTS_PARTS = ("qa", "cite")      # 知识库导入环境(容器版)的根提示词:只有知识问答与引用写法
 ROOT_PROMPTS = (("AGENTS.md", AGENTS_PARTS), ("AGENTS-kb-import.md", KB_IMPORT_AGENTS_PARTS))

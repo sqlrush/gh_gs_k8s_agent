@@ -2,8 +2,8 @@
 
 三条规矩：
   1. 只对根 holder 生成 —— 杀中间节点不解堵
-  2. 按 holder 状态选函数 —— active 用 cancel（保住会话），
-     idle in transaction 用 terminate（cancel 对它无效）
+  2. 应用负责人先核对事务。状态明确时，保留会话感知的后备函数供内部核对；
+     状态未知只核对，任何数据库侧中断须另行获得明确授权。
   3. 每条旁边注明会杀掉谁 —— 让人能自己判断代价，而不是照抄
 
 两个分支现在都用两参数、会话感知的函数 —— pg_cancel_session(pid, sessionid)
@@ -41,14 +41,14 @@ def _holder(**kw):
 
 
 def test_active_holder_gets_cancel_not_terminate():
-    """正在跑语句的：取消语句就够了，保住会话 —— 代价小得多。"""
+    """已知会话活跃时核对内部取消函数，不预判取消后的事务状态。"""
     k = kill_for(_holder(holder_state="active"))
     assert k.function == "pg_cancel_session"
     assert "pg_cancel_session(281440306779808, 2259)" in k.sql
 
 
 def test_idle_in_transaction_holder_needs_terminate():
-    """**cancel 对它无效** —— 它没在跑语句，只是攥着锁不放事务。"""
+    """空闲时无正在执行的语句，只核对授权条件具备后可用的内部后备函数。"""
     k = kill_for(_holder(holder_state="idle in transaction"))
     assert k.function == "pg_terminate_session"
     assert "pg_terminate_session(281440306779808, 2259)" in k.sql
@@ -60,10 +60,34 @@ def test_idle_in_transaction_aborted_also_needs_terminate():
 
 
 def test_unknown_state_falls_back_to_terminate():
-    """状态取不到时选更强的那个 —— 选错成 cancel 的话操作看似成功、
-    锁还在，人会以为处理过了。选 terminate 至少确实解堵。"""
-    k = kill_for(_holder(holder_state=""))
-    assert k.function == "pg_terminate_session"
+    """保留原空状态病例。旧版默认断开会话，未核实状态和授权时须保留目标、撤去操作。"""
+    item = kill_for(_holder(holder_state=""))
+    assert item.function == "" and item.sql == ""
+    assert item.target_sessionid == 2259 and item.target_pid == 281440306779808
+    assert "事务已持续 35.4 秒" in item.impact and "状态未取得" in item.why
+
+
+def test_unknown_holder_state_requests_verification_without_a_fallback():
+    for state in (None, "idle", "idle in transaction with unknown state"):
+        item = kill_for(_holder(holder_state=state))
+        report = render_kills([item])
+        assert "先核实" in report and "事务归属" in report and "2259" in report
+        assert "断开该会话" not in report and "取消该会话正在执行的语句" not in report
+
+
+def test_application_handles_its_transaction_before_any_authorized_dba_fallback():
+    for state, action in (("active", "取消该会话正在执行的语句"),
+                          ("idle in transaction", "断开该会话"),
+                          ("idle in transaction (aborted)", "断开该会话")):
+        report = render_kills([kill_for(_holder(holder_state=state))])
+        assert report.index("应用负责人") < report.index(action)
+        requirement = next(line for line in report.splitlines() if action in line)
+        assert all(word in requirement for word in ("应用侧无法处理", "同一阻塞仍在持续", "评估回滚影响", "针对该会话的明确授权"))
+        assert "SQL" not in requirement and "已获授权" not in report and "只能断开" not in report
+        if state == "idle in transaction":
+            assert "原连接" in report and "安全提交或回滚" in report and "最后可见语句" in report
+        if state.endswith("(aborted)"):
+            assert "回滚已失败的事务" in report and "安全提交" not in report
 
 
 def test_cancel_statement_uses_both_pid_and_sessionid():

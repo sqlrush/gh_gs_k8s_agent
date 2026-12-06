@@ -38,6 +38,7 @@ from typing import Dict, Mapping, Optional, Tuple
 
 import credproxy
 import fdtree
+import modelbroker
 import podctl
 import poolrun
 
@@ -55,7 +56,8 @@ _NONCE_MAX = 128
 _PLACEHOLDER_REPLY = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n"
                       b"Content-Length: 30\r\nConnection: close\r\n\r\n{\"reason\": \"slot_not_running\"}")
 # 凭据(中间件令牌、SM2 私钥、模型 Key)一律不进槽位:它们在管家那里,经凭据代理加到请求上(docker/credproxy.py)
-_SCRUB_ENV = ("GRMP_AUTH_TOKEN", "GRMP_SM2_PRIVATE_KEY", "MODEL_API_KEY", "OPENCODE_SERVER_PASSWORD", "REPORTS_TOKEN",
+_SCRUB_ENV = ("GRMP_AUTH_TOKEN", "GRMP_SM2_PRIVATE_KEY", "MODEL_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY",
+              "ANTHROPIC_API_KEY", "OPENCODE_SERVER_PASSWORD", "REPORTS_TOKEN",
               "SANDBOX_CONTROL_KEY", "POOL_CONTROL_KEY", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONUSERBASE")
 
 
@@ -126,6 +128,8 @@ class SlotSupervisor(poolrun.Supervisor):
         self.relay = None
         self.base_env.update({"XDG_CONFIG_HOME": str(d / "config"), "XDG_CACHE_HOME": str(d / "cache"),
                               "HOME": str(d / "home"), "OPENCODE_CONFIG": str(d / "oc" / "opencode.json"),
+                              "WORKSPACE": str(self.cfg.state / "workspace"), "GSDB_HOME": str(self.cfg.state / "gdaa"),
+                              "GSDB_KB_DIR": str(self.cfg.kb_dir), "GSDB_REPORTS_DIR": str(self.cfg.state / "reports"),
                               "MODEL_PROXY_URL": "http://127.0.0.1:%d%s" % (self.model_port, credproxy.MODEL_PREFIX),
                               credproxy.GRMP_SOCKET_ENV: str(scfg.credproxy_dir / credproxy.SOCKET_NAME)})
         self.ack.update({"boot": self.boot_id, "slot": scfg.slot, "busy": False, "busy_at": 0.0, "hello": ""})
@@ -433,6 +437,10 @@ class SlotSupervisor(poolrun.Supervisor):
 
 def main() -> int:
     try:
+        if sys.platform.startswith("linux"):
+            modelbroker.protect_process()
+        for name in _SCRUB_ENV:
+            os.environ.pop(name, None)
         return SlotSupervisor(SlotConfig.from_env(os.environ)).run_forever()
     except podctl.ConfigError as exc:
         print("槽位启动失败:%s" % exc, file=sys.stderr)

@@ -1,15 +1,15 @@
 ### 先判断问题属于哪一类
 
-| 类型 | 怎么判断 | 用哪种正文 |
+| 类型 | 怎么判断 | 入口技能与正文 |
 |---|---|---|
-| 健康检查 | 要巡检、体检(此刻或某段时间),或参数体检 | 巡检四段(gaussdb-health、gaussdb-config) |
-| WDR 解读 | 要某段时间、两个快照之间的 WDR 分析 | 由 gaussdb-wdr 的脚本渲染 |
-| 故障排查 | 描述一个现象或告警:交易超时、库变慢、锁等待多、连接满、表膨胀、内存高、某个告警…… | 故障排查四段(见下) |
-| SQL 优化 | 要优化某条 SQL,或问某条 SQL 为什么慢 | SQL 优化四段(gaussdb-sqltune;存储过程用 gaussdb-proctune) |
-| 只看执行计划 | 只要看计划、不要优化 | 执行计划解读(gaussdb-explain) |
-| 榜单 | Top SQL、慢 SQL 列表 | 榜单(gaussdb-topsql、gaussdb-slowsql) |
-| 知识问答 | 问规范、参数、错误码、视图字段、功能、做法,不查实例 | 知识问答(见下) |
-| SQL 审查 | 审查 SQL / DDL 是否合规 | 照下文「SQL 审查输出」 |
+| 故障主诊 | 变慢、卡顿、超时、CPU 高、锁阻塞、内存高、膨胀等现象排查 | `gaussdb-diagnose`（已确证根因有几个说几个、证据门校验、有骨架自然写；受控并行与 60 秒纪律） |
+| 应急止血 | 用户明确要求先留证、先止血或应急快查 | `gaussdb-diagnose emergency`（先留证 + 止血快查，<20 秒） |
+| 复查 / 回放 | 「恢复了吗」「复查」「看排查过程」 | `gaussdb-diagnose recheck` / `trace`（`trace` 零连库） |
+| 变更追溯 | 「最近改了什么」「上线后有无 DDL / 参数变化」 | `gaussdb-changes` |
+| 日志解读 | 贴入或上传死锁、OOM、超时、重启等数据库日志 | `gaussdb-logparse`（纯本地解析，不连库） |
+| 健康检查 | 巡检、体检（此刻或某时段）、参数体检 | `gaussdb-health` / `gaussdb-config`。问过去的巡检时用两个端点，如 `--from 30m-ago --to 10m-ago`，直接按时段报告回答 |
+| WDR 解读 | 两快照间或某时段 WDR 分析 | `gaussdb-wdr`（脚本渲染；多支查证走 `fanout`） |
+| SQL / 过程优化 | 优化某条 SQL 或存储过程、只看执行计划 | `gaussdb-sqltune` / `gaussdb-proctune` / `gaussdb-explain` |
+| 榜单 / 问答 / 审查 | Top SQL / 慢 SQL 榜、知识问答、SQL 合规审查 | `gaussdb-topsql` / `gaussdb-slowsql` / `gaussdb-kb` / `gaussdb-sqlreview` |
 
-重叠时:点名要健康检查的按健康检查;点名优化某条 SQL 的按 SQL 优化;既要查实例又要结合知识的按故障排查。
-进入某个技能后,以那个技能 SKILL.md 里「## 回答模板」一节为准。
+进入技能后，以对应技能 `SKILL.md` 的工作流与「## 回答模板」为准；短问题与基本信息一律 `single` 不派子代理。

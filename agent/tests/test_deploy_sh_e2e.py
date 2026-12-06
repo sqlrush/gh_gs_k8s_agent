@@ -12,6 +12,7 @@ import os
 import pathlib
 import site
 import subprocess
+import sys
 
 import pytest
 
@@ -29,6 +30,8 @@ def _run(tmp, answers, *args, env_extra=None):
     home = tmp / "home"
     home.mkdir(exist_ok=True)
     env = dict(os.environ)
+    # 子脚本调用 python3 时沿用运行测试的虚拟环境，避免临时 HOME 隐去依赖。
+    env["PATH"] = str(pathlib.Path(sys.executable).parent) + os.pathsep + env["PATH"]
     env.update({"HOME": str(home), "GSDB_HOME": str(tmp / "gdaa"),
                 "TERM": "dumb", "NO_COLOR": "1",
                 "PYTHONPATH": os.pathsep.join(
@@ -39,7 +42,8 @@ def _run(tmp, answers, *args, env_extra=None):
     proc = subprocess.run(
         ["bash", str(_DEPLOY), *args],
         input="\n".join(answers) + "\n",
-        capture_output=True, text=True, cwd=str(_ROOT), env=env, timeout=300)
+        capture_output=True, text=True, cwd=str(_ROOT), env=env,
+        start_new_session=True, timeout=60)
     # 未捕获异常一律是 BUG —— 行方看到的应该是能照做的提示，不是一段栈。
     assert "Traceback" not in proc.stdout + proc.stderr, proc.stdout + proc.stderr
     assert "unbound variable" not in proc.stdout + proc.stderr, \
@@ -128,7 +132,7 @@ def test_generated_config_is_actually_loadable(box):
     """生成的配置要能被 config.py 真的加载 —— 缩进错一格就是「装完连不上」。"""
     _run(box["tmp"], _gsql_answers(box["dest"], box["ghome"], box["rc"]))
     proc = subprocess.run(
-        ["python3", "-c",
+        [sys.executable, "-c",
          "import sys; sys.path.insert(0, %r)\n"
          "from common import config\n"
          "print(config.mode()); print([c.qualified for c in config.load()])"

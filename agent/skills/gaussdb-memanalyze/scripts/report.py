@@ -92,12 +92,12 @@ def _findings_block(ev: MemEvidence) -> str:
     if not findings:
         return "## Deterministic Findings\n\n未发现越过阈值的内存问题。\n"
 
-    body = [[f.severity.label(), f.code, f.dimension, f.metric, f.value,
+    body = [[f.severity.label(), f.dimension, f.metric, f.value,
              f.threshold] for f in findings]
     out = ["## Deterministic Findings", "",
-           render.table(["级别", "代码", "层", "指标", "实测值", "阈值"], body), ""]
+           render.table(["级别", "层", "指标", "实测值", "阈值"], body), ""]
     for f in findings:
-        out.append(f"- **{f.code}**（{f.severity.label()}）：{f.evidence}")
+        out.append(f"- **{f.metric}**（{f.severity.label()}）：{f.evidence}")
     return "\n".join(out) + "\n"
 
 

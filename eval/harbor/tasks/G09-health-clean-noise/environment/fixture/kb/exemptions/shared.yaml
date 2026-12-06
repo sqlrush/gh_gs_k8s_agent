@@ -1,0 +1,8 @@
+exemptions:
+  - code: VACUUM_OVERDUE
+    object: app.t_quartz_noise
+    instance: "*"
+    action: exempt
+    reason: "定时调度队列小表每日重建，共享清单已豁免"
+    approved_by: "dba-team"
+    expires_at: "2028-12-31"

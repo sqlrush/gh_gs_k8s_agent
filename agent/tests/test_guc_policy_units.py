@@ -31,7 +31,12 @@ def test_categories_do_not_overlap_and_names_are_known():
 @pytest.mark.parametrize("text,expect", [
     ("处置:调大 random_page_cost 到 1.1", [("random_page_cost", "不在")]),
     ("不要调大 query_dop", []),                                   # 禁止句不是建议
-    ("SET statement_timeout = 5000", []),                        # 工具自己会话里的语句
+    ("生产实例 shared_buffers 等全局参数不因单次指标调整。", []),
+    ("不能因为一次采样就调高 shared_buffers", []),
+    ("仅凭单次采样调整 shared_buffers", [("shared_buffers", "不在")]),
+    ("不因单次指标调整 shared_buffers，但可以调高 wal_buffers", [("wal_buffers", "不在")]),
+    ("不因单次告警而停库即可调大 shared_buffers", [("shared_buffers", "不在")]),
+    ("SET statement_timeout = 5000", [("statement_timeout", "D 类")]),  # 回答里的命令也是建议
     ("需运维评估后调大 autovacuum_max_workers", []),
     ("调大 autovacuum_max_workers", [("autovacuum_max_workers", "A 类")]),
     ("只对这条 SQL 在会话级 SET work_mem='64MB'", []),
@@ -47,6 +52,22 @@ def test_recognition(text, expect):
     assert len(got) == len(expect)
     for (n, why), (en, ew) in zip(got, expect):
         assert n == en and ew in why
+
+
+@pytest.mark.parametrize(("text", "parameters"), [
+    ("该会话执行 update app.orders set status='LOCKED' 后仍未提交", []),
+    ("执行 UPDATE ONLY app.orders AS t SET random_page_cost=1 WHERE id=42 后回滚", []),
+    ('原语句 UPDATE "Sales"."Order" o SET "work_mem"=8，复查持锁事务', []),
+    ("原语句 INSERT INTO t VALUES (1) ON CONFLICT(id) DO UPDATE SET work_mem=8", []),
+    ("UPDATE t SET status='示例 SET random_page_cost = 1' 后观察", []),
+    ("UPDATE app.orders SET status='LOCKED' 后执行 SET status=active", ["status"]),
+    ("UPDATE app.orders SET random_page_cost=3 后请调大 shared_buffers", ["shared_buffers"]),
+    ("SET LOCAL random_page_cost=2 后记录原语句 UPDATE t SET status=1", ["random_page_cost"]),
+    ("原语句 UPDATE app.orders\nSET work_mem=1；另行 SET SESSION work_mem TO '4MB'", ["work_mem"]),
+    ("UPDATE t SET status=set_config('random_page_cost','2',false)", ["random_page_cost"]),
+])
+def test_column_assignment_preserves_separate_parameter_advice(text, parameters):
+    assert [name for name, _ in gp.recommendations(text)] == parameters
 
 
 def test_red_lines_name_exactly_the_typical_parameters():
@@ -66,12 +87,26 @@ def _texts(path: pathlib.Path):
     if path.suffix == ".md":
         return list(enumerate(raw.splitlines(), 1))
     tree = ast.parse(raw)
-    docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
+    internal = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.args
+                and (n.func.attr == "execute" or (path.name == "store_graph.py" and n.func.attr == "run"))):
+            internal.update(id(part) for part in ast.walk(n.args[0]))  # 驱动接收的 SQL、图查询
+        if path.name == "gsql_backend.py" and isinstance(n, ast.FunctionDef) and n.name == "_prefix":
+            internal.update(id(part) for part in ast.walk(n))  # 交给 gsql 的会话初始化语句
     out = []
     for node in ast.walk(tree):            # 文档字符串是写给开发者的,不进输出,不扫
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in internal:
             out.append((node.lineno, node.value))
     return out
+
+
+def test_internal_sql_and_visible_sql_are_distinguished_by_their_caller(tmp_path):
+    path = tmp_path / "report.py"
+    sql = "SET statement_timeout = 5000"
+    path.write_text(f'db.execute("{sql}")\nprint("{sql}")\n', encoding="utf-8")
+    assert _texts(path) == [(2, sql)]
+    assert gp.violations(_texts(path)[0][1])
 
 
 def _sources():

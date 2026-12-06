@@ -10,6 +10,86 @@
 # removed: 本版不再使用的脚本 → 一句原因(增量里只写注释与注释掉的停用语句,不生成 DELETE)
 
 added:
+  login.account_privs:
+    - 当前登录执行账号的权限标志、所属角色组与核心系统 schema 访问权
+    - pg_roles（rolname、rolsuper、rolsystemadmin、rolmonitoradmin、roloperatoradmin、rolauditadmin、rolreplication）、pg_auth_members、pg_namespace（判断 dbe_perf 与 snapshot 访问权）
+    - 登录与环境深挖阶段明确当前执行账号具备哪些只读管理权限，避免在未授权维度盲猜失败原因。必须在 postgres 库执行。只读
+  env.version_probe:
+    - 实例版本、启动时间、主备状态与关键系统视图/列/函数可用矩阵探测
+    - pg_class、pg_namespace、pg_attribute、pg_proc 元数据目录，以及 version()、pg_postmaster_start_time()、pg_is_in_recovery()
+    - 一次调用摸清当前实例的内核版本及关键视图、列与函数可用矩阵，按实测结果动态决定后续取数策略，避免跨版本报错。不访问被探测的目标视图本身。必须在 postgres 库执行。只读
+  env.fingerprint:
+    - 实例轻量指纹（版本、启动时间、主备态、非默认参数及表级 reloptions MD5、统计重置时间）
+    - pg_settings（非默认参数计数与聚合 MD5）、pg_db_role_setting、pg_class 与 pg_namespace（非系统表 reloptions）、pg_stat_database（stats_reset）、version()、pg_postmaster_start_time()、pg_is_in_recovery()
+    - 后续登录快速比对已缓存的环境档案是否失效：检查版本、启动时间、参数与 postgres 库内表选项。业务库可见大表的表选项另由 env.top_tables 验证。指纹在 postgres 库执行。只读
+  env.os_runtime:
+    - 操作系统层运行状态指标（CPU、负载、IOWAIT、物理内存等）
+    - dbe_perf.os_runtime（name、value）
+    - 补充操作系统层面的 CPU、负载与物理内存状态，供环境深挖、健康检查与内存分析共用。在 postgres 库执行。只读
+  env.top_tables:
+    - 业务库 Top N 大表规模、死活元组、扫描量、索引数与表级 reloptions
+    - pg_class（reltuples、relpages、reloptions）、pg_partition、pg_namespace、pg_stat_user_tables（死活元组、扫描量、最近清理与分析时间）、pg_index
+    - 按普通表与分区表候选集量取大小，并核对可见大表的表级 autovacuum 设置。切到业务库执行（appbusiness，带 dbName），兼容 A 与 M/B 模式。只读
+  env.app_connections:
+    - 按库、账号、应用名、客户端地址与状态汇总当前连接分布
+    - pg_stat_activity（datname、usename、application_name、client_addr、state、xact_start）
+    - 识别接入应用来源、连接集中度与最长事务持续时长，支撑环境档案与异常连接定位。在 postgres 库执行。只读
+  env.scheduled_jobs:
+    - 库内 pg_job 定时作业、调度周期、启停状态与失败计数
+    - pg_catalog.pg_job（job_id、job_name、dbname、log_user、job_status、enable、interval、last_start_date、last_end_date、next_run_date、failure_count）
+    - 排查周期性负载尖峰或批处理任务冲突时，掌握库内定时作业的调度窗口与异常失败记录。在 postgres 库执行。只读
+  env.obs_coverage:
+    - 观测数据源覆盖度（statement_history、gs_asp 时间跨度及各库统计重置时间）
+    - dbe_perf.statement_history（行数与起止时间）、pg_catalog.gs_asp（落表样本行数与起止时间）、pg_stat_database（stats_reset 与连接数）
+    - 诊断前量化语句历史、活跃会话落表与库级统计的时间覆盖范围，用于标明证据可信度与盲区。必须在 postgres 库执行。只读
+  env.wdr_coverage:
+    - WDR 快照保留起止范围与近 24 小时 / 7 天快照数量
+    - snapshot.snapshot（snapshot_id、start_ts、end_ts）
+    - 单独检查 WDR 快照跨度与密度，未开启 WDR 时可独立降级，不拖垮其它观测项检查。必须在 postgres 库执行。只读
+  env.wdr_load_series:
+    - 按 WDR 快照序列拉取时间模型与库级计数负载走势
+    - snapshot.snapshot、snapshot.snap_global_instance_time（DB_TIME、CPU_TIME、DATA_IO_TIME、NET_SEND_TIME）、snapshot.snap_summary_stat_database（提交、回滚、块读写、临时落盘、死锁）
+    - 一次查询拉出连续快照的负载曲线，用于构建 24 小时 / 7 天基线、判断故障发作形状（突变、渐变或周期）与时段对比。必须在 postgres 库执行。只读
+  diag.wdr_wait_series:
+    - 按 WDR 快照序列拉取主要等待类别耗时与次数走势
+    - snapshot.snapshot、snapshot.snap_global_wait_events（LOCK_EVENT、LWLOCK_EVENT、IO_EVENT、STATUS）
+    - 还原时段内各类等待事件的耗时拐点，定位问题是从哪一刻起由哪类等待主导。必须在 postgres 库执行。只读
+  diag.sql_plan_drift:
+    - 检测时段内出现多执行计划或单次耗时突变的 SQL
+    - dbe_perf.statement_history（unique_query_id、query_plan 哈希、db_time、cpu_time、lock_wait_time、start_time、query 前 120 字）
+    - 在性能突变或慢查询排查时自动筛出同一归一化 SQL 出现多份执行计划或单次耗时放大 5 倍以上的候选语句。必须在 postgres 库执行。只读
+  diag.sql_baseline_compare:
+    - 对比当前故障快照窗与基线快照窗的 Top SQL 增量与新上榜识别
+    - snapshot.snap_summary_statement（snap_unique_sql_id、snap_node_name、snap_user_name、snap_n_calls、snap_db_time、snap_cpu_time、snap_data_io_time、snap_query）
+    - 按 SQL、用户及节点核对两窗端点，比较完整计数。故障窗可测但基线缺样时单列故障窗实测量。必须在 postgres 库执行。只读
+  lockwait.root_clues:
+    - 阻塞根会话上下文及同事务窗口内已执行的历史 SQL 线索
+    - pg_stat_activity、dbe_perf.statement_history（按 session_id 与事务起始时间关联）
+    - 当锁阻塞根会话处于 idle in transaction 时，追查同一事务窗口内之前已执行的历史语句，帮助定位根事务为何不提交。必须在 postgres 库执行。只读
+  change.recent_ddl:
+    - 近 N 小时内新建或修改的业务数据库对象（DDL 变更追溯）
+    - pg_catalog.pg_object（object_type、ctime、mtime、creator）、pg_class、pg_namespace、pg_proc、gs_package、pg_depend、pg_roles、pg_index（indisprimary）
+    - 变更追溯阶段排查近期是否发生建表、改表、加删索引或过程变更，按索引 OID 核实主键属性，目录未返回该属性时保留未知，过滤系统与 TOAST 模式。切到业务库执行（appbusiness，带 dbName），兼容 A 与 M/B 模式。只读
+  change.recent_stats:
+    - 近 N 小时内执行过 ANALYZE 或 VACUUM 的业务表清单
+    - pg_stat_user_tables（schemaname、relname、n_live_tup、n_dead_tup、last_analyze、last_autoanalyze、last_vacuum、last_autovacuum）
+    - 变更追溯阶段识别近期刚做过统计信息收集或清理的业务表，辅助排查执行计划突变。切到业务库执行（appbusiness，带 dbName），兼容 A 与 M/B 模式。只读
+  change.config_diff:
+    - 对比两个 WDR 快照之间发生变动的 GUC 参数差异
+    - snapshot.snap_global_config_settings（snap_name、snap_setting、snap_unit、snap_context）
+    - 变更追溯阶段自动找出两快照间被修改过的数据库参数及前后取值。必须在 postgres 库执行。只读
+  diag.table_impact:
+    - 指定业务表的体积、读写扫描画像、表级 reloptions、索引数与外键依赖
+    - pg_class、pg_namespace、pg_stat_user_tables、pg_index、pg_constraint
+    - 确证检查与变更风险量化：区分小热表死元组噪音与真实膨胀，并核清表上索引数与入/出外键依赖。切到业务库执行（appbusiness，带 dbName），兼容 A 与 M/B 模式。只读
+  diag.xact_rollback_risk:
+    - 评估终止指定会话的事务时长、持锁量、受阻塞会话数与内存占用
+    - pg_stat_activity、pg_locks、pg_thread_wait_status、dbe_perf.session_memory
+    - 给出终止异常会话建议前，先量化该事务持续时长、写锁数量、直接被挡会话数与内存占用，辅助评估回滚代价。在 postgres 库执行。只读
+  emergency.snapshot_capture:
+    - 应急留证：一次抓取当前非空闲或等锁会话、等待事件、阻塞者与语句摘要
+    - pg_stat_activity、pg_thread_wait_status
+    - 应急处置前一次轻量查询快速保全现场活跃/等锁会话、阻塞关系与 SQL 摘要，避免先止血后现场证据丢失。在 postgres 库执行。只读
   memanalyze.session_ctx_top:
     - 内存最高的几个会话各自最大的内存上下文（按会话拆）
     - gs_session_memory_detail（sessid、sesstype、contextname、parent、totalsize、usedsize），窗口函数按会话汇总与排名
@@ -84,6 +164,13 @@ added:
     - 两个 WDR 快照之差：redo 物理写次数与写入块数，对应官方 WDR 报告的 Redo size。只读
 
 changed:
+  topsql.snap_statement: >-
+    保留每个 SQL 的快照累计榜，在 participant_counters 中追加各节点、执行账号及其累计计数。窗口排行用此列核对参与方与计数的连续性。
+  wdr.top_sql: >-
+    按同一 SQL、节点和用户核对两端累计值，完整且单调的计数进入窗口耗时榜。端点缺失或计数倒退的语句另列可见读数。
+  wdr.plan_in_window: 两种兼容模式均按非空计划正文长度筛选。
+  explain.plan_from_history: >-
+    按编号返回最近八次有计划的执行，以原文、目标库和搜索路径核对绑定值；同条记录带墙钟耗时、顺序及随机扫描行数和返回行数。
   memanalyze.activity: >-
     **多取一列 unique_sql_id**(会话正在执行的语句的归一化 ID):内存分析把内存最高的会话对上它正在执行的 SQL,
     交给 SQL 调优时用这个 ID。筛选、其余列不变。只读。
@@ -135,7 +222,7 @@ changed:
   slowsql.slow_sql: >-
     **多取一列 user_name**(执行账号),用途同 health.slow_sql。筛选、排序不变。只读。
   topsql.top_sql: >-
-    **多取一列 user_name**(执行账号):按 sql_id 聚合后,只有一个账号执行过时给出账号、几个账号都执行过给 NULL,
+    保留原累计榜、原排序及 user_name，追加 participant_counters，保存各节点、执行账号及其累计计数供跨端点比较。此前版本的变更为**多取一列 user_name**(执行账号):按 sql_id 聚合后,只有一个账号执行过时给出账号、几个账号都执行过给 NULL,
     用于把云平台运维账号的 SQL 排除出业务 Top SQL。筛选、排序不变。只读。
   explain.relation_schemas: >-
     **名字类(name)列改为 ::text 输出**:业务库是 M 兼容模式时,现场中间件按 JDBC 类型映射取值再转成文字,类型不在 M 兼容 JDBC 映射表里的列可能取不到原值(2026-11-25 现场:布尔列取回来是 Java 字节数组 [B@…,健康检查报「无法识别的布尔取值」)。列名、筛选、排序与取值含义不变(布尔列由 true/false 变为 1/0,技能两种都认),A 兼容库上结果一致。只读。

@@ -8,6 +8,8 @@ wdr's scripts dir first on sys.path before importing by real module name.
 import pathlib
 import sys
 
+import pytest
+
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 _SCRIPTS = _ROOT / "skills" / "gaussdb-wdr" / "scripts"
 
@@ -114,6 +116,19 @@ def test_recheck_clean_badge():
     assert "1 条建议性" in r.badge  # advisory, not proven
 
 
+@pytest.mark.parametrize("leader,second,share", [
+    ("2903901246", "493303083", "60.16%"),
+    ("1220448774", "2452733274", "60.13%"),
+])
+def test_overview_attaches_window_share_only_to_the_sql_that_crossed_it(leader, second, share):
+    code = "WDR_TOPSQL_DBTIME"
+    finding = Finding(model.DIM_TOPSQL, code, Severity.WARN, "单条 SQL 占 DB time", share, ">50%", "窗口累计", sql_id=leader)
+    submitted = Interp(findings=[InterpFinding(code=code, sql_id=leader), InterpFinding(code=code, sql_id=second)])
+    result = recheck_mod.recheck(_ev_with([finding], Severity.WARN), submitted, match_sql_id=True)
+    assert [item.ev.sql_id for item in result.anchored] == [leader]
+    assert [item.sql_id for item in result.unanchored] == [second]
+
+
 def test_recheck_missing_unanchored_mismatch():
     warn = Finding(model.DIM_DBSTAT, "WDR_DEADLOCK", Severity.WARN, "死锁数", "6", "≥5", "e")
     ev = _ev_with([warn], Severity.WARN)
@@ -158,8 +173,8 @@ def test_render_report_md_sections():
     pos = [out.index(h) for h in heads]
     assert pos == sorted(pos), out
     assert out.index("### Wait Events / Classes") < out.index("## ② 问题与元凶")      # 等待放在负载画像里
-    assert "### P1(次优先)" in out and "WDR_WAIT_CLASS_SKEW：加索引" in out          # 告警级、没给优先级 → P1
-    assert "WDR_WAIT_CLASS_SKEW" in out
+    assert "### P1(次优先)" in out and "等待类倾斜：加索引" in out          # 告警级、没给优先级 → P1
+    assert "等待类倾斜" in out and "WDR_WAIT_CLASS_SKEW" not in out
     assert "✅实证 6602→2.47" in out
     # ansi path renders too
     ansi = finalreport.render_report(ev, in_, fmt="ansi", no_color=True)
@@ -177,7 +192,8 @@ def test_render_evidence_pack_sections():
     assert "# WDR Evidence — og" in out
     assert "## Report Window" in out
     assert "## Deterministic Findings" in out
-    assert "WDR_DEADLOCK" in out
+    assert "死锁数" in out and "WDR_DEADLOCK" not in out
+    assert ev.findings[0].code == "WDR_DEADLOCK"
     # 2026-12-01 v1.5.5(N1):原因合并在「无法查询的部分」里说一次,Collection Notes 只列名字
     assert "## 无法查询的部分" in out and "File IO(1 项):view missing" in out
     assert "降级（不可用）的维度：File IO（原因见「无法查询的部分」）" in out and "File IO：降级（view missing）" not in out
@@ -221,3 +237,13 @@ def test_summarize_err_keeps_the_chinese_hint_whole():
     s = wdr_util.summarize_err(Exception(raw + "\n提示:" + hint))
     assert s.endswith("\n提示:" + hint)
     assert len(s) < len(raw) + len(hint)
+
+
+def test_wait_names_are_for_people_and_machine_evidence_keeps_the_original_classes():
+    dim = DimResult(dimension=model.DIM_WAITS, available=True, headline="IO_EVENT 占 85%",
+                    headers=["等待类", "占比%"], rows=[["IO_EVENT", "85"]])
+    ev = Evidence(conn="og", window=Window(), dims=[dim])
+    assert "IO_EVENT" in report.render_evidence_json(ev)
+    text = report.render_evidence(ev)
+    assert "磁盘 IO 等待" in text and "IO_EVENT" not in text
+    assert model.display_rows(model.DIM_TOPSQL, [["select 'IO_EVENT'"]]) == [["select 'IO_EVENT'"]]

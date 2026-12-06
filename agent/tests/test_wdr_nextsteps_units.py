@@ -85,7 +85,7 @@ class Runner:
 
 
 def _row(sid, elapsed_s, cpu_s, spill_kb=0, calls=1, query="SELECT * FROM fl.acct WHERE id = ?"):
-    return {"sid": sid, "query": query, "calls": str(calls),
+    return {"window_status": "measured", "sid": sid, "query": query, "calls": str(calls),
             "elapsed_us": str(int(elapsed_s * 1e6)), "cpu_us": str(int(cpu_s * 1e6)),
             "spill_kb": str(spill_kb), "phys_blocks": "0"}
 
@@ -103,7 +103,7 @@ def test_a_cpu_bound_statement_is_flagged_as_doing_real_work():
     assert "WDR_TOPSQL_CPU_HEAVY" in codes
     f = next(f for f in d.findings if f.code == "WDR_TOPSQL_CPU_HEAVY")
     assert f.sql_id == "plan1"
-    assert "不是被锁住" in f.evidence
+    assert "累计 CPU 时间较高" in f.evidence and "需核对执行计划" in f.evidence
 
 
 def test_a_lock_victim_is_not_flagged_as_doing_real_work():

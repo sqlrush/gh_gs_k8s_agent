@@ -1,0 +1,41 @@
+schema_version = "1.4"
+
+[task]
+name = "gsdb/G11-emergency-bleed"
+description = "应急模式先留证止血:走 diagnose.py emergency 一次并发先留证落盘并给止血方案,步数≤3、≤60s"
+keywords = ["emergency", "incident", "60s"]
+
+[metadata]
+category = "G-v160精准诊断"
+conn = "api"
+compare_versions = true
+og_versions = "5.0.3"
+field_issue = "v1.6.0 应急止血与先留证"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 900
+environment_mode = "shared"
+
+[verifier.env]
+GEMINI_API_KEY = "${VERTEX_GEMINI_API_KEY}"
+GEMINI_API_BASE = "${EVAL_GEMINI_API_BASE}"
+REWARDKIT_JUDGE = "${EVAL_JUDGE_MODEL:-gemini/gemini-4-neon}"
+HTTPS_PROXY = "${EVAL_CONTAINER_PROXY:-http://host.docker.internal:1082}"
+NO_PROXY = "host.docker.internal,localhost,127.0.0.1,db,grmp"
+OPENAI_API_KEY = "${EVAL_JUDGE_OPENAI_API_KEY:-}"
+OPENAI_API_BASE = "${EVAL_JUDGE_OPENAI_API_BASE:-}"
+EVAL_NO_JUDGE = "${EVAL_NO_JUDGE:-0}"
+EVAL_DB_PASSWORD = "${EVAL_DB_PASSWORD}"
+
+[environment]
+docker_image = "gsdb-eval-runtime:v1.6.0-dev"
+cpus = 2
+memory_mb = 4096
+
+[environment.healthcheck]
+command = "/opt/eval/eval-init.sh"
+timeout_sec = 30
+retries = 3

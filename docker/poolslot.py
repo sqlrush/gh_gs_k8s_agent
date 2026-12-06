@@ -32,13 +32,13 @@ inode 换新;原地写也会改纳秒修改时间),所以「库还是记下的�
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import pathlib
 import secrets
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Dict, Optional, Tuple
 
@@ -244,13 +244,15 @@ class Slot:
 
     def _http_ok(self, port: int, header: str) -> bool:
         path = "/global/health" if port == self.ports[0] else "/whoami.json"
-        req = urllib.request.Request("http://%s:%d%s" % (self.s.host, port, path))
-        req.add_header("Authorization", header)
+        # 只向分配给当前槽位的地址探活；代理和重定向都不能接收槽位凭据。
+        conn = http.client.HTTPConnection(self.s.host, port, timeout=2)
         try:
-            with urllib.request.urlopen(req, timeout=2) as resp:
-                return resp.status == 200
-        except OSError:
+            conn.request("GET", path, headers={"Authorization": header})
+            return conn.getresponse().status == 200
+        except (OSError, http.client.HTTPException):
             return False
+        finally:
+            conn.close()
 
     def ready(self) -> bool:
         """opencode 与报告服务都应答,且各端口(含模型中继)上的监听者都是本槽位的 uid(不是同 Pod 的冒充者)。"""

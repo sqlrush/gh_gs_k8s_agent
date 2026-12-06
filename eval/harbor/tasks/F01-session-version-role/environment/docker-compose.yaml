@@ -2,6 +2,9 @@
 services:
   main:
     extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    # 题面说明本对话曾登录。平台保留该测试句柄，隔夜失效的会话没有缓存。
+    environment:
+      GSDB_SESSION: "k3x9m2p7q4wd"
     depends_on:
       db: {condition: service_healthy}
       grmp: {condition: service_healthy}

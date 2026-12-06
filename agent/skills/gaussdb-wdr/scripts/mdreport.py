@@ -129,7 +129,7 @@ def _load_section(m, load: list) -> str:
 
 
 def _finding(m, f) -> str:
-    out = "### %s %s · %s\n\n- 证据：%s\n" % (f.sev.label(), f.code, f.dim, f.evidence_line)
+    out = "### %s %s · %s\n\n- 证据：%s\n" % (f.sev.label(), f.name, f.dim, f.evidence_line)
     if f.app_view:
         out += "- 应用视角：%s\n" % f.app_view
     if f.mechanism:
@@ -164,7 +164,7 @@ def _solutions(m) -> str:
     out = "## ③ 解决方案\n\n"
     groups: Dict[str, List[str]] = {p: [] for p in PRIORITIES}
     for f in m.findings:
-        groups.setdefault(f.priority, []).extend("%s：%s" % (f.code, s) for s in f.suggestions)
+        groups.setdefault(f.priority, []).extend("%s：%s" % (f.name, s) for s in f.suggestions)
     if not any(groups.values()):
         return out + "本次没有经验证的优化建议（没通过验证的见附录的校验区）。\n\n"
     for p in PRIORITIES:
@@ -195,7 +195,25 @@ def _nothing_collected(m) -> str:
     return out + wdr_degrade.NOTHING_COLLECTED + "\n\n" + wdr_degrade.block(m.unavailable_text)
 
 
-def emit_markdown(m) -> str:
+def emit_overview(m) -> str:
+    """用核对过的发现成文。全景表、校验回执和本地路径留在工具侧。"""
+    if m.nothing_collected:
+        return _nothing_collected(m)
+    w = m.window
+    paragraphs = [f"# WDR 报告\n\n快照 {w.begin_id}（{w.begin_ts}）至 {w.end_id}（{w.end_ts}），"
+                  f"时长 {minutes_text(w.duration_min)}。窗口总体状态为{m.overall.label()}。"]
+    if m.summary and not (m.unanchored or m.unverified):
+        paragraphs.append(m.summary)
+    for f in m.findings:
+        paragraphs.extend([f.root_cause or f.evidence_line, *f.kb_lines, *f.suggestions])
+    if m.missing:
+        paragraphs.append("以下指标越过阈值，原因尚待核实：" + "、".join(m.missing) + "。")
+    if m.unavailable_text:
+        paragraphs.append(m.unavailable_text)
+    return "\n\n".join(paragraphs) + "\n"
+
+
+def emit_markdown(m, *, compact_appendix: bool = False, appendix_dir=None) -> str:
     if getattr(m, "nothing_collected", False):
         return _nothing_collected(m)
     load, culprit, rest = split_tables(m.raw_tables)
@@ -206,4 +224,17 @@ def emit_markdown(m) -> str:
     if rest:
         appendix += "## 其余全景数据\n\n" + "".join(_table(t) for t in rest)
     appendix += _emit_next_steps(m) + _emit_sql_appendix(m) + _emit_quarantine_md(m) + _kb_dropped(m)
-    return out + "## 附录\n\n" + demote(appendix)
+    rendered_appendix = demote(appendix)
+    if compact_appendix and len(rendered_appendix.encode("utf-8")) > 2048:
+        from common import output_split  # 仅在紧凑落盘模式导入,保持旧单测零额外路径依赖
+        saved = output_split.persist_text_appendix(
+            "gaussdb-wdr", "## 附录\n\n" + rendered_appendix,
+            name_prefix="wdr-appendix", instance_key=m.conn or "default", detail_dir=appendix_dir,
+        )
+        if saved is not None:
+            quarantine = _emit_quarantine_md(m) + _kb_dropped(m)
+            brief = "## 附录\n\n- 完整全景数据与 SQL/执行计划附录已落盘：`%s`（共 %d 字节，需要查看全部原始表格时可展开）。\n\n" % (
+                saved, len(rendered_appendix.encode("utf-8")),
+            )
+            return out + brief + (demote(quarantine) if quarantine else "")
+    return out + "## 附录\n\n" + rendered_appendix

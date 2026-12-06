@@ -65,6 +65,7 @@ def test_rate_and_sources_with_large_fields():
     f = {x.code: x for x in d.findings}["WAL_RATE_HIGH"]
     assert f.severity == Severity.WARN and f.value.startswith("60.00")
     assert "app.docs" in f.evidence and "大字段写入 8000 行" in f.evidence and "sql_id 777" in f.evidence
+    assert "调用 2000 次" in d.headline and "事务级记录" in d.headline
     assert "分批提交" in f.evidence and not guc_policy.violations(f.evidence)
     assert d.rows[0][0] == "xlog" and any("900" in "".join(r) or "MB" in r[3] for r in d.rows[1:])
     assert "本库没有" not in (d.note or "")

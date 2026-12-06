@@ -1,0 +1,14 @@
+# WDR 快照保留范围与近 24h / 7d 快照计数(独立拆出,避免未开 WDR 时影响 obs_coverage)。
+# 必须在 postgres 库执行(snapshot schema 仅存于 postgres)。只读。
+name: env.wdr_coverage
+description: WDR 快照保留起止范围与近 24 小时/7 天快照数量
+readonly: true
+sql: |
+  SELECT count(*)::bigint AS total_snaps,
+         COALESCE(min(snapshot_id), 0)::bigint AS min_snap_id,
+         COALESCE(max(snapshot_id), 0)::bigint AS max_snap_id,
+         COALESCE(to_char(min(start_ts), 'YYYY-MM-DD HH24:MI:SS'), '') AS earliest_ts,
+         COALESCE(to_char(max(end_ts), 'YYYY-MM-DD HH24:MI:SS'), '') AS latest_ts,
+         COALESCE(sum(CASE WHEN start_ts >= clock_timestamp() - interval '24 hours' THEN 1 ELSE 0 END), 0)::bigint AS snaps_24h,
+         COALESCE(sum(CASE WHEN start_ts >= clock_timestamp() - interval '7 days' THEN 1 ELSE 0 END), 0)::bigint AS snaps_7d
+    FROM snapshot.snapshot;

@@ -418,7 +418,7 @@ def test_every_pair_is_accounted_for_in_the_recovery_section():
 # 将来再加第六个分类它依然管用。
 # ---------------------------------------------------------------------------
 
-_COVERED_CLAIM = "会一并解开"   # 渲染层"这一对已被针对根的处理覆盖"的标记
+_COVERED_CLAIM = "根事务结束后复查这条等待边"   # 只标记可沿原始采样边追到根的会话对
 
 _COVERAGE_SHAPES = [
     # ① review 给的最小复现：一个 waiter 被两个会话**各自独立**挡着
@@ -547,3 +547,12 @@ def test_no_pair_is_claimed_covered_unless_the_chain_data_connects_it():
         "没有任何一行被标成「%s」——这条测试于是空转了：形状 ②③ 里的"
         "中间节点是真的会被根的处理解开，实现应当明确这么说；如果标记"
         "文案改了，这条测试必须跟着改，而不是静默变成摆设" % _COVERED_CLAIM)
+
+
+def test_skill_discovery_distinguishes_undiagnosed_stalls_from_explicit_lock_questions():
+    skill = (_ROOT / "skills" / "gaussdb-lockwait" / "SKILL.md").read_text()
+    description = next(line for line in skill.splitlines() if line.startswith("description:"))
+    assert "尚未确定原因" in description and "gaussdb-diagnose 首诊" in description
+    assert all(phrase in description for phrase in ("谁挡住谁", "提供锁采样", "某时段的锁等待", "--deadlock-log"))
+    assert "kill 语句" not in description
+    assert "明确的锁短问走一次相应专查" in skill

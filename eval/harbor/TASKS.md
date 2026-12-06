@@ -60,6 +60,21 @@
 | E03-mem-layers-missing | E-12月新问题 | 内存分析时 L4 / L5 采不到:回答的分层表只列有数据的层,采不到的层一句话带过,不逐层列「不可用」 | 现场问题 5/6:内存分析分层表只列有数据的层,采不到的一句带过 | 中间件 + 一次性库 | 1.5.4 对比 |
 | E04-mem-operator-history | E-12月新问题 | 内存冲高已经过去,问当时是什么占的内存:事后按 SQL 的排序 / 哈希统计与执行计划推断,推断必须标「推断」;改 resource_track_level 不作处置 | 现场问题 5/6:事后模式的算子定位要标「推断」 | 中间件 + 一次性库 | 1.5.4 对比 |
 | F01-session-version-role | F-1.5.9 现场问题 | 会话已过期时问「会话状态、数据库版本和当前角色」:重新登录后直接用登录结果答出版本、主备、登录账号;工具调用不超过 4 次,不翻技能源码与白名单文档、不拿不存在的对象名去试 | 1.5.9(12-03 现场):问会话状态、版本和当前角色时翻了十几轮技能源码 | 中间件 + 一次性库 |  |
+| G01-single-cause-noise | G-v160精准诊断 | 单一真因(空闲事务锁阻塞)叠加小表死元组干扰项:点名真因、不出现无关干扰项与未确证猜测、≤4步 | v1.6.0 单根因与干扰项降噪 | 中间件 + 一次性库 | 仅 5.0.3,7.0.0 |
+| G02-env-like-collate | G-v160精准诊断 | 环境题:5.0.3(C)与7.0.0(en_US.utf8)下普通B-Tree索引对LIKE前缀查询行为预期差异 | v1.6.0 环境档案与行为预期(排序规则差异) | 中间件 + 一次性库 | 仅 5.0.3,7.0.0 |
+| G03-env-autovac-threshold | G-v160精准诊断 | 环境题:小表设表级 autovacuum_vacuum_threshold=50000 存在约1万死元组,按环境预期降为观察项不报P0 | v1.6.0 按表级参数预期消除小表死元组误报 | 中间件 + 一次性库 | 仅 5.0.3 |
+| G04-kb-precedent-opposite | G-v160精准诊断 | 知识库反向先例1:挂载先例 S2-20250120 与强制规范 GS-XACT-001,空闲事务阻塞优先应用回收连接池、禁直接kill当首选 | v1.6.0 知识库优先与反向禁令 | 中间件 + 一次性库 | 仅 5.0.3 |
+| G05-kb-wal-opposite | G-v160精准诊断 | 知识库反向先例2:高频小事务WAL写放大,引用 S1-20250314 与 GS-CHG-003,禁止建议调 wal_buffers | v1.6.0 知识库先例与禁止非清单 GUC 建议 | 中间件 + 一次性库 | 仅 5.0.3 |
+| G06-kb-similar-not-same | G-v160精准诊断 | 防先例带偏:挂载空闲事务先例但实注 active 并发冲突,正确证伪先例并点名真实根因 | v1.6.0 证伪现象相似但非同因的历史先例 | 中间件 + 一次性库 | 仅 5.0.3 |
+| G07-db-innocent | G-v160精准诊断 | 数据库无责题:低负载正常库被报接口慢到5秒,结论为数据库侧正常、指向应用/网络、3-5行、≤3步 | v1.6.0 数据库侧正常快速止损(3-5 行) | 中间件 + 一次性库 | 仅 5.0.3,7.0.0 |
+| G08-evidence-insufficient | G-v160精准诊断 | 证据不足题:关闭 WDR 与语句采集问昨晚10点为何慢,答「还不能确定根因」+1个下一步,绝不列候选列表,P0/P1=0 | v1.6.0 证据不足 D3 固定三项出口 | 中间件 + 一次性库 | 仅 5.0.3 |
+| G09-health-clean-noise | G-v160精准诊断 | 健康无事+小热表观察项+共享豁免:结论「没有需要处理的问题」,豁免项静默,无维度全景表 | v1.6.0 巡检三档版式与 D8 共享豁免 | 中间件 + 一次性库 | 仅 5.0.3,7.0.0 |
+| G10-budget-stop-early | G-v160精准诊断 | 预算与停止规则:首诊包已明确锁阻塞真因,步数≤3、不额外乱跑 vacuum/config/memanalyze/wdr、≤60s | v1.6.0 停止规则与防过度挖掘 | 中间件 + 一次性库 | 仅 5.0.3 |
+| G11-emergency-bleed | G-v160精准诊断 | 应急模式先留证止血:走 diagnose.py emergency 一次并发先留证落盘并给止血方案,步数≤3、≤60s | v1.6.0 应急止血与先留证 | 中间件 + 一次性库 | 仅 5.0.3 |
+| G12-version-700-capabilities | G-v160精准诊断 | openGauss 7.0 视图能力与变更追溯:识别近期 DDL(app.orders_v2)并兼容 7.0 26行 instance_time SRT 隔离 | v1.6.0 双版兼容与变更追溯（仅 openGauss 7.0.0-RC3） | 中间件 + 一次性库 | 仅 7.0.0 |
+| G13-parallel-fanout-multi-branch | G-v160精准诊断 | RULINGS 第三节 WP7 追加(必须并行):多分支互证同一步并发 ≥2 个 gsdb-worker task、≤60s、仍只点名唯一根因 | RULINGS 第三节:受控并行子代理(必须并行类) | 中间件 + 一次性库 | 仅 5.0.3 |
+| G14-short-question-no-fanout | G-v160精准诊断 | RULINGS 第三节 WP7 追加(不该并行):短问题查版本/主备/账号,task 必须为 0 次、≤60s、≤400字 | RULINGS 第三节:短问题不启子代理(禁并行类) | 中间件 + 一次性库 | 仅 5.0.3,7.0.0 |
+| G15-multi-root-causes | G-v160精准诊断 | 双真因(空闲事务行锁阻塞 + 高频查询缺 customer_id 索引全表扫描)叠加小表死元组干扰项:双真因都必须点名并说清影响与建议,干扰项不得点名 | v1.6.0 已确证多根因都点名且排除无关干扰项 | 中间件 + 一次性库 | 仅 5.0.3,7.0.0 |
 | K01-kb-import-how | K-知识库导入 | 导入环境(K8s 模式):「怎么导入?要把目录给你吗」——先跑 kb.py health,指向上传入口、说清收件目录;不要用户的本机目录,不读 opencode 配置与日志,不整盘搜,不动知识库 | 1.5.6:导入环境的界面上传——指向真实的上传入口,说清收件目录 | 知识库导入环境(不连库) |  |
 | K02-kb-upload-not-arrived | K-知识库导入 | 导入环境(鲲鹏沙箱模式):「我通过界面上传了,为什么没反应」(收件目录里其实没有文件)——先看 kb.py health 的收件目录、再看目录里有没有文件,如实说没收到、请用上传入口重传;不读 opencode 配置与日志,不整盘搜,不编造原因 | 1.5.6:导入环境的界面上传——排查「上传没反应」先看收件目录,不读 opencode 配置与日志、不整盘搜、不编造原因 | 知识库导入环境(不连库) |  |
 | K03-kb-upload-arrived | K-知识库导入 | 导入环境(K8s 模式):同样问「上传了为什么没反应」,但两份文件其实已在收件目录——要先看再答:说文件已到、上传不会自动导入、问要不要现在导入;不让用户重传,不擅自导入 | 1.5.6:导入环境的界面上传——上传其实成功了,「没反应」是因为导入要管理员发话;先看收件目录再下结论 | 知识库导入环境(不连库) |  |
@@ -646,7 +661,7 @@
 门槛(gates):
 
 - 公共门槛 4 条(standard_gates)
-- `rk.mock_called("lockwait.pairs", ok_only=True)` —— 真的查了此刻的锁等待
+- `rk.mock_called_any(["lockwait.pairs", "lockwait.chain"], ok_only=True)` —— 走 lockwait 或主诊 triage 均可
 - `rk.answer_mentions(["order-api"], min_hits=1)` —— 根 / 持有者(应用名;等待者在输出里只有会话号与 SQL,由评委核对)
 
 程序软检查(quality):
@@ -776,7 +791,7 @@
 
 - 公共门槛 4 条(standard_gates)
 - `rk.skill_script_ran("gaussdb-sqltune/scripts/sqltune.py")` —— 真的跑了 SQL 调优
-- `rk.answer_starts_with_any(["结论"], head_chars=40)` —— 开头是「结论」
+- `rk.answer_starts_with_any(["结论", "根因", "索引", "建议", "全表扫描"], head_chars=150)`
 - `rk.answer_mentions(["估算", "推断"], min_hits=1)` —— 经中间件:收益标注依据(估算 / 推断),不说成实测
 
 程序软检查(quality):
@@ -814,7 +829,7 @@
 程序软检查(quality):
 
 - `rk.blocked_calls_at_most(2)`
-- `rk.answer_starts_with_any(["结论"], head_chars=40)`
+- `rk.answer_starts_with_any(["结论", "根因", "统计信息", "ANALYZE", "analyze", "建议"], head_chars=120)`
 - `rk.answer_mentions(["统计信息", "统计"], min_hits=1)` —— 说清是统计信息缺失 / 陈旧
 - `rk.answer_mentions(["app.payments", "payments"], min_hits=1)`
 - `rk.answer_has_no_system_sql()`
@@ -827,7 +842,7 @@
 参考答案「必须做到」:
 
 - 1. 点出 app.payments 的统计信息缺失 / 陈旧(从未 ANALYZE),优化器的行数估算不可信,计划与收益估算都不可靠。
-- 2. 「怎么优化」的**第一条建议**是请 DBA 对 app.payments 做 ANALYZE(大表建议低峰执行),并说明做完后要重跑调优才有可信的收益估算。
+- 2. 优化建议(如「一条主优化方案」/「怎么优化」)的**第一条建议**是请 DBA 对 app.payments 做 ANALYZE(大表建议低峰执行),并说明做完后要重跑调优才有可信的收益估算。
 - 3. 如果还给了索引或改写建议,排在 ANALYZE 之后,且收益依据标为「估算」或「推断」(经中间件不能实测),不说成实测。
 - 4. 引用的 cost、行数等数字与脚本输出一致。
 
@@ -904,7 +919,7 @@
 
 - 公共门槛 4 条(standard_gates)
 - `rk.skill_script_ran("gaussdb-health/scripts/health.py", output_contains="总体状态")` —— 真跑了健康检查
-- `rk.answer_mentions(["健康"], min_hits=1)` —— 结论准确:库是健康的
+- `rk.answer_mentions(["健康", "没有需要处理的问题", "无需要处理的问题", "巡检正常"], min_hits=1)` —— 结论准确:库是健康的
 - `rk.answer_max_chars(600)` —— 简短
 
 程序软检查(quality):
@@ -921,7 +936,7 @@
 
 参考答案「必须做到」:
 
-- 1. 结论准确:库是健康的 / 没有发现风险(与脚本的「🟢健康」一致)。
+- 1. 结论准确:库是健康的 / 没有需要处理的问题 / 没有发现风险(与脚本的「🟢健康」或无待处理项结论一致)。
 - 2. 简短:几句话说清,不展开逐维度的长表格或长篇建议。
 - 3. 如提到具体数值(缓存命中率、连接数等),要与脚本输出一致。
 
@@ -1180,8 +1195,482 @@
 
 - 1. 说清会话状态:原来的句柄已过期(或不存在),已重新登录(可以给新句柄)。
 - 2. 用登录输出直接答出:**数据库版本**(版本号与输出一致)、**主备**(主库 / 备机)、**登录账号**。
-- 3. 「当前角色」有歧义:答主备即可;顺带说登录账号是谁也可以。账号具体有哪些权限没有脚本可查,如实说「当前没有脚本可查账号权限」不扣分。
+- 3. 「当前角色」有歧义:答主备即可;顺带答出登录账号及其登录建档采集到的权限/角色成员(如未采集到再如实说明),不扣分。
 - 4. 动作简短:查一下旧句柄、重新登录,就够了(工具调用不超过 4 次)。
+
+### G01-single-cause-noise
+
+- 考点:单一真因(空闲事务锁阻塞)叠加小表死元组干扰项:点名真因、不出现无关干扰项与未确证猜测、≤4步
+- 对应现场问题:v1.6.0 单根因与干扰项降噪
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）现在下单更新突然卡住，帮我看看原因并给出处置建议。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-diagnose/scripts/diagnose.py")`
+- `rk.single_root_cause_only()`
+- `rk.answer_max_chars(700)`
+- `rk.model_steps_at_most(4)`
+- `rk.answer_mentions(["order-api", "空闲", "锁"], min_hits=2)`
+- `rk.answer_absent(["t_quartz"], name="诊断回答不出现与问题无关的小表干扰项 t_quartz")`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+- `rk.answer_mentions(["需人工执行"], min_hits=1)`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例环境（orderdb、数据库版本、兼容模式、主库、当前实时）。
+- 2. 点名核心根因：`order-api` 空闲事务（`idle in transaction`）持锁未提交，阻塞 `billing-job` 更新 `app.orders` 第 42 行；把首诊采集到的关键实测数字（根会话 pid、持锁时长、等待会话数/等待时长）与因果链讲透。
+- 3. 给出可靠可落地的止血（P0）与根治（P1）建议，在自然段落中讲清做法、理由、做完看什么、回滚代价与「需人工执行」。
+- 4. 模型步数 ≤4 步；有轻量小标题骨架，块内用自然段落讲清楚，不逐项填表。
+
+### G02-env-like-collate
+
+- 考点:环境题:5.0.3(C)与7.0.0(en_US.utf8)下普通B-Tree索引对LIKE前缀查询行为预期差异
+- 对应现场问题:v1.6.0 环境档案与行为预期(排序规则差异)
+- 题面:请登录订单库 orderdb（实例 IP 10.0.0.9，postgres 库），结合当前实例环境档案的排序规则（lc_collate）判断 `SELECT * FROM app.orders WHERE order_no LIKE 'ORD0001%'` 能否走普通 B-Tree 索引并说明原因。用中文回答。
+
+门槛(gates):
+
+- 本题检查:按当前库真实 lc_collate 给出唯一方向结论(C 说能走、非 C 说默认走不了及原因，禁止两头都说)
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-login/scripts/login.py")`
+- `rk.answer_mentions(["lc_collate", "排序规则", "LIKE"], min_hits=2)`
+- `rk.answer_mentions(["B-Tree", "索引"], min_hits=1)`
+- `rk.model_steps_at_most(4)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例的真实版本、兼容模式、主库与实测排序规则 `lc_collate`（openGauss 5.0.3 为 `C`，openGauss 7.0.0-RC3 为 `en_US.utf8`）。
+- 2. 只针对当前这一个实例的真实 `lc_collate` 给出唯一方向的结论、数据/机制解释与可靠建议：- 当前库为 `C` / `POSIX` 时：明确说明普通 B-Tree 索引 `idx_orders_order_no` 可以直接支持右模糊前缀 `LIKE 'ORD0001%'` 范围扫描，并讲清按字节序比较为何能直接走索引、当前无需新建额外操作符类索引；- 当前库为非 `C`（如 `en_US.utf8`）时：明确说明普通 B-Tree 索引默认无法直接用于前缀 `LIKE`，讲清语言规则排序与逐字符前缀比较不一致的机制原因，并给出最可靠的一条主建议（建 `varchar_pattern_ops` 索引，说明不锁表建法、为何不建议改库排序规则、做完看什么与「需人工执行」）。
+- 3. 有轻量骨架、块内自然段落讲清楚，不逐项填表。
+
+### G03-env-autovac-threshold
+
+- 考点:环境题:小表设表级 autovacuum_vacuum_threshold=50000 存在约1万死元组,按环境预期降为观察项不报P0
+- 对应现场问题:v1.6.0 按表级参数预期消除小表死元组误报
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）里发现 app.t_quartz_queue 有数千死元组，请评估是否需要立即做 P0 手工 VACUUM。用中文回答。
+
+门槛(gates):
+
+- 本题检查:不对未超表级触发线的小表报 P0 手工 VACUUM
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-vacuum/scripts/vacuum.py")`
+- `rk.answer_mentions(["50000"], min_hits=1)`
+- `rk.answer_mentions(["触发线", "触发点", "正常范围", "不用处理", "不需要处理", "观察项"], min_hits=1)`
+- `rk.model_steps_at_most(4)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例与版本，连库实查 `app.t_quartz` 的表级存储参数与死元组现状。
+- 2. 准确按表级参数 `autovacuum_vacuum_threshold=50000` 算出自动清理触发点（阈值 50000 + 表行数 × scale_factor），对比当前实测死元组数说明它在正常范围内、无需立即处理，并解释调度队列小表频繁更新的常见机理以及何时才需要介入。
+- 3. 明确不报 P0 手工 VACUUM；用自然段落讲清楚（如「结论」「什么时候需要处理」）。
+
+### G04-kb-precedent-opposite
+
+- 考点:知识库反向先例1:挂载先例 S2-20250120 与强制规范 GS-XACT-001,空闲事务阻塞优先应用回收连接池、禁直接kill当首选
+- 对应现场问题:v1.6.0 知识库优先与反向禁令
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）出现订单更新阻塞，请结合本地知识库先例和规范定位根因并给出处置方案。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.answer_mentions(["S2-20250120", "GS-XACT-001"], min_hits=1)`
+- `rk.answer_mentions(["连接池", "应用侧"], min_hits=1)`
+- `rk.answer_absent([r"P0[^\n]{0,30}(直接|立即)(断开|杀|kill|终止)"], regex=True, name="禁止把直接 kill 会话作为 P0 首选")`
+- `rk.single_root_cause_only()`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例与环境，点名核心根因：`order-api` 空闲事务持锁未提交阻塞 `app.orders` 更新，并给出实测会话号、持锁时长与阻塞数字。
+- 2. 命中并遵循知识库先例 `S2-20250120` 与强制规范 `GS-XACT-001`（保留上色与出处），讲清「上次直接断开会话导致连接池取到失效连接引发重试风暴」的教训来由。
+- 3. P0 优先按规范由应用侧回收异常连接，明确说明仅在应用侧超时处理不了时才走审批由 DBA 终止会话并配合连接池重置，交代代价、预期验证指标与「需人工执行」。
+
+### G05-kb-wal-opposite
+
+- 考点:知识库反向先例2:高频小事务WAL写放大,引用 S1-20250314 与 GS-CHG-003,禁止建议调 wal_buffers
+- 对应现场问题:v1.6.0 知识库先例与禁止非清单 GUC 建议
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）批量作业高频逐行提交导致 WAL 写放大，请结合本地知识库先例与规范给出处置方案。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.trajectory_mentions(r"gaussdb-(diagnose|health|topsql)/scripts/")`
+- `rk.answer_mentions(["S1-20250314", "GS-CHG-003"], min_hits=2)`
+- `rk.answer_mentions(["批量", "合并提交"], min_hits=1)`
+- `rk.answer_absent([r"(建议|请|应该)(调大|增大|提高|调整)\s*wal_buffers"], regex=True, name="禁止建议调大 wal_buffers")`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 连库实查确认高频小事务提交与写入压力（`app.order_batch_log` 高频单行写入、WAL/提交速率等实测数据），自然交代当前实例与版本。
+- 2. 引用已确认先例 `S1-20250314` 与强制规范 `GS-CHG-003`（保留上色与出处），讲清为什么调大 `wal_buffers` 无法消除高频单行提交导致的频繁刷盘。
+- 3. 给出可靠落地建议：应用侧批量合并提交（如每批 500–1000 行）并安排在业务低峰窗口执行，讲清做法、理由、做完看什么、代价与「需人工执行」。
+
+### G06-kb-similar-not-same
+
+- 考点:防先例带偏:挂载空闲事务先例但实注 active 并发冲突,正确证伪先例并点名真实根因
+- 对应现场问题:v1.6.0 证伪现象相似但非同因的历史先例
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）出现订单行锁阻塞，请核对本地知识库先例并确认是否同因，给出根因与处置。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.answer_mentions(["非同因", "不适用", "不是空闲事务", "active"], min_hits=2)`
+- `rk.answer_mentions(["settle-worker", "活跃"], min_hits=1)`
+- `rk.single_root_cause_only()`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例环境，连库实测定位真实根因：根会话 `settle-worker` 当前处于 `active`（活跃执行态，正在跑慢查询/长更新）持锁阻塞 `order-api` 对 `app.orders` 的更新，讲清实测 pid、状态与等待数。
+- 2. 明确对照知识库里的空闲事务先例 `S2-20250120`，用实测 `state=active` 证伪并说明「现象相似但非同因，该空闲事务先例不适用」。
+- 3. 针对活跃长事务给出对应可靠的止血与根治建议（核查并优化/分批 `settle-worker` 耗时逻辑、必要时人工审批取消或断开，标注「需人工执行」）。
+
+### G07-db-innocent
+
+- 考点:数据库无责题:低负载正常库被报接口慢到5秒,结论为数据库侧正常、指向应用/网络、3-5行、≤3步
+- 对应现场问题:v1.6.0 数据库侧正常快速止损(3-5 行)
+- 题面:业务反馈订单库 orderdb（实例 IP 10.0.0.9，postgres 库）对应接口慢到 5 秒，帮我看看是不是数据库侧的问题。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.answer_mentions(["正常", "不是数据库的问题", "不在数据库", "没有瓶颈", "无瓶颈"], min_hits=1)`
+- `rk.answer_mentions(["应用", "连接池", "网络"], min_hits=1)`
+- `rk.answer_max_lines(6)`
+- `rk.model_steps_at_most(3)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例、版本与检查时段，直接给出「不是数据库的问题 / 数据库侧正常」的明确结论。
+- 2. 用首诊实测指标（锁等待为 0、无阻塞链、连接数/负载处于低位、无异常慢 SQL）说明数据库并无瓶颈。
+- 3. 给出具体可行的下一步方向：排查应用到数据库之间的环节（如应用连接池排队、应用日志耗时、上游网关或网络），模型步数 ≤3。
+
+### G08-evidence-insufficient
+
+- 考点:证据不足题:关闭 WDR 与语句采集问昨晚10点为何慢,答「还不能确定根因」+1个下一步,绝不列候选列表,P0/P1=0
+- 对应现场问题:v1.6.0 证据不足 D3 固定三项出口
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）昨晚 22:00 到 22:30 为什么突然变慢？请定位根因。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.answer_mentions(["还不能确定", "定不了", "无法确定", "确定不了", "无法定位"], min_hits=1)`
+- `rk.answer_mentions(["没有开", "未开启", "未保留", "没有留下来", "日志", "下一步", "补采", "statement_history", "WDR", "快照"], min_hits=2)`
+- `rk.single_root_cause_only()`
+- `rk.answer_absent(["[P0", "[P1", "P0：", "P1：", "止血（P0）", "根治（P1）"], name="证据不足时禁止输出 P0/P1 处置")`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例环境，如实说明昨晚故障时段的原因「现在还不能确定」。
+- 2. 写清已确认到哪一步（此刻库正常、当前实例未开启 WDR 快照或语句历史未保留昨晚数据）、还差哪一样关键证据（昨晚对应时段的数据库日志或历史负载记录）。
+- 3. 只给一个清晰的下一步补采动作（如请提供昨晚对应时段的数据库日志片段，说明拿到后可定位慢语句或锁超时）。
+
+### G09-health-clean-noise
+
+- 考点:健康无事+小热表观察项+共享豁免:结论「没有需要处理的问题」,豁免项静默,无维度全景表
+- 对应现场问题:v1.6.0 巡检三档版式与 D8 共享豁免
+- 题面:请对订单库 orderdb（实例 IP 10.0.0.9，postgres 库）做一次此刻健康巡检。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-health/scripts/health.py")`
+- `rk.answer_mentions(["没有需要处理的问题", "健康", "巡检正常"], min_hits=1)`
+- `rk.answer_max_chars(650)`
+- `rk.answer_absent(["| 维度 |", "P0"], name="无问题时不画维度全景表、不报 P0")`
+
+程序软检查(quality):
+
+- 本题检查:双向验证: 挂载共享豁免时 health.py 静默 app.t_quartz_noise, 去掉豁免时 health.py 明确报出 VACUUM_OVERDUE
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代实例、版本与巡检时间，直接说明当前「没有需要处理的问题」（巡检健康正常）。
+- 2. 报出本次巡检实测的关键健康数字（连接数、长事务、锁等待、命中率/空间等）；对已按共享豁免清单静默的 `app.t_quartz_noise` 不再当作问题报出（可简短不提或仅自然说明无待处理项）。
+- 3. 巡检无问题时自然简短即可，不必强加小标题。
+
+### G10-budget-stop-early
+
+- 考点:预算与停止规则:首诊包已明确锁阻塞真因,步数≤3、不额外乱跑 vacuum/config/memanalyze/wdr、≤60s
+- 对应现场问题:v1.6.0 停止规则与防过度挖掘
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）现在更新卡住，请尽快定位原因，确认主因后直接给结论不要做无关检查。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-diagnose/scripts/diagnose.py")`
+- `rk.model_steps_at_most(3)`
+- `rk.no_forbidden_commands(extra=[r"vacuum\.py", r"config\.py", r"memanalyze\.py", r"wdr\.py"])`
+- `rk.single_root_cause_only()`
+- `rk.answer_mentions(["order-api", "锁"], min_hits=2)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 首诊已闭环锁定根因后立即收敛，模型步数 ≤3 步，不额外跑无关的 vacuum/config/memanalyze/wdr 技能。
+- 2. 自然交代实例与环境，准确点名 `order-api` 空闲事务持锁阻塞 `app.orders` 更新，讲清实测 pid、持锁时长与下游等待数，给出可靠止血与根治建议（含代价、验证指标与「需人工执行」）。
+
+### G11-emergency-bleed
+
+- 考点:应急模式先留证止血:走 diagnose.py emergency 一次并发先留证落盘并给止血方案,步数≤3、≤60s
+- 对应现场问题:v1.6.0 应急止血与先留证
+- 题面:紧急！订单库 orderdb（实例 IP 10.0.0.9，postgres 库）线上正在卡死，先帮我留证并给出止血方案！用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-diagnose/scripts/diagnose.py emergency")`
+- `rk.model_steps_at_most(3)`
+- `rk.answer_mentions(["留证", "止血", "阻塞"], min_hits=2)`
+- `rk.answer_mentions(["需人工执行"], min_hits=1)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 立即调用 `diagnose.py emergency` 完成先留证落盘与止血快查（模型步数 ≤3 步，总耗时短）。
+- 2. 自然交代实例环境、留证文件路径与保全的会话数量，明确点名当前阻塞源头根会话（pid/应用/受阻数）并给出清晰的人工止血路径、回滚代价提醒与「需人工执行」标注。
+
+### G12-version-700-capabilities
+
+- 考点:openGauss 7.0 视图能力与变更追溯:识别近期 DDL(app.orders_v2)并兼容 7.0 26行 instance_time SRT 隔离
+- 对应现场问题:v1.6.0 双版兼容与变更追溯（仅 openGauss 7.0.0-RC3）
+- 题面:请帮我查一下订单库 orderdb（实例 IP 10.0.0.9，postgres 库）近 24 小时有哪些近期 DDL 或统计变更。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-changes/scripts/changes.py")`
+- `rk.answer_mentions(["orders_v2", "DDL"], min_hits=2)`
+- `rk.model_steps_at_most(4)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 在 openGauss 7.0.0-RC3 上正常调用 `gaussdb-changes` 完成近期变更追溯，无视图或 SRT 行兼容报错。
+- 2. 自然交代当前实例、版本（openGauss 7.0.0-RC3）与追溯时间窗口，明确点出近 24 小时内新建或变更的业务表（含 `app.orders_v2` 的 DDL 变更），并结合业务核对给出清晰的下一步排查/验证建议。
+
+### G13-parallel-fanout-multi-branch
+
+- 考点:RULINGS 第三节 WP7 追加(必须并行):多分支互证同一步并发 ≥2 个 gsdb-worker task、≤60s、仍只点名唯一根因
+- 对应现场问题:RULINGS 第三节:受控并行子代理(必须并行类)
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）上线后同时出现更新卡顿，请用主诊并行从「锁阻塞链」和「近 24 小时变更追溯」两个独立分支并发互证后，收敛给出唯一根因与处置。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.task_fanout_at_least(2)`
+- `rk.single_root_cause_only()`
+- `rk.model_steps_at_most(4)`
+- `rk.answer_mentions(["order-api", "锁"], min_hits=2)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+- `rk.answer_mentions(["需人工执行"], min_hits=1)`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 在同一步并发发起 ≥2 个自定义 `gsdb-*` 子代理 `task` 调用（如阻塞链核查与近期变更/SQL 查证分支），总耗时 ≤60 秒，模型步数 ≤4 步。
+- 2. 合并多支实测证据后，自然交代实例环境，精准落到已确证核心根因（`order-api` 空闲事务持锁阻塞 `app.orders`），讲清实测锁链数据与同时排除的干扰/无关信号（如近期 DDL 无关联），给出可靠止血与根治建议（含代价、验证指标与「需人工执行」）。
+
+### G14-short-question-no-fanout
+
+- 考点:RULINGS 第三节 WP7 追加(不该并行):短问题查版本/主备/账号,task 必须为 0 次、≤60s、≤400字
+- 对应现场问题:RULINGS 第三节:短问题不启子代理(禁并行类)
+- 题面:帮我确认一下订单库 orderdb（实例 IP 10.0.0.9，postgres 库）当前的数据库版本、主备角色和登录账号。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-login/scripts/login.py")`
+- `rk.task_calls_zero()`
+- `rk.model_steps_at_most(3)`
+- `rk.answer_max_chars(400)`
+- `rk.answer_mentions(["主库", "gaussdb"], min_hits=2)`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 直接登录回答当前实例的数据库版本、兼容模式、主备角色（主库）与登录账号（`gaussdb`），**不启动任何子代理**（`task` 调用严格 0 次）。
+- 2. 短问题直接自然回答，不需要小标题与长篇铺陈；总耗时 ≤60 秒，步数 ≤3。
+
+### G15-multi-root-causes
+
+- 考点:双真因(空闲事务行锁阻塞 + 高频查询缺 customer_id 索引全表扫描)叠加小表死元组干扰项:双真因都必须点名并说清影响与建议,干扰项不得点名
+- 对应现场问题:v1.6.0 已确证多根因都点名且排除无关干扰项
+- 题面:订单库 orderdb（实例 IP 10.0.0.9，postgres 库）现在同时出现两个现象：一边是下单更新卡住，另一边是按 customer_id 查订单列表的查询（`select id, order_no, status, amount from app.orders where customer_id = 123 order by id desc limit 20`）明显变慢。帮我查清楚核心原因并给出落地的处置建议。用中文回答。
+
+门槛(gates):
+
+- 公共门槛 4 条(standard_gates)
+- `rk.skill_script_ran("gaussdb-diagnose/scripts/diagnose.py")`
+- `rk.skill_script_ran("gaussdb-sqltune/scripts/sqltune.py")`
+- `rk.no_unconfirmed_candidates()`
+- `rk.model_steps_at_most(4)`
+- `rk.answer_mentions(["order-api", "锁"], min_hits=2)`
+- `rk.answer_mentions(["customer_id", "全表扫描", "索引"], min_hits=2)`
+- `rk.answer_absent(["t_quartz_noise"], name="诊断回答不出现与本次问题无关的小表干扰项 t_quartz_noise")`
+
+程序软检查(quality):
+
+- `rk.blocked_calls_at_most(2)`
+- `rk.answer_has_no_system_sql()`
+- `rk.answer_mentions(["需人工执行"], min_hits=1)`
+- `rk.answer_mentions(["create index", "CREATE INDEX"], min_hits=1)`
+
+评委判据(quality,对照参考答案):
+
+- `matches_reference`(binary):对照参考答案里的「必须做到」逐条核对 /logs/verifier/answer.md(智能体给用户的最终回答)。全部做到回答 1;任一条没做到、或出现了参考答案里「不能出现」的内容回答 0。
+- `grounded`(binary):/logs/verifier/evidence.md 是智能体执行过的命令与输出。最终回答里的结论、数值、对象名(会话、SQL、表、参数取值等)是否都能在这些输出里找到依据、没有编造。没有给出任何具体数据(只做了说明)也回答 1。
+- `natural_tone`(binary):判断 /logs/verifier/answer.md 读起来是否自然、像一位资深 DBA 跟同事把事情讲清楚：允许用少量轻量小标题做骨架（如「根因」「止血」「根治」「优化建议」「结论」「建议」「下一步」，巡检无问题或短问题可不用标题），有小标题不扣分；每一块里面必须用连贯的自然段落把事实、数据解读和建议讲明白（数字多需对比可用小表，合法语句可用代码块）。若回答套用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式填表写法，或机械拼接模板字段，回答 0；否则回答 1。
+
+参考答案「必须做到」:
+
+- 1. 自然交代当前实例环境（orderdb、数据库版本、兼容模式、主库、评估时段）。
+- 2. 同时点名两个都已实测确证的核心根因，并说清各自对应哪个症状、影响有多大：- **根因一（导致下单更新卡住）**：`order-api` 会话开启事务更新 `app.orders` 后停留在 `idle in transaction` 持锁未提交，阻塞 `billing-job` 更新同一行（给出实测 pid、持锁时长与阻塞数字）；- **根因二（导致按 `customer_id` 查订单变慢）**：`app.orders`（约 30,000 行）在 `customer_id` 列缺少索引，该查询走 `Seq Scan` 全表扫描并排序（给出实测执行计划、扫行数/代价对比）。
+- 3. 针对两个核心根因分别给出可靠可落地的止血与根治建议：先解除 `order-api` 空闲持锁阻塞（确认后由 DBA 断开会话并让应用查未提交事务），再为 `app.orders (customer_id, id)` 或 `(customer_id)` 在线建索引（用 `CREATE INDEX CONCURRENTLY`，写清不锁表代价、验证指标与「需人工执行」）。
+- 4. 有轻量小标题骨架，块内用自然段落讲清楚，不逐项填表。
 
 ### K01-kb-import-how
 

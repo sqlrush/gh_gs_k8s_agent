@@ -4,16 +4,17 @@
   "$schema": "https://opencode.ai/config.json",
   "share": "disabled",
   "autoupdate": false,
-  "permission": { "external_directory": "allow" },
+  "shell": "/opt/agent/toolscope.py",
+  "permission": { "external_directory": { "*": "deny", "<授权目录>/*": "allow" } },
   // 会话压缩那次调用的系统提示:opencode 内置原文照抄,末尾追加「摘要与小节标题用中文」(podctl.COMPACTION_PROMPT)
   "agent": { "compaction": { "prompt": "<opencode 内置压缩提示词原文 + 中文要求>" } },
   // 答完后的压缩不再自动续跑:镜像里的本地插件(不依赖 npm),见 docker/opencode-plugins/no-autocontinue.js
-  "plugin": ["file:///opt/agent/opencode-plugins/no-autocontinue.js"],
+  "plugin": ["file:///opt/agent/opencode-plugins/no-autocontinue.js", "file:///opt/agent/opencode-plugins/tool-scope.js"],
   "provider": {
     "model-service": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "model-service",
-      "options": { "baseURL": "{env:MODEL_BASE_URL}", "apiKey": "{env:MODEL_API_KEY}" },
+      "options": { "baseURL": "{env:MODEL_PROXY_URL}", "apiKey": "credproxy" },
       // 设了 MODEL_INPUT_MODALITIES(如 text,image)时,模型这一项还会多出
       //   "modalities": { "input": ["text", "image"], "output": ["text"] }
       // 不设 = 按纯文本模型处理(read 不会把图片交给模型)

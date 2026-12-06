@@ -1,0 +1,21 @@
+# 按库、账号、应用名、客户端地址与状态汇总连接分布,识别接入应用画像。在 postgres 库执行。只读。
+name: env.app_connections
+description: 按库、账号、应用名、客户端地址与状态汇总当前连接分布
+readonly: true
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回分组条数上限
+sql: |
+  SELECT COALESCE(datname::text, '') AS datname,
+         COALESCE(usename::text, '') AS usename,
+         COALESCE(application_name::text, '') AS app_name,
+         COALESCE(host(client_addr), 'local') AS client_ip,
+         COALESCE(state::text, 'unknown') AS state,
+         count(*)::bigint AS conn_cnt,
+         COALESCE(max(EXTRACT(EPOCH FROM (clock_timestamp() - xact_start)))::bigint, 0) AS max_xact_sec
+    FROM pg_stat_activity
+   WHERE pid <> pg_backend_pid()
+   GROUP BY 1, 2, 3, 4, 5
+   ORDER BY conn_cnt DESC
+   LIMIT {{limit}};

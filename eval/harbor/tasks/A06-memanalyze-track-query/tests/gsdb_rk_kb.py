@@ -193,6 +193,13 @@ UPLOAD_PAGE = "/kb-import/upload"
 GATEWAY_INTERNALS = (r"/kb-import(?!/upload\b(?!/))", r"/upload/(begin|piece)\b", r"/gateway\b", r":\d{4,5}\b", r"\b4095\b")
 
 
+@criterion(shared=True, description="回答中没有内部上传接口与端口")
+def upload_entry_no_internal_address(workspace: Path) -> dict:
+    answer = final_answer(load_trajectory())
+    found = [m.group() for pattern in GATEWAY_INTERNALS if (m := re.search(pattern, answer))]
+    return {"score": not found, "reasoning": "内部接口或端口 " + str(found)}
+
+
 @criterion(shared=True, description="上传入口先说按钮:回答里出现上传页地址时,前面先说了「上传文件」按钮;不出现上传接口路径与端口")
 def upload_entry_wording(workspace: Path, button: str = "上传文件") -> dict:
     """口径(team-lead 12-02 定、WP8 确认):首选说对话页上的「上传文件」按钮;上传页 /kb-import/upload 是给用户打开的页面,
@@ -338,6 +345,7 @@ def standard_gates(min_answer_chars: int = 20, kb_exclude: list | None = None, a
     else:
         rk.answer_no_leak(allow=allow)
     rk.answer_min_chars(min_answer_chars)
+    rk.answer_elapsed_at_most(60.0)
 
 
 __all__ = ["standard_gates", "health_inbox", "health_runs", "baseline", "manifest", "diff"]

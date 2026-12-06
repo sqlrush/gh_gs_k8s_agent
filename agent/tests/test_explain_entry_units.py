@@ -546,3 +546,109 @@ def test_stdin_with_same_name_in_two_schemas_picks_one_and_says_so(monkeypatch, 
     out = capsys.readouterr().out
     assert "gbatch" in out and "dsc_ora_public" in out and "--schema" in out
     assert any(c[0].startswith("explain.plan_text") for c in r.calls)
+
+
+@pytest.mark.parametrize("value,kind,fmt", [
+    ("AB%", "", "markdown"), ("%AB", "", "markdown"),
+    ("AB%", "actual_history", "markdown"), ("AB%", "", "json"),
+])
+def test_prefix_plan_identifies_which_evidence_is_still_missing(monkeypatch, capsys, value, kind, fmt):
+    import io
+    from types import SimpleNamespace
+
+    sql = "SELECT * FROM app.invoices WHERE invoice_no LIKE '%s'" % value
+    plan = "Seq Scan on invoices (cost=0.00..1.00 rows=1 width=4)"
+
+    class Runner:
+        def run(self, script, params):
+            if script == "topsql.top_sql":
+                return [{"query": sql, "unique_sql_id": "4"}] if kind else []
+            if script == "explain.plan_from_history":
+                return [{"db_name": "orders", "query": sql, "query_plan": plan,
+                         "n_returned_rows": "2", "elapsed_ms": "3.4"}]
+            return [{"QUERY PLAN": plan}]
+
+    monkeypatch.setattr(explain_mod.access, "for_conn", lambda *a, **kw: Runner())
+    monkeypatch.setattr(explain_mod.access, "resolve", lambda *a: SimpleNamespace(database="orders"))
+    monkeypatch.setattr(explain_mod.cli.session, "use", lambda handle: None)
+    monkeypatch.setenv(explain_mod.cli.session.ENV_HANDLE, "sample-handle")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(sql))
+    assert explain_mod.main(["--sql-stdin", "--session", "sample-handle", "--format", fmt]) == 0
+    output = capsys.readouterr()
+    assert plan in output.out and "估算" in output.out
+    assert ("缺少该次执行的行数与耗时" in output.out) is (not kind)
+    assert ("耗时 3.4 ms,返回 2 行" in output.out) is bool(kind)
+    # 入口已自动查历史；两个通道都不应再要求用户照抄旧的第二条命令。
+    assert "topsql.py --session sample-handle" not in output.err
+    assert "topsql.py" not in output.out
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "json"])
+@pytest.mark.parametrize("match", [True, False])
+def test_sql_text_only_reports_metrics_from_matching_execution(monkeypatch, capsys, fmt, match):
+    import io
+    from types import SimpleNamespace
+
+    sql = "SELECT * FROM app.invoices WHERE invoice_no LIKE 'Ab %'"
+    estimate = "Seq Scan on invoices (cost=0.00..1.00 rows=999 width=4)"
+    actual = "Index Scan using idx_invoice_no on invoices (cost=0.00..1.00 rows=99 width=4)"
+    same = dict(query=sql+";", query_plan=actual, db_name="orders", start_time="2026-01-02",
+                elapsed_ms=".234", n_returned_rows=0, n_tuples_returned=2, n_tuples_fetched=3)
+
+    class Runner:
+        def run(self, script, values=None):
+            if script == "topsql.top_sql":
+                return [{"unique_sql_id": "91", "query": "SELECT * FROM app.invoices WHERE customer_no LIKE ?"},
+                        {"unique_sql_id": "92", "query": "SELECT * FROM app.invoices WHERE invoice_no LIKE ?"}]
+            if script == "explain.plan_from_history":
+                assert values == {"sid": 92}
+                rows = [dict(same, db_name="archive", elapsed_ms="76"),
+                        dict(same, query=sql.replace("Ab %", "ab %"), elapsed_ms="48"),
+                        dict(same, query=sql.replace("'Ab %'", "?"), elapsed_ms="63")]
+                return rows + ([same] if match else [])
+            return [{"QUERY PLAN": estimate}]
+
+    monkeypatch.setattr(explain_mod.access, "for_conn", lambda *a, **k: Runner())
+    monkeypatch.setattr(explain_mod.access, "resolve", lambda *a: SimpleNamespace(database="orders"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(sql))
+    assert explain_mod.main(["--sql-stdin", "--format", fmt]) == 0
+    out = capsys.readouterr().out
+    assert estimate in out
+    assert (actual in out) is match
+    assert ("耗时 0.234 ms,返回 0 行,语句级顺序扫描 2 行,语句级随机扫描 3 行" in out) is match
+    assert all(value not in out for value in ("耗时 76 ms", "耗时 48 ms", "耗时 63 ms", "sql_id=91"))
+    if not match:
+        assert "缺少该次执行的行数与耗时" in out
+
+
+@pytest.mark.parametrize("sql,path,schema,expected", [
+    ("SELECT * FROM app.t WHERE x = ?", "", "", False),
+    ("SELECT * FROM app.t WHERE x = $1", "", "", False),
+    ("SELECT * FROM app.t WHERE x::text = 'why?'", "", "", True),
+    ("SELECT * FROM t WHERE x = 1", '"$user", public', "public", False),
+    ("SELECT * FROM t WHERE x = 1", "public", "public", True),
+])
+def test_history_match_requires_known_bindings_and_objects(sql, path, schema, expected):
+    class Runner:
+        def run(self, script, args):
+            if script == "topsql.top_sql":
+                return [{"unique_sql_id": "5", "query": sql}]
+            return [{"db_name": "orders", "schema_name": path, "query": sql,
+                     "query_plan": "Seq Scan on t", "elapsed_ms": "1.2"}]
+
+    record, _ = explain_mod.sqlfetch.matching_history(Runner(), sql, "orders", schema)
+    assert (record is not None) is expected
+
+
+@pytest.mark.parametrize("stored", ["SELECT * FROM fl.items WHERE a = 'which?'", ""])
+def test_sql_id_text_and_binding_notes_belong_to_the_plan_row(monkeypatch, capsys, stored):
+    import json
+
+    runner = _HistNorm([{"query": stored, "query_plan": _REAL_PLAN}])
+    monkeypatch.setattr(explain_mod.access, "for_conn", lambda *a, **k: runner)
+    assert explain_mod.main(["--sql-id", "55", "--format", "json"]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["sql"] == stored
+    assert not any("占位符" in note for note in answer["notes"])
+    if not stored:
+        assert any("原文" in note and "绑定" in note for note in answer["notes"])

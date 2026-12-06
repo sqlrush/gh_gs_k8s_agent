@@ -107,9 +107,7 @@ _ALL_ITEMS = (_DB_TIME,) + _ITEM_ORDER
 _FLATTEN_NOTE = "以下各项是各自占 DB_TIME 的比例，彼此可能重叠，不能相加，也不能相减去估算「其余部分」。"
 
 _RESTART_NOTE = (
-    "本窗口跨了一次实例重启：十项时间模型里至少一项后减前的增量算出负数，"
-    "说明计数器在窗口内被清零重来。这个窗口的算术结果不可用，不是零成本，"
-    "下面不返回任何占比——报出一份看似正常的比例比什么都不报更危险。"
+    "时间模型中有累计计数倒退，这个窗口的占比无法计算。需核对同一时段的统计重置和实例启动记录。"
 )
 
 _ZERO_NOTE = "本窗口 DB_TIME=0，没有可分解的 DB time，不返回任何占比。"
@@ -261,25 +259,11 @@ def gate(bd: Breakdown, waits: list, window_s: Optional[float] = None) -> Gate:
 
 
 def judge_dbtime(bd: Breakdown, waits: list, window_s: Optional[float] = None) -> list:
-    """DB time 分解的阈值判定，返回 list[Finding]（`dimension="DB Time"`）。
-
-    restarted=True 时**只产出 DBTIME_RESTART**，完全不读 waits 参数——跨重启
-    窗口的占比是拿被清零重来的计数器算出来的，看着正常但是假的，比不报还
-    危险。这也是应对陷阱 3 的地方：waitevent.events 的 HAVING SUM(e.wt-b.wt)>0
-    在重启窗口里会把负增量行悄悄滤掉，所以 waits 在重启窗口里只是"行变少
-    了"，不会像 instance_time 那样出现负数——单看 waits 分不出"这个窗口没有
-    等待"和"等待事件被重启悄悄滤掉了"。所以重启判定只信 bd.restarted，不
-    反过来看 waits 是否为空。
-    """
+    """计数倒退时仅报告窗口不可用。有效窗口按实际时间分量和等待计时判级。"""
     if bd.restarted:
         return [Finding(
             DIM_DBTIME, "DBTIME_RESTART", Severity.NOTICE,
-            "窗口可用性", "跨实例重启", "delta_us 应 >= 0",
-            "waitevent.instance_time 十项时间模型里至少一项后减前的增量为负，"
-            "说明窗口内发生过一次实例重启，计数器清零重来；本窗口占比数据"
-            "不可用，只报这一条，其余判定不做（waitevent.events 的 HAVING "
-            "谓词会在此类窗口里把负增量行悄悄滤掉，wait 明细一并跳过，不当"
-            "成'没有等待'）")]
+            "窗口可用性", "累计计数倒退", "delta_us 应 >= 0", _RESTART_NOTE)]
 
     if bd.db_time_us <= 0:
         return []  # 没有可分解的 DB time，无从判定，不是"一切正常"
@@ -291,29 +275,16 @@ def judge_dbtime(bd: Breakdown, waits: list, window_s: Optional[float] = None) -
     findings = []
     shares = {name: share for name, _, share in bd.items}
 
-    io_ratio = shares.get("DATA_IO_TIME", 0.0)
-    if io_ratio >= _IO_HEAVY_RATIO:
-        findings.append(Finding(
-            DIM_DBTIME, "DBTIME_IO_HEAVY", Severity.WARN,
-            "DATA_IO_TIME 占 DB_TIME", _pct(io_ratio),
-            ">=" + _pct(_IO_HEAVY_RATIO),
-            "snapshot.snap_global_instance_time DATA_IO_TIME/DB_TIME"))
-
-    cpu_ratio = shares.get("CPU_TIME", 0.0)
-    if cpu_ratio >= _CPU_HEAVY_RATIO:
-        findings.append(Finding(
-            DIM_DBTIME, "DBTIME_CPU_HEAVY", Severity.NOTICE,
-            "CPU_TIME 占 DB_TIME", _pct(cpu_ratio),
-            ">=" + _pct(_CPU_HEAVY_RATIO),
-            "snapshot.snap_global_instance_time CPU_TIME/DB_TIME"))
-
-    net_ratio = shares.get("NET_SEND_TIME", 0.0)
-    if net_ratio >= _NET_HEAVY_RATIO:
-        findings.append(Finding(
-            DIM_DBTIME, "DBTIME_NET_HEAVY", Severity.WARN,
-            "NET_SEND_TIME 占 DB_TIME", _pct(net_ratio),
-            ">=" + _pct(_NET_HEAVY_RATIO),
-            "snapshot.snap_global_instance_time NET_SEND_TIME/DB_TIME"))
+    for metric, code, threshold, severity in (
+        ("DATA_IO_TIME", "DBTIME_IO_HEAVY", _IO_HEAVY_RATIO, Severity.WARN),
+        ("CPU_TIME", "DBTIME_CPU_HEAVY", _CPU_HEAVY_RATIO, Severity.NOTICE),
+        ("NET_SEND_TIME", "DBTIME_NET_HEAVY", _NET_HEAVY_RATIO, Severity.WARN),
+    ):
+        share = shares.get(metric)
+        if share is not None and share >= threshold:
+            findings.append(Finding(DIM_DBTIME, code, severity, metric + " 占 DB_TIME",
+                                    _pct(share), ">=" + _pct(threshold),
+                                    "snapshot.snap_global_instance_time " + metric + "/DB_TIME"))
 
     lock_ratio = _sum_wait_us(waits, _LOCK_CLASS) / bd.db_time_us
     if lock_ratio >= _LOCK_HEAVY_RATIO and _LOCK_CLASS not in g.contradictory:

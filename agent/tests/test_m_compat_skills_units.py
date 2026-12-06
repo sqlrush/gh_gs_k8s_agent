@@ -145,7 +145,7 @@ def test_m_trial_runs_all_business_scripts_readonly(sc):
     runner = _TrialRunner(broken={"health.partitions": "ERROR: un support type"})
     rows = sc.trial_business(replace(CONN, compat="M"), runner, Registry())
     names = [r[0] for r in rows]
-    assert names == sorted(routing.BUSINESS_DB_SCRIPTS) and len(names) == 42   # v1.5.2 加 sqltune.plan_yaml
+    assert names == sorted(routing.BUSINESS_DB_SCRIPTS) and len(names) == 46   # v1.5.2 加 sqltune.plan_yaml; v1.6.0 加 4 条业务库脚本
     by = {r[0]: r for r in rows}
     assert by["procinfo.source_adm"][1] == sc.SKIP and "不适用" in by["procinfo.source_adm"][2]
     assert "procinfo.source_adm" not in runner.calls and "proctune.source_adm" not in runner.calls
@@ -154,7 +154,7 @@ def test_m_trial_runs_all_business_scripts_readonly(sc):
     summary = sc.trial_summary(rows, replace(CONN, compat="M"))
     assert summary[0].mark == sc.FAIL and "health.partitions" in summary[0].detail
     report = sc.render_report(summary, rows)
-    assert "## 业务库脚本试跑(42 条)" in report and sc.TRIAL_OBJECT in report
+    assert "## 业务库脚本试跑(46 条)" in report and sc.TRIAL_OBJECT in report
 
 
 class _DeliveredRegistry:

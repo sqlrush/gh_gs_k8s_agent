@@ -94,6 +94,7 @@ FROM scratch AS runtime-e2b
 COPY --from=runtime-src / /
 ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai GSDB_ROOTSPEC_HOME=/workspace \
+    BASH_ENV=/opt/agent/readonly-env.sh \
     npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
 USER agent
 WORKDIR /data
@@ -103,6 +104,7 @@ FROM scratch AS kbimport-e2b
 COPY --from=kbimport-src / /
 ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai GSDB_ROOTSPEC_HOME=/workspace \
+    BASH_ENV=/opt/agent/readonly-env.sh \
     npm_config_offline=true npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
     GSDB_KB_INBOX=/nas/kb/inbox/uploads AGENT_ROLE=kb-import
 USER agent

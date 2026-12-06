@@ -113,7 +113,8 @@ def test_render_health_sections_and_status():
     assert "# Health Evidence — og" in out
     assert "总体状态：🟠告警" in out
     assert "## Deterministic Findings" in out
-    assert "BLOAT_DEAD_RATIO" in out
+    assert "t dead_ratio | 66.67%" in out and "BLOAT_DEAD_RATIO" not in out
+    assert ev.to_dict()["findings"][0]["code"] == "BLOAT_DEAD_RATIO"
     assert "## Collection Notes" in out
     # 2026-12-01 v1.5.5 N1:原因只在「无法查询的部分」说一次;维度小节与 Collection Notes 只点名
     assert "## Replication / Standby\n\n> 不可用（原因见「无法查询的部分」）" in out

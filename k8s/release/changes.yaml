@@ -12,6 +12,16 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.6.0
+    mixed_with: [agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变
+    required: []                  # GSDB_FANOUT_MAX / GSDB_TRIAGE_CONCURRENCY 均可选,有默认值
+    steps: [rebuild_kb_import]    # 导入镜像里的公共代码、知识库检索与容器权限模块更新
+    whitelist: [scripts-delta-20261204.sql]   # 新增 20、更新 2,共 155 条
+    notes:
+      - "白名单导 scripts-delta-20261204.sql(新增 20 条、更新 5 条,共 155 条);拿不准导到了哪一份,直接执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "(可选)agent-config 可设 GSDB_FANOUT_MAX(主诊并行子代理分支数上限,默认 3,上限 6,填 \"0\" 关闭并行退回单支串行)与 GSDB_TRIAGE_CONCURRENCY(首诊包内部并发采集线程数,默认 3,范围 1-6,中间件限流时可调低)"
+      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-6-0 / gsdb-import-v1-6-0;还在 1.5.6 及更早的先按 Fuyao沙箱部署手册 §10.4 救出导入沙箱里没发布的改动"
+      - "诊断技能包新增 gaussdb-diagnose、gaussdb-changes、gaussdb-logparse 三个技能(runtime 镜像共 21 个技能),换包或升级后新开对话"
   - version: agent-v1.5.9
     mixed_with: [agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关只改了注入对话页的脚本(与池子管家的协议不变);会话格式不变
     required: []                  # HIDE_COMPACTION_SUMMARY 可选,默认开

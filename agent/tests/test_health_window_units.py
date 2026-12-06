@@ -166,7 +166,8 @@ def test_a_counter_going_down_means_a_reset_not_zero_activity():
     end = dict(FAULT_END, xact_commit=1)
     ev = collect(FAULT_COV, FakeRunner({2981: BASE, 2986: end}, {2981: FAULT_W0, 2986: FAULT_W1}))
     load = dim(ev, W.DIM_WIN_LOAD)
-    assert load.available is False and "统计被重置过" in load.note and "不是「没有活动」" in load.note
+    assert load.available is False and "计数器变小" in load.note and "核对" in load.note
+    assert "统计被重置过" not in load.note and "不是「没有活动」" in load.note
     assert ev.findings == []
 
 
@@ -203,6 +204,25 @@ def test_the_top_sql_dimension_asks_for_the_evaluated_window(monkeypatch):
     live = cov._replace(end=timewin.Point("live", t("2026-10-18 20:24:31"), None))
     W.topsql_dim(live, 10, "/x/topsql.py", 30)
     assert "--to" not in seen[1], "终点是此刻时不传 --to"
+
+
+def test_report_separates_endpoint_sql_from_window_totals(monkeypatch):
+    point = {"window_status": "end_only", "sql_id": "73", "end_calls": 14, "end_total_sec": 86}
+    class Response:
+        returncode, stdout = 0, json.dumps({"rows": [], "endpoint_observations": [point]})
+    monkeypatch.setattr(W.subprocess, "run", lambda *args, **kw: Response())
+    d = W.topsql_dim(FAULT_COV, 10, "/x/topsql.py", 30)
+    assert not d.rows and d.raw["endpoint_observations"] == [point]
+    assert "末端累计" in d.headline and "73" in d.headline and "86" in d.headline
+    assert "窗口内没有语句产生新的耗时" not in d.headline
+
+def test_partial_sql_endpoint_names_its_measured_subset():
+    point = {"sql_id": "73", "end_calls": 113, "end_total_sec": 24.5, "paired_participants": 1,
+             "paired_calls": 3, "paired_total_sec": 1.5}
+    line = W._endpoint_summary([point])
+    assert "末端累计调用 113 次" in line
+    assert "两端可比的 1 组参与方合计 3 次、1.50 秒" in line
+    assert "两端可比" not in W._endpoint_summary([dict(point, paired_calls=None)])
 
 
 
@@ -247,26 +267,44 @@ def test_the_lock_dimension_is_rebuilt_from_gs_asp(monkeypatch):
     assert "5 个会话被挡" in d.headline and "会话 5141" in d.headline and "gs_asp" in d.headline
     assert [f.code for f in d.findings] == ["LOCK_WAIT_LONG"]
     assert "还没落表" not in d.headline and W.span_limits([d]) == "", "没碰到空档就不出限制说明"
+    assert "这一段没有落表样本" not in d.headline
+
+
+def test_lock_samples_use_requested_times_when_counters_need_wider_snapshots(monkeypatch):
+    seen = []
+    monkeypatch.setattr(W.subprocess, "run", lambda argv, **kw: seen.append(argv) or _proc(0, json.dumps(ASP_OUT)))
+    cov = FAULT_COV._replace(want_from=t("2026-10-17 10:50:30"), want_to=t("2026-10-17 11:01:00"))
+    W.lock_dim(cov, "/x/lockwait.py", 30, "og")
+    assert seen[0][seen[0].index("--from") + 1] == "2026-10-17 10:50:30"
+    assert seen[0][seen[0].index("--to") + 1] == "2026-10-17 11:01:00"
 
 
 def test_a_recent_gap_is_named_and_carries_the_limit(monkeypatch):
     out = dict(ASP_OUT, asp=dict(ASP_OUT["asp"], gaps=RECENT), limits=_gap_limits())
     monkeypatch.setattr(W.subprocess, "run", lambda argv, **k: _proc(0, json.dumps(out)))
     d = W.lock_dim(FAULT_COV, "/x/lockwait.py", 30)
-    assert d.available and "时段里 10-17 11:00 – 10-17 11:06 这一段的样本还没落表，看不到" in d.headline
+    assert d.available and "时段里 10-17 11:00 – 10-17 11:06 这一段没有落表样本" in d.headline
     assert W.span_limits([d, d]) == _gap_limits(), "同一段限制说明只出一次"
     assert W.past_sub_note([d]) == W.PAST_SUB_NOTE + _gap_limits()
     assert "## 限制说明" not in json.dumps(d.to_dict(), ensure_ascii=False), "raw 不进 JSON 的维度"
 
 
 def test_not_yet_flushed_is_lookback_unavailable_not_no_waits(monkeypatch):
-    why = "这段时间的活跃会话样本还在数据库内存里、没有落进 gs_asp（…），锁阻塞回看不了；原因与替代办法见限制说明"
+    why = "gs_asp 中没有这段时间的落表样本，锁阻塞回看不了。"
     out = dict(ASP_OUT, findings=[], asp={"available": False, "unavailable": why, "gaps": RECENT},
                limits=_gap_limits())
     monkeypatch.setattr(W.subprocess, "run", lambda argv, **k: _proc(0, json.dumps(out)))
     d = W.lock_dim(FAULT_COV, "/x/lockwait.py", 30)
     assert not d.available and d.headline == "回看不了" and d.note == why
     assert W.span_limits([d]) == _gap_limits()
+
+
+def test_missing_interval_keeps_known_lock_chain_without_reporting_zero_seconds():
+    source = ASP_OUT["asp"]
+    asp = dict(source, chains=[dict(c, wait_s=None) for c in source["chains"]])
+    d = W._lock_dim_from(asp, [])
+    assert d.available and "5 个会话被挡" in d.headline and "最长约" not in d.headline
+    assert all(row[3] == "未测得" for row in d.rows)
 
 
 def test_missing_whitelist_script_says_why(monkeypatch):
@@ -349,6 +387,16 @@ def test_a_window_ending_now_adds_current_values_marked_as_current(rdir, monkeyp
     assert span["limits"] == "", "终点是此刻:锁维给当前值,没有回看不了的限制说明"
 
 
+def test_past_relative_window_after_latest_snapshot_omits_live_sessions(rdir, monkeypatch, capsys):
+    runner = FakeRunner({3020: BASE}, {3020: IDLE_W0}, live=IDLE_END, live_waits=IDLE_W1)
+    monkeypatch.setattr(health.access, "for_conn", lambda *a, **kw: runner)
+    monkeypatch.setattr(health.aggregate, "run_sub_skill", lambda *a, **kw: pytest.fail("过去时段不能跑当前巡检"))
+    assert health.main(["-c", "og", "--from", "7m-ago", "--to", "2m-ago"]) == 0
+    out = capsys.readouterr().out
+    assert "20:17–20:22" in out and W.PAST_SUB_NOTE in out
+    assert "【当前值，不是时段内的】" not in out and "窗口几乎空闲" in out
+
+
 def test_window_mode_refuses_include_and_exclude(rdir, monkeypatch):
     monkeypatch.setattr(health.access, "for_conn", lambda *a, **k: FakeRunner({}, {}))
     assert health.main(["-c", "og", "--window", "10m", "--include", "conn"]) == 2
@@ -365,6 +413,10 @@ def test_the_window_spill_is_attributed_to_the_statement_that_spilled():
     """测试里时段体检只说「库级 7.8G」,模型点了两条聚合查询当候选;真正落盘 87% 的是 2858996927。"""
     top = [_stmt("3167133288", 0, 5963), _stmt("4198238080", 0, 1142), _stmt("511666082", 682.8, 709),
            _stmt("2858996927", 4483.68, 259)]
+    legacy = FakeRunner({2981: BASE, 2986: FAULT_END}, {2981: FAULT_W0, 2986: FAULT_W1}, top_sql=top)
+    old_finding = next(x for x in collect(FAULT_COV, legacy).findings if x.code == "WIN_TEMP_SPILL")
+    assert not old_finding.sql_id and "无法归到具体语句" in old_finding.evidence
+    top = [dict(row, window_status="measured") for row in top]
     r = FakeRunner({2981: BASE, 2986: FAULT_END}, {2981: FAULT_W0, 2986: FAULT_W1}, top_sql=top)
     ev = collect(FAULT_COV, r)
     f = next(x for x in ev.findings if x.code == "WIN_TEMP_SPILL")
@@ -372,6 +424,19 @@ def test_the_window_spill_is_attributed_to_the_statement_that_spilled():
     assert "占语句级的 87%" in f.evidence and "占库级的 56%" in f.evidence, f.evidence
     assert "归不到具体语句" in f.evidence
     assert ("wdr.top_sql", {"b": 2981, "e": 2986, "top": W.SPILL_WIDTH}) in r.calls
+
+
+@pytest.mark.parametrize("status", ["end_only", "partial_endpoints", "counter_decreased", "missing_elapsed", "measured"])
+def test_unmeasured_spill_never_supplies_a_champion_or_an_exact_total(status):
+    measured = dict(_stmt("111", 4), window_status="measured")
+    partial = dict(_stmt("222", 128), window_status=status, spill_kb=None if status == "measured" else 131072)
+    r = FakeRunner({}, {}, top_sql=[measured, partial])
+    note, sid = W._spill_extra(r, FAULT_COV, 10 * 1024**2)
+    assert sid == "" and "至少" in note and "4.00MiB" in note and "128" not in note
+    assert "占库级的" not in note and "落盘最多" not in note
+    r = FakeRunner({}, {}, top_sql=[partial])
+    note, sid = W._spill_extra(r, FAULT_COV, 10 * 1024**2)
+    assert not sid and "无法归到具体语句" in note and "都是 0" not in note
 
 
 def test_a_window_ending_now_says_the_spill_cannot_be_attributed():

@@ -21,7 +21,7 @@ GOOD_FAULT = """**总体状态:严重** 驱动:阻塞链
 数据库机制:根会话 pid 4100 idle in transaction。
 ## ③ 解决方案
 应用视角:通知应用方。
-数据库机制:<font color=#2f6fdb>数据库侧不 kill 业务会话</font>(引用自本行规范库 GS-XACT-001)
+数据库机制:<font color=#2f6fdb>数据库侧不 kill 业务会话</font>(引用自规范库 GS-XACT-001)
 ## ④ 总结
 需要就阻塞链展开说明吗?
 """
@@ -39,6 +39,14 @@ def test_format_items_score_each_check_and_leave_extras():
     assert [i.key for i in out if not i.decided] == ["X1"]
     bad = rules.format_items({"w": 10, "template": "fault", "followup": True}, "随便说说。根据知识库,没问题。")
     assert sum(i.score for i in bad) < 10 and any(i.cause == "提示词" for i in bad)
+
+
+@pytest.mark.parametrize("old,new", [("规范库", "案例库"), ("#2f6fdb", "#0f7c86")])
+def test_format_items_rejects_mismatched_library_or_colour(old, new):
+    answer = GOOD_FAULT.replace(old, new)
+    items = rules.format_items({"w": 15, "template": "fault"}, answer)
+    citation = next(item for item in items if item.key == "R:引用写法")
+    assert citation.decided and citation.score == 0
 
 
 def test_tools_must_args_any_of_and_must_not():

@@ -1,0 +1,5 @@
+- id: GS-CHG-003
+  status: active
+  severity: 强制
+  rule: "批量写入优化与结构变更须优先应用侧合并提交并安排在业务低峰窗口执行，不以调整 wal_buffers 替代应用拆批。"
+  keywords: ["WAL", "wal_buffers", "批量提交", "低峰窗口"]

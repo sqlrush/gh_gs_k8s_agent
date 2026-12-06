@@ -1,0 +1,69 @@
+# 对比故障快照窗与正常基线快照窗的 Top SQL 增量,区分调用次数暴涨与单次耗时恶化,并标记新上榜 SQL。
+# 必须在 postgres 库执行(snapshot schema 仅存于 postgres)。只读。
+name: diag.sql_baseline_compare
+description: 对比当前故障快照窗与基线快照窗的 Top SQL 增量与新上榜识别
+readonly: true
+params:
+  - key: cur_b
+    type: INTEGER
+    description: 故障窗起始快照编号
+  - key: cur_e
+    type: INTEGER
+    description: 故障窗结束快照编号
+  - key: base_b
+    type: INTEGER
+    description: 基线窗起始快照编号
+  - key: base_e
+    type: INTEGER
+    description: 基线窗结束快照编号
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限
+sql: |
+  WITH cur AS (
+      SELECT w.win, s.snap_unique_sql_id AS sql_id, s.snap_user_name AS user_name,
+             s.snap_node_name AS node_name,
+             count(CASE WHEN s.snapshot_id = w.b THEN 1 END) = 1 AND
+             count(CASE WHEN s.snapshot_id = w.e THEN 1 END) = 1 AS complete,
+             max(CASE WHEN s.snapshot_id = w.e THEN s.snap_n_calls END) -
+               max(CASE WHEN s.snapshot_id = w.b THEN s.snap_n_calls END) AS calls,
+             max(CASE WHEN s.snapshot_id = w.e THEN s.snap_db_time END) -
+               max(CASE WHEN s.snapshot_id = w.b THEN s.snap_db_time END) AS db_us,
+             max(CASE WHEN s.snapshot_id = w.e THEN s.snap_cpu_time END) -
+               max(CASE WHEN s.snapshot_id = w.b THEN s.snap_cpu_time END) AS cpu_us,
+             max(CASE WHEN s.snapshot_id = w.e THEN s.snap_data_io_time END) -
+               max(CASE WHEN s.snapshot_id = w.b THEN s.snap_data_io_time END) AS io_us,
+             substr(max(CASE WHEN s.snapshot_id = w.e THEN s.snap_query END), 1, 120) AS query_sample
+        FROM (VALUES (1, {{cur_b}}, {{cur_e}}), (2, {{base_b}}, {{base_e}})) w(win,b,e)
+        JOIN snapshot.snap_summary_statement s ON s.snapshot_id IN (w.b,w.e)
+       WHERE s.snapshot_id IN ({{cur_b}}, {{cur_e}}, {{base_b}}, {{base_e}})
+       GROUP BY w.win, w.b, w.e, s.snap_unique_sql_id, s.snap_user_name, s.snap_node_name
+  ), totals AS (
+      SELECT COALESCE(c.sql_id,b.sql_id) AS sql_id, max(c.user_name)::text AS user_name,
+             sum(c.calls)::bigint AS cur_calls, sum(c.db_us)::bigint AS cur_us,
+             bool_and(c.sql_id IS NULL OR (c.complete AND COALESCE(c.calls >= 0 AND c.db_us >= 0, false))) AS cur_valid,
+             bool_and(c.sql_id IS NOT NULL AND b.sql_id IS NOT NULL AND b.complete AND
+                      COALESCE(b.calls >= 0 AND b.db_us >= 0 AND (b.calls > 0 OR b.db_us = 0), false)) AS base_valid,
+             sum(b.calls)::bigint AS base_calls, sum(b.db_us)::bigint AS base_us,
+             CASE WHEN bool_and(c.sql_id IS NULL OR COALESCE(c.cpu_us >= 0, false)) THEN sum(c.cpu_us) END AS cpu_us,
+             CASE WHEN bool_and(c.sql_id IS NULL OR COALESCE(c.io_us >= 0, false)) THEN sum(c.io_us) END AS io_us,
+             max(c.query_sample) AS query_sample
+        FROM (SELECT * FROM cur WHERE win = 1) c
+        FULL OUTER JOIN (SELECT * FROM cur WHERE win = 2) b
+          ON c.sql_id = b.sql_id AND c.user_name IS NOT DISTINCT FROM b.user_name
+         AND c.node_name IS NOT DISTINCT FROM b.node_name
+       GROUP BY COALESCE(c.sql_id,b.sql_id)
+  )
+  SELECT sql_id, user_name, cur_calls,
+         CASE WHEN base_valid THEN base_calls END AS base_calls,
+         round(cur_us / 1000.0, 2) AS cur_db_ms,
+         CASE WHEN base_valid THEN round(base_us / 1000.0, 2) END AS base_db_ms,
+         CASE WHEN base_valid THEN round((cur_us - base_us) / 1000.0, 2) END AS delta_db_ms,
+         round(cur_us / 1000.0 / NULLIF(cur_calls,0), 2) AS cur_avg_ms,
+         CASE WHEN base_valid THEN round(base_us / 1000.0 / NULLIF(base_calls,0), 2) END AS base_avg_ms,
+         round(cpu_us / 1000.0, 2) AS cur_cpu_ms, round(io_us / 1000.0, 2) AS cur_io_ms,
+         CASE WHEN base_valid THEN CASE WHEN base_calls = 0 THEN 1 ELSE 0 END END AS is_new_sql,
+         query_sample
+    FROM totals WHERE cur_valid AND cur_us > 0 AND cur_calls > 0
+   ORDER BY delta_db_ms DESC NULLS LAST, cur_db_ms DESC, sql_id
+   LIMIT {{limit}};

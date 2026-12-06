@@ -75,6 +75,8 @@ def archive_dir(monkeypatch, tmp_path):
 def test_without_an_archive_the_report_says_why_there_is_no_delta(no_archive):
     """faultlab 原样:Mac 上没有存档目录。累计值照报,但要写明给不出增量、为什么。"""
     ev = _ev(96)
+    totals = _row(ev, "commit/rollback")
+    assert totals.startswith("4169057/269") and "本库自统计重置以来累计" in totals
     note = health.annotate_counters(ev, CONN, full_run=True)
     row = _row(ev, "deadlocks 距上次新增")
     assert row is not None and row.startswith("给不出") and "GSDB_REPORTS_DIR" in row

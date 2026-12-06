@@ -179,9 +179,10 @@ def test_cut_rows_without_full_text_are_dropped_when_only_system_objects_show_an
     cut = "SELECT a.x FROM dbe_perf.statement a JOIN "
     blind = "SELECT o.order_id, o.customer_id, o.amount, o.status, o."
     s = _screen([_Row("9", cut), _Row("10", blind)], shown_chars=min(len(cut), len(blind)), full_text=lambda sid: None)
-    assert s.excluded_ids == ["9"] and s.guessed == 1 and [r.sid for r in s.kept] == ["10"] and s.unresolved == 1
+    assert s.excluded_ids == ["9"] and s.guessed == 1 and not s.kept and s.unresolved == 1
+    assert [r.sid for r in s.unresolved_rows] == ["10"]
     # 2026-12-01 v1.5.5:按非业务猜的条数只进 JSON;按业务留在榜上的影响榜单本身,仍在同一行里带一句
-    assert s.note() == "另有 1 条系统 SQL 未列入(合计 1.0 秒);1 条正文被截断、看不到访问的对象,按业务 SQL 留在榜上。"
+    assert s.note() == "另有 1 条系统 SQL 未列入(合计 1.0 秒);1 条 SQL 归属未定（SQL_ID 10），正文不足，仅作候选。"
     assert s.as_dict()["guessed"] == 1 and s.as_dict()["unresolved"] == 1
 
 
@@ -310,3 +311,60 @@ def test_cache_is_capped(tmp_path, monkeypatch):
     c.save()
     again = syssql.VerdictCache(tmp_path / "v.json")
     assert [again.get(str(i)) for i in range(5)] == [None, None, "user", "user", "user"]
+
+
+@pytest.mark.parametrize("predicate", ["IS DISTINCT FROM", "IS NOT DISTINCT FROM", "IS NOT /* example */ DISTINCT FROM"])
+def test_comparison_operand_is_not_a_table_reference(predicate):
+    sql = f"SELECT p.name FROM pg_catalog.pg_settings AS p WHERE p.reset_val {predicate} p.boot_val"
+    assert classify(sql) == SYSTEM
+    assert classify(sql + " AND EXISTS (SELECT 1 FROM app.orders)") == USER
+    assert classify(f"WITH s AS ({sql}) SELECT app.order_score(name) FROM s") == USER
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH guc_part AS (SELECT '-- from pg_settings' AS note FROM app.orders) SELECT * FROM guc_part",
+    "WITH endpoints AS (SELECT n FROM pg_class WHERE n IS DISTINCT FROM ?) SELECT * FROM endpoints JOIN app.orders ON true",
+    'SELECT p.oid FROM pg_catalog.pg_class AS p, "App"."orders" o WHERE p.oid IS NOT DISTINCT FROM o.id',
+    "SELECT $memo$ FROM pg_settings, pg_query_audit(?, ?) $memo$, id FROM app.orders",
+])
+def test_business_ctes_mixed_sources_and_quoted_documentation_remain_business(sql):
+    assert classify(sql) == USER
+
+
+def test_truncated_statistics_uses_a_complete_history_statement_for_its_classification():
+    cut = "WITH endpoints AS (SELECT count("
+    for body, system in (("WITH endpoints AS (SELECT count(*) FROM snapshot.snapshot) SELECT * FROM endpoints", True),
+                         ("WITH endpoints AS (SELECT count(*) FROM app.orders) SELECT * FROM endpoints", False)):
+        runner = _Runner({"sqlfetch.from_statement": [{"query": cut, "user_name": "app_user"}],
+                          "sqlfetch.from_history": [{"query": body}]})
+        fetch = syssql.full_text_lookup(runner)
+        result = _screen([_Row("42", cut)], shown_chars=len(cut), full_text=fetch)
+        assert [script for script, _ in runner.calls] == ["sqlfetch.from_statement", "sqlfetch.from_history"]
+        assert bool(result.kept) != system and bool(result.excluded_ids) == system and not result.unresolved
+        assert fetch.user("42") == "app_user" and fetch("42") == body and len(runner.calls) == 2
+
+
+def test_two_incomplete_sources_keep_the_candidate_out_of_the_confirmed_ranking():
+    cut, longer = "WITH endpoints AS (SELECT", "WITH endpoints AS (SELECT count(CASE WHEN"
+    runner = _Runner({"sqlfetch.from_statement": [{"query": cut}], "sqlfetch.from_history": [{"query": longer}]})
+    fetch = syssql.full_text_lookup(runner)
+    source = _Row("42", cut)
+    result = _screen([source, _Row("53", "SELECT * FROM app.t;")], shown_chars=len(cut), full_text=fetch, want=1)
+    assert [r.sid for r in result.kept] == ["53"] and result.unresolved_rows == (source,)
+    assert result.unresolved_ids == ("42",) and result.excluded_ids == []
+    assert "SQL_ID 42" in result.footer() and "归属未定" in result.footer()
+    only_unknown = _screen([source], shown_chars=len(cut), full_text=fetch)
+    assert only_unknown.all_excluded() and "尚无可确认的业务排名" in only_unknown.all_excluded_text(5, "本次")
+    assert fetch("42") == longer
+
+
+def test_pre_fix_cached_business_verdict_is_recomputed_after_upgrade(tmp_path):
+    import json
+    path = tmp_path / "verdicts.json"
+    path.write_text(json.dumps({"42": "user"}))
+    cache = syssql.VerdictCache(path)
+    assert cache.get("42") is None
+    cut = "WITH g AS (SELECT"
+    full = "WITH g AS (SELECT * FROM pg_settings WHERE reset_val IS DISTINCT FROM boot_val) SELECT * FROM g"
+    result = _screen([_Row("42", cut)], shown_chars=len(cut), full_text=lambda sid: full, cache=cache)
+    assert result.excluded_ids == ["42"] and syssql.VerdictCache(path).get("42") == SYSTEM

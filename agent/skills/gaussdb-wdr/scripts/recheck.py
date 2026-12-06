@@ -52,22 +52,27 @@ def suggestion_proven(s: Suggestion) -> bool:
             s.validation.status == "verified")
 
 
-def recheck(ev: Evidence, in_: Interp) -> Rechecked:
-    # Index evidence findings by Code, keeping the worst severity per code.
+def recheck(ev: Evidence, in_: Interp, *, match_sql_id=False) -> Rechecked:
+    # 旧报告按 Code 取最高严重度。概览里指定了语句号时，须对应窗口内该条发现。
     by_code: dict[str, Finding] = {}
+    by_sql = {}
     for f in ev.findings:
+        if f.sql_id:
+            by_sql[(f.code, str(f.sql_id))] = f
         cur = by_code.get(f.code)
         if cur is None or f.severity > cur.severity:
             by_code[f.code] = f
 
     r = Rechecked(overall=ev.overall, driver=in_.overall.driver)
-    covered: set[str] = set()
+    covered = set()
     for inf in in_.findings:
         evf = by_code.get(inf.code)
+        if match_sql_id and evf is not None and evf.sql_id and inf.sql_id:
+            evf = by_sql.get((inf.code, str(inf.sql_id)))
         if evf is None:
             r.unanchored.append(inf)
             continue
-        covered.add(inf.code)
+        covered.add((evf.code, evf.sql_id if match_sql_id else None))
         af = AnchoredFinding(ev=evf, root_cause=inf.root_cause, interp=inf)
         for s in inf.suggestions:
             if suggestion_verified(s):
@@ -80,7 +85,7 @@ def recheck(ev: Evidence, in_: Interp) -> Rechecked:
 
     # Missing: evidence findings ≥WARN not covered by any interp finding.
     for f in ev.findings:
-        if f.severity >= Severity.WARN and f.code not in covered:
+        if f.severity >= Severity.WARN and (f.code, f.sql_id if match_sql_id else None) not in covered:
             r.missing.append(f)
 
     r.sev_mismatch = (in_.overall.severity != "" and

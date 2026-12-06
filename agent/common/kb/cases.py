@@ -28,6 +28,7 @@ TROUBLESHOOTING_SECTIONS = ("候选原因", "取证顺序", "排除理由", "最
 REQUIRED_SECTIONS = ("现场", "判断", "处置")
 CONCLUSION_CONFIDENCE = {"已确认": 1.0, "推测": 0.6, "待验证": 0.3}
 SEVERITIES = ("S1", "S2", "S3", "S4")
+ONSET_SHAPES = ("sudden", "gradual", "periodic")
 _HEADING_RE = re.compile(r"^##\s+(\S+?)\s*$", re.M)
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -53,6 +54,14 @@ class Case:
     rules: Tuple[str, ...] = ()
     topics: Tuple[str, ...] = ()
     evidence: Tuple[str, ...] = ()
+    versions: Tuple[str, ...] = ()
+    compat_mode: str = ""
+    dominant_wait_class: str = ""
+    onset_shape: str = ""
+    anti_patterns: Tuple[str, ...] = ()
+    related_runbooks: Tuple[str, ...] = ()
+    action_conditions: Tuple[str, ...] = ()
+    expires_at: str = ""
     sections: Dict[str, str] = field(default_factory=dict)
     content_hash: str = ""
 
@@ -126,6 +135,12 @@ def parse_case(text: str, path: pathlib.Path) -> Tuple[Optional[Case], List[str]
     severity = str(meta.get("severity") or "").strip()
     if severity and severity not in SEVERITIES:
         errors.append(f"severity `{severity}` 只能是 {'/'.join(SEVERITIES)}")
+    onset_shape = str(meta.get("onset_shape") or "").strip().lower()
+    if onset_shape and onset_shape not in ONSET_SHAPES:
+        errors.append(f"onset_shape `{onset_shape}` 只能是 {'/'.join(ONSET_SHAPES)}")
+    expires_at = str(meta.get("expires_at") or "").strip()
+    if expires_at and not _DATE_RE.match(expires_at):
+        errors.append(f"expires_at `{expires_at}` 不是 YYYY-MM-DD")
     sections = split_sections(body)
     for s in REQUIRED_SECTIONS:
         if not sections.get(s):
@@ -144,7 +159,16 @@ def parse_case(text: str, path: pathlib.Path) -> Tuple[Optional[Case], List[str]
         entered_at=str(meta.get("entered_at") or "").strip(),
         objects=_as_list(meta.get("objects")), signals=_as_list(meta.get("signals")),
         rules=_as_list(meta.get("rules")), topics=_as_list(meta.get("topics")),
-        evidence=_as_list(meta.get("evidence")), sections=sections,
+        evidence=_as_list(meta.get("evidence")),
+        versions=_as_list(meta.get("versions")),
+        compat_mode=str(meta.get("compat_mode") or "").strip().upper(),
+        dominant_wait_class=str(meta.get("dominant_wait_class") or "").strip(),
+        onset_shape=onset_shape,
+        anti_patterns=_as_list(meta.get("anti_patterns")),
+        related_runbooks=_as_list(meta.get("related_runbooks")),
+        action_conditions=_as_list(meta.get("action_conditions")),
+        expires_at=expires_at,
+        sections=sections,
         content_hash=hashlib.sha256(text.encode("utf-8")).hexdigest()[:16],
     )
     return case, errors

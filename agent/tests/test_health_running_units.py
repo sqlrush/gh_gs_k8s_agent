@@ -61,6 +61,16 @@ def _th():
     return TH.default_thresholds()
 
 
+def test_idle_transaction_uses_state_clock_and_keeps_row_lock_unconfirmed():
+    rows = [_act(81, 339, "update app.orders set status='OPEN'", state="idle in transaction", xact=520),
+            _act(82, 12, xact=7200)]
+    result = collectors.collect_xact(_Runner(**{"health.long_xact": rows}), _th(), 10)
+    idle, active = result.findings
+    assert idle.code == "XACT_IDLE" and idle.value == "339s"
+    assert "进入空闲状态" in idle.evidence and "历史阻塞链" in idle.evidence
+    assert active.code == "XACT_LONG" and active.value == "7200s" and "事务开始" in active.evidence
+
+
 def test_a_statement_running_for_1123s_is_reported():
     """S1 原样:一条 active 的语句已执行 1123 秒。"""
     chk = R.judge([_act(5371, 1123.4)], _th(), top=10, fetched_cap=R.RUNNING_FETCH)

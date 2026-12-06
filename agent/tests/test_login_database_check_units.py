@@ -130,6 +130,7 @@ def test_login_with_a_name_not_on_the_instance_still_logs_in_and_asks_to_confirm
     assert login.main(["--ip", "10.0.0.9", "--database", "og5"]) == 0
     out = capsys.readouterr().out
     assert "实例库清单里没有「og5」" in out and "appdb、postgres、reportdb" in out and "确认库名" in out
+    assert "业务显示名" in out and "明确给出的物理库名重新登录" in out
     assert "未建立会话" not in out
     (info,) = session.list_sessions()
     conn = session._read(session.path_for(info.handle))

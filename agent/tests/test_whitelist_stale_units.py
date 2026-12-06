@@ -85,6 +85,8 @@ def test_java_object_columns_are_found_by_value():
     (stale.Finding("health.unused_index", stale.STALE), "scripts-delta-20261125.sql"),   # 最近一次更新它的那份
     (stale.Finding("health.wal_slots", stale.MISSING), "scripts-delta-20261018.sql"),     # 新增它的那份
     (stale.Finding("memanalyze.sql_sort_hash", stale.MISSING), "scripts-delta-20261201.sql"),
+    (stale.Finding("env.version_probe", stale.MISSING), "scripts-delta-20261204.sql"),
+    (stale.Finding("emergency.snapshot_capture", stale.MISSING), "scripts-delta-20261204.sql"),
     (stale.Finding("no.such_script", stale.STALE), ""),
 ])
 def test_each_script_is_tied_to_the_delta_that_carries_it(finding, delta):
@@ -291,6 +293,17 @@ def test_login_names_missing_scripts_from_the_list_itself(login, monkeypatch, ca
     row = _login_row(capsys.readouterr().out)
     assert "memanalyze.sql_sort_hash:中间件白名单里没有登记(本版在 scripts-delta-20261201.sql 里新增)" in row
     assert "第二部分(补登记)只执行这 1 条:memanalyze.sql_sort_hash" in row
+
+
+def test_login_names_missing_v160_scripts_with_new_delta(login, monkeypatch, capsys):
+    from selfcheck import used_names
+    names = sorted(used_names(Registry()) - {"env.version_probe", "change.recent_ddl"})
+    monkeypatch.setattr(login, "whitelist", lambda conn: names)
+    login.main(["--ip", IP, "--database", "postgres"])
+    row = _login_row(capsys.readouterr().out)
+    assert "scripts-delta-20261204.sql" in row
+    assert "scripts-align.sql" in row
+    assert "change.recent_ddl" in row and "env.version_probe" in row
 
 
 def test_login_without_problems_has_no_whitelist_row(login, monkeypatch, capsys):

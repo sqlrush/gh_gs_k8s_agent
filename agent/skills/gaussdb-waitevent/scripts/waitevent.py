@@ -233,7 +233,7 @@ def _window_block(win: Window) -> str:
         # 只报不可用——不算、不列任何百分比。等待事件那一侧的 HAVING 谓词
         # 会在重启窗口里悄悄滤掉负增量行，"行变少了"不等于"没有等待"，
         # 所以这里整节跳过等待事件，不把不可信的数据当正常结果展示。
-        out.append("**该窗口跨越了实例重启，数据不可用。**\n")
+        out.append("**该窗口累计计数倒退，数据不可用。**\n")
         out.append("> %s\n" % bd.note)
         out.append(
             "等待事件明细在此类窗口里同样不可信（`waitevent.events` 的 "

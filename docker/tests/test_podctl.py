@@ -20,10 +20,10 @@ def test_render_opencode_config_uses_env_and_disables_share():
     env = {"MODEL_BASE_URL": "http://llm.internal/v1", "MODEL_API_KEY": "k", "MODEL_ID": "qwen3-32b"}
     cfg = podctl.render_opencode_config(env)
     assert cfg["share"] == "disabled" and cfg["autoupdate"] is False
-    assert cfg["permission"]["external_directory"] == "allow"
+    assert cfg["permission"]["external_directory"]["*"] == "deny"
     prov = cfg["provider"]["model-service"]
     assert prov["npm"] == "@ai-sdk/openai-compatible"
-    assert prov["options"] == {"baseURL": "http://llm.internal/v1", "apiKey": "k"}
+    assert prov["options"] == {"baseURL": "http://127.0.0.1:4099/model", "apiKey": "credproxy"}
     assert "qwen3-32b" in prov["models"] and cfg["model"] == "model-service/qwen3-32b"
 
 
@@ -107,10 +107,38 @@ def test_compaction_prompt_is_opencode_builtin_verbatim_plus_chinese():
     assert [zh.index(h) for h in heads] == sorted(zh.index(h) for h in heads), "顺序要和英文模板一致"
 
 
-@pytest.mark.parametrize("role", ["runtime", "kb-import"])
-def test_rendered_config_overrides_only_the_compaction_agent_prompt(role):
-    cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE=role))
-    assert cfg["agent"] == {"compaction": {"prompt": podctl.COMPACTION_PROMPT}}   # 别的代理、别的字段都不动
+def test_rendered_config_agent_section_by_role():
+    kb_cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE="kb-import"))
+    assert kb_cfg["agent"] == {
+        "compaction": {"prompt": podctl.COMPACTION_PROMPT},
+        "general": {"disable": True},
+        "explore": {"disable": True},
+    }
+    assert kb_cfg["permission"]["task"] == "deny"
+
+    rt_cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE="runtime"))
+    assert set(rt_cfg["agent"]) == {"compaction", "general", "explore", podctl.SUBAGENT_WORKER_NAME}
+    assert rt_cfg["agent"]["compaction"] == {"prompt": podctl.COMPACTION_PROMPT}
+    assert rt_cfg["agent"]["general"] == {"disable": True}
+    assert rt_cfg["agent"]["explore"] == {"disable": True}
+    worker = rt_cfg["agent"][podctl.SUBAGENT_WORKER_NAME]
+    assert worker["mode"] == "subagent"
+    assert worker["steps"] == podctl.SUBAGENT_WORKER_STEPS
+    assert worker["permission"] == dict(rt_cfg["permission"], task="deny")
+    for name in ("edit", "webfetch", "websearch", "task"):
+        assert worker["permission"][name] == "deny"
+    assert "≤1 KB" in worker["prompt"]
+    assert rt_cfg["permission"]["task"] == {"*": "deny", "gsdb-worker": "allow"}
+
+
+def test_fanout_max_zero_disables_subagent_and_task_permission():
+    cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE="runtime", GSDB_FANOUT_MAX="0"))
+    assert cfg["agent"] == {
+        "compaction": {"prompt": podctl.COMPACTION_PROMPT},
+        "general": {"disable": True},
+        "explore": {"disable": True},
+    }
+    assert cfg["permission"]["task"] == "deny"
 
 
 def test_declared_image_input_reaches_the_model_config():
@@ -388,7 +416,9 @@ def test_permissions_by_role():
     for p in (run, kb):
         assert p["webfetch"] == p["websearch"] == "deny"
         assert p["skill"] == {"*": "deny", "gaussdb-*": "allow"}
-        assert p["external_directory"] == "allow" and p["read"] == "allow"
+        assert p["external_directory"]["*"] == "deny"
+        assert isinstance(p["read"], dict) and p["read"]["*"] == "allow"
+        assert p["read"]["*opencode.json*"] == "deny" and p["read"]["*/proc/*"] == "deny"
         assert p["bash"] == run["bash"]
     with pytest.raises(podctl.ConfigError):
         podctl.opencode_permissions({"AGENT_ROLE": "admin"})
@@ -410,6 +440,15 @@ def _opencode_decides(rules: dict, command: str) -> str:
         if re.fullmatch(rx, command, re.S):
             verdict = action
     return verdict
+
+
+def _shell_verdict(cmd, **env):
+    # 只编译权限决策，不执行命令。
+    try:
+        podctl.toolscope.Scope({"GSDB_REPORTS_DIR": "/data/reports", **env}).shell(cmd)
+        return "allow"
+    except (ValueError, OSError):
+        return "deny"
 
 
 _SKILLS = "/data/config/opencode/skills"
@@ -439,7 +478,7 @@ _SKILLS = "/data/config/opencode/skills"
     "ls $GSDB_KB_DIR", "cat $GSDB_ROOTSPEC_HOME/docs/根规范-1.md", "echo $GSDB_SKILLS_DIR",
 ])
 def test_bash_allows_skill_scripts_and_read_only_commands(cmd):
-    assert _opencode_decides(podctl.opencode_permissions({})["bash"], cmd) == "allow", cmd
+    assert _shell_verdict(cmd) == "allow", cmd
 
 
 @pytest.mark.parametrize("cmd", [
@@ -465,7 +504,7 @@ def test_bash_allows_skill_scripts_and_read_only_commands(cmd):
     "python3 $GSDB_ROOTSPEC_HOME/search_docs.py x > /tmp/out", "python3 $HOME/gaussdb-x/a.py", "python3 $GSDB_SKILLS_DIRX/gaussdb-a/a.py",
 ])
 def test_bash_denies_env_reads_writes_and_anything_else(cmd):
-    assert _opencode_decides(podctl.opencode_permissions({})["bash"], cmd) == "deny", cmd
+    assert _shell_verdict(cmd) == "deny", cmd
 
 
 # ---- heredoc 交给技能脚本(2026-12-01,v1.5.5) ----------------------------------------------------------------
@@ -479,8 +518,7 @@ _BODY = "select * from t where a > 5 and b >= 6 and c <> 7 and d->>'k' = 'v'"
 
 
 def _all_allowed(segments) -> bool:
-    rules = podctl.opencode_permissions({})["bash"]
-    return all(_opencode_decides(rules, s) == "allow" for s in segments)
+    return all(_shell_verdict(s) == "allow" for s in segments)
 
 
 @pytest.mark.parametrize("segments", [
@@ -505,7 +543,8 @@ def _all_allowed(segments) -> bool:
     # 正文里没有 `>` 的照旧放行(包括不加引号的标记 —— 原来就放行,本版不动)
     ["%s <<SQL\nselect 1\nSQL" % _SQLTUNE, "%s <<'SQL'\nselect 1\nSQL" % _SQLTUNE],
 ])
-def test_heredoc_body_with_gt_reaches_skill_scripts(segments):
+def test_heredoc_body_with_gt_reaches_skill_scripts(segments, monkeypatch):
+    monkeypatch.setattr(podctl.toolscope.os, "getuid", lambda: 1000)
     assert _all_allowed(segments), segments
 
 
@@ -559,10 +598,20 @@ def test_heredoc_rules_come_last_and_cover_only_python3_skill_scripts():
     tail = keys[-len(podctl._HEREDOC_HEADER_DENY):]
     assert tail == [p + "<<'*" for p in podctl._HEREDOC_HEADER_DENY]
     assert all(rules[k] == "deny" for k in tail)
-    heredoc_allow = [k for k in keys if "\n" in k]
-    assert heredoc_allow and all(k.startswith("python3 ") and "/gaussdb-*" in k for k in heredoc_allow)
-    assert all(rules[k] == "allow" for k in heredoc_allow)
-    assert keys.index(heredoc_allow[0]) > keys.index("*>*>*")        # 在「再拒漏洞」之后,才盖得过它
+    heredocs = [k for k in keys if "\n" in k]
+    assert heredocs and all(k.startswith("python3 ") and ("/gaussdb-*" in k or
+                            "/gaussdb-diagnose/scripts/diagnose.py" in k and "<<'QUESTION'" in k) for k in heredocs)
+    assert all(rules[k] == "allow" for k in heredocs)
+    assert keys.index(heredocs[0]) > keys.index("*>*>*")
+    sql = "select 8 > 3"
+    block = " <<'SQL'\n" + sql + "\nSQL"
+    scope = podctl.toolscope.Scope({})
+    program = scope.shell(_SQLTUNE + block)
+    assert program.startswith("/usr/local/bin/python3 -E -s /opt/agent/config/opencode/skills/")
+    assert program.endswith(block)
+    for header in (_SQLTUNE.replace("python3", "python", 1), "python3 /workspace/search_docs.py", "cat"):
+        with pytest.raises(podctl.toolscope.ScopeError):
+            scope.shell(header + block)
 
 
 def test_skills_dir_is_the_one_the_rules_allow():
@@ -577,8 +626,8 @@ def test_skills_dir_is_the_one_the_rules_allow():
 
 def test_skill_path_follows_xdg_config_home():
     rules = podctl.opencode_permissions({"XDG_CONFIG_HOME": "/pool/cfg/"})["bash"]
-    assert _opencode_decides(rules, "python3 /pool/cfg/opencode/skills/gaussdb-a/scripts/a.py") == "allow"
-    assert _opencode_decides(rules, "python3 %s/gaussdb-a/scripts/a.py" % _SKILLS) == "deny"
+    assert _shell_verdict("python3 /pool/cfg/opencode/skills/gaussdb-a/scripts/a.py", XDG_CONFIG_HOME="/pool/cfg") == "allow"
+    assert _shell_verdict("python3 %s/gaussdb-a/scripts/a.py" % _SKILLS, XDG_CONFIG_HOME="/pool/cfg") == "deny"
     assert list(rules)[0] == "*"                       # 先全拒:最后一条匹配的生效
 
 

@@ -13,7 +13,7 @@ mkdir -p "$OUT"
 "$RK" -I -c 'import sys; sys.path.insert(0, "/tests"); import gsdb_rk; print(gsdb_rk.final_answer(gsdb_rk.load_trajectory()))' \
   > "$OUT/answer.md" 2> "$OUT/answer.err" || echo "抽取最终回答失败,见 answer.err" >&2
 # 评委的证据:执行过的命令与输出(不含技能说明书,见 gsdb_rk.evidence_text)
-"$RK" -I -c 'import sys; sys.path.insert(0, "/tests"); import gsdb_rk; print(gsdb_rk.evidence_text(gsdb_rk.load_trajectory()))' \
+"$RK" -I -c 'import sys; sys.path.insert(0, "/tests"); import gsdb_rk; print(gsdb_rk.evidence_text(gsdb_rk.load_trajectory(), db_path=gsdb_rk.OPENCODE_DB))' \
   > "$OUT/evidence.md" 2>> "$OUT/answer.err" || echo "抽取证据失败,见 answer.err" >&2
 
 # EVAL_NO_JUDGE=1:只跑程序检查(复制一份 tests/,去掉评委 toml,reward.toml 保留),质量分只剩程序软检查

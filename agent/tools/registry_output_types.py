@@ -36,13 +36,14 @@ FIXTURE = _AGENT / "tests" / "fixtures" / "registry_output_types.json"
 
 # 试跑参数:对象名取夹具里有的,让多数脚本真的返回行;其余按类型给安全值
 PARAMS = {
-    "limit": "50", "min_bytes": "0", "min_pages": "0", "min_rows": "0",
+    "hours": "24", "limit": "50", "min_bytes": "0", "min_pages": "0", "min_rows": "0",
     "name": "calc_total", "names": "'orders','customers'", "order": "s.calls DESC", "package": "",
     "relname": "orders", "schema": "app", "schema_filter": "('pg_catalog','information_schema')",
     "schemas": "'app','public'", "sql": "SELECT id, amount FROM app.orders WHERE cust_id = 5 ORDER BY id",
     "tables": "'orders'", "columns": "'cust_id','amount'",
 }
 OVERRIDES = {
+    "diag.table_impact": {"names": "orders,customers"},
     "procinfo.locate_search": {"name": "calc", "package": "pkg"},
     "proctune.locate_search": {"name": "CALC", "package": "PKG_c"},
 }

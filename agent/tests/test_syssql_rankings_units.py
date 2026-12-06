@@ -101,7 +101,8 @@ def _drow(sid, query, total):
 
 
 def _sample(at, rows):
-    return delta_mod.to_sample(at, [delta_mod._Row(sql_id=s, calls=c, total_sec=t, rows=1, query=q)
+    return delta_mod.to_sample(at, [delta_mod._Row(sql_id=s, calls=c, total_sec=t, rows=1, query=q,
+                                 participants=[["n", "user", c, round(t * 1e6), 1, None, None]])
                                     for s, q, c, t in rows])
 
 

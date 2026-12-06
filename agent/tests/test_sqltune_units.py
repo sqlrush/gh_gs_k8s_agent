@@ -722,6 +722,8 @@ def test_the_report_ends_with_the_limits_in_the_agreed_wording():
     tail = out[out.index("## 限制说明"):]
     assert "索引收益实测" in tail and "中间件团队" in tail and "对 gmag.np_due_bill 做一次 ANALYZE" in tail
     assert "未找到已验证方案" not in out
+    assert out.index("第一步由 DBA 在低峰对 gmag.np_due_bill 执行 ANALYZE") < out.index("## Verified Index Candidates")
+    assert "第一步由 DBA" not in sqltune.sqltune_report(_tr())
     assert "## 限制说明" not in sqltune.sqltune_report(_tr()), "没有做不到的就不出这一节"
 
 

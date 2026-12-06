@@ -92,16 +92,14 @@ def ask_section(found: Sequence[DynamicSite]) -> str:
     """「## 需要用户提供的信息」一节;没有由入参决定的动态 SQL 时为空串。"""
     if not found:
         return ""
-    lines = ["\n## 需要用户提供的信息\n",
-             "这个过程里有动态执行的 SQL,执行什么要到运行时才知道,源码里看不出来:"]
+    asked = sorted({p for s in found for p in s.params})
+    question = ("请问 %s 平时传哪些值、哪一个最慢？" % "、".join("`%s`" % p for p in asked)
+                if asked else "慢的那次实际执行了哪个过程或语句？")
+    lines = ["\n## 需要用户提供的信息\n", question,
+             "这里执行的是动态 SQL，源码能说明目标的选择方式，实际执行哪条要看调用记录。"]
     for s in found:
         who = ("由入参 " + "、".join("`%s`" % p for p in s.params) + " 决定") if s.params else "由过程里拼出来的变量决定"
         cand = (";源码里出现过的取值:" + "、".join(s.candidates)) if s.candidates else ""
         lines.append("- 第 %d 行(%s):%s%s" % (s.line, s.how, who, cand))
-    asked = sorted({p for s in found for p in s.params})
-    lines.append("")
-    lines.append("如果耗时主要在动态执行的语句 / 被调用的过程里,要先知道是哪一个才能接着调。请问用户:"
-                 + ("%s 平时传哪些值、哪一个最慢?" % "、".join("`%s`" % p for p in asked) if asked
-                    else "这里平时执行的是哪个过程或语句、哪一个最慢?"))
-    lines.append("拿到后对被调用的那个过程再做一次存储过程调优(collect <名字>)。")
+    lines.append("确认后只分析慢调用实际执行的语句或过程。")
     return "\n".join(lines) + "\n"

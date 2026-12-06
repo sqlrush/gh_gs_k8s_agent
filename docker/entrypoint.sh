@@ -21,6 +21,12 @@ if [ "${POOL_MODE:-0}" = "steward" ]; then
   exec python3 -u /opt/agent/podctl.py pool-steward
 fi
 
+# 兼容单容器直连部署。先把凭据交给受内核保护的代理，再以清洁环境重新执行本入口。
+# 常规部署的凭据在另一个容器，本分支不会运行。
+if [ -n "${MODEL_API_KEY:-}" ]; then
+  exec python3 -E -s /opt/agent/modelbroker.py /opt/agent/entrypoint.sh "$@"
+fi
+
 # ---- Fuyao 运行模式(2026-11-17):沙箱里由 root 的启动器(podctl fuyao-start)起本脚本,身份 agent ----------
 # 独占、载入、定期回写、收尾都由 root 那一侧(启动器 / gsdb-statesync / fuyao-stop)经状态服务做 —— 沙箱挂不了 NAS。
 # 这里只跑 opencode、报告端口、剪藏接收,外加以 agent 身份定期合并 WAL(root 去合会建出 agent 写不了的 -shm)。
@@ -51,7 +57,7 @@ export GSDB_HOME=$NAS_ME/gdaa
 export GSDB_KB_DIR=$NAS_KB                        # 共享知识库,**绝不本地化**
 export GSDB_REPORTS_DIR=$NAS_ME/reports           # 技能报告存档;大盘经 4097 只读端口读它,随 Pod 重建不丢
 export HOME=/data/home                            # 有些库要写 $HOME;放本地可写目录
-export OPENCODE_CONFIG=/data/oc/opencode.json     # 渲染出来的运行时配置(含 key,0600)
+export OPENCODE_CONFIG=/data/oc/opencode.json     # 运行时配置只含代理占位值
 export WORKSPACE=$STATE_LOCAL/workspace
 DB=$XDG_DATA_HOME/opencode/opencode.db
 BACKUP=$NAS_ME/backup                             # 备份要活得比 Pod 长,直接写 NAS
@@ -94,6 +100,7 @@ if [ ! -d "$WORKSPACE/.git" ]; then
 fi
 
 # ---- 启动 opencode + 后台定期回写;SIGTERM 转发给它,等它退出后再做收尾 --------------
+export BASH_ENV=/opt/agent/readonly-env.sh
 cd "$WORKSPACE"
 opencode serve --hostname 0.0.0.0 --port "$OPENCODE_PORT" &
 OC=$!

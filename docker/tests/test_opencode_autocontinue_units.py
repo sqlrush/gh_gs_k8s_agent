@@ -7,6 +7,7 @@ opencode 1.18.27 每一步结束都判一次上下文是否过了压缩阈值(�
 """
 import pathlib
 import re
+import subprocess
 import sys
 
 import pytest
@@ -25,7 +26,7 @@ _SRC = _ROOT / "docker" / "opencode-plugins" / "no-autocontinue.js"
 def test_every_rendered_config_loads_the_plugin_from_the_image(role):
     """三条启动路径(K8s 槽位 slotrun、按需模式与鲲鹏沙箱的 entrypoint.sh)都经 podctl 渲染 opencode.json。"""
     cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE=role))
-    assert cfg["plugin"] == list(podctl.OPENCODE_PLUGINS) == ["file://" + _PLUGIN_DIR + _SRC.name]
+    assert cfg["plugin"] == list(podctl.OPENCODE_PLUGINS) == ["file://" + _PLUGIN_DIR + name for name in (_SRC.name, "tool-scope.js")]
 
 
 def test_the_plugin_is_an_image_file_owned_by_root_not_the_writable_config_dir():
@@ -36,6 +37,7 @@ def test_the_plugin_is_an_image_file_owned_by_root_not_the_writable_config_dir()
     chown = [i for i, ln in enumerate(lines[:base_end]) if "chown -R root:root /opt/agent" in ln and "go-w" in ln]
     assert len(copy) == 1 and chown and copy[0] < chown[0], "COPY 要在 base 阶段、统一归 root 的那条 RUN 之前"
     assert _SRC.is_file()
+    assert _SRC.with_name("diagnosis-turn.js").is_file()
     for spec in podctl.OPENCODE_PLUGINS:
         assert spec.startswith("file://" + _PLUGIN_DIR) and (_ROOT / "docker" / "opencode-plugins" / spec.rsplit("/", 1)[1]).is_file()
 
@@ -66,3 +68,535 @@ def test_the_plugin_leaves_searchable_marks_in_the_opencode_log():
     for mark in ('"loaded"', '"skip: ', '"keep: ', '"error: '):
         assert mark in src, mark
     assert re.search(r"catch \(e\) \{\s*await log\(client, \"error\"", src), "出错要留一行再按默认续跑"
+
+
+@pytest.mark.parametrize("worker,branch,limit", [(None, None, 3), ("2", None, 2), (None, "2", 2), ("8", "2", 3)])
+def test_worker_budget_follows_the_session_across_idle(monkeypatch, worker, branch, limit):
+    for key, value in (("GSDB_WORKER_MAX_STEPS", worker), ("GSDB_BRANCH_MAX_STEPS", branch)):
+        monkeypatch.delenv(key, raising=False)
+        if value is not None:
+            monkeypatch.setenv(key, value)
+    source = """
+import assert from "node:assert/strict"
+const {GsdbToolScope} = await import(process.argv[2])
+const limit = Number(process.argv[3])
+const created = Date.now()
+const history = []
+const session = {
+  get: async () => ({data: {time: {created}}}),
+  messages: async () => ({data: history}),
+  abort: async () => ({data: true}),
+}
+const hooks = await GsdbToolScope({client: {session}, directory: "/tmp"})
+const send = () => hooks["chat.message"]({sessionID: "child", agent: "gsdb-worker"})
+const idle = () => hooks.event({event: {type: "session.idle", properties: {sessionID: "child"}}})
+async function tool(name, id = "child") {
+  await hooks["tool.execute.before"]({tool: name, sessionID: id}, {args: {}})
+  if (id === "child") history.push({parts: [{type: "tool", tool: name}]})
+}
+await send()
+await tool("skill")
+for (let i = 0; i < limit - 1; i++) await tool("fixture_probe")
+await idle()
+await send()
+await tool("fixture_probe")
+await assert.rejects(tool("fixture_probe"), /步数上限/)
+await tool("fixture_probe", "parent")
+await idle()
+session.get = async () => ({data: {time: {created: created - 26000}}})
+await assert.rejects(send(), /截止时间/)
+session.get = async () => ({data: {time: {created}}})
+session.messages = async () => ({error: {message: "fixture"}})
+await assert.rejects(send(), /无法核对/)
+"""
+    script = _SRC.with_name("tool-scope.js").as_uri()
+    result = subprocess.run(["node", "--input-type=module", "-", script, str(limit)], input=source,
+                            text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_diagnosis_receipt_requires_the_same_call_and_the_completed_output():
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const client = {session: {messages: async () => ({data: []})}}
+const turns = new DiagnosisTurns(client, "/tmp")
+const call = {sessionID: "s", callID: "one"}
+const text = "**结论**\n测试结论。\n"
+const user = id => turns.user(call, {message: {role: "user", id}, parts: [{type: "text"}]})
+const receipt = (nonce, actual, exit) => ({metadata: {exit}, output: actual + "\nGSDB_RENDER_FINAL " +
+  JSON.stringify({call: nonce, ledger_id: "L1", pack_id: "C1", markdown: text})})
+function begin() {
+  turns.render(call)
+  const env = {}
+  turns.shell(call, {env})
+  return env.GSDB_RENDER_CALL
+}
+user("first")
+await turns.completed(call, receipt("unknown", text, 0))
+assert.equal(await turns.answer(call), undefined)
+begin()
+await turns.completed(call, receipt("different", text, 0))
+assert.equal(await turns.answer(call), undefined)
+await turns.completed(call, receipt(begin(), text, 3))
+assert.equal(await turns.answer(call), undefined)
+await turns.completed(call, receipt(begin(), "不同的正文", 0))
+assert.equal(await turns.answer(call), undefined)
+const result = receipt(begin(), text, 0)
+await turns.completed(call, result)
+assert.equal(await turns.answer(call), text)
+assert(!result.output.includes("GSDB_RENDER_FINAL"))
+turns.user(call, {message: {role: "user", id: "system"}, parts: [{type: "text", synthetic: true}]})
+assert.equal(await turns.answer(call), text)
+user("next")
+assert.equal(await turns.answer(call), undefined)
+"""
+    script = _SRC.with_name("diagnosis-turn.js").as_uri()
+    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
+                            text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_local_diagnosis_response_only_serves_the_bound_turn_and_provider():
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const turns = new DiagnosisTurns({}, "/tmp")
+const call = {sessionID: "primary", callID: "render"}
+turns.user(call, {message: {id: "u1", role: "user", agent: "build"}, parts: [{type: "text"}]})
+turns.render(call)
+const env = {}
+turns.shell(call, {env})
+const answer = "已确认事实与待补记录。"
+const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", markdown: answer})
+await turns.completed(call, {metadata: {exit: 0}, output: answer + "\nGSDB_RENDER_FINAL " + receipt})
+let requests = 0
+const upstream = async () => { requests++; return Response.json({ordinary: true}) }
+const provider = () => ({npm: "@ai-sdk/openai-compatible", options: {baseURL: "http://localhost", fetch: upstream}})
+const config = {model: "active/m", provider: {active: provider(), other: provider()}}
+turns.transport(config)
+assert.equal(config.provider.other.options.fetch, upstream)
+const input = {sessionID: "primary", agent: "build", message: {id: "u1"}, model: {providerID: "active"}}
+for (const other of [{agent: "title"}, {message: {id: "u2"}}, {sessionID: "another"}, {model: {providerID: "other"}}]) {
+  const out = {headers: {}}
+  await turns.headers({...input, ...other}, out)
+  assert.deepEqual(out.headers, {})
+}
+const out = {headers: {}}
+await turns.headers(input, out)
+const fetcher = config.provider.active.options.fetch
+const local = await (await fetcher("unused", {...out, body: JSON.stringify({model: "m"})})).json()
+assert.equal(local.choices[0].message.content, answer)
+assert.equal(local.usage, undefined)
+assert.equal(requests, 0)
+assert.deepEqual(await (await fetcher("unused", {})).json(), {ordinary: true})
+assert.equal(requests, 1)
+"""
+    script = _SRC.with_name("diagnosis-turn.js").as_uri()
+    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
+                            text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_queued_user_does_not_inherit_an_earlier_assistants_diagnosis():
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const history = [
+  {info: {id: "a-old", role: "assistant", parentID: "first", agent: "build"}, parts: [{type: "tool", callID: "old"}]},
+  {info: {id: "a-new", role: "assistant", parentID: "second", agent: "build"}, parts: [{type: "tool", callID: "new"}]},
+]
+const turns = new DiagnosisTurns({session: {messages: async () => ({data: history})}}, "/tmp")
+const call = {sessionID: "s", callID: "old"}
+for (const id of ["first", "second"]) {
+  turns.user(call, {message: {id, role: "user", agent: "build"}, parts: [{type: "text"}]})
+}
+turns.render(call)
+const env = {}
+turns.shell(call, {env})
+const answer = "前一个回合的实际缺证说明。"
+const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", markdown: answer})
+await turns.completed(call, {metadata: {exit: 0}, output: answer + "\nGSDB_RENDER_FINAL " + receipt})
+assert.equal(await turns.answer({sessionID: "s", messageID: "a-old"}), answer)
+assert.equal(await turns.answer({sessionID: "s", messageID: "a-new"}), undefined)
+assert.equal(await turns.answer({sessionID: "s", callID: "new"}), undefined)
+"""
+    script = _SRC.with_name("diagnosis-turn.js").as_uri()
+    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
+                            text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_approved_writing_keeps_current_question_and_ordered_positive_sections():
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const call = {sessionID: "s", callID: "render"}
+const user = {id: "u", role: "user", agent: "build"}
+const parts = [{type: "text", text: "排查本次等待。"}, {type: "text", text: "旧草稿", synthetic: true}]
+const turns = new DiagnosisTurns({}, "/tmp")
+turns.user(call, {message: user, parts})
+const output = "实测事实\n禁写审计\n适用写作要求"
+async function submit(sections) {
+  turns.render(call)
+  const env = {}
+  turns.shell(call, {env})
+  const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", sections})
+  await turns.completed(call, {metadata: {exit: 0}, output: output + "\nGSDB_RENDER_WRITING " + receipt})
+}
+await submit(["适用写作要求", "实测事实"])
+assert.equal(await turns.final(call), undefined)
+await submit(["回包不存在的内容"])
+assert.equal(await turns.final(call), undefined)
+await submit(["实测事实", "适用写作要求"])
+let seen
+const native = "data: " + JSON.stringify({choices: [{delta: {content: "原生作答"}, finish_reason: "stop"}],
+  usage: {completion_tokens: 7}}) + "\n\ndata: [DONE]\n\n"
+const options = {baseURL: "http://localhost", fetch: async (_url, init) => {
+  seen = JSON.parse(init.body); return new Response(native, {headers: {"content-type": "text/event-stream"}})
+}}
+turns.transport({model: "active/m", provider: {active: {npm: "@ai-sdk/openai-compatible", options}}})
+const out = {headers: {}}
+await turns.headers({...call, message: user, agent: "build", model: {providerID: "active"}}, out)
+const system = {role: "system", content: "运行安全要求"}
+const request = {messages: [system, {role: "tool", content: "其他回包"}, {role: "assistant", content: "被挡 20.9 秒"}],
+  model: "m", stream: true, temperature: 0.3, tools: [{}], tool_choice: "auto", parallel_tool_calls: true}
+assert.equal(await (await options.fetch("unused", {...out, body: JSON.stringify(request)})).text(), native)
+assert.deepEqual(seen, {model: "m", stream: true, temperature: 0.3, messages: [system,
+  {role: "user", content: [{type: "text", text: "排查本次等待。"}]}, {role: "user", content: "实测事实\n\n适用写作要求"}]})
+assert.equal(await turns.answer(call), undefined)
+"""
+    script = _SRC.with_name("diagnosis-turn.js").as_uri()
+    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
+                            text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("kind", ["diagnose-render", "changes-environment"])
+def test_environment_is_prepended_only_to_a_missing_opening_of_the_same_turn(kind):
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const kind = process.argv[3], changes = kind === "changes-environment"
+const call = {sessionID:"s", callID:"tool"}, user = {id:"u",role:"user",agent:"build"}
+const question = {type:"text",text:"请查 inventory 的变更记录。"}
+const history = [{info:user,parts:[question]}, {info:{role:"assistant",parentID:user.id,agent:"build"},
+  parts:[{type:"tool",callID:"tool"}]}]
+const turns = new DiagnosisTurns({session:{messages:async () => ({data:history})}}, "/tmp")
+turns.user(call,{message:user,parts:[question]})
+if (changes) await turns.changes(call)
+else turns.render(call)
+const env = {}; turns.shell(call,{env})
+if (changes) assert.equal(env.GSDB_ENV_QUESTION, question.text)
+const environment = {sentence:"本次核对的是 inventory 库（openGauss 7.0.0-RC3，A 兼容，主库）。",
+  kernel:"7.0.0-RC3",identifiers:["inventory"],target:"a".repeat(64)}
+const facts = "- 实例环境：" + environment.sentence
+const receipt = {call:env.GSDB_RENDER_CALL,environment,ledger_id:"L",pack_id:"C",sections:[facts]}
+const output = {metadata:{exit:0},output:facts+"\n"+(changes?"GSDB_CHANGES_ENV ":"GSDB_RENDER_WRITING ")+JSON.stringify(receipt)}
+await turns.completed(call,output)
+assert.equal(output.output,facts)
+let upstream
+const route = {baseURL:"http://localhost",fetch:async () => new Response(upstream)}
+turns.transport({model:"p/m",provider:{p:{npm:"@ai-sdk/openai-compatible",options:route}}})
+async function deliver(message, stream) {
+  const h = {headers:{}}
+  await turns.headers({...call,message,model:{providerID:"p"},agent:"build"},h)
+  return (await route.fetch("unused",{...h,body:JSON.stringify({stream,messages:[{role:"user",content:question.text}]})})).text()
+}
+const complete = text => JSON.stringify({choices:[{message:{content:text},finish_reason:"stop"}],usage:{completion_tokens:8}})
+const existing = "## 结论\n\ninventory 运行 openGauss 7.0.0 RC3，当前为主库。下文详述。"
+upstream = complete(existing)
+assert.equal(await deliver(user,false),upstream)
+const text = "**根因**\n\n本次是事务阻塞。\n\ninventory 运行 openGauss 7.0.0-RC3。"
+upstream = complete(text)
+const updated = JSON.parse(await deliver(user,false))
+assert.equal(updated.choices[0].message.content,environment.sentence+"\n\n"+text)
+assert.equal(updated.usage.completion_tokens,8)
+const event = data => "data: "+JSON.stringify(data)+"\n\n"
+upstream = event({choices:[{delta:{role:"assistant"}}]}) + event({choices:[{delta:{content:"会话"}}]}) +
+  event({choices:[{delta:{content:"等待。"},finish_reason:"stop"}]}) + event({choices:[],usage:{completion_tokens:3}})+"data: [DONE]\n\n"
+const streamed = await deliver(user,true)
+assert(streamed.includes(JSON.stringify(environment.sentence+"\n\n会话")))
+assert(streamed.includes('"completion_tokens":3') && streamed.includes("等待。"))
+if (changes) {
+  upstream = JSON.stringify({choices:[{message:{tool_calls:[{}]},finish_reason:"tool_calls"}]})
+  assert.equal(await deliver(user,false),upstream)
+}
+const later = {id:"later",role:"user",agent:"build"}, next = [{type:"text",text:"下一题。"}]
+history.push({info:later,parts:next})
+turns.user(call,{message:later,parts:next})
+upstream = complete("新问题的正文。")
+assert.equal(await deliver(later,false),upstream)
+turns.render({...call,callID:"next"})
+const nextEnv = {}
+turns.shell({...call,callID:"next"},{env:nextEnv})
+assert.deepEqual(JSON.parse(nextEnv.GSDB_ENV_NAMES),{["a".repeat(64)]:["inventory"]})
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri(), kind],
+                            input=source, text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_only_approved_writing_disables_reasoning_on_the_configured_flash_route():
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const call = {sessionID: "s", callID: "render"}
+const user = {id: "u", role: "user", agent: "build"}
+const turns = new DiagnosisTurns({}, "/tmp")
+turns.user(call, {message: user, parts: [{type: "text", text: "解释本次实测。"}]})
+turns.render(call)
+const env = {}
+turns.shell(call, {env})
+const text = "本次采到的事实"
+const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", sections: [text]})
+await turns.completed(call, {metadata: {exit: 0}, output: text + "\nGSDB_RENDER_WRITING " + receipt})
+const request = {messages: [{role: "user", content: "解释本次实测。"}], tools: [{}]}
+const native = {choices: [{message: {role: "assistant", content: "实际回答"}, finish_reason: "stop"}]}
+let seen
+for (const [id, model, disabled] of [["deepseek", "deepseek-flash", true], ["deepseek", "deepseek-v4-flash", true],
+                                     ["other", "deepseek-flash", false], ["deepseek", "other-model", false]]) {
+  const route = {baseURL: "http://localhost", fetch: async (_url, init) => {seen = JSON.parse(init.body); return Response.json(native)}}
+  turns.transport({model: id + "/" + model, provider: {[id]: {npm: "@ai-sdk/openai-compatible", options: route}}})
+  const original = {...request, model, thinking: {type: "enabled"}}
+  const input = {...call, agent: "build", model: {providerID: id}}
+  for (const [message, isWriting] of [[{id: "another"}, false], [user, true]]) {
+    const output = {headers: {}}
+    await turns.headers({...input, message}, output)
+    assert.deepEqual(await (await route.fetch("unused", {...output, body: JSON.stringify(original)})).json(), native)
+    assert.deepEqual(seen.thinking, {type: isWriting && disabled ? "disabled" : "enabled"})
+    assert.equal(seen.model, model)
+    assert.equal(seen.tools === undefined, isWriting)
+  }
+}
+"""
+    script = _SRC.with_name("diagnosis-turn.js").as_uri()
+    result = subprocess.run(["node", "--input-type=module", "-", script], input=source,
+                            text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_automatic_compaction_and_continuation_keep_the_original_diagnosis():
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const text = (text, extra = {}) => ({type: "text", text, ...extra})
+const user = (id, part) => ({info: {role: "user", id, agent: "build"}, parts: [part]})
+const assistant = (id, parentID, parts, info = {}) => ({info: {role: "assistant", id, parentID, agent: "build", ...info}, parts})
+const marker = {type: "compaction", auto: true}
+const proceed = text("继续处理", {synthetic: true, metadata: {compaction_continue: true}})
+const summary = {agent: "compaction", summary: true}
+const first = user("u", text("原问题"))
+const messages = [first, user("compress-1", marker), assistant("summary-1", "compress-1", [], summary),
+  user("retry-1", proceed), assistant("tool", "retry-1", [{type: "tool", callID: "call"}])]
+const turns = new DiagnosisTurns({session: {messages: async () => ({data: messages})}}, "/tmp")
+turns.user({sessionID: "s"}, {message: first.info, parts: first.parts})
+const call = {sessionID: "s", callID: "call"}
+turns.render(call)
+const env = {}
+turns.shell(call, {env})
+const answer = "确有缺证。"
+const receipt = JSON.stringify({call: env.GSDB_RENDER_CALL, ledger_id: "L", pack_id: "C", markdown: answer})
+await turns.completed(call, {metadata: {exit: 0}, output: answer + "\nGSDB_RENDER_FINAL " + receipt})
+assert.equal(await turns.answer({sessionID: "s", messageID: "tool"}), answer)
+const options = {baseURL: "http://localhost", fetch: () => {throw Error("closed turn reached upstream")}}
+turns.transport({model: "p/m", provider: {p: {npm: "@ai-sdk/openai-compatible", options}}})
+async function request(id, agent = "build") {
+  const out = {headers: {}}
+  await turns.headers({sessionID: "s", message: {id}, agent, model: {providerID: "p"}}, out)
+  if (!Object.keys(out.headers).length) return
+  const response = await options.fetch("unused", {...out, body: JSON.stringify({model: "m"})})
+  return (await response.json()).choices[0].message.content
+}
+messages.push(user("compress-2", marker), assistant("summary-2", "compress-2", [], summary), user("retry-2", proceed))
+assert.equal(await request("compress-2", "compaction"), "")
+assert.equal(await request("retry-2"), answer)
+const second = user("next", text("Continue if you have next steps"))
+messages.push(second)
+turns.user({sessionID: "s"}, {message: second.info, parts: second.parts})
+assert.equal(await request("next"), undefined)
+messages.push(user("interleaved", proceed))
+assert.equal(await request("interleaved"), undefined)
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
+                            input=source, text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.fixture
+def retry_protocol():
+    return r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+let now = 1000
+Date.now = () => now
+const saved = []
+const history = []
+const client = {session:{messages:async()=>({data:history})}}
+const turns = new DiagnosisTurns(client, "/tmp", pack => saved.push(pack))
+const call = {sessionID: "one", callID: "command"}
+const user = id => {
+  const info = {id,role:"user",agent:"build"}, parts=[{type:"text",text:"原问题"}]
+  turns.user(call,{message:info,parts});history.push({info,parts},{info:{id:"a-"+id,role:"assistant",parentID:id,agent:"build"},parts:[{type:"tool",callID:"command"}]})
+}
+const options = {baseURL: "http://localhost", fetch: () => { throw Error("unexpected upstream") }}
+turns.transport({model: "p/m", provider: {p: {npm: "@ai-sdk/openai-compatible", options}}})
+async function receive(kind, prefix, exit, data, body, wrong = false) {
+  turns.render(call, kind)
+  const env = {}; turns.shell(call, {env})
+  const receipt = {...data, call: wrong ? "not-this-call" : env.GSDB_RENDER_CALL}
+  const result = {metadata: {exit}, output: body + "\n" + prefix + JSON.stringify(receipt)}
+  await turns.completed(call, result)
+  return result
+}
+async function clock(deadline) {
+  return receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {ledger_id: "first", deadline_ms: deadline}, "首诊摘要")
+}
+async function retry(ledger, deadline, extra = {}) {
+  const pack = {pack_id: "pack-" + ledger, ledger_id: ledger, status: "inconclusive", degraded: true, rendered_markdown: ledger + "的已核验事实"}
+  return receive(extra.kind || "diagnose-render", "GSDB_RENDER_RETRY ", extra.exit ?? 2,
+    {ledger_id: ledger, pack_id: pack.pack_id, pack, deadline_ms: deadline, repair: "实际字段退回"}, extra.body || "实际字段退回", extra.wrong)
+}
+"""
+
+
+def test_retry_keeps_the_first_triage_deadline_and_only_publishes_the_latest_verified_fallback(retry_protocol):
+    source = retry_protocol + r"""
+user("a")
+assert.equal((await clock(46000)).output, "首诊摘要")
+await retry("first", 46000)
+await clock(55000)
+await retry("latest", 59000)
+await retry("wrong", 1, {wrong:true}); await retry("wrong", 1, {kind:"diagnose-triage"})
+await retry("wrong", 1, {exit:0}); await retry("wrong", 1, {body:"没有这条校验"})
+now = 45999
+assert.equal(await turns.final(call), undefined); assert.equal(saved.length, 0)
+now = 46000
+assert.equal(await turns.answer(call), "latest的已核验事实")
+assert.equal(await turns.answer(call), "latest的已核验事实"); assert.deepEqual(saved.map(p=>p.ledger_id), ["latest"])
+user("b")
+assert.equal(await turns.answer(call), undefined)
+await retry("pending", 50000)
+await receive("diagnose-render", "GSDB_RENDER_WRITING ", 0, {ledger_id:"b",pack_id:"success",sections:["准用事实"]}, "准用事实")
+now = 60000
+assert.deepEqual((await turns.final(call)).sections,["准用事实"]); assert.equal(saved.length,1)
+assert.equal(await turns.final({...call,sessionID:"another"}),undefined)
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
+                            input=source, text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_invalid_writer_delivers_only_the_current_verified_result_without_running_tools():
+    source = r"""
+import assert from "node:assert/strict"
+const {DiagnosisTurns} = await import(process.argv[2])
+const turns = new DiagnosisTurns({}, "/tmp")
+const call = {sessionID: "s", callID: "render"}, user = {id: "u", role: "user", agent: "build"}
+turns.user(call, {message: user, parts: [{type:"text", text:"查一下阻塞"}]})
+turns.render(call)
+const env = {}; turns.shell(call, {env})
+const facts = "已实测到空闲事务持锁。", fallback = facts + "请应用负责人核对该事务。"
+const receipt = {call: env.GSDB_RENDER_CALL, ledger_id:"L",pack_id:"C",sections:[facts],fallback}
+await turns.completed(call, {metadata:{exit:0},output:facts+"\nGSDB_RENDER_WRITING "+JSON.stringify(receipt)})
+let getResponse, count = 0
+const options = {baseURL:"http://localhost", fetch: async (_url, init) => {
+  count++
+  assert.equal(JSON.parse(init.body).tools, undefined)
+  return getResponse()
+}}
+turns.transport({model:"p/m",provider:{p:{npm:"@ai-sdk/openai-compatible",options}}})
+const out = {headers:{}}
+await turns.headers({...call,message:user,agent:"build",model:{providerID:"p"}},out)
+const usage = {prompt_tokens:80,completion_tokens:16}
+const literal = '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="read">'
+const sse = data => "data: "+JSON.stringify(data)+"\r\n\r\n"
+const request = stream => options.fetch("unused", {...out,body:JSON.stringify({model:"m",stream,
+  tools:[{}],messages:[{role:"user",content:"查一下阻塞"}]})})
+for (const stream of [false,true]) {
+  for (const content of ["", " \n ", literal, "我先读取相关说明。\n"+literal, "以下是实测结果。\n"+literal]) {
+    const choice = {message:{role:"assistant",content},finish_reason:"stop"}
+    const chunks = Array.from(content, ch => sse({choices:[{index:0,delta:{content:ch},finish_reason:null}]})).join("")
+      + sse({choices:[{index:0,delta:{},finish_reason:"stop"}]}) + sse({choices:[],usage}) + "data: [DONE]\r\n\r\n"
+    getResponse = () => stream ? new Response(chunks) : Response.json({choices:[choice], usage})
+    const response = await request(stream)
+    if (stream) {
+      const raw = await response.text()
+      assert(!raw.includes("DSML")); assert(raw.includes(fallback)); assert(!raw.includes("我先"))
+      assert(raw.includes('"completion_tokens":16'))
+    } else {
+      const data = await response.json()
+      assert.equal(data.choices[0].message.content, fallback); assert.deepEqual(data.usage, usage)
+    }
+  }
+}
+for (const response of [Response.json({choices:[{message:{content:"",tool_calls:[{}]},finish_reason:"tool_calls"}]}),
+                         new Response("中断的数据"), new Response(null, {status:503})]) {
+  getResponse = () => response
+  assert.equal((await (await request(false)).json()).choices[0].message.content, fallback)
+}
+getResponse = () => {throw new DOMException("取消", "AbortError")}
+await assert.rejects(request(true), {name:"AbortError"})
+assert.equal(count, 14)
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
+                            input=source, text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_required_diagnosis_never_treats_unverified_or_earlier_material_as_the_answer(retry_protocol):
+    source = retry_protocol + r"""
+const {MISSING_MATERIAL} = await import(new URL("./diagnosis-submission.js",process.argv[2]))
+user("a")
+const diagnosis = history[0]
+diagnosis.parts[0].text = "请诊断更新卡顿的根因。"
+turns.user(call, {message:diagnosis.info,parts:diagnosis.parts})
+await turns.required({...call,messageID:"a-a"})
+const mark = {ledger_id:"current",ledger_file:"/store/current.json",deadline_ms:46000,require_submission:true}
+await receive("diagnose-triage","GSDB_TRIAGE_CLOCK ",2,mark,"采集失败")
+await assert.rejects(turns.checkLedger(call,mark.ledger_file),/本轮首诊/)
+await receive("diagnose-triage","GSDB_TRIAGE_CLOCK ",0,mark,"含多个分支的首诊",true)
+assert.equal(await turns.answer(call),MISSING_MATERIAL)
+await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"stale",pack_id:"old",sections:["旧素材"]},"旧素材")
+assert.equal(await turns.answer(call),MISSING_MATERIAL)
+await receive("diagnose-triage","GSDB_TRIAGE_CLOCK ",0,mark,"含多个分支的首诊")
+await turns.checkLedger(call,mark.ledger_file)
+await assert.rejects(turns.checkLedger(call,"/store/old.json"),/本轮首诊/)
+const stale = await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"old",pack_id:"old",sections:["旧素材"]},"旧素材")
+assert(!stale.output.includes("旧素材"))
+await receive("diagnose-render","GSDB_RENDER_WRITING ",2,{ledger_id:"current",pack_id:"bad",sections:["伪素材"]},"伪素材")
+await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"current",pack_id:"bad",sections:["假正文"]},"没有这段话")
+assert.equal(await turns.answer(call),MISSING_MATERIAL)
+let select, requests = 0
+const route = {baseURL:"fixture",fetch:async () => {
+  requests++
+  if (select === "http") return new Response(null,{status:503})
+  const choice = select === "branch" ? {message:{tool_calls:[{type:"function",function:{name:"task",arguments:"{}"}}]},
+      finish_reason:"tool_calls"} : {message:{content:"没过证据门就宣称根因已确定"},finish_reason:"stop"}
+  return Response.json({choices:[choice]})
+}}
+turns.transport({model:"p/m",provider:{p:{npm:"@ai-sdk/openai-compatible",options:route}}})
+async function start() {
+  const out = {headers:{}}
+  await turns.headers({...call,message:{id:"a"},agent:"build",model:{providerID:"p"}},out)
+  return route.fetch("fixture",{...out,body:JSON.stringify({model:"m",tools:[{type:"function",function:{name:"task"}}],messages:[]})})
+}
+select = "branch"
+assert.equal((await (await start()).json()).choices[0].finish_reason,"tool_calls")
+select = "http"
+assert.equal((await start()).status,503)
+select = "premature"
+assert.equal((await (await start()).json()).choices[0].message.content,MISSING_MATERIAL)
+now = 46001
+const before = requests
+assert.equal((await (await start()).json()).choices[0].message.content,MISSING_MATERIAL)
+assert.equal(requests,before)
+const actual = await receive("diagnose-render","GSDB_RENDER_WRITING ",0,{ledger_id:"current",pack_id:"verified",sections:["本轮事实"]},"本轮事实")
+assert.equal(actual.output,"本轮事实")
+assert.deepEqual((await turns.final(call)).sections,["本轮事实"])
+user("b")
+assert.equal(await turns.final(call),undefined)
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
+                            input=source, text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr

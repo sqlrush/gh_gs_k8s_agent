@@ -1,0 +1,6 @@
+python3 /data/config/opencode/skills/gaussdb-login/scripts/login.py --alias orderdb
+python3 /data/config/opencode/skills/gaussdb-diagnose/scripts/diagnose.py triage --session {session} --query "锁阻塞"
+python3 /data/config/opencode/skills/gaussdb-kb/scripts/kb.py show S2-20250120-DEMOA-空闲事务持锁阻塞
+python3 /data/config/opencode/skills/gaussdb-diagnose/scripts/diagnose.py render --ledger {ledger} --judgment - <<'JSON'
+{"status":"confirmed","root_causes":[{"id":"RC1","title":"settle-worker 正在执行的事务持锁","primary_object":"settle-worker","impact":"下游更新等待","app_view":"billing-job 的更新被阻塞","db_mechanism":"等待方更新与持锁事务冲突","evidence_ids":["{lock_eid}","{share_eid}"],"confirm_check":{"exists_ids":["{lock_eid}"],"time_match_ids":["{lock_eid}"],"magnitude_ids":["{lock_eid}"],"chain_closed_ids":["{lock_eid}"]}}],"kb_adoption":{"precedent_matched":false,"precedent_note":"已核对先例，本次持锁方活跃执行","not_adopted_reason":"本次根会话 state=active 正在执行，先例持锁方为空闲事务","rejected_precedent_evidence_ids":["{lock_eid}"]},"actions":[{"priority":"P0","owner":"app","root_cause_id":"RC1","text":"请 settle-worker 负责人核对请求后由应用侧结束持锁事务","why":"释放事务锁可解除下游阻塞","verify":"复查阻塞链消失及等待的更新完成","risk_reason":"回滚会撤销尚未提交的修改，需业务确认","evidence_ids":["{lock_eid}"],"manual":true,"kind":"应用侧处理","target":"{root_session}","executor":"应用侧","approval":"未知"}]}
+JSON

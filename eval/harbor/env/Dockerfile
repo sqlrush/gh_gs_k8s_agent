@@ -43,6 +43,7 @@ ENV HOME=/data/home \
     XDG_CONFIG_HOME=/data/config \
     XDG_CACHE_HOME=/data/cache \
     GSDB_SKILLS_DIR=/data/config/opencode/skills \
+    BASH_ENV=/opt/agent/readonly-env.sh \
     GSDB_HOME=/data/gdaa \
     GSDB_KB_DIR=/nas/kb \
     GSDB_REPORTS_DIR=/data/reports \

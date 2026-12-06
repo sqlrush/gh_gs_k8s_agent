@@ -1,0 +1,42 @@
+# 变更追溯:从 pg_object 查近 N 小时新建或修改的业务表、索引、分区、视图与过程对象。
+# 在业务库(appbusiness)执行,兼容 A 与 M/B 模式:使用 clock_timestamp()、无 ||、名字列 ::text。只读。
+name: change.recent_ddl
+database_type: appbusiness
+description: 近 N 小时内新建或修改的业务数据库对象(DDL 变更追溯)
+readonly: true
+params:
+  - key: hours
+    type: INTEGER
+    description: 回溯小时数
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限
+sql: |
+  SELECT o.object_type::text AS object_type,
+         COALESCE(n1.nspname::text, n2.nspname::text, n3.nspname::text, '-') AS schema_name,
+         COALESCE(c.relname::text, p.proname::text, pkg.pkgname::text, o.object_oid::text) AS object_name,
+         COALESCE(r.rolname::text, '-') AS creator,
+         COALESCE(to_char(o.ctime, 'YYYY-MM-DD HH24:MI:SS'), '') AS ctime,
+         COALESCE(to_char(o.mtime, 'YYYY-MM-DD HH24:MI:SS'), '') AS mtime,
+         CASE WHEN ix.indisprimary THEN 1 WHEN NOT ix.indisprimary THEN 0 END AS is_primary
+    FROM pg_catalog.pg_object o
+    LEFT JOIN pg_class c ON c.oid = o.object_oid AND o.object_type NOT IN ('P', 'S', 'B')
+    LEFT JOIN pg_catalog.pg_index ix ON o.object_type = 'i' AND ix.indexrelid = c.oid
+    LEFT JOIN pg_namespace n1 ON n1.oid = c.relnamespace
+    LEFT JOIN pg_proc p ON p.oid = o.object_oid AND o.object_type = 'P'
+    LEFT JOIN pg_namespace n2 ON n2.oid = p.pronamespace
+    LEFT JOIN pg_catalog.gs_package pkg ON pkg.oid = o.object_oid AND o.object_type IN ('S', 'B')
+    LEFT JOIN pg_namespace n3 ON n3.oid = pkg.pkgnamespace
+    LEFT JOIN pg_roles r ON r.oid = o.creator
+   WHERE (o.ctime >= clock_timestamp() - (interval '1 hour' * {{hours}}) OR o.mtime >= clock_timestamp() - (interval '1 hour' * {{hours}}))
+     AND COALESCE(n1.nspname::text, n2.nspname::text, n3.nspname::text, '<unknown>') NOT IN ('pg_catalog','information_schema','dbe_perf','snapshot','sys','pkg_service','cstore','db4ai','dbe_pldebugger','dbe_pldeveloper','pkg_util','blockchain','sqladvisor','dbe_sql_util','dolphin_catalog','performance_schema')
+     AND COALESCE(n1.nspname::text, n2.nspname::text, n3.nspname::text, '<unknown>') NOT LIKE 'pg_toast%'
+     AND NOT EXISTS (
+           SELECT 1 FROM pg_depend dep
+            WHERE dep.objid = o.object_oid AND dep.deptype = 'e'
+              AND dep.classid = CASE WHEN o.object_type = 'P' THEN 'pg_catalog.pg_proc'::regclass
+                                     WHEN o.object_type IN ('S','B') THEN 'pg_catalog.gs_package'::regclass
+                                     ELSE 'pg_catalog.pg_class'::regclass END
+              AND dep.refclassid = 'pg_catalog.pg_extension'::regclass)
+   ORDER BY GREATEST(COALESCE(o.mtime, o.ctime), COALESCE(o.ctime, o.mtime)) DESC
+   LIMIT {{limit}};

@@ -526,6 +526,9 @@ def test_two_sessions_without_a_handle_is_a_clean_error_not_a_traceback(tmp_path
     session.save(conn("10.0.0.9", "core"))
     session.save(conn("10.0.0.20", "report"))
 
+    # 全仓单测同进程里其他技能(如 wdr)可能覆写同名顶层模块 model/report,加载 sqlreview.py 前先恢复本技能模块
+    for _k, _v in (("model", model), ("lexer", lexer), ("rules", rules), ("checks", checks), ("objects", objects), ("report", report)):
+        sys.modules[_k] = _v
     spec = importlib.util.spec_from_file_location("sqlreview_two_sessions_under_test", _SCRIPTS / "sqlreview.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod

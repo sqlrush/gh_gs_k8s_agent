@@ -72,42 +72,179 @@ KNOWN = frozenset(CATEGORY) | frozenset(NOT_ADVISED)
 # 每类建议必须带的写法(同一句里出现即可)
 MARKERS = {
     "A": re.compile(r"运维评估|需运维|由运维|DBA 评估|表级|ALTER TABLE"),
-    "B": re.compile(r"会话|表级|只对|这条 SQL|该 SQL|ALTER TABLE|单条|本条|DDL"),
+    "B": re.compile(r"会话|表级|只对|这条 SQL|该 SQL|ALTER TABLE|单条|本条|DDL|"
+                    r"\b(?:this|that|current|single) (?:sql|query|session|connection)\b", re.I | re.ASCII),
     "C": re.compile(r"才能|采集|记录|看不到|取不到|缺|没有数据|无数据|监控|开启后|开启前|关着|未开启|没开"),
     "D": re.compile(r"基线|核对|配置审计|运维|安全|可靠"),
 }
 MARKER_TEXT = {"A": "「需运维评估」(或只在表级设置)", "B": "只对哪张表 / 哪条 SQL / 哪个会话", "C": "缺数据、需开启才能诊断",
                "D": "与基线不符、请运维核对"}
 
-# 开启 / 关闭这类词前面是「未 / 已 / 没 / 被」时是在说状态(「未开启」「被关掉了」),不是建议
+# 开启 / 关闭这类词前面是「未 / 已 / 没 / 被 / 即使」时是在说状态或让步假设(「未开启」「即使打开」),不是建议
 _ADVICE = re.compile(r"调大|调小|调高|调低|调到|调整|调成|调为|设为|设成|设置为|设置成|改为|改成|改到|改回|增大|加大|减小|"
-                     r"提高|降低|缩小|(?<![未已没被是])(开启|打开|关闭|关掉|启用|禁用)|建议设|ALTER SYSTEM|gs_guc|"
-                     r"\bSET\s+[a-z_]+\s*(=|TO)", re.I)
-_NEGATION = re.compile(r"不要|禁止|严禁|不推|不建议|不能|不得|不再|不调|不改|不动|不给|无需|不必|不用|不作为|而不是|切勿|勿|"
-                       r"不因|不宜|不应|不会|并非|解决不了|没用|无效")
+                     r"提高|降低|缩小|(?<![未已没被是])(?<!即使)(开启|打开|关闭|关掉|启用|禁用)|建议设|ALTER SYSTEM|gs_guc|"
+                     r"\b(?:increase|decrease|raise|lower|reduce|tune|adjust|enable|disable|set)\b", re.I | re.ASCII)
+# 「不因单次指标调整」中，取数依据修饰调整。若两者之间另有「停库」等动作，否定只修饰该动作。
+_OBSERVATION_BASIS = (r"(?:仅|只|单)?(?:因为?|根据|依据|基于|凭借?|据)(?:此|"
+                      r"(?:该|这|本|单次|一次|一个|一条|当前|短时|瞬时|监控|观测|采样|指标|的){0,5}"
+                      r"(?:指标|采样|快照|读数|告警|现象|结果|波动|尖峰))(?:而|就)?")
+_NEGATES_CHANGE = re.compile(
+    r"(?:不(?:需要|用|必|再|建议|推荐|要|能|会|得|宜|应该?|可以?|允许)?|无需|无须|没必要|没有必要|"
+    r"禁止|严禁|避免|切勿|勿|别|而非|而不是|并非)"
+    rf"(?:{_OBSERVATION_BASIS}|直接|临时|手动|盲目|擅自|轻易|再|建议|推荐|尝试|一上来就|生产库|全局|全库|会话级|实例级|"
+    r"执行|运行|调用|下发|使用|\bselect\b|\bperform\b|"
+    r"在(?:该|本|生产|全局|实例|会话|数据库|库|上|中|级|层面)+|(?:将|把|对)\s*[\x60\"'「]?[a-z][a-z0-9_.]*[\x60\"'」]?\s*(?:的?参数值?)?|\s)*$"
+    r"|\b(?:do\s+not|don['’]t|should\s+not|must\s+not|never|avoid|without|no\s+need\s+to)"
+    r"(?:\s+(?:ever|directly|manually|temporarily|blindly|run|execute|call|select|perform))*\s*$", re.I | re.ASCII)
+_NEGATIVE_RESULT = re.compile(r"(?:解决不了|无济于事|没有用|没用|无效|会放大|(?:后|会导致).{0,18}不再保证)")
 _SENTENCE = re.compile(r"[^。;；\n!?！？]+")
-_NAME = re.compile(r"(?<![A-Za-z0-9_])(%s)(?![A-Za-z0-9_])" % "|".join(sorted(map(re.escape, KNOWN), key=len, reverse=True)))
+_CLAUSE = re.compile(r"[，,（）()—]|但(?:是)?|而是|\b(?:but|instead|then)\b|(?<=[a-z])\.\s+", re.I | re.ASCII)
+_NAME = re.compile(r"(?<![a-z0-9_./])(%s)(?![a-z0-9_]|\.[a-z_])" %
+                   "|".join(sorted(map(re.escape, KNOWN), key=len, reverse=True)), re.I | re.ASCII)
+# 显式调参命令中的任意 snake_case 参数名(覆盖 50 项 NOT_ADVISED 之外的数百个内核参数)
+_SET_CONFIG_CALL = re.compile(r"\b(?:pg_catalog\.)?set_config\s*\([^;)]*\)", re.I | re.ASCII)
+_MULTILINE_GUC_CMD = re.compile(
+    r"\b(?:pg_catalog\.)?set_config\s*\([^;)]*\)|\bALTER\s+SYSTEM\s+SET\s+[^;]+",
+    re.I | re.ASCII,
+)
+_CMD_GUC_PATTERNS = (
+    re.compile(r"\bgs_guc\b[^\n;]*?-c\s*['\"]?([a-z][a-z0-9_.]*)\s*=", re.I | re.ASCII),
+    re.compile(r"\b(?:ALTER\s+SYSTEM\s+)?SET\s+(?:(?:SESSION|LOCAL)\s+)?"
+               r'["\x60]?([a-z][a-z0-9_.]*)["\x60]?\s*(?:=|TO\b)\s*(?=\S)', re.I | re.ASCII),
+    re.compile(
+        r"\b(?:pg_catalog\.)?set_config\s*\(\s*"
+        r"(?:(?P<dq>\$[a-z0-9_]*\$)(?P<p1>[a-z][a-z0-9_.]*)(?P=dq)"
+        r"|(?:E?'|[\"'\x60])(?P<p2>[a-z][a-z0-9_.]*)[\"'\x60])\s*,",
+        re.I | re.ASCII,
+    ),
+)
+# UPDATE 的 SET 引出表列赋值。只分隔可识别的赋值片段，保留后续语句及右侧函数供参数检查。
+_SQL_IDENTIFIER = r'(?:"(?:[^"]|"")+"|\x60(?:[^\x60]|\x60\x60)+\x60|[a-z_][a-z0-9_$]*)'
+_SQL_RELATION = _SQL_IDENTIFIER + r"(?:\s*\.\s*" + _SQL_IDENTIFIER + r"){0,2}"
+_SQL_ALIAS = r"(?!(?:set|then|and|where|returning|from)\b)" + _SQL_IDENTIFIER
+_SQL_SCALAR = r"(?:'(?:''|[^'])*'|[+-]?\d+(?:\.\d+)?|NULL\b|DEFAULT\b|TRUE\b|FALSE\b)"
+_UPDATE_COLUMN = re.compile(
+    r"(?:\bUPDATE\s+(?:ONLY\s+)?" + _SQL_RELATION + r"(?:\s*\*)?(?:\s+(?:AS\s+)?" + _SQL_ALIAS +
+    r")?|\b(?:DO|THEN)\s+UPDATE)\s+SET\s+" + _SQL_IDENTIFIER + r"\s*=(?:\s*" + _SQL_SCALAR + r")?",
+    re.I | re.ASCII)
+
+# 常见内核 GUC 前后缀模式:当中文调参句中出现清单外内核参数(如 enable_double_write / wal_level)时同样捕获
+_GUC_PREFIXES = (
+    "enable_", "wal_", "xlog_", "max_", "min_", "shared_", "work_", "temp_", "vacuum_",
+    "autovacuum_", "checkpoint_", "bgwriter_", "synchronous_", "archive_", "log_", "logging_",
+    "track_", "audit_", "query_", "statement_", "session_", "lockwait_", "deadlock_", "idle_",
+    "tcp_", "ssl_", "password_", "default_", "effective_", "random_", "seq_", "cpu_", "plan_",
+    "cursor_", "from_", "join_", "commit_", "full_page_", "thread_pool_", "instr_", "wdr_",
+    "asp_", "use_workload_", "resource_track_", "memory_", "cstore_", "ustore_", "undo_",
+    "pagewriter_", "double_write", "incremental_checkpoint", "recovery_", "hot_standby",
+    "most_available_", "standby_", "replication_", "slot_", "cost_", "maintenance_",
+)
+_GUC_SUFFIXES = (
+    "_timeout", "_mem", "_buffers", "_workers", "_segments", "_size", "_limit", "_delay",
+    "_cost", "_ratio", "_level", "_mode", "_count", "_threshold", "_factor", "_interval",
+    "_pages", "_age", "_sync", "_connections", "_writes", "_write", "_checkpoint",
+)
+_SNAKE_IDENT = re.compile(r"(?<![a-z0-9_./])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![a-z0-9_]|\.[a-z_])",
+                          re.I | re.ASCII)
+_PARAM_LABEL = r"(?:参数(?:值|项)?|配置(?:项|值)?|GUC\b|parameters?\b|settings?\b)"
+_PARAM_BEFORE = re.compile(_PARAM_LABEL + r"[\s:：\x60\"'「]*$", re.I | re.ASCII)
+_PARAM_AFTER = re.compile(r"^[\s\x60\"'」]*(?:的\s*)?" + _PARAM_LABEL, re.I | re.ASCII)
+# 排除明显属于非 GUC 领域词汇(表/列/文件路径/错误码片段等)
+_NON_GUC_STOP = frozenset({
+    "unique_sql_id", "total_elapse_time", "db_time", "cpu_time", "data_io_time", "net_send_time",
+    "lock_wait_time", "query_plan", "n_live_tup", "n_dead_tup", "seq_scan", "idx_scan",
+    "last_analyze", "last_vacuum", "last_autovacuum", "last_autoanalyze", "stats_reset",
+    "pg_stat_activity", "pg_stat_database", "pg_stat_user_tables", "pg_class", "pg_locks",
+    "pg_settings", "pg_thread_wait_status", "statement_history", "session_memory",
+    "max_wait_s", "xact_age_s", "total_bytes", "table_bytes", "heap_bytes", "used_mem_mb",
+    "used_mem_kb", "root_cause", "root_causes", "kb_ref_id", "kb_conditions", "action_conditions",
+    "anti_patterns", "related_runbooks", "dominant_wait_class", "onset_shape", "compat_mode",
+    "wait_time_ms", "db_time_ms", "lock_wait_ms", "session_id", "block_sessionid",
+    "enable_hypo_index",
+})
 
 
 _TABLE_LEVEL = re.compile(r"表级|ALTER TABLE|这张表|该表", re.I)
-_SQL_ONLY = re.compile(r"^\s*(SET|RESET|SHOW|ALTER|SELECT)\b[^\u4e00-\u9fff]*$", re.I | re.S)
+
+
+def _looks_like_guc(token: str) -> bool:
+    low = token.lower()
+    if low in _NON_GUC_STOP:
+        return False
+    if low in KNOWN:
+        return True
+    return low.startswith(_GUC_PREFIXES) or low.endswith(_GUC_SUFFIXES)
+
+
+def _positive_change(clause, verb):
+    """否定只作用于它所修饰的动作，例如「无需停库即可调大」仍在提出调参。"""
+    return not _NEGATES_CHANGE.search(clause[:verb.start()]) and not _NEGATIVE_RESULT.search(clause[verb.end():])
+
+
+def _split_clauses(sentence: str) -> List[str]:
+    """按子句切分，但保护 set_config(...) 函数调用内的括号与逗号不被拆散。"""
+    saved: List[str] = []
+
+    def _mask(m: re.Match) -> str:
+        saved.append(m.group(0))
+        return f"__SET_CONFIG_{len(saved) - 1}__"
+
+    masked = _SET_CONFIG_CALL.sub(_mask, sentence)
+    if not saved:
+        return _CLAUSE.split(sentence)
+    out = []
+    for part in _CLAUSE.split(masked):
+        for idx, original in enumerate(saved):
+            part = part.replace(f"__SET_CONFIG_{idx}__", original)
+        out.append(part)
+    return out
+
+
+def _recommended_names(clause: str):
+    commands = [m for pat in _CMD_GUC_PATTERNS for m in pat.finditer(clause)]
+    for command in commands:
+        if _positive_change(clause, command):
+            gd = command.groupdict()
+            yield (gd.get("p1") or gd.get("p2") or command[1]).lower()
+    # 命令中的 SET 已按整条命令的起点核验，避免把被禁止的命令再读成自然语言建议。
+    verbs = [v for v in _ADVICE.finditer(clause) if not any(c.start() <= v.start() < c.end() for c in commands)]
+    if re.match(r"^\s*[\x60\"']*(?:SHOW|SELECT|INSERT)\s", clause, re.I | re.ASCII):
+        # 单纯读数中可能出现 lower 等函数，紧随其后的明确命令或中文调参仍要检查。
+        verbs = [v for v in verbs if not v[0].isascii()]
+    if not verbs:
+        return
+    for m in (*_NAME.finditer(clause), *_SNAKE_IDENT.finditer(clause)):
+        if any(c.start() <= m.start() < c.end() for c in commands):
+            continue
+        token = m[1].lower()
+        relevant = [v for v in verbs if v.start() <= m.start() or not v[0].isascii()]
+        if not relevant:
+            continue
+        nearest = min(relevant, key=lambda v: min(abs(v.end() - m.start()), abs(v.start() - m.end())))
+        if (_positive_change(clause, nearest) and
+                (_looks_like_guc(token) or _PARAM_BEFORE.search(clause[:m.start()]) or _PARAM_AFTER.match(clause[m.end():]))):
+            yield token
+
+
+def without_column_assignments(text: str) -> str:
+    """保留字符位置，把 UPDATE 的列赋值头从处置命令语法中分开。"""
+    return _UPDATE_COLUMN.sub(lambda m: " " * len(m[0]), text)
 
 
 def recommendations(text: str) -> List[Tuple[str, str]]:
     """text 里「建议修改某参数」的句子 → [(参数名, 句子)]。
 
-    一句里同时有已知参数名与修改动词才算建议;带否定词(「不要调 query_dop」)的句子是禁止,不算。
-    只认已知参数名 —— 表名、列名不会被误认成参数。
+    一句里同时有参数名(已知清单或显式调参命令/内核参数名)与修改动词才算建议;
+    真正禁止调参的否定句不算,但「不用重启即可调大 X」这类正向建议不会被误豁免。
     """
+    normalized = _MULTILINE_GUC_CMD.sub(lambda m: re.sub(r"\s*\n\s*", " ", m.group(0)), text)
+    checked = without_column_assignments(normalized)
     out: List[Tuple[str, str]] = []
-    if _SQL_ONLY.match(text):            # 工具自己会话里执行的语句(如 SET statement_timeout),不是给人的建议
-        return out
-    for m in _SENTENCE.finditer(text):
-        s = m.group(0)
-        names = _NAME.findall(s)
-        if not names or not _ADVICE.search(s) or _NEGATION.search(s):
-            continue
-        out.extend((n, s.strip()) for n in dict.fromkeys(names))
+    for m in _SENTENCE.finditer(normalized):
+        sentence = m.group().strip()
+        scope = checked[m.start():m.end()]
+        names = dict.fromkeys(name for clause in _split_clauses(scope) for name in _recommended_names(clause))
+        out.extend((name, sentence) for name in names)
     return out
 
 

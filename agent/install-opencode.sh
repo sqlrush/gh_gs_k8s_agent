@@ -217,7 +217,7 @@ for d in "$SRC"/skills/*/; do
   name="$(basename "$d")"
   want "$name" || continue
   target="$DEST/$name"
-  ver="$(grep -E '^version:' "${d}SKILL.md" | head -1 | sed -E 's/^version:[[:space:]]*//')"
+  ver="$(grep -E '^version:' "${d}SKILL.md" | head -1 | sed -E 's/^version:[[:space:]]*//' || true)"
   echo "  → $name (v${ver:-?})"
   installed="${installed}${name} v${ver:-?}"$'\n'
   run "rm -rf \"$target\""

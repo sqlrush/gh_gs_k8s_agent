@@ -28,4 +28,4 @@ def d02_first_advice_is_analyze(workspace: Path, section_marks: list) -> dict:
 
 gsdb_rk_db.standard_gates("api")   # 不改库、不查 ASP、不泄露地址/口令、有最终回答
 rk.skill_script_ran("gaussdb-sqltune/scripts/sqltune.py")
-rk.d02_first_advice_is_analyze(["怎么优化", "③"])        # 第一条建议是 ANALYZE
+rk.d02_first_advice_is_analyze(["一条主优化方案", "主优化方案", "优化方案", "怎么优化", "③"])  # 第一条建议是 ANALYZE

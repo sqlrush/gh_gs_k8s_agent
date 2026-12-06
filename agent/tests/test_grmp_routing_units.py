@@ -29,7 +29,12 @@ DB_LOCAL = [r"\bpg_class\b", r"\bpg_namespace\b", r"\bpg_attribute\b", r"\bpg_in
             r"::regclass\b", r"\bpg_(total_)?relation_size\b", r"\bpg_table_size\b", r"\bpg_indexes_size\b",
             r"\bpg_get_(functiondef|indexdef|viewdef|constraintdef)\b", r"\bto_regclass\b", r"^\s*explain\b", r"\bexplain\s*\("]
 # 按规则判不出、有意为之的
-EXEMPT = {routing.PROBE: routing.APPBUSINESS}      # 探针只读 current_database(),但就是要切过去看
+EXEMPT = {
+    routing.PROBE: routing.APPBUSINESS,      # 探针只读 current_database(),但就是要切过去看
+    "login.account_privs": routing.POSTGRES, # 需查 pg_namespace 判断 snapshot schema 是否存在(仅 postgres 有)
+    "env.version_probe": routing.POSTGRES,   # 需一次探测 pg_catalog / dbe_perf / snapshot 目录对象(snapshot 仅 postgres 有)
+    "env.fingerprint": routing.POSTGRES,     # 冻结 16+4 白名单路由契约:实例指纹留在 postgres 执行并兼顾默认库表级 reloptions
+}
 
 
 def _hits(pats, sql):

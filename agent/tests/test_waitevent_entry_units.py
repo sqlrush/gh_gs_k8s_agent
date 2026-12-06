@@ -180,7 +180,7 @@ def test_restarted_window_markdown_shows_unavailable_not_percentages(monkeypatch
     rc = waitevent.main(["-c", "x"])
     out = capsys.readouterr().out
     assert rc == 0
-    assert "该窗口跨越了实例重启，数据不可用" in out
+    assert "该窗口累计计数倒退，数据不可用" in out and "窗口跨越了实例重启" not in out
     assert "%" not in out, "重启窗口的 markdown 输出里出现了百分号——算出来的比例是假的"
 
 

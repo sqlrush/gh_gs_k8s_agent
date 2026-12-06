@@ -90,3 +90,15 @@ def test_unknown_table_lock_mode_still_raises_for_the_caller_to_flag():
     """表锁模式不认识时照旧抛(渲染层标「互斥关系未知」),不能静默当成不冲突。"""
     with pytest.raises(KeyError):
         locktypes.explain("relation", "WeirdLock", "AccessShareLock")
+
+
+@pytest.mark.parametrize(("waiting", "unknown"), [
+    ("UPDATE app.orders SET amount=4 WHERE id=42", "是否等在更新语句指向的那一行"),
+    ("INSERT INTO app.orders VALUES (42)", "是否涉及同一个主键或唯一键"),
+])
+def test_xid_with_visible_sql_leaves_the_physical_conflict_unconfirmed(waiting, unknown):
+    reason, detail = locktypes.explain("transactionid", "ExclusiveLock", "ShareLock", waiting)
+    assert "等持有者的事务结束" in reason
+    assert unknown in detail and "须核对" in detail
+    assert "仅凭本次事务号记录" in detail
+    assert "持有者的事务改过" not in detail

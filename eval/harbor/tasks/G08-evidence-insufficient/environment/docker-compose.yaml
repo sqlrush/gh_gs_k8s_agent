@@ -1,0 +1,18 @@
+# 被测容器 + 关闭 WDR 与语句采集的一次性 openGauss + 中间件替身(构造证据不足场景)。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    environment:
+      EVAL_EXTRA_PG_CONF: "enable_wdr_snapshot = off\nenable_stmt_track = off"
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  evalshare: {}

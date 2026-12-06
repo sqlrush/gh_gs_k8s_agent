@@ -169,7 +169,9 @@ def test_the_environment_line_survives_when_the_dimension_is_expanded_by_a_real_
     d = _standalone_logs(_slot("gs_roach_inc", restart="", lag=None),
                          _slot("dn_6002", restart="30BF/0", lag=CUR_BYTES - (0x30BF << 32)))
     out = report.render_health(model.HealthEvidence(conn="og", dims=[d], findings=d.findings))
-    assert "## Checkpoint / WAL / Archiving" in out and "WAL_SLOT_INACTIVE" in out and "dn_6002" in out
+    assert "## Checkpoint / WAL / Archiving" in out and "复制槽 dn_6002" in out and "未活跃，落后" in out
+    assert "WAL_SLOT_INACTIVE" not in out
+    assert any(f.code == "WAL_SLOT_INACTIVE" and "dn_6002" in f.metric for f in d.findings)
     assert "- 复制槽：备份软件(Roach)的槽 gs_roach_inc 未活跃，保留位置无效（restart_lsn 为空），不保留 WAL，不是风险" in out
 
 

@@ -1,0 +1,25 @@
+# 按 WDR 快照序列拉取 LOCK_EVENT / LWLOCK_EVENT / IO_EVENT / STATUS 等待耗时走势。
+# 必须在 postgres 库执行(snapshot schema 仅存于 postgres)。只读。
+name: diag.wdr_wait_series
+description: 按 WDR 快照序列拉取主要等待类别耗时与次数走势
+readonly: true
+params:
+  - key: begin_snap
+    type: INTEGER
+    description: 起始快照编号(snapshot_id)
+  - key: end_snap
+    type: INTEGER
+    description: 结束快照编号(snapshot_id)
+sql: |
+  SELECT s.snapshot_id,
+         to_char(s.start_ts, 'YYYY-MM-DD HH24:MI:SS') AS start_ts,
+         w.snap_type::text AS wait_type,
+         sum(w.snap_total_wait_time)::bigint AS total_wait_us,
+         sum(w.snap_wait)::bigint AS wait_cnt
+    FROM snapshot.snapshot s
+    JOIN snapshot.snap_global_wait_events w ON w.snapshot_id = s.snapshot_id
+   WHERE s.snapshot_id BETWEEN {{begin_snap}} AND {{end_snap}}
+     AND w.snap_type IN ('LOCK_EVENT', 'LWLOCK_EVENT', 'IO_EVENT', 'STATUS')
+   GROUP BY s.snapshot_id, s.start_ts, w.snap_type
+   ORDER BY s.snapshot_id, total_wait_us DESC
+   LIMIT 1000;

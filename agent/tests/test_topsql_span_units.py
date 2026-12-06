@@ -39,9 +39,10 @@ SNAPS = {2980: "2026-10-17 10:45:29", 2981: "2026-10-17 10:46:29",
          2986: "2026-10-17 11:06:55", 2988: "2026-10-17 11:41:13"}
 
 
-def stmt(sid, calls, total_sec, rows=0, query="select * from fl.acct where id = ?"):
+def stmt(sid, calls, total_sec, rows=0, query="select * from fl.acct where id = ?", user="one", members=None):
     return {"unique_sql_id": sid, "query": query, "calls": str(calls), "total_sec": str(total_sec),
-            "avg_ms": "0", "rows": str(rows)}
+            "avg_ms": "0", "rows": str(rows),
+            "participant_counters": members or [["n", user, calls, round(total_sec * 1e6), rows, None, None]]}
 
 
 class FakeRunner:
@@ -68,7 +69,7 @@ class FakeRunner:
 
 def test_rows_of_the_same_statement_from_different_users_are_summed():
     """dbe_perf.statement 按执行用户拆行。覆盖的话,两次采样可能留下不同用户的那一行。"""
-    s = D.from_rows("t", [stmt("7", 10, 1.5, 3), stmt("7", 5, 0.5, 1), stmt("8", 1, 0.1)])
+    s = D.from_rows("t", [stmt("7", 10, 1.5, 3), stmt("7", 5, 0.5, 1, user="two"), stmt("8", 1, 0.1)])
     assert s.rows["7"].calls == 15 and s.rows["7"].total_sec == pytest.approx(2.0) and s.rows["7"].rows == 4
     assert s.rows["8"].calls == 1
 
@@ -77,7 +78,7 @@ def test_from_rows_reads_by_column_name_and_does_not_choke_on_junk():
     s = D.from_rows("t", [{"unique_sql_id": "9", "calls": None, "total_sec": "abc", "rows": "", "query": None},
                           {"unique_sql_id": "", "calls": "3"}])
     assert list(s.rows) == ["9"], "没有 sql_id 的行丢掉"
-    assert (s.rows["9"].calls, s.rows["9"].total_sec, s.rows["9"].query) == (0, 0.0, "")
+    assert (s.rows["9"].calls, s.rows["9"].total_sec, s.rows["9"].query) == (None, None, "")
 
 
 def test_a_snapshot_endpoint_is_read_wide_from_snap_statement():
@@ -129,8 +130,9 @@ def _main(monkeypatch, runner, argv):
 
 
 def test_a_past_window_is_the_difference_of_the_two_snapshots_around_it(rdir, monkeypatch, capsys):
-    stmts = {2981: [stmt("100", 10, 1.0), stmt("100", 5, 0.5), stmt("200", 3, 9.0)],
-             2986: [stmt("100", 40, 4.5), stmt("200", 3, 9.0), stmt("300", 2, 6.0, query="UPDATE fl.acct")]}
+    stmts = {2981: [stmt("100", 10, 1.0), stmt("100", 5, 0.5, user="two"), stmt("200", 3, 9.0)],
+             2986: [stmt("100", 40, 4.5, members=[["n", "one", 30, 3000000, 0, None, None],
+                                                 ["n", "two", 10, 1500000, 0, None, None]]), stmt("200", 3, 9.0), stmt("300", 2, 6.0, query="UPDATE fl.acct")]}
     r = FakeRunner(stmts=stmts)
     assert _main(monkeypatch, r, ["--from", "2026-10-17 10:46:29", "--to", "2026-10-17 11:06:30"]) == 0
     out, err = capsys.readouterr()
@@ -150,7 +152,9 @@ def test_a_past_window_is_the_difference_of_the_two_snapshots_around_it(rdir, mo
     rep = json.loads((d / files[0]).read_text(encoding="utf-8"))
     by_id = {x["sql_id"]: x for x in rep["rows"]}
     assert by_id["100"]["calls"] == 25 and by_id["100"]["total_sec"] == pytest.approx(3.0), "两个用户的行先求和再相减"
-    assert by_id["300"]["is_new"] is True
+    assert "300" not in by_id and "末端累计" in out
+    obs, = rep["endpoint_observations"]
+    assert (obs["sql_id"], obs["window_status"], obs["end_calls"], obs["end_total_sec"]) == ("300", "end_only", 2, 6.0)
     assert rep["mode"] == "span" and rep["complete"] is True
     assert rep["window"] == {"begin_ts": "2026-10-17 10:46:29", "end_ts": "2026-10-17 11:06:55"}
     idx = json.loads((d / "index.json").read_text(encoding="utf-8"))

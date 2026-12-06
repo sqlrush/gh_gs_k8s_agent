@@ -1,4 +1,4 @@
-# 评测用一次性 openGauss:og5 同款 enmotech/opengauss-lite:5.0.3 + 夹具入口 og-entry.sh。
+# 评测用一次性 openGauss(支持 5.0.3 / 7.0.0 等基础镜像,通过 --build-arg OG_IMAGE=... 切换) + 夹具入口 og-entry.sh。
 # 每个 trial 起一个、随 trial 销毁;题目夹具(setup.sql / scenario.sh)由 compose 挂到 /fixture。
 ARG OG_IMAGE=enmotech/opengauss-lite:5.0.3
 FROM ${OG_IMAGE}

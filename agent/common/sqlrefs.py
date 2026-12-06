@@ -8,8 +8,10 @@ from __future__ import annotations
 import re
 
 # 名字可以是反引号括起的(M 兼容库,v1.5.1):`orders`、`app`.`orders`、app.`orders`
-_NAME = r"(?:`[^`\n]+`|[a-z_][\w]*)(?:\.(?:`[^`\n]+`|[a-z_][\w]*))*"
-_TABLE_REF_RE = re.compile(r"(?is)\b(?:from|join|update|into)\s+(%s)" % _NAME)
+_PART = r'(?:`[^`\n]+`|"(?:[^"]|"")+"|[a-z_][\w]*)'
+_NAME = _PART + r"(?:\." + _PART + r")*"
+# IS [NOT] DISTINCT FROM 连接两个表达式，其中的 FROM 没有引入表。
+_TABLE_REF_RE = re.compile(r"(?is)\bis\s+(?:not\s+)?distinct\s+from\b|\b(?:from|join|update|into)\s+(%s)" % _NAME)
 _IDENT_RE = re.compile(r"(?i)^%s" % _NAME)
 _SQL_KEYWORDS = frozenset({
     "select", "lateral", "unnest", "generate_series", "where", "on", "set",
@@ -28,7 +30,7 @@ def extract_table_refs(sql_text: str, fold: bool = True) -> list[str]:
     out: list[str] = []
 
     def add(raw: str) -> None:
-        name = raw.strip().replace("`", "")
+        name = raw.strip().replace("`", "").replace('"', "")
         name = name.lower() if fold else name
         tail = name[name.rindex(".") + 1:] if "." in name else name
         if tail in ("", "(") or tail in _SQL_KEYWORDS or name in seen:
@@ -37,6 +39,8 @@ def extract_table_refs(sql_text: str, fold: bool = True) -> list[str]:
         out.append(name)
 
     for m in _TABLE_REF_RE.finditer(sql_text):
+        if m.group(1) is None:
+            continue
         add(m.group(1))
         pos = m.end(1)
         while True:
@@ -44,34 +48,27 @@ def extract_table_refs(sql_text: str, fold: bool = True) -> list[str]:
                 pos += 1
             if pos >= len(sql_text):
                 break
-            if sql_text[pos] == ",":
-                pos += 1
-                while pos < len(sql_text) and sql_text[pos] in _WS:
-                    pos += 1
-                im = _IDENT_RE.match(sql_text[pos:])
-                if not im:
+            if sql_text[pos] != ",":
+                alias = _IDENT_RE.match(sql_text[pos:])
+                if not alias or alias.group().lower() in _SQL_KEYWORDS:
                     break
-                add(im.group(0))
-                pos += len(im.group(0))
-            else:
-                im = _IDENT_RE.match(sql_text[pos:])
-                if not im:
-                    break
-                if im.group(0).lower() in _SQL_KEYWORDS:
-                    break
-                pos += len(im.group(0))  # alias — skip
-                while pos < len(sql_text) and sql_text[pos] in _WS:
-                    pos += 1
-                if pos >= len(sql_text) or sql_text[pos] != ",":
-                    break
-                pos += 1
-                while pos < len(sql_text) and sql_text[pos] in _WS:
-                    pos += 1
-                im2 = _IDENT_RE.match(sql_text[pos:])
-                if not im2:
-                    break
-                add(im2.group(0))
-                pos += len(im2.group(0))
+                pos += len(alias.group())
+                if alias.group().lower() == "as":
+                    pos += len(sql_text[pos:]) - len(sql_text[pos:].lstrip())
+                    name = _IDENT_RE.match(sql_text[pos:])
+                    if not name:
+                        break
+                    pos += len(name.group())
+                pos += len(sql_text[pos:]) - len(sql_text[pos:].lstrip())
+            if pos >= len(sql_text) or sql_text[pos] != ",":
+                break
+            pos += 1
+            pos += len(sql_text[pos:]) - len(sql_text[pos:].lstrip())
+            item = _IDENT_RE.match(sql_text[pos:])
+            if not item:
+                break
+            add(item.group())
+            pos += len(item.group())
     return out
 
 

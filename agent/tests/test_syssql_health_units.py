@@ -65,6 +65,9 @@ def test_spill_champion_is_not_a_system_statement_but_its_spill_still_counts():
     rows = [{"sid": "9", "query": "select ?, ?, t.* from dbe_perf.summary_statio_all_tables t", "spill_kb": "4000"},
             {"sid": "1", "query": "SELECT * FROM fl.orders ORDER BY created_at", "spill_kb": "1000"}]
     note, champ = window._spill_extra(Runner({window.WDR_TOP_SQL: rows}), _cov(), 8000 * 1024)
+    assert champ == "" and "无法归到具体语句" in note
+    measured = [dict(row, window_status="measured") for row in rows]
+    note, champ = window._spill_extra(Runner({window.WDR_TOP_SQL: measured}), _cov(), 8000 * 1024)
     assert champ == "1"
 
 

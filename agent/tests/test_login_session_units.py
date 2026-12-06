@@ -23,6 +23,14 @@ def _load():
 
 login = _load()
 
+def test_login_banner_limits_session_option_to_database_commands():
+    from common.config import Connection
+
+    conn = Connection(name="demo", type="gaussdb", database="postgres", host="localhost", port=5432, user="reader")
+    hint = login._handle_banner("demo-session", conn)
+    assert "--session demo-session" in hint
+    assert "本地知识库" in hint and "kb.py show" in hint
+
 
 @pytest.fixture()
 def api_home(tmp_path, monkeypatch):
@@ -88,6 +96,22 @@ def test_status_with_handle_shows_only_that_session(api_home, capsys):
     out = capsys.readouterr().out
     assert h_core in out and "core" in out
     assert h_rep not in out and "report" not in out
+
+
+def test_platform_previous_session_is_checked_before_relogin(api_home, monkeypatch, capsys):
+    _login("10.0.0.9", "other")
+    capsys.readouterr()
+    monkeypatch.setenv(session.ENV_HANDLE, "expired42")
+    assert login.main(["--status"]) == 2
+    old = capsys.readouterr().out
+    assert "会话句柄 expired42 不存在或已过期" in old and "other" not in old
+
+    _login("10.0.0.20", "report")
+    new = next(s.handle for s in session.list_sessions() if s.conn.database == "report")
+    assert new in capsys.readouterr().out
+    assert login.main(["--status", "--session", new]) == 0
+    current = capsys.readouterr().out
+    assert "report" in current and "expired42" not in current and "other" not in current
 
 
 def test_logout_by_handle_removes_only_that_session(api_home, capsys):

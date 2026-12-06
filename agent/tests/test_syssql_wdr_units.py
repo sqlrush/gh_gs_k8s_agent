@@ -38,7 +38,7 @@ class Runner:
 
 
 def stmt(sid, elapsed_s, query, spill_mb=0.0, cpu_s=0.0, calls=1):
-    return {"sid": sid, "query": query, "calls": str(calls), "elapsed_us": str(int(elapsed_s * 1e6)),
+    return {"window_status": "measured", "sid": sid, "query": query, "calls": str(calls), "elapsed_us": str(int(elapsed_s * 1e6)),
             "cpu_us": str(int(cpu_s * 1e6)), "spill_kb": str(int(spill_mb * 1024)), "phys_blocks": "0"}
 
 

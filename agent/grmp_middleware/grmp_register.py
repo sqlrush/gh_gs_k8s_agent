@@ -80,10 +80,8 @@ def scripts_no_skill_calls(registry: pathlib.Path) -> List[str]:
     skills = root / SKILLS_SUBDIR
     if not skills.is_dir():          # 单测里指到临时目录，没有 skills/
         return []
-    text = "\n".join(
-        f.read_text(encoding="utf-8", errors="replace")
-        for f in skills.rglob("*.py")
-    )
+    from common.grmp.registry import skill_call_sources
+    text = skill_call_sources(skills)
     names = ["%s.%s" % (f.parent.name, f.stem)
              for f in sorted(pathlib.Path(registry).glob("*/*.yaml"))]
     return [n for n in names if n not in text]

@@ -36,6 +36,9 @@ API_PARAM: Dict[str, Any] = {"param_name": PARAM, "data_type": "String", "requir
 
 # 由脚本仓库生成,改了 YAML 的 database_type 要同步改这里(守卫测试会提示)
 BUSINESS_DB_SCRIPTS = frozenset({
+    "change.recent_ddl", "change.recent_stats",
+    "diag.table_impact",
+    "env.top_tables",
     "explain.kernel_funcs", "explain.plan_text", "explain.plan_text_analyze",
     "explain.relation_schemas",
     "health.invalid_index", "health.partitions", "health.stale_stats", "health.table_writes", "health.unused_index",

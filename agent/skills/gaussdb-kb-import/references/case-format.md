@@ -24,6 +24,14 @@ signals: [单条 update 偶发秒级, autovacuum 频繁触发]                 #
 rules: [GS-VAC-002]               # 引用的行内条款 ID,可空
 topics: [vacuum]                  # 所属专题(kb.py topic --list),决定进哪个 L1 专题导航
 evidence: [evidence/20250224-慢日志.png]   # 可选:照片、日志等原始证据(kb.py attach 存档)
+versions: ["505.2", "505.2.1.SPC0600"]    # 可选:适用内核版本/补丁号(用于版本精准加权与过滤)
+compat_mode: "A"                          # 可选:适用兼容模式 A|B|M|PG|ANY
+dominant_wait_class: "LOCK_EVENT"         # 可选:主等待/瓶颈类 CPU|IO_EVENT|LOCK_EVENT|LWLOCK_EVENT|MEMORY|SPACE|OTHER
+onset_shape: "sudden"                     # 可选:发作形态 sudden(突变)|gradual(渐变)|periodic(周期)
+anti_patterns: ["不调小 autovacuum_vacuum_threshold"]   # 可选:明确禁止的误操作(反向先例)
+related_runbooks: ["RB-VAC-001"]          # 可选:关联处置手册或已知缺陷 ID(如 KD-0001)
+action_conditions: ["业务低峰变更窗内执行", "需经应用侧确认"]  # 可选:处置适用条件(窗口/范围/前置审批)
+expires_at: "2027-12-31"                  # 可选:有效期 YYYY-MM-DD
 ---
 ## 现场
 业务偶现单条 update 走索引执行耗时 3s。(现场背景:DEMOA 日间联机、505.2 主备,非批量窗口)

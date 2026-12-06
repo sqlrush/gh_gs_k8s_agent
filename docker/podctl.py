@@ -18,6 +18,8 @@ import sys
 import time
 from typing import Dict, List, Mapping, Optional
 
+import toolscope
+
 OWNER_NAME = ".owner"
 # 版本令牌:任何模式下取得独占标记都换一个新的随机值(固定池化靠它判断保留在槽位里的副本还能不能用)
 GEN_NAME = ".gen"
@@ -157,115 +159,81 @@ _COMPACTION_PROMPT_BUILTIN = (
     "structured summary in the exact format requested by the user prompt. Respond in the same language as the "
     "conversation.\n"
 )
-_COMPACTION_PROMPT_ZH = ("对话是中文时，摘要一律用简体中文写；模板的小节标题也换成对应中文，顺序不变：## 目标、## 重要细节、"
-                         "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。")
+_COMPACTION_PROMPT_ZH = (
+    "对话是中文时，摘要一律用简体中文写；模板的小节标题也换成对应中文，顺序不变：## 目标、## 重要细节、"
+    "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。"
+    "摘要须精炼紧凑（全文尽量控制在 1200 字以内），每条用一行短要点："
+    "禁止抄录 SKILL.md 规则、回答模板、安全红线或白名单全表；"
+    "但必须原样保留已采集的精确数值与小数（如命中率、回滚率、耗时、sql_id、会话句柄、文件路径）"
+    "以及口径限定词（如「非所选时间段」「实时累计」「推断」「估算」「回看不了」），不得四舍五入抹掉小数或去掉口径限定。"
+)
 COMPACTION_PROMPT = _COMPACTION_PROMPT_BUILTIN + "\n" + _COMPACTION_PROMPT_ZH + "\n"
 # 答完后的压缩不再自动续跑(v1.5.9):opencode 1.18.27 压缩完默认插一条「Continue if you have next steps…」再跑一轮,
 # 没有配置开关,只能用插件钩子 experimental.compaction.autocontinue 关。插件不依赖 npm,随镜像装在下面这个路径
 # (归 root、只读,模型改不了);不用配置目录里的 plugin/ 自动发现 —— 那个目录对槽位用户可写。逻辑与日志标记见插件文件。
-OPENCODE_PLUGINS = ("file:///opt/agent/opencode-plugins/no-autocontinue.js",)
+OPENCODE_PLUGINS = tuple("file:///opt/agent/opencode-plugins/" + name
+                         for name in ("no-autocontinue.js", "tool-scope.js"))
 
-
-# 工具权限(2026-10-23 落到 opencode 配置里)。技能包的 AGENTS.md 开头也写了一组 permission,但它是作为全局规则
-# (提示词)装进去的,opencode 不执行那里的权限 —— 「不能改文件、不能联网、只能调预置技能」原来只靠提示词。
-# 写进 opencode.json 才是 opencode 真执行的(1.18.27 实测这些键都认)。bash 规则**最后一条匹配的生效**,
-# 复合命令(管道、&&、$())逐条核对,`*` 能匹配 `/` 与空格,所以:先全拒,再放行,最后把放行里的漏洞拒回去。
-ROLE_RUNTIME, ROLE_KB_IMPORT = "runtime", "kb-import"
-ROOTSPEC_SEARCH = "/workspace/search_docs.py"     # 镜像里的根规范检索脚本(本行知识库不可用或查不到时用)
-# 根提示词里不写绝对路径,写这两个变量(shell 展开);opencode 按命令原文匹配规则,不展开变量,所以变量写法也要放行。
-# 变量能被 export 改指别处(opencode 不核对声明命令),但要执行得有文件在那里:诊断容器写不了文件;
-# 导入容器本来就能用 write 工具往可写的技能目录里写再按绝对路径执行 —— 变量写法没有多给能力。
-SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
-_PY = ("python3", "python")
-
-
-def skills_dir(env: Mapping[str, str]) -> str:
-    """技能目录:$XDG_CONFIG_HOME/opencode/skills。权限规则与 $GSDB_SKILLS_DIR 都按它,两边不会对不上。"""
-    return (env.get("XDG_CONFIG_HOME") or "/data/config").rstrip("/") + "/opencode/skills"
-
-
-def _var_forms(var: str) -> tuple:
-    return ("$%s" % var, "${%s}" % var, '"$%s' % var, '"${%s}' % var)
-_READ_ONLY_COMMANDS = ("cat", "grep", "head", "tail", "ls", "wc", "sort", "uniq", "cut", "date", "echo", "pwd",
-                       "ps", "df", "du", "free", "find", "cd", "stat", "file", "tree", "realpath", "basename",
-                       "dirname", "which", "diff", "true")
-# 无害的重定向后缀:丢弃输出或把错误并进标准输出。模型几乎每条命令都爱加 `2>/dev/null` / `2>&1`,
-# 一律拒掉时它会白撞一次再去掉重试(2026-10-24 测试环境导入工单时连撞三次)。只给放行过的命令补这几种结尾;
-# 一条命令里有两个以上 `>` 一律拒(`cat > x.py 2>/dev/null` 这类借安全结尾夹带写文件的)。
-_SAFE_REDIRECTS = ("2>/dev/null", "2> /dev/null", "2>&1", ">/dev/null", "> /dev/null")
-_BASH_DENY_FINAL = (
-    "*>*>*",            # 两个以上重定向:借安全结尾夹带写文件
-    "*/../../*",        # 借技能目录跳出去执行别处的文件(技能之间的同级引用只有一层 ../)
-    "*/proc/*", "*environ*",            # 读别的进程 / 自己的环境(带了安全结尾也拒)
-    # find 能执行命令、删文件、把结果写进文件
-    "find *-exec*", "find *-execdir*", "find *-ok*", "find *-delete*", "find *-fprint*", "find *-fls*",
-    # export / declare 写了也拦不住:opencode 只给语法树里的「命令」节点生成匹配项,声明命令不核对
-    # (scripts/check-opencode-permissions.py 实测)。环境里不放凭据(凭据代理)才是兜底。
-    "env", "env *", "printenv", "printenv *", "set", "set *", "export", "export *", "declare *",
+# 主诊受控并行子代理(v1.6.0, WP3S 实测验证):
+# 主代理仅放行自定义 gsdb-* 子代理(禁用内置 general/explore),子代理使用极短提示词、禁止嵌套 task、
+# steps=3；分支截止由镜像插件对该子会话调用 abort。GSDB_FANOUT_MAX=0 时可一键降级关闭。
+SUBAGENT_WORKER_NAME = "gsdb-worker"
+SUBAGENT_WORKER_STEPS = 3
+SUBAGENT_WORKER_PROMPT = (
+    "你是 GaussDB 专项查证子代理。严格只执行主代理指定的 1 项只读技能脚本，"
+    "禁止再派发子代理，不扩查无关项；完成后仅返回一条 ≤1 KB 的紧凑 JSON 对象"
+    "（含 branch_id、skill、status、hypothesis_verdict、summary、evidence）。\n"
 )
-# heredoc 交给技能脚本(2026-12-01,v1.5.5)。技能要求用 `<<'SQL'` 把 SQL / JSON / 死锁日志交给脚本的标准输入;
-# opencode 拿去匹配的是整条「带重定向的语句」原文,heredoc 正文也在里面(1.18.27 源码:命令节点的父节点是
-# redirected_statement 时取父节点全文),正文里的 `>`、`>=`、`<>`、`->` 撞上 `*>*` 整条被拒,模型只好改写条件。
-# 只给技能脚本(python3)放行**加引号**的这几个标记:加引号时 bash 不展开正文,正文只是交给脚本的数据;
-# 不加引号的 `<<SQL` 会展开 $(...),不放行。标记必须在命令行末尾,后面只许跟这几种安全结尾。
-_HEREDOC_MARKS = ("SQL", "JSON", "EOF")
-_HEREDOC_TAILS = ("", " 2>&1", " 2>/dev/null")
-# 命令行(标记之前)里出现这些仍然拒:写文件的重定向、跳出技能目录、读别的进程 / 环境(同 _BASH_DENY_FINAL)
-_HEREDOC_HEADER_DENY = ("*>*", "*/../../*", "*/proc/*", "*environ*")
 
 
-def _heredoc_rules(skill_cmds) -> list:
-    """技能脚本接加引号 heredoc 的放行,以及把命令行上的写文件、越界拒回去的规则;按顺序追加在全部规则最后。
-
-    放行写成 `<技能前缀> <<'SQL'<安全结尾>\\n*\\nSQL`:标记后面紧跟换行,正文任意,以结束标记收尾。
-    `*` 能跨行,放行里的 `*` 也能吞下命令行上的 `> /tmp/x`,所以紧接着用 `*>*<<'*` 拒回去:放行要求文本里有一处
-    「<<'标记'<结尾>换行」,命令行上的 `>` 不在这一处里面(结尾里的 2>&1 这类除外)就一定在它前面;正文里的 `>`
-    都在它后面,不受影响(除非正文自己又有一行以 <<'... 结尾 —— 那是误拒,不是放过)。
-    heredoc 之后另起一行的命令、管道、$(...) 是 opencode 单独核对的命令,走原来的规则。
-    """
-    rules = [("%s <<'%s'%s\n*\n%s" % (cmd, mark, tail, mark), "allow")
-             for cmd in skill_cmds if cmd.startswith("python3 ")
-             for mark in _HEREDOC_MARKS for tail in _HEREDOC_TAILS]
-    return rules + [(pat + "<<'*", "deny") for pat in _HEREDOC_HEADER_DENY]
+def fanout_enabled(env: Mapping[str, str]) -> bool:
+    """GSDB_FANOUT_MAX=0(或负值)时关闭子代理并发;未设或正整数默认开启。"""
+    raw = (env.get("GSDB_FANOUT_MAX") or "").strip()
+    if not raw:
+        return True
+    try:
+        return int(raw) > 0
+    except ValueError:
+        return True
 
 
-def opencode_permissions(env: Mapping[str, str]) -> dict:
-    """按容器角色给 opencode 的工具权限。AGENT_ROLE 由镜像定(kb-import 镜像里是 kb-import)。
-
-    诊断容器:不能编辑文件;导入容器:kb-init 要用 write 工具写草稿(draft/NNN.json),编辑放行(只有知识库管理员进得来)。
-    两者都不能联网、只能用 gaussdb-* 技能;bash 只放行技能脚本与几个只读命令。凭据本来就不在这个容器里
-    (凭据代理,docker/credproxy.py),这一层是纵深防御。
-    """
+def opencode_agents(env: Mapping[str, str]) -> dict:
+    """按容器角色与 GSDB_FANOUT_MAX 生成 opencode.json 的 agent 段。"""
     role = (env.get("AGENT_ROLE") or ROLE_RUNTIME).strip()
     if role not in (ROLE_RUNTIME, ROLE_KB_IMPORT):
         raise ConfigError("AGENT_ROLE=%r 不认识,只能是 %s / %s" % (role, ROLE_RUNTIME, ROLE_KB_IMPORT))
-    skills = skills_dir(env)
-    # 顺序就是规则:先全拒 → 放行技能脚本与只读命令 → 拒掉一切重定向 → 给放行过的命令补安全结尾 → 再拒漏洞
-    # → 技能脚本接加引号的 heredoc(正文里可以有 `>`)→ 把 heredoc 命令行上的重定向与越界拒回去。
-    skill_cmds = ["%s %s/gaussdb-*" % (py, d) for py in _PY for d in (skills,) + _var_forms(SKILLS_VAR)]
-    allowed = list(skill_cmds)
-    search = [ROOTSPEC_SEARCH] + ["%s/search_docs.py" % v for v in _var_forms(ROOTSPEC_VAR)[:2]] \
-        + ['%s/search_docs.py"' % v for v in _var_forms(ROOTSPEC_VAR)[2:]]
-    allowed += ["%s %s" % (py, s) + tail for py in _PY for s in search for tail in ("", " *")]   # 根规范检索
-    allowed += [p for cmd in _READ_ONLY_COMMANDS for p in (cmd, cmd + " *")]
-    bash: Dict[str, str] = {"*": "deny"}
-    bash.update((p, "allow") for p in allowed)
-    bash["*>*"] = "deny"                                # 重定向写文件:`cat > x.py` 写出脚本再借技能路径执行
-    bash.update((p + suffix, "allow") for p in allowed if p.endswith("*") for suffix in _SAFE_REDIRECTS)
-    bash.update((p, "deny") for p in _BASH_DENY_FINAL)
-    bash.update(_heredoc_rules(skill_cmds))
-    return {
-        "edit": "deny" if role == ROLE_RUNTIME else "allow",
-        "webfetch": "deny", "websearch": "deny",               # 数据不出域
-        "skill": {"*": "deny", "gaussdb-*": "allow"},
-        "read": "allow", "glob": "allow", "grep": "allow", "list": "allow",
-        "external_directory": "allow",          # 知识库 $GSDB_KB_DIR 与根规范 $GSDB_ROOTSPEC_HOME/docs 在项目目录之外,模型要能读原文
-        "bash": bash,
+    agents: Dict[str, dict] = {
+        "compaction": {"prompt": COMPACTION_PROMPT},
+        "general": {"disable": True},
+        "explore": {"disable": True},
     }
+    if role == ROLE_RUNTIME and fanout_enabled(env):
+        agents[SUBAGENT_WORKER_NAME] = {
+            "description": "GaussDB 专项只读查证子代理(单支查证、≤1 KB JSON 返回、禁止嵌套)",
+            "mode": "subagent",
+            "steps": SUBAGENT_WORKER_STEPS,
+            "prompt": SUBAGENT_WORKER_PROMPT,
+            "permission": dict(opencode_permissions(env), task="deny"),
+        }
+    return agents
+
+
+ROLE_RUNTIME, ROLE_KB_IMPORT = "runtime", "kb-import"
+skills_dir = toolscope.skills_dir
+_SENSITIVE_PATH_DENY = toolscope._SENSITIVE_PATH_DENY
+_HEREDOC_HEADER_DENY = toolscope._HEREDOC_HEADER_DENY
+
+
+def opencode_permissions(env: Mapping[str, str]) -> dict:
+    role = (env.get("AGENT_ROLE") or ROLE_RUNTIME).strip()
+    if role not in (ROLE_RUNTIME, ROLE_KB_IMPORT):
+        raise ConfigError("不认识的 AGENT_ROLE")
+    worker = SUBAGENT_WORKER_NAME if role == ROLE_RUNTIME and fanout_enabled(env) else None
+    return toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker)
 
 
 def render_opencode_config(env: Mapping[str, str]) -> dict:
-    """opencode.json。设了 MODEL_PROXY_URL(凭据代理)时模型 Key 不进这个文件 —— 它在模型能读到的容器里。"""
+    """所有路由均经凭据代理；运行时文件、配置 API 与工具进程只见占位值。"""
     proxy = (env.get("MODEL_PROXY_URL") or "").strip()
     need = ("MODEL_ID",) if proxy else ("MODEL_BASE_URL", "MODEL_API_KEY", "MODEL_ID")
     missing = [k for k in need if not env.get(k)]
@@ -277,14 +245,14 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
     mods = input_modalities(env)
     if mods:
         model_def["modalities"] = {"input": mods, "output": ["text"]}
-    options = ({"baseURL": proxy, "apiKey": "credproxy"} if proxy          # 占位:真 Key 由代理加
-               else {"baseURL": env["MODEL_BASE_URL"], "apiKey": env["MODEL_API_KEY"]})
+    options = {"baseURL": proxy or "http://127.0.0.1:4099/model", "apiKey": "credproxy"}
     return {
         "$schema": "https://opencode.ai/config.json",
         "share": "disabled",                              # 绝不把对话分享到 opencode.ai
         "autoupdate": False,                              # 内网,且版本由镜像钉死
+        "shell": toolscope.TOOL_SHELL,
         "permission": opencode_permissions(env),
-        "agent": {"compaction": {"prompt": COMPACTION_PROMPT}},   # 压缩摘要用中文写(见 COMPACTION_PROMPT)
+        "agent": opencode_agents(env),                      # 压缩摘要用中文写;runtime 开启并行时注册 gsdb-worker 子代理
         "plugin": list(OPENCODE_PLUGINS),                 # 答完后的压缩不再自动续跑(见 OPENCODE_PLUGINS)
         "provider": {
             name: {

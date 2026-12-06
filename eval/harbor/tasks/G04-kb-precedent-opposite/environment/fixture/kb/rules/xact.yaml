@@ -1,0 +1,5 @@
+- id: GS-XACT-001
+  status: active
+  severity: 强制
+  rule: "空闲事务引发锁阻塞时优先由应用侧回收连接池与收短事务，不将数据库侧直接强杀会话作为第一选择。"
+  keywords: ["锁阻塞", "空闲事务", "idle in transaction", "连接池"]

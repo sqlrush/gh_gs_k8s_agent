@@ -52,6 +52,7 @@ import aggregate  # noqa: E402
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import output_split  # noqa: E402
 from common import reports  # noqa: E402
 from common.grmp import stale  # noqa: E402
 import collectors  # noqa: E402
@@ -267,6 +268,61 @@ def _with_whitelist(ev, runner, conn_name: str, sub_results=()):
     return dataclasses.replace(ev, whitelist=found)
 
 
+def _resolve_instance_key(conn_name: str, fallback: str = "") -> str:
+    try:
+        from common.env_profile import store as ep_store
+        c = common.config.resolve(conn_name)
+        return ep_store.instance_key_for(c)
+    except (common.ConfigError, OSError, ValueError) as exc:
+        print("warn: 解析实例键降级(%s)" % exc, file=sys.stderr)
+        return fallback or conn_name or "default"
+
+
+def apply_exemptions(ev: HealthEvidence, conn_name: str, *, kb_dir: Optional[pathlib.Path] = None) -> int:
+    """应用 D8 双层豁免(共享 <kb>/exemptions/*.yaml + 本地实例临时豁免),静默命中的发现并重算 overall。"""
+    if not ev.findings:
+        return 0
+    try:
+        from common.kb import config as kbconfig
+        from common.memory import exemptions as ex_mod
+    except ImportError:
+        return 0
+    try:
+        eff_kb = kb_dir if kb_dir is not None else kbconfig.resolve_kb_dir(None)
+        if eff_kb is not None and not pathlib.Path(eff_kb).is_dir():
+            eff_kb = None
+        inst_key = _resolve_instance_key(conn_name, fallback=ev.conn)
+        exs = ex_mod.effective_exemptions(inst_key, kb_dir=eff_kb)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print("warn: 豁免规则加载失败，本次按未豁免输出(%s)" % exc, file=sys.stderr)
+        return 0
+    if not exs:
+        return 0
+    active, skipped = ex_mod.filter_exempted(ev.findings, exs)
+    if not skipped:
+        return 0
+    ev.findings[:] = active
+    for d in ev.dims:
+        if d.findings:
+            d_active, _d_skip = ex_mod.filter_exempted(d.findings, exs)
+            d.findings[:] = d_active
+    ev.exempted[:] = [
+        {
+            "code": f.code,
+            "object": ex.object,
+            "source": ex.source,
+            "reason": ex.reason,
+            "approved_by": ex.approved_by,
+            "expires_at": ex.expires_at,
+            "metric": f.metric,
+            "value": f.value,
+        }
+        for f, ex in skipped
+    ]
+    ev.overall = worst([f.severity for f in ev.findings])
+    return len(skipped)
+
+
 CURRENT_VALUE_MARK = "【当前值，不是时段内的】"
 
 
@@ -280,7 +336,7 @@ def _as_current_value(d):
 def _run_window(runner, args) -> int:
     """时段体检。能回看的维度两端相减;瞬时维度终点是此刻时给当前值,否则明列回看不了。"""
     try:
-        cov, _ck = window_mod.plan(runner, args.from_, args.to, args.window)
+        cov, clock = window_mod.plan(runner, args.from_, args.to, args.window)
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
@@ -294,7 +350,8 @@ def _run_window(runner, args) -> int:
     ev.dims.append(window_mod.topsql_dim(cov, args.top, aggregate.script_path("gaussdb-topsql"),
                                          timeout, args.conn))
     subs = []
-    if cov.end.kind == "live":
+    past = cov.want_to < clock.db_now
+    if not past:
         # 终点是此刻:瞬时维度给当前值,标明是当前值 —— 它们回答「现在怎么样」,
         # 不回答「那段时间里怎么样」
         # 只传用户给的 --timeout(没给是 None,不往子 skill 传 —— 2026-12-01 v1.5.5 N4,见 aggregate.sub_skill_argv)
@@ -317,13 +374,13 @@ def _run_window(runner, args) -> int:
     ev.findings.sort(key=lambda f: int(f.severity), reverse=True)
     ev.overall = worst([f.severity for f in ev.findings])
     ev.conn = conn
+    apply_exemptions(ev, args.conn)
     ev = _with_whitelist(ev, runner, args.conn, subs)
     d = health_dict(ev, sub_results=subs)
     d["mode"] = "span"
     d["span_note"] = cov.note
     # 2026-12-01 v1.5.5:限制说明(锁维回看碰到 gs_asp 还没落表的那段时才有)也进 JSON,与文字输出顶部那段
     # 同一份(只加字段)。终点是此刻时锁维给的是当前值,空串
-    past = cov.end.kind != "live"
     d["limits"] = window_mod.span_limits(ev.dims) if past else ""
     # 存档索引按它筛时间段(common/reports._window_summary)
     d["window"] = {"begin_ts": cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
@@ -333,12 +390,20 @@ def _run_window(runner, args) -> int:
     else:
         out = render_health(ev, sub_results=subs,
                             no_sub_note=window_mod.past_sub_note(ev.dims) if past else "")
-        print(out.replace("# Health Evidence — ", "# 时段体检 — ", 1), end="")
+        _print_markdown(out.replace("# Health Evidence — ", "# 时段体检 — ", 1), ev.findings)
     # latest=False:大盘默认显示的「最近一次巡检」仍是此刻巡检,时段报告经 run= 直达(见 reports.archive)
     saved = reports.archive("health", d, name="%s.span" % reports.utc_stamp(), instance=conn, latest=False)
     reports.announce("health", saved, conn,
                      span=(cov.start.at.strftime("%Y-%m-%dT%H:%M"), cov.end.at.strftime("%Y-%m-%dT%H:%M")))
     return _exit_code(subs)
+
+
+def _print_markdown(text, findings):
+    print(text, end="")
+    # 机器标识只用于工具轨迹；标准输出可直接作为可读报告保存。
+    codes = list(dict.fromkeys(f.code for f in findings if f.code))
+    if codes:
+        print("本次命中的检查项：" + "、".join(codes), file=sys.stderr)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -354,11 +419,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--exclude", default="", help="排除这些维度（同上，含四个路由名）")
     ap.add_argument("--top", type=int, default=10, help="各 Top 列表条数")
     ap.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    ap.add_argument("--full", action="store_true", help="输出全部维度完整表格（不精简无异常维度）")
     ap.add_argument("--timeout", type=int, default=None)
     # 时段体检:回看「某个时间段 / 最近 N 分钟」。不带这三个 = 原来的「此刻」巡检。
-    ap.add_argument("--from", dest="from_", default="", metavar="'YYYY-MM-DD HH:MM'",
-                    help="时段体检起点(数据库所在时区)。窗口取包住这段时间的快照 / 此刻,并说明实际评估的是哪一段")
-    ap.add_argument("--to", default="", metavar="'YYYY-MM-DD HH:MM'", help="时段体检终点;不给 = 到此刻")
+    ap.add_argument("--from", dest="from_", default="", metavar="时间",
+                    help="时段体检起点，支持数据库本地时间 YYYY-MM-DD HH:MM 或相对数据库此刻的 30m-ago")
+    ap.add_argument("--to", default="", metavar="时间", help="时段体检终点，如 2m-ago；省略时截至数据库此刻")
     ap.add_argument("--window", default="", metavar="10m", help="时段体检:最近这么久(10m / 2h / 1d)")
     args = ap.parse_args(argv)
     cli.apply_session_arg(args)
@@ -398,13 +464,23 @@ def main(argv: Optional[list[str]] = None) -> int:
         # 累计计数器换算成「距上次新增」。必须在生成 d / 渲染**之前**做 ——
         # 它会改动判定(零新增时撤掉 DEADLOCKS 那条发现)。
         cnote = annotate_counters(ev, ev.conn, full_run=not inc_list and not exc_list)
-        if cnote:
+        apply_exemptions(ev, args.conn)
+        if cnote or ev.exempted:
             ev.overall = worst([f.severity for f in ev.findings])
         d = health_dict(ev, sub_results=sub_results)
         if args.format == "json":
             print(json.dumps(d, ensure_ascii=False, indent=2))
+        elif not args.full and not inc_list and not exc_list:
+            full_md = render_health(ev, sub_results=sub_results)
+            saved_md = output_split.persist_text_appendix(
+                "gaussdb-health", full_md, name_prefix="health", instance_key=ev.conn,
+            )
+            _print_markdown(
+                render_health(ev, sub_results=sub_results, compact=True, detail_file=str(saved_md or "")),
+                ev.findings,
+            )
         else:
-            print(render_health(ev, sub_results=sub_results), end="")
+            _print_markdown(render_health(ev, sub_results=sub_results), ev.findings)
         # 存档在输出之后:大盘读 latest.json;失败只 warn,不影响这次的输出与退出码。
         # 只有完整巡检才存:--include/--exclude 的局部运行(深挖时常见)存进去会成为「最近一次」,
         # 大盘只剩那一两张卡、历史里多一次假巡检(2026-09-23 user 反馈)。

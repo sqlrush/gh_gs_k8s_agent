@@ -61,6 +61,15 @@ def test_the_last_ten_minutes_ends_at_now():
     assert c.start.at <= a and c.end.at >= b
 
 
+def test_relative_endpoints_share_the_database_clock_across_midnight():
+    now = t("2026-10-18 00:03:14")
+    assert T.parse_span("2h-ago", "20s-ago", "", now) == (
+        t("2026-10-17 22:03:14"), t("2026-10-18 00:02:54"))
+    assert T.parse_span("30m-ago", "0m-ago", "", now)[1] == now
+    with pytest.raises(ValueError, match="晚于结束"):
+        T.parse_span("1m-ago", "3m-ago", "", now)
+
+
 def test_with_hourly_snapshots_the_window_widens_back_to_the_previous_hour():
     """最近 5 分钟,而最新快照在 10 分钟前 —— 窗口只能从那个快照起算,比要的宽。"""
     a, b = T.parse_span("", "", "5m", NOW)           # 20:19:31–20:24:31

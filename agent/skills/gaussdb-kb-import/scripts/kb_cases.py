@@ -145,13 +145,20 @@ CANDIDATE_TEMPLATE = {
         "primary_factor": "<根因一句话>", "secondary_factors": ["<次要因素>"],
         "conclusion": "<已确认|推测|待验证 —— 原文明确写了根因且已验证才是已确认>",
         "objects": ["<表/GUC/等待事件/错误码,原样>"], "signals": ["<复发标志:再出现时能观察到什么>"],
-        "rules": ["<引用的行内条款 ID,如 GS-VAC-002,没有留空>"],
+        "rules": ["<引用的规范条款 ID,如 GS-VAC-002,没有留空>"],
         "topics": ["<所属专题 slug:conn/lock/sql/proc/wait/wal/mem/vacuum/repl/param/space/batch>"],
-        "sections": {"现场": "<现象,含现场背景:系统、版本、时段、负载>", "判断": "<根因推理>", "处置": "<做了什么>",
+        "versions": ["<可选:适用内核版本/补丁号,如 505.2.1.SPC0600 或 503.1>"],
+        "compat_mode": "<可选:适用兼容模式 A|B|M|PG|ANY,未知留空>",
+        "dominant_wait_class": "<可选:主等待/瓶颈类 CPU|IO_EVENT|LOCK_EVENT|LWLOCK_EVENT|MEMORY|SPACE|OTHER>",
+        "onset_shape": "<可选:发作形态 sudden|gradual|periodic,未知留空>",
+        "anti_patterns": ["<可选:明确禁止的误操作,如 不直接终止业务会话/不调大全局 work_mem>"],
+        "related_runbooks": ["<可选:关联处置手册或缺陷 ID,如 RB-LCK-001/KD-0001>"],
+        "action_conditions": ["<可选:处置适用条件,如 变更窗口/审批前提/适用业务范围>"],
+        "sections": {"现场": "<现象,含现场背景:系统、精确版本、时段、负载、关键 GUC>", "判断": "<根因推理与定量/复现确证依据>", "处置": "<应急/长期措施与适用前提>",
                      "复发标志": "<再发时的信号>",
                      "候选原因": "<可选:当时怀疑过哪些原因>", "取证顺序": "<可选:先查什么、再查什么>",
                      "排除理由": "<可选:其他原因凭什么排除>", "最终验证": "<可选:怎么确认处置生效>",
-                     "区分证据": "<同一现象本行有过别的根因时必填:凭什么判断是这个根因而不是那个>"},
+                     "区分证据": "<同一现象有过别的根因时必填:凭什么判断是这个根因而不是那个>"},
     },
     "quotes": {"primary_factor": "<原文片段,必须逐字出现在工单里>", "处置": "<原文片段>", "现场": "<原文片段>"},
     "entities": [{"kind": "object|guc|wait_event|error|component", "name": "<原样>", "quote": "<原文片段>"}],
@@ -597,6 +604,15 @@ def _case_markdown(cid: str, case: Dict[str, Any], source: str, entered_by: str)
         front["topics"] = topics
     if case.get("evidence"):
         front["evidence"] = list(case.get("evidence") or [])
+    for list_key in ("versions", "anti_patterns", "related_runbooks", "action_conditions"):
+        vals = [str(x).strip() for x in (case.get(list_key) or [])
+                if str(x).strip() and not (str(x).strip().startswith("<") and str(x).strip().endswith(">"))]
+        if vals:
+            front[list_key] = vals
+    for str_key in ("compat_mode", "dominant_wait_class", "onset_shape", "expires_at"):
+        val = str(case.get(str_key) or "").strip()
+        if val and not (val.startswith("<") and val.endswith(">")):
+            front[str_key] = val
     body = "---\n" + yaml.safe_dump(front, allow_unicode=True, sort_keys=False).strip() + "\n---\n"
     for s in kbcases.SECTIONS:
         val = str((case.get("sections") or {}).get(s) or "").strip()

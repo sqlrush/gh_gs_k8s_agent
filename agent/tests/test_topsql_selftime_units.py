@@ -137,17 +137,24 @@ def test_no_wait_note_when_nothing_on_the_board_is_waiting():
 # ---------------------------------------------------------------- 窗口增量
 
 def _sample(at, scale=1.0, with_cpu=True):
-    return D.Sample(at=at, rows={sid: D.Counters(calls=int(v[0] * scale), total_sec=v[1] * scale, rows=0,
-                                                 query=v[4],
-                                                 cpu_sec=(v[2] * scale if with_cpu else None),
-                                                 io_sec=(v[3] * scale if with_cpu else None))
-                                 for sid, v in FL.items()})
+    rows = []
+    for sid, (calls, elapsed, cpu, io, query) in FL.items():
+        calls, elapsed = int(calls * scale), elapsed * scale
+        cpu, io = (cpu * scale, io * scale) if with_cpu else (None, None)
+        members = [["n", "u", calls, round(elapsed * 1e6), 0, None if cpu is None else round(cpu * 1e6),
+                    None if io is None else round(io * 1e6)]]
+        rows.append({"unique_sql_id": sid, "calls": calls, "total_sec": elapsed, "rows": 0, "query": query,
+                     "cpu_sec": cpu, "io_sec": io, "participant_counters": members})
+    return D.from_rows(at, rows)
 
 
 def test_delta_self_ranking_matches_what_faultlab_expected():
-    """窗口里新出现的整条计入;按自身耗时排,S7 / S2 在前、等锁的两条沉底;按平均自身耗时排,S3 / S4 在前。"""
+    """同一对象起点为零后出现活动;按自身耗时排,S7 / S2 在前、等锁的两条沉底;按平均自身耗时排,S3 / S4 在前。"""
     before = D.Sample(at="t0", rows={})
     after = _sample("t1")
+    only_end = D.diff(before, after, 1288, by="self", limit=10)
+    assert not only_end.rows and {o.sql_id for o in only_end.endpoint_observations} == set(FL)
+    before = _sample("t0", 0)
     by_time = D.diff(before, after, 1288, by="time", limit=10)
     assert by_time.rows[0].sql_id == "3167133288"             # 原口径不变
     by_self = D.diff(before, after, 1288, by="self", limit=10)
@@ -196,6 +203,8 @@ def test_snapshot_rows_carry_cpu_and_io():
 
 def test_delta_table_shows_wait_share():
     res = D.diff(D.Sample(at="t0", rows={}), _sample("t1"), 1288, by="time", limit=10)
+    assert "末端累计" in topsql.delta_table("Top SQL(窗口)", res, "time")
+    res = D.diff(_sample("t0", 0), _sample("t1"), 1288, by="time", limit=10)
     out = topsql.delta_table("Top SQL(窗口)", res, "time")
     assert "窗口内CPU+IO(s)" in out and "等待占比" in out and "--by self" in out
 

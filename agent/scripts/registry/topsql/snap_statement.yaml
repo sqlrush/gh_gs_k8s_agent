@@ -44,7 +44,9 @@ sql: |
     ROUND((sum(snap_total_elapse_time)/NULLIF(sum(snap_n_calls),0))/1000::numeric, 2) AS avg_ms,
     sum(snap_n_returned_rows) AS rows,
     ROUND(sum(snap_cpu_time)/1000000::numeric, 2) AS cpu_sec,
-    ROUND(sum(snap_data_io_time)/1000000::numeric, 2) AS io_sec
+    ROUND(sum(snap_data_io_time)/1000000::numeric, 2) AS io_sec,
+    json_agg(json_build_array(snap_node_name, snap_user_name, snap_n_calls, snap_total_elapse_time,
+                              snap_n_returned_rows, snap_cpu_time, snap_data_io_time))::text AS participant_counters
   FROM snapshot.snap_summary_statement
   WHERE snapshot_id = {{snap}}
   GROUP BY snap_unique_sql_id

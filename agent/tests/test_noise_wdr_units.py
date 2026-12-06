@@ -4,7 +4,7 @@ N5 Top SQL 的「已排除 N 条非业务 SQL(sql_id…)」挂在标题(榜首)�
    sql_id 清单只进 JSON(DimResult.notes);collect 的证据包、render 的 md / ansi 报告都在表后出这一行。
 N7 followup 的「下一步（给你执行，不要把命令贴给用户）」混在输出里 → 「## 给智能体的下一步（不转述给用户）」
    区块,放在整个输出最后(stdout 先冲掉再打 stderr);wdr 脚本里不再有同类说法。
-N8 ① 元凶行「CPU占138%」→「CPU 时间/耗时 138%(并行执行时可超过 100%)」,只在超过 100% 时加括号;
+N8 ① 元凶行明确展示 CPU 时间与耗时的比值。超过 100% 时仍须有计划才能确认是否并行。
    ② Top SQL 表 query 为空 → 按 sql_id 补取(与 slowsql 同一个取文本函数,中间件 / 直连同一条 runner.run),
       取不到写「文本未采集」;
    ③ 入榜门槛:占窗口 DB time 低于 0.5%(thresholds.top_sql_min_dbtime_pct)的不上榜。
@@ -47,7 +47,7 @@ def _state_dir(monkeypatch, tmp_path):
 
 
 def stmt(sid, elapsed_s, query="SELECT * FROM fl.acct WHERE id = ?", cpu_s=0.0, spill_mb=0.0, calls=1, phys=0):
-    return {"sid": sid, "query": query, "calls": str(calls), "elapsed_us": str(int(elapsed_s * 1e6)),
+    return {"window_status": "measured", "sid": sid, "query": query, "calls": str(calls), "elapsed_us": str(int(elapsed_s * 1e6)),
             "cpu_us": str(int(cpu_s * 1e6)), "spill_kb": str(int(spill_mb * 1024)), "phys_blocks": str(phys)}
 
 
@@ -202,10 +202,10 @@ def test_collect_puts_the_agent_block_last(monkeypatch):
 # ---------------------------------------------------------------- N8 ① CPU 时间/耗时
 
 @pytest.mark.parametrize("cpu,elapsed,text", [
-    (138, 100, "CPU 时间/耗时 138%(并行执行时可超过 100%)"),
+    (138, 100, "CPU 时间/耗时 138%"),
     (60, 100, "CPU 时间/耗时 60%"),
     (100, 100, "CPU 时间/耗时 100%"),
-    (5, 0, "CPU 时间/耗时 0%"),
+    (5, 0, "CPU 时间/耗时无法计算"),
 ])
 def test_cpu_share_text(cpu, elapsed, text):
     assert C.cpu_share_text(cpu, elapsed) == text
@@ -213,10 +213,10 @@ def test_cpu_share_text(cpu, elapsed, text):
 
 def test_champion_line_uses_the_new_wording():
     d = C.collect_topsql(Runner([stmt("1", 100, cpu_s=138)]), _opt())
-    assert "DB time:1(10%,CPU 时间/耗时 138%(并行执行时可超过 100%))" in d.headline
+    assert "DB time:1(10%,CPU 时间/耗时 138%)" in d.headline
     assert "CPU占" not in d.headline
     heavy = next(f for f in d.findings if f.code == "WDR_TOPSQL_CPU_HEAVY")
-    assert heavy.value.startswith("CPU 时间/耗时 138%(并行执行时可超过 100%)")
+    assert heavy.value.startswith("CPU 时间/耗时 138%")
 
 
 # ---------------------------------------------------------------- N8 ② query 为空按 sql_id 补
@@ -246,6 +246,8 @@ def test_text_that_cannot_be_found_says_so_instead_of_a_blank_cell():
     d = C.collect_topsql(Runner([stmt("11", 200, query="")]), opt)
     assert d.rows[0][0] == "11" and d.rows[0][-1] == C.NO_TEXT == "文本未采集"
     assert "11" not in opt.sql_texts, "补不到的不存空串"
+    assert d.rows[0][1] == "归属未定" and "仅列为候选" in d.headline
+    assert d.notes["ranking_sql_ids"] == [] and not d.findings and not opt.spill_champ
 
 
 # ---------------------------------------------------------------- N8 ③ 入榜门槛

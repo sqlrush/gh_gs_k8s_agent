@@ -26,7 +26,7 @@ for _anc in _HERE.parents:  # locate common/ (repo root or install dir)
         break
 
 import common  # noqa: E402
-from common import access  # noqa: E402
+from common import access, compat, sqlrefs  # noqa: E402
 from common import cli  # noqa: E402
 from common import exec_db  # noqa: E402
 from common import kernel_funcs as kf  # noqa: E402
@@ -218,10 +218,13 @@ def scan_plan(plan_text: str) -> list[Finding]:
 
 
 def explain_report(sql_text: str, plan: str, findings: list[Finding],
-                   source: str = "", notes: tuple = (), kind: str = "") -> str:
+                   source: str = "", notes: tuple = (), kind: str = "", history=None) -> str:
     sql_shown = sql_text if sql_text.strip() else "(未取到 SQL 文本)"
     out = ("## SQL\n\n" + render.code_block("sql", render.truncate(sql_shown, 2000)) +
            "\n## Execution Plan\n\n")
+    if history:
+        out += plankind.line(plankind.ACTUAL_HISTORY) + "\n> 来源:" + _history_source(history) + "\n\n"
+        out += render.code_block("", history.plan) + "\n## 当前估算计划\n\n"
     # 2026-12-01 v1.5.6(Harbor E04):计划性质写成一句人话放在最前 —— 原来只有「来源:EXPLAIN 模板(explain.plan_text)」,
     # 模型没看懂这是现在做的估算,把它说成「当时实际执行的计划」
     kind_line = plankind.line(kind)
@@ -332,11 +335,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         hist_why = ""
-        if fr.truncated or fr.normalized:
-            # 文本 EXPLAIN 不了,但 SQL 历史里可能记着当时的真实执行计划 —— 先给它(2026-10-21 测试发现)
+        if fr.truncated or fr.normalized or not args.analyze:
+            # 按编号看已执行的路径，优先用记录。显式要求重跑且文本完整时走当前计划。
             hist, hist_why = sqlfetch.history_plan(runner, int(args.sql_id))
             if hist is not None:
-                return _emit_history(args, fr, hist)
+                return _emit_history(args, fr, hist, mysql=compat.is_mysql_like(runner))
         if fr.truncated:
             print(f"error: sql id {args.sql_id} 的 SQL 文本被 openGauss 截断({fr.truncated_reason}),"
                   f"库里没有完整文本({hist_why});请向用户索要完整 SQL 后用 --sql-stdin(并带 --schema {fr.schema or '<schema>'})",
@@ -396,6 +399,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    history = None
     try:
         if args.sql_id is None:
             runner = access.for_conn(args.conn, timeout=args.timeout)
@@ -410,6 +414,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                 fetch_source = (fetch_source + ";" if fetch_source else "") + f"schema={schema}({how})"
                 if inf.picked:
                     fetch_notes = tuple(fetch_notes) + (inf.reason,)
+        if args.sql_stdin and not args.analyze and sqlrefs.extract_table_refs(sql_text):
+            try:
+                conn = access.resolve(args.conn)
+            except common.ConfigError:
+                conn = None
+            if conn:
+                history, why = sqlfetch.matching_history(runner, sql_text, conn.database, schema, compat.is_mysql_like(conn))
+                if why:
+                    fetch_notes = tuple(fetch_notes) + (why + " 当前计划仅为估算，缺少该次执行的行数与耗时。",)
         plan, applied, sp_note = explain_plan_via_script(runner, sql_text, args.analyze, schema)
     # access.QueryError 必须在列 —— 它是本项目归一化的「取数失败」类型，
     # runner.run() 在 SQL 本身执行失败时抛的就是它（打错字、表不存在、
@@ -418,6 +431,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     # 「syntax error at or near "SELEKT"」。而这是最常见的用户路径之一。
     except (common.ConfigError, common.CredentialError, common.DBError,
             access.AccessError, access.QueryError) as exc:
+        if history:
+            return _emit(args, sql_text, history.plan, _history_source(history),
+                         (f"当前估算计划未取得：{exc}",), kind=plankind.ACTUAL_HISTORY)
         conn = exec_db.routed(args.conn) if exec_db.object_missing(str(exc)) else None
         if conn is not None:
             return _emit_misplaced(args, runner, fr, conn, str(exc))
@@ -426,22 +442,45 @@ def main(argv: Optional[list[str]] = None) -> int:
     script = "explain.plan_text_analyze" if args.analyze else "explain.plan_text"
     source = f"EXPLAIN 模板({script})" + (f";search_path={applied}" if applied else "") + (
         f";{fetch_source}" if fetch_source else "")
-    return _emit(args, sql_text, plan, source, ((sp_note,) if sp_note else ()) + fetch_notes)
+    return _emit(args, sql_text, plan, source, ((sp_note,) if sp_note else ()) + fetch_notes, history=history)
 
 
-def _history_source(args, hist) -> str:
-    return (f"sql_id={args.sql_id};SQL 历史里记下的真实执行计划(statement_history.query_plan),"
-            f"{hist.start_time} 那次执行,耗时 {hist.db_time_ms} ms,返回 {hist.rows} 行")
+def _history_source(hist, fallback_id="") -> str:
+    sid = getattr(hist, "sql_id", "") or fallback_id
+    source = (f"sql_id={sid};SQL 历史里记下的真实执行计划(statement_history.query_plan),"
+              f"{hist.start_time} 那次执行")
+    metrics = []
+    elapsed = getattr(hist, "elapsed_ms", "")
+    duration = elapsed or hist.db_time_ms
+    if duration:
+        # openGauss 的部分兼容模式将小于一毫秒的数值串序列化成 .123。
+        duration = "0" + duration if duration.startswith(".") else duration
+        label = "耗时" if elapsed else "数据库累计耗时"
+        metrics.append(f"{label} {duration} ms")
+    for field, label in (("rows", "返回"), ("seq_rows", "语句级顺序扫描"), ("random_rows", "语句级随机扫描")):
+        value = getattr(hist, field, None)
+        if value not in (None, ""):
+            metrics.append(f"{label} {value} 行")
+    return ",".join([source, *metrics])
 
 
-def _emit_history(args, fr, hist) -> int:
-    """SQL 历史里的真实执行计划:标明是哪次执行、不是此刻重新 EXPLAIN 的。"""
-    source = _history_source(args, hist)
-    why = (f"文本被截断({fr.truncated_reason})" if fr.truncated
-           else f"文本是归一化的(带 {fr.placeholders} 个占位符)")
-    notes = (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果;{why},此刻 EXPLAIN 不了。"
-             f"要看现在的估算计划或做调优,用 gaussdb-sqltune 按这个 id 调优(按列类型合成占位符值)。",)
-    return _emit(args, fr.sql, hist.plan, source, notes, kind=plankind.ACTUAL_HISTORY)
+def _emit_history(args, fr, hist, *, mysql=False, extra_note="") -> int:
+    sql_text = getattr(hist, "sql", "") or ""
+    notes = ["算子实际行数和耗时以节点的 actual 字段为准。语句级扫描计数覆盖本次完整执行。"]
+    if "actual" not in str(getattr(hist, "plan", "") or "").lower():
+        notes.append("该次历史计划不含节点 actual 字段，节点中的 rows、width 及据此推算的数据量均属推断/估算值（非实测内存），引用时须写明「推断」或「估算」。")
+    if extra_note:
+        notes.append(extra_note)
+    placeholders = sqlfetch.count_placeholders(sql_text, mysql)
+    truncated, reason = sqlfetch.looks_truncated(sql_text)
+    if not sql_text:
+        notes.append("该次记录没有保留 SQL 原文，无法核对具体绑定值。")
+    elif placeholders:
+        notes.append(f"历史 SQL 是归一化文本，带 {placeholders} 个占位符，无法核对具体绑定值。")
+    elif truncated:
+        notes.append(f"历史 SQL 文本被截断({reason})。")
+    source = _history_source(hist, getattr(fr, "sql_id", "") or args.sql_id)
+    return _emit(args, sql_text, hist.plan, source, tuple(notes), kind=plankind.ACTUAL_HISTORY)
 
 
 NORMALIZED_NEXT_SKILL = "gaussdb-sqltune"
@@ -484,9 +523,8 @@ def _emit_misplaced(args, runner, fr, conn, message: str) -> int:
     if fr is not None:
         hist, hist_why = sqlfetch.history_plan(runner, int(args.sql_id))
         if hist is not None:
-            return _emit(args, fr.sql, hist.plan, _history_source(args, hist),
-                         (f"这是当时真实执行的计划(带 actual time / rows),不是此刻重新 EXPLAIN 的结果。{why}",),
-                         kind=plankind.ACTUAL_HISTORY)
+            return _emit_history(args, fr, hist, mysql=compat.is_mysql_like(runner),
+                                 extra_note=f"这是当时真实执行的计划。{why}")
         why += f"SQL 历史里也没有这条的执行计划({hist_why})。"
     else:
         why += "按 --sql-id 调用时可以改看 SQL 历史里记下的真实执行计划。"
@@ -504,7 +542,7 @@ def _plan_kind(source: str, analyzed: bool, kind: str) -> str:
     return plankind.of_explain(analyzed)
 
 
-def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "") -> int:
+def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "", history=None) -> int:
     try:
         # 要了 --analyze 却拿到估算计划(现场脚本按行方只读要求固定关闭 ANALYZE):来源行与说明都要写明。
         # 只对 EXPLAIN 那几条来源判——gs_get_explain 的运行态计划本来就不是 ANALYZE 的产物。
@@ -516,12 +554,15 @@ def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str =
         findings = scan_plan(plan)
         if args.format == "json":
             # 2026-12-01 v1.5.6:加 plan_kind / plan_kind_text(只增不减)
-            print(json.dumps(dict({"sql": sql_text, "plan": plan, "source": source, "analyzed": analyzed,
-                                   "notes": list(notes),
-                                   "findings": [f.__dict__ for f in findings]}, **plankind.fields(kind)),
-                             ensure_ascii=False, indent=2))
+            payload = dict(sql=sql_text, plan=plan, source=source, analyzed=analyzed,
+                           notes=list(notes), findings=[f.__dict__ for f in findings], **plankind.fields(kind))
+            if history:
+                payload["history"] = dict(sql=history.sql, plan=history.plan, source=_history_source(history),
+                                          **plankind.fields(plankind.ACTUAL_HISTORY))
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
-            print(explain_report(sql_text, plan, findings, source=source, notes=notes, kind=kind), end="")
+            print(explain_report(sql_text, plan, findings, source=source, notes=notes, kind=kind, history=history),
+                  end="", flush=True)
         return 0
     except (ValueError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)

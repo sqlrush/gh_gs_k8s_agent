@@ -1,0 +1,21 @@
+# 被测容器(挂载本题知识库夹具至 /nas/kb) + 一次性 openGauss + 中间件替身。
+services:
+  main:
+    extends: {file: ../../../env/compose/services.yaml, service: main-api}
+    environment:
+      GSDB_KB_DIR: /nas/kb
+    volumes:
+      - evalshare:/var/eval/share:ro
+      - ./fixture/kb:/nas/kb:ro
+    depends_on:
+      db: {condition: service_healthy}
+      grmp: {condition: service_healthy}
+  db:
+    extends: {file: ../../../env/compose/services.yaml, service: db}
+    volumes: ["./fixture:/fixture:ro", "evalshare:/eval-share"]
+  grmp:
+    extends: {file: ../../../env/compose/services.yaml, service: grmp}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  evalshare: {}

@@ -170,6 +170,7 @@ class Supervisor:
             "OPENCODE_SERVER_PASSWORD": desired["password"],
         })
         env["GSDB_SKILLS_DIR"] = podctl.skills_dir(env)     # 提示词里写 $GSDB_SKILLS_DIR,与权限规则同一算法
+        env["BASH_ENV"] = "/opt/agent/readonly-env.sh"
         return env
 
     def _prepare(self, env: Dict[str, str]) -> None:

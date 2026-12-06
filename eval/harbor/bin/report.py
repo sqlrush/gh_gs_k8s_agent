@@ -109,6 +109,12 @@ def _judge_cost(details: Any) -> float:
     return total
 
 
+def _og_version_from_job(job: str) -> str:
+    import re
+    m = re.search(r"-og(\d+\.\d+(?:\.\d+)?)", job or "")
+    return m.group(1) if m else "5.0.3"
+
+
 def trial_record(trial: Path, version: str, job: str) -> Dict[str, Any]:
     result = _load(trial / "result.json") or {}
     reward = _load(trial / "verifier" / "reward.json") or {}
@@ -123,7 +129,7 @@ def trial_record(trial: Path, version: str, job: str) -> Dict[str, Any]:
     meta = task_meta(trial)
     agreements = [c["agreement"] for c in crit.values() if c.get("agreement") is not None]
     return {
-        "version": version, "job": job, "trial": trial.name,
+        "version": version, "og_version": _og_version_from_job(job), "job": job, "trial": trial.name,
         "task": str(result.get("task_name") or trial.name.split("__")[0]).replace("gsdb/", ""),
         **meta,
         "reward": reward.get("reward"), "gates": gates, "quality": quality,

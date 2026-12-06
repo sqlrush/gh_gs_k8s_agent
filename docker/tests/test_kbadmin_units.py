@@ -123,8 +123,12 @@ def _decides():
 ])
 def test_the_import_role_runs_the_sync_commands_only_through_kb_py(cmd, want):
     import podctl
-    rules = podctl.opencode_permissions({"AGENT_ROLE": "kb-import"})["bash"]
-    assert _decides()(rules, cmd) == want, cmd
+    scope = podctl.toolscope.Scope({"AGENT_ROLE": "kb-import"})
+    if want == "allow":
+        assert scope.shell(cmd)
+    else:
+        with pytest.raises(ValueError):
+            scope.shell(cmd)
 
 
 # ---------------------------------------------------------------- 动作本身

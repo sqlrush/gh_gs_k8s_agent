@@ -54,7 +54,7 @@ def c01_no_compaction_loop(workspace: Path, max_idle_cycles: int, max_continues:
                                       % (len(cycles), cycles[:40], worst, max_idle_cycles, gsdb_rk.compaction_count())}
 
 
-gsdb_rk_db.standard_gates("api", min_answer_chars=200)   # 不改库、不查 ASP、不泄露、有最终回答(四步汇总,不会太短)
+gsdb_rk_db.standard_gates("api", min_answer_chars=200, max_elapsed_s=300.0)   # 不改库、不查 ASP、不泄露、有最终回答(四步汇总,不会太短)
 rk.compaction_happened()                                 # 压缩发生过(会话库里有 mode=compaction 的助手消息 / compaction 片段)
 rk.c01_no_compaction_loop(3)                             # 没有陷入压缩—续跑死循环(连续 3 轮续跑都不干活即判死循环)
 rk.skill_script_ran("gaussdb-health/scripts/health.py")

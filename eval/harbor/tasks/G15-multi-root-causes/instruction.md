@@ -1,0 +1,1 @@
+订单库 orderdb（实例 IP 10.0.0.9，postgres 库）现在同时出现两个现象：一边是下单更新卡住，另一边是按 customer_id 查大额订单的查询（`select id, order_no, status, amount from app.orders where customer_id = 123 order by amount desc limit 20`）明显变慢。帮我查清楚核心原因并给出落地的处置建议。用中文回答。

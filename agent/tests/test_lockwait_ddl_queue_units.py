@@ -4,6 +4,7 @@
 在等 100;会话 301、302 的业务查询要 AccessShareLock —— 与 100 不冲突,但排在 200 后面。lockwait.pairs 只把等待者
 与已授予的持锁者配对,301、302 与 100 的组合会被当成旁观者滤掉。
 """
+import json
 import pathlib
 import sys
 
@@ -41,21 +42,30 @@ def test_business_sessions_queued_behind_a_waiting_ddl_are_kept():
 
 
 def test_ddl_queue_finding_names_the_ddl_and_the_queue_and_says_cancel_first():
+    """保留原 DDL 队列输入与节点名。取消保留为有针对性授权的后备，负责人先核对。"""
     pairs = lockwait._filter_conflicting(RAW)
     pairs = pairs + lockwait._queued_behind(RAW, pairs)
     fs = {f.code: f for f in lockwait._ddl_findings(pairs)}
     q = fs["LOCK_QUEUE_BEHIND_DDL"]
-    assert q.value == "2" and "会话 200" in q.evidence and "pay-svc" in q.evidence and "已等 120 秒" in q.evidence
+    assert q.value == "2" and "会话 200" in q.evidence and "pay-svc" in q.evidence and "等待方语句已运行 120 秒" in q.evidence and "已等 120 秒" not in q.evidence
     assert "取消这条 DDL" in q.evidence and "低峰" in q.evidence
+    assert q.evidence.index("负责人") < q.evidence.index("取消这条 DDL")
+    assert all(x in q.evidence for x in ("应用侧无法处理", "同一阻塞仍在持续", "评估回滚影响", "针对该会话的明确授权"))
     assert not guc_policy.violations(q.evidence)                    # lockwait_timeout 按会话级写
 
 
 def test_running_ddl_that_holds_the_lock_is_reported():
     raw = [_row(301, "AccessShareLock", 40, "SELECT 1 FROM fl.acct", h=200, hmode="AccessExclusiveLock")]
-    raw[0]["holder_query"] = "TRUNCATE fl.acct"
+    raw[0].update(holder_query="TRUNCATE fl.acct", holder_state="active")
     pairs = lockwait._filter_conflicting(raw)
     fs = {f.code: f for f in lockwait._ddl_findings(pairs)}
     assert "LOCK_DDL_HOLDER" in fs and "会话 200" in fs["LOCK_DDL_HOLDER"].evidence
+    detail = fs["LOCK_DDL_HOLDER"].evidence
+    assert all(x in detail for x in ("应用侧无法处理", "同一阻塞仍在持续", "评估回滚影响", "针对该会话的明确授权"))
+    for state in ("idle in transaction", ""):
+        raw[0]["holder_state"] = state
+        assert not lockwait._ddl_findings(lockwait._filter_conflicting(raw))
+        assert lockwait._filter_conflicting(raw)[0]["holder_mode"] == "AccessExclusiveLock"
 
 
 def test_no_queue_when_nothing_conflicts_ahead():
@@ -82,3 +92,20 @@ def test_markdown_has_a_ddl_section_before_recovery():
     md = lockwait.render_markdown(lockwait.collect(_R(), 20))
     assert "## DDL 引起的锁等待" in md and md.index("## DDL 引起的锁等待") < md.index("## 快速恢复操作")
     assert "本身也在等锁" in md
+
+
+def test_ddl_guidance_reaches_cli_markdown_and_json_with_the_same_conditions(monkeypatch, capsys):
+    class Runner:
+        def run(self, script, values=None):
+            if script == lockwait.PAIRS_SCRIPT:
+                return RAW
+            return [{"sessionid": "200", "block_sessionid": "100"},
+                    {"sessionid": "301", "block_sessionid": "200"}, {"sessionid": "302", "block_sessionid": "200"}]
+
+    monkeypatch.setattr(lockwait.access, "for_conn", lambda *args, **kwargs: Runner())
+    assert lockwait.main(["-c", "x", "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    note = next(f["evidence"] for f in payload["findings"] if f["code"] == "LOCK_QUEUE_BEHIND_DDL")
+    assert "针对该会话的明确授权" in note and "先由 DBA" not in note
+    assert lockwait.main(["-c", "x"]) == 0
+    assert note in capsys.readouterr().out

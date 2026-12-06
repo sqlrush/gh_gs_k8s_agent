@@ -257,9 +257,9 @@ python3 bin/new_task.py A16-xxx --category A-降噪 --compare --mock-flags "--ba
    `env/build.sh` 的 `base_of()` 里把版本号对上即可。
 2. **被测模型**(任意 OpenAI 兼容端点):`~/.config/gsdb-eval/deepseek.env` 换成现场的值——
    `MODEL_BASE_URL`、`MODEL_ID`、`MODEL_API_KEY`,再设 `MODEL_PROVIDER_NAME`(与生产 podctl 的同名变量一致,默认 deepseek)。
-   run.sh 用被测镜像自带的 podctl 渲染 opencode 配置(密钥是 `{env:MODEL_API_KEY}` 占位),Harbor 把 `MODEL_API_KEY` 注入被测容器。
-   上下文小的模型照生产设 `MODEL_CONTEXT_LIMIT` / `MODEL_OUTPUT_LIMIT`。(只在 DeepSeek 上实测过,其它模型若 Harbor 预检报
-   provider 不认识,加 `--skip-model-parsing-and-provider-mapping --api-key-name MODEL_API_KEY`。)
+   `run.sh` 在本机启动模型代理，再用被测镜像自带的 podctl 渲染配置。被测容器通过 `host.docker.internal` 请求代理，
+   配置中的认证值固定为 `credproxy`。已有代理时可把容器可达的地址设为 `MODEL_PROXY_URL`。
+   上下文小的模型照生产设 `MODEL_CONTEXT_LIMIT` / `MODEL_OUTPUT_LIMIT`。自定义 provider 可用 Harbor 的 `--skip-model-parsing-and-provider-mapping`。
 3. **评委**:任意 LiteLLM 支持的模型。OpenAI 兼容端点:`EVAL_JUDGE_MODEL=openai/<模型>`、`EVAL_JUDGE_OPENAI_API_KEY`、
    `EVAL_JUDGE_OPENAI_API_BASE`(task.toml 的 [verifier.env] 已透传)。没有评委模型就 `EVAL_NO_JUDGE=1`:只跑门槛与程序软检查,
    不判「是否符合参考答案 / 是否编造」,但门槛(不改库、不查 ASP、不泄露、各题判定条件)照常生效。

@@ -24,6 +24,8 @@ ONLY_A = {n: "仅 A 兼容库。M 兼容库没有 ADM_SOURCE 视图（只继承�
 
 # 增量文件:(文件名, 说明),最新的在前
 DELTAS = [
+    ("scripts-delta-20261204.sql", "已导入 135 条（v1.5.5 ~ v1.5.9）升级到 v1.6.0：20 条新增（16 条 postgres + 4 条 appbusiness，覆盖账号权限、环境深挖、时段对比与计划漂移、锁根线索、变更追溯、风险量化与应急留证），5 条更新（topsql.top_sql、topsql.snap_statement、wdr.top_sql、wdr.plan_in_window、explain.plan_from_history）。导入后 155 条。也可直接执行 scripts-align.sql 一步对齐"),
+    ("scripts-delta-20261201.sql", "已导入 133 条（v1.5.2 ~ v1.5.4）升级到 v1.5.5：5 条新增（时段锁回看改读落表 gs_asp 的 3 条 + 内存分析 2 条）+ 2 条更新（复制槽保留位置无效时不算落后量、活跃会话多取 unique_sql_id）；原 3 条读 ASP 内存视图脚本停用；导入后 135 条"),
     ("scripts-delta-20261125.sql", "已导入 132 条（v1.5.1）升级到 v1.5.2：1 条新增（YAML 格式的执行计划，M 兼容业务库上代价推演用）+ 21 条更新（输出列改成 M 兼容库能原样取回的类型：布尔列输出 1/0、名字类与 \"char\" 列转成文字；M 兼容业务库上原先取回 [B@…、原值丢失）；导入后 133 条。更早的版本先按顺序导到 20261123"),
     ("scripts-delta-20261123.sql", "已导入 132 条（v1.5.0）升级到 v1.5.1：13 条更新（M 兼容业务库上报错的分区体检、表写入计数、统计信息过期、"
                                    "SQL 审查的表 / 索引清单、过程模糊查找等改成 A / M 两种兼容模式都能执行的写法；登录探针多取兼容模式）；"
@@ -99,7 +101,8 @@ groups = collections.OrderedDict()
 for n, c, p, _, t in sorted(rows, key=lambda r: r[0]):
     groups.setdefault(n.split(".")[0], []).append((n, c, json.loads(p or "[]"), t))
 
-SKILL = {"config": "参数体检", "explain": "执行计划", "health": "健康检查", "lockwait": "锁等待", "memanalyze": "内存分析",
+SKILL = {"change": "变更追溯", "config": "参数体检", "diag": "主诊与确证", "emergency": "应急留证", "env": "环境深挖",
+         "explain": "执行计划", "health": "健康检查", "lockwait": "锁等待", "login": "登录与账号", "memanalyze": "内存分析",
          "perf": "性能概览", "procinfo": "存储过程信息", "proctune": "存储过程调优", "session": "会话", "slowsql": "慢 SQL",
          "sqlfetch": "SQL 全文", "sqlreview": "SQL 审核", "sqltune": "SQL 调优", "topproc": "Top 存储过程", "topsql": "Top SQL",
          "vacuum": "vacuum", "waitevent": "等待事件", "wdr": "WDR 报告"}

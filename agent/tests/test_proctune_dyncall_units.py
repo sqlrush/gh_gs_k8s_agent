@@ -82,3 +82,22 @@ def test_the_collect_report_carries_the_question_after_the_runtime_attribution(p
     out = proctune.proc_collect_report(pe)
     assert out.index("## 需要用户提供的信息") > out.index("## Runtime Attribution")
     assert '"ask_user"' in proctune._collect_json(pe)
+
+
+def test_dispatcher_summary_keeps_the_actual_question_and_full_source_separately(
+        proctune, monkeypatch, tmp_path, capsys):
+    import json
+    body = ("--" + "长源码" * 900 + "\nBEGIN\n"
+            "IF route IN ('refresh', 'archive') THEN EXECUTE 'CALL ops.' || route; END IF; END")
+    proc = pa.analyze("ops", "dispatch", "plpgsql", body, "route text")
+    pe = proctune.ProcEvidence(proc, pa.scan_structure(proc.body), [], "", [], dyncall.sites(proc.body, proc.args))
+    monkeypatch.setattr(proctune.access, "for_conn", lambda *a, **kw: object())
+    monkeypatch.setattr(proctune, "proc_collect", lambda *a: pe)
+    monkeypatch.setattr(proctune.compat, "report_line", lambda *a: "")
+    monkeypatch.setattr(proctune.output_split.gconfig, "state_dir", lambda: tmp_path)
+    assert proctune.main(["collect", "ops.dispatch", "--summary"]) == 0
+    out = capsys.readouterr().out
+    assert "`route` 平时传哪些值、哪一个最慢？" in out and "'refresh'、'archive'" in out
+    assert len(out.encode()) <= 2048 and "长源码" not in out
+    detail = json.loads(next(tmp_path.rglob("*.json")).read_text())
+    assert body in detail["markdown"] and detail["dispatch_plan"]["mode"] == "single"
