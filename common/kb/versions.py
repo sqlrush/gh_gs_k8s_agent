@@ -58,9 +58,13 @@ def _cmp(v: Tuple[int, ...], spec: Tuple[int, ...]) -> int:
 
 
 def version_matches(spec: Any, version: Any) -> Optional[bool]:
-    """True / False / None(写法解析不了,或本环境版本未知)。"""
+    """True / False / None(写法解析不了,或本环境版本未知)。支持字符串与 YAML list/tuple。"""
     v = parse_version(version)
-    clauses = [c for c in re.split(r"[,,;;、]", str(spec or "")) if c.strip()]
+    if isinstance(spec, (list, tuple, set)):
+        raw_spec = ",".join(str(x).strip() for x in spec if x is not None and str(x).strip())
+    else:
+        raw_spec = str(spec or "")
+    clauses = [c for c in re.split(r"[,，;；、]", raw_spec) if c.strip()]
     if not clauses:
         return None
     if any(c.strip().lower() in _ANY for c in clauses):
@@ -166,7 +170,7 @@ def first_match(profiles: Sequence[Dict[str, Any]], alias: str) -> Optional[Dict
         return None
     for p in profiles:
         names = p.get("aliases") or []
-        names = names if isinstance(names, (list, tuple)) else re.split(r"[,,、\s]+", str(names))
+        names = names if isinstance(names, (list, tuple)) else re.split(r"[,，、\s]+", str(names))
         if any(str(n).strip().lower() == a for n in names):
             return p
     return None

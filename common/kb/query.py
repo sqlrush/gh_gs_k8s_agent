@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import config as kbconfig
+from . import defect_match as kbdefect
+from . import env_weight as kbenv
 from . import store_files as sf
 from . import store_graph as sg
 from . import store as spg
@@ -28,6 +30,28 @@ from . import supersede as kbsup
 from . import store_sqlite as ssq
 from . import text as kbtext
 from .embed import Embedder, EmbedError
+from .env_weight import EnvQueryContext
+from .feature_recall import (
+    FindingRefs,
+    KbStatus,
+    PathRef,
+    QueryResult,
+    RRF_K,
+    Ref,
+    SHORT_QUERY_TOKENS,
+    Relevance,
+    SimpleFinding,
+    _short_query,
+    cjk_phrase_hits,
+    finding_label,
+    finding_query_text,
+    identifiers_in,
+    is_strong_token,
+    relevance,
+    result_to_dict,
+    rule_metadata,
+    rrf,
+)
 from .indexer import read_state
 
 # 三种模式,按环境里实际连得上什么自动感知(状态行「模式:」):
@@ -37,184 +61,7 @@ MODE_PG_FILEGRAPH = "向量库+图文件"  # SQLite 索引在,Neo4j 没配或不
 MODE_PG_ONLY = "向量库"            # SQLite 索引在,没有任何图(只在测试替身里出现)
 MODE_FILES = "文件"                # 还没建索引 / 打不开 → 整个检索走 <kb>/ 文件(词法 + 图文件)
 
-RRF_K = 60
 TIME_BUDGET_S = 3.0
-_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*(?:[.:][a-z0-9_]+)*$")
-
-
-@dataclass(frozen=True)
-class Ref:
-    id: str                 # 文档 id,如 case:S1-… / rule:GS-…
-    kind: str
-    title: str
-    score: float
-    snippet: str = ""
-    source: str = ""
-    meta: Dict[str, Any] = field(default_factory=dict)
-    sections: Dict[str, str] = field(default_factory=dict)
-
-    @property
-    def short_id(self) -> str:
-        return self.id.split(":", 1)[1] if ":" in self.id else self.id
-
-
-@dataclass(frozen=True)
-class PathRef:
-    symptom: str
-    rootcause: str
-    action: str
-    cases: Tuple[str, ...]
-    sources: Tuple[str, ...]
-
-    @property
-    def support(self) -> int:
-        return len(self.cases)
-
-
-@dataclass(frozen=True)
-class FindingRefs:
-    key: str                # finding code 或 "q"
-    label: str              # 渲染标题,如 "🟠 VAC_FREQ(…)"
-    query: str
-    clauses: Tuple[Ref, ...] = ()
-    cases: Tuple[Ref, ...] = ()
-    paths: Tuple[PathRef, ...] = ()
-    raws: Tuple[Ref, ...] = ()
-    guides: Tuple[Ref, ...] = ()
-    notes: Tuple[str, ...] = ()
-    typed: Tuple[Ref, ...] = ()        # 手册 / 缺陷 / 基线 / 产品文档 / Wiki / 画像(meta["_applies"] 是适用性标签)
-    topics: Tuple[str, ...] = ()       # 这条发现 / 这个问题落在哪些专题(L1 的入口)
-    hints: Tuple[str, ...] = ()        # 专题入口 + 本行确认过的候选原因(layers.hint_lines)
-
-    @property
-    def empty(self) -> bool:
-        return not (self.clauses or self.cases or self.paths or self.raws or self.guides or self.typed)
-
-
-@dataclass(frozen=True)
-class KbStatus:
-    attached: bool
-    reason: str = ""            # 未接入的原因;文件模式下是「为什么退到了文件」
-    version: str = ""
-    counts: Dict[str, int] = field(default_factory=dict)
-    vector: str = "未启用"
-    graph: str = "未配置"
-    mode: str = ""              # MODE_* 之一;未接入为空
-    l0: Tuple[str, ...] = ()    # L0 摘要:本实例画像、八类知识各多少(render 写在状态行下面)
-
-
-@dataclass(frozen=True)
-class QueryResult:
-    status: KbStatus
-    items: Tuple[FindingRefs, ...] = ()
-    elapsed_ms: int = 0
-
-
-# ---------------------------------------------------------------- fusion (pure)
-
-def rrf(lists: Sequence[Sequence[spg.Hit]], k: int = RRF_K) -> Dict[str, Tuple[float, spg.Hit, float, float]]:
-    """id → (归一融合分, 代表 hit, 词法原始分, 向量原始分)。
-
-    归一:除以"在每个列表都排第一"的分,两列表下单列表第一 = 0.5,单列表模式第一 = 1.0。
-    """
-    active = [lst for lst in lists if lst is not None]
-    if not active:
-        return {}
-    fused: Dict[str, float] = {}
-    best: Dict[str, spg.Hit] = {}
-    raw = {}
-    for li, lst in enumerate(active):
-        for rank, hit in enumerate(lst, 1):
-            fused[hit.id] = fused.get(hit.id, 0.0) + 1.0 / (k + rank)
-            if hit.id not in best or hit.score > best[hit.id].score:
-                best[hit.id] = hit
-            lex, vec = raw.get(hit.id, (0.0, 0.0))
-            if li == 0:
-                lex = max(lex, hit.score)
-            else:
-                vec = max(vec, hit.score)
-            raw[hit.id] = (lex, vec)
-    top = len(active) / (k + 1)
-    return {i: (s / top, best[i], raw[i][0], raw[i][1]) for i, s in fused.items()}
-
-
-# 英文泛词:出现在几乎每条证据/案例里,命中它们不能证明相关(pg_stat_* 拆出来的碎片尤其多)
-_GENERIC_WORDS = frozenset({
-    "database", "databases", "table", "tables", "index", "indexes", "event", "events", "stat", "stats",
-    "user", "users", "global", "snap", "snapshot", "query", "queries", "count", "total", "time", "local",
-    "value", "values", "name", "null", "select", "update", "insert", "delete", "where", "from", "size",
-    "read", "write", "hit", "high", "heavy", "class", "wait", "lock", "scan", "plan", "cpu", "io", "db",
-})
-
-
-def is_strong_token(tok: str) -> bool:
-    """能单独证明相关性的 token:标识符/代码(带 _ . :)或 ≥6 字符的词,且不是英文泛词;
-    二元组、数字、单位、pg_stat 拆出来的 stat/user 之类都不算。中文二元组单个不算,
-    但连成 ≥4 字的短语算——那在 cjk_phrase_hits 里数。"""
-    if tok.isdigit() or tok in _GENERIC_WORDS:
-        return False
-    return any(ch in tok for ch in "_.:") or len(tok) >= 6
-
-
-_PHRASE_MIN_BIGRAMS = 3      # 首尾相接的 3 个二元组 = 一个 ≥4 字的中文短语
-
-
-def _is_cjk_bigram(tok: str) -> bool:
-    return len(tok) == 2 and tok[0] >= "㐀"
-
-
-def cjk_phrase_hits(query_tokens: Sequence[str], have: Set[str]) -> int:
-    """查询里首尾相接(前一个的尾字 = 后一个的首字)、且都落在正文里的二元组串,每串 ≥3 个算一个短语命中。
-    没有标识符的中文提问(「有没有空闲事务持锁阻塞会话的案例」)只有二元组,单个永远够不上强 token,
-    文件模式又没有向量兜底,以前这种提问对任何案例都是「无相似案例」;连成 ≥4 字的短语足以证明相关,
-    而散落的「等待」「占」连不成串,照旧挡在门外。"""
-    hits, run, prev = 0, 0, ""
-    for tok in query_tokens:
-        matched = _is_cjk_bigram(tok) and tok in have
-        if matched and (run == 0 or prev[1] == tok[0]):
-            run += 1
-        else:
-            if run >= _PHRASE_MIN_BIGRAMS:
-                hits += 1
-            run = 1 if matched else 0
-        prev = tok
-    return hits + (1 if run >= _PHRASE_MIN_BIGRAMS else 0)
-
-
-@dataclass(frozen=True)
-class Relevance:
-    strong: int          # 命中的强 token 数
-    matched: int         # 命中的查询 token 数
-    coverage: float      # matched / 查询 token 数
-
-
-def relevance(query_tokens: Sequence[str], text: str) -> Relevance:
-    """纯函数,可解释:查询 token 里有多少落在正文里、其中多少是强 token。"""
-    q = [t for t in dict.fromkeys(query_tokens) if not t.isdigit()]
-    if not q:
-        return Relevance(0, 0, 0.0)
-    have = set(kbtext.tokenize(text))
-    matched = [t for t in q if t in have]
-    strong = sum(1 for t in matched if is_strong_token(t)) + cjk_phrase_hits(q, have)
-    return Relevance(strong, len(matched), len(matched) / len(q))
-
-
-SHORT_QUERY_TOKENS = 3
-
-
-def _short_query(tokens: Sequence[str]) -> bool:
-    """很短的提问:去掉停用词后不超过 3 个词,且至少一个不是单字 / 纯数字。"""
-    q = [t for t in dict.fromkeys(tokens) if not t.isdigit()]
-    return 0 < len(q) <= SHORT_QUERY_TOKENS and any(len(t) >= 2 for t in q)
-
-
-def identifiers_in(text: str) -> List[str]:
-    """finding 证据里像对象名 / GUC / 等待事件的整词,用来直接查图里的约束条款。"""
-    out = []
-    for tok in kbtext.tokenize(text):
-        if _IDENT_RE.match(tok) and ("." in tok or "_" in tok or ":" in tok) and tok not in out:
-            out.append(tok)
-    return out
 
 
 # ---------------------------------------------------------------- session
@@ -488,16 +335,20 @@ class KbSession:
     # --- 检索 -------------------------------------------------------------
 
     def search(self, key: str, label: str, q_text: str, objects: Sequence[str] = (),
-               free_text: bool = False, topics: Sequence[str] = ()) -> FindingRefs:
+               free_text: bool = False, topics: Sequence[str] = (),
+               env_ctx: Optional[EnvQueryContext] = None,
+               include_docsets: Optional[bool] = None) -> FindingRefs:
         """free_text:用户自己问的话(kb.py query --q)。很短的问题(「死锁」「连接数」)没有强 token,
-        按诊断发现那套绝对门槛一条都过不了;这时词全部命中就算相关(见 _relevant)。"""
+        按诊断发现那套绝对门槛一条都过不了;这时词全部命中就算相关(见 _relevant)。
+        env_ctx:可选环境感知上下文;传入时启用本地优先加权、环境条件打分与官方文档集版本过滤。"""
         if not self.attached or self.cfg is None or self.pg is None:
             return FindingRefs(key=key, label=label, query=q_text)
         th = self.cfg.thresholds
         started = time.monotonic()
         notes: List[str] = []
-        idents = identifiers_in(q_text + " " + " ".join(objects))
-        tokens = kbtext.query_tokens(q_text + " " + " ".join(objects))
+        merged_objs = tuple(objects) + (env_ctx.query_objects() if env_ctx is not None else ())
+        idents = identifiers_in(q_text + " " + " ".join(merged_objs))
+        tokens = kbtext.query_tokens(q_text + " " + " ".join(merged_objs))
 
         emb: Optional[List[float]] = None
         if self.embedder is not None:
@@ -528,22 +379,30 @@ class KbSession:
                 seen_docs[hit.doc_id] = score
                 by_kind.setdefault(hit.kind, [])
                 by_kind[hit.kind] = [(s, h) for s, h in by_kind[hit.kind] if h.doc_id != hit.doc_id] + [(score, hit)]
-        for score, hit in self._docset_hits(tokens, emb, free_text, th):
-            by_kind.setdefault("product", []).append((score, hit))
-        for k in by_kind:
-            by_kind[k].sort(key=lambda p: (-p[0], p[1].doc_id))
+        query_ds = (kbenv.should_query_docsets(env_ctx, q_text, include_docsets=include_docsets)
+                    if env_ctx is not None else (include_docsets is not False))
+        if query_ds:
+            for score, hit in self._docset_hits(tokens, emb, free_text, th, env_ctx=env_ctx):
+                by_kind.setdefault("product", []).append((score, hit))
+        if env_ctx is not None:
+            by_kind = self._apply_env_weights(by_kind, th, env_ctx)
+        else:
+            for k in by_kind:
+                by_kind[k].sort(key=lambda p: (-p[0], p[1].doc_id))
 
-        clauses = self._refs(by_kind.get("rule", []), th.clause, th.top_clause)
+        floor_scale = 0.0 if env_ctx is not None else 1.0
+        clauses = self._refs(by_kind.get("rule", []), th.clause * floor_scale, th.top_clause)
         # 处置全部被取代的案例排到后面(先过门槛再排,门槛判断不受影响):旧做法仍可追溯,但不能排在现行做法前面
-        case_pool = sorted((p for p in by_kind.get("case", []) if p[0] >= th.case),
-                           key=lambda p: kbsup.fully_superseded(p[1].meta or {}))
-        cases = self._refs(case_pool, th.case, th.top_case, with_sections=True)
-        raws = self._refs(by_kind.get("raw", []), th.chunk, th.top_raw)
+        case_floor = th.case * floor_scale
+        case_pool = sorted((p for p in by_kind.get("case", []) if p[0] >= case_floor),
+                           key=lambda p: (kbsup.fully_superseded(p[1].meta or {}), -p[0], p[1].doc_id))
+        cases = self._refs(case_pool, case_floor, th.top_case, with_sections=True)
+        raws = self._refs(by_kind.get("raw", []), th.chunk * floor_scale, th.top_raw)
         # 修正(errata)排在指南前面:库内优先级 修正 > 条款 > 指南,检索结果的顺序要和契约一致
         errata_first = sorted(by_kind.get("guide", []) + by_kind.get("errata", []),
                               key=lambda p: (p[1].kind != "errata", -p[0], p[1].doc_id))
-        guides = self._refs(errata_first, th.chunk, th.top_guide)
-        typed = self._typed_refs(by_kind, th, free_text)
+        guides = self._refs(errata_first, th.chunk * floor_scale, th.top_guide)
+        typed = self._typed_refs(by_kind, th, free_text, env_ctx=env_ctx)
 
         # 图:现象节点 → 路径;对象 → 条款
         paths: List[PathRef] = []
@@ -592,11 +451,138 @@ class KbSession:
             self._log_miss(key, q_text)
         return refs
 
-    def _docset_hits(self, tokens: Sequence[str], emb: Optional[List[float]], free_text: bool, th: Any
-                     ) -> List[Tuple[float, spg.Hit]]:
-        """官方文档集的候选池:每套单独取「关键词前 12 + 向量前 12」,门槛与行方池同一套,相对门槛只在本池里比。"""
+    def _apply_env_weights(self, by_kind: Dict[str, List[Tuple[float, spg.Hit]]],
+                           th: Any, env_ctx: EnvQueryContext) -> Dict[str, List[Tuple[float, spg.Hit]]]:
+        """先按原始分数过门槛并剔除版本不适用条目,再叠加环境感知倍率并重排。"""
+        from . import versions as kbversions
+        floors = {"rule": th.clause, "case": th.case}
+        today = datetime.date.today().isoformat()
+        prof = self.profile()
+        pmeta = {**(dict(prof.meta) if prof is not None else {}), **(env_ctx.profile_meta() or {})}
+        weighted: Dict[str, List[Tuple[float, spg.Hit]]] = {}
+        for kind, items in by_kind.items():
+            floor = floors.get(kind, th.chunk)
+            rows: List[Tuple[float, spg.Hit]] = []
+            for base_score, hit in items:
+                if base_score < floor:
+                    continue
+                meta = hit.meta or {}
+                if kind in ("case", "rule") and pmeta and kbversions.judge(dict(meta), pmeta).state == kbversions.NOT_APPLICABLE:
+                    continue
+                w_score = kbenv.score_hit(base_score, hit.kind, meta, env_ctx,
+                                          is_docset=bool(meta.get("docset")), today=today)
+                rows.append((w_score, hit))
+            rows.sort(key=lambda p: (-p[0], p[1].doc_id))
+            weighted[kind] = rows
+        return weighted
+
+    def search_with_env(self, key: str, label: str, q_text: str, env_ctx: EnvQueryContext,
+                        *, purpose: str = "triage", include_docsets: Optional[bool] = None,
+                        free_text: bool = False, topics: Sequence[str] = ()) -> FindingRefs:
+        """环境感知检索:前置建档(profile)与首诊并行(triage)共用,自动合并本地零延迟缺陷匹配。"""
+        prev_alias = self.alias
+        if env_ctx.alias and not self.alias:
+            self.alias = env_ctx.alias
+        try:
+            if not self.attached or self.cfg is None:
+                return FindingRefs(key=key, label=label, query=q_text)
+            if purpose == "profile" and not (q_text or "").strip():
+                return self._profile_preload(key, label, env_ctx)
+            eff_topics = tuple(topics) or (self.topics_for_text(q_text) if q_text else ())
+            eff_free_text = free_text or (purpose == "triage")
+            # search 已从 env_ctx 取出对象和等待事件；首诊额外用实测状态补充词法检索。
+            refs = self.search(key, label, q_text, objects=env_ctx.signals if purpose == "triage" else (),
+                               free_text=eff_free_text, topics=eff_topics,
+                               env_ctx=env_ctx, include_docsets=include_docsets)
+            # 证据特征先例召回:即使用户仅给短词或换词,只要主等待类/阻塞链/状态/对象/版本特征吻合,
+            # 也稳定带出相似本地案例供对比区分证据。
+            if purpose != "profile":
+                merged_cases = self._merge_feature_precedents(refs.cases, q_text, env_ctx)
+                if merged_cases != refs.cases:
+                    refs = FindingRefs(**{**refs.__dict__, "cases": merged_cases})
+            matched = kbdefect.match_defects(
+                self.cfg.kb_dir,
+                product=env_ctx.product,
+                version=env_ctx.version,
+                signals=() if purpose == "profile" else env_ctx.signals,
+                wait_events=() if purpose == "profile" else env_ctx.wait_events,
+                error_codes=() if purpose == "profile" else env_ctx.error_codes,
+                query_text="" if purpose == "profile" else q_text,
+                catalog=self.catalog(),
+            )
+            if not matched:
+                return refs
+            merged_typed = self._merge_defect_matches(refs.typed, matched, env_ctx)
+            return FindingRefs(**{**refs.__dict__, "typed": merged_typed})
+        finally:
+            self.alias = prev_alias
+
+    def _merge_feature_precedents(
+        self,
+        existing: Tuple[Ref, ...],
+        q_text: str,
+        env_ctx: EnvQueryContext,
+    ) -> Tuple[Ref, ...]:
+        """按结构化证据特征(主等待类、信号、对象、版本)补充召回相似本地先例并按环境加权排序。"""
+        from . import feature_recall as kbfrec
+        if self.cfg is None:
+            return existing
+        return kbfrec.merge_feature_precedents(
+            cat=self.catalog(),
+            top_case=self.cfg.thresholds.top_case,
+            existing=existing,
+            q_text=q_text,
+            env_ctx=env_ctx,
+            load_sections=lambda did: (self._safe(lambda: self.pg.doc_sections(did)) or {}) if self.pg else {},
+            make_ref=Ref,
+        )
+
+    def _profile_preload(self, key: str, label: str, env_ctx: EnvQueryContext) -> FindingRefs:
+        """建档前置检索:零词法开销拉取本地匹配的 profile/baseline/norm(rule)/errata/defect。"""
+        from . import feature_recall as kbfrec
+        return kbfrec.build_profile_preload(
+            cat=self.catalog(),
+            kb_dir=self.cfg.kb_dir if self.cfg else None,
+            thresholds=self.cfg.thresholds if self.cfg else None,
+            prof=self.profile(),
+            key=key,
+            label=label,
+            env_ctx=env_ctx,
+            make_ref=Ref,
+            merge_defects=self._merge_defect_matches,
+            make_finding_refs=FindingRefs,
+        )
+
+    @staticmethod
+    def _merge_defect_matches(existing: Tuple[Ref, ...], matches: Sequence[kbdefect.DefectMatch],
+                              env_ctx: EnvQueryContext) -> Tuple[Ref, ...]:
+        """用受影响缺陷匹配结果补全并替代已修复/无关缺陷,保持本地缺陷前置可见。"""
+        kept = [r for r in existing if r.kind != "defect"]
+        seen = set()
+        defect_refs: List[Ref] = []
+        for m in matches:
+            doc_id = f"defect:{m.id}"
+            if doc_id in seen:
+                continue
+            seen.add(doc_id)
+            w_score = kbenv.score_hit(m.score, "defect", {"affected_versions": m.affected_versions}, env_ctx)
+            defect_refs.append(Ref(
+                id=doc_id, kind="defect", title=m.title, score=round(w_score, 3),
+                snippet=(m.workaround or m.summary)[:160], source=m.file,
+                meta={"_applies": m.verdict, "vendor_status": m.vendor_status,
+                      "fixed_in": m.fixed_in, "affected_versions": m.affected_versions,
+                      "matched_signals": list(m.matched_signals), "summary": m.summary,
+                      "workaround": m.workaround},
+            ))
+        return tuple(defect_refs + kept)
+
+    def _docset_hits(self, tokens: Sequence[str], emb: Optional[List[float]], free_text: bool, th: Any,
+                     env_ctx: Optional[EnvQueryContext] = None) -> List[Tuple[float, spg.Hit]]:
+        """官方文档集的候选池:每套单独取「关键词前 12 + 向量前 12」,门槛与本地池同一套,相对门槛只在本池里比。"""
         out: List[Tuple[float, spg.Hit]] = []
         for ds, store, vec_ok in self.docsets:
+            if env_ctx is not None and not kbenv.docset_applies(ds.manifest, env_ctx):
+                continue
             lex = self._safe(lambda: store.search_chunks_lexical(tokens, k=12)) or []
             vec = self._safe(lambda: store.search_chunks_vector(emb, k=12)) if emb is not None and vec_ok else None
             fused = rrf([lex, vec] if vec is not None else [lex])
@@ -611,25 +597,37 @@ class KbSession:
             out += list(seen.values())
         return out
 
-    def _typed_refs(self, by_kind: Dict[str, List[Tuple[float, spg.Hit]]], th: Any, free_text: bool) -> Tuple[Ref, ...]:
+    def _typed_refs(self, by_kind: Dict[str, List[Tuple[float, spg.Hit]]], th: Any, free_text: bool,
+                    env_ctx: Optional[EnvQueryContext] = None) -> Tuple[Ref, ...]:
         """六类类型化条目:每类最多 top_typed 条;按本实例画像标适用性——不适用的降到同类末尾、写明理由,不丢。
         别的系统的基线与本实例无关,直接不出;画像只在纯问答里出(诊断时 L0 已经写了本实例的画像)。"""
         from . import versions as kbversions
         prof = self.profile()
-        pmeta = dict(prof.meta) if prof is not None else None
+        pmeta: Optional[Dict[str, Any]] = dict(prof.meta) if prof is not None else None
+        if env_ctx is not None:
+            env_meta = env_ctx.profile_meta()
+            if env_meta:
+                pmeta = {**(pmeta or {}), **env_meta}
         out: List[Ref] = []
+        floor = 0.0 if env_ctx is not None else th.chunk
         for kind in spg.TYPED_KINDS:
             if kind == "profile" and not free_text:
                 continue
-            refs = list(self._refs(by_kind.get(kind, []), th.chunk, th.top_typed + 2))
+            refs = list(self._refs(by_kind.get(kind, []), floor, th.top_typed + 2))
             labeled = []
             for r in refs:
                 meta = dict(r.meta)
                 if kind == "baseline" and pmeta and meta.get("system") and meta.get("system") != pmeta.get("system"):
                     continue
                 if kind == "defect":
-                    meta["_applies"] = kbversions.defect_verdict(meta, pmeta)
-                    verdict = kbversions.Verdict(kbversions.APPLICABLE)
+                    affected, verdict_text = kbdefect.defect_applicability(
+                        meta, product=str((pmeta or {}).get("product") or ""),
+                        version=str((pmeta or {}).get("version") or ""),
+                    )
+                    if env_ctx is not None and affected is False:
+                        continue
+                    meta["_applies"] = verdict_text if env_ctx is not None else kbversions.defect_verdict(meta, pmeta)
+                    verdict = kbversions.Verdict(kbversions.NOT_APPLICABLE if affected is False else kbversions.APPLICABLE)
                 elif meta.get("docset") and self.cfg is not None and self.cfg.docset_applicability_unknown:
                     verdict = kbversions.Verdict(kbversions.UNKNOWN, "测试开关:官方文档适用性按未知处理")
                     meta["_applies"] = verdict.label
@@ -695,47 +693,14 @@ def _default_password_lookup(name: str) -> str:
     return load_secret(name)
 
 
-def result_to_dict(result: QueryResult) -> Dict[str, Any]:
-    """JSON 形态(skill 的 --json 输出与 kb.py query --json 共用),随报告落盘可事后核对。"""
-    return {
-        "status": dict(result.status.__dict__),
-        "elapsed_ms": result.elapsed_ms,
-        "items": [{
-            "key": it.key, "label": it.label,
-            "clauses": [{"id": r.id, "title": r.title, "score": r.score, "source": r.source} for r in it.clauses],
-            "cases": [{"id": r.id, "title": r.title, "score": r.score, "source": r.source,
-                       "conclusion": r.meta.get("conclusion"), "action": r.sections.get("处置", ""),
-                       "superseded": list(r.meta.get("superseded") or [])} for r in it.cases],
-            "paths": [dict(p.__dict__) for p in it.paths],
-            "raws": [{"id": r.id, "title": r.title, "score": r.score} for r in it.raws],
-            "typed": [{"id": r.id, "kind": r.kind, "title": r.title, "score": r.score,
-                       "applies": r.meta.get("_applies", "")} for r in it.typed],
-            "topics": list(it.topics),
-            "notes": list(it.notes),
-        } for it in result.items],
-    }
-
-
-@dataclass(frozen=True)
-class SimpleFinding:
-    """给没有 common.finding.Finding 的 skill(如 sqltune)组装检索项用的最小形状。"""
-    code: str
-    dimension: str
-    metric: str
-    value: str
-    evidence: str
-    severity: str = ""
-    threshold: str = ""
-
-
 def section_for(findings: Sequence[Any], kb_dir: Optional[pathlib.Path] = None,
-                alias: str = "") -> Tuple[str, Dict[str, Any]]:
+                alias: str = "", env_ctx: Optional[EnvQueryContext] = None) -> Tuple[str, Dict[str, Any]]:
     """skill 脚本一行接入:返回 (markdown 小节, JSON 字典)。永不抛——知识库出任何问题都是「未接入(原因)」。
     alias:当前连接别名,用来匹配环境画像;由调用方给(诊断技能用 common.kbsection.current_alias())。
     知识库这一层不读登录会话 —— 它两个包都带,而导入环境不连库(delivery/manifest.py 的归属清单与守卫测试)。"""
     from . import render as kbrender
     try:
-        result = from_findings(findings, kb_dir=kb_dir, alias=alias)
+        result = from_findings(findings, kb_dir=kb_dir, alias=alias, env_ctx=env_ctx)
     except Exception as exc:                           # 兜底,理论上 from_findings 已不抛
         result = QueryResult(status=KbStatus(attached=False, reason=f"知识库检索异常:{exc}"))
     return kbrender.render_section(result), result_to_dict(result)
@@ -743,35 +708,57 @@ def section_for(findings: Sequence[Any], kb_dir: Optional[pathlib.Path] = None,
 
 # ---------------------------------------------------------------- entry points
 
-def finding_query_text(f: Any) -> str:
-    """Finding → 检索文本:code + 指标 + 证据 + 维度(共用 common.finding.Finding 的字段名)。"""
-    parts = [str(getattr(f, "code", "") or ""), str(getattr(f, "dimension", "") or ""),
-             str(getattr(f, "metric", "") or ""), str(getattr(f, "evidence", "") or "")]
-    return " ".join(p for p in parts if p)
-
-
-def finding_label(f: Any) -> str:
-    sev = getattr(f, "severity", None)
-    label = sev.label() if hasattr(sev, "label") else str(sev or "")
-    metric = str(getattr(f, "metric", "") or "")
-    value = str(getattr(f, "value", "") or "")
-    detail = f"{metric} = {value}" if metric and value else metric or value
-    return f"{label} {getattr(f, 'code', '')}" + (f"({detail})" if detail else "")
-
 
 def from_findings(findings: Sequence[Any], kb_dir: Optional[pathlib.Path] = None,
-                  session: Optional[KbSession] = None, alias: str = "") -> QueryResult:
+                  session: Optional[KbSession] = None, alias: str = "",
+                  env_ctx: Optional[EnvQueryContext] = None) -> QueryResult:
     """诊断 skill 的确定性入口:每条 finding 一组引用;永不抛。"""
     started = time.monotonic()
     own = session is None
     sess = session or KbSession.open(kb_dir)
-    sess.alias = alias or sess.alias
+    sess.alias = alias or (env_ctx.alias if env_ctx else "") or sess.alias
     try:
-        items = tuple(sess.search(str(getattr(f, "code", "") or f"#{i}"), finding_label(f),
-                                  finding_query_text(f), objects=(), topics=sess.topics_for_finding(f))
-                      for i, f in enumerate(findings)) if sess.attached else ()
+        if not sess.attached:
+            items: Tuple[FindingRefs, ...] = ()
+        elif env_ctx is not None:
+            items = tuple(
+                sess.search_with_env(
+                    str(getattr(f, "code", "") or f"#{i}"), finding_label(f),
+                    finding_query_text(f), env_ctx, topics=sess.topics_for_finding(f),
+                )
+                for i, f in enumerate(findings)
+            )
+        else:
+            items = tuple(sess.search(str(getattr(f, "code", "") or f"#{i}"), finding_label(f),
+                                      finding_query_text(f), objects=(), topics=sess.topics_for_finding(f))
+                          for i, f in enumerate(findings))
         status = sess.status()
     except Exception as exc:                      # 兜底:知识库任何异常都不许炸掉 skill
+        status = KbStatus(attached=False, reason=f"知识库检索异常:{exc}")
+        items = ()
+    finally:
+        if own:
+            sess.close()
+    return QueryResult(status=status, items=items, elapsed_ms=int((time.monotonic() - started) * 1000))
+
+
+def search_with_env(q_text: str, env_ctx: EnvQueryContext, *, kb_dir: Optional[pathlib.Path] = None,
+                    session: Optional[KbSession] = None, purpose: str = "triage",
+                    include_docsets: Optional[bool] = None, free_text: bool = False) -> QueryResult:
+    """环境感知前置检索顶层入口(建档 profile / 首诊 triage);永不抛。"""
+    started = time.monotonic()
+    own = session is None
+    sess = session or KbSession.open(kb_dir)
+    sess.alias = env_ctx.alias or sess.alias
+    try:
+        key = f"env:{purpose}"
+        label = (q_text or f"环境前置检索({env_ctx.version or env_ctx.system or 'default'})")[:60]
+        items = (sess.search_with_env(
+            key, label, q_text, env_ctx, purpose=purpose,
+            include_docsets=include_docsets, free_text=free_text,
+        ),) if sess.attached else ()
+        status = sess.status()
+    except Exception as exc:
         status = KbStatus(attached=False, reason=f"知识库检索异常:{exc}")
         items = ()
     finally:

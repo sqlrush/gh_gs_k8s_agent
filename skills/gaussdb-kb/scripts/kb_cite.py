@@ -12,7 +12,7 @@
 改过类型的旧 ID 记在新条目的 aliases 里,核对结果写「已改为 <新 ID>」。
 
 2026-10-26 回答模板化:引用写成「上色的句子(引用自 xxx 库 编号)」。编号照旧逐个核对;另核对括号里的库名
-与编号的类型对不对得上(写成「引用自本行规范库 RB-LCK-001」就是张冠李戴,读者会以为是规范)——只提示,不改退出码。
+与编号的类型对不对得上(写成「引用自规范库 RB-LCK-001」就是张冠李戴,读者会以为是规范)——只提示,不改退出码。
 """
 from __future__ import annotations
 
@@ -34,8 +34,7 @@ TYPED_RE = re.compile(r"(?<![A-Za-z0-9_-])(?:WK-\d{4}|PD-[A-Z][A-Z0-9]{1,9}-\d{5
                       r"|BL-[A-Z0-9_]+-[A-Z0-9_]+|EP-[A-Z0-9_]+)(?![A-Za-z0-9_])")
 
 STATUS_MARK = {"存在": "✓", "前缀匹配": "✓", "已废止": "⚠", "已退役": "⚠", "不唯一": "⚠", "未找到": "✗"}
-_LIB_RE = re.compile(r"[(（]\s*引用自\s*(%s)\s+([A-Z][^\s,，;;:：、。)）]*)" % "|".join(
-    re.escape(n) for n in sorted(citestyle.LIBRARY_NAMES, key=len, reverse=True)))
+_LIB_RE = re.compile(r"[(（]\s*引用自\s*([^()（）,，;；\n]{1,48}?)\s+([A-Z][^\s,，;:：、。)）]*)")
 
 
 class CiteCmdError(Exception):

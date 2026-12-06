@@ -136,11 +136,12 @@ def rule_docs(kb: pathlib.Path) -> List[Tuple[spg.DocRow, List[spg.ChunkRow]]]:
                 str(e.get("rationale") or ""), str(e.get("criteria") or ""),
                 " ".join(str(k) for k in keywords) if isinstance(keywords, list) else str(keywords),
             ) if s)
+            meta = {k: e[k] for k in ("severity", "verification", "versions", "action_conditions", "check", "rule")
+                    if k in e}
+            meta.update(file=str(path.relative_to(kb)), keywords=keywords)
             doc = spg.DocRow(id=f"rule:{rid}", kind="rule", title=str(e.get("rule") or rid),
                              source=str(e.get("source") or str(path.relative_to(kb))), version="",
-                             meta={"severity": e.get("severity"), "check": e.get("check"),
-                                   "file": str(path.relative_to(kb)), "keywords": keywords},
-                             content_hash=_hash(content))
+                             meta=meta, content_hash=_hash(content + json.dumps(meta, ensure_ascii=False, sort_keys=True, default=str)))
             out.append((doc, [_chunk(doc.id, 0, "条款", content,
                                      signal_tokens=kbtext.tokenize(" ".join(map(str, keywords))))]))
     return out
@@ -204,7 +205,13 @@ def case_docs(cases: Sequence[kbcases.Case], kb: pathlib.Path,
                                "confidence": c.confidence, "severity": c.severity, "engine": c.engine,
                                "objects": list(c.objects), "signals": list(c.signals), "rules": list(c.rules),
                                "primary_factor": c.primary_factor, "file": str(c.path.relative_to(kb)),
-                               "topics": list(c.topics), **_superseded_meta(info_by_case.get(c.id))},
+                               "topics": list(c.topics),
+                               "versions": list(c.versions), "compat_mode": c.compat_mode,
+                               "dominant_wait_class": c.dominant_wait_class, "onset_shape": c.onset_shape,
+                               "anti_patterns": list(c.anti_patterns),
+                               "related_runbooks": list(c.related_runbooks),
+                               "action_conditions": list(c.action_conditions), "expires_at": c.expires_at,
+                               **_superseded_meta(info_by_case.get(c.id))},
                          content_hash=c.content_hash + (f":{kbsup.info_hash(info_by_case[c.id])}"
                                                         if c.id in info_by_case else ""))
         out.append((doc, chunks))

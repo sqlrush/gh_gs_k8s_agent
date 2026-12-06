@@ -344,6 +344,9 @@ def cmd_sync_restore(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- main
 
+from common import cli as skill_cli
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kb.py",
@@ -355,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("query", help="检索:--q 自然语言,或 --from-findings findings.json")
     p.add_argument("--kb")
     p.add_argument("--q", help="问题文本")
+    skill_cli.add_branch_deadline(p)
     p.add_argument("--from-findings", help="skill 输出的 findings json 文件")
     p.add_argument("--alias", help="当前连接别名(如 og5):按它匹配环境画像,判断条目适不适用本实例")
     p.add_argument("--json", action="store_true")
@@ -405,6 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] in IMPORT_ONLY:          # 不解析参数:导入命令的参数形状本环境不认识,也不需要认识
         return cmd_import_only(argparse.Namespace())
     args = build_parser().parse_args(argv)
+    skill_cli.apply_branch_deadline(args)
     try:
         return args.func(args)
     except (KbError, kb_cite.CiteCmdError, kb_read.ReadCmdError, kbconfig.KbConfigError) as exc:

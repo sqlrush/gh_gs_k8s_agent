@@ -164,19 +164,45 @@ def case_summary(c: kbcases.Case) -> str:
     return "".join(s for s in (f"根因:{judge}" if judge else "", f";处置:{act}" if act else ""))[:200]
 
 
+def _load_superseded_map(kb: pathlib.Path) -> Dict[str, Dict[str, Any]]:
+    """从 graph/*.yaml 读取案例的处置取代状态,确保检索与证据门共用同一事实源。"""
+    from . import graphfiles as gf
+    from . import supersede as kbsup
+    if not gf.iter_graph_files(kb):
+        return {}
+    try:
+        triples, _ = gf.load_triples(kb)
+        return kbsup.superseded_info(triples)
+    except Exception as exc:                              # noqa: BLE001
+        import sys as _sys
+        print("warn: 读取知识库图边取代状态失败(%s)" % exc, file=_sys.stderr)
+        return {}
+
+
 def _case_entries(kb: pathlib.Path, topics: Sequence[kbtopics.Topic]) -> List[Entry]:
     out: List[Entry] = []
     cases, _ = kbcases.load_cases(kb)
+    sup_map = _load_superseded_map(kb)
     for c in cases:
         declared = c.topics
         text = " ".join([c.title, " ".join(c.signals), c.section("现场"), c.section("复发标志"), c.primary_factor])
         tops = declared or kbtopics.infer_topics(text, topics)
+        meta: Dict[str, Any] = {
+            "system": c.system, "signals": list(c.signals), "objects": list(c.objects),
+            "occurred_at": c.occurred_at, "conclusion": c.conclusion,
+            "versions": list(c.versions), "compat_mode": c.compat_mode,
+            "dominant_wait_class": c.dominant_wait_class, "onset_shape": c.onset_shape,
+            "anti_patterns": list(c.anti_patterns), "related_runbooks": list(c.related_runbooks),
+            "action_conditions": list(c.action_conditions), "expires_at": c.expires_at,
+            "sections": dict(c.sections),
+        }
+        if c.id in sup_map:
+            meta.update(sup_map[c.id])
         out.append(Entry(
             id=c.id, type=kbtypes.CASE, title=c.title, summary=case_summary(c),
             file=c.path.relative_to(kb).as_posix(), topics=tops, topics_inferred=not declared,
             verification=c.conclusion, source=c.source, as_of=c.occurred_at, evidence=c.evidence,
-            meta={"system": c.system, "signals": list(c.signals), "occurred_at": c.occurred_at,
-                  "sections": dict(c.sections)}))
+            meta=meta))
     return out
 
 
