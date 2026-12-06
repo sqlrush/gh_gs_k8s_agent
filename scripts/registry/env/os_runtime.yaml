@@ -1,0 +1,8 @@
+# 操作系统运行态指标:CPU、负载、IOWAIT、物理内存与换页等。在 postgres 库执行。只读。
+name: env.os_runtime
+description: 操作系统层运行状态指标(CPU、负载、物理内存等)
+readonly: true
+sql: |
+  SELECT name::text AS name, value
+    FROM dbe_perf.os_runtime
+   ORDER BY name;

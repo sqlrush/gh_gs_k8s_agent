@@ -1,7 +1,7 @@
 """下一步要查什么 —— 给**模型**执行的计划，不进用户看的报告。
 
 **为什么不能写进报告（上一版就是这么错的）。** 本 skill 的硬性要求是「最终报告 =
-`wdr.py render` 的原样输出，逐字呈现给用户」。把 `python3 ../gaussdb-explain/scripts/explain.py
+`wdr.py render` 的原样输出，逐字呈现给用户」。把 `python3 $GSDB_SKILLS_DIR/gaussdb-explain/scripts/explain.py
 --sql-id 4198238080` 写进报告，等于把一行 shell 命令贴进聊天窗口让用户自己去跑 ——
 用户要的是执行计划本身，不是取执行计划的命令。而且报告既然是「最终输出」，
 模型渲染完就收工了，那几条命令**一条都不会被执行**：两头落空。
@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import shlex
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -50,12 +51,12 @@ class Step(NamedTuple):
 _PLAN: Dict[str, Tuple[str, List[str], bool]] = {
     "WDR_TOPSQL_CPU_HEAVY": (
         "这条在真干活（CPU 占主导），要看它的执行计划慢在哪一步",
-        ["python3 ../gaussdb-explain/scripts/explain.py --sql-id {sql_id}",
-         "python3 ../gaussdb-sqltune/scripts/sqltune.py {sql_id}"],
+        ["python3 $GSDB_SKILLS_DIR/gaussdb-explain/scripts/explain.py --sql-id {sql_id}",
+         "python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py {sql_id}"],
         False),
     "WDR_TOPSQL_LOW_CPU": (
         "这条在等（CPU 近零），要查谁挡着它；**不要**去调它的执行计划",
-        ["python3 ../gaussdb-lockwait/scripts/lockwait.py"],
+        ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py"],
         True),
     # 等待类倾斜是实例级指标,要追到业务(2026-11-05:站在应用 / 运维 DBA 角度)。原先发 waitevent,
     # 它同样只到等待事件、给不出 SQL 与会话,是死胡同:元凶请求在本报告的 Top SQL 里按等待类找。
@@ -67,12 +68,12 @@ _PLAN: Dict[str, Tuple[str, List[str], bool]] = {
         "等待集中在某一类，这是实例级指标：先在本报告 Top SQL 里按等待类找元凶请求（IO → 物理读冠军；"
         "LOCK → CPU 近零而耗时高的被阻塞语句），锁类再回看这段时间谁持锁"
         "（只读已落表的活跃会话采样，最近还没落表的那段看不到，照脚本的说明写）",
-        ["python3 ../gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"],
+        ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"],
         False),
     "WDR_DBTIME_WAIT_HEAVY": (
         "时间主要花在等待上，不是 CPU 不够：先在本报告 Top SQL 里找 CPU 近零而耗时高的语句（它们在等），"
         "锁类再回看这段时间谁挡着它们（只读已落表的活跃会话采样，最近还没落表的那段看不到，照脚本的说明写）",
-        ["python3 ../gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"],
+        ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"],
         False),
     # **死锁不发 lockwait 当"看死锁对"的手段。** lockwait 是在 Python 里对
     # pg_thread_wait_status 的边做环检测 —— 它只能抓**正在发生**的环,而 og5 的
@@ -87,7 +88,7 @@ _PLAN: Dict[str, Tuple[str, List[str], bool]] = {
         False),
     "WDR_TEMP_SPILL": (
         "临时文件溢出，要定位落盘的语句：先改 SQL（加过滤、分页、用索引免大排序），确有必要时只对这条 SQL 的会话级调大 work_mem",
-        ["python3 ../gaussdb-sqltune/scripts/sqltune.py {sql_id}"],
+        ["python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py {sql_id}"],
         False),
 }
 
@@ -99,9 +100,9 @@ _LOOK_INSTEAD: Dict[str, str] = {}
 # WDR 根本不覆盖的两件事，**每次都要查**：不查就等于让用户以为已经查全了。
 _ALWAYS: List[Tuple[str, str, bool]] = [
     ("WDR 不覆盖膨胀与回收水位（死元组、autovacuum 追不追得上、回收被谁卡住）",
-     "python3 ../gaussdb-vacuum/scripts/vacuum.py", True),
+     "python3 $GSDB_SKILLS_DIR/gaussdb-vacuum/scripts/vacuum.py", True),
     ("WDR 只统计**已完成**的执行；一直没跑完的 SQL 在这里一行都没有",
-     "python3 ../gaussdb-health/scripts/health.py --include slowsql", True),
+     "python3 $GSDB_SKILLS_DIR/gaussdb-health/scripts/health.py --include slowsql", True),
 ]
 
 
@@ -224,7 +225,7 @@ _MANUAL = {
         "只在**数据库日志**里。本工具读不到日志文件（需 initial account 权限）——"
         "告诉用户：到 `$PGDATA/pg_log/` 下找本窗口时间段的日志，"
         "`grep -A 12 'deadlock detected'`，紧随其后的 DETAIL 段就是完整的环，**把结果贴回对话里**。"
-        "贴过来之后交给 `python3 ../gaussdb-lockwait/scripts/lockwait.py --deadlock-log -`"
+        "贴过来之后交给 `python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --deadlock-log -`"
         "（日志段从标准输入给，不连库），它会逐个解析出环、各自的语句与牺牲者，按模式归类并给出改法。"
         "用户贴之前，从 Top SQL 反推候选语句时**必须标明是候选、不是证据**。"),
 }
@@ -259,7 +260,7 @@ def _stale_note(stale_s: Optional[float]) -> str:
 
 # Top SQL 表里文本被截断的(2026-12-01 v1.5.6,Harbor A12:截断的文本被按列名猜成不存在的表)。
 # 证据包里已给全文的,只提醒照全文说;证据包里也放不全的,先用 gaussdb-sqlfetch 按 sql_id 取全文。
-_FETCH_CMD = "python3 ../gaussdb-sqlfetch/scripts/sqlfetch.py {sql_id}"
+_FETCH_CMD = "python3 $GSDB_SKILLS_DIR/gaussdb-sqlfetch/scripts/sqlfetch.py {sql_id}"
 _FETCH_WHY = ("Top SQL 表里这条的文本被截断、证据包里也放不全：先用 gaussdb-sqlfetch 取全文，再解释它做什么"
               "（不要按看得到的列名猜表）")
 _CUT_NOTE = ("Top SQL 表里 sql_id %s 的文本被截断，全文在证据包「表里截断了的 SQL 全文」里：照全文解释它做什么，"
@@ -274,7 +275,7 @@ def fulltext_items(cuts) -> Tuple[List[Step], List[str]]:
     return steps, ([_CUT_NOTE % "、".join(shown)] if shown else [])
 
 
-def render_step(script: str, evidence_path: str, save_error: str = "") -> str:
+def render_step(script: str, evidence_path: str, save_error: str = "", *, findings=(), overview=False) -> str:
     """区块最后一项:渲染报告的确切命令(2026-12-01 v1.5.5,Harbor 试跑缺陷 A)。
 
     生产容器禁止 shell 重定向写文件、禁止 write 工具:证据包 collect 已经存好(wdr_store),判断从标准输入给,
@@ -284,11 +285,21 @@ def render_step(script: str, evidence_path: str, save_error: str = "") -> str:
     if not evidence_path:
         return ("证据包没能存盘(%s),render 这一步跑不了:在回答里直接给出结论,并说明这次报告没能按版式渲染。"
                 % (save_error or "原因不明"))
-    return ("最后渲染报告:判断(interp JSON,字段见技能说明第 7 步)直接放进 heredoc 从标准输入传,"
-            "不写文件、不用 > 重定向:\n"
-            "python3 %s render --evidence %s --interp - <<'JSON'\n"
-            "{ …判断… }\n"
-            "JSON" % (shlex.quote(script), shlex.quote(evidence_path)))
+    metrics = []
+    entries = {}
+    for f in findings:
+        metrics.append(f"{f.code}：{f.metric} {f.value}" + (f" (SQL {f.sql_id})" if f.sql_id else ""))
+        entry = entries.setdefault((f.code, f.sql_id), {"code": f.code, "rootCause": ""})
+        if f.sql_id:
+            entry["sqlId"] = f.sql_id
+    mapping = "\n".join(metrics)
+    draft = {"summary": "", "findings": list(entries.values())}
+    output_format = " --format overview" if overview else ""
+    return ((mapping + "\n" if mapping else "") +
+            "最后渲染报告：按本窗实测填写下方 JSON。summary 写负载与业务对象，rootCause 写该指标的含义和证据边界。"
+            "有具体处置时填对应发现的 suggestions。编号已列全，无须查源码或证据文件。\n"
+            f"python3 {shlex.quote(script)} render --evidence {shlex.quote(evidence_path)}{output_format} --interp - <<'JSON'\n" +
+            json.dumps(draft, ensure_ascii=False) + "\nJSON")
 
 
 # 一项都没查到时(全挂)区块里只有这一句:不要重试、不要翻源码,照「无法查询的部分」那一句回答(2026-12-01 v1.5.5 缺陷 B)
@@ -299,6 +310,54 @@ ALL_DOWN = ("这个实例这次一项都查不了,原因见上面「无法查询
 
 def all_down_block() -> str:
     return "\n".join([BLOCK_TITLE, "", ALL_DOWN]) + "\n"
+
+
+def build_wdr_dispatch_plan(
+    steps: List[Step],
+    *,
+    session_handle: str = "",
+    env: Optional[Dict[str, str]] = None,
+):
+    """将 WDR collect 的独立后续查证步骤转为受控并行调度计划(RULINGS 第三节 WP6)。"""
+    import pathlib
+    import sys
+
+    _here = pathlib.Path(__file__).resolve()
+    for _anc in _here.parents:
+        if (_anc / "common" / "__init__.py").exists():
+            if str(_anc) not in sys.path:
+                sys.path.insert(0, str(_anc))
+            break
+    from common.triage import dispatch as tdispatch
+
+    branches: List[tdispatch.DispatchBranch] = []
+    seen_cmds: set = set()
+    for idx, st in enumerate(steps, 1):
+        cmd = st.cmd.strip()
+        if not cmd or cmd in seen_cmds:
+            continue
+        seen_cmds.add(cmd)
+        skill = "gaussdb-diagnose"
+        for cand in ("gaussdb-sqltune", "gaussdb-explain", "gaussdb-lockwait", "gaussdb-vacuum", "gaussdb-health", "gaussdb-sqlfetch"):
+            if cand in cmd:
+                skill = cand
+                break
+        if session_handle and "--session" not in cmd:
+            cmd = "%s --session %s" % (cmd, session_handle)
+        branches.append(tdispatch.DispatchBranch(
+            id="W%d" % idx,
+            hypothesis=st.why[:60],
+            skill=skill,
+            command=cmd,
+            args=(),
+            question=st.why[:80],
+            est_seconds=22.0,
+        ))
+    return tdispatch.build_dispatch_plan(
+        intent="wdr",
+        candidates=branches,
+        env=env,
+    )
 
 
 def render_plan(steps: List[Step], stale_s: Optional[float],

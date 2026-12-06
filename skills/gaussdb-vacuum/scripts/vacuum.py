@@ -214,24 +214,43 @@ def _last_autovac_display(row: dict) -> str:
 
 def _risk_table_section(rep: VacuumReport) -> str:
     risk = [t for t in rep.tables if t["hits"]]
+    obs = [t for t in rep.tables if not t["hits"] and as_float(t.get("n_dead_tup")) > 0]
+    parts: list[str] = []
     if not risk:
-        return ("## 风险表\n\n未发现死元组风险表 —— 查询正常返回，"
-                "当前没有超过阈值的表。\n")
-    rows = []
-    for t in risk:
-        name = "%s.%s" % (t.get("schema"), t.get("table"))
-        live = as_float(t.get("n_live_tup"))
-        dead = as_float(t.get("n_dead_tup"))
-        size_mb = as_float(t.get("table_bytes")) / MB
-        rows.append([
-            name, "%d" % int(live), "%d" % int(dead),
-            "%.1f%%" % _dead_ratio_pct(t), "%.0f MB" % size_mb,
-            "%.0f" % t["trigger_line"], _last_autovac_display(t),
-            "、".join(t["hits"]),
-        ])
-    return "## 风险表\n\n" + render.table(
-        ["表", "活元组", "死元组", "死元组比例", "表大小", "触发线",
-         "last_autovacuum", "命中规则"], rows)
+        parts.append("## 风险表\n\n未发现死元组风险表 —— 查询正常返回，当前没有超过阈值的表。\n")
+    else:
+        rows = []
+        for t in risk:
+            name = "%s.%s" % (t.get("schema"), t.get("table"))
+            live = as_float(t.get("n_live_tup"))
+            dead = as_float(t.get("n_dead_tup"))
+            size_mb = as_float(t.get("table_bytes")) / MB
+            rows.append([
+                name, "%d" % int(live), "%d" % int(dead),
+                "%.1f%%" % _dead_ratio_pct(t), "%.0f MB" % size_mb,
+                "%.0f" % t["trigger_line"], _last_autovac_display(t),
+                "、".join(t["hits"]),
+            ])
+        parts.append("## 风险表\n\n" + render.table(
+            ["表", "活元组", "死元组", "死元组比例", "表大小", "触发线",
+             "last_autovacuum", "命中规则"], rows))
+    if obs:
+        obs_rows = []
+        for t in obs[:5]:
+            name = "%s.%s" % (t.get("schema"), t.get("table"))
+            live = as_float(t.get("n_live_tup"))
+            dead = as_float(t.get("n_dead_tup"))
+            size_mb = as_float(t.get("table_bytes")) / MB
+            relopts = str(t.get("reloptions") or "").strip() or "沿用库默认"
+            obs_rows.append([
+                name, "%d" % int(live), "%d" % int(dead),
+                "%.2f MB" % size_mb, "%.0f" % t["trigger_line"],
+                relopts, _last_autovac_display(t),
+            ])
+        parts.append("\n### 未超触发线观察表（暂无需手工处理）\n\n" + render.table(
+            ["表", "活元组", "死元组", "表大小", "按表级参数算出的触发线",
+             "表级 reloptions", "last_autovacuum"], obs_rows))
+    return "\n".join(parts)
 
 
 def _guc_section(rep: VacuumReport) -> str:

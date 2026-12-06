@@ -143,8 +143,10 @@ def _source_text(tables: List[dict], sqls: list, sessions: list, writers: list =
             t["schema"], t["table"], i64(t["ins"]), i64(t["upd"]), i64(t["del"]), lob))
     if sqls:
         q = sqls[0]
-        parts.append("累计写入行数最多的 SQL 是 sql_id %s(%s 行,%s)" % (
-            q.get("unique_sql_id"), i64(as_int(q.get("rows_written"))), trunc(q.get("query") or "", 40)))
+        parts.append("累计写入行数最多的 SQL 是 sql_id %s（写入 %s 行，调用 %s 次，%s）。"
+                     "每个事务包含几次调用须由应用或事务级记录确认" % (
+                         q.get("unique_sql_id"), i64(as_int(q.get("rows_written"))), i64(as_int(q.get("calls"))),
+                         trunc(q.get("query") or "", 40)))
     if not parts:
         return ("尚未定位到引起它的业务:采样期间没有表级写入增量(写入可能已经停了)—— "
                 "过去一段时间的写入来源用 gaussdb-wdr 同一时段的报告看")
@@ -205,6 +207,7 @@ def collect_wal(runner, th: Thresholds, top: int) -> DimResult:
             "xlog 涨得快多半是业务写入引起的(批量写入、大字段写入、频繁小事务提交),不是数据库本身的问题。"
             "%s。处置在应用侧:批量写入分批提交、控制大字段写入(压缩、拆表、挪到文件存储)、移到业务低峰;"
             "同时由运维确认归档与磁盘余量跟得上。" % source))
-    d.headline = "xlog %.2f MB/s;%s" % (mb_s, source if tables or sqls or sessions or writers else "采样期间无表级写入")
+    d.headline = "采样 %.1f 秒，xlog %.2f MB/s；%s" % (
+        s2 - s1, mb_s, source if tables or sqls or sessions or writers else "采样期间无表级写入")
     d.raw = {"xlog_mb_s": mb_s}
     return d

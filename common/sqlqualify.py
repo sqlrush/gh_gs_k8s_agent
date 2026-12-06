@@ -27,7 +27,7 @@ _TOKEN_RE = re.compile(
   | (?P<bcomment>/\*.*?\*/)
   | (?P<str>'(?:[^']|'')*')
   | (?P<qident>"(?:[^"]|"")+")
-  | (?P<param>\{\{[^}]*\}\}|\$\d+|:[A-Za-z_]\w*|\?)
+  | (?P<param>\{\{[^}]*\}\}|\$\d+|(?<!:):[A-Za-z_]\w*|\?)
   | (?P<ident>[A-Za-z_][A-Za-z0-9_$]*)
   | (?P<num>\d+(?:\.\d+)?)
   | (?P<punct>[(),.;=<>+\-*/%|^&!~\[\]])
@@ -44,7 +44,7 @@ _TOKEN_RE_M = re.compile(
   | (?P<bcomment>/\*(?!!).*?\*/)
   | (?P<str>'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*")
   | (?P<qident>`(?:``|[^`])+`)
-  | (?P<param>\{\{[^}]*\}\}|\$\d+|:[A-Za-z_]\w*|\?)
+  | (?P<param>\{\{[^}]*\}\}|\$\d+|(?<!:):[A-Za-z_]\w*|\?)
   | (?P<ident>[A-Za-z_][A-Za-z0-9_$]*)
   | (?P<num>\d+(?:\.\d+)?)
   | (?P<punct>[(),.;=<>+\-*/%|^&!~\[\]])
@@ -84,6 +84,25 @@ def _tokens(sql: str, mysql: bool = False):
         pos = m.end()
         yield m.lastgroup, m.group(0)
     assert pos == len(sql), "tokenizer stopped early"
+
+
+def count_placeholders(sql: str, mysql: bool = False) -> int:
+    return sum(kind == "param" for kind, _ in _tokens(sql, mysql))
+
+
+def comparison_tokens(sql: str, normalize_values: bool = False, mysql: bool = False) -> tuple:
+    """用于核对历史语句。保留引号标识符、注释提示与字面值，只忽略标记之间的空白。"""
+    tokens = []
+    for kind, value in _tokens(sql.strip().rstrip(";"), mysql):
+        if kind == "ws":
+            continue
+        if normalize_values and kind in ("str", "num", "param"):
+            tokens.append("?")
+        elif kind == "ident" and not mysql:
+            tokens.append(value.lower())
+        else:
+            tokens.append(value)
+    return tuple(tokens)
 
 
 def _skip_parens(sig, j) -> int:

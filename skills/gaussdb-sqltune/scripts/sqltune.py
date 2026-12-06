@@ -37,6 +37,7 @@ from common import limits  # noqa: E402
 from common import proccall  # noqa: E402
 from common import cli  # noqa: E402
 from common import exec_db  # noqa: E402
+from common import output_split  # noqa: E402
 from common import reports  # noqa: E402
 from common.grmp.hints import ensure_hint  # noqa: E402
 from common import kernel_funcs as kf  # noqa: E402
@@ -68,6 +69,8 @@ import sqltrendmd  # noqa: E402
 
 # 代价推演。hypopg 走不通时它是唯一的定量证据来源 —— 见 _derivation_report。
 import calibrate  # noqa: E402
+from ledger_evidence import report_plan, stats_prerequisite  # noqa: E402
+from catalog import stale_limits as _stale_limits  # noqa: E402
 import catalog  # noqa: E402
 import costconst  # noqa: E402
 import derivation  # noqa: E402
@@ -117,6 +120,7 @@ class TuneResult:
     verified_indexes: list = field(default_factory=list)
     index_verify_note: str = ""
     derivation_report: str = ""
+    compact_derivation: str = ""
     # 这次做不到的事(common/limits.py 的条目),报告末尾「## 限制说明」原样列出,模型原样转达
     limits: tuple = ()
     # 运行态计划(GaussDB 私有 gs_get_explain):按 sql_id 找到正在执行的会话时才有;
@@ -189,8 +193,8 @@ def no_hypopg_note(runner) -> str:
     return _NO_HYPOPG_BODY + _HYPOPG_HINT_DIRECT
 
 
-def _derivation_report(runner, db, sql_text: str, ev) -> str:
-    """跑一遍代价推演，返回报告正文。
+def _derivation_bundle(runner, db, sql_text: str, ev) -> tuple[str, str]:
+    """跑一遍代价推演，返回 (完整正文, 紧凑摘要)。
 
     **任何一步失败都返回一段说明，不抛异常。** 推演是附加证据，拿不到不该让
     整条调优命令失败。但失败原因必须落到报告里 —— 静默省略这一节，读的人会
@@ -198,32 +202,44 @@ def _derivation_report(runner, db, sql_text: str, ev) -> str:
     """
     header = "\n## 代价推演\n\n"
     try:
-        cost = costconst.from_gucs(ev.gucs)
+        cost = costconst.from_gucs(getattr(ev, "gucs", ()))
     except costconst.MissingConstant as exc:
-        return header + "未进行：代价常数不全 —— %s\n" % exc
+        msg = header + "未进行：代价常数不全 —— %s\n" % exc
+        return msg, msg
     try:
         cat = catalog.from_evidence(ev)
     except catalog.CatalogError as exc:
-        return header + "未进行：%s\n" % exc
+        msg = header + "未进行：%s\n" % exc
+        return msg, msg
     try:
         raw = (explain_json(db, sql_text) if db is not None
                else explain_json_via_script(runner, sql_text,
                                             schema=getattr(ev, "search_path", "") or getattr(ev, "schema", "")))
         root = plantree.parse(raw)
     except Exception as exc:            # 取计划失败的形态太多，统一兜住
-        return header + "未进行：拿不到 JSON 格式的执行计划 —— %s\n" % exc
+        msg = header + "未进行：拿不到 JSON 格式的执行计划 —— %s\n" % exc
+        return msg, msg
 
     try:
         cal = calibrate.calibrate_best_variant(
             root, lambda v: resolve.make_resolver(cat, cost, v))
         verdicts = cat.freshness_report([t.name for t in ev.tables])
         proposals = _index_proposals(root, cat, cost, cal, verdicts)
-        return "\n" + derivation.render_report(cal, cost, verdicts,
-                                               proposals=proposals)
+        full = "\n" + derivation.render_report(cal, cost, verdicts, proposals=proposals)
+        compact = "\n" + derivation.render_compact_summary(cal, verdicts, proposals=proposals)
+        return full, compact
     except Exception as exc:            # noqa: BLE001 —— 推演是附加证据,任何一步失败都只落到报告
         # og5 实测:没 ANALYZE 过的表,计划里一个 Index Scan 就让 catalog.column 抛 CatalogError
         # (pg_stats 里没那一列),原先这里没兜住,整条 sqltune 命令 Traceback。
-        return header + "未进行：推演中途失败 —— %s\n" % exc
+        msg = header + "未进行：推演中途失败 —— %s\n" % exc
+        return msg, msg
+
+
+def _derivation_report(runner, db, sql_text: str, ev) -> str:
+    return _derivation_bundle(runner, db, sql_text, ev)[0]
+
+
+_DEFAULT_DERIVATION_REPORT = _derivation_report
 
 
 def _index_proposals(root, cat, cost, cal, verdicts) -> list:
@@ -358,19 +374,6 @@ def route_json(name: str, sql_id: str = "") -> dict:
     return {"routed_to": "gaussdb-proctune", "procedure": name, "sql_id": sql_id}
 
 
-def _stale_limits(ev) -> list:
-    """统计信息陈旧的表 → 限制说明里请 DBA ANALYZE(与代价推演的新鲜度判据同一套,catalog.freshness_report)。"""
-    try:
-        verdicts = catalog.from_evidence(ev).freshness_report([t.name for t in ev.tables])
-    except Exception:                    # noqa: BLE001 —— 判不出新鲜度时推演那一节会写原因,这里不重复
-        return []
-    stale = [v for v in verdicts if not v.fresh]
-    if not stale:
-        return []
-    return [("stale_stats", {"tables": "、".join(v.table for v in stale),
-                             "detail": ";".join("%s:%s" % (v.table, v.reason) for v in stale)})]
-
-
 def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
           sql_id: str = "", source: str = "", schema: str = "") -> TuneResult:
     verdict = systables.system_verdict(original_sql)
@@ -406,13 +409,17 @@ def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
 
     # 推演两条路径都跑：直连路径也要它。hypopg 只回答「加了索引之后代价多少」，
     # 回答不了「当前这个代价是怎么来的」—— 后者才是让人能复核结论的那部分。
-    deriv = _derivation_report(runner, db, sub.sql, ev)
+    if _derivation_report is _DEFAULT_DERIVATION_REPORT:
+        deriv, compact_deriv = _derivation_bundle(runner, db, sub.sql, ev)
+    else:
+        deriv, compact_deriv = _derivation_report(runner, db, sub.sql, ev), ""
     lims = (["index_measure"] if db is None and getattr(runner, "whitelist_only", False) else []) + _stale_limits(ev)
 
     return TuneResult(original_sql=original_sql, substitution=sub, evidence=ev,
                       sql_id=sql_id, source=source, schema=schema,
                       verified_indexes=verified, index_verify_note=note,
-                      derivation_report=deriv, limits=tuple(lims))
+                      derivation_report=deriv, compact_derivation=compact_deriv,
+                      limits=tuple(lims))
 
 
 def _with_note(exc: Exception, note: str) -> Exception:
@@ -542,7 +549,7 @@ def _substitution_section(sub: SubstituteResult) -> str:
     return out
 
 
-def sqltune_report(tr: TuneResult) -> str:
+def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = "") -> str:
     sb = ["# SQL Tune\n"]
     if tr.sql_id:
         sb.append(f"- SQL_ID: `{tr.sql_id}`")
@@ -560,6 +567,9 @@ def sqltune_report(tr: TuneResult) -> str:
     if len(sb) > 1:
         sb.append("")
     out = "\n".join(sb) + "\n"
+    prerequisite = stats_prerequisite(tr)
+    if prerequisite:
+        out += "## 调优前提\n\n" + prerequisite + "\n\n"
     # 回答模板第 ① 段「现状与趋势」的三节放在最前:先看这条 SQL 平时什么样、什么时候变慢的,再看计划
     out += sqltrendmd.report(_trend_of(tr))
     out += _substitution_section(tr.substitution)
@@ -596,7 +606,12 @@ def sqltune_report(tr: TuneResult) -> str:
         out += ("\n> These indexes were verified with hypothetical (virtual) indexes — "
                 "costs are real EXPLAIN comparisons, no index was actually built.\n")
 
-    if tr.derivation_report:
+    compact_deriv = getattr(tr, "compact_derivation", "")
+    if compact and compact_deriv:
+        out += compact_deriv
+        if detail_file:
+            out += f"- 完整调优与逐项代价推演报告已落盘：`{detail_file}`（需要逐项算式可用 read 工具查看或加 `--full` 重跑）\n"
+    elif tr.derivation_report:
         out += tr.derivation_report
     out += limits.section(getattr(tr, "limits", ()))
     return out
@@ -650,6 +665,7 @@ def _to_jsonable(tr: TuneResult) -> dict:
         "index_verify_note": tr.index_verify_note,
         "derivation_report": tr.derivation_report,
         "limits": limits.section(getattr(tr, "limits", ())),
+        "stats_prerequisite": stats_prerequisite(tr),
         "runtime_plan": getattr(tr, "runtime_plan", ""),
         "runtime_plan_pid": getattr(tr, "runtime_plan_pid", 0),
         "runtime_note": getattr(tr, "runtime_note", ""),
@@ -664,6 +680,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("sql_id", nargs="?", help="unique_sql_id (integer, may be negative)")
     ap.add_argument("-c", "--conn", default="", help="连接名（省略则用 gaussdb-login 建立的会话）")
     cli.add_session_arg(ap)
+    ap.add_argument("--ledger", help="将本次计划与索引实测记入同实例的主诊台账")
     ap.add_argument("--sql-stdin", action="store_true", help="read SQL text from stdin")
     ap.add_argument("--bind", action="append", default=[],
                     help="bind value for placeholder (repeatable, positional order)")
@@ -672,7 +689,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--schema", default="",
                     help="SQL 原本执行时的 schema 或搜索路径(如 'fl, public'):EXPLAIN 前先切 search_path"
                          "(表名不带 schema 时必需);按 sql_id 时默认取 statement_history 记录值,这里可以覆盖")
-    ap.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    ap.add_argument("--format", choices=["markdown", "json", "brief"], default="markdown")
+    ap.add_argument("--full", action="store_true", help="输出完整代价推演（含逐项算式），不精简")
     ap.add_argument("--timeout", type=int, default=None, help="statement timeout (s)")
     args = ap.parse_args(argv)
     cli.apply_session_arg(args)
@@ -743,11 +761,21 @@ def main(argv: Optional[list[str]] = None) -> int:
                   file=sys.stderr)
 
         payload = _to_jsonable(tr)
-        payload["conn"] = common.config.resolved_name(args.conn)   # 归实例目录、大盘显示是哪个库
+        payload["conn"] = common.config.resolved_name(args.conn)
+        report_plan(args, tr, payload)
         if args.format == "json":
             print(json.dumps(payload, ensure_ascii=False, indent=2))
-        else:
-            print(compat.report_line(runner) + sqltune_report(tr), end="")
+        elif args.format == "markdown":
+            prefix = compat.report_line(runner)
+            full_md = prefix + sqltune_report(tr)
+            if args.full or not getattr(tr, "compact_derivation", ""):
+                print(full_md, end="")
+            else:
+                key = str(tr.sql_id or payload.get("conn") or "default")
+                saved_md = output_split.persist_text_appendix(
+                    "gaussdb-sqltune", full_md, name_prefix="sqltune", instance_key=key,
+                )
+                print(prefix + sqltune_report(tr, compact=True, detail_file=str(saved_md or "")), end="")
         archive_tune(payload)
         return 0
     except ProcCallRouted as exc:
@@ -769,7 +797,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     # DBError），skill 只认这一个类型；common.DBError 仍要留着 —— 会话那条口子
     # 不经过 runner，报的还是原始的 DBError。
     # ColumnError / ParamError 刻意不接：那是脚本定义缺陷，必须响亮失败。
-    except (ValueError, KeyError, common.DBError, access.QueryError) as exc:
+    except (ValueError, KeyError, OSError, common.DBError, access.QueryError) as exc:
         conn = exec_db.routed(args.conn) if exec_db.object_missing(str(exc)) else None
         if conn is not None and has_id:
             # 目标库与取数库不同:按 SQL 历史里的真实执行计划出分析(行方「部分 SQL 无法调优」);取不到再报原因

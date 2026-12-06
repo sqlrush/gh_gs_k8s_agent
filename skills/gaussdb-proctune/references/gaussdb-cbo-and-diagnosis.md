@@ -129,7 +129,7 @@ Streaming(type: BROADCAST dop: 2/1)
 ### 3.3 `[GaussDB]` 原生索引验证手段
 
 - `gs_index_advise('<SQL>')`：GaussDB/openGauss 内置索引顾问，直接给候选索引（PG 无此函数）。
-- hypopg 假设索引：`SET enable_hypo_index=on;` + `hypopg_create_index('CREATE INDEX ...')` → 虚拟索引，只 `EXPLAIN` 估算、不真正建（毫秒级、零 WAL）。脚本的 `## Verified Index Candidates` 即基于此。
+- hypopg 假设索引：脚本的验证会话内 `enable_hypo_index=on`，随后使用 `hypopg_create_index('CREATE INDEX ...')` → 虚拟索引，只 `EXPLAIN` 估算、不真正建（毫秒级、零 WAL）。脚本的 `## Verified Index Candidates` 即基于此。
 - 索引类型：B-tree（默认）、GIN（数组/全文/JSONB）、GiST、Hash；列存表用 PSORT/min-max，不用 B-tree 点查。
 
 ---

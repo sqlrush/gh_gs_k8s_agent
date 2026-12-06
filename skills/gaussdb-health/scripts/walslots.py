@@ -124,13 +124,13 @@ def _position(c: SlotCheck) -> str:
 
 
 def _finding(c: SlotCheck, th: Thresholds) -> Optional[Finding]:
-    """保留位置有效的槽:未活跃的不看落后量就报(消费端没了,落后量现在小也会一直涨);活跃的按落后量分档。"""
+    """保留位置有效的槽按本次连接状态、WAL 位置差判级。"""
     if not c.active:
         return Finding(
             DIM_LOGS, "WAL_SLOT_INACTIVE", Severity.WARN, "复制槽 %s" % c.name,
             "未活跃，落后 " + _size(c.lag or 0), "应为活跃",
-            "pg_replication_slots.active=false,%s —— 消费端已不在,但槽仍钉住 WAL 回收,"
-            "从 restart_lsn 到现在的 WAL 都不能回收,会一直堆积直到填满磁盘。%s%s"
+            "pg_replication_slots.active=false，本次采样时没有活跃的消费连接。%s。"
+            "如果写入继续且槽的保留位置没有推进，保留的 WAL 会继续增加。%s%s"
             % (_position(c), _DISPOSAL_INACTIVE, slot_owner(c.name)))
     sev, thr = None, 0
     if (c.lag or 0) > th.slot_lag_warn:
@@ -153,6 +153,28 @@ def _row(c: SlotCheck) -> list:
         return ["复制槽 " + trunc(c.name, 20), "%s，落后 %s" % (state, _size(c.lag or 0))]
     return ["复制槽 " + trunc(c.name, 20),
             "%s，保留位置无效（%s），不保留 WAL" % ("活跃" if c.active else "未活跃", c.why_invalid)]
+
+
+def estimate_slot_risk_window(
+    lag_bytes: int,
+    wal_bytes_per_hour: float = 0.0,
+    free_disk_bytes: Optional[int] = None,
+) -> str:
+    """结合 WAL 增速与磁盘剩余空间估算复制槽风险窗口;磁盘余量未知时明确提示人工核对。"""
+    if free_disk_bytes is None or free_disk_bytes <= 0:
+        return (
+            "当前无法只读获取 OS 磁盘剩余空间（已滞后 %s），请运维结合磁盘余量与 WAL 增速核对安全窗口，"
+            "先确认下游是否仍需该槽再决定恢复消费或删除。" % _size(max(0, int(lag_bytes)))
+        )
+    if wal_bytes_per_hour <= 0:
+        return "当前剩余磁盘 %s（槽滞后 %s），WAL 增速未知，请先确认下游状态。" % (
+            _size(int(free_disk_bytes)), _size(max(0, int(lag_bytes))),
+        )
+    hours = free_disk_bytes / wal_bytes_per_hour
+    level = "紧急（<6 小时）" if hours < 6 else ("较紧（<24 小时）" if hours < 24 else "充裕（≥24 小时）")
+    return "按当前 WAL 增速（%s/h）估算剩余磁盘 %s 约可支撑 %.1f 小时（%s）；先确认下游再恢复或删除。" % (
+        _size(int(wal_bytes_per_hour)), _size(int(free_disk_bytes)), hours, level,
+    )
 
 
 def env_note(checks: List[SlotCheck]) -> str:

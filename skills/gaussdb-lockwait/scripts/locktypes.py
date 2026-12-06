@@ -32,12 +32,13 @@ _EXPLAIN = {
 
 def _transactionid(waiter_query: str) -> Tuple[str, str]:
     reason = "在等持有者的事务结束（提交或回滚）—— 等在事务号上，%s" % _NOT_TABLE
+    if not waiter_query.strip():
+        return reason, "本次只见事务号等待，缺等待方语句与同一时段的对象、元组记录。"
     if waiter_query.lstrip().upper().startswith("INSERT"):
-        detail = ("等待者在插入与持有者同一个主键 / 唯一键的值（同键插入）：要等对方提交或回滚，"
-                  "才知道这个键算不算重复；持有者的事务不结束，后来的插入就一直等")
+        scope = "是否涉及同一个主键或唯一键，须核对两边的键值、约束与同期锁记录。"
     else:
-        detail = ("持有者的事务改过 / 锁住了等待者要改的那一行（UPDATE / DELETE / SELECT … FOR UPDATE），"
-                  "它不结束，那一行就一直被占着；处置看持有者的事务为什么不结束")
+        scope = "是否等在更新语句指向的那一行，须核对双方的语句及同一时段的对象和元组记录。"
+    detail = "仅凭本次事务号记录可以定位等待的事务。" + scope + "若依据双方语句说明冲突位置，须标明是推断。"
     return reason, detail
 
 

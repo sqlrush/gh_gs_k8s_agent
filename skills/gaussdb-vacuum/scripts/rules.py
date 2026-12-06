@@ -44,10 +44,12 @@ from thresholds import Thresholds, default_thresholds  # noqa: E402
 
 __all__ = [
     "Thresholds", "default_thresholds", "trigger_line", "evaluate",
-    "judge_tables",
+    "judge_tables", "SMALL_TABLE_OBSERVE_BYTES", "is_small_table_noise",
+    "partition_table_findings",
 ]
 
 DIMENSION = "Dead Tuples"
+SMALL_TABLE_OBSERVE_BYTES = 50 * 1024 * 1024  # <50 MB 且无 xmin 阻塞的小热表降为观察项(消除小队列表误报)
 
 _GLOBAL_THRESHOLD_KEY = "autovacuum_vacuum_threshold"
 _GLOBAL_SCALE_KEY = "autovacuum_vacuum_scale_factor"
@@ -335,3 +337,47 @@ def judge_tables(tables: list, settings: dict, oldest_xmin: list,
             elif code == "R4":
                 out.append(_r4_finding(oldest_xmin))
     return out
+
+
+def is_small_table_noise(table: dict, oldest_xmin: list) -> bool:
+    """判断单表是否属于「<50 MB、未被 xmin 阻塞、未关闭 autovacuum」的小热表观察项。"""
+    if oldest_xmin or not _table_autovac_enabled(table):
+        return False
+    raw_bytes = table.get("table_bytes")
+    if is_null(raw_bytes):
+        return False
+    tbytes = as_float(raw_bytes)
+    return 0 < tbytes < SMALL_TABLE_OBSERVE_BYTES
+
+
+def partition_table_findings(tables: list, settings: dict, oldest_xmin: list, th: Thresholds):
+    """按小表规模与影响门槛将死元组结果拆分为 (需处理的 Finding 列表, 观察项列表)。"""
+    actionable: list = []
+    observations: list = []
+    for table in tables:
+        hits = evaluate(table, settings, oldest_xmin, th)
+        if not hits:
+            continue
+        reltuples = table.get("reltuples", table.get("n_live_tup", 0))
+        trigger = trigger_line(reltuples, settings, table.get("reloptions", ""))
+        if is_small_table_noise(table, oldest_xmin) and set(hits) <= {"R1", "R3"}:
+            tmb = as_float(table.get("table_bytes")) / (1024 * 1024)
+            observations.append({
+                "table": "%s.%s" % (table.get("schema") or "?", table.get("table") or "?"),
+                "n_dead_tup": int(as_float(table.get("n_dead_tup"))),
+                "trigger_line": int(trigger),
+                "table_mb": round(tmb, 1),
+                "note": "小表(%.1f MB < 50 MB)且未被 xmin 阻塞，暂列观察项，持续增长再处理" % tmb,
+            })
+            continue
+        note = _block_note(oldest_xmin) if "R4" in hits else ""
+        for code in hits:
+            if code == "R1":
+                actionable.append(_r1_finding(table, trigger, th, note))
+            elif code == "R2":
+                actionable.append(_r2_finding(table, note))
+            elif code == "R3":
+                actionable.append(_r3_finding(table, th, note))
+            elif code == "R4":
+                actionable.append(_r4_finding(oldest_xmin))
+    return actionable, observations

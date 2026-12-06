@@ -16,6 +16,18 @@ from .script import ScriptRecord, load_script
 DEFAULT_SUBDIR = ("scripts", "registry")
 
 
+def skill_call_sources(skills: pathlib.Path, exclude_name: str = "") -> str:
+    """同时支持源码和部署布局。仅纳入技能及其共享采集器，路由表不代表实际调用。"""
+    paths = [p for p in skills.rglob("*.py") if p.relative_to(skills).parts[0] != "common"
+             and p.name != exclude_name]
+    if (skills / "gaussdb-lockwait").is_dir() or (skills / "gaussdb-diagnose").is_dir():
+        common = skills / "common" if (skills / "common").is_dir() else skills.parent / "common"
+        collector = common / "histchain.py"
+        if collector.is_file():
+            paths.append(collector)
+    return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in paths)
+
+
 class RegistryError(Exception):
     """脚本仓库层面的错误（找不到、重名）。"""
 

@@ -1,0 +1,228 @@
+"""把相似案例和有前提的后备处置与本次直接证据关联。"""
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from datetime import date
+
+from ..kb import versions
+
+
+def root_state(item):
+    if (item.source != "triage.lock_chain" or item.metric not in ("root_waiters", "") or not item.confirmed
+            or item.kind != "measured" or not item.objects or not item.objects[0].isdecimal()
+            or not isinstance(item.value, (float, int)) or item.value <= 0):
+        return ""
+    # 仅取首诊拼出的根会话属性，避免把等待端状态或 SQL 字面量当作根的状态。
+    header = item.summary.split("挡住", 1)[0].split("持锁方语句", 1)[0]
+    state = re.search(r"\bstate=(idle in transaction|active)(?=[，,）)\s]|$)", header)
+    return state[1] if state else ""
+
+
+def current_source(row, ledger):
+    from ..evidence import kb_policy
+
+    env = re.split("[，（]", ledger.env_summary.rsplit("｜", 1)[-1], maxsplit=1)[0]
+    profile = {"product": env, "version": env.split()[-1] if env.split() else ""}
+    return (not row.get("docset") and not row.get("not_applies") and row.get("current") is not False
+            and kb_policy._applicable(row, "", date.today().isoformat())
+            and versions.judge(row, profile).state == versions.APPLICABLE)
+
+
+def _case_state(row):
+    sections = row.get("sections") if isinstance(row.get("sections"), Mapping) else {}
+    for condition in (row.get("distinguishing_evidence"), row.get("title"), row.get("historical_observation"),
+                      sections.get("现场")):
+        if not isinstance(condition, str) or not condition:
+            continue
+        idle = re.search(r"idle in transaction|事务内空闲|空闲事务", condition, re.I)
+        active = re.search(r"state\s*=\s*active|活跃事务|活跃长事务|活跃执行", condition, re.I)
+        if idle or active:
+            if idle and active or re.search(r"排除|并非|不是|不属于|无证据|未发现", condition):
+                return ""
+            return "idle in transaction" if idle else "active"
+    return ""
+
+
+def lock_comparisons(items, cases, ledger, catalog=None):
+    from ..evidence import kb_policy
+    from .candidates import _current_record
+
+    roots = [(i, root_state(i)) for i in items if i.source == "triage.lock_chain" and _current_record(i, ledger)]
+    if not roots or any(not state for _, state in roots):
+        return []
+    comparisons = []
+    for hit in cases:
+        if not isinstance(hit, Mapping) or not hit.get("id"):
+            continue
+        row = kb_policy._source(hit, catalog)
+        if (not current_source(row, ledger) or row.get("conclusion") != "已确认" or row.get("superseded")
+                or not re.search(r"持锁|阻塞|锁等待|等锁|排队", " ".join(str(row.get(k) or "") for k in
+                               ("title", "distinguishing_evidence", "historical_observation", "signals")))):
+            continue
+        expected = _case_state(row)
+        if expected and all(state != expected for _, state in roots):
+            for item, state in roots:
+                comparisons.append(dict(case_id=row["id"], evidence_id=item.id, similarity="持锁事务阻塞后续请求",
+                                        expected="state=" + expected, observed="state=" + state))
+    return comparisons
+
+
+def _selected_comparisons(judgment, ledger, catalog, roots, existing):
+    """其它先例只有在提交者选择了同对象实测反证后才作对照。"""
+    from ..evidence import kb_policy
+    from ..evidence.grounding import entries, item_text
+    from ..kb.text import normalize
+    from .candidates import _current_record
+
+    kb = judgment.kb_adoption
+    witnesses = entries(kb.rejected_precedent_evidence_ids, ledger)
+    excluded = {c["case_id"] for c in existing} | {
+        kb_policy.canonical_id(ref, ledger, catalog, "precedents") for ref in kb.matched_ids()}
+    for hit in ledger.kb_hits.get("precedents", ()):
+        if not isinstance(hit, Mapping) or not hit.get("id") or hit["id"] in excluded:
+            continue
+        case = kb_policy._source(hit, catalog)
+        if not current_source(case, ledger) or case.get("conclusion") != "已确认" or case.get("superseded"):
+            continue
+        expected = case.get("distinguishing_evidence") or case.get("title") or ""
+        for item in witnesses:
+            reason = kb.not_adopted_reason or item.summary
+            if not _current_record(item, ledger) or not kb_policy._refuted(case, [item], reason, roots):
+                continue
+            compared = _shared_symptom(case, item, roots)
+            if compared and kb_policy._contradicts(normalize(expected), normalize(item_text(item)), normalize(reason)):
+                yield dict(case_id=hit["id"], evidence_id=item.id, similarity=compared, expected=expected,
+                           observed=item.summary)
+                break
+
+
+def _shared_symptom(case, sample, roots):
+    from ..evidence import kb_policy
+
+    history = " ".join(str(case.get(k) or "") for k in ("title", "distinguishing_evidence", "historical_observation"))
+    for symptom, pattern in (("查询执行计划差异", r"扫描|执行计划|索引访问|\bscan\b"),
+                             ("事务锁等待", r"持锁|阻塞|锁等待|等锁")):
+        if re.search(pattern, history, re.I) and any(re.search(pattern, r.summary, re.I) for r in roots):
+            return symptom
+    shared = [s for s in kb_policy._parts(case.get("objects")) if s and s in sample.objects]
+    return "涉及 " + "、".join(shared) + " 的异常" if shared else ""
+
+
+_APP_FAILURE = re.compile(
+    r"(?P<condition>(?:应用(?:侧|端|方)?|连接池)[^，,。；;]{0,25}?"
+    r"(?:无响应|未响应|无法|未能|不能|失败|超时|处理不了)(?:(?![，,。；;]|由|DBA|时|才|方可).){0,24})", re.I)
+_DBA_END = re.compile(
+    r"(?:由\s*)?DBA\s*(?:经(?:过)?审批|在审批通过后|人工|手工|才可|方可|可|再|\s)*"
+    r"(?P<verb>结束|终止|断开)(?:该|对应|此|目标|持锁|根|数据库|的|\s)*(?P<object>会话|连接)?", re.I)
+_POOL_STEP = re.compile(r"[，,\s]*(?:并且?|同时|再|且|与)?(?:由)?(?:应用(?:侧|方))?(?:配合|协同)?"
+                        r"(?:(?:重置|重建|重启)(?:相应|对应|该)?连接池|连接池(?:重置|重建|重启))[。\s]*")
+
+
+def _prerequisites(terms, clause, trigger, operation):
+    prefix = clause[:trigger.start()].strip()
+    if re.fullmatch(r"(?:先(?:经|由).*(?:回收|释放|回滚).*?[，,])?(?:若|仅(?:当|在)?|只有|如果|待)?", prefix):
+        prefix = ""
+    between = clause[trigger.end():operation.start()].strip(" ，,")
+    if re.fullmatch(r"(?:时|后|才|方可|再|走|须|需|经|取得|审批|待|通过|[，,\s])*", between):
+        between = ""
+    # 保留不同条目中的维护时段、业务确认等前提，不能把复杂限制缩成「应用无响应」。
+    extra = [term for term in terms if term != clause and clause not in term]
+    return "，".join([*extra, prefix + trigger["condition"] + between])
+
+
+def _fallback_source(row):
+    from ..evidence import action_policy, kb_policy
+
+    # 历史案例里的「当时怎样处理」不是当前操作依据。只读执行条件及现行条文。
+    terms = [part.strip() for term in kb_policy._parts(row.get("action_conditions")) if isinstance(term, str)
+             for part in re.split(r"[。；;\n]", term) if part.strip()]
+    if any(kb_policy._NO_APPROVAL.search(term) or re.search(r"已获批|已取得审批|未获批|当时|免审", term) for term in terms):
+        return "", ""
+    for value in (*terms, row.get("rule", "")):
+        for clause in re.split(r"[。；;\n]", str(value or "")):
+            clause = clause.strip()
+            trigger = _APP_FAILURE.search(clause)
+            operation = _DBA_END.search(clause, trigger.end()) if trigger else None
+            if not operation or kb_policy._NO_APPROVAL.search(clause):
+                continue
+            if any(action_policy.text_operations(term) or re.search(r"\b(?:pg_|gs_|alter\b|drop\b)", term, re.I)
+                   for term in terms if term != clause):
+                continue
+            policy = clause[trigger.end():]
+            suffix = clause[operation.end():].strip(" ，,")
+            if (kb_policy._prohibition(policy) or re.search(r"拒绝|禁止|撤销|未获批|免审|不得|无需|不能由", clause)
+                    or not operation["object"] and operation["verb"] != "断开"
+                    or suffix and not _POOL_STEP.fullmatch(suffix)):
+                continue
+            return clause, _prerequisites(terms, clause, trigger, operation)
+    return "", ""
+
+
+def _absolute_ban(row, body):
+    from ..evidence import kb_policy
+
+    clauses = (*kb_policy._SPLIT.split(body), *kb_policy._parts(row.get("anti_patterns")),
+               *kb_policy._parts(row.get("action_conditions")))
+    for clause in clauses:
+        if not isinstance(clause, str) or not kb_policy._prohibition(_APP_FAILURE.sub("", clause)):
+            continue
+        if not re.search(r"结束|终止|断开|强杀|kill", clause, re.I):
+            continue
+        if re.search(r"一律|任何情况|无论|绝不", clause) or not re.search(r"首选|优先|第一选择|首要", clause):
+            return True
+    return False
+
+
+def fallback_options(item, rows):
+    """即使应用回收和授权尚未发生，也可交代规范的条件路径，不创建可执行的结束会话动作。"""
+    if not root_state(item) or any(_absolute_ban(row, body) for _, row, body in rows):
+        return []
+    options = []
+    for _, row, _ in rows:
+        source, condition = _fallback_source(row)
+        if not source:
+            continue
+        sections = row.get("sections") if isinstance(row.get("sections"), Mapping) else {}
+        outcome = str(sections.get("最终验证") or "")
+        pool, basis = "", ""
+        if re.search(r"(?:重置|重建|重启).{0,8}连接池|连接池.{0,8}(?:重置|重建|重启)", source):
+            pool = "应用侧配合重置连接池"
+            basis = "知识条文明示"
+        elif ("连接池" in source and
+              re.search(r"连接池[^。，；]{0,20}(?:取到|借出|返回|分配|发放)(?:了|的是)?(?:失效|无效)连接", outcome)
+              and not re.search(r"没有|未(?:再|曾|发现)?|不再|避免|防止", outcome.split("连接池", 1)[-1].split("连接", 1)[0])):
+            pool = "应用侧配合重置连接池中的失效连接"
+            basis = "依据旧案验证结果提出的配套建议"
+        options.append(dict(source_id=row["id"], evidence_id=item.id, target="pid=" + item.objects[0],
+                            condition=condition, executor="DBA", operation="人工结束该会话",
+                            approval="须取得针对此会话的审批", pool_action=pool, source_text=source,
+                            approval_basis="知识条目及本次处置审批要求" if re.search(r"审批|批准|授权", source) else "本次结束会话的审批要求",
+                            pool_basis=basis))
+    return options
+
+
+def knowledge_guidance(judgment, ledger, catalog=None):
+    from ..evidence import kb_policy
+    from .candidates import _current_record, _kb_rows
+
+    if judgment.status != "confirmed":
+        return {"comparisons": [], "fallbacks": []}
+    by_id = ledger.by_id()
+    witnesses = [by_id[eid] for root in judgment.confirmed_root_causes()
+                 for eid in root.confirm_check.chain_closed_ids if eid in by_id]
+    comparisons = lock_comparisons(witnesses, ledger.kb_hits.get("precedents", ()), ledger, catalog)
+    comparisons += list(_selected_comparisons(judgment, ledger, catalog, witnesses, comparisons))
+    adopted = {kb_policy.canonical_id(ref, ledger, catalog) for ref in
+               (*judgment.kb_adoption.matched_ids(), *judgment.kb_adoption.adopted_rule_ids,
+                *(a.kb_ref_id for a in judgment.actions if a.kb_ref_id))}
+    fallbacks = []
+    for root in judgment.confirmed_root_causes():
+        if not any(a.root_cause_id == root.id and a.kind == "应用侧处理" for a in judgment.actions):
+            continue
+        for eid in root.confirm_check.chain_closed_ids:
+            item = by_id.get(eid)
+            if item and root_state(item) and _current_record(item, ledger):
+                options = fallback_options(item, _kb_rows(ledger, item, catalog))
+                fallbacks.extend(option for option in options if option["source_id"] in adopted)
+    return {"comparisons": comparisons, "fallbacks": fallbacks}

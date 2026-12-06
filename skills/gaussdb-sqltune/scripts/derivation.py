@@ -253,3 +253,50 @@ def _section_verdict(calibration, freshness: Sequence,
             "把两者当成同等可靠会高估这条建议的确定性 —— 真要背书，"
             "在直连通道上用 hypopg 实测一次。\n")
     return "\n".join(out)
+
+
+def render_compact_summary(
+    calibration,
+    freshness: Sequence,
+    proposals: Optional[Sequence] = None,
+    *,
+    detail_file: str = "",
+) -> str:
+    """紧凑版代价推演摘要：保留新鲜度、校准对比表、假设索引标题与结论，省去冗长逐项算式块。"""
+    out = ["## 代价推演（摘要）\n"]
+    if not freshness:
+        out.append("- 统计新鲜度：未取到表新鲜度数据（按不通过处理）")
+    else:
+        items = []
+        for f in freshness:
+            drift = "n/a" if f.drift is None else "%.1f%%" % (f.drift * 100.0)
+            status = "通过" if f.fresh else "不通过(%s)" % f.reason
+            items.append("%s(冻结%.0f/实时%.0f页,偏离%s:%s)" % (f.table, f.relpages, f.cur_pages, drift, status))
+        out.append("- 统计新鲜度：" + "；".join(items))
+    checks = getattr(calibration, "checks", ()) or ()
+    if checks:
+        rows = []
+        for c in checks:
+            computed = "—" if c.computed_total is None else "%.2f" % c.computed_total
+            dev = "—" if c.deviation is None else "%.4f%%" % (c.deviation * 100.0)
+            status = {"matched": "吻合", "mismatched": "**超差**", "unmodeled": "未建模"}.get(c.status, c.status)
+            if c.approximate:
+                status += "（含估算）"
+            rows.append([render.truncate(c.node_type, 40), c.relation or "—", computed, "%.2f" % c.measured_total, dev, status])
+        out.append("\n" + render.table(["算子", "对象", "复算", "实测", "相对偏差", "判定"], rows).rstrip())
+    out.append("- 复算校准：%s" % calibration.summary())
+    ok, reason = may_emit_advice(calibration, freshness)
+    if not ok:
+        out.append("- 结论：**不出代价结论。** %s" % reason)
+    else:
+        out.append("- 结论：%s" % reason)
+        out.append("- %s" % COST_IS_NOT_TIME)
+        for i, p in enumerate(proposals or (), 1):
+            ratio = "n/a" if p.ratio is None else "%.2f×" % p.ratio
+            out.append("\n### 3.%d `%s`" % (i, p.ddl))
+            out.append("- 基线 %.2f → 假设 %.2f（%s，估算值；建索引前须实测）"
+                       % (p.baseline_total, p.hypothetical_total, ratio))
+    if detail_file:
+        out.append("- 完整代价推演（含代价常数与逐项算式）已落盘：`%s`（需要逐项算式可用 read 工具查看或加 `--full` 重跑）"
+                   % detail_file)
+    return "\n".join(out) + "\n"

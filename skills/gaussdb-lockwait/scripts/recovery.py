@@ -1,15 +1,7 @@
-"""快速恢复语句的生成 —— **只生成文本，绝不执行**。
+"""实时锁采样的处置说明。工具只读，先由应用负责人核对根事务。
 
-按 holder 的状态选函数，理由是这两个函数解决的不是同一件事：
-
-  active                  正在跑语句 → pg_cancel_session 取消这条语句，
-                          会话还在、事务还在，代价最小
-  idle in transaction     没在跑语句，只是攥着锁不放事务 →
-                          **cancel 对它无效**（没有语句可取消），
-                          只能 pg_terminate_session 断掉会话
-
-状态取不到时选 terminate：选错成 cancel 的后果是「命令成功了但锁还在」，
-而操作的人会以为已经处理过 —— 那比多断一个会话糟得多。
+已知状态可生成一条内部后备语句，用于核对函数名和标识。报告只给人工处置的条件。
+状态未知时只复核，不选择后备函数。
 
 两个函数都用两参数、会话感知的版本 —— pg_cancel_session(pid, sessionid) /
 pg_terminate_session(pid, sessionid)，不是单参数的 pg_cancel_backend(pid) /
@@ -23,11 +15,6 @@ pg_terminate_backend(pid)。原因不是「两参数版本更精确」这么简�
     一点）。诊断报告生成到人工执行之间有时间差，这段时间里 pid 完全可能已
     经被复用：单参数版本这时候会伤及无辜——把别人的会话/语句杀掉，而自己
     毫无察觉；两参数版本这时候只会返回 false，什么都不发生。
-
-    也正因为「失败是关闭的」，**参数顺序错了也不危险，只是这条语句失效**
-    （返回 false、无副作用），不会杀错会话——这也是本模块敢在没有把
-    pg_cancel_session 的参数顺序执行验证之前，就已经可以用它的原因：即便
-    顺序猜错，最坏后果是「语句什么都没做」而不是「杀错了人」。
 
 实测记录：
 
@@ -57,8 +44,8 @@ from dataclasses import dataclass
 
 from common.grmp.values import as_int, is_null
 
-# 这些状态下 cancel 无效，必须 terminate
-_NEEDS_TERMINATE_PREFIX = "idle in transaction"
+DBA_FALLBACK = ("只有应用侧无法处理、复核同一阻塞仍在持续、已评估回滚影响并取得针对该会话的明确授权后，"
+                "DBA 才可人工")
 
 
 @dataclass(frozen=True)
@@ -72,45 +59,31 @@ class KillStatement:
 
 
 def kill_for(holder: dict) -> KillStatement:
-    """给一个根 holder 生成恢复语句。holder 是 lockwait 的 pairs 查询返回的一行字典。"""
+    """为 pairs 采得的根会话给出核对事项及可适用的内部后备函数。"""
     state = str(holder.get("holder_state") or "").strip().lower()
     pid = as_int(holder.get("holder_pid"))
     sid = as_int(holder.get("holder_sessionid"))
 
     if state == "active":
         fn = "pg_cancel_session"
-        why = "holder 正在执行语句，取消该语句即可解堵，会话与事务保留"
-    else:
+        why = "持锁方正在执行语句。先请应用负责人核对事务归属、进度和业务影响。语句结束后，能安全提交或回滚时由原连接处理。"
+    elif state == "idle in transaction":
         fn = "pg_terminate_session"
-        if state.startswith(_NEEDS_TERMINATE_PREFIX):
-            why = ("holder 处于 %s —— 没有正在执行的语句，"
-                   "取消语句对它无效，只能断开会话" % state)
-        else:
-            why = ("holder 状态为 %r，无法确认取消语句是否有效；"
-                   "选用更强的断开会话 —— 取消失败而锁仍在，"
-                   "会让人误以为已经处理过"
-                   % (holder.get("holder_state") or ""))
+        why = "持锁方处于 idle in transaction，当前没有语句可取消。先请应用负责人核对事务归属和业务结果，由原连接决定能否安全提交或回滚。"
+    elif state == "idle in transaction (aborted)":
+        fn = "pg_terminate_session"
+        why = "持锁方处于 idle in transaction (aborted)。先请应用负责人核对事务归属，由原连接回滚已失败的事务。"
+    else:
+        fn = ""
+        why = "持锁方状态%s。请应用负责人先核实当前状态、事务归属及同一阻塞关系，再决定如何处理。" % (f"为 {state}" if state else "未取得")
 
-    sql = "SELECT %s(%d, %d);" % (fn, pid, sid)
-
+    sql = "SELECT %s(%d, %d);" % (fn, pid, sid) if fn else ""
     xact_age = holder.get("holder_xact_age_s")
-    # `or "?"` 在这里不对：0 是「事务刚开始」这个真实、有信息量的值
-    # （恰恰是 cancel 最便宜、terminate 明显过度的那种情形），
-    # 用 or 会把它和「取不到」混成一样——`0 or "?"` 求值成 "?"。
-    # 必须显式判"未知"，不能靠真值判断。
-    #
-    # **不能只判 `is None`**：这条协议把 NULL 渲染成空字符串 ""，不是
-    # Python 的 None（common/grmp/serialize.py 的 render_cell 对
-    # value is None 走 settings.null_text，默认就是空串；实测确认 og
-    # 连接用的 DirectRunner 同样如此，见 lockwait.py 的说明）。裸
-    # `is None` 在真实查询结果面前永远不会命中——被遗弃的预备/2PC 事务
-    # （这个字段存在的理由）这一行会渲染成"事务已持续  秒"，中间一段
-    # 空白，比印出字面 "None" 更容易被读的人忽略过去。改用
-    # common.grmp.values.is_null()，一次认全 "" 和 None 两种形态。
+    # 协议的 NULL 可为空字符串，数值 0 则表示刚开始。
     xact_age_display = "?" if is_null(xact_age) else xact_age
     impact = (
         "会话 %s（pid %s）/ 用户 %s / 应用 %s / 事务已持续 %s 秒；"
-        "正在执行：%s"
+        "最后可见语句：%s"
         % (sid, pid,
            holder.get("holder_user") or "?",
            holder.get("holder_app") or "?",
@@ -124,21 +97,142 @@ def kill_for(holder: dict) -> KillStatement:
     )
 
 
-# 报告与回答里只写要做的事(2026-11-04 现场要求:不出现系统 SQL);语句本身留在 KillStatement.sql,只供测试核对函数与参数
-ACTIONS = {"pg_cancel_session": "取消该会话正在执行的语句(会话与事务保留)", "pg_terminate_session": "断开该会话"}
+# 函数与 SQL 保留在原内部接口，报告只给有条件的人工备选做法。
+ACTIONS = {"pg_cancel_session": "取消该会话正在执行的语句", "pg_terminate_session": "断开该会话"}
 
 
 def render_kills(kills: list) -> str:
-    """渲染成报告里的一段。空列表要**明说**，不能返回空串。"""
+    """先呈现根事务的归属和应用处置，再给已知状态对应的人工后备条件。"""
     if not kills:
-        return ("## 快速恢复操作\n\n"
-                "无 —— 当前没有需要处理的根阻塞会话。\n")
-    out = ["## 快速恢复操作\n",
-           "> **以下操作由本 skill 给出，供人工判断后由 DBA 在数据库侧执行；本 skill 不会执行，你也不得执行。**",
-           "> 只针对**根**阻塞会话 —— 处理链条中间的会话不解堵。回答里照这样写要做的事与 pid、sessionid，**不写语句**。\n"]
+        return "## 快速恢复操作\n\n无 —— 当前没有需要处理的根阻塞会话。\n"
+    out = ["## 快速恢复操作\n", "> 本工具只读，不得执行数据库侧操作。报告不写语句。\n"]
     for k in kills:
-        out.append("- **%s**：pid %d、sessionid %d(两个号要同时对上再处理:线程池开启时 pid 会被复用)"
-                   % (ACTIONS[k.function], k.target_pid, k.target_sessionid))
-        out.append("  - 为什么这样处理：%s" % k.why)
-        out.append("  - 影响谁：%s\n" % k.impact)
+        out.append("- 根会话 pid %d、sessionid %d（两个号要同时对上，线程池可复用 pid）。" % (k.target_pid, k.target_sessionid))
+        out.append("  - " + k.impact)
+        out.append("  - " + k.why)
+        if k.function:
+            out.append("  - " + DBA_FALLBACK + ACTIONS[k.function] + "。处理后复查事务状态和阻塞链。")
     return "\n".join(out) + "\n"
+
+
+def render_roots(kills, failures, waiters, roots, buckets) -> str:
+    """并列实际的根、依赖关系和未核实项，不以已有一条完整链掩盖另一条的缺口。"""
+    return (_root_recovery(kills, failures, waiters) + _unconfirmed_recovery(roots, buckets)
+            + _dependent_recovery(roots, buckets))
+
+
+def _root_recovery(kills, kill_failures, waiters_by_holder) -> str:
+    if kills:
+        section = render_kills(kills)
+        notes = []
+        for k in kills:
+            waiters = waiters_by_holder.get(k.target_sessionid, [])
+            if waiters:
+                notes.append(
+                    "> 采样时会话 %s 挡住的等待会话为 %s。根事务结束后，复查这些等待边及其他持有者。"
+                    % (k.target_sessionid, "、".join(str(w) for w in waiters)))
+        if notes:
+            section += "\n" + "\n".join(notes)
+    else:
+        section = ("## 快速恢复操作\n\n"
+                   "> **未生成任何 恢复操作**——原因见下，不代表当前"
+                   "无需处理：\n")
+
+    if kill_failures:
+        lines = []
+        for p, reason in kill_failures:
+            h = as_int(p.get("holder_sessionid"))
+            waiters = waiters_by_holder.get(h) or [p.get("waiter_sessionid")]
+            lines.append("> - 会话 %s（挡住 %s）：%s"
+                         % (h, "、".join(str(w) for w in waiters), reason))
+        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
+        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
+        section += "\n\n" + (
+            "> **%d 个根 holder 的 恢复操作未能生成**（pid/sessionid "
+            "缺失或不是合法数字，为避免编造数据已跳过，请人工核对该会话）：\n"
+            % len(kill_failures) + "\n".join(lines))
+
+    return section
+
+
+def _unconfirmed_recovery(roots: dict, buckets: dict) -> str:
+    section = ""
+    coblocker = buckets["coblocker"]
+    if coblocker:
+        lines = []
+        for p in coblocker:
+            w = p.get("waiter_sessionid")
+            h = p.get("holder_sessionid")
+            r = roots[as_int(w)]
+            lines.append(
+                "> - 会话 %s ← %s（阻塞链数据只说会话 %s 在等会话 %s，"
+                "没有任何一条边说会话 %s 也在等会话 %s）" % (w, h, w, r, h, r))
+        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
+        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
+        section += "\n\n" + (
+            "> **%d 对阻塞关系没有被上面任何一条恢复操作覆盖 —— 这些持有者是"
+            "单独观测到的阻塞者，请逐一核实**：`lockwait.pairs`（`pg_locks`）"
+            "显示它们与等待者的锁模式确实互斥，等待者必须等它们释放；但"
+            "`lockwait.chain`（`pg_thread_wait_status`）里没有任何数据表明"
+            "它们自己在等对应的根会话 —— 那张视图每个等待者只记**一个**"
+            "阻塞者，而同一个等待者在 `pg_locks` 里可以被好几个会话同时"
+            "挡着（一条 DDL 等 AccessExclusive、被好几个 AccessShare 读者"
+            "一起挡住是最平常的现场），链路数据里只会留下其中一个。**所以"
+            "不能说处理掉根会话就顺带解决了它们**；也不给它们凭猜测生成 "
+            "恢复操作（它们自己可能同样在等别人，处理了也不解堵）。请逐条确认"
+            "这个会话在等谁、要不要单独处理：\n" % len(coblocker)
+            + "\n".join(lines))
+
+    data_gap = buckets["data_gap"]
+    if data_gap:
+        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
+        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
+        section += "\n\n" + (
+            "> **%d 对阻塞关系因阻塞链数据缺失，未能确认根 holder，"
+            "未生成对应 恢复操作**（`lockwait.pairs` 与 `lockwait.chain` "
+            "是两条独立查询，覆盖面可能不一致；不能因为 chain 没提到就"
+            "当作「不是根」处理，也不能猜它是根去给出恢复操作）：\n"
+            % len(data_gap)
+            + "\n".join(
+                "> - 会话 %s ← %s（%s %s）"
+                % (p.get("waiter_sessionid"), p.get("holder_sessionid"),
+                   p.get("locktype"), p.get("lock_object") or "")
+                for p in data_gap))
+
+    return section
+
+
+def _dependent_recovery(roots: dict, buckets: dict) -> str:
+    section = ""
+    intermediate = buckets["intermediate"]
+    if intermediate:
+        lines = []
+        for p in intermediate:
+            w = p.get("waiter_sessionid")
+            h = p.get("holder_sessionid")
+            r = roots[as_int(w)]
+            lines.append(
+                "> - 会话 %s ← %s：阻塞链数据可确认会话 %s 自己也在（传递地）"
+                "等会话 %s。根事务结束后复查这条等待边。" % (w, h, h, r))
+        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
+        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
+        section += "\n\n" + (
+            "> %d 对涉及阻塞链的中间节点。先核对所依赖的根事务，再按本次采样复查：\n" % len(intermediate)
+            + "\n".join(lines))
+
+    orphan_root = buckets["orphan_root"]
+    if orphan_root:
+        # 块之间空一行：markdown 里连续的 `>` 行会并成同一段，"已覆盖"
+        # 与"没被覆盖"两段挤在一起时，读的人很容易只看见前一句。
+        section += "\n\n" + (
+            "> **%d 对阻塞关系的根会话已被阻塞链数据确认，但该根未出现在"
+            "「阻塞明细」的持有者列里**（它可能持有的是链条上游、不在"
+            "本次 pairs 明细范围内的另一把锁），没有材料生成 恢复操作，"
+            "需人工进一步排查：\n" % len(orphan_root)
+            + "\n".join(
+                "> - 会话 %s ← %s（根是会话 %s，未出现在明细持有者列里）"
+                % (p.get("waiter_sessionid"), p.get("holder_sessionid"),
+                   roots[as_int(p.get("waiter_sessionid"))])
+                for p in orphan_root))
+
+    return section

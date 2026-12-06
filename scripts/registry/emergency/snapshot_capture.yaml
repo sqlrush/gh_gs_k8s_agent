@@ -1,0 +1,37 @@
+# 应急模式先留证:一次轻量查询保全当前全部非空闲或等锁会话、阻塞者与语句摘要。
+# 在 postgres 库执行(实例级视图)。只读。
+name: emergency.snapshot_capture
+description: 应急留证:一次抓取当前非空闲或等锁会话、等待事件、阻塞者与语句摘要
+readonly: true
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回会话条数上限
+sql: |
+  SELECT a.pid,
+         a.sessionid,
+         CASE WHEN a.client_port IS NULL THEN 0 ELSE 1 END AS client_connection,
+         COALESCE(a.datname::text, '') AS datname,
+         COALESCE(a.usename::text, '') AS usename,
+         COALESCE(a.application_name::text, '') AS app_name,
+         COALESCE(host(a.client_addr), 'local') AS client_ip,
+         COALESCE(a.state::text, '') AS state,
+         COALESCE(w.wait_status::text, '') AS wait_status,
+         COALESCE(w.wait_event::text, '') AS wait_event,
+         COALESCE(w.lockmode::text, '') AS lockmode,
+         COALESCE(w.block_sessionid, 0)::bigint AS block_sessionid,
+         COALESCE(EXTRACT(EPOCH FROM (clock_timestamp() - a.xact_start))::bigint, 0) AS xact_sec,
+         COALESCE(EXTRACT(EPOCH FROM (clock_timestamp() - a.query_start))::bigint, 0) AS query_sec,
+         COALESCE(a.unique_sql_id, 0)::bigint AS unique_sql_id,
+         substr(COALESCE(a.query, ''), 1, 160) AS query_sample
+    FROM pg_stat_activity a
+    LEFT JOIN (
+         SELECT DISTINCT ON (sessionid)
+                sessionid, wait_status, wait_event, lockmode, block_sessionid
+           FROM pg_thread_wait_status
+          ORDER BY sessionid, CASE WHEN block_sessionid IS NOT NULL THEN 0 ELSE 1 END, wait_status
+    ) w ON w.sessionid = a.sessionid
+   WHERE a.pid <> pg_backend_pid()
+     AND (a.state <> 'idle' OR w.block_sessionid IS NOT NULL)
+   ORDER BY CASE WHEN w.block_sessionid IS NOT NULL THEN 0 ELSE 1 END, xact_sec DESC, query_sec DESC
+   LIMIT {{limit}};

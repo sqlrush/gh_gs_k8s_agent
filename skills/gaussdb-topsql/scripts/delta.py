@@ -21,11 +21,9 @@
     基线由每次运行自动留下(与报告存档同一个目录),所以越跑越有用。
 
 **三件必须说清、不能静默处理的事:**
-  ① 窗口里**新出现**的语句,基线里没有它 —— 全部耗时都算进窗口(不是丢掉)。
-     这正是 gaussdb-wdr 那个内连接 bug 的教训:拿两端取交集,新上来的语句会被整批丢掉,
-     而故障期间冲高的恰恰是新上来的那批。
-  ② 累计值**变小**说明统计被清零过(`reset_unique_sql`)或实例重启过。这时相减得到的是
-     负数,毫无意义 —— 必须明说「这个窗口的增量不可用」,不能把负数或 0 当结论。
+  ① 两端都观测到同一 SQL 的累计调用及耗时才能求窗口增量。显式零起点可以证明新活动。
+     只在终点榜出现的 SQL 保留其终点累计值，单列为补查线索。
+  ② 计数倒退的 SQL 单列；须另查统计重置与实例启动记录才能确定原因。
   ③ 采样是 `ORDER BY 累计值 LIMIT n` 取回来的**前 n 条**,不是全量。一条冲高的语句,它的
      累计值里已经含了这次冲高,所以通常在前 n 条里;但理论上存在「累计很小、刚冲高一点」
      而落在 n 之外的情况。采样宽度因此要明显大于最终呈现条数(见 SAMPLE_WIDTH),
@@ -38,12 +36,19 @@ import pathlib
 import re
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+import participant_counts
 import waits
 
 
-def _int(v) -> int:
-    """中间件 / 基线里的整数可能是小数形态("3704.0"):按值截断,空当 0;非数字照旧报错(2026-11-08 行方报告 M4)。"""
-    return int(float(v)) if v not in (None, "") else 0
+def _int(v) -> Optional[int]:
+    """中间件计数可用小数形式返回（如 3704.0）；无有效读数时保留缺测。"""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError, OverflowError):
+            return None
 
 
 # 采样宽度:算增量时先取这么多条累计榜,再在它们之间算增量、重新排序。
@@ -82,12 +87,13 @@ DELTA_SORT_KEYS = ("time", "avg", "calls", "rows") + waits.SELF_KEYS
 
 class Counters(NamedTuple):
     """一条语句在某一刻的累计值。cpu_sec / io_sec 为 None = 那一刻的取数没有这两列(老白名单 / 老基线)。"""
-    calls: int
-    total_sec: float
-    rows: int
+    calls: Optional[int]
+    total_sec: Optional[float]
+    rows: Optional[int]
     query: str = ""
     cpu_sec: Optional[float] = None
     io_sec: Optional[float] = None
+    participants: Optional[tuple] = None
 
 
 class Sample(NamedTuple):
@@ -102,17 +108,30 @@ class DeltaRow(NamedTuple):
     calls: int          # 窗口内调用次数
     total_sec: float    # 窗口内总耗时
     avg_ms: float       # 窗口内平均耗时
-    rows: int           # 窗口内返回行数
-    is_new: bool        # 窗口里才出现的语句(基线里没有)
+    rows: Optional[int] # 窗口内返回行数，两端需有读数
+    is_new: bool        # 已观测到起点为零、终点有活动
     self_sec: Optional[float] = None   # 窗口内自身耗时(CPU + 数据 IO);任一端缺这两列时为 None
+
+
+class EndpointObservation(NamedTuple):
+    sql_id: str
+    query: str
+    window_status: str
+    end_calls: Optional[int]
+    end_total_sec: Optional[float]
+    end_rows: Optional[int]
+    paired_participants: int = 0
+    paired_calls: Optional[int] = None
+    paired_total_sec: Optional[float] = None
 
 
 class DeltaResult(NamedTuple):
     rows: List[DeltaRow]
     span_s: float       # 两次采样相隔多久
-    reset: bool         # 统计被清零 / 实例重启 → rows 无意义
+    reset: bool         # 至少一条语句累计计数倒退
     note: str           # 给报告照抄的一句话
     system_sql: Optional[dict] = None   # 排除内核系统 SQL 的结果(common/syssql Screening.as_dict);没筛 = None
+    endpoint_observations: Tuple[EndpointObservation, ...] = ()
 
 
 def parse_window(text: str) -> int:
@@ -205,16 +224,19 @@ def to_sample(at: str, rows) -> Sample:
         sid = str(getattr(r, "sql_id", "") or "")
         if not sid:
             continue
-        c = Counters(calls=int(getattr(r, "calls", 0) or 0),
-                     total_sec=float(getattr(r, "total_sec", 0.0) or 0.0),
-                     rows=int(getattr(r, "rows", 0) or 0),
+        c = Counters(calls=_int(getattr(r, "calls", None)),
+                     total_sec=_opt_float(getattr(r, "total_sec", None)),
+                     rows=_int(getattr(r, "rows", None)),
                      query=str(getattr(r, "query", "") or ""),
-                     cpu_sec=getattr(r, "cpu_sec", None), io_sec=getattr(r, "io_sec", None))
+                     cpu_sec=getattr(r, "cpu_sec", None), io_sec=getattr(r, "io_sec", None),
+                     participants=participant_counts.decode(getattr(r, "participants", None)))
         prev = out.get(sid)
         out[sid] = c if prev is None else Counters(
-            calls=prev.calls + c.calls, total_sec=prev.total_sec + c.total_sec,
-            rows=prev.rows + c.rows, query=prev.query or c.query,
-            cpu_sec=_add(prev.cpu_sec, c.cpu_sec), io_sec=_add(prev.io_sec, c.io_sec))
+            calls=_add(prev.calls, c.calls), total_sec=_add(prev.total_sec, c.total_sec),
+            rows=_add(prev.rows, c.rows), query=prev.query or c.query,
+            cpu_sec=_add(prev.cpu_sec, c.cpu_sec), io_sec=_add(prev.io_sec, c.io_sec),
+            participants=participant_counts.decode(prev.participants + c.participants)
+            if prev.participants and c.participants else None)
     return Sample(at=at, rows=out)
 
 
@@ -224,12 +246,13 @@ def _add(a: Optional[float], b: Optional[float]) -> Optional[float]:
 
 class _Row(NamedTuple):
     sql_id: str
-    calls: int
-    total_sec: float
-    rows: int
+    calls: Optional[int]
+    total_sec: Optional[float]
+    rows: Optional[int]
     query: str
     cpu_sec: Optional[float] = None
     io_sec: Optional[float] = None
+    participants: Optional[tuple] = None
 
 
 def _opt_float(v) -> Optional[float]:
@@ -243,43 +266,37 @@ def _opt_float(v) -> Optional[float]:
 def from_rows(at: str, rows) -> Sample:
     """取数脚本的原始行(按列名)→ 采样。topsql.top_sql 与 topsql.snap_statement 列名一致,
     两边都走这一个函数 —— 不会一边按列名、一边按位置取值。"""
-    def num(v, cast):
-        try:
-            return cast(float(v))
-        except (TypeError, ValueError):
-            return cast(0)
     return to_sample(at, [_Row(sql_id=str(r.get("unique_sql_id") or ""),
-                               calls=num(r.get("calls"), int),
-                               total_sec=num(r.get("total_sec"), float),
-                               rows=num(r.get("rows"), int),
+                               calls=_int(r.get("calls")),
+                               total_sec=_opt_float(r.get("total_sec")),
+                               rows=_int(r.get("rows")),
                                query=str(r.get("query") or ""),
                                cpu_sec=_opt_float(r.get("cpu_sec")),
-                               io_sec=_opt_float(r.get("io_sec")))
+                               io_sec=_opt_float(r.get("io_sec")), participants=r.get("participant_counters"))
                           for r in rows or []])
 
 
-def _reset_detected(before: Sample, after: Sample) -> bool:
-    """两端都在的语句里,只要有一条累计值变小,就说明统计被清零过。
-
-    判「有没有清零」只看两端都在的语句 —— 只在 after 里出现的语句本来就没有可比的前值,
-    拿它判断会把「新语句」误当成「清零」。
-    """
+def _window_rows(before: Sample, after: Sample):
+    measured, observations = [], []
     for sid, a in after.rows.items():
         b = before.rows.get(sid)
+        query = a.query or (b.query if b else "")
         if b is None:
+            observations.append(EndpointObservation(sid, query, "end_only", a.calls, a.total_sec, a.rows))
             continue
-        if a.calls < b.calls or a.total_sec < b.total_sec - 1e-6:
-            return True
-    return False
-
-
-def _self_delta(a: Counters, b: Optional[Counters]) -> Optional[float]:
-    """窗口内自身耗时。新出现的语句整条计入;任一端缺 CPU / IO 列就是未知(不当 0 —— 当 0 会把它标成全在等)。"""
-    after_self = waits.self_sec(a.cpu_sec, a.io_sec)
-    if after_self is None or b is None:
-        return after_self
-    before_self = waits.self_sec(b.cpu_sec, b.io_sec)
-    return None if before_self is None else max(0.0, after_self - before_self)
+        scope = participant_counts.compare(b.participants, a.participants)
+        change = scope.change
+        if scope.status != "measured":
+            observations.append(EndpointObservation(sid, query, scope.status, a.calls, a.total_sec, a.rows,
+                                scope.paired, change.calls if change else None,
+                                change.elapsed_us / 1e6 if change else None))
+            continue
+        if change and change.calls:
+            elapsed = change.elapsed_us / 1e6
+            new = all(m.calls == 0 and m.elapsed_us == 0 for m in b.participants)
+            measured.append(DeltaRow(sid, query, change.calls, elapsed, elapsed * 1000.0 / change.calls,
+                                     change.rows, new, change.self_us / 1e6 if change.self_us is not None else None))
+    return measured, observations
 
 
 def _self_avg_ms(r: "DeltaRow") -> float:
@@ -290,7 +307,7 @@ def _self_avg_ms(r: "DeltaRow") -> float:
 _DELTA_KEYS = {"time": lambda r: -r.total_sec,
                "avg": lambda r: -r.avg_ms,
                "calls": lambda r: -r.calls,
-               "rows": lambda r: -r.rows,
+               "rows": lambda r: (r.rows is None, -(r.rows or 0)),
                "self": lambda r: (r.self_sec is None, -(r.self_sec or 0.0)),
                "self_avg": lambda r: (r.self_sec is None, -_self_avg_ms(r))}
 
@@ -305,39 +322,23 @@ def diff(before: Sample, after: Sample, span_s: float, by: str = "time",
     if by not in DELTA_SORT_KEYS:
         raise ValueError("增量模式不支持按 %s 排序(取数脚本里没有这一列的原始值);"
                          "可用:%s" % (by, "、".join(DELTA_SORT_KEYS)))
-    if _reset_detected(before, after):
-        return DeltaResult(rows=[], span_s=span_s, reset=True,
-                           note=("两次采样之间累计值变小了 —— 统计被清零(reset_unique_sql)"
-                                 "或实例重启过。这个窗口算不出增量,**不是「没有变化」**;"
-                                 "请重新采一次,或改用 WDR 快照窗口。"))
-    out: List[DeltaRow] = []
-    for sid, a in after.rows.items():
-        b = before.rows.get(sid)
-        # 基线里没有 = 窗口内新出现的语句,全部计入(不是丢掉 —— 见模块 docstring ①)
-        d_calls = a.calls - (b.calls if b else 0)
-        d_total = a.total_sec - (b.total_sec if b else 0.0)
-        d_rows = a.rows - (b.rows if b else 0)
-        if d_calls <= 0 and d_total <= 1e-6:
-            continue                      # 这个窗口里没动过
-        avg_ms = (d_total * 1000.0 / d_calls) if d_calls > 0 else 0.0
-        out.append(DeltaRow(sql_id=sid, query=a.query or (b.query if b else ""),
-                            calls=max(0, d_calls), total_sec=max(0.0, d_total),
-                            avg_ms=avg_ms, rows=max(0, d_rows), is_new=b is None,
-                            self_sec=_self_delta(a, b)))
+    out, observations = _window_rows(before, after)
     if by in waits.SELF_KEYS and out and all(r.self_sec is None for r in out):
         raise ValueError("按自身耗时(CPU + 数据 IO)排不了:这个窗口有一端没有 CPU / 数据 IO 列 —— 起点是升级前"
                          "留下的基线,或白名单里的 topsql.top_sql / topsql.snap_statement 还没更新。"
                          "改用 --by time / avg,或等下一次采样之后再看")
     out.sort(key=_DELTA_KEYS[by])
-    note = ("窗口增量:%s 秒内的变化量(不是累计值)。窗口内新出现的语句整条计入;"
-            "增量从累计榜前 %d 条里算,极少数「累计很小、刚冲高」的语句可能不在其中。"
-            % (int(span_s), SAMPLE_WIDTH))
+    reset = any(r.window_status == "counter_decreased" for r in observations)
+    note = "窗口增量取自 %d 秒内两端均可比的 SQL，终点采样覆盖累计榜前 %d 条。" % (int(span_s), SAMPLE_WIDTH)
+    if reset:
+        note += " 部分语句累计计数倒退，原因须核对统计重置记录及实例启动时间。"
+    observations.sort(key=lambda r: (r.end_total_sec is None, -(r.end_total_sec or 0), r.sql_id))
     want = max(1, int(limit))
     if screen is None:
-        return DeltaResult(rows=out[:want], span_s=span_s, reset=False, note=note)
+        return DeltaResult(out[:want], span_s, reset, note, endpoint_observations=tuple(observations[:want]))
     screening = screen(out, want)
-    return DeltaResult(rows=list(screening.kept), span_s=span_s, reset=False, note=note,
-                       system_sql=screening.as_dict())
+    visible = screen(observations, want).kept if observations else ()
+    return DeltaResult(list(screening.kept), span_s, reset, note, screening.as_dict(), tuple(visible))
 
 
 # ---------------------------------------------------------------- 基线存取
@@ -390,6 +391,7 @@ def _sample_to_dict(s: Sample, keep_query: bool = True) -> dict:
     return {"at": s.at,
             "rows": {sid: {"calls": c.calls, "total_sec": c.total_sec, "rows": c.rows,
                            **({"query": c.query} if keep_query else {}),
+                           **({"participants": c.participants} if c.participants is not None else {}),
                            **({"cpu_sec": c.cpu_sec, "io_sec": c.io_sec} if c.cpu_sec is not None else {})}
                      for sid, c in s.rows.items()}}
 
@@ -406,12 +408,13 @@ def _sample_from_dict(d) -> Optional[Sample]:
             continue
         try:
             out[str(sid)] = Counters(calls=_int(v.get("calls")),
-                                     total_sec=float(v.get("total_sec") or 0.0),
+                                     total_sec=_opt_float(v.get("total_sec")),
                                      rows=_int(v.get("rows")),
                                      query=str(v.get("query") or ""),
                                      # 升级前留下的基线没有这两列 —— 读成 None,不是 0
                                      cpu_sec=_opt_float(v.get("cpu_sec")),
-                                     io_sec=_opt_float(v.get("io_sec")))
+                                     io_sec=_opt_float(v.get("io_sec")),
+                                     participants=participant_counts.decode(v.get("participants")))
         except (TypeError, ValueError):
             continue
     if not out:

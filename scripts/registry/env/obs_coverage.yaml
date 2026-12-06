@@ -1,0 +1,29 @@
+# 监控与观测层覆盖度检查:语句历史、落表 gs_asp 时间范围与各库统计重置/实例启动时间。
+# 必须在 postgres 库执行(statement_history 与 gs_asp 仅存于 postgres)。只读。
+name: env.obs_coverage
+description: 观测数据源覆盖度(statement_history、gs_asp 时间跨度及各库统计重置时间)
+readonly: true
+sql: |
+  SELECT 'statement_history' AS src,
+         GREATEST(
+             COALESCE((SELECT reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pg_catalog' AND c.relname = 'statement_history'), 0),
+             CASE WHEN EXISTS (SELECT 1 FROM dbe_perf.statement_history LIMIT 1) THEN 1 ELSE 0 END
+         )::bigint AS row_cnt,
+         COALESCE((SELECT to_char(start_time, 'YYYY-MM-DD HH24:MI:SS') FROM dbe_perf.statement_history ORDER BY start_time ASC LIMIT 1), '') AS earliest,
+         COALESCE((SELECT to_char(start_time, 'YYYY-MM-DD HH24:MI:SS') FROM dbe_perf.statement_history ORDER BY start_time DESC LIMIT 1), '') AS latest
+  UNION ALL
+  SELECT 'gs_asp',
+         GREATEST(
+             COALESCE((SELECT reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pg_catalog' AND c.relname = 'gs_asp'), 0),
+             CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.gs_asp LIMIT 1) THEN 1 ELSE 0 END
+         )::bigint,
+         COALESCE((SELECT to_char(sample_time, 'YYYY-MM-DD HH24:MI:SS') FROM pg_catalog.gs_asp ORDER BY sample_time ASC LIMIT 1), ''),
+         COALESCE((SELECT to_char(sample_time, 'YYYY-MM-DD HH24:MI:SS') FROM pg_catalog.gs_asp ORDER BY sample_time DESC LIMIT 1), '')
+  UNION ALL
+  SELECT concat('stats_reset:', datname::text),
+         numbackends::bigint,
+         COALESCE(to_char(stats_reset, 'YYYY-MM-DD HH24:MI:SS'), ''),
+         to_char(pg_postmaster_start_time(), 'YYYY-MM-DD HH24:MI:SS')
+    FROM pg_stat_database
+   WHERE datname NOT IN ('template0', 'template1')
+   ORDER BY 1;

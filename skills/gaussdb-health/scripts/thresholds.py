@@ -52,6 +52,7 @@ class Thresholds:
     lwlock_sessions: int = 5
     ckpt_req_notice: float = 30
     ckpt_req_warn: float = 50
+    ckpt_floor: int = 10            # checkpoint 总次数下限才判请求占比偏高(避开新启实例 0/1..4 冷启动噪声)
     # xlog 每秒生成量(WAL 维度,2026-11-05)。10 MB/s 持续一天约 840 GB 日志,已是要说一声的写入量;50 MB/s 归档与
     # 备库同步都容易跟不上。采样 5 秒:够看出当前写入速度,又不让整个巡检多等太久。
     wal_rate_notice_mb: float = 10

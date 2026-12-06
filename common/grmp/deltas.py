@@ -181,6 +181,24 @@ DELTAS: Tuple[Delta, ...] = (
               "health.wal_slots", "memanalyze.activity",
           ),
           routing=()),
+    # v1.6.0:新增 20 条只读白名单(16 条 postgres + 4 条 appbusiness),覆盖账号权限、环境深挖、
+    # 时段对比/计划漂移/风险量化、锁阻塞根线索、变更追溯与应急留证
+    Delta("scripts-delta-20261204.sql",
+          added=(
+              "change.config_diff", "change.recent_ddl", "change.recent_stats",
+              "diag.sql_baseline_compare", "diag.sql_plan_drift", "diag.table_impact",
+              "diag.wdr_wait_series", "diag.xact_rollback_risk",
+              "emergency.snapshot_capture",
+              "env.app_connections", "env.fingerprint", "env.obs_coverage",
+              "env.os_runtime", "env.scheduled_jobs", "env.top_tables",
+              "env.version_probe", "env.wdr_coverage", "env.wdr_load_series",
+              "lockwait.root_clues", "login.account_privs",
+          ),
+          changed=(
+              "explain.plan_from_history", "topsql.snap_statement", "topsql.top_sql",
+              "wdr.plan_in_window", "wdr.top_sql",
+          ),
+          routing=()),
 )
 
 

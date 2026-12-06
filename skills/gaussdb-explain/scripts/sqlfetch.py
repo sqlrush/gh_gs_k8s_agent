@@ -24,14 +24,13 @@ for parent in _HERE.parents:
         sys.path.insert(0, str(parent))
         break
 
-from common import access, sqlnotfound  # noqa: E402
+from common import access, compat, search_path, sqlnotfound, sqlqualify  # noqa: E402
+from common.sqlqualify import count_placeholders  # noqa: E402
 
 # SQL 已迁到 scripts/registry/explain/ —— 两条路径共用同一份定义
 HISTORY_SCRIPT = "explain.from_history"
 STATEMENT_SCRIPT = "explain.from_statement"
 PLAN_HISTORY_SCRIPT = "explain.plan_from_history"   # 文本归一化 / 截断时,取历史里的真实执行计划
-
-_PLACEHOLDER_RE = re.compile(r"\?|\$\d+|(?:^|[^:])(:[a-zA-Z_]\w*)")
 
 # Tokens that cannot legitimately end a complete statement — if the stored text
 # stops here, openGauss cut it off mid-statement.
@@ -54,14 +53,6 @@ class FetchResult:
     truncated_reason: str = ""
     degraded_reason: str = ""   # statement_history 不可用时退到 statement 的原因（备机 / 权限 …）
     schema_source: str = ""     # schema 从哪来:statement_history(记录值)/ user_name(按 GaussDB 默认 "$user" 推测)
-
-
-def count_placeholders(sql_text: str) -> int:
-    n = 0
-    for m in _PLACEHOLDER_RE.finditer(sql_text):
-        if m.group(1) or m.group(0).startswith("?") or m.group(0).startswith("$"):
-            n += 1
-    return n
 
 
 def looks_truncated(sql: str) -> tuple[bool, str]:
@@ -132,7 +123,7 @@ def sql_fetch(runner, raw_id: str) -> FetchResult:
         query = srows[0]["query"]
         source, schema_source = "statement", ("user_name" if schema else "")
 
-    n = count_placeholders(query)
+    n = count_placeholders(query, compat.is_mysql_like(runner))
     truncated, reason = looks_truncated(query)
     return FetchResult(sql_id=raw_id, sql=query, schema=schema or "",
                        source=source, normalized=n > 0, placeholders=n,
@@ -160,26 +151,88 @@ class HistoryPlan:
     db_time_ms: str
     rows: str
     schema: str
+    sql_id: str = ""
+    sql: str = ""
+    database: str = ""
+    elapsed_ms: str = ""
+    seq_rows: str = ""
+    random_rows: str = ""
 
 
-def history_plan(runner, sid: int):
-    """(HistoryPlan 或 None, 取不到的原因)。
+def _history_row(row, sid):
+    def field(key):
+        value = row.get(key)
+        return str(value) if value is not None else ""
 
-    L2 跟踪下 statement_history.query 是带占位符的归一化文本,EXPLAIN 不了;同一行的 query_plan
-    却是当时执行的**真实计划**(带 actual time)。2026-10-21 测试:sql_id 3091214944 有 34 次执行、
-    34 条都有计划,explain 却只读文本、遇到占位符就停下。白名单里没有这条脚本(旧版本行方)时退回原来的指路。
-    """
+    plan = field("query_plan").strip()
+    if plan.startswith("Datanode Name:"):
+        plan = plan.partition("\n")[2].strip()
+    if not plan:
+        return None
+    return HistoryPlan(plan, field("start_time"), field("db_time_ms"), field("n_returned_rows"),
+                       field("schema_name"), str(sid), field("query"), field("db_name"),
+                       field("elapsed_ms"), field("n_tuples_returned"), field("n_tuples_fetched"))
+
+
+def _history_plans(runner, sid):
     try:
         rows = runner.run(PLAN_HISTORY_SCRIPT, {"sid": int(sid)})
     except access.QueryError as exc:
-        return None, "取历史计划失败:%s" % exc
-    if not rows or not str(rows[0].get("query_plan") or "").strip():
-        return None, "SQL 历史里没有记下这条的执行计划"
-    r = rows[0]
-    plan = str(r["query_plan"]).strip("\n")
-    # 第一行是「Datanode Name: <节点名>」,不是计划的一部分
-    if plan.startswith("Datanode Name:"):
-        plan = plan.split("\n", 1)[1] if "\n" in plan else ""
-    return HistoryPlan(plan=plan.rstrip(), start_time=str(r.get("start_time") or ""),
-                       db_time_ms=str(r.get("db_time_ms") or ""), rows=str(r.get("n_returned_rows") or ""),
-                       schema=str(r.get("schema_name") or "")), ""
+        return [], "取历史计划失败:%s" % exc
+    plans = [plan for row in rows if (plan := _history_row(row, sid))]
+    return plans, "" if plans else "SQL 历史里没有记下这条的执行计划"
+
+
+def history_plan(runner, sid: int):
+    plans, note = _history_plans(runner, sid)
+    return (plans[0] if plans else None), note
+
+
+def matching_history(runner, sql, database, schema="", mysql=False):
+    """用累计统计的归一化 SQL 找编号；在同库同次历史中精确核对原文和字面值。"""
+    if not database:
+        return None, "缺少目标库名，无法核对历史执行。"
+    if count_placeholders(sql, mysql):
+        return None, "原 SQL 含占位符，无法核对这次执行的绑定值。"
+    if "\\" in sql or re.search(r"\$(?:[a-zA-Z_]\w*)?\$", sql):
+        return None, "原 SQL 含转义或美元引号，未核对历史字面值。"
+    unqualified = sqlqualify.unqualified_tables(sql, mysql)
+    if unqualified and not schema:
+        return None, "表名未限定 schema，无法核对历史执行的对象。"
+    target_path = search_path.split_search_path(schema)
+    expected = sqlqualify.comparison_tokens(sql, mysql=mysql)
+    shape = sqlqualify.comparison_tokens(sql, normalize_values=True, mysql=mysql)
+    try:
+        ranked = runner.run("topsql.top_sql", {"order": "n_calls DESC", "limit": 100})
+    except access.QueryError as exc:
+        return None, f"未取得业务语句编号：{exc}"
+    matches, notes = [], []
+    lookups = 0
+    for row in ranked:
+        preview = str(row.get("query") or "")
+        candidate = sqlqualify.comparison_tokens(preview, normalize_values=True, mysql=mysql)
+        # 榜中 SQL 最长 80 字，末标记可能被截断。这里只筛编号，后续始终核对历史全文。
+        if not candidate or (candidate != shape and
+                             not (len(preview) == 80 and len(candidate) > 1 and
+                                  candidate[:-1] == shape[:len(candidate) - 1])):
+            continue
+        sid = str(row.get("unique_sql_id") or "")
+        if not re.fullmatch(r"-?[0-9]+", sid):
+            continue
+        lookups += 1
+        if lookups > 3:
+            break
+        plans, note = _history_plans(runner, sid)
+        if note:
+            notes.append(note)
+        for plan in plans:
+            if plan.database != database:
+                continue
+            if unqualified and [part.strip('"') for part in search_path.split_search_path(plan.schema)] != target_path:
+                continue
+            if sqlqualify.comparison_tokens(plan.sql, mysql=mysql) == expected:
+                matches.append(plan)
+                break
+    if matches:
+        return max(matches, key=lambda plan: plan.start_time), ""
+    return None, (notes[0] if notes else "可读记录中未核对到同库、同一字面值的原 SQL 执行。")

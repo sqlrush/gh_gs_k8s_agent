@@ -25,6 +25,33 @@ DEFAULT_KEEP = 50
 _KEY_BAD = re.compile(r"[^A-Za-z0-9._-]")
 
 
+_METRIC_LABELS = {
+    "XACT_IDLE": "空闲事务",
+    "XACT_LONG": "长事务",
+    "LWLOCK_EVENT": "轻量锁等待",
+    "LOCK_EVENT": "锁等待",
+    "IO_EVENT": "磁盘 IO 等待",
+    "DB_TIME": "数据库总耗时",
+    "STOP_EXPLAINED": "主因已确证",
+    "STOP_DB_NORMAL": "数据库侧正常",
+    "STOP_TIME_BUDGET": "已到采集截止时间",
+    "STOP_BUDGET": "已到采集步数上限",
+    "STOP_HEALTH_NO_DRILLDOWN": "健康巡检已收敛",
+    "CPU_TIME": "处理器耗时",
+    "DATA_IO_TIME": "数据读写耗时",
+    "NET_SEND_TIME": "网络发送耗时",
+    "calls_surge": "调用量上升",
+    "per_call_slower": "单次执行变慢",
+    "new_sql": "对照窗口未执行的语句",
+}
+_METRIC_CODE = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(_METRIC_LABELS) + r")(?![A-Za-z0-9_])")
+
+
+def metric_text(value: str) -> str:
+    """将报告文字中的诊断指标换成中文；业务 SQL 和机器数据由调用方原样保留。"""
+    return _METRIC_CODE.sub(lambda m: _METRIC_LABELS[m[0]], str(value or ""))
+
+
 # 说明类字段:采集失败的原因、维度一句话、子技能报错、证据说明。只在这几类字段里隐去地址,
 # SQL 文本、表格单元格一律不动 —— 那里的 `a/b/c`、'http://x' 是用户的数据。
 _PROSE_KEYS = frozenset({"note", "headline", "error", "evidence", "reason"})

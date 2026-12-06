@@ -13,7 +13,7 @@
 | 阻塞链深 | — | > 2 | 根阻塞为 IIT 时升一档 | `LOCK_BLOCKING_CHAIN` |
 | 等待集中度（单一非空闲等待占比，且总等待 ≥ 5） | > 50% | > 75% | — | `WAIT_CONCENTRATION` |
 | LWLock 同锁等待会话数 | ≥ 5 | — | — | `LWLOCK_HOT` |
-| checkpoint_req 占比 | > 30% | > 50% | — | `CKPT_PRESSURE` |
+| checkpoint_req 占比（且总次数 ≥ 10） | > 30% | > 50% | — | `CKPT_PRESSURE` |
 | 慢 SQL avg | > 500ms（列入并 Top） | — | — | `SLOWSQL_TOP` |
 | 慢 SQL Top1 的 CPU 占比（cpu_s/total_s） | < 10% → 标"非 CPU 消耗主导" | — | — | `SLOWSQL_LOW_CPU` |
 | 执行中、还没结束的 SQL（client 会话 active 且不在等锁） | > 5min | > 30min | > 2h | `SLOWSQL_RUNNING` |

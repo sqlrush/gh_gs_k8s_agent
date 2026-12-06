@@ -1,0 +1,38 @@
+# 确证检查与处置风险量化:指定业务表的体积、扫描/写放大画像、表级 reloptions、索引数及入/出外键数。
+# 在业务库(appbusiness)执行,兼容 A 与 M/B 模式:无 ||、无 now()、名字列 ::text、输出列均安全类型。只读。
+name: diag.table_impact
+database_type: appbusiness
+description: 指定业务表的体积、读写扫描画像、表级 reloptions、索引数与外键依赖
+readonly: true
+params:
+  - key: names
+    type: STRING
+    description: 逗号分隔的表名清单,例如 orders,customers
+sql: |
+  SELECT n.nspname::text AS schema_name,
+         c.relname::text AS table_name,
+         pg_total_relation_size(c.oid)::bigint AS total_bytes,
+         pg_relation_size(c.oid)::bigint AS heap_bytes,
+         pg_indexes_size(c.oid)::bigint AS idx_bytes,
+         c.reltuples::bigint AS est_rows,
+         COALESCE(s.n_live_tup, 0)::bigint AS n_live_tup,
+         COALESCE(s.n_dead_tup, 0)::bigint AS n_dead_tup,
+         COALESCE(s.seq_scan, 0)::bigint AS seq_scan,
+         COALESCE(s.seq_tup_read, 0)::bigint AS seq_tup_read,
+         COALESCE(s.idx_scan, 0)::bigint AS idx_scan,
+         COALESCE(s.n_tup_ins, 0)::bigint AS n_tup_ins,
+         COALESCE(s.n_tup_upd, 0)::bigint AS n_tup_upd,
+         COALESCE(s.n_tup_del, 0)::bigint AS n_tup_del,
+         COALESCE(s.n_tup_hot_upd, 0)::bigint AS n_tup_hot_upd,
+         COALESCE(s.autovacuum_count, 0)::bigint AS autovac_cnt,
+         COALESCE(array_to_string(c.reloptions, ','), '') AS reloptions,
+         (SELECT count(*) FROM pg_index i WHERE i.indrelid = c.oid)::bigint AS index_cnt,
+         (SELECT count(*) FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'f')::bigint AS fk_out_cnt,
+         (SELECT count(*) FROM pg_constraint k WHERE k.confrelid = c.oid AND k.contype = 'f')::bigint AS fk_in_cnt
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+   WHERE c.relname = ANY(string_to_array('{{names}}', ','))
+     AND c.relkind IN ('r', 'p')
+     AND n.nspname NOT IN ('pg_catalog','information_schema','dbe_perf','snapshot')
+   LIMIT 100;

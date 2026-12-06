@@ -27,7 +27,9 @@ from appendix import (  # noqa: F401  (测试与旧调用方仍按 finalreport.x
     APPENDIX_PLAN_MAX, APPENDIX_SQL_MAX, _NOT_COVERED, _emit_next_steps, _emit_plan,
     _emit_quarantine_md, _emit_sql_appendix,
 )
-from mdreport import cut_fulltext, emit_markdown, split_tables
+from common.reports import metric_text
+from model import display_rows
+from mdreport import cut_fulltext, emit_markdown, emit_overview, split_tables
 from util import minutes_text, trunc
 import wdr_degrade  # 「无法查询的部分」同因合并(2026-12-01 v1.5.5 N1)
 
@@ -50,7 +52,7 @@ class _MatrixRow:
 @dataclass
 class _FindingView:
     sev: Severity
-    code: str
+    name: str
     dim: str
     evidence_line: str
     root_cause: str
@@ -100,7 +102,12 @@ class _ReportModel:
     nothing_collected: bool = False
 
 
-def format_suggestion(s: Suggestion) -> str:
+def format_suggestion(s: Suggestion, overview: bool = False) -> str:
+    if overview:
+        terms = (["需人工执行"] if s.manual else []) + ([s.risk + "风险"] if s.risk else [])
+        if s.validation and s.validation.status == "verified" and s.validation.evidence:
+            terms.append(s.validation.evidence)
+        return s.text + ("（" + "，".join(terms) + "）" if terms else "")
     out = s.text + "  风险:" + s.risk
     if s.manual:
         out += " [需人工执行]"
@@ -116,34 +123,38 @@ def default_priority(sev: Severity) -> str:
     return PRIORITIES[1] if sev >= Severity.WARN else PRIORITIES[2]
 
 
-def build_model(ev: Evidence, r: Rechecked, in_: object = None, kb_dir=None) -> _ReportModel:
+def build_model(ev: Evidence, r: Rechecked, in_: object = None, kb_dir=None, *, overview=False) -> _ReportModel:
+    labels = {f.code: metric_text(f.metric) or f.dimension for f in ev.findings}
+    def claim(text):
+        return re.sub(r"\bWDR_[A-Z_]+\b", lambda m: labels.get(m[0], "无对应实测发现"),
+                      metric_text(text))
     m = _ReportModel(conn=ev.conn, target=ev.target, window=ev.window,
-                     overall=r.overall, driver=r.driver, badge=r.badge)
+                     overall=r.overall, driver=claim(r.driver), badge=r.badge)
     for d in ev.dims:
         # 不可用的维度只写「不可用」,原因合并在「无法查询的部分」里说一次(不再每行一遍)
-        cell = d.headline if d.available else "不可用" + wdr_degrade.UNAVAILABLE_REF
+        cell = metric_text(d.headline) if d.available else "不可用" + wdr_degrade.UNAVAILABLE_REF
         m.matrix.append(_MatrixRow(d.dimension, dim_severity(d), cell))
     m.unavailable_text = wdr_degrade.unavailable_md(ev.dims)
     m.nothing_collected = wdr_degrade.nothing_collected(ev.dims)
     for a in r.anchored:
         inf = a.interp
         fv = _FindingView(
-            sev=a.ev.severity, code=a.ev.code, dim=a.ev.dimension,
-            evidence_line=f"{a.ev.metric} {a.ev.value} vs 阈值 {a.ev.threshold}（{a.ev.evidence}）",
+            sev=a.ev.severity, name=metric_text(a.ev.metric) or a.ev.dimension, dim=a.ev.dimension,
+            evidence_line=metric_text(f"{a.ev.metric} {a.ev.value} vs 阈值 {a.ev.threshold}（{a.ev.evidence}）"),
             # 引发它的语句:证据里带的优先;证据没带(死锁、等待这类库级发现)就用模型在 interp 里点名的那条
-            root_cause=a.root_cause, sql_id=getattr(a.ev, "sql_id", "") or getattr(inf, "sql_id", "") or "",
-            app_view=getattr(inf, "app_view", ""), mechanism=getattr(inf, "mechanism", ""),
+            root_cause=claim(a.root_cause), sql_id=getattr(a.ev, "sql_id", "") or getattr(inf, "sql_id", "") or "",
+            app_view=claim(getattr(inf, "app_view", "")), mechanism=claim(getattr(inf, "mechanism", "")),
             priority=getattr(inf, "priority", "") or default_priority(a.ev.severity))
         for s in a.verified:
-            fv.suggestions.append(format_suggestion(s))
+            fv.suggestions.append(format_suggestion(s, overview=overview))
         lines, dropped = kbrefs.resolve(getattr(inf, "kb_refs", []), kb_dir)
         fv.kb_lines = lines
-        m.kb_dropped.extend("%s · %s" % (a.ev.code, x) for x in dropped)
+        m.kb_dropped.extend("%s · %s" % (fv.name, x) for x in dropped)
         m.findings.append(fv)
     for f in r.missing:
-        m.missing.append(f"{f.code}（{f.severity.label()}）")
+        m.missing.append(f"{metric_text(f.metric) or f.dimension}（{f.severity.label()}）")
     for inf in r.unanchored:
-        m.unanchored.append(inf.code)
+        m.unanchored.append("解读缺少对应的实测发现")
     for a in r.anchored:
         for s in a.unverified:
             method = s.validation.method if s.validation is not None else ""
@@ -151,28 +162,39 @@ def build_model(ev: Evidence, r: Rechecked, in_: object = None, kb_dir=None) -> 
     # 全景分析：所有可用维度按自顶向下顺序铺开，每维带其 Headline。
     for d in ev.dims:
         if d.available and d.rows:
-            m.raw_tables.append(_RawTable(d.dimension, d.headline, d.headers, d.rows, getattr(d, "footer", "")))
+            m.raw_tables.append(_RawTable(d.dimension, metric_text(d.headline), d.headers, display_rows(d.dimension, d.rows), getattr(d, "footer", "")))
     m.raw_tables.sort(key=lambda t: _dim_rank(t.title))
     m.sql_texts = dict(getattr(ev, "sql_texts", {}) or {})   # SQL 附录用
     m.plans = dict(getattr(in_, "plans", {}) or {})           # 附录里的执行计划
     m.hist_plans = dict(getattr(ev, "sql_plans", {}) or {})   # 优先:窗口内的真实执行计划
-    m.summary = getattr(in_, "summary", "") or ""
-    m.load_app_view = getattr(in_, "load_app_view", "") or ""
-    m.load_mechanism = getattr(in_, "load_mechanism", "") or ""
-    m.conclusion = getattr(in_, "conclusion", "") or ""
+    m.summary = claim(getattr(in_, "summary", ""))
+    m.load_app_view = claim(getattr(in_, "load_app_view", ""))
+    m.load_mechanism = claim(getattr(in_, "load_mechanism", ""))
+    m.conclusion = claim(getattr(in_, "conclusion", ""))
     m.followups = list(getattr(in_, "followups", []) or [])
     return m
 
 
-def render_report(ev: Evidence, in_: Interp, fmt: str = "md", no_color: bool = False, kb_dir=None) -> str:
+def render_report(
+    ev: Evidence,
+    in_: Interp,
+    fmt: str = "md",
+    no_color: bool = False,
+    kb_dir=None,
+    *,
+    compact_appendix: bool = False,
+    appendix_dir=None,
+) -> str:
     """kb_dir:核对知识引用用的知识库目录;不给就按 $GSDB_KB_DIR / 安装根下的 kb/ 找。"""
-    r = recheck(ev, in_)
-    m = build_model(ev, r, in_, kb_dir if kb_dir is not None else kbrefs.default_kb_dir())
+    r = recheck(ev, in_, match_sql_id=fmt == "overview")
+    m = build_model(ev, r, in_, kb_dir if kb_dir is not None else kbrefs.default_kb_dir(), overview=fmt == "overview")
+    if fmt == "overview":
+        return emit_overview(m)
     if fmt in ("md", ""):
-        return emit_markdown(m)
+        return emit_markdown(m, compact_appendix=compact_appendix, appendix_dir=appendix_dir)
     if fmt == "ansi":
         return _emit_ansi(m, not no_color)
-    raise ValueError(f"--format {fmt!r}: must be md or ansi")
+    raise ValueError(f"--format {fmt!r}: must be md, ansi or overview")
 
 
 # ---- markdown emitter ----
@@ -231,7 +253,7 @@ def _emit_ansi(m: _ReportModel, color: bool) -> str:
 
     out += h2("② 问题与元凶") + "".join(_ansi_table(t, color) + _ansi_lines(cut_fulltext(m, t)) for t in culprit)
     for f in m.findings:
-        out += f"{sev_col(f.sev, f.sev.label())} {f.code} · {f.dim}\n"
+        out += f"{sev_col(f.sev, f.sev.label())} {f.name} · {f.dim}\n"
         out += f"  证据  {f.evidence_line}\n"
         for label, text in (("应用视角", f.app_view), ("数据库机制", f.mechanism), ("根因", f.root_cause)):
             if text:
@@ -245,7 +267,7 @@ def _emit_ansi(m: _ReportModel, color: bool) -> str:
     for p in PRIORITIES:
         for f in (x for x in m.findings if x.priority == p):
             for s in f.suggestions:
-                out += f"  {p}  {f.code}：{s}\n"
+                out += f"  {p}  {f.name}：{s}\n"
 
     out += "\n" + h2("④ 总结和结论") + "  " + (m.conclusion or "本次未给出总结。") + "\n"
     out += "".join(f"  · {q}\n" for q in m.followups)

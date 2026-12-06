@@ -48,7 +48,7 @@ from interp import load_evidence, load_interp  # noqa: E402
 from finalreport import render_report  # noqa: E402
 import followup  # noqa: E402
 from model import DIM_TOPSQL, Options  # noqa: E402
-from report import render_evidence, render_evidence_json  # noqa: E402
+from report import ranking_next_step, render_evidence, render_evidence_json, render_sql_ranking  # noqa: E402
 from snaps import InstanceUnavailable, snaps as run_snaps  # noqa: E402
 from thresholds import default_thresholds  # noqa: E402
 import wdr_degrade  # noqa: E402
@@ -96,35 +96,52 @@ def _cmd_collect(args) -> int:
         return 2
     try:
         opt = Options(begin=args.begin, end=args.end, scope=args.scope, node=args.node,
-                      top=args.top,
+                      top=args.top, focus=args.focus or "",
                       save_html=args.save_html or default_native_path(common.config.resolved_name(args.conn)),
                       thresholds=default_thresholds())
         ev = collect_evidence(runner, opt)
         ev.conn = common.config.resolved_name(args.conn)
         if args.format == "json":
             print(render_evidence_json(ev))
+        elif args.focus == "top-sql":
+            print(render_sql_ranking(ev), end="")
         else:
-            print(render_evidence(ev), end="")
+            print(render_evidence(ev, compact=not args.full), end="")
         # 2026-12-01 v1.5.5(N7):后面几行都走 stderr,「给智能体的下一步」区块要在输出最后。stdout 接到管道时
         # 有缓冲、stderr 没有 —— 不先冲掉,合并输出里那个区块会跑到证据包前面去。
         sys.stdout.flush()
-        if wdr_degrade.nothing_collected(ev.dims):
-            # 一维都没取到:证据包里只有实例级一句话,不存档、不存证据、不发下一步检查(2026-12-01 v1.5.5 缺陷 B)
-            print(followup.all_down_block(), end="", file=sys.stderr)
-            return 0
-        # 证据包自己存盘,render 按路径读 —— 模型不用重定向写文件(2026-12-01 v1.5.5 缺陷 A,见 wdr_store.py)
-        evidence_path, save_error = wdr_store.save(ev.to_dict(), ev.conn, args.begin, args.end, args.save_evidence)
-        # 存档在输出之后:大盘读 latest.json 与上一份做窗口对比;失败只 warn
-        saved = reports.archive("wdr", _archive_payload(ev, args.save_html), instance=ev.conn)
-        # 链接直接筛在**本次分析的窗口**上:用户说「生成这段时间的报告」时,
-        # 点开就该是那一段,而不是全部历史再让他自己去顶栏选一次。
-        # 快照时间形如 `2026-10-17 10:46:29`,大盘的时间段参数要 `2026-10-17T10:46`。
-        reports.announce("wdr", saved, ev.conn, span=_dash_span(ev.window))
-        _announce_followup(ev, followup.render_step(SCRIPT_PATH, evidence_path, save_error))
-        return 0
+        return _finish_collection(args, ev)
     except common.DBError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+
+
+def _finish_collection(args, ev) -> int:
+    focused = args.focus == "top-sql"
+    if wdr_degrade.nothing_collected(ev.dims):
+        # 一维都没取到:证据包里只有实例级一句话,不存档、不存证据、不发下一步检查(2026-12-01 v1.5.5 缺陷 B)
+        if focused:
+            print(ranking_next_step(ev), file=sys.stderr)
+        else:
+            print(followup.all_down_block(), end="", file=sys.stderr)
+        return 0
+    # 证据包自己存盘,render 按路径读 —— 模型不用重定向写文件(2026-12-01 v1.5.5 缺陷 A,见 wdr_store.py)
+    evidence_path, save_error = wdr_store.save(ev.to_dict(), ev.conn, args.begin, args.end, args.save_evidence)
+    # 存档在输出之后:大盘读 latest.json 与上一份做窗口对比;失败只 warn
+    saved = reports.archive("wdr", _archive_payload(ev, args.save_html), instance=ev.conn)
+    # 链接直接筛在**本次分析的窗口**上:用户说「生成这段时间的报告」时,
+    # 点开就该是那一段,而不是全部历史再让他自己去顶栏选一次。
+    # 快照时间形如 `2026-10-17 10:46:29`,大盘的时间段参数要 `2026-10-17T10:46`。
+    reports.announce("wdr", saved, ev.conn, span=_dash_span(ev.window))
+    if focused:
+        if save_error:
+            print(save_error, file=sys.stderr)
+        print(ranking_next_step(ev), file=sys.stderr)
+        return 0
+    overview = args.focus == "overview"
+    final = followup.render_step(SCRIPT_PATH, evidence_path, save_error, findings=ev.findings, overview=overview)
+    _announce_followup(ev, final, session_handle=args.session, overview=overview)
+    return 0
 
 
 def _cmd_render(args) -> int:
@@ -134,8 +151,13 @@ def _cmd_render(args) -> int:
         return 1
     try:
         ev = load_evidence(args.evidence)
+        if getattr(args, "session", "") and common.config.resolved_name("") != ev.conn:
+            raise ValueError("所选会话与 WDR 证据属于不同连接")
         in_ = load_interp(args.interp)       # `-` = 标准输入(主流程);文件路径照样能用(老流程)
-        report = render_report(ev, in_, fmt=args.format, no_color=args.no_color)
+        report = render_report(
+            ev, in_, fmt=args.format, no_color=args.no_color,
+            compact_appendix=getattr(args, "compact_appendix", False),
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -186,7 +208,7 @@ def default_native_path(instance: str, now: Optional[str] = None) -> str:
     return str(d / (reports.utc_stamp(now) + ".native.html"))
 
 
-def _announce_followup(ev, final: str = "") -> None:
+def _announce_followup(ev, final: str = "", session_handle: str = "", *, overview=False) -> None:
     """在**标准错误**给出「## 给智能体的下一步（不转述给用户）」区块,放在整个输出的最后(2026-12-01 v1.5.5 N7)。
 
     为什么走标准错误、而不是写进报告:见 `followup.py` 的模块说明。一句话是 ——
@@ -205,9 +227,21 @@ def _announce_followup(ev, final: str = "") -> None:
     # Top SQL 表里文本被截断的:先弄清这条 SQL 做什么,再去看计划(2026-12-01 v1.5.6,Harbor A12)
     cuts = wdr_topsql.cut_texts(getattr(top, "rows", []) if top else [], getattr(ev, "sql_texts", {}) or {})
     fetch_steps, cut_notes = followup.fulltext_items(cuts)
-    text = followup.render_plan(fetch_steps + steps, stale,
+    # 概览依据快照回答整个窗口的负载和风险，当前膨胀或锁链证实不了历史归因。
+    all_steps = fetch_steps if overview else fetch_steps + steps
+    plan = followup.build_wdr_dispatch_plan(all_steps, session_handle=session_handle)
+    dispatch_hint = ""
+    if plan.mode == "fanout" and len(plan.branches) >= 2:
+        dispatch_hint = (
+            "调度计划：mode=fanout（并行上限 %d，可一步并发派发 gsdb-worker 子代理执行上述 %d 个独立查证分支，每支返回 ≤1 KB JSON）"
+            % (plan.max_parallel, len(plan.branches))
+        )
+        from common.triage.dispatch import branch_command
+        dispatch_hint += "\n" + "\n".join(branch_command(br, plan) for br in plan.branches)
+    text = followup.render_plan(all_steps, stale,
                                 manual=followup.manual_notes(ev.findings),
-                                look=cut_notes + followup.look_instead_notes(ev.findings), final=final)
+                                look=cut_notes + followup.look_instead_notes(ev.findings),
+                                final=("\n".join(x for x in (dispatch_hint, final) if x)))
     if text:
         print(text, end="", file=sys.stderr)
 
@@ -267,14 +301,19 @@ def main(argv: Optional[list[str]] = None) -> int:
     pc.add_argument("--save-evidence", dest="save_evidence", default="",
                     help="证据包存到这个路径(默认自动存到状态目录的 wdr-evidence/ 下,路径在「给智能体的下一步」里给出)")
     pc.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    pc.add_argument("--full", action="store_true", help="输出全部维度完整表格（不精简无异常噪声表）")
+    pc.add_argument("--focus", choices=["top-sql", "overview"], help="生成 SQL 排名或窗口负载与风险概览，完整采集按同一窗口归档")
     pc.add_argument("--timeout", type=int, default=None)
 
     pr = sub.add_parser("render", help="render final report from evidence + interp (no DB)")
+    cli.add_session_arg(pr)
     pr.add_argument("--evidence", default="", help="证据包路径:collect 自动存的那份(路径见它的「给智能体的下一步」)")
     pr.add_argument("--interp", default="",
                     help="判断(interp JSON):`-` 从标准输入读(用 <<'JSON' … JSON 传,主流程);也可以是文件路径(老流程)")
-    pr.add_argument("--format", choices=["md", "ansi"], default="md")
+    pr.add_argument("--format", choices=["md", "ansi", "overview"], default="md")
     pr.add_argument("--no-color", dest="no_color", action="store_true", help="ansi 模式去掉颜色")
+    pr.add_argument("--compact-appendix", dest="compact_appendix", action="store_true",
+                    help="大体积全景附录落盘为 .md 文件,正文仅留摘要与路径")
     pr.add_argument("--out", default="", help="落盘到文件（默认打印到 stdout）")
 
     args = ap.parse_args(argv)

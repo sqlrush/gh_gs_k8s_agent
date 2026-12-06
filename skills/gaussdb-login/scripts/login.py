@@ -30,7 +30,7 @@ for _anc in _HERE.parents:
 
 import render  # noqa: E402
 import sessinfo  # noqa: E402
-from common import access, compat, config, session  # noqa: E402
+from common import access, compat, config, env_profile, session  # noqa: E402
 from common.config import MODE_API, MODE_GSQL, ConfigError, Connection  # noqa: E402
 from common.credential import secret_for  # noqa: E402
 from common.db import Database  # noqa: E402
@@ -192,6 +192,15 @@ def _by_skill(names: List[str]) -> str:
          for k, v in sorted(groups.items())])
 
 
+def _whitelist_summary(names: List[str]) -> str:
+    """白名单已对齐时的单行分布摘要，避免每次登录输出 2 KB+ 全量脚本表挤占小上下文。"""
+    groups: dict = {}
+    for n in names:
+        groups.setdefault(n.split(".", 1)[0], []).append(n)
+    parts = [f"{k}({len(v)})" for k, v in sorted(groups.items())]
+    return "按能力域分布：" + "、".join(parts) + "。"
+
+
 def _verify_direct(conn: Connection) -> tuple:
 
     try:
@@ -330,9 +339,9 @@ def _direct_cell(target: str, pg: str, rc: RouteCheck) -> str:
 
 def _unlisted_cell(conn: Connection, chk: DbCheck) -> str:
     others = "、".join(chk.databases) if chk.databases else "（没取到）"
-    return ("**实例库清单里没有「%s」**（实例上的库：%s），仍按「%s」登记；中间件按实例 IP 固定连库「%s」，"
-            "取数都在「%s」上执行。请用户确认库名有没有写错 —— 写错的话报告抬头会跟着错，用正确的名字重新登录即可"
-            % (conn.database, others, conn.database, chk.actual, chk.actual))
+    return (f"**实例库清单里没有「{conn.database}」**（实例上的库：{others}），本次按「{conn.database}」登记，"
+            f"实际取数库为「{chk.actual}」。若把业务显示名填进了 --database，请按用户明确给出的物理库名重新登录，"
+            "再核对该库中的查询对象。若这就是用户指定的目标库，或用户尚未给出物理库名，请用户确认库名。")
 
 
 def _routed_cell(chk: DbCheck) -> str:
@@ -395,11 +404,11 @@ def _probe_role(conn: Connection) -> str:
 
 
 def _handle_banner(handle: str, conn: Connection) -> str:
-    """句柄要写在最前面、最醒目:模型只有把它带到后续每条命令上,同沙箱多用户才不会串库。"""
+    """数据库命令需要本次句柄，本地知识检索有独立参数。"""
     return (
         "**会话句柄：`%s`**（%s / %s）\n\n"
-        "本对话之后的每条命令都带上 `--session %s`（或环境变量 `GSDB_SESSION=%s`）。"
-        "不带句柄的命令会被当作未登录拒绝；换一个对话要重新登录。\n\n"
+        "本对话的数据库命令带 `--session %s`（或环境变量 `GSDB_SESSION=%s`），换一个对话要重新登录。"
+        "本地知识库用 `kb.py show <条目编号>` 或 `kb.py query --q <问题>`，这两条命令无需会话参数。\n\n"
         % (handle, session.target_of(conn), conn.database, handle, handle))
 
 
@@ -435,9 +444,16 @@ def _whitelist_note(conn: Connection, names: List[str], body: Optional["stale.Fi
 
 def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "",
               db_note: str = "", facts: Optional["sessinfo.Facts"] = None,
-              names: Optional[List[str]] = None, wl_note: str = "") -> str:
+              names: Optional[List[str]] = None, wl_note: str = "",
+              profile: Optional["env_profile.EnvProfile"] = None,
+              profile_cached: bool = False) -> str:
     # 数据库版本、登录账号两种模式同样的两行(v1.5.9,2026-12-03 现场:问版本 / 账号时模型没处取,翻了十几轮源码)
     basics = sessinfo.rows(facts or sessinfo.Facts())
+    priv_rows = (
+        [["账号权限", profile.version_layer.privs.brief_label()]]
+        if profile is not None and profile.version_layer.privs.rolname
+        else []
+    )
     out = "# 已登录\n\n"
     if handle:
         out += _handle_banner(handle, conn)
@@ -459,7 +475,8 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
          ["验证", note],
          *([["白名单", wl_note]] if wl_note else []),
          ["主备", role or "未探测"],
-         *basics])
+         *basics,
+         *priv_rows])
     else:
          out += render.table(
         ["项", "值"],
@@ -472,7 +489,8 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
          ["驱动", conn.driver],
          ["验证", note],
          ["主备", role or "未探测"],
-         *basics])
+         *basics,
+         *priv_rows])
    
     if conn.exec_database:
         out += ROUTED_NOTE % {"target": conn.database, "exec": conn.exec_database}
@@ -490,7 +508,10 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
         try:
             names = whitelist(conn) if names is None else names
             out += "## 这个库的 SQL 白名单（%d 条）\n\n" % len(names)
-            out += _by_skill(names)
+            if wl_note:
+                out += _by_skill(names)
+            else:
+                out += _whitelist_summary(names) + "\n"
             out += ("\n> 只有清单里的脚本能执行。某个 skill 需要的脚本没注册时，"
                     "它会报「脚本 xxx 不存在」——那是发布问题，不是 skill 坏了。\n")
         except Exception as exc:
@@ -505,6 +526,8 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
     if conn.driver == "grmp":
         out += ("\n> 中间件模式下 hypopg 虚拟索引验证不可用（白名单模型没有"
                 "跨语句持久会话）。sqltune 会改用代价推演给证据。\n")
+    if profile is not None:
+        out += env_profile.format_login_summary(profile, from_cache=profile_cached)
     return out + _kb_note()
 
 
@@ -571,6 +594,28 @@ def _facts(conn: Connection, role: str, account: str, no_verify: bool) -> "sessi
                           checked_at=sessinfo.now())
 
 
+_ENV_CORE_SCRIPTS = frozenset({"env.fingerprint", "env.version_probe", "login.account_privs"})
+
+
+def _build_env_profile(
+    conn: Connection,
+    names: Optional[List[str]],
+    no_verify: bool,
+    force_refresh: bool,
+) -> Tuple[Optional["env_profile.EnvProfile"], bool]:
+    """登录成功后并发建档或按指纹复用本地缓存;任意失败不阻断登录。"""
+    if no_verify:
+        return None, False
+    if conn.driver == "grmp" and names is not None and not (set(names) & _ENV_CORE_SCRIPTS):
+        return None, False
+    try:
+        runner = access.runner_for(conn)
+        return env_profile.build_or_reuse_profile(runner, conn, force_refresh=force_refresh)
+    except Exception as exc:                      # noqa: BLE001 —— 环境建档降级不阻断登录,但显式告警
+        print("warn: 环境建档降级跳过(%s)" % exc, file=sys.stderr)
+        return None, False
+
+
 def _status(handle: str) -> int:
     """只看本对话的会话。不带句柄就是未登录——沙箱里别人的会话一个字不提(2026-09-11 行方反馈的越权)。"""
     import time
@@ -587,6 +632,9 @@ def _status(handle: str) -> int:
                          time.strftime("%m-%d %H:%M", time.localtime(info.last_used))]]))
     # 版本、账号、主备:登录时记下的,直接读,不查库(v1.5.9)
     print(sessinfo.status_table(sessinfo.load(info.handle)), end="")
+    cached = env_profile.load_profile(env_profile.instance_key_for(info.conn))
+    if cached is not None:
+        print(env_profile.format_login_summary(cached, from_cache=True), end="")
     return 0
 
 
@@ -606,6 +654,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--all", action="store_true", help="配合 --logout：运维清空沙箱里全部会话（模型不要主动用）")
     ap.add_argument("--no-verify", action="store_true",
                     help="跳过连通性验证（不建议：失败会推迟到下一个 skill）")
+    ap.add_argument("--refresh-env", action="store_true",
+                    help="强制重新采集并刷新该实例的本地环境档案缓存")
     args = ap.parse_args(argv)
 
     try:
@@ -739,10 +789,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         role = "未探测（--no-verify）" if args.no_verify else _probe_role(conn)
         facts = _facts(conn, role, account, args.no_verify)
         names, wl_note = _whitelist_check(conn, args.no_verify)
+        profile, profile_cached = _build_env_profile(conn, names, args.no_verify, args.refresh_env)
         handle = session.save(conn)
         sessinfo.save(handle, facts)
         print(_describe(conn, note, session.path_for(handle), role, handle=handle, db_note=db_note, facts=facts,
-                        names=names, wl_note=wl_note))
+                        names=names, wl_note=wl_note, profile=profile, profile_cached=profile_cached))
         return 0
 
     except ConfigError as exc:

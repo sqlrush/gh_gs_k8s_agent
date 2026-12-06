@@ -53,6 +53,8 @@ from common import limits  # noqa: E402
 from common import proc_locate  # noqa: E402
 from common import proc_source  # noqa: E402
 from common import procname  # noqa: E402
+from common import output_split  # noqa: E402
+from common.triage import dispatch as tdispatch  # noqa: E402
 from common.grmp.hints import ensure_hint  # noqa: E402
 from common.sqlrefs import extract_table_refs  # noqa: E402
 import dyncall  # noqa: E402
@@ -482,6 +484,30 @@ def _parse_bind_pairs(pairs: list[str]) -> dict:
     return m
 
 
+def build_proctune_dispatch_plan(
+    pe: ProcEvidence,
+    *,
+    session_handle: str = "",
+    env: Optional[dict] = None,
+) -> tdispatch.DispatchPlan:
+    """当存储过程含 ≥2 个独立热点嵌套 SQL 或动态子过程时生成受控并行调度计划(RULINGS 第三节 WP6)。"""
+    branches: list = []
+    sess_arg = ("--session", session_handle) if session_handle else ()
+    for idx, stmt in enumerate(pe.embedded, 1):
+        if not str(stmt.sql).lstrip().lower().startswith("select ") or len(branches) >= 3:
+            continue
+        branches.append(tdispatch.DispatchBranch(
+            id="P%d" % idx,
+            hypothesis="分析第 %d 行 %s 热点语句执行计划" % (stmt.line, stmt.kind),
+            skill="gaussdb-explain",
+            command="$GSDB_SKILLS_DIR/gaussdb-explain/scripts/explain.py",
+            args=sess_arg + ("--sql-stdin",), stdin=stmt.sql,
+            question="第 %d 行 %s 是否存在全表扫/索引缺失" % (stmt.line, stmt.kind),
+            est_seconds=22.0,
+        ))
+    return tdispatch.build_dispatch_plan(intent="proctune", candidates=branches, env=env)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="proctune.py",
                                  description="Stored-procedure analysis & cursor SELECT tuning")
@@ -492,6 +518,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     pc.add_argument("-c", "--conn", default="")
     cli.add_session_arg(pc)
     pc.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    pc.add_argument("--summary", action="store_true", help="将全量证据落盘并在 stdout 输出 ≤2 KB 摘要")
     pc.add_argument("--timeout", type=int, default=None)
 
     pt = sub.add_parser("tune-cursor", help="tune read-only cursor SELECTs")
@@ -540,7 +567,24 @@ def main(argv: Optional[list[str]] = None) -> int:
                 else access.DEFAULT_SKILL_TIMEOUT_SECONDS)
         if args.cmd == "collect":
             pe = proc_collect(runner, args.proc)
-            out = _collect_json(pe) if args.format == "json" else compat.report_line(runner) + proc_collect_report(pe)
+            if args.format == "json":
+                out = _collect_json(pe)
+            else:
+                full_md = compat.report_line(runner) + proc_collect_report(pe)
+                if getattr(args, "summary", False):
+                    plan = build_proctune_dispatch_plan(pe, session_handle=args.session)
+                    if plan.mode == "fanout":
+                        tasks = [tdispatch.branch_command(br, plan) for br in plan.branches]
+                        full_md = "调度计划：mode=fanout\n" + "\n".join(tasks) + "\n" + full_md
+                    detail = {"proc": args.proc, "markdown": full_md, "dispatch_plan": plan.to_dict()}
+                    summary = full_md
+                    if pe.dynamic and not pe.embedded and all(f.kind == "dynamic_sql" for f in pe.structure):
+                        summary = (f"# 过程 {_proc_name(pe.proc)}\n"
+                                   + dyncall.ask_section(pe.dynamic)
+                                   + "\n本轮到此。用户已给出慢调用取值时，直接查对应目标；缺少时，把上面的问题和取值转给用户。")
+                    out = output_split.emit_split("gaussdb-proctune", summary, detail).summary
+                else:
+                    out = full_md
         else:
             tr = tune_cursors(runner, db, args.proc, args.cursor, binds)
             out = _tune_json(tr) if args.format == "json" else compat.report_line(runner) + cursor_tune_report(tr)

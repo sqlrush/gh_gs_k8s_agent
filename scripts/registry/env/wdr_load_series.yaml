@@ -1,0 +1,45 @@
+# 按 WDR 快照序列拉取时间模型与库级计数走势,用于基线构建、发作形状识别与时段对比。
+# 必须在 postgres 库执行(snapshot schema 仅存于 postgres)。只读。
+name: env.wdr_load_series
+description: 按 WDR 快照序列拉取时间模型与库级计数负载走势
+readonly: true
+params:
+  - key: begin_snap
+    type: INTEGER
+    description: 起始快照编号(snapshot_id)
+  - key: end_snap
+    type: INTEGER
+    description: 结束快照编号(snapshot_id)
+sql: |
+  SELECT s.snapshot_id,
+         to_char(s.start_ts, 'YYYY-MM-DD HH24:MI:SS') AS start_ts,
+         to_char(s.end_ts, 'YYYY-MM-DD HH24:MI:SS') AS end_ts,
+         max(CASE WHEN t.snap_stat_name = 'DB_TIME' THEN t.snap_value END)::bigint AS db_time,
+         max(CASE WHEN t.snap_stat_name = 'CPU_TIME' THEN t.snap_value END)::bigint AS cpu_time,
+         max(CASE WHEN t.snap_stat_name = 'DATA_IO_TIME' THEN t.snap_value END)::bigint AS data_io_time,
+         max(CASE WHEN t.snap_stat_name = 'NET_SEND_TIME' THEN t.snap_value END)::bigint AS net_send_time,
+         d.xact_commit::bigint AS xact_commit,
+         d.xact_rollback::bigint AS xact_rollback,
+         d.blks_read::bigint AS blks_read,
+         d.blks_hit::bigint AS blks_hit,
+         d.temp_bytes::bigint AS temp_bytes,
+         d.deadlocks::bigint AS deadlocks
+    FROM snapshot.snapshot s
+    LEFT JOIN snapshot.snap_global_instance_time t
+      ON t.snapshot_id = s.snapshot_id AND t.snapshot_id BETWEEN {{begin_snap}} AND {{end_snap}}
+    LEFT JOIN (
+         SELECT snapshot_id,
+                sum(snap_xact_commit) AS xact_commit,
+                sum(snap_xact_rollback) AS xact_rollback,
+                sum(snap_blks_read) AS blks_read,
+                sum(snap_blks_hit) AS blks_hit,
+                sum(snap_temp_bytes) AS temp_bytes,
+                sum(snap_deadlocks) AS deadlocks
+           FROM snapshot.snap_summary_stat_database
+          WHERE snapshot_id BETWEEN {{begin_snap}} AND {{end_snap}}
+          GROUP BY snapshot_id
+    ) d ON d.snapshot_id = s.snapshot_id
+   WHERE s.snapshot_id BETWEEN {{begin_snap}} AND {{end_snap}}
+   GROUP BY s.snapshot_id, s.start_ts, s.end_ts, d.xact_commit, d.xact_rollback, d.blks_read, d.blks_hit, d.temp_bytes, d.deadlocks
+   ORDER BY s.snapshot_id
+   LIMIT 500;

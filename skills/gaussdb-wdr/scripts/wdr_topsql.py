@@ -9,7 +9,13 @@ item 元组的形状:(sql_id, query, calls, elapsed_us, cpu_us, spill_kb, phys_b
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import List, NamedTuple
+
+from common import access, explain_actual, sqlqualify
+
+from util import f2, i64
 
 # 存档里单条 SQL 文本的上限。存档会经 HTTP 发给大盘,几百条语句各带几十 KB
 # 会把这份 JSON 撑到打不开 —— 超了就截断并留标记,**明确告诉读的人这是截断过的**。
@@ -191,13 +197,11 @@ def _archive_texts(opt, items: list) -> None:
 
 
 def cpu_share_text(cpu_us: float, elapsed_us: float) -> str:
-    """「CPU 时间/耗时 X%」(2026-12-01 v1.5.5 噪音报告 N8)。
-
-    原来写「CPU占138%」:分子是这条 SQL 的 CPU 时间、分母是它的耗时,并行执行时多个线程的 CPU 时间累加,
-    可以超过耗时 —— 「占 138%」读起来像算错了。改成把分子分母写明,只在超过 100% 时补一句原因。
-    """
-    pct = round(100.0 * cpu_us / elapsed_us) if elapsed_us > 0 else 0
-    return "CPU 时间/耗时 %d%%%s" % (pct, "(并行执行时可超过 100%)" if pct > 100 else "")
+    """比较语句累计 CPU 时间与耗时，单凭比值无法确定并行度。"""
+    if elapsed_us <= 0:
+        return "CPU 时间/耗时无法计算"
+    pct = round(100.0 * cpu_us / elapsed_us)
+    return "CPU 时间/耗时 %d%%" % pct
 
 
 def footer_md(footer: str) -> str:
@@ -243,15 +247,69 @@ def _empty_headline(screening, wide: list, db_time_us: int, min_pct: float) -> s
     return "窗口内无正增量 SQL"
 
 
+_WINDOW_GAPS = {
+    "end_only": "新进入末端可见集合，缺起点",
+    "partial_endpoints": "节点或用户的两端未完整配对",
+    "counter_decreased": "同一节点和用户的累计计数倒退",
+    "missing_elapsed": "耗时列缺测",
+}
+
+
+def _number(row, key):
+    value = row.get(key)
+    if value is None or str(value).strip() == "":
+        return None
+    number = int(value)
+    return number if number >= 0 else None
+
+
+def statement_rows(rows):
+    """拆出可量化的窗口差额和仅能说明可见性的语句。老接口的来源未核验。"""
+    items, gaps = [], {}
+    for row in rows:
+        sid = str(row["sid"])
+        status = row.get("window_status")
+        metrics = tuple(_number(row, name) for name in ("calls", "elapsed_us", "cpu_us", "spill_kb", "phys_blocks"))
+        if status != "measured" or metrics[1] is None:
+            reason = _WINDOW_GAPS.get(status, "结果未提供可核验的窗口差额")
+            gaps[sid] = {"sql_id": sid, "reason": reason, "query": _clip_sql(row.get("query") or ""),
+                         "end_elapsed_us": _number(row, "end_elapsed_us"),
+                         "begin_groups": _number(row, "begin_groups"), "end_groups": _number(row, "end_groups"),
+                         "paired_groups": _number(row, "paired_groups")}
+            metrics = (None,) * len(metrics)
+        items.append((sid, str(row.get("query") or ""), *metrics))
+    return items, gaps
+
+
+def add_coverage(d, visible_gaps, missing):
+    parts = [d.footer] if d.footer else []
+    if visible_gaps:
+        d.notes["window_gaps"] = visible_gaps
+        samples = []
+        for gap in visible_gaps[:5]:
+            elapsed = gap["end_elapsed_us"]
+            endpoint = f"，末端可见累计 {elapsed / 1e6:g} 秒" if elapsed is not None else ""
+            samples.append(f'{gap["sql_id"]}（{gap["reason"]}{endpoint}）')
+        parts.append(f"本次另取到 {len(visible_gaps)} 条缺少完整窗口耗时的语句，未参与排行。示例：" + "、".join(samples))
+    if missing:
+        parts.append("部分资源列未采到完整窗口差额，各列仅在有实测差额的语句中比较。")
+    d.footer = "\n".join(parts)
+
+
+def table_row(it, total_elapsed, mark=""):
+    sid, query, calls, elapsed, cpu, spill, phys = it
+    pct = 100.0 * elapsed / total_elapsed if total_elapsed > 0 else 0.0
+    return [sid, i64(calls) if calls is not None else "未采到", f2(elapsed / 1e6),
+            f2(cpu / 1e6) if cpu is not None else "未采到", f2(spill / 1024) if spill is not None else "未采到",
+            i64(phys) if phys is not None else "未采到", f2(pct), mark + query_cell(query)]
+
+
 def _champions(wide: list) -> dict:
     """每个资源维度的冠军(在取回的整批里找)。并列时取在前面的(耗时更高的)那条。"""
     out = {}
     for label, idx in _CHAMP_IDX:
-        best = wide[0] if wide else None
-        for it in wide:
-            if it[idx] > best[idx]:
-                best = it
-        out[label] = best
+        observed = [it for it in wide if it[idx] is not None]
+        out[label] = max(observed, key=lambda it: it[idx]) if observed else None
     return out
 
 
@@ -270,18 +328,99 @@ def _off_list(champs: dict, shown: set) -> list:
     return out
 
 
-def _champion_line(items: list, wide: list, champs: dict, off_list: list, total_elapsed: int) -> str:
-    """「各维度元凶」行:每个资源维度的冠军 SQL 往往不是同一条,而且不一定在按耗时排的前 top 名里。
+def _resource_leader(label, index, item):
+    if item is None:
+        return f"{label}:未采到"
+    scale, unit = {"CPU": (1e6, "s"), "溢出": (1024, "MB"), "物理读": (1, "块"), "调用": (1, "次")}[label]
+    value = item[index]
+    if value == 0:
+        return f"{label}:已测语句均为 0 {unit}"
+    if value / scale <= 0.5:
+        if label == "CPU":
+            amount = f"{value / 1000:g}ms" if value >= 1000 else f"{value}μs"
+        else:
+            amount = f"{value}KB"
+    else:
+        amount = f"{value / scale:.0f}{unit}"
+    return f"{label}:{item[0]}({amount})"
 
-    2026-12-01 v1.5.5:① 榜首的「CPU占138%」改成「CPU 时间/耗时 138%(并行执行时可超过 100%)」(N8,
-    见 cpu_share_text);② 末尾不再挂「已排除 N 条非业务 SQL(sql_id…)」—— 那句挪到表后(DimResult.footer,N5)。
-    """
+
+def _champion_line(items: list, wide: list, champs: dict, off_list: list, total_elapsed: int, basis="DB time") -> str:
+    """各项只为实测正用量列出语句。所有已测值为零时保留零值，全部缺测时说明缺口。"""
     t_sid, t_elapsed, t_cpu = items[0][0], items[0][3], items[0][4]
     top_pct = 100.0 * t_elapsed / total_elapsed if total_elapsed > 0 else 0.0
-    by_cpu, by_spill, by_phys, by_calls = champs["CPU"], champs["溢出"], champs["物理读"], champs["调用"]
-    return (
-        f"各维度元凶 — DB time:{t_sid}({top_pct:.0f}%,{cpu_share_text(t_cpu, t_elapsed)}) ｜ "
-        f"CPU:{by_cpu[0]}({by_cpu[4] / 1e6:.0f}s) ｜ 溢出:{by_spill[0]}({by_spill[5] / 1024:.0f}MB) ｜ "
-        f"物理读:{by_phys[0]}({by_phys[6]}块) ｜ 调用:{by_calls[0]}({by_calls[2]}次)；"
-        f"元凶从耗时前 {len(wide)} 条里找，表里显示前 {len(items)} 条"
-        + (f"，另列 {len(off_list)} 条榜外元凶" if off_list else ""))
+    measured = [_resource_leader(label, index, champs[label]) for label, index in _CHAMP_IDX]
+    cpu_text = cpu_share_text(t_cpu, t_elapsed) if t_cpu is not None else "CPU 未采到"
+    return (f"各维度元凶 — {basis}:{t_sid}({top_pct:.0f}%,{cpu_text}) ｜ "
+            + " ｜ ".join(measured) + f"；元凶从耗时前 {len(wide)} 条里找，表里显示前 {len(items)} 条"
+            + (f"，另列 {len(off_list)} 条榜外元凶" if off_list else ""))
+
+def _interior_bounds(snapshots, window):
+    times = {str(row.get("snapshot_id")): str(row.get("start_ts") or "") for row in snapshots}
+    try:
+        begin = times.get(str(window.begin_id)) or window.begin_ts
+        end = times.get(str(window.end_id)) or window.end_ts
+        if min(len(begin), len(end)) < 16:
+            return None
+        # 列快照精确到秒，更早的快照端点可能只剩分钟。仅取确定落在两端之间的时段。
+        low = datetime.fromisoformat(begin) + timedelta(seconds=1 if len(begin) >= 19 else 60)
+        high = datetime.fromisoformat(end)
+        return (low, high) if low < high else None
+    except (KeyError, ValueError):
+        return None
+
+
+def _matching_plan(row, template, bounds):
+    text = str(row.get("query") or "")
+    plan = str(row.get("query_plan") or "").strip()
+    if not plan or not text or sqlqualify.comparison_tokens(text, True) != template:
+        return None
+    try:
+        start = datetime.fromisoformat(row["start_time"])
+        micros = Decimal(str(row["elapsed_ms"])) * 1000
+        if not micros.is_finite() or micros < 0:
+            return None
+        finish = start + timedelta(microseconds=int(micros))
+        if not bounds[0] <= start <= finish <= bounds[1]:
+            return None
+    except (KeyError, TypeError, ValueError, OverflowError, InvalidOperation):
+        return None
+    if plan.startswith("Datanode Name:"):
+        plan = plan.partition("\n")[2].strip()
+    if not plan:
+        return None
+    return {"plan": plan, "start_time": row["start_time"], "finish_time": finish.isoformat(" "),
+            "window_matched": True, "has_actual": explain_actual.has_actual(plan.lower()),
+            "rows": row.get("n_returned_rows"), "db_time_ms": row.get("db_time_ms")}
+
+
+def collect_ranking_plans(runner, ev):
+    """读取已有语句历史，按语句编号、归一化正文和完整执行时间核对。"""
+    top = next((d for d in ev.dims if d.dimension == "Top SQL"), None)
+    if ev.window_error or not top or not top.rows:
+        return {}
+    ranked = top.notes.get("ranking_sql_ids", [row[0] for row in top.rows[:2]])
+    if not ranked:
+        return {}
+    wanted = list(dict.fromkeys([*ranked, *(f.sql_id for f in ev.findings if f.sql_id)]))[:6]
+    why = "所问窗口内未取得可与该语句匹配的历史计划"
+    out = {sid: {"plan": "", "why": why} for sid in wanted}
+    try:
+        bounds = _interior_bounds(runner.run("wdr.snapshots", {"limit": 100}), ev.window)
+        if not bounds:
+            return out
+        for sid in wanted:
+            text = str(ev.sql_texts.get(sid) or "").strip()
+            if not text or not str(sid).lstrip("-").isdigit():
+                continue
+            template = sqlqualify.comparison_tokens(text, True)
+            history = runner.run("explain.plan_from_history", {"sid": int(sid)})
+            for row in history:
+                sample = _matching_plan(row, template, bounds)
+                if sample and (not out[sid]["plan"] or sample["has_actual"]):
+                    out[sid] = sample
+                    if sample["has_actual"]:
+                        break
+    except access.QueryError:
+        return out
+    return out

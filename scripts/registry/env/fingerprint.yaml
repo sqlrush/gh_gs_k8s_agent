@@ -1,0 +1,45 @@
+# 轻量环境指纹:单行返回版本、启动时间、主备状态、非默认参数计数及 MD5(含表级 reloptions)、统计重置时间。
+# 用于后续登录快速核对已缓存环境档案是否失效。在 postgres 库执行。只读。
+name: env.fingerprint
+description: 实例轻量指纹(版本、启动时间、主备态、非默认参数 MD5、统计重置时间)
+readonly: true
+sql: |
+  WITH guc_part AS (
+      SELECT string_agg(concat(name::text, '=', COALESCE(reset_val, '')), '|' ORDER BY name::text) AS val
+        FROM pg_settings
+       WHERE reset_val IS DISTINCT FROM boot_val
+         AND source NOT IN ('client', 'override')
+         AND name::text NOT IN ('application_name', 'client_encoding', 'DateStyle', 'TimeZone',
+                                'lc_messages', 'lc_monetary', 'lc_numeric', 'lc_time')
+  ),
+  role_part AS (
+      SELECT string_agg(concat(setdatabase::text, ':', setrole::text, '=', COALESCE(array_to_string(setconfig, ','), '')), '|' ORDER BY setdatabase, setrole) AS val
+        FROM pg_db_role_setting
+  ),
+  rel_part AS (
+      SELECT string_agg(concat(n.nspname::text, '.', c.relname::text, '=', array_to_string(c.reloptions, ',')), '|' ORDER BY n.nspname::text, c.relname::text) AS val
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.reloptions IS NOT NULL
+         AND n.nspname::text NOT IN ('pg_catalog', 'information_schema', 'dbe_perf', 'snapshot')
+         AND n.nspname::text NOT LIKE 'pg_toast%'
+  ),
+  stat_part AS (
+      SELECT to_char(max(stats_reset), 'YYYY-MM-DD HH24:MI:SS') AS val
+        FROM pg_stat_database
+       WHERE datname::text NOT IN ('template0', 'template1')
+  )
+  SELECT version()::text AS version,
+         to_char(pg_postmaster_start_time(), 'YYYY-MM-DD HH24:MI:SS') AS start_time,
+         CASE WHEN pg_is_in_recovery() THEN 1 ELSE 0 END AS in_recovery,
+         (SELECT count(*) FROM pg_settings
+           WHERE reset_val IS DISTINCT FROM boot_val
+             AND source NOT IN ('client', 'override')
+             AND name::text NOT IN ('application_name', 'client_encoding', 'DateStyle', 'TimeZone',
+                                    'lc_messages', 'lc_monetary', 'lc_numeric', 'lc_time'))::bigint AS nondefault_guc_cnt,
+         md5(concat(
+             COALESCE((SELECT val FROM guc_part), 'EMPTY'), '#',
+             COALESCE((SELECT val FROM role_part), 'EMPTY'), '#',
+             COALESCE((SELECT val FROM rel_part), 'EMPTY')
+         ))::text AS guc_md5,
+         COALESCE((SELECT val FROM stat_part), '')::text AS stats_reset;

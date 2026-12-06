@@ -33,7 +33,7 @@ import render  # noqa: E402
 from common import access, cli, compat, config, session  # noqa: E402
 from common.version import package_version  # noqa: E402
 from common.grmp import deltas, routing, stale  # noqa: E402
-from common.grmp.registry import Registry, RegistryError  # noqa: E402
+from common.grmp.registry import Registry, RegistryError, skill_call_sources  # noqa: E402
 
 OK, WARN, FAIL = "✓", "！", "✕"
 DEPLOY, MIDDLEWARE, OPS = "部署方", "中间件团队", "运维 DBA"
@@ -60,7 +60,7 @@ SWITCHES = (
 # --m-trial 的安全参数:按参数名给值。对象名用不存在的名字(查到 0 行也算通过),计划只取 SELECT 1 的估算计划(不执行)
 TRIAL_OBJECT = "gsdb_selfcheck_probe"
 TRIAL_VALUES = {
-    "limit": "1", "min_bytes": "0", "min_pages": "0", "min_rows": "0",
+    "hours": "24", "limit": "1", "min_bytes": "0", "min_pages": "0", "min_rows": "0",
     "name": TRIAL_OBJECT, "names": "'%s'" % TRIAL_OBJECT, "relname": TRIAL_OBJECT, "tables": "'%s'" % TRIAL_OBJECT,
     "columns": "'id'", "order": "s.calls DESC", "package": "", "schema": "public", "schemas": "'public'",
     "schema_filter": "('pg_catalog','information_schema')", "sql": "SELECT 1",
@@ -144,14 +144,13 @@ def used_names(registry: Registry, skills: Optional[pathlib.Path] = None) -> set
     """有技能调用的脚本:逻辑名全串出现在技能代码里(与 grmp_register 交付时剔掉「没有任何 skill 调用」的规则一致)。
 
     容器镜像里带着全部定义(含 13 条不交付的),技能包里只带交付的 138 条 —— 按「有人调用」比,两种部署结论一致,
-    不会把没交付的那几条报成「缺」。交付规则只搜各技能目录,所以这里也跳过部署后放进技能目录的 ``common/``:
+    不会把没交付的那几条报成「缺」。扫描技能和共用的历史锁采集器，跳过其余 ``common/`` 代码：
     里面的 ``common/grmp/routing.py`` 是切库脚本的名单(数据,不是调用),含 2 条不交付的,
     不跳过的话容器里会把那 2 条报成「白名单缺」(11-11 测试环境实测查出)。
     注意:技能代码(含注释)里别写不交付脚本的全名 —— 交付按全名出现与否决定带哪些定义。"""
     skills = skills or pathlib.Path(__file__).resolve().parents[2]
     me = pathlib.Path(__file__).name
-    text = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in skills.rglob("*.py")
-                     if f.name != me and f.relative_to(skills).parts[0] != "common")
+    text = skill_call_sources(skills, exclude_name=me)
     return {n for n in registry.names() if n in text}
 
 

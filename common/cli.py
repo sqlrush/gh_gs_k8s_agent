@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 
 from . import session
 from .config import ConfigError
@@ -21,6 +22,29 @@ HELP = ("会话句柄（gaussdb-login 登录成功时输出的那一串）。同
 
 def add_session_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--session", default="", metavar="句柄", help=HELP)
+    add_branch_deadline(parser)
+
+
+def add_branch_deadline(parser):
+    parser.add_argument("--branch-deadline", type=float, help="分支采集的最迟结束时间（Unix 时间戳）")
+
+
+def apply_branch_deadline(args):
+    deadline = getattr(args, "branch_deadline", None)
+    if deadline is None:
+        return
+    import signal
+    import math
+    if not math.isfinite(deadline):
+        raise SystemExit("分支截止时间无效")
+    def stop(_signum=None, _frame=None):
+        print("分支采集预算已到，使用已取得的记录收敛", file=sys.stderr)
+        raise SystemExit(124)
+    remaining = min(25.0, deadline - time.time())
+    if remaining <= 0:
+        stop()
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
 
 
 def apply_session_arg(args: argparse.Namespace) -> None:
@@ -29,6 +53,7 @@ def apply_session_arg(args: argparse.Namespace) -> None:
     这一行在各 skill 里紧跟 parse_args，在它们的 try/except 之外——所以形状不合法的句柄
     在这里就以退出码 2 干净地拒掉，不能让 ConfigError 变成一段 Traceback。
     """
+    apply_branch_deadline(args)
     handle = (getattr(args, "session", "") or "").strip()
     if not handle:
         return

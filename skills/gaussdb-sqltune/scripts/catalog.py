@@ -190,3 +190,17 @@ def _unique_by(rows, key, what: str) -> Dict[str, object]:
             "此时取第一个会拿另一张表的统计信息算出一个精确的错数 —— "
             "不报错也不告警，所以这里直接拒绝。" % (what, listed))
     return out
+
+
+def stale_limits(ev) -> list:
+    """统计信息陈旧的表 → 限制说明里请 DBA ANALYZE(与代价推演的新鲜度判据同一套,catalog.freshness_report)。"""
+    try:
+        verdicts = from_evidence(ev).freshness_report([t.name for t in ev.tables])
+    except Exception:                    # noqa: BLE001 —— 判不出新鲜度时推演那一节会写原因,这里不重复
+        return []
+    stale = [v for v in verdicts if not v.fresh]
+    if not stale:
+        return []
+    qualified = {t.name: f"{t.schema}.{t.name}" for t in ev.tables if t.schema}
+    return [("stale_stats", {"tables": "、".join(qualified.get(v.table, v.table) for v in stale),
+                             "detail": ";".join("%s:%s" % (v.table, v.reason) for v in stale)})]

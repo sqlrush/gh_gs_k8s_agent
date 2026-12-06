@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 # Finding 与 Severity 统一在 common/finding.py —— 本文件曾存一份完全相同的
 # 定义，health / wdr / memanalyze 三家各一份。汇总层要跨进程解析这个形状，
 # 三份定义迟早分叉，而分叉的表现是**少一条风险**，不是报错。
+from common.reports import metric_text
 from common.finding import Finding, Severity, worst  # noqa: F401
 
 # Dimension names — also the ## section titles in the evidence pack.
@@ -32,6 +33,13 @@ def _finding_from_dict(d: dict) -> Finding:
                    Severity(int(d.get("severity", 0))), d.get("metric", ""),
                    d.get("value", ""), d.get("threshold", ""),
                    d.get("evidence", ""), d.get("sql_id", ""))
+
+
+def display_rows(dimension, rows):
+    """返回报告展示的等待类名称，其余表的 SQL、对象及数值保持原样。"""
+    if dimension != DIM_WAITS:
+        return rows
+    return [[metric_text(row[0]), *row[1:]] if row else [] for row in rows]
 
 
 @dataclass
@@ -148,6 +156,7 @@ class Options:
     stmt_rows_capped: bool = False   # 语句级合计只算了取回的那一批(取满了,实际可能更多)
     spill_champ: tuple = ()
     sql_texts: dict = field(default_factory=dict)   # sql_id → 全文,采集中累积
+    focus: str = ""
 
 
 @dataclass

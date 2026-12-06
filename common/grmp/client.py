@@ -18,12 +18,13 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Mapping, Optional
 
-from . import paths, proxy, routing, timing, userid
+from . import ops_cache, paths, proxy, routing, timing, userid
 from .errors import QueryError
 from .hints import with_hint
 from .params import to_param_value
@@ -73,6 +74,7 @@ def user_error(shown: str, raw: Optional[str] = None) -> str:
 
 DEFAULT_TIMEOUT = 120
 LIST_PAGE_SIZE = 1000  # 协议上限；脚本数不多，一次拉完
+_STALE_SCRIPT_ERR = re.compile(r"HTTP 404|脚本.*不存在|未找到.*脚本|script.*not found", re.I)
 
 
 class GrmpError(QueryError):
@@ -145,6 +147,8 @@ class GrmpClient:
         self._user_id = user_id        # common.grmp.userid.UserIdSettings;None = 中间件不收工号
         self._ids: Optional[Dict[str, str]] = None
         self._declared: Dict[str, set] = {}
+        self._lock = threading.Lock()
+        self._from_disk_cache = False
         # 切到业务库(common/grmp/routing.py):登录时核实过中间件真的会切,会话才带上这个库名;空 = 一律连 postgres
         self.target_db = target_db
         # 接口一没列出 dbName、执行时却报「数据库[]不存在」的脚本:本进程里之后直接带 postgres,不再撞一次
@@ -237,16 +241,24 @@ class GrmpClient:
 
     # -- 接口一 -----------------------------------------------------------
 
+    def _apply_operations(self, details: List[Dict[str, Any]]) -> Dict[str, str]:
+        valid = [d for d in details if isinstance(d, dict) and d.get("cmd_name")]
+        self._ids = {d.get("cmd_name"): d.get("id") for d in valid}
+        self._declared = {
+            d.get("cmd_name"): {str(p.get("param_name")) for p in (d.get("param") or []) if isinstance(p, dict)}
+            for d in valid
+        }
+        return self._ids
+
     def list_operations(self) -> List[Dict[str, Any]]:
-        """拉全量命令清单。翻页按原始分页走，不做客户端过滤后的计数。"""
+        """拉全量命令清单。翻页按原始分页走，不做客户端过滤后的计数；成功后刷新跨进程磁盘缓存。"""
         details: List[Dict[str, Any]] = []
         page = 1
         while True:
-            body = timing.call(lambda: self._post(          # 耗时进 logs/grmp-timing.log(交互耗时报告用)
+            body = timing.call(lambda: self._post(
                 self.list_path,
                 {"dataIp": self.data_ip, "offset": page, "limit": LIST_PAGE_SIZE},
             ), timing.LIST, "接口一 · 取命令清单")
-            # 接口一判成功只能看 code —— 业务错误也是 HTTP 200
             if body.get("code") != "0":
                 raise GrmpError(user_error("查询命令清单失败：%s" % body.get("msg", body)))
             result = body.get("result") or {}
@@ -254,44 +266,42 @@ class GrmpClient:
             if not result.get("hasNextPage"):
                 break
             page += 1
+        ops_cache.save(self.base_url, self._proxy, self.list_path, self.data_ip, details)
         return details
 
     def _id_map(self) -> Dict[str, str]:
-        if self._ids is None:
-            details = [d for d in self.list_operations() if d.get("cmd_name")]
-            self._ids = {d.get("cmd_name"): d.get("id") for d in details}
-            # 接口一给的参数定义:行方配好切库的脚本,这里会有 dbName
-            self._declared = {d.get("cmd_name"): {str(p.get("param_name")) for p in (d.get("param") or [])
-                                                  if isinstance(p, dict)} for d in details}
-        return self._ids
+        with self._lock:
+            if self._ids is None:
+                cached = ops_cache.load(self.base_url, self._proxy, self.list_path, self.data_ip)
+                if cached is not None:
+                    self._apply_operations(cached)
+                    self._from_disk_cache = True
+                else:
+                    self._apply_operations(self.list_operations())
+                    self._from_disk_cache = False
+            return self._ids
 
     def names(self) -> set:
-        """行方白名单(接口一)里登记的全部脚本名。"""
+        """白名单(接口一)里登记的全部脚本名。"""
         return set(self._id_map())
 
     def registered(self, script_name: str) -> bool:
-        """行方白名单(接口一)里有没有这条脚本。"""
+        """白名单(接口一)里有没有这条脚本。"""
         return script_name in self._id_map()
 
     def declares(self, script_name: str, param: str) -> bool:
-        """行方登记的这条脚本是否声明了某个参数(接口一)。"""
+        """登记的这条脚本是否声明了某个参数(接口一)。"""
         self._id_map()
         return param in self._declared.get(script_name, set())
 
     def routes(self, script_name: str) -> bool:
         """这次调用会不会带 dbName 切到业务库。三条同时满足才带:
         会话里有核实过的目标库;我们把这条脚本划为业务库类(只给读按库对象的脚本,读 SQL 历史 / WDR 快照的绝不切);
-        行方接口一里这条脚本声明了 dbName(说明行方已配好,没配好时多传参数会被拒)。"""
+        接口一里这条脚本声明了 dbName(说明已配好,没配好时多传参数会被拒)。"""
         return bool(self.target_db) and routing.is_business(script_name) and self.declares(script_name, routing.PARAM)
 
     def db_name_for(self, script_name: str) -> str:
-        """这次调用带的 dbName;空串 = 不带。
-
-        - routes() 成立 → 目标业务库;
-        - 行方声明了 dbName、但我们不切(读 SQL 历史 / WDR 快照 / 实例级视图的脚本,或会话没切过去)→ 明确带 postgres:
-          行方中间件对声明了 dbName 的脚本不带就报「数据库[]在目标高斯实例中不存在」,不会退回 postgres(11-11 现场);
-          所以本版不再依赖行方白名单的执行库标注与我们一致;
-        - 行方没声明 → 不带(没声明时多传参数会不会被拒,行方未答复)。"""
+        """这次调用带的 dbName;空串 = 不带。"""
         if self.routes(script_name):
             return self.target_db
         if script_name in self._needs_db or self.declares(script_name, routing.PARAM):
@@ -300,6 +310,9 @@ class GrmpClient:
 
     def resolve_id(self, script_name: str) -> str:
         ids = self._id_map()
+        if script_name not in ids and self._from_disk_cache:
+            self.invalidate_cache()
+            ids = self._id_map()
         if script_name not in ids:
             raise GrmpError(
                 "中间件未注册脚本 %s。已注册的有：%s"
@@ -308,8 +321,12 @@ class GrmpClient:
         return ids[script_name]
 
     def invalidate_cache(self) -> None:
-        """脚本集随版本变化，需要时手动失效。"""
-        self._ids = None
+        """脚本集随版本变化，同时失效内存缓存与跨进程磁盘缓存。"""
+        with self._lock:
+            self._ids = None
+            self._declared = {}
+            self._from_disk_cache = False
+            ops_cache.delete(self.base_url, self._proxy, self.list_path, self.data_ip)
 
     # -- 接口二 -----------------------------------------------------------
 
@@ -324,6 +341,9 @@ class GrmpClient:
         try:
             return self._invoke_once(script_name, values)
         except GrmpError as exc:
+            if self._from_disk_cache and _STALE_SCRIPT_ERR.search(str(exc)):
+                self.invalidate_cache()
+                return self._invoke_once(script_name, values)
             # 兜底:接口一没列出 dbName(或清单是旧的),中间件却要库名 —— 按 postgres 重试一次并记住。
             # 只认「库名为空」这一种报错;带了库名还报不存在是真的库名错了,不重试
             if routing.PARAM in values or not routing.is_empty_db_error(str(exc)):

@@ -147,8 +147,8 @@ CACHE_MAX = 5000
 # 补取全文用的白名单脚本,按顺序试。前者是统计视图(多数情况都在),后者是 SQL 历史(实例重启后统计清零时还有)
 FULL_TEXT_SCRIPTS = ("sqlfetch.from_statement", "sqlfetch.from_history")
 
-_COMMENT_RE = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
-_LITERAL_RE = re.compile(r"'(?:[^']|'')*'")
+_SQL_IGNORED = re.compile(r"(?P<literal>'(?:[^']|'')*'|(?P<tag>\$(?:[a-z_]\w*)?\$).*?(?P=tag))"
+                          r"|/\*.*?\*/|--[^\n]*", re.S | re.I)
 _CTE_RE = re.compile(r"(?is)(?:\bwith\s+(?:recursive\s+)?|,\s*)([a-z_]\w*)\s*(?:\([^()]*\)\s*)?"
                      r"as\s*(?:not\s+)?(?:materialized\s*)?\(")
 _CALL_RE = re.compile(r"(?i)\b([a-z_]\w*(?:\.[a-z_]\w*)?)\s*\(")
@@ -214,7 +214,7 @@ def audit_functions(sql_text: str) -> List[str]:
 
 def _scrub(sql_text: str) -> str:
     """去掉注释与字符串常量 —— `'… from orders …'` 这类常量不能当成表引用。"""
-    return _LITERAL_RE.sub("''", _COMMENT_RE.sub(" ", sql_text or ""))
+    return _SQL_IGNORED.sub(lambda match: "''" if match["literal"] else " ", sql_text or "")
 
 
 def looks_cut(sql_text: str) -> bool:
@@ -222,7 +222,7 @@ def looks_cut(sql_text: str) -> bool:
     s = _scrub(sql_text).strip().rstrip(";").strip()
     if not s:
         return False
-    if s.count("(") != s.count(")") or (sql_text or "").count("'") % 2:
+    if s.count("(") != s.count(")") or s.count("'") % 2:
         return True
     # 最后一个记号把占位符 / 数字也算上:归一化的语句常以 `LIMIT ?` 结尾,只看英文单词会误判成停在 limit 上
     tokens = re.findall(r"[\w?$]+|[^\s\w]", s.lower())
@@ -335,7 +335,7 @@ class Screening:
     excluded: list = field(default_factory=list)
     excluded_ids: List[str] = field(default_factory=list)
     excluded_seconds: float = 0.0
-    unresolved: int = 0          # 正文截断、全文补取不到、一个表都看不到 → 按业务 SQL 保留的条数
+    unresolved: int = 0          # 尚未取得可判定归属的正文
     kinds: Dict[str, int] = field(default_factory=dict)   # 排除的按类计数
     guessed: int = 0             # 正文截断、全文补取不到、看得到的只有系统对象 → 按非业务排除的条数
     lookups: int = 0             # 按 sql_id 补取全文的次数(2026-12-01 v1.5.5:原先在 stderr 打进度,改为进 JSON)
@@ -345,20 +345,26 @@ class Screening:
     audit_seconds: float = 0.0
     audit_funcs: tuple = ()
     covered_seconds: float = 0.0
+    unresolved_ids: tuple = ()
+    unresolved_rows: tuple = ()
+
+    def _candidate_note(self) -> str:
+        ids = "、".join(self.unresolved_ids)
+        return "%d 条 SQL 归属未定%s，正文不足，仅作候选" % (self.unresolved, "（SQL_ID " + ids + "）" if ids else "")
 
     def footer(self) -> str:
         """榜单**末尾**的一行(2026-12-01 v1.5.5 N5)。什么都没排除、也没有判不了的 → 空串(不加噪音)。
 
         原先那句「榜上只列业务 SQL:已排除 N 条非业务 SQL(按类计数),合计耗时…,sql_id 一长串」放在榜首,
         现场噪音报告 N5 点名。现在只说条数与合计秒数;sql_id 清单、按类计数、按非业务猜的条数只进 JSON(as_dict)。
-        判不了、按业务保留在榜上的那几条影响榜单本身的准确度,仍在同一行里带一句。
+        正文不足以判断的候选另列 SQL_ID，供按编号补查。
         """
         parts = []
         if self.excluded_ids:
             cost = "(合计 %s 秒)" % _seconds(self.excluded_seconds) if self.excluded_seconds > 0 else ""
             parts.append("另有 %d 条系统 SQL 未列入%s" % (len(self.excluded_ids), cost))
         if self.unresolved:
-            parts.append("%d 条正文被截断、看不到访问的对象,按业务 SQL 留在榜上" % self.unresolved)
+            parts.append(self._candidate_note())
         return ";".join(parts)
 
     def note(self) -> str:
@@ -368,12 +374,14 @@ class Screening:
         return text + "。" if text else ""
 
     def all_excluded(self) -> bool:
-        """取回来的全是系统 SQL:榜为空不是因为没有慢 SQL / 没开统计,要这样说。"""
-        return not self.kept and bool(self.excluded_ids)
+        """有取数但没有可确认的业务条目时，调用方应展示分类说明。"""
+        return not self.kept and bool(self.excluded_ids or self.unresolved)
 
     def all_excluded_text(self, fetched_cap: int, what: str) -> str:
-        """「全是系统 SQL」时的那句话。取满了上限 = 后面可能还有业务 SQL,只是没取到,要说清楚。"""
+        """无可确认业务时，区分候选归属未定及全部为系统 SQL。"""
         n = len(self.excluded_ids)
+        if self.unresolved:
+            return "%s语句中尚无可确认的业务排名。%s" % (what, self.footer())
         if n >= fetched_cap:
             return ("%s前 %d 条全是非业务 SQL(%s),没有业务语句;"
                     "再往后的没取(一次最多取 %d 条)" % (what, n, _ALL_KINDS_SHORT, fetched_cap))
@@ -388,7 +396,7 @@ class Screening:
                          % (len(self.excluded_ids), "、".join(self.excluded_ids[:3])
                             + ("等" if len(self.excluded_ids) > 3 else ""), cost))
         if self.unresolved:
-            parts.append("%d 条正文截断判断不了、按业务 SQL 保留" % self.unresolved)
+            parts.append(self._candidate_note())
         return ";".join(parts)
 
     def audit_share(self, basis_seconds: Optional[float] = None) -> float:
@@ -442,22 +450,32 @@ def platform_accounts() -> frozenset:
     return frozenset(PLATFORM_ACCOUNTS) | {a.strip().lower() for a in extra.split(",") if a.strip()}
 
 
+def _resolve(body, sid, shown_chars, cache, full_text):
+    complete = bool(body.strip()) and (len(body) < shown_chars if shown_chars else not looks_cut(body))
+    verdict, kind = judge(body, complete)
+    if verdict == UNSURE and cache is not None:
+        cached = cache.get(sid)
+        if cached:
+            return cached, (kind or KIND_KERNEL) if cached == SYSTEM else "", body, 0
+    if verdict != UNSURE or full_text is None:
+        return verdict, kind, body, 0
+    whole = full_text(sid)
+    if whole:
+        verdict, kind = judge(whole, not looks_cut(whole))
+        if verdict != UNSURE and cache is not None:
+            cache.put(sid, verdict)
+        body = whole
+    return verdict, kind, body, 1
+
+
 def screen(rows: Iterable, *, sql_id: Callable, text: Callable, want: Optional[int] = None,
            shown_chars: Optional[int] = None, full_text: Optional[Callable[[str], Optional[str]]] = None,
            seconds: Optional[Callable] = None, max_lookups: int = MAX_LOOKUPS,
            cache: Optional["VerdictCache"] = None, user: Optional[Callable] = None) -> Screening:
-    """按排名顺序走一遍,留下前 want 条非系统 SQL;走到的范围里的系统 SQL 记为排除。
-
-    shown_chars:正文在 SQL 里被截到多少字(LEFT(…, n));None = 给的就是全文。
-    full_text:sql_id → 全文(见 full_text_lookup);None = 不补取,截断的一律保留。
-    seconds:行 → 耗时秒数,只用于说明里的「合计耗时」。
-    cache:判定缓存(见 VerdictCache);先查缓存,查不到才补全文,补全文判出来的写回并在结束时落盘。
-    user:行 → 执行账号(脚本带 user_name 列时);取不到时用 full_text 顺带查到的账号(sqlfetch.from_statement 本来就返回)。
-    执行账号是平台运维账号(platform_accounts)的一律按非业务排除,类别记「平台运维账号」。
-    调用方要**多取一些行**(want 之外留 SCREEN_MARGIN),否则排除掉几条之后榜就短了。
-    """
+    """按原序返回可确认的业务，分别记下系统 SQL 和归属待核的候选。"""
     kept, excluded, ids = [], [], []
-    cost, unresolved, lookups, guessed = 0.0, 0, 0, 0
+    cost, lookups, guessed = 0.0, 0, 0
+    pending, pending_ids = [], []
     kinds: Dict[str, int] = {}
     audit = _AuditTally()
     platform = platform_accounts()
@@ -473,23 +491,10 @@ def screen(rows: Iterable, *, sql_id: Callable, text: Callable, want: Optional[i
             kinds[KIND_PLATFORM] = kinds.get(KIND_PLATFORM, 0) + 1
             cost += sec
             continue
-        body = str(text(row) or "")
-        # 没有正文(老基线里只存了数字)也算「不知道」,要补取
-        complete = bool(body.strip()) and ((len(body) < shown_chars) if shown_chars else not looks_cut(body))
-        verdict, kind = judge(body, complete)
         sid = str(sql_id(row))
-        if verdict == UNSURE and cache is not None:
-            cached = cache.get(sid)
-            if cached:
-                verdict, kind = (cached, kind or KIND_KERNEL) if cached == SYSTEM else (cached, "")
-        if verdict == UNSURE and full_text is not None and lookups < max_lookups:
-            lookups += 1                        # 2026-12-01 v1.5.5:不再往 stderr 打进度,次数进 Screening.lookups
-            whole = full_text(sid)
-            if whole:
-                verdict, kind = judge(whole, not looks_cut(whole))
-                body = whole if verdict != UNSURE else body
-                if verdict != UNSURE and cache is not None:
-                    cache.put(sid, verdict)
+        verdict, kind, body, fetched = _resolve(str(text(row) or ""), sid, shown_chars, cache,
+                                                full_text if lookups < max_lookups else None)
+        lookups += fetched
         if verdict == UNSURE and kind:          # 补不到全文,看得到的只有系统 / 中间件对象:宁可不列
             verdict = SYSTEM
             guessed += 1
@@ -502,12 +507,15 @@ def screen(rows: Iterable, *, sql_id: Callable, text: Callable, want: Optional[i
                 audit.add(sec, audit_functions(body))
             continue
         if verdict == UNSURE:
-            unresolved += 1
-        kept.append(row)
+            pending.append(row)
+            pending_ids.append(sid)
+        else:
+            kept.append(row)
     if cache is not None:
         cache.save()
     return Screening(kept=kept, excluded=excluded, excluded_ids=ids, excluded_seconds=cost,
-                     unresolved=unresolved, kinds=kinds, guessed=guessed, lookups=lookups,
+                     unresolved=len(pending), unresolved_ids=tuple(pending_ids), unresolved_rows=tuple(pending),
+                     kinds=kinds, guessed=guessed, lookups=lookups,
                      audit_count=audit.count, audit_seconds=audit.seconds, audit_funcs=tuple(audit.funcs),
                      covered_seconds=audit.covered)
 
@@ -564,9 +572,11 @@ class _FullText:
             if rows and rows[0].get("user_name") and sid not in self.users:
                 self.users[sid] = str(rows[0]["user_name"])
             body = str((rows[0].get("query") if rows else "") or "").strip()
-            if body:
+            if body and not looks_cut(body):
                 self.texts[sid] = body
                 break
+            if len(body) > len(self.texts[sid] or ""):
+                self.texts[sid] = body
         return self.texts[sid]
 
     def user(self, sid: str) -> Optional[str]:
@@ -593,8 +603,8 @@ class VerdictCache:
         if path is not None:
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    self._data = {str(k): v for k, v in raw.items() if v in (SYSTEM, USER)}
+                if isinstance(raw, dict) and raw.get("version") == 2 and isinstance(raw.get("verdicts"), dict):
+                    self._data = {str(k): v for k, v in raw["verdicts"].items() if v in (SYSTEM, USER)}
             except (OSError, ValueError):
                 pass                     # 没有 / 读不了 / 坏了:从空的开始,下次 save 时覆盖
 
@@ -614,7 +624,7 @@ class VerdictCache:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_name(self.path.name + ".tmp")
-            tmp.write_text(json.dumps(dict(items)), encoding="utf-8")
+            tmp.write_text(json.dumps({"version": 2, "verdicts": dict(items)}), encoding="utf-8")
             os.replace(tmp, self.path)
             self._dirty = False
         except OSError:

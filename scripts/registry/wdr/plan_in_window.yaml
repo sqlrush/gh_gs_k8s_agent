@@ -19,7 +19,7 @@ sql: |
    WHERE unique_query_id = {{sid}}
      AND start_time >= CAST('{{begin_time}}' AS TIMESTAMP)
      AND start_time <= CAST('{{end_time}}' AS TIMESTAMP)
-     AND query_plan IS NOT NULL AND query_plan <> ''
+     AND length(query_plan) > 0
    ORDER BY start_time DESC
    LIMIT 1;
 params:

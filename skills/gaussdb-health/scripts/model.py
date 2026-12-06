@@ -115,6 +115,9 @@ class HealthEvidence:
     # 白名单没对齐(v1.5.9):这次取数时认出的没登记 / 还是旧版本的脚本(common/grmp/stale.Finding)。
     # 报告开头一节、大盘一条提醒;进 to_dict 的 whitelist(有才出,只增)。
     whitelist: list = field(default_factory=list)
+    # D8 双层豁免(v1.6.0):共享清单(<kb>/exemptions/*.yaml)或本实例临时豁免静默掉的发现。
+    # 有才出,只增字段,不破坏现有大盘读取。
+    exempted: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         d = {"conn": self.conn, "target": self.target,
@@ -126,6 +129,8 @@ class HealthEvidence:
         if self.whitelist:
             from common.grmp import stale
             d["whitelist"] = {"items": [f.to_dict() for f in self.whitelist], "fix": stale.fix(self.whitelist)}
+        if self.exempted:
+            d["exempted"] = list(self.exempted)
         return d
 
 

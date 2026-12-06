@@ -1,0 +1,51 @@
+# 定位阻塞根会话为何不提交:关联当前根会话上下文与同一事务窗口内已执行的历史 SQL 线索。
+# 必须在 postgres 库执行(statement_history 仅存于 postgres)。只读。
+name: lockwait.root_clues
+description: 阻塞根会话上下文及同事务窗口内已执行的历史 SQL 线索
+readonly: true
+params:
+  - key: pid
+    type: INTEGER
+    description: 阻塞根会话进程号(pid)
+  - key: limit
+    type: INTEGER
+    description: 返回总行数上限(含会话自身与历史语句)
+sql: |
+  WITH root AS (
+      SELECT pid, sessionid, datname::text AS datname, usename::text AS usename,
+             COALESCE(application_name::text, '') AS app_name,
+             COALESCE(host(client_addr), 'local') AS client_ip,
+             COALESCE(client_port, 0) AS client_port,
+             COALESCE(state::text, '') AS state,
+             backend_start, xact_start, query_start, state_change,
+             unique_sql_id, substr(COALESCE(query, ''), 1, 200) AS cur_query
+        FROM pg_stat_activity
+       WHERE pid = {{pid}}
+       LIMIT 1
+  )
+  SELECT 'session' AS row_kind,
+         r.pid::bigint AS id_val,
+         r.app_name,
+         r.client_ip,
+         r.state,
+         COALESCE(to_char(r.xact_start, 'YYYY-MM-DD HH24:MI:SS'), '') AS ts_start,
+         COALESCE(to_char(r.state_change, 'YYYY-MM-DD HH24:MI:SS'), '') AS ts_end,
+         COALESCE(EXTRACT(EPOCH FROM (clock_timestamp() - r.xact_start))::bigint, 0) AS dur_sec,
+         r.cur_query AS detail
+    FROM root r
+  UNION ALL
+  SELECT 'hist_sql',
+         h.unique_query_id::bigint,
+         COALESCE(h.application_name::text, ''),
+         COALESCE(h.client_addr::text, ''),
+         CASE WHEN h.is_slow_sql THEN 'slow' ELSE 'normal' END,
+         COALESCE(to_char(h.start_time, 'YYYY-MM-DD HH24:MI:SS'), ''),
+         COALESCE(to_char(h.finish_time, 'YYYY-MM-DD HH24:MI:SS'), ''),
+         round(h.db_time / 1000000.0)::bigint,
+         substr(COALESCE(h.query, ''), 1, 200)
+    FROM dbe_perf.statement_history h
+    JOIN root r ON h.session_id = r.sessionid
+   WHERE r.xact_start IS NOT NULL
+     AND h.start_time >= r.xact_start - interval '5 seconds'
+   ORDER BY 1 DESC, 6 DESC
+   LIMIT {{limit}};
