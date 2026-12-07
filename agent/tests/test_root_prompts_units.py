@@ -15,6 +15,7 @@ ROOT_PROMPTS = [p for p in (_ROOT / "AGENTS.md", _ROOT / "AGENTS-kb-import.md") 
 PROMPTS = ROOT_PROMPTS + sorted(_ROOT.glob("skills/gaussdb-*/SKILL.md")) + sorted(_ROOT.glob("skills/gaussdb-*/references/*.md")) \
     + sorted(_ROOT.glob("common/answer_templates/*.md")) + [_ROOT / "common" / "red_lines.md"]
 BUSINESS_TERMS = ("客户端", "客户表", "客户信息", "客户号", "客户经理", "客户编号", "客户名称", "客户数据模型")
+HONORIFIC = "\u8d35\u884c"    # 对使用方的敬称(转义写,源码里不出现这两个字):提示词里不用这个称呼
 VERSION_MARKS = re.compile(r"▼▼▼|▲▲▲|skills-v\d|agent-v\d|\bv\d+\.\d+(\.\d+)?\b|20\d\d-\d\d-\d\d")
 
 
@@ -25,8 +26,8 @@ def test_prompts_do_not_call_the_bank_a_customer(path):
         text = text.replace(w, "")
     hits = [l.strip()[:60] for l in text.splitlines() if "客户" in l]
     assert not hits, "提示词里还有「客户」:%s" % hits[:3]
-    gui = [l.strip()[:60] for l in text.splitlines() if "贵行" in l]
-    assert not gui, "提示词里还有「贵行」(一律写本行):%s" % gui[:3]
+    gui = [l.strip()[:60] for l in text.splitlines() if HONORIFIC in l]
+    assert not gui, "提示词里还有对使用方的敬称:%s" % gui[:3]
 
 
 @pytest.mark.parametrize("path", ROOT_PROMPTS, ids=lambda p: p.name)
