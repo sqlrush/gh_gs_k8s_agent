@@ -94,6 +94,7 @@ cat $SK/common/VERSION                                 # v1.6.0 显示 agent-v1.
 |---|---|---|
 | [docs/Fuyao沙箱部署手册.md](docs/Fuyao沙箱部署手册.md) | 运维 / 平台管理员 | **从零到上线的完整步骤**：部署前检查（平台与安全前提、网络连通矩阵、资源测算）、导入镜像、注册模板、建沙箱组、Secret 与配置、现场 overlay、上线验证、升级与回退、扩容、日常运维、排查、卸载 |
 | [docs/Fuyao沙箱手册.md](docs/Fuyao沙箱手册.md) | 运维 / 后端 | Fuyao 模式的形态、生命周期（按需建、闲置暂停、保留期删除）、数据怎么进出 NAS、运维接口与排查 |
+| [docs/Fuyao压测手册.md](docs/Fuyao压测手册.md)（[在线查看](https://sqlrush.github.io/gh_gs_k8s_agent/fuyao-loadtest/)） | 运维 / 测试 | **模拟多人（默认 200）同时登录并各建一台沙箱**：工具在 [`tools/fuyao-loadtest/`](tools/fuyao-loadtest/)；占位令牌准备、集群内压测 Pod、冒烟与正式压测、清场，结果文件与各项指标怎么看、结果分类与常见原因，附不需要集群的本地验证与实测数据 |
 
 ## 组成
 
@@ -119,6 +120,7 @@ k8s/         base/ 部署清单;fuyao/ Fuyao 沙箱模式;templates/ 网关建 P
 release/     发版台(首次部署、升级、回滚)与离线包元数据
 scripts/     构建、离线打包、模板注册(build-e2b-template.py、oci-serve.py)、测试集群与端到端脚本
 e2b/         Fuyao 沙箱模板材料(与离线包 e2b/ 相同)
+tools/       辅助工具:fuyao-loadtest/ Fuyao 模式压测(多人同时登录建沙箱,用法见 docs/Fuyao压测手册.md)
 docs/        面向客户的手册、白名单(delivery/)、接口定义(api/)、各版部署页
 acceptance/  智能体版本验收:题库、夹具、跑题评分出报告
 delivery/    转化脚本:从发布标签生成 diag / kbimport 两个技能包分支

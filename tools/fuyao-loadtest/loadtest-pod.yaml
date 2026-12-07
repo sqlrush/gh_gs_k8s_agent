@@ -1,0 +1,30 @@
+# 压测 Pod:在 gaussdb-agent 命名空间里起一个临时 Pod 跑 fuyao_loadtest.py(用法见 docs/Fuyao压测手册.md §4.3)。
+#
+# - 镜像用网关正在用的那个(python:3.12-slim 打底,自带 python3 与 tar,kubectl cp 能用),把 GATEWAY_IMAGE 换掉:
+#     IMG=$(kubectl -n gaussdb-agent get deploy gateway -o jsonpath='{.spec.template.spec.containers[0].image}')
+#     sed "s#GATEWAY_IMAGE#$IMG#" loadtest-pod.yaml | kubectl apply -f -
+# - 两个密钥从网关自己的 Secret gateway-auth 注入成环境变量,不出现在命令行与终端输出里。
+#   网关只按来源网段(TRUST_CIDRS)信任时没有 TRUST_SECRET,optional 让 Pod 照样起来 —— 这时 Pod 网段要在 TRUST_CIDRS 里。
+# - 标签不能用 app: agent-gateway:网关 Service 按这个标签选后端,用了会把真实用户的流量分到这个 Pod 上。
+# - 压完用 kubectl -n gaussdb-agent delete pod fuyao-loadtest 删掉。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fuyao-loadtest
+  namespace: gaussdb-agent
+  labels: {app: gsdb-loadtest}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsNonRoot: true, runAsUser: 1000}
+  containers:
+    - name: loadtest
+      image: GATEWAY_IMAGE
+      command: ["sleep", "86400"]
+      workingDir: /tmp
+      env:
+        - {name: GSDB_LT_GATEWAY, value: "http://gateway.gaussdb-agent.svc"}
+        - {name: GSDB_LT_TRUST_SECRET, valueFrom: {secretKeyRef: {name: gateway-auth, key: TRUST_SECRET, optional: true}}}
+        - {name: GSDB_LT_ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: gateway-auth, key: ADMIN_TOKEN}}}
+      resources:
+        requests: {cpu: 500m, memory: 256Mi}
+        limits: {cpu: "2", memory: 1Gi}
