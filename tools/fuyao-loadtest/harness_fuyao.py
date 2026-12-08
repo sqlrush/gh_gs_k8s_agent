@@ -6,18 +6,28 @@
 K8s(内存里的 Secret,预置压测工号的 grmp-token)、opencode(任何请求回 200 JSON,检查网关注入了 Basic 口令)。
 沙箱地址 10.244.9.x 本机连不到,所以只把「转发目标」改指向本机的假 opencode,其余路由逻辑原样。
 
+逐台计时(fuyao_trace.py)的本地验证:--loopback-vms(仅 Linux)把沙箱地址换成 127.0.9.x,并在 --vm-envd-port /
+--vm-opencode-port 上起假的 envd / opencode(按连进来的本机地址认是哪台沙箱):envd /health 在虚拟机「开机」后才通,
+进沙箱取时间戳回的是启动器各步的真实时刻(下面的分段耗时);opencode 在启动器做完后回 401。
+--boot-delay:建好后多久才连得上 envd —— 网关第一次调启动器若早于这一刻会失败,30 秒后才重试(真网关代码的行为)。
+启动器耗时 --launch-delay 按 15% 载入状态、15% 拉知识库、5% 拉起服务、65% opencode 启动拆开。
+
   export GSDB_LT_TRUST_SECRET=<随便 16 位以上> GSDB_LT_ADMIN_TOKEN=<随便 16 位以上>
   python3 tools/fuyao-loadtest/harness_fuyao.py --port 18080 --capacity 150 --grmp-users 195
   python3 tools/fuyao-loadtest/fuyao_loadtest.py run --gateway http://127.0.0.1:18080 --users 200 --deadline 120 --yes
+
+  # 逐台计时(Linux):harness 加 --loopback-vms --boot-delay 1,4,压测时把 READY 行给的平台地址设成 GSDB_LT_FUYAO_API
 """
 import argparse
 import base64
 import dataclasses
+import itertools
 import json
 import os
 import pathlib
 import random
 import secrets
+import struct
 import sys
 import threading
 import time
@@ -38,6 +48,11 @@ def parse_args():
     ap.add_argument("--log", default="harness.log")
     ap.add_argument("--gateway-backlog", type=int, default=0,
                     help="对照实验:把网关的监听队列改成这么长(0 = 保持网关代码原样,ThreadingHTTPServer 默认 5)")
+    ap.add_argument("--boot-delay", default="0,0", help="建好后多久才连得上 envd(秒,区间;默认 0,0 = 马上)")
+    ap.add_argument("--loopback-vms", action="store_true",
+                    help="(仅 Linux)沙箱地址用 127.0.9.x,并起假的 envd / opencode 端口,供逐台计时探测与进沙箱取时间")
+    ap.add_argument("--vm-envd-port", type=int, default=49983)
+    ap.add_argument("--vm-opencode-port", type=int, default=4096)
     return ap.parse_args()
 
 
@@ -103,12 +118,72 @@ class _Opencode(BaseHTTPRequestHandler):
         pass
 
 
+PHASES = (("loaded", 0.15), ("kb", 0.15), ("agent", 0.05), ("oc", 0.65))   # 启动器耗时怎么拆
+
+
+def loopback_ip(n):
+    return "127.0.%d.%d" % (9 + n // 250, n % 250 + 1)
+
+
+def _envelope(flags, doc):
+    data = json.dumps(doc).encode("utf-8")
+    return struct.pack(">BI", flags, len(data)) + data
+
+
+def serve_vms(envd, marks, envd_port, oc_port):
+    """假的 envd / opencode:一个端口服务所有沙箱,按客户端连进来的本机地址(127.0.9.x)认是哪台。"""
+
+    class Envd(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def _host(self):
+            return self.connection.getsockname()[0]
+
+        def _reply(self, code, body=b"", ctype="application/json"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _booted(self):
+            return envd._box_at(self._host()) is not None and envd.healthy(self._host())
+
+        def do_GET(self):
+            self._reply(200 if self._booted() else 503)
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            if not self._booted():
+                return self._reply(503)
+            m = marks.get(self._host()) or {}
+            vm = {"wall": time.time(), "mono": time.monotonic(), "token": m.get("token"), "loaded": m.get("loaded"),
+                  "kb": m.get("kb"), "agent_env": m.get("kb"), "agent_mono": m.get("agent_mono")}
+            out = base64.b64encode((json.dumps(vm) + "\n").encode()).decode()
+            body = (_envelope(0, {"event": {"data": {"stdout": out}}}) + _envelope(0, {"event": {"end": {}}}) +
+                    _envelope(2, {}))
+            self._reply(200, body, "application/connect+json")
+
+        def log_message(self, *a):
+            pass
+
+    class Oc(Envd):
+        def do_GET(self):
+            self._reply(401 if self._host() in envd.ready else 503)
+
+    for port, h in ((envd_port, Envd), (oc_port, Oc)):
+        srv = ThreadingHTTPServer(("0.0.0.0", port), h)
+        srv.daemon_threads = True
+        srv.socket.listen(512)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
 def build(args, log):
     sys.path.insert(0, str(pathlib.Path(args.repo).expanduser().resolve()))
     from gateway import config as gwconfig, fuyaorouter as fr, fuyaosweeper, opensandbox as osb, pods, server
     from gateway.tests.fake_fuyao import FakeEnvd, FakeOpenSandbox
 
-    create_delay, launch_delay = span(args.create_delay), span(args.launch_delay)
+    create_delay, launch_delay, boot_delay = span(args.create_delay), span(args.launch_delay), span(args.boot_delay)
     fake = FakeOpenSandbox(capacity={"g-run": args.capacity, "g-imp": 10})
     fake.srv.socket.listen(512)                     # 假平台不该成为瓶颈(网关自己的监听队列保持原样)
     oc = ThreadingHTTPServer(("127.0.0.1", 0), _Opencode)
@@ -121,12 +196,24 @@ def build(args, log):
             time.sleep(random.uniform(*create_delay))
             return super().create(*a, **kw)
 
+    marks = {}                                       # 沙箱地址 → 启动器各步的时刻(给假 envd 回时间戳用)
+
     class SlowEnvd(FakeEnvd):
         def run(self, host, argv, user="root", envs=None, cwd=None, timeout_s=120.0):
-            if argv and argv[-1] in ("fuyao-start", "fuyao-stop"):
+            if argv and argv[-1] == "fuyao-start" and self.healthy(host):
+                self._phases(host, random.uniform(*launch_delay))
+            elif argv and argv[-1] == "fuyao-stop":
                 time.sleep(random.uniform(*launch_delay))
             with self.platform._lock:                # 替身原本单线程用:并发下与平台共用一把锁
                 return super().run(host, argv, user=user, envs=envs, cwd=cwd, timeout_s=timeout_s)
+
+        @staticmethod
+        def _phases(host, total):
+            m = {"token": time.time()}
+            for key, share in PHASES:
+                time.sleep(total * share)
+                m = dict(m, **({"agent_mono": time.monotonic()} if key == "agent" else {key: time.time()}))
+            marks[host] = m
 
         def prober(self, host, password):
             return host in self.ready and bool(password)
@@ -152,6 +239,20 @@ def build(args, log):
                        wait_s=float(cfg.fuyao_wait_seconds))
     key = cfg.pool_control_key.encode()
     envd = SlowEnvd(fake, key)
+    ips = itertools.count(1)
+
+    def on_create(platform, bid):                    # 在平台的锁里调用
+        if args.loopback_vms:
+            platform.boxes[bid]["ip"] = loopback_ip(next(ips))
+        delay = random.uniform(*boot_delay)
+        if delay > 0:                                # 虚拟机还在开机:envd 连不上
+            ip = platform.boxes[bid]["ip"]
+            envd.down.add(ip)
+            threading.Timer(delay, envd.down.discard, args=(ip,)).start()
+
+    fake.on_create = on_create
+    if args.loopback_vms:
+        serve_vms(envd, marks, args.vm_envd_port, args.vm_opencode_port)
 
     def prereq(user_id, kind):
         if kind == pods.KIND_RUNTIME:
@@ -184,8 +285,8 @@ def main():
     httpd, fake = build(args, log)
     if args.gateway_backlog > 0:
         httpd.socket.listen(args.gateway_backlog)
-    print("READY http://127.0.0.1:%d 容量 %d,预置 grmp-token %d 个,网关监听队列 %s" % (
-        args.port, args.capacity, args.grmp_users, args.gateway_backlog or "原样(5)"), flush=True)
+    print("READY http://127.0.0.1:%d 容量 %d,预置 grmp-token %d 个,网关监听队列 %s,平台 %s" % (
+        args.port, args.capacity, args.grmp_users, args.gateway_backlog or "原样(5)", fake.url), flush=True)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         while True:

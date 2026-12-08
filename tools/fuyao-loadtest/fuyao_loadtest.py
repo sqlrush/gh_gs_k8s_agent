@@ -15,7 +15,10 @@
 
 密钥只从环境变量读,不进命令行、不打印:
   GSDB_LT_TRUST_SECRET   网关的 GATEWAY_TRUST_SECRET;网关按来源网段(GATEWAY_TRUST_CIDRS)信任压测机时可不设
-  GSDB_LT_ADMIN_TOKEN    网关的 GATEWAY_ADMIN_TOKEN;status / cleanup 必需,run 用它每隔几秒采样平台台数(可不设)
+  GSDB_LT_ADMIN_TOKEN    网关的 GATEWAY_ADMIN_TOKEN;status / cleanup 必需,run 用它采样平台台数、逐台计时(可不设)
+
+逐台分步计时(run 默认开,见同目录的 fuyao_trace.py):把每台沙箱从发出请求到拿到 200 拆成 9 步,压完列出每步耗时、
+点名最慢的一步。要探测沙箱、进沙箱取启动器时间,还需要 GSDB_LT_FUYAO_API(网关的 FUYAO_API)。
 """
 import argparse
 import csv
@@ -34,6 +37,12 @@ import urllib.parse
 from collections import Counter, namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import fuyao_trace                              # 逐台分步计时;没拷过来也能压,只是不拆分步
+except ImportError:                                 # pragma: no cover
+    fuyao_trace = None
+
 USER_ID_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,52}[a-z0-9])?$")    # 与 gateway/identity.py 同一条规则
 PREFIX_RE = re.compile(r"^[a-z][a-z0-9]{1,20}-$")                   # 字母开头、以 - 结尾:不会与真实工号撞
 LABEL_KEY = "gsdb-loadtest"
@@ -51,8 +60,8 @@ WAIT_TOKENS = ("503满", "503备", "503停", "503")
 
 Resp = namedtuple("Resp", "status headers body connect_s total_s")
 Step = namedtuple("Step", "token outcome wait_s is_error total_s connect_s detail")
-CSV_FIELDS = ("user", "outcome", "start_s", "login_status", "login_ms", "ready_s", "ready_at_s", "first_req_s",
-              "attempts", "errors", "max_connect_ms", "check_status", "check_ms", "trail", "detail")
+CSV_FIELDS = ("user", "outcome", "start_s", "enter_at_s", "login_status", "login_ms", "ready_s", "ready_at_s",
+              "first_req_s", "attempts", "errors", "max_connect_ms", "check_status", "check_ms", "trail", "detail")
 
 
 def die(msg):
@@ -187,9 +196,10 @@ def timeout_outcome(token):
 
 def do_enter(gw, uid, opts, board, deadline):
     """反复请求进入环境,按 Retry-After 等,直到就绪 / 终态 / 超过个人时限 / 错误次数用完。"""
-    tokens, errors, first_s, max_conn, detail = [], 0, None, None, ""
+    tokens, errors, first_s, max_conn, detail, starts = [], 0, None, None, "", []
     begin = time.monotonic()
     while True:
+        starts = starts + [time.monotonic()]
         step = enter_once(gw, uid, opts)
         tokens = tokens + [step.token]
         first_s = step.total_s if first_s is None else first_s
@@ -204,7 +214,7 @@ def do_enter(gw, uid, opts, board, deadline):
         elif outcome is None and now >= deadline:
             outcome = timeout_outcome(step.token)
         if outcome is not None:
-            return {"outcome": outcome, "tokens": tokens, "errors": errors, "first_req_s": first_s,
+            return {"outcome": outcome, "tokens": tokens, "errors": errors, "first_req_s": first_s, "starts": starts,
                     "max_connect_s": max_conn, "ready_s": (now - begin) if outcome == OK else None,
                     "detail": "" if outcome == OK else detail}
         board.set(uid, "满员排队" if step.token == "503满" else "建环境")
@@ -237,7 +247,8 @@ def user_flow(gw, uid, opts, go_at, offset, board):
         return dict(base, outcome=outcome, tokens=["登录%s" % (st or "异常")], errors=1, detail=why)
     board.set(uid, "建环境")
     ent = do_enter(gw, uid, opts, board, deadline=t_start + opts.deadline)
-    rec = dict(base, **ent)
+    starts = [s - go_at for s in ent["starts"]]          # 每次「进入环境」请求发出的时刻(逐台计时找建出沙箱的那一次)
+    rec = dict(base, **dict(ent, starts=starts, enter_at_s=starts[0]))
     if ent["outcome"] == OK:
         rec = dict(rec, ready_at_s=time.monotonic() - go_at)
         cst, cms, cwhy = do_get(gw, uid, opts.check_path) if opts.check_path else (200, 0.0, "")
@@ -276,18 +287,22 @@ class Board:
 
 # -- run:并发、采样、汇总 ------------------------------------------------------------------------------
 
-def monitor(gw, opts, board, go_at, stop, sink, ours):
+def monitor(gw, opts, board, go_at, stop, sink, ours, tracer=None):
     _sleep_until(go_at)                              # 起跑前不采样(时间线从 0 开始)
     while not stop.wait(opts.poll):
         row = {"t_s": round(time.monotonic() - go_at, 1)}
         row.update(board.counts())
         if gw.admin_token:
             try:
-                boxes = fuyao_boxes(gw, ours, timeout_s=30)
+                # 逐台计时每秒都在采平台,这里直接用它最近一次的结果,不再多打一份
+                boxes = tracer.latest() if tracer is not None and tracer.latest() is not None else \
+                    fuyao_boxes(gw, ours, timeout_s=30)
                 row.update({"平台_" + k: v for k, v in Counter(b.get("state") or "?" for b in boxes).items()})
             except (OSError, http.client.HTTPException, RuntimeError) as exc:
                 row["平台_采样失败"] = 1
                 print("  (平台台数采样失败:%s)" % str(exc)[:160], file=sys.stderr)
+        if tracer is not None and tracer.platform is not None:
+            row.update({"沙箱_" + k: v for k, v in tracer.live_counts().items()})
         sink.append(row)
         print(progress_line(row, board.size()), file=sys.stderr, flush=True)
 
@@ -295,7 +310,9 @@ def monitor(gw, opts, board, go_at, stop, sink, ours):
 def progress_line(row, n):
     phases = "  ".join("%s %d" % (k, row[k]) for k in ("登录", "建环境", "满员排队", "成功", "失败") if row.get(k))
     plat = "  ".join("%s %d" % (k[3:], v) for k, v in sorted(row.items()) if k.startswith("平台_"))
-    return "[%6.1fs] %d 人 | %s%s" % (row["t_s"], n, phases or "-", (" | 平台:" + plat) if plat else "")
+    probe = "  ".join("%s %d" % (k[3:], v) for k, v in sorted(row.items()) if k.startswith("沙箱_"))
+    return "[%6.1fs] %d 人 | %s%s%s" % (row["t_s"], n, phases or "-", (" | 平台:" + plat) if plat else "",
+                                        (" | 探测:" + probe) if probe else "")
 
 
 def pct(values, p):
@@ -376,8 +393,9 @@ def write_outputs(out, records, timeline, summary):
 
 def csv_row(r):
     r2 = lambda v, k=1: None if v is None else round(v, k)          # noqa: E731
-    return dict(r, start_s=r2(r.get("start_s"), 2), login_ms=r2(r.get("login_ms"), 0),
-                ready_s=r2(r.get("ready_s")), ready_at_s=r2(r.get("ready_at_s")), first_req_s=r2(r.get("first_req_s")),
+    return dict(r, start_s=r2(r.get("start_s"), 2), enter_at_s=r2(r.get("enter_at_s"), 2),
+                login_ms=r2(r.get("login_ms"), 0), ready_s=r2(r.get("ready_s")), ready_at_s=r2(r.get("ready_at_s")),
+                first_req_s=r2(r.get("first_req_s")),
                 attempts=len(r["tokens"]), max_connect_ms=r2((r.get("max_connect_s") or 0) * 1000, 0),
                 check_ms=r2(r.get("check_ms"), 0), trail=compress(r["tokens"]))
 
@@ -405,15 +423,55 @@ def cmd_run(opts, gw, ids, ours):
                                        "每 %g 秒重试" % opts.retry_wait),
         "信任方式:%s;平台台数采样:%s" % ("共享密钥(%s)" % ENV_TRUST if gw.trust_secret else "来源网段(未设密钥)",
                                    "开" if gw.admin_token else "关(没设 %s)" % ENV_ADMIN),
-        left, "注意:每人会真的建一台沙箱(占平台沙箱组名额);结束后请跑 cleanup。"])
+        trace_line(opts, gw), left, "注意:每人会真的建一台沙箱(占平台沙箱组名额);结束后请跑 cleanup。"])
     return execute_run(opts, gw, ids, ours)
+
+
+def make_tracer(opts, gw, ours):
+    if fuyao_trace is None or opts.no_trace or not gw.admin_token:
+        return None
+    try:
+        platform = fuyao_trace.Platform.from_env()
+    except ValueError as exc:
+        die(str(exc))
+    return fuyao_trace.Tracer(lambda: fuyao_boxes(gw, ours, timeout_s=30), platform, poll_s=opts.trace_poll,
+                              do_exec=not opts.no_trace_exec, envd_port=opts.trace_envd_port,
+                              oc_port=opts.trace_opencode_port)
+
+
+def trace_line(opts, gw):
+    if fuyao_trace is None:
+        return "逐台计时:关(同目录没有 fuyao_trace.py)"
+    if opts.no_trace or not gw.admin_token:
+        return "逐台计时:关(%s)" % ("--no-trace" if opts.no_trace else "没设 %s" % ENV_ADMIN)
+    if not os.environ.get(fuyao_trace.ENV_API):
+        return ("逐台计时:只记平台状态(没设 %s,不探测沙箱、不拆启动器各步)" % fuyao_trace.ENV_API)
+    return "逐台计时:开(每 %g 秒采平台;探测 envd / opencode 端口;%s)" % (
+        opts.trace_poll, "压完经 envd 只读查看每台压测沙箱里启动器的文件时间" if not opts.no_trace_exec
+        else "--no-trace-exec:不进沙箱,启动器各步合并")
+
+
+def finish_trace(tracer, records, out):
+    """压完:停采集、进沙箱取启动器时间,与每人的结果合起来,写 trace.csv,返回分步汇总。"""
+    if tracer is None:
+        return None
+    tracer.stop()
+    tracer.collect()
+    rows = tracer.rows(records)
+    fuyao_trace.write_csv(os.path.join(out, "trace.csv"), rows)
+    steps = fuyao_trace.summarize_steps(rows)
+    return dict(steps, errors=dict(tracer.errors))
 
 
 def execute_run(opts, gw, ids, ours):
     out = opts.out or time.strftime("fuyao-loadtest-%Y%m%d-%H%M%S")
+    os.makedirs(out, exist_ok=True)
     board, timeline, stop = Board(ids), [], threading.Event()
     go_at = time.monotonic() + 2.0                       # 给 N 个线程留出起跑时间,再一起出发
-    mon = threading.Thread(target=monitor, args=(gw, opts, board, go_at, stop, timeline, ours), daemon=True)
+    tracer = make_tracer(opts, gw, ours)
+    if tracer is not None:
+        tracer.start(go_at)
+    mon = threading.Thread(target=monitor, args=(gw, opts, board, go_at, stop, timeline, ours, tracer), daemon=True)
     mon.start()
     step = opts.ramp / len(ids) if opts.ramp > 0 else 0.0
     with ThreadPoolExecutor(max_workers=len(ids)) as ex:
@@ -424,10 +482,15 @@ def execute_run(opts, gw, ids, ours):
     mon.join(timeout=35)
     meta = {"users": len(ids), "prefix": opts.prefix, "gateway": gw.base, "elapsed_s": round(elapsed, 1),
             "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "ramp_s": opts.ramp, "deadline_s": opts.deadline}
-    summary = summarize(records, timeline, meta)
+    steps = finish_trace(tracer, records, out)
+    summary = dict(summarize(records, timeline, meta), steps=steps)
     write_outputs(out, records, timeline, summary)
     print_summary(summary)
-    print("明细:%s/users.csv、timeline.csv、summary.json" % out)
+    if steps:
+        fuyao_trace.print_steps(steps)
+        for what, why in sorted(steps["errors"].items()):
+            print("  (逐台计时:%s失败过,%s)" % (what, why))
+    print("明细:%s/users.csv、timeline.csv、summary.json%s" % (out, "、trace.csv(逐台每一步)" if steps else ""))
     print("收尾:python3 %s cleanup --prefix %s --users %d" % (__file__, opts.prefix, len(ids)))
     return 0 if summary["outcomes"].get(OK, 0) == len(ids) else 1
 
@@ -630,6 +693,11 @@ def parse_args(argv):
     r.add_argument("--max-errors", type=int, default=5, help="每人最多容忍几次错误应答 / 连接异常")
     r.add_argument("--poll", type=float, default=10.0, help="进度与平台台数采样间隔(秒)")
     r.add_argument("--out", default="", help="明细输出目录(默认 ./fuyao-loadtest-<时间>)")
+    r.add_argument("--no-trace", action="store_true", help="不做逐台分步计时")
+    r.add_argument("--no-trace-exec", action="store_true", help="逐台计时但压完不进沙箱(启动器各步合并成一步)")
+    r.add_argument("--trace-poll", type=float, default=1.0, help="逐台计时采平台状态的间隔(秒,默认 1)")
+    r.add_argument("--trace-envd-port", type=int, default=49983, help=argparse.SUPPRESS)
+    r.add_argument("--trace-opencode-port", type=int, default=4096, help=argparse.SUPPRESS)
     s = sub.add_parser("status", parents=[common], help="看压测工号的沙箱状态")
     s.add_argument("--list", action="store_true", help="逐台列出")
     c = sub.add_parser("cleanup", parents=[common, kube], help="删压测沙箱与占位 Secret")

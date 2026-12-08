@@ -159,11 +159,20 @@ def test_loadtest_pod_reads_the_gateway_secrets_and_is_not_selected_by_the_gatew
     dep = next(d for d in gw_docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
     labels = pod["metadata"]["labels"]
     assert any(labels.get(k) != v for k, v in svc["spec"]["selector"].items()), "压测 Pod 不能被网关 Service 选中"
-    gw_refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]
+    gw_env = dep["spec"]["template"]["spec"]["containers"][0]["env"]
+    gw_refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in gw_env if "secretKeyRef" in (e.get("valueFrom") or {})}
+    lt_refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in pod["spec"]["containers"][0]["env"]
                if "secretKeyRef" in (e.get("valueFrom") or {})}
-    lt_refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in pod["spec"]["containers"][0]["env"] if "valueFrom" in e}
-    for ours, theirs in (("GSDB_LT_TRUST_SECRET", "GATEWAY_TRUST_SECRET"), ("GSDB_LT_ADMIN_TOKEN", "GATEWAY_ADMIN_TOKEN")):
+    for ours, theirs in (("GSDB_LT_TRUST_SECRET", "GATEWAY_TRUST_SECRET"),
+                         ("GSDB_LT_ADMIN_TOKEN", "GATEWAY_ADMIN_TOKEN"),
+                         ("GSDB_LT_FUYAO_API_KEY", "GATEWAY_FUYAO_API_KEY")):
         assert (lt_refs[ours]["name"], lt_refs[ours]["key"]) == (gw_refs[theirs]["name"], gw_refs[theirs]["key"])
+    # 逐台计时取沙箱地址用的平台地址:与网关读同一个配置项
+    cm = lambda c: {e["name"]: e["valueFrom"]["configMapKeyRef"] for e in c["env"]      # noqa: E731
+                    if "configMapKeyRef" in (e.get("valueFrom") or {})}
+    gw_cm, lt_cm = cm(dep["spec"]["template"]["spec"]["containers"][0]), cm(pod["spec"]["containers"][0])
+    assert (lt_cm["GSDB_LT_FUYAO_API"]["name"], lt_cm["GSDB_LT_FUYAO_API"]["key"]) == \
+        (gw_cm["GATEWAY_FUYAO_API"]["name"], gw_cm["GATEWAY_FUYAO_API"]["key"])
     env = {e["name"]: e.get("value") for e in pod["spec"]["containers"][0]["env"]}
     assert env["GSDB_LT_GATEWAY"] == "http://%s.%s.svc" % (svc["metadata"]["name"], svc["metadata"]["namespace"])
     assert svc["spec"]["ports"][0]["port"] == 80
@@ -176,7 +185,8 @@ def gateway(monkeypatch, tmp_path):
     monkeypatch.setenv("GSDB_LT_TRUST_SECRET", secrets.token_hex(16))
     monkeypatch.setenv("GSDB_LT_ADMIN_TOKEN", secrets.token_hex(16))
     args = argparse.Namespace(repo=str(ROOT), port=0, capacity=6, grmp_users=8, create_delay="0,0.05",
-                              launch_delay="0.1,0.3", log=str(tmp_path / "harness.log"), gateway_backlog=0)
+                              launch_delay="0.1,0.3", log=str(tmp_path / "harness.log"), gateway_backlog=0,
+                              boot_delay="0,0", loopback_vms=False, vm_envd_port=0, vm_opencode_port=0)
     httpd, fake = hz.build(args, lambda m: None)
     # 网关代码里 ThreadingHTTPServer 的监听队列是默认的 5:并发建连一多,macOS 直接回 RST、Linux 丢包重传
     # (压测手册附录的实测)。这里测的是压测脚本本身,把队列放大,免得结果随平台抖动。
@@ -197,6 +207,10 @@ def test_run_then_status_then_cleanup_against_the_real_gateway(gateway, tmp_path
     assert code == 1, "没有全部成功,退出码非 0"
     rows = (out / "users.csv").read_text(encoding="utf-8-sig").splitlines()
     assert len(rows) == 11 and rows[0].startswith("user,outcome,")
+    # 逐台计时:没给平台地址时只记平台状态,成功的 6 台都有「请求送达 + 平台建沙箱」等步骤
+    steps = summary["steps"]
+    assert steps["sandboxes"] == 6 and steps["slowest"]
+    assert (out / "trace.csv").read_text(encoding="utf-8-sig").count("\n") == 7
 
     capsys.readouterr()
     assert lt.main(["status", "--gateway", gateway]) == 0

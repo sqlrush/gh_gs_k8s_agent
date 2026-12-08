@@ -5,6 +5,9 @@
 #     sed "s#GATEWAY_IMAGE#$IMG#" loadtest-pod.yaml | kubectl apply -f -
 # - 两个密钥从网关自己的 Secret gateway-auth 注入成环境变量,不出现在命令行与终端输出里。
 #   网关只按来源网段(TRUST_CIDRS)信任时没有 TRUST_SECRET,optional 让 Pod 照样起来 —— 这时 Pod 网段要在 TRUST_CIDRS 里。
+# - 逐台计时(fuyao_trace.py)要取沙箱地址:平台地址与 API Key 从网关同一份配置注入(FUYAO_API、Secret fuyao-api)。
+#   它还要从这个 Pod 连沙箱的 49983 / 4096 端口、连 flux-system 里的 OpenSandbox;本方案的网络策略只限制网关等几个 Pod,
+#   不限制这个 Pod —— 现场若有命名空间级「默认拒绝出站」,要给 app: gsdb-loadtest 放开这两处(见手册 §4.3)。
 # - 标签不能用 app: agent-gateway:网关 Service 按这个标签选后端,用了会把真实用户的流量分到这个 Pod 上。
 # - 压完用 kubectl -n gaussdb-agent delete pod fuyao-loadtest 删掉。
 apiVersion: v1
@@ -25,6 +28,8 @@ spec:
         - {name: GSDB_LT_GATEWAY, value: "http://gateway.gaussdb-agent.svc"}
         - {name: GSDB_LT_TRUST_SECRET, valueFrom: {secretKeyRef: {name: gateway-auth, key: TRUST_SECRET, optional: true}}}
         - {name: GSDB_LT_ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: gateway-auth, key: ADMIN_TOKEN}}}
+        - {name: GSDB_LT_FUYAO_API, valueFrom: {configMapKeyRef: {name: gateway-config, key: FUYAO_API, optional: true}}}
+        - {name: GSDB_LT_FUYAO_API_KEY, valueFrom: {secretKeyRef: {name: fuyao-api, key: API_KEY, optional: true}}}
       resources:
         requests: {cpu: 500m, memory: 256Mi}
         limits: {cpu: "2", memory: 1Gi}

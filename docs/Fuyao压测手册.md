@@ -2,7 +2,8 @@
 
 > 适用于 Fuyao 沙箱运行模式（网关 `GATEWAY_RUNTIME_MODE=fuyao`），agent-v1.6.0 起。
 > 工具在本仓库 [tools/fuyao-loadtest/](https://github.com/sqlrush/gh_gs_k8s_agent/tree/main/tools/fuyao-loadtest)：
-> 压测脚本 `fuyao_loadtest.py`（只用 Python 标准库，单个文件）、压测 Pod 清单 `loadtest-pod.yaml`、本地假环境 `harness_fuyao.py`、单测 `tests/`。
+> 压测脚本 `fuyao_loadtest.py` 与逐台分步计时 `fuyao_trace.py`（只用 Python 标准库，放在同一目录）、压测 Pod 清单 `loadtest-pod.yaml`、
+> 本地假环境 `harness_fuyao.py`、单测 `tests/`。
 
 ## 1 用途
 
@@ -11,7 +12,9 @@
 - 多少人能进到自己的环境，从打开页面到可以对话要等多久（p50 / p90 / p99 / 最大）；
 - 沙箱组满了以后，网关怎么让多出来的人排队，排队的人看到的是什么；
 - 网关与平台的应答分布（成功、正在准备、人数已满、未开通、环境准备失败、超时）；
-- 平台上压测工号的沙箱各状态台数随时间怎么变（运行中的峰值、建出来的速度）。
+- 平台上压测工号的沙箱各状态台数随时间怎么变（运行中的峰值、建出来的速度）；
+- **每台沙箱从发出请求到可以对话，时间花在哪一步**：拆成 9 步（平台建沙箱、虚拟机可连、网关发起启动、载入状态、拉知识库、
+  opencode 启动……），列出每步的中位数 / p90 / 最大，点名最慢的一步和该找谁（2.4、5.6）。
 
 不测这几样：统一认证登录页和前端代理（被跳过，见 2.2）；模型推理与诊断（不发问题）；GRMP 中间件（压测工号用的是占位令牌）。
 
@@ -46,6 +49,28 @@ N 个虚拟用户各占一个线程，默认在同一时刻出发；`--ramp 60` 
 | 502 | 网关建沙箱 / 连沙箱失败 | 隔 5 秒重试，计一次错误 |
 | 504 或读超时 | 前端代理或客户端超时 | 隔 5 秒重试，计一次错误（网关在后台建好后，重试会立刻成功） |
 | 401 / 403 | 身份没过 | 终止，记「身份校验失败」 |
+
+### 2.4 逐台分步计时
+
+`run` 默认开（`fuyao_trace.py`），把每台沙箱从「发出进入请求」到「拿到 200」拆成 9 步。时间点有三个来源，都换算到压测机的时钟：
+
+| # | 步骤 | 起 → 止 | 时间点从哪来 | 慢了找谁 |
+|---|---|---|---|---|
+| 1 | 请求送达 + 平台建沙箱 | 建出这台沙箱的那次请求发出 → 平台列表里出现它 | 每秒经网关 `/admin/fuyao` 采一次平台 | 网关监听队列 / 平台 |
+| 2 | 平台报 Running | 出现 → 状态变成 Running | 同上 | 平台 |
+| 3 | 虚拟机可连 | Running → envd（49983）`/health` 通 | 压测 Pod 每 0.5 秒探测一次 | 平台 / 宿主机 |
+| 4 | 网关发起启动 | envd 可连 → 启动器开始（沙箱里写下令牌） | 压完进沙箱看文件修改时间 | 网关 |
+| 5 | 申请独占 + 载入本人状态 | 写下令牌 → 本人状态载入完成 | 同上 | 状态服务 / NAS |
+| 6 | 拉取知识库 | 状态载入完成 → 知识库拉取完成 | 同上 | 状态服务 / NAS |
+| 7 | 拉起服务 | 知识库拉取完成 → opencode 服务启动 | 同上（systemd 单调时钟） | 沙箱内 systemd |
+| 8 | opencode 启动 | opencode 服务启动 → 4096 端口有应答 | 压测 Pod 探测 | 沙箱 CPU / 宿主机 |
+| 9 | 网关确认并返回 | 4096 有应答 → 压测用户拿到 200 | 压测脚本自己记 | 网关 |
+
+- 第 3、8 步要压测 Pod 能取到沙箱地址（`GSDB_LT_FUYAO_API`，经 OpenSandbox 的「取访问地址」接口，与网关同一个）并连得上沙箱。
+- 第 4–7 步要压完**进压测沙箱**取时间：经 envd 执行一段只读脚本，只看启动器留下的 4 个文件的修改时间和 opencode 服务的启动时刻，
+  不读文件内容、不改任何东西，只对工号匹配压测前缀的沙箱做。不想进沙箱加 `--no-trace-exec`，第 4–7 步合并成一步。
+- 缺哪个时间点，相邻两步就合并显示（如「网关发起启动 + 申请独占 + …」），不会凭空补数。沙箱时钟在启动后被校正过时，
+  第 4–7 步的文件时间不可靠，自动合并，并在 `trace.csv` 的说明列写明。
 
 ## 3 跑之前
 
@@ -90,7 +115,7 @@ git clone --depth 1 https://github.com/sqlrush/gh_gs_k8s_agent.git
 cd gh_gs_k8s_agent/tools/fuyao-loadtest
 ```
 
-不通外网时，把 `fuyao_loadtest.py` 与 `loadtest-pod.yaml` 两个文件拷到运维机即可。
+不通外网时，把 `fuyao_loadtest.py`、`fuyao_trace.py` 与 `loadtest-pod.yaml` 三个文件拷到运维机即可（`fuyao_trace.py` 没拷时照样能压，只是不拆分步耗时）。
 
 ### 4.2 运维机：建占位 Secret
 
@@ -116,10 +141,16 @@ IMG=$(kubectl -n gaussdb-agent get deploy gateway -o jsonpath='{.spec.template.s
 sed "s#GATEWAY_IMAGE#$IMG#" loadtest-pod.yaml | kubectl apply -f -
 kubectl -n gaussdb-agent wait --for=condition=Ready pod/fuyao-loadtest --timeout=120s
 kubectl -n gaussdb-agent cp fuyao_loadtest.py fuyao-loadtest:/tmp/fuyao_loadtest.py
+kubectl -n gaussdb-agent cp fuyao_trace.py fuyao-loadtest:/tmp/fuyao_trace.py
 kubectl -n gaussdb-agent exec fuyao-loadtest -- python3 /tmp/fuyao_loadtest.py status
+kubectl -n gaussdb-agent exec fuyao-loadtest -- sh -c 'echo "平台地址:${GSDB_LT_FUYAO_API:-（没取到）}"'
 ```
 
-最后一条应输出「前缀 loadtest- 的沙箱:0 台」。报「GET /admin/fuyao 回 401」说明运维令牌不对；连不上说明网络策略没放行。
+`status` 应输出「前缀 loadtest- 的沙箱:0 台」。报「GET /admin/fuyao 回 401」说明运维令牌不对；连不上说明网络策略没放行。
+
+最后一条应打印网关用的 OpenSandbox 地址；没取到时逐台计时只记平台状态（第 1、2 步），不探测、不进沙箱。
+压测 Pod 还要能连 `flux-system` 里的 OpenSandbox 与沙箱网段的 49983 / 4096 端口：本方案的网络策略只限制网关、状态服务、凭据代理，
+不限制这个 Pod；现场若有命名空间级「默认拒绝出站」，要给标签 `app: gsdb-loadtest` 放开这两处。冒烟（4.4）时看汇总里的分步表有没有第 3–8 步即可确认。
 
 ### 4.4 冒烟：先压 1 个人
 
@@ -128,7 +159,8 @@ kubectl -n gaussdb-agent exec -it fuyao-loadtest -- python3 /tmp/fuyao_loadtest.
 kubectl -n gaussdb-agent exec -it fuyao-loadtest -- python3 /tmp/fuyao_loadtest.py cleanup --users 1 --keep-secrets
 ```
 
-`run` 会先列出压测目标、人数、信任方式，确认后开始；结果应是「成功 1」。冒烟用的 `loadtest-001` 要清掉再正式压，否则正式压测时这个人会复用旧沙箱、不算新建。
+`run` 会先列出压测目标、人数、信任方式、逐台计时开到哪一级，确认后开始；结果应是「成功 1」，汇总后面有 9 步的分步表。
+**这一轮就是单人基线**：单台沙箱在不争抢时每一步要多久，和 200 人那轮逐步对比。冒烟用的 `loadtest-001` 要清掉再正式压，否则正式压测时这个人会复用旧沙箱、不算新建。
 
 ### 4.5 正式压测
 
@@ -150,7 +182,8 @@ kubectl -n gaussdb-agent exec fuyao-loadtest -- tail -f /tmp/r200.log
 [ 118.1s] 200 人 | 满员排队 45  成功 150  失败 5 | 平台:Running 150
 ```
 
-「失败 5」是没有令牌的 5 个人（未开通），「满员排队 45」是名额外的 45 人，到个人时限后记「满员排队超时」。跑完打印汇总：
+「失败 5」是没有令牌的 5 个人（未开通），「满员排队 45」是名额外的 45 人，到个人时限后记「满员排队超时」。
+开着逐台计时、取得到沙箱地址时，进度行末尾还有「探测:envd通 N  opencode通 M」。跑完打印汇总：
 
 ```
 ==== 压测结果:200 人,前缀 loadtest-,网关 http://127.0.0.1:18080,总耗时 124 秒 ====
@@ -163,6 +196,24 @@ kubectl -n gaussdb-agent exec fuyao-loadtest -- tail -f /tmp/r200.log
 第一台就绪 t=3.7 秒,最后一台就绪 t=9.7 秒,就绪速率约 1489.0 台/分钟
 网关应答分布:503满×225, 200×150, 503未开通×5
 平台台数峰值(压测工号):Running 150
+```
+
+汇总后面是逐台分步耗时（下面是附录 A 的第二轮：200 人、虚拟机建好后 1–4 秒才连得上）：
+
+```
+==== 每一步耗时(200 台;秒:中位数 / p90 / 最大;占比 = 中位数 ÷ 总耗时中位数 37.0 秒)====
+ 1. 请求送达 + 平台建沙箱              2.0 /    3.1 /    3.1    6%
+ 2. 平台报 Running               0.0 /    0.0 /    0.0    0%
+ 3. 虚拟机可连                     2.5 /    3.5 /    4.1    7%
+ 4. 网关发起启动                   27.3 /   28.6 /   29.0   74%  ← 最慢
+ 5. 申请独占 + 载入本人状态             0.8 /    1.1 /    1.2    2%
+ 6. 拉取知识库                     0.8 /    1.1 /    1.2    2%
+ 7. 拉起服务                      0.3 /    0.4 /    0.4    1%
+ 8. opencode 启动               3.8 /    5.0 /    5.6   10%
+ 9. 网关确认并返回                   0.0 /    0.0 /    0.0    0%
+最慢的一步:网关发起启动
+  - 虚拟机已经连得上,网关过了很久才调起启动器:看网关日志里有没有「启动失败」
+  - 200 台在虚拟机已连得上之后还等了 25 秒以上才开始启动:网关第一次调启动器时 envd 还连不上,这次失败后要隔 RELAUNCH_GAP_S=30 秒才重试(gateway/fuyaorouter.py);网关日志里每台会有一行「…沙箱 sbx-… 启动失败:…」
 ```
 
 ### 4.6 取回结果
@@ -199,7 +250,8 @@ kubectl -n gaussdb-agent get secret -o name | grep -c 'pod-auth-loadtest-' # 应
 |---|---|
 | `users.csv` | 每人一行：结果、出发时刻、登录状态与耗时、就绪耗时、就绪时刻、首个请求阻塞时长、请求次数、错误次数、最大建连耗时、校验状态、请求轨迹 `trail`、最后一次失败的说明 |
 | `timeline.csv` | 每次采样一行：各阶段人数、平台上压测工号的沙箱各状态台数 |
-| `summary.json` | 汇总（与终端打印的相同，便于存档对比） |
+| `summary.json` | 汇总（与终端打印的相同，便于存档对比）；`steps` 里是分步汇总，`steps.errors` 是计时过程中失败过的环节 |
+| `trace.csv` | 逐台计时：每台一行，10 个时间点（`t_req` … `t_ready`，相对压测开始的秒数）、每一步的秒数、说明（如沙箱时钟被校正过） |
 
 ### 5.2 汇总各行
 
@@ -251,6 +303,22 @@ kubectl -n gaussdb-agent get secret -o name | grep -c 'pod-auth-loadtest-' # 应
 - **登录与建连耗时的台阶**：登录耗时成串地落在约 1、3、7、15 秒（甚至更长），是网关的 TCP 监听队列溢出，客户端在等内核重传。agent-v1.6.0 的网关用 Python `ThreadingHTTPServer`，监听队列是默认的 5，突发大量新连接时会出现（本地实测见附录 A）。正式使用时前端代理会复用连接，实际影响以现场压测为准。
 - **网关多副本**：压测经网关 Service 分到两个副本上，两个副本同时为同一个人建沙箱时，网关会保留先建的那台、删掉多出来的，结果不受影响。
 
+### 5.6 每一步怎么看
+
+先看汇总里**占比最大**的那一步，再按下表去查。占比 = 这一步的中位数 ÷ 总耗时的中位数，各步加起来约等于 100%。
+
+| 最慢的一步 | 说明什么 | 下一步查什么 |
+|---|---|---|
+| 请求送达 + 平台建沙箱 | 请求到网关就慢，或平台建沙箱的接口慢 | 建连耗时是否成串落在 1 / 3 / 7 秒（网关监听队列，5.5）；网关日志「为 … 建诊断沙箱」一行的时刻 |
+| 平台报 Running / 虚拟机可连 | 平台侧：调度、虚拟机启动、网络挂接 | 请平台方查；对比单人基线（4.4），单人也慢就是平台本身，单人快说明并发下宿主机或平台排队 |
+| 网关发起启动 | 虚拟机已连得上，网关迟迟没调启动器 | 网关日志 `grep 启动失败`。每台约 25–30 秒、日志里每台一行「…沙箱 sbx-… 启动失败:在沙箱(…)里执行命令失败:…」：网关第一次调启动器时虚拟机还没起来，失败后按 30 秒间隔才重试 |
+| 申请独占 + 载入本人状态 / 拉取知识库 | 状态服务或 NAS 慢 | 压测时 `kubectl -n gaussdb-agent top pod` 看状态服务 CPU（单进程，接近 1000m 就是满了）；知识库大小 `du -sh /nas/kb` |
+| opencode 启动 | 沙箱里 CPU 不够 | 节点 CPU（`kubectl top node`）、沙箱规格（vCPU 数）、CPU 预留是否超分过多；对比单人基线 |
+| 网关确认并返回 | 网关忙 | 网关 CPU 与日志 |
+
+判断「是不是排队」：汇总的说明里出现「越晚建的沙箱这一步越久」，表示这一步前后差得多，像一个共享资源在排队（状态服务、网关、平台接口）；
+各台差不多、都慢，更像每台自身慢（规格、宿主机 CPU）。
+
 ## 6 参数一览
 
 公共参数（各子命令都有）：
@@ -276,6 +344,9 @@ kubectl -n gaussdb-agent get secret -o name | grep -c 'pod-auth-loadtest-' # 应
 | `--error-wait` / `--max-errors` | 5 / 5 | 出错后隔几秒重试；每人最多容忍几次错误 |
 | `--poll` | 10 | 进度与平台台数的采样间隔（秒） |
 | `--out` | `./fuyao-loadtest-<时间>` | 明细输出目录 |
+| `--no-trace` | 关 | 不做逐台分步计时 |
+| `--no-trace-exec` | 关 | 逐台计时，但压完不进沙箱取启动器时间（第 4–7 步合并） |
+| `--trace-poll` | 1 | 逐台计时采平台状态的间隔（秒）；它也给进度行提供平台台数，不会多打一份 |
 
 `prepare`、`cleanup` 的 kubectl 参数：`--kubectl`（默认 `kubectl`）、`--context`（默认当前上下文）、`--namespace`（默认 `gaussdb-agent`）。
 
@@ -296,7 +367,9 @@ kubectl -n gaussdb-agent get secret -o name | grep -c 'pod-auth-loadtest-' # 应
 | 变量 | 取值 | 谁要 |
 |---|---|---|
 | `GSDB_LT_TRUST_SECRET` | Secret `gateway-auth` 的 `TRUST_SECRET` | run（网关只按网段信任时可不设） |
-| `GSDB_LT_ADMIN_TOKEN` | Secret `gateway-auth` 的 `ADMIN_TOKEN` | status、cleanup 必需；run 用它采样平台台数（不设就不采样） |
+| `GSDB_LT_ADMIN_TOKEN` | Secret `gateway-auth` 的 `ADMIN_TOKEN` | status、cleanup 必需；run 用它采样平台台数、逐台计时（不设就都不做） |
+| `GSDB_LT_FUYAO_API` | ConfigMap `gateway-config` 的 `FUYAO_API`（OpenSandbox 地址） | run 的逐台计时：取沙箱地址、探测、进沙箱（不设只记平台状态） |
+| `GSDB_LT_FUYAO_API_KEY` | Secret `fuyao-api` 的 `API_KEY` | 平台开了认证时 |
 | `GSDB_LT_GATEWAY` | 网关地址 | 可选，等同 `--gateway` |
 
 不用压测 Pod、在节点上跑时，这样导入（不会回显）：
@@ -314,6 +387,8 @@ export GSDB_LT_TRUST_SECRET=$(kubectl -n gaussdb-agent get secret gateway-auth -
 - 跑之前确认没有同前缀的遗留沙箱（`run` 会提示），否则这些人复用旧沙箱，测不到建沙箱。
 - 占位令牌只用于让网关放行建沙箱；压测工号在对话里调中间件会鉴权失败，本压测也不发问题。
 - 脚本每个请求新开一条连接（模拟浏览器首次打开），不复用连接；结果反映的是网关与平台在突发登录下的表现，不含前端代理。
+- 逐台计时每秒调一次网关的 `/admin/fuyao`（网关每次列一遍平台）、每台沙箱每 0.5 秒探测一次 envd 与 opencode 端口，直到通为止；
+  压完对每台压测沙箱经 envd 执行一次只读脚本（16 台并发）。对网关和沙箱的额外压力很小；要排除它的影响，加 `--no-trace` 对照一轮。
 
 ## 8 常见问题
 
@@ -353,3 +428,30 @@ python3 tools/fuyao-loadtest/fuyao_loadtest.py cleanup --gateway http://127.0.0.
 | 内核 ListenOverflows | 1119 | 64 |
 
 监听队列溢出时，Linux 丢弃连接、靠重传补上（耗时呈 1 / 3 / 7 / 15 / 55 / 107 秒的台阶）；macOS 则直接重置连接（脚本记「连接异常」）。
+
+### A.1 逐台分步计时的本地验证（2026-12-08）
+
+`harness_fuyao.py --loopback-vms`（仅 Linux）把沙箱地址换成 `127.0.9.x`，并在 49983 / 4096 起假的 envd 与 opencode：
+envd 在虚拟机「开机」后才通，进沙箱取到的是启动器各步的真实时刻；`--boot-delay` 设虚拟机建好后多久才连得上 envd。
+启动器 3–8 秒（按 15% 载入状态、15% 拉知识库、5% 拉起服务、65% opencode 启动拆开），平台建沙箱 0.5–2 秒，200 人，网关监听队列调到 128：
+
+```bash
+python3 tools/fuyao-loadtest/harness_fuyao.py --port 18080 --capacity 250 --grmp-users 200 \
+    --boot-delay 1,4 --launch-delay 3,8 --loopback-vms --gateway-backlog 128 &      # READY 行末尾给出平台地址
+export GSDB_LT_FUYAO_API=<READY 行里的平台地址>
+python3 tools/fuyao-loadtest/fuyao_loadtest.py run --gateway http://127.0.0.1:18080 --users 200 --deadline 200 --yes
+```
+
+| 项 | 虚拟机建好后 1–4 秒才连得上 | 对照：建好马上连得上 |
+|---|---|---|
+| 结果 / 总耗时 | 成功 200 / 41 秒 | 成功 200 / 11 秒 |
+| 进入环境中位数 | 37.0 秒 | 7.2 秒 |
+| 最慢的一步 | 网关发起启动：中位数 27.3 秒（74%） | opencode 启动：中位数 3.9 秒（54%） |
+| 网关日志「启动失败」 | 每台一行（「连不上 127.0.9.x」） | 0 |
+
+用的是本仓库的真网关代码：网关建好沙箱后马上调启动器，虚拟机这时还连不上 envd 就失败；之后要隔 `RELAUNCH_GAP_S`（30 秒，
+`gateway/fuyaorouter.py`）才再调一次。所以**虚拟机只要晚 1–4 秒才连得上，每台就多等约 30 秒**。现场是否如此，看逐台计时第 4 步
+与网关日志里的「启动失败」即可确认。
+
+同一组参数不调监听队列（保持 5）时，本地还有 52 人登录被重置（`Connection reset by peer`）：本地网关、假平台与假虚拟机挤在
+同一个 Python 进程里，放大了监听队列溢出，所以本地验证分步计时时把监听队列调大，排除这个干扰。
