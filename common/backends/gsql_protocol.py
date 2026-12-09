@@ -31,7 +31,7 @@ def rewrite_params(sql: str, params: Sequence[Any]) -> tuple[str, dict]:
 
     **没有参数就原样返回，一个字符都不动。** 没参数就没有占位符要填，此时
     SQL 里的 `%` 全是用户的数据，不是我们的语法。原先无条件扫一遍的后果
-    （实测 og5，直连驱动与中间件两条路都没这毛病，只有 gsql 走样）：
+    （实测 openGauss 5.0.3，直连驱动与中间件两条路都没这毛病，只有 gsql 走样）：
 
         LIKE 'x%y'    → Filter: (relname ~~ 'x%y')      对
         LIKE 'x%%y'   → Filter: (relname ~~ 'x%y')      **静默改写**

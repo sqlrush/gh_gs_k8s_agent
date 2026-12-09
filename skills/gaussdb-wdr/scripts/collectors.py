@@ -7,6 +7,10 @@ failure they return degraded(dim, reason).
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import dataclasses
 
 from model import (
@@ -17,6 +21,7 @@ from model import (
 from native import WindowUnavailable, generate_native, load_window
 from util import f2, i64, mib, summarize_err, trunc
 import wdr_degrade  # noqa: E402  —— 采集器兜底与「无法查询的部分」合并(2026-12-01 v1.5.5)
+import wdr_lowcpu  # noqa: E402  —— 榜首 CPU 极低时按数据 IO 分流:读盘 / 阻塞睡眠 / 待定(2026-12-08 v1.6.1)
 # Top SQL 的展示与取舍小函数(2026-12-01 v1.5.5 拆出)。这里原样导出:老调用方与测试按 collectors.X 取
 from wdr_topsql import (  # noqa: E402,F401
     NO_TEXT, SQL_BRIEF, SQL_TEXT_MAX, _archive_texts, _champion_line, _champions, _clip_sql, _empty_headline,
@@ -303,13 +308,16 @@ def collect_topsql(runner, opt: Options) -> DimResult:
     d.notes["ranking_sql_ids"] = list(dict.fromkeys([*leaders, *(it[0] for it in items[:2])]))
     d.rows = [table_row(it, total_elapsed) for it in items]
     d.rows += [table_row(it, total_elapsed, "〔榜外·%s冠军〕" % "/".join(labels)) for it, labels in off]
-    _topsql_findings(d, items, total_elapsed, db_time_us, opt.thresholds)
+    _topsql_findings(d, items, total_elapsed, db_time_us, opt.thresholds,
+                     wdr_lowcpu.lookup_for(runner, int(opt.begin), int(opt.end)))
     d.headline = _champion_line(items, wide, champs, off, total_elapsed, "DB time" if db_time_us > 0 else "本榜合计")
     return d
 
 
-def _topsql_findings(d: DimResult, items: list, total_elapsed: int, db_time_us: int, th) -> None:
-    """Top SQL 维度的确定性发现:榜首占 DB time、真在干活(CPU 占主导)、被挡住(CPU 极低)。追加到 d.findings。"""
+def _topsql_findings(d: DimResult, items: list, total_elapsed: int, db_time_us: int, th,
+                     io_lookup=None) -> None:
+    """Top SQL 维度的确定性发现:榜首占 DB time、真在干活(CPU 占主导)、CPU 极低(再按数据 IO 分读盘 / 阻塞睡眠 /
+    待定,见 wdr_lowcpu)。追加到 d.findings。io_lookup(sql_id) → (数据 IO 微秒或 None, 取不到的原因)。"""
     t_sid, t_query, t_calls, t_elapsed, t_cpu, t_spill, t_phys = items[0]
     top_pct = 100.0 * t_elapsed / total_elapsed if total_elapsed > 0 else 0.0
 
@@ -329,17 +337,9 @@ def _topsql_findings(d: DimResult, items: list, total_elapsed: int, db_time_us: 
         mk(Severity.NOTICE, f">{th.top_sql_dbtime_notice:.0f}%")
 
     _cpu_heavy_findings(d, items, th)
-    long_enough = t_elapsed / 1e6 >= th.top_sql_low_cpu_min_elapsed_s
-    cpu_ratio = t_cpu / t_elapsed if t_cpu is not None and t_elapsed > 0 else None
-    if (cpu_ratio is not None and cpu_ratio < th.top_sql_low_cpu_ratio
-            and ((db_time_us > 0 and top_pct > th.top_sql_dbtime_notice) or long_enough)):
-        d.findings.append(Finding(
-            DIM_TOPSQL, "WDR_TOPSQL_LOW_CPU", Severity.NOTICE, "高 DB time 但 CPU 极低",
-            f"CPU 仅占其耗时 {cpu_ratio * 100:.1f}%", f"<{th.top_sql_low_cpu_ratio * 100:.0f}%",
-            f"sqlid {t_sid}（{_sql_brief(t_query)}）elapsed {t_elapsed / 1e6:.1f}s / "
-            f"cpu {t_cpu / 1e6:.1f}s → "
-            "阻塞/睡眠主导(锁/等待/pg_sleep)，非资源消耗；真凶看 CPU time 与等待事件",
-            sql_id=t_sid))
+    if wdr_lowcpu.is_candidate(t_elapsed, t_cpu, top_pct, db_time_us, th):
+        io_us, why = io_lookup(t_sid) if io_lookup else (None, "未取数据 IO")
+        d.findings.append(wdr_lowcpu.finding(items[0], _sql_brief(t_query), io_us, why, th))
 
 
 def _cpu_heavy_findings(d, items, th):
@@ -367,7 +367,7 @@ def _cpu_heavy_findings(d, items, th):
 # 这一维只给了「LWLOCK_EVENT 50%」一行,看不出是 WAL 相关,只能另跑 waitevent 才知道。
 # 事件级增量取 waitevent.events:与 wdr.waits 同源(snap_global_wait_events 两端快照相减)、
 # 排除 STATUS/NONE 的谓词逐字一致,两边的总量对得上;它早就在白名单里(gaussdb-waitevent 用),
-# 行方不需要重新导入。取不到只影响事件名这一列,等待类照常出。
+# 本行不需要重新导入。取不到只影响事件名这一列,等待类照常出。
 
 WAIT_EVENTS_SCRIPT = "waitevent.events"
 WAIT_EVENTS_TOP = 30          # 事件取前 30:够每个主要等待类摊到几个,又不把这一维撑大
@@ -477,7 +477,7 @@ _LIVE_NOTE = ("这个时间段的快照里没有%s记录(快照没采到这一�
 
 
 def _live_table_writes(runner, top: int) -> list:
-    """快照取不到时的退路(2026-11-12 行方:生产权限与参数固定,能调的只有 SQL):实时累计的表级写入,列名对齐快照那份。"""
+    """快照取不到时的退路(2026-11-12 本行:生产权限与参数固定,能调的只有 SQL):实时累计的表级写入,列名对齐快照那份。"""
     try:
         rows = runner.run(LIVE_TABLE_WRITES, {"limit": top * 4})
     except access.QueryError:
@@ -757,7 +757,7 @@ def collect_plans(runner, ev: Evidence) -> dict:
 
     2026-10-21 测试:附录的计划原来只靠模型调 explain 取,文本是归一化的就取不到,附录写「本次未取到」,
     而 statement_history 里窗口内 34 次执行都记着真实计划。取不到也记原因,附录如实写。
-    白名单里没有这条脚本(旧版本行方)时第一条就失败,后面不再试。
+    本行白名单还是旧版本、没有这条脚本时第一条就失败,后面不再试。
     """
     wanted = []
     for f in ev.findings:

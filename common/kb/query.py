@@ -257,7 +257,7 @@ class KbSession:
         if not fs.has_index() and not has_docsets:
             # 装完还没导入任何材料:整节写「未接入(空库)」就够了,不要给每条发现挂一串「无」。
             return cls(cfg, None, None, None, reason=f"知识库是空的(还没导入任何规范或工单;{reason})")
-        # 行方库还没索引、但标准知识库(官方文档集)装好了:官方文档照样能查,向量按配置用(行方池走文件模式)
+        # 本行库还没索引、但标准知识库(官方文档集)装好了:官方文档照样能查,向量按配置用(本行池走文件模式)
         embedder: Optional[Embedder] = None
         if has_docsets:
             try:
@@ -769,7 +769,7 @@ def search_with_env(q_text: str, env_ctx: EnvQueryContext, *, kb_dir: Optional[p
 
 def from_text(q: str, kb_dir: Optional[pathlib.Path] = None,
               session: Optional[KbSession] = None, alias: str = "") -> QueryResult:
-    """纯问答入口(kb.py query --q [--alias og5])。"""
+    """纯问答入口(kb.py query --q [--alias db01])。"""
     started = time.monotonic()
     own = session is None
     sess = session or KbSession.open(kb_dir)

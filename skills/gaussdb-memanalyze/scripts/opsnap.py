@@ -3,12 +3,16 @@
 2026-12-01 v1.5.5 缘由:现场把「改 resource_track_level=operator」当成首要建议,而生产参数固定、且开了也只记代价超过
 resource_track_cost 的语句。这里改用 gs_session_memory_detail:库内先按会话汇总、只取内存最高的几个会话,
 再取这些会话各自最大的几个上下文(脚本 memanalyze.session_ctx_top,一次扫描、结果只有 会话数 × 每会话上下文数 行),
-上下文名按 og5 实测映射到算子类型(opclass.py),会话按 sessid 尾号关联到 pg_stat_activity 拿正在执行的语句。
+上下文名按 openGauss 5.0.3 实测映射到算子类型(opclass.py),会话按 sessid 尾号关联到 pg_stat_activity 拿正在执行的语句。
 
-排序看 totalsize(分配给这个上下文的内存)而不是 usedsize:动态内存记的是分配量;og5 实测 CteScan_ 上下文
+排序看 totalsize(分配给这个上下文的内存)而不是 usedsize:动态内存记的是分配量;openGauss 5.0.3 实测 CteScan_ 上下文
 totalsize 16.5 MB、usedsize 0.5 MB,按 usedsize 会漏;GaussDB 的 TempSmallContextGroup 一行的 usedsize 是个数不是字节。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 from dataclasses import dataclass
 

@@ -20,11 +20,15 @@
   ② 冻结水位一直不推进，clog / csnlog 就一直不能截断，持续占盘。
 
 阈值用**这个库自己配的** `autovacuum_freeze_max_age` 做分母，不是写死的常数：
-行方把它调小（常见做法，为了让冻结更早更分散）时，占比才真正反映"离强制冻结
+本行把它调小（常见做法，为了让冻结更早更分散）时，占比才真正反映"离强制冻结
 还有多远"。分母取不到或 <= 0 时**不判**（返回空），而不是退回一个猜的常数 ——
 分母错了，占比就是个没有意义的数字。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import pathlib
 import sys
@@ -81,6 +85,11 @@ _EVIDENCE = ("pg_database.datfrozenxid64 对当前快照 xmin 的差值 %d，"
              "本内核是 64 位事务号，**不会**像 PostgreSQL 那样到 2^31 就停写。")
 
 
+def metric_of(datname) -> str:
+    """一条冻结水位发现的 metric(按库)。表级下钻(table_freeze.enrich)靠它认出是哪个库的那一条。"""
+    return "库 %s 的冻结水位" % (datname or "?")
+
+
 def judge(rows: list) -> list:
     """每个库一行 → findings。按水位从高到低，最多 MAX_FINDINGS 条。"""
     scored = []
@@ -97,7 +106,7 @@ def judge(rows: list) -> list:
     for pct, row, sev, thr in scored[:MAX_FINDINGS]:
         out.append(Finding(
             DIMENSION, CODE, sev,
-            "库 %s 的冻结水位" % (row.get("datname") or "?"),
+            metric_of(row.get("datname")),
             "%.1f%%" % pct, ">%.0f%%" % thr,
             _EVIDENCE % (int(as_float(row.get("freeze_age")) or 0),
                          int(as_float(row.get("max_age")) or 0), pct)))

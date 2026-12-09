@@ -1,13 +1,12 @@
-# 线程池用量 —— openGauss 开着线程池时,真正的并发上限是池大小,不是 max_connections。
+# 线程池设定与会话数 —— 开着线程池时,同时在执行的会话受池大小限制,不是 max_connections。
 #
-# **为什么不能只看 max_connections(og5 实测):** og5 上
-# `max_connections = 1000` 而 `thread_pool_attr = '800, 2, (nobind)'` ——
-# 先碰到的是 800 这个池上限。池满之后新请求排队,现场表现是「库没响应」,
-# 而连接数看起来离 1000 还很远,于是连接维度一片绿。
+# **线程池用量的分子是活跃会话,不是这里的 real_sessions(1.6.1 起)。** 线程池模式下
+# 一个工作线程轮流服务多个会话,空闲会话不占线程,会话总数远超池大小是常态。
+# collectors.py 用 health.conn_states 的 active ÷ 池大小;real_sessions 只用于展示。
 #
 # **`sessionid <> 0` 不是可选的过滤(故障演练里踩过)。** 开线程池后
 # `pg_stat_activity` 里会有一批**空闲工作线程**的行,它们 `sessionid = 0`、
-# 没有 client_port、不持有任何锁。把它们算进会话数,og5 上会把 12 个真实会话
+# 没有 client_port、不持有任何锁。把它们算进会话数,openGauss 5.0.3 上会把 12 个真实会话
 # 报成几十个,占比直接虚高。只有 `sessionid <> 0` 的行才是真实会话。
 #
 # thread_pool_attr 的第一个数字是池大小,格式 '<线程数>, <组数>, (绑核策略)'。

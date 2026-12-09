@@ -45,7 +45,7 @@ DIRECT_DRIVERS = frozenset({"gsql", "psycopg2"})
 # 驱动的能力位
 #
 # skill 表达「我需要什么能力」，由这里回答给不给得了 —— 所以 skill 代码里
-# 不该出现任何 driver 名字。explain 曾经写死 `driver == "grmp"`：将来行方
+# 不该出现任何 driver 名字。explain 曾经写死 `driver == "grmp"`：将来本行
 # 换一种白名单型中间件，那句判断会静默放行，错报到中间件那边去，
 # 排查方向整个被带偏。要加新访问方式，只在这两行里加。
 #
@@ -131,7 +131,7 @@ def session_for_conn(conn: Connection, read_only: bool = True):
         raise SessionUnavailable(
             "连接 %s 的 driver 是 grmp：中间件的执行接口每次调用都是独立连接，"
             "不提供跨语句的持久会话。\n"
-            "依赖会话的流程（hypopg 虚拟索引验证等）在行方的白名单模型下"
+            "依赖会话的流程（hypopg 虚拟索引验证等）在本行的白名单模型下"
             "本来就跑不了 —— 需要为这类诊断单独保留一条直连通道，"
             "或在现场环境不提供该能力。" % conn.name
         )
@@ -170,7 +170,7 @@ def whitelist_only(name: str) -> bool:
     """这条访问路径是不是只执行预注册脚本的白名单型通道。
 
     给的是**措辞**的依据，不是能力的依据：同一句「拿不到 hypopg 背书」，
-    本机调试时下一步是「换 driver: psycopg2 重跑」，而行方的白名单部署里
+    本机调试时下一步是「换 driver: psycopg2 重跑」，而本行的白名单部署里
     压根没有直连通道 —— 那句话在那边不是建议，是噪音，还会把人往
     「绕过白名单」的方向引。
     """
@@ -297,7 +297,7 @@ def _make_runner(
             sign_settings = signing.settings_from(os.environ, api_endpoint_if_configured())
         except ConfigError as exc:
             raise AccessError("连接 %s 使用 grmp 驱动，签名配置有误：%s" % (conn.name, exc)) from exc
-        # 2026-09-20 行方要中间件显式收工号。配了字段名却没有工号要在这里就报——
+        # 2026-09-20 本行要中间件显式收工号。配了字段名却没有工号要在这里就报——
         # 拖到第一次请求会发出一个空工号,中间件那边有调用无身份,我方还是退出码 0。
         try:
             user_id_settings = userid.settings_from(os.environ)

@@ -27,13 +27,13 @@ from typing import Any, Dict, List, Mapping, Optional
 from . import ops_cache, paths, proxy, routing, timing, userid
 from .errors import QueryError
 from .hints import with_hint
-from .params import to_param_value
+from .params import to_typed_param_value
 from ..config import state_dir
 from ..reports import redact
 
 _ERROR_BODY_MAX = 4000   # 4xx/5xx 响应体最多读这么多字节:够装一条 JDBC 报错,不够装一个页面
 
-# 给用户看的报错不带中间件地址、接口路径前缀与实例 ID(红线第 5 条;2026-11-12 行方要求界面上不出现报错原文)。
+# 给用户看的报错不带中间件地址、接口路径前缀与实例 ID(红线第 5 条;2026-11-12 本行要求界面上不出现报错原文)。
 # 原文照旧有用 —— 09-14 现场「中间件换地址后老会话打旧地址」排查第一眼要看地址 —— 所以原文写进本机诊断日志,
 # 报错末尾带「详情编号」,按编号在日志里查。
 ERROR_LOG = os.path.join("logs", "grmp-errors.log")
@@ -44,7 +44,7 @@ _INSTANCE_ID = re.compile(r"[,，]?\s*instanceId\s*[:：=]\s*[\w-]+", re.I)
 def _log_raw(raw: str) -> str:
     """原文进本机诊断日志,返回详情编号;写不了(只读盘、权限)就返回空串,不影响取数主流程。
     设了状态目录(GSDB_HOME / GDAA_HOME,容器里都设)时写;没设时看默认状态目录(技能目录下的 common/)在不在 ——
-    行方技能包不设 GSDB_HOME,状态就在那里(2026-11-12 回归:原先这时不写,详情编号与原文都没了);
+    本行技能包不设 GSDB_HOME,状态就在那里(2026-11-12 回归:原先这时不写,详情编号与原文都没了);
     开发机与单测上默认目录不存在,不往别处落文件。"""
     if not (os.environ.get("GSDB_HOME") or os.environ.get("GDAA_HOME") or state_dir().is_dir()):
         return ""
@@ -102,7 +102,7 @@ def _error_detail(raw: str) -> str:
     try:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):
-            for key in ("msg", "message", "error_msg", "error", "detail"):   # error_msg:行方切库报错的形态
+            for key in ("msg", "message", "error_msg", "error", "detail"):   # error_msg:本行切库报错的形态
                 if parsed.get(key):
                     detail = str(parsed[key])
                     break
@@ -147,6 +147,7 @@ class GrmpClient:
         self._user_id = user_id        # common.grmp.userid.UserIdSettings;None = 中间件不收工号
         self._ids: Optional[Dict[str, str]] = None
         self._declared: Dict[str, set] = {}
+        self._types: Dict[str, Dict[str, str]] = {}
         self._lock = threading.Lock()
         self._from_disk_cache = False
         # 切到业务库(common/grmp/routing.py):登录时核实过中间件真的会切,会话才带上这个库名;空 = 一律连 postgres
@@ -173,7 +174,7 @@ class GrmpClient:
         if self._signer is not None:
             # 2026-09-18 起中间件还校验 Appkey / Timestamp / Signature(认应用、防重放、防改路径),每次请求现算
             headers.update(self._signer.headers(path))
-        # 2026-09-20 本行确认中间件要显式收调用人工号;头名由行方给,没配就不加
+        # 2026-09-20 本行确认中间件要显式收调用人工号;头名由本行给,没配就不加
         return userid.apply_headers(self._user_id, headers)
 
     def with_user_id(self, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -246,6 +247,12 @@ class GrmpClient:
         self._ids = {d.get("cmd_name"): d.get("id") for d in valid}
         self._declared = {
             d.get("cmd_name"): {str(p.get("param_name")) for p in (d.get("param") or []) if isinstance(p, dict)}
+            for d in valid
+        }
+        # 各参数的登记类型(接口一 data_type),下发时给 DateTime 参数补秒用
+        self._types = {
+            d.get("cmd_name"): {str(p.get("param_name")): str(p.get("data_type") or "")
+                                for p in (d.get("param") or []) if isinstance(p, dict)}
             for d in valid
         }
         return self._ids
@@ -325,6 +332,7 @@ class GrmpClient:
         with self._lock:
             self._ids = None
             self._declared = {}
+            self._types = {}
             self._from_disk_cache = False
             ops_cache.delete(self.base_url, self._proxy, self.list_path, self.data_ip)
 
@@ -357,8 +365,9 @@ class GrmpClient:
             "id": self.resolve_id(script_name),
         }
         if values:
+            types = self._types.get(script_name, {})
             payload["param"] = [
-                {"param_name": key, "param_value": to_param_value(val)}
+                {"param_name": key, "param_value": to_typed_param_value(val, types.get(key))}
                 for key, val in values.items()
             ]
 

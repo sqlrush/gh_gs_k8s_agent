@@ -19,7 +19,7 @@ gs_asp 一个样本都没有，直到 11:25 内存写满才落表）。时段碰
 **链按时间重叠连接。** 阻塞对是整段时间聚合出来的：A 等 B、B 等 C 只有两段时间有重叠才连成一条链，
 否则是两件事，硬连起来会编出一条不存在的链。
 
-实测（og5，10-21 18:32–18:52，故障演练第一轮，样本已落表）：5146→5144→5145→5143→5142→5141，
+实测（openGauss 5.0.3，10-21 18:32–18:52，故障演练第一轮，样本已落表）：5146→5144→5145→5143→5142→5141，
 根 5141 是 idle in transaction（fl:K1/root），全链等在 fl.acct 上。
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ MAX_CHAINS = 50                # 链的条数上限(防止病态数据把输出�
 FETCH_LIMIT = 500
 IDLE_XACT = "idle in transaction"
 # 根会话在时段内一次也没被采到:ASP 只采活跃会话(含 idle in transaction),纯空闲的不采。
-# 实测 og5:advisory 锁链的根 5185 拿着会话级 advisory 锁、事务已结束,采样里没有它
+# 实测 openGauss 5.0.3:advisory 锁链的根 5185 拿着会话级 advisory 锁、事务已结束,采样里没有它
 NOT_SAMPLED = "未采到（采样不记空闲会话，可能是会话级锁如 advisory 锁的持有者）"
 MAX_IDLE_ROOTS = 3
 
@@ -126,6 +126,10 @@ class HistReport:
 
     def session(self, sid: int) -> Optional[Session]:
         return next((s for s in self.sessions if s.sessionid == sid), None)
+
+    def blocked(self) -> Dict[int, int]:
+        """根 → 挡住的会话数,在全部阻塞对上数(不受链条数上限影响)。"""
+        return blocked_by_root(self.chains, self.pairs)
 
     @property
     def roots(self) -> Tuple[int, ...]:
@@ -251,11 +255,44 @@ def build_chains(pairs: Tuple[Pair, ...], step_s: Optional[float]) -> Tuple[Chai
     return tuple(kept)
 
 
-def blocked_by_root(chains: Tuple[Chain, ...]) -> Dict[int, int]:
-    """根 → 它直接或间接挡住的不同会话数。"""
+def chain_heads(pairs: Tuple[Pair, ...]) -> int:
+    """链头会话数(只在等、不挡别人的会话)。链只连 MAX_CHAINS 条,链头比这多时链是截断的。"""
+    holders = {p.holder for p in pairs}
+    return len({p.waiter for p in pairs if p.waiter not in holders})
+
+
+def _downstream(root: int, by_holder: Dict[int, List[Pair]]) -> set:
+    """完整阻塞图上根直接或间接挡住的会话:从挂在根上的阻塞对往等待方一侧走,规则与连链相同
+    (上一对的等待者是下一对的持有者,且两对时间重叠);按对去重,遇环停下。不受 MAX_CHAINS 限制。"""
+    out: set = set()
+    seen: set = set()
+    stack = list(by_holder.get(root, ()))
+    while stack:
+        p = stack.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        if p.waiter == root:
+            continue
+        out.add(p.waiter)
+        stack.extend(q for q in by_holder.get(p.waiter, ()) if _overlap(q, p))
+    return out
+
+
+def blocked_by_root(chains: Tuple[Chain, ...], pairs: Tuple[Pair, ...] = ()) -> Dict[int, int]:
+    """根 → 它直接或间接挡住的不同会话数。
+
+    给了 pairs 就在完整阻塞图上数(v1.6.1):链条数有 MAX_CHAINS 上限,只按链上出现的会话数会少算 ——
+    阻塞对多于链条上限时,根阻塞者的「挡住 N」会远小于同一份输出里「M 个会话被挡」。只给链是旧口径(根仍取自链)。"""
     out: Dict[int, set] = {}
     for c in chains:
         out.setdefault(c.path[-1], set()).update(c.path[:-1])
+    if pairs:
+        by_holder: Dict[int, List[Pair]] = {}
+        for p in pairs:
+            by_holder.setdefault(p.holder, []).append(p)
+        for root, got in out.items():
+            got.update(_downstream(root, by_holder))
     return {k: len(v) for k, v in out.items()}
 
 
@@ -372,7 +409,7 @@ def collect(runner, begin: str, end: str) -> HistReport:
 # ---------------------------------------------------------------- 判定
 
 def _idle_root_finding(rep: HistReport, dim: str) -> List[Finding]:
-    blocked = blocked_by_root(rep.chains)
+    blocked = rep.blocked()
     idle = [(r, rep.session(r)) for r in sorted(rep.roots, key=lambda x: -blocked.get(x, 0))]
     idle = [(r, s) for r, s in idle if s and s.state.startswith(IDLE_XACT)]
     if not idle:

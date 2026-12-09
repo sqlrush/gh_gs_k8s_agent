@@ -10,7 +10,7 @@
 
   1. 统计信息缺失时**拒绝**，不套用 DEFAULT_EQ_SEL(0.005) 之类的兜底常数。
      规划器可以用默认值 —— 它猜错了顶多选错计划，代价由数据库承担；我们
-     猜错了会给出一条「加这个索引能快 600 倍」的建议，代价由行方承担。
+     猜错了会给出一条「加这个索引能快 600 倍」的建议，代价由本行承担。
   2. n_distinct 的**负值是比例不是个数**（-1 表示唯一）。当成个数用会让
      唯一列的选择率算成 1/1 = 1，即「每次都全表」—— 方向完全反了。
   3. MCV 命中与未命中要分开算。倾斜列上只用 n_distinct 会把高频值的
@@ -18,8 +18,14 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import math
+import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import List, Optional
 
 
@@ -225,6 +231,144 @@ def fraction_le(histogram: List[float], value: float) -> Optional[float]:
             within = (value - histogram[i]) / span if span else 0.0
             return _clamp((i + within) / buckets)
     return 1.0
+
+
+# --- 范围条件 ----------------------------------------------------------------
+#
+# 只认数值和日期 / 时间戳两种比较口径：文本的大小顺序由排序规则（collation）决定，
+# 按码点比会悄悄得到一个错的顺序。比较口径由调用方按条件里的类型转换判定。
+
+TIME_KIND = "time"
+NUMBER_KIND = "number"
+_RANGE_OPS = ("<", "<=", ">", ">=")
+_TIME_RE = re.compile(
+    r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})"
+    r"(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?"
+    r"\s*(?:([+-])(\d{2})(?::?(\d{2}))?)?\s*$")
+_EPOCH = datetime(1970, 1, 1)
+
+
+def scalar_of(text: str, kind: str) -> Optional[float]:
+    """把常量 / 直方图边界换成可比较、可插值的数。selfuncs.c: convert_to_scalar。
+
+    时间戳按秒（不带时区的按字面、不受夏令时影响；带 +08 这类偏移的先换算到 UTC），
+    与规划器把 timestamp 当成微秒数插值是同一个比例。换不成就返回 None，由调用方拒绝。
+    """
+    if kind == NUMBER_KIND:
+        try:
+            return float(text)
+        except (TypeError, ValueError):
+            return None
+    if kind != TIME_KIND:
+        return None
+    match = _TIME_RE.match(text or "")
+    if not match:
+        return None
+    y, mo, d, hh, mi, ss, frac, sign, oh, om = match.groups()
+    try:
+        moment = datetime(int(y), int(mo), int(d), int(hh or 0), int(mi or 0), int(ss or 0))
+    except ValueError:
+        return None
+    seconds = (moment - _EPOCH).total_seconds() + (float("0." + frac) if frac else 0.0)
+    if sign:
+        offset = int(oh) * 3600 + int(om or 0) * 60
+        seconds += -offset if sign == "+" else offset
+    return seconds
+
+
+def _scalar_histogram(stat: ColumnStats, kind: str) -> List[float]:
+    values = [scalar_of(item, kind) for item in stat.histogram]
+    if any(v is None for v in values):
+        return []
+    return values
+
+
+def ineq_const(stat: ColumnStats, op: str, value: str, kind: str) -> float:
+    """`col op 常量`（op 是 < <= > >=）的选择率。selfuncs.c: scalarineqsel。
+
+        sel = (1 − null_frac − ΣMCV 频率) × 直方图里满足条件的比例 + 满足条件的 MCV 频率之和
+
+    直方图部分按桶线性插值（ineq_histogram_selectivity）。没有直方图、而 MCV 又没覆盖全部取值时
+    拒绝 —— 规划器这时按 0.5 算，那是兜底常数，不是统计信息。
+    """
+    if op not in _RANGE_OPS:
+        raise SelectivityError("%r 不是范围比较" % op)
+    if kind not in (TIME_KIND, NUMBER_KIND):
+        raise SelectivityError(
+            "%s.%s 的范围比较按 %s 口径 —— 文本的大小顺序由排序规则决定，"
+            "按码点插值会得到一个错的比例，不估。" % (stat.table, stat.column, kind or "未知"))
+    probe = scalar_of(value, kind)
+    if probe is None:
+        raise SelectivityError("常量 %r 换算不成可比较的数" % value)
+    mcv_part = 0.0
+    for candidate, freq in zip(stat.mcv, stat.mcv_freqs):
+        point = scalar_of(candidate, kind)
+        if point is None:
+            raise SelectivityError("%s.%s 的高频值 %r 换算不成可比较的数" % (stat.table, stat.column, candidate))
+        if _satisfies(point, op, probe):
+            mcv_part += freq
+    hist_share = max(0.0, 1.0 - stat.null_frac - sum(stat.mcv_freqs))
+    if hist_share <= 1e-12:
+        return _clamp(mcv_part)
+    below = fraction_le(_scalar_histogram(stat, kind), probe)
+    if below is None:
+        raise SelectivityError(
+            "%s.%s 没有可用的直方图（不足两个边界或边界换算不成数）" % (stat.table, stat.column))
+    share = below if op in ("<", "<=") else 1.0 - below
+    return _clamp(hist_share * share + mcv_part)
+
+
+def endpoint_sensitive(stat: ColumnStats, op: str, value: str, kind: str) -> bool:
+    """规划器会不会拿索引里的实际最小 / 最大值替换直方图端点。
+
+    openGauss selfuncs.cpp（已对源码）：ineq_histogram_selectivity 二分查找碰到第一个或最后一个边界时
+    调 get_actual_variable_range 去索引里取实际值；直方图只有 2 个边界时两端一开始就都取。插值只用到
+    常量所在那一桶的两个边界，所以结果受实际端点影响的是：常量落在第一桶、最后一桶或直方图之外。
+    实际端点 SQL 里拿不到，这几种位置算出来的比例不可信。
+
+    例外是常量在直方图之外、条件把直方图整个包进去（>= 小于最小值、<= 大于最大值），按「全部」算。
+    这有两个前提，偏差都不超过一个桶（1/(边界数−1)）：ANALYZE 之后没有插入越过常量的行（否则实际端点
+    越过常量，少掉第一桶或最后一桶里的一截）；取得到实际端点（分区表、hash bucket 表、首列不是该列的
+    btree 索引都取不到，这时规划器把结果夹到 0.9999）。
+    取不到实际端点时第一桶、最后一桶照直方图插值就是对的，这里仍判不可信 —— 有没有可用索引这里不知道，宁可少估。
+    """
+    hist = _scalar_histogram(stat, kind)
+    probe = scalar_of(value, kind)
+    if len(hist) < 2 or probe is None:
+        return False
+    if probe <= hist[0]:
+        return op in ("<", "<=")
+    if probe >= hist[-1]:
+        return op in (">", ">=")
+    return probe < hist[1] or probe > hist[-2]
+
+
+def range_pair(lower_sel: float, upper_sel: float) -> float:
+    """同一列的上下界合成区间：sel(下界) + sel(上界) − 1。clausesel.c: clauselist_selectivity。
+
+    结果不大于 0 时规划器的处理：略小于 0（> −0.01）是舍入误差，取 1e-10；再小就是统计信息与
+    条件互相矛盾，规划器改用默认值 0.005 —— 那是兜底常数，这里拒绝。
+    """
+    combined = lower_sel + upper_sel - 1.0
+    if combined > 0.0:
+        return combined
+    if combined >= -0.01:
+        return 1.0e-10
+    raise SelectivityError(
+        "上下界合成的选择率是 %.4g —— 统计信息与条件互相矛盾，规划器这时用默认值，不猜。" % combined)
+
+
+def eq_param(stat: ColumnStats, ntuples: float) -> float:
+    """`col = $n`（值未知）。selfuncs.c: var_eq_non_const：(1−null_frac)/n_distinct，不超过最高频值的频率。"""
+    sel = index_probe(stat, ntuples)
+    if stat.mcv_freqs:
+        sel = min(sel, max(stat.mcv_freqs))
+    return sel
+
+
+def _satisfies(point: float, op: str, probe: float) -> bool:
+    return {"<": point < probe, "<=": point <= probe,
+            ">": point > probe, ">=": point >= probe}[op]
 
 
 @dataclass(frozen=True)

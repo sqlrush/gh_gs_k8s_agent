@@ -26,6 +26,10 @@ information_schema，故意把它留 NULL 而不是编造一个秒数）。
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import pathlib
 import re
 import sys
@@ -137,7 +141,47 @@ def _blocker_age_text(x: dict) -> str:
     return "已持续 %.0f 秒" % as_float(age)
 
 
-_PROC_CALL = re.compile(r"^\s*(call|select|exec(ute)?|perform)\s+[\w.\"]+\s*\(", re.I)
+# 存储过程调用(v1.6.1):CALL / EXEC / EXECUTE / PERFORM 开头的照旧算;SELECT 开头的只认「SELECT [schema.]函数(...)」
+# 且没有 FROM 子句(FROM dual 这种 A 兼容写法也算没有)、函数不是内置聚合或系统函数。原先 SELECT 一律算,
+# 把 `SELECT count(*) FROM <表> …` 这类普通查询标成「正在执行存储过程」。
+_PROC_CALL = re.compile(r"^\s*(call|exec(ute)?|perform)\s+[\w.\"]+\s*\(", re.I)
+_SELECT_CALL = re.compile(r"^\s*select\s+((?:[\w\"]+\s*\.\s*)?[\w\"]+)\s*\(", re.I)
+_FROM = re.compile(r"\bfrom\b(?!\s+(?:sys\s*\.\s*)?dual\b)", re.I)
+_SYSTEM_SCHEMAS = frozenset({"pg_catalog", "information_schema", "dbe_perf", "snapshot", "sys"})
+_SYSTEM_PREFIXES = ("pg_", "gs_", "dbe_", "txid_", "current_", "to_", "string_", "array_", "json", "regexp_")
+_BUILTIN_FUNCS = frozenset({
+    # 聚合
+    "count", "sum", "avg", "min", "max", "every", "bool_and", "bool_or", "bit_and", "bit_or", "stddev",
+    "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp", "listagg", "group_concat", "median",
+    "percentile_cont", "percentile_disc", "mode", "corr", "covar_pop", "covar_samp",
+    # 常见系统 / 内置函数
+    "now", "sysdate", "localtimestamp", "clock_timestamp", "statement_timestamp", "transaction_timestamp",
+    "timeofday", "date_part", "date_trunc", "extract", "age", "coalesce", "nvl", "nvl2", "nullif", "decode",
+    "greatest", "least", "length", "lengthb", "substr", "substring", "upper", "lower", "trim", "ltrim", "rtrim",
+    "replace", "concat", "concat_ws", "lpad", "rpad", "instr", "round", "trunc", "abs", "ceil", "floor", "mod",
+    "power", "sqrt", "random", "md5", "nextval", "currval", "setval", "lastval", "version", "set_config",
+    "cast", "convert", "format", "generate_series", "unnest", "row_number", "rank", "dense_rank",
+})
+
+
+def _bare_name(qualified: str):
+    """'"Fl".settle_all' → ('fl', 'settle_all');去引号、转小写。"""
+    parts = [p.strip().strip('"').lower() for p in qualified.split(".")]
+    return (parts[0] if len(parts) > 1 else ""), parts[-1]
+
+
+def is_proc_call(query) -> bool:
+    """这条语句是不是在调存储过程 / 自定义函数(只看语句开头,不解析整条 SQL)。"""
+    q = str(query or "")
+    if _PROC_CALL.match(q):
+        return True
+    m = _SELECT_CALL.match(q)
+    if not m or _FROM.search(q):
+        return False
+    schema, name = _bare_name(m.group(1))
+    if schema in _SYSTEM_SCHEMAS or schema.startswith("dbe_"):
+        return False
+    return name not in _BUILTIN_FUNCS and not name.startswith(_SYSTEM_PREFIXES)
 
 
 def _holder_label(h: dict) -> str:
@@ -162,7 +206,7 @@ def _holder_detail(h: dict) -> str:
         parts.append("sql_id=%s" % h.get("unique_sql_id"))
     if q:
         parts.append("query=" + q[:160])
-    if _PROC_CALL.match(q):
+    if is_proc_call(q):
         parts.append("正在执行存储过程:用 gaussdb-proctune 看过程里有没有循环内的 EXCEPTION 块"
                      "(每进入一次就建一个子事务,事务越拖越长)")
     return " ".join(parts)
@@ -196,8 +240,26 @@ def _writes_text(table: dict) -> str:
             "要看是哪个业务在批量更新 / 删除,用 gaussdb-topsql --by writes。" % (upd, hot, dele))
 
 
+# 证据里点名的阻塞源上限(v1.6.1):持有 xmin 的事务取全量后可能有上百个(例如大批排队会话都开着事务),
+# 计数(R4 的值)按全部算,证据只点名最老的几个;两阶段事务与复制槽总是列出(条数少,且最容易被忽略)。
+BLOCKERS_SHOWN = 5
+_XACT_SOURCES = frozenset({"xmin_holder", "long_xact"})
+
+
+def shown_blockers(oldest_xmin: list, n: int) -> list:
+    """列给人看的阻塞源:事务类只留前 n 个(持有者取数时已按 xmin 从老到新排),其余来源全留,原有先后不变。"""
+    xacts = [x for x in oldest_xmin if x.get("source") in _XACT_SOURCES]
+    if n <= 0 or len(xacts) <= n:
+        return list(oldest_xmin)
+    keep = {id(x) for x in xacts[:n]}
+    return [x for x in oldest_xmin if x.get("source") not in _XACT_SOURCES or id(x) in keep]
+
+
 def _block_note(oldest_xmin: list) -> str:
-    labels = "、".join(_blocker_label(x) for x in oldest_xmin)
+    shown = shown_blockers(oldest_xmin, BLOCKERS_SHOWN)
+    labels = "、".join(_blocker_label(x) for x in shown)
+    if len(shown) < len(oldest_xmin):
+        labels += "等 %d 个" % len(oldest_xmin)
     return _BLOCK_NOTE_TEMPLATE % labels
 
 
@@ -299,13 +361,26 @@ def _r3_finding(table: dict, th: Thresholds, note: str) -> Finding:
     )
 
 
-def _r4_finding(oldest_xmin: list) -> Finding:
+R4_TABLES_SHOWN = 5     # R4 合并成一条后,证据里点名的表数上限
+
+
+def _r4_finding(oldest_xmin: list, tables: tuple = ()) -> Finding:
+    """R4 一条就够(v1.6.1):阻塞源是全库的,与哪张表无关。原先每张命中的表各出一条、文字一模一样,
+    健康检查的结论表里重复十几行;现在合并成一条,写明影响了几张表、点名前几张。"""
+    shown = shown_blockers(oldest_xmin, BLOCKERS_SHOWN)
     parts = ["%s：%s" % (_blocker_label(x), _blocker_age_text(x))
-             for x in oldest_xmin]
+             for x in shown]
     detail = "；".join(parts)
+    if len(shown) < len(oldest_xmin):
+        detail += "；共 %d 个（事务只列 xmin 最老的 %d 个，完整清单见 gaussdb-vacuum 的「回收阻塞源」一节）" % (
+            len(oldest_xmin), BLOCKERS_SHOWN)
     evidence = ("存在更老的事务/复制槽挡着回收：%s。这些快照可能还用得到这些"
                 "死元组，回收不掉——现在跑 VACUUM 也没用，先处理这些事务/"
                 "复制槽。" % detail)
+    if tables:
+        names = "、".join(tables[:R4_TABLES_SHOWN])
+        evidence += "受影响的表 %d 张：%s%s。" % (
+            len(tables), names, " 等" if len(tables) > R4_TABLES_SHOWN else "")
     if any(x.get("source") == "xmin_holder" for x in oldest_xmin):
         evidence += ("处置在应用侧:让应用方结束或拆短这个事务(批量分段提交、循环里的 EXCEPTION 挪出循环、"
                      "ORM 关掉自动 savepoint);要先放行回收的,由 DBA 断开该会话(写明会话号)。")
@@ -316,27 +391,49 @@ def _r4_finding(oldest_xmin: list) -> Finding:
     )
 
 
+def _table_label(table: dict) -> str:
+    return "%s.%s" % (table.get("schema") or "?", table.get("table") or "?")
+
+
+def _per_table_findings(table: dict, hits: list, settings: dict, oldest_xmin: list, th: Thresholds) -> list:
+    """一张表的 R1/R2/R3(R4 不在这里出,由调用方合并成一条)。"""
+    reltuples = table.get("reltuples", table.get("n_live_tup", 0))
+    trigger = trigger_line(reltuples, settings, table.get("reloptions", ""))
+    note = _block_note(oldest_xmin) if "R4" in hits else ""
+    out = []
+    for code in hits:
+        if code == "R1":
+            out.append(_r1_finding(table, trigger, th, note))
+        elif code == "R2":
+            out.append(_r2_finding(table, note))
+        elif code == "R3":
+            out.append(_r3_finding(table, th, note))
+    return out
+
+
+def _with_r4(findings: list, first_at, r4_tables: list, oldest_xmin: list) -> list:
+    """把合并后的那一条 R4 放回第一张命中表原先的位置(保持原有的先后顺序)。"""
+    if first_at is None:
+        return findings
+    merged = _r4_finding(oldest_xmin, tuple(r4_tables))
+    return findings[:first_at] + [merged] + findings[first_at:]
+
+
 def judge_tables(tables: list, settings: dict, oldest_xmin: list,
                   th: Thresholds) -> list:
-    """把每张表命中的规则码转成 Finding。R4 命中时给 R1/R2/R3 的 evidence 加一句提示。"""
-    out = []
+    """把每张表命中的规则码转成 Finding。R4 命中时给 R1/R2/R3 的 evidence 加一句提示;R4 本身全表合并成一条。"""
+    out: list = []
+    r4_tables: list = []
+    first_r4 = None
     for table in tables:
         hits = evaluate(table, settings, oldest_xmin, th)
         if not hits:
             continue
-        reltuples = table.get("reltuples", table.get("n_live_tup", 0))
-        trigger = trigger_line(reltuples, settings, table.get("reloptions", ""))
-        note = _block_note(oldest_xmin) if "R4" in hits else ""
-        for code in hits:
-            if code == "R1":
-                out.append(_r1_finding(table, trigger, th, note))
-            elif code == "R2":
-                out.append(_r2_finding(table, note))
-            elif code == "R3":
-                out.append(_r3_finding(table, th, note))
-            elif code == "R4":
-                out.append(_r4_finding(oldest_xmin))
-    return out
+        if "R4" in hits:
+            first_r4 = len(out) + hits.index("R4") if first_r4 is None else first_r4
+            r4_tables.append(_table_label(table))
+        out += _per_table_findings(table, hits, settings, oldest_xmin, th)
+    return _with_r4(out, first_r4, r4_tables, oldest_xmin)
 
 
 def is_small_table_noise(table: dict, oldest_xmin: list) -> bool:
@@ -351,33 +448,29 @@ def is_small_table_noise(table: dict, oldest_xmin: list) -> bool:
 
 
 def partition_table_findings(tables: list, settings: dict, oldest_xmin: list, th: Thresholds):
-    """按小表规模与影响门槛将死元组结果拆分为 (需处理的 Finding 列表, 观察项列表)。"""
+    """按小表规模与影响门槛将死元组结果拆分为 (需处理的 Finding 列表, 观察项列表)。R4 同样全表合并成一条。"""
     actionable: list = []
     observations: list = []
+    r4_tables: list = []
+    first_r4 = None
     for table in tables:
         hits = evaluate(table, settings, oldest_xmin, th)
         if not hits:
             continue
-        reltuples = table.get("reltuples", table.get("n_live_tup", 0))
-        trigger = trigger_line(reltuples, settings, table.get("reloptions", ""))
         if is_small_table_noise(table, oldest_xmin) and set(hits) <= {"R1", "R3"}:
+            reltuples = table.get("reltuples", table.get("n_live_tup", 0))
+            trigger = trigger_line(reltuples, settings, table.get("reloptions", ""))
             tmb = as_float(table.get("table_bytes")) / (1024 * 1024)
             observations.append({
-                "table": "%s.%s" % (table.get("schema") or "?", table.get("table") or "?"),
+                "table": _table_label(table),
                 "n_dead_tup": int(as_float(table.get("n_dead_tup"))),
                 "trigger_line": int(trigger),
                 "table_mb": round(tmb, 1),
                 "note": "小表(%.1f MB < 50 MB)且未被 xmin 阻塞，暂列观察项，持续增长再处理" % tmb,
             })
             continue
-        note = _block_note(oldest_xmin) if "R4" in hits else ""
-        for code in hits:
-            if code == "R1":
-                actionable.append(_r1_finding(table, trigger, th, note))
-            elif code == "R2":
-                actionable.append(_r2_finding(table, note))
-            elif code == "R3":
-                actionable.append(_r3_finding(table, th, note))
-            elif code == "R4":
-                actionable.append(_r4_finding(oldest_xmin))
-    return actionable, observations
+        if "R4" in hits:
+            first_r4 = len(actionable) + hits.index("R4") if first_r4 is None else first_r4
+            r4_tables.append(_table_label(table))
+        actionable += _per_table_findings(table, hits, settings, oldest_xmin, th)
+    return _with_r4(actionable, first_r4, r4_tables, oldest_xmin), observations

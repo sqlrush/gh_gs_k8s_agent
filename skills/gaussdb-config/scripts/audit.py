@@ -13,6 +13,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import pathlib
 import sys
 from typing import Dict, List
@@ -99,35 +103,11 @@ def _archive(st: Dict[str, Setting]) -> List[Finding]:
     return []
 
 
-def _thread_pool(st: Dict[str, Setting]) -> List[Finding]:
-    """max_connections 超过线程池大小 —— 多出来的连接数永远用不上。
-
-    og5 实测:max_connections=1000、thread_pool_attr='800, 2, (nobind)'。
-    这不是"性能调优建议",是**客观的配置矛盾**:按 1000 做容量规划的人会以为还有
-    200 的余量,而实际 800 就满了,之后新请求排队、表现成「库没响应」。
-    """
-    pool = st.get("thread_pool_attr")
-    enabled = st.get("enable_thread_pool")
-    mc = st.get("max_connections")
-    if pool is None or enabled is None or mc is None or not enabled.on:
-        return []
-    head = pool.raw.split(",", 1)[0].strip()
-    if not head.isdigit() or mc.num is None:
-        return []
-    size = int(head)
-    if size <= 0 or mc.num <= size:
-        return []
-    return [Finding(
-        DIMENSION, "CFG_POOL_LT_CONNS", Severity.WARN,
-        "max_connections 超过线程池大小",
-        "max_connections=%d，池=%d" % (int(mc.num), size), "应 ≤ 池大小",
-        "线程池开着时真正的并发上限是池大小（%d），超出的 %d 永远用不上 —— "
-        "按 max_connections 做容量规划会高估余量，而池满后新请求排队、"
-        "表现成「库没响应」且连接数看着还远没到上限。"
-        "处置：先看连接由哪些应用占用、连接池配得是否过大（gaussdb-health 的连接与会话来源）；"
-        "两个上限要配套，由运维评估后把 thread_pool_attr 的线程数调到不低于 max_connections，"
-        "或把 max_connections 降到池大小（两者都%s）。"
-        % (size, int(mc.num) - size, how_to_apply(mc)))]
+# max_connections 大于线程池大小**不是矛盾**(1.6.1 删掉了原先的 CFG_POOL_LT_CONNS)。
+# 线程池模式下会话和工作线程解耦:一个工作线程轮流服务多个会话,空闲会话不占线程,
+# 会话数远多于线程数正是线程池的用法。原规则说「多出来的连接永远用不上」,还建议把
+# 线程数调到不低于 max_connections —— 那等于把线程池退化成一连接一线程。
+# 线程池是否真的不够用,看同时在执行的会话数,见 gaussdb-health 的 THREAD_POOL_HIGH。
 
 
 def _memory_overcommit(st: Dict[str, Setting]) -> List[Finding]:
@@ -176,7 +156,7 @@ def _memory_overcommit(st: Dict[str, Setting]) -> List[Finding]:
 def _weak_password_crypto(st: Dict[str, Setting]) -> List[Finding]:
     """口令加密算法弱。
 
-    og5 实测 `password_encryption_type = 1`(内核默认是 2),而建用户时内核自己就会
+    openGauss 5.0.3 实测 `password_encryption_type = 1`(内核默认是 2),而建用户时内核自己就会
     警告:"The encrypted password contains MD5 ciphertext, which is not secure."
     —— 这不是性能取舍,是客观的弱算法配置,和机器规格无关。
 
@@ -230,7 +210,7 @@ def _no_timeouts(st: Dict[str, Setting]) -> List[Finding]:
 # 第一版用 `setting != reset_val` 判,自测时报出 5 条(UDFWorkerMemHardLimit、
 # allow_create_sysobject、asp_sample_num、audit_thread_num …),看着很像真的。
 # 实测之后发现前提就是错的:
-#   · og5 上有 **108 个**参数 `setting != reset_val`,而它们的 `source` 全是
+#   · openGauss 5.0.3 上有 **108 个**参数 `setting != reset_val`,而它们的 `source` 全是
 #     `default` —— 没人改过任何东西,是这个内核对一大批参数根本不填有效的
 #     reset_val(其中 62 个 reset_val 干脆是 0,其余是空串);
 #   · 这个内核**没有 `pending_restart` 列**(information_schema 逐列核对过),
@@ -244,7 +224,7 @@ def _no_timeouts(st: Dict[str, Setting]) -> List[Finding]:
 # 要加这类上限,先确认底下那一百多条不是噪音。
 
 
-_RULES = (_dangerous, _archive, _thread_pool, _memory_overcommit,
+_RULES = (_dangerous, _archive, _memory_overcommit,
           _weak_password_crypto, _no_timeouts)
 
 

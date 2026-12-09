@@ -263,7 +263,7 @@ def is_dml(sql: str, dialect: Optional[str] = None) -> bool:
     抄了一份 `^\\s*(insert|update|delete|merge)\\b`：`^\\s*` 跳空白但不跳注释，
     于是 `/* c */ UPDATE t SET ...` 判成非 DML。
 
-    实测后果（og5，gsql 与直连驱动两条各复现一次）：explain --analyze
+    实测后果（openGauss 5.0.3，gsql 与直连驱动两条各复现一次）：explain --analyze
     下这条载荷既没被拒绝（拒绝检查用的就是本函数），也没被包进回滚事务
     （包不包也用本函数），UPDATE/DELETE 直接落盘 —— 表被改、被清空，
     而 explain 退出码 0，报告里是一份看起来完全正常的执行计划。

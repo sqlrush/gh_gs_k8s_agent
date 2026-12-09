@@ -6,10 +6,10 @@
 **判定只能看语句正文。** 排行取自 dbe_perf.statement / snapshot.snap_summary_statement,这两张视图
 **没有应用名列**(内核后台线程 WDRXdb、statement flush thread 等的名字只在 statement_history 与
 pg_stat_activity 里),所以「按应用名认内核线程」在排行里用不上。好在内核线程发的语句只碰系统对象
-(og5 实测 WDRXdb 的语句全是 `select ?, ?, t.* from dbe_perf.summary_statio_all_indexes t` 一类),
+(openGauss 5.0.3 实测 WDRXdb 的语句全是 `select ?, ?, t.* from dbe_perf.summary_statio_all_indexes t` 一类),
 按正文判同样能认出来;诊断工具(含我方智能体)查系统视图的语句也一并排除 —— 它们同样会污染慢 SQL 榜。
 
-2026-11-04 现场要求收紧:**Top SQL 等排行只列行方的业务 SQL**,内核自己的 SQL、查数据字典的 SQL 一条都不出现。
+2026-11-04 现场要求收紧:**Top SQL 等排行只列本行的业务 SQL**,内核自己的 SQL、查数据字典的 SQL 一条都不出现。
 命中任一即为非业务 SQL(报告按类说排除了几条,不列正文):
   ① 内核与数据字典:引用的表 / 视图**全部**是系统对象(系统 schema、pg_ / gs_ 前缀、文档里的系统表与系统视图名单
      common/sysdict.py —— 含 ADM_* / DB_* / MY_* / V$* / DUAL 这类没有前缀的 A 兼容数据字典视图);
@@ -78,13 +78,13 @@ _ALL_KINDS_SHORT = "内核、数据字典、会话设置、运维管理、审计
 # COPY 两个方向(TO / FROM)都算;前导注释在 _scrub 里已经抹成空白
 _COPY_RE = re.compile(r"(?is)^\s*copy\b")
 # 云平台自己的运维账号:它们跑的监控采样 / 备份 / 复制 SQL 不是业务,哪怕查的是看着像业务表的东西
-# (2026-11-08 行方测试报告:Top SQL 第一名是 rdsAdmin 的 ASP 采样 SQL,查的是它自己 schema 下的表,按对象认不出来)。
+# (2026-11-08 本行测试报告:Top SQL 第一名是 rdsAdmin 的 ASP 采样 SQL,查的是它自己 schema 下的表,按对象认不出来)。
 # 按执行账号认;GSDB_PLATFORM_ACCOUNTS(逗号分隔)在默认之外再加,大小写不敏感。
 PLATFORM_ACCOUNTS = ("rdsadmin", "rdsbackup", "rdsmetric", "rdsrepl", "rdsproxy")
 ENV_PLATFORM_ACCOUNTS = "GSDB_PLATFORM_ACCOUNTS"
 # 中间件 schema:我方交付的白名单与配置表(scripts.sql 里的 grmp.script_config)。中间件每调一次诊断脚本都查它
 TOOL_SCHEMAS = frozenset({"grmp"})
-# 我方白名单脚本自己建的探测表(explain.multi_stmt_probe 建临时表 t_probe 验多语句)。改脚本要行方重导白名单,所以按名字认
+# 我方白名单脚本自己建的探测表(explain.multi_stmt_probe 建临时表 t_probe 验多语句)。改脚本要本行重导白名单,所以按名字认
 TOOL_TABLES = frozenset({"t_probe"})
 # 文档名单里太像业务表名的:业务系统常把代码表叫 dict,不带 schema 时不据此判(宁可多列一行)
 _DICT_TOO_GENERIC = frozenset({"dict", "dictionary"})
@@ -120,7 +120,7 @@ _DDL_ON_RE = re.compile(r"(?is)^\s*(?:create|alter|drop)\s+(?:unique\s+)?(?:inde
 _SYSTEM_NAME_PREFIXES = ("pg_", "gs_")
 _SYSTEM_NAMES = frozenset({"dual", "sys_dummy", "statement_history"})
 
-# 不在 pg_ / gs_ 前缀里的内核函数。og5(openGauss-lite 5.0.3)pg_proc 里逐个核对过都在 pg_catalog 下。
+# 不在 pg_ / gs_ 前缀里的内核函数。openGauss 5.0.3(openGauss-lite 5.0.3)pg_proc 里逐个核对过都在 pg_catalog 下。
 KERNEL_FUNCTIONS = frozenset({
     "generate_wdr_report", "create_wdr_snapshot", "kill_snapshot", "wdr_xdb_query",
     "reset_unique_sql", "get_instr_unique_sql", "get_instr_wait_event", "get_local_active_session",
@@ -129,7 +129,7 @@ KERNEL_FUNCTIONS = frozenset({
 _NOT_KERNEL_FUNCTIONS = frozenset({"pg_sleep", "pg_sleep_for", "pg_sleep_until"})
 
 # 排行要多取的行数(调用方用):不多取的话,排除掉系统 SQL 之后榜就短了。
-# og5 实测(2026-10-23):智能体用了几天之后,慢 SQL 按平均耗时排的前 110 条**全是**系统 SQL(多是它自己查
+# openGauss 5.0.3 实测(2026-10-23):智能体用了几天之后,慢 SQL 按平均耗时排的前 110 条**全是**系统 SQL(多是它自己查
 # 系统视图的语句),余量 30、100 都不够。取数脚本只有 LIMIT、没法翻页,只能一次取宽;500 与 topsql 的
 # 采样宽度(delta.SAMPLE_WIDTH)一样,是中间件上已经在用的量。
 SCREEN_MARGIN = 500

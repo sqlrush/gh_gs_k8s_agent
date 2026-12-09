@@ -6,6 +6,10 @@ no DB lookups. Callers may supply --bind values to override the first N.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import re
 from dataclasses import dataclass, field, replace
 
@@ -28,7 +32,8 @@ class Substitution:
     token: str
     context: str
     value: str
-    source: str  # rule | rule-format-followup | default | bind | type | fallback
+    source: str  # rule | rule-format-followup | default | bind | stats | type | fallback
+    how: str = ""  # 取值依据(给报告):来自 samplevals.Hint 时是它的 how;空串时报告按 source 给默认说明
 
 
 @dataclass(frozen=True)
@@ -46,7 +51,7 @@ def with_values(result: SubstituteResult, sql_text: str, replacements: dict,
 
     sql_text 必须是生成 result 的那份原文:Substitution.position 是原文里的偏移。
     """
-    subs = [replace(s, value=replacements[i], source=source) if i in replacements else s
+    subs = [replace(s, value=replacements[i], source=source, how="") if i in replacements else s
             for i, s in enumerate(result.substitutions)]
     out = sql_text
     for s in reversed(subs):            # 从后往前换,前面的偏移不受影响
@@ -56,16 +61,18 @@ def with_values(result: SubstituteResult, sql_text: str, replacements: dict,
 
 
 def substitute(sql_text: str, binds: list[str] | None = None,
-               types: list[str | None] | None = None) -> SubstituteResult:
+               types: list[str | None] | None = None, hints=None) -> SubstituteResult:
     """Replace placeholders with deterministic literals.
 
-    Priority per position: bind (caller-supplied real value) > type (catalog
+    Priority per position: bind (caller-supplied real value) > hint (列统计挑的值,
+    samplevals.choose;带 value 与 how 的对象,None 表示该位置没有) > type (catalog
     column type, see coltypes.infer_types) > text heuristics. Bind values are
     CLI data values, not SQL fragments: known text/date/time contexts are
     quoted and escaped before substitution.
     """
     binds = binds or []
     types = types or []
+    hints = hints or []
     positions = _find_all_placeholder_positions(sql_text)
     if not positions:
         return SubstituteResult(sql=sql_text, substitutions=[], placeholders=0)
@@ -76,14 +83,18 @@ def substitute(sql_text: str, binds: list[str] | None = None,
         left_ctx = _extract_left_context(sql_text, start, 80)
         context = left_ctx.strip()
         typed = value_for_type(types[i]) if i < len(types) else None
+        hint = hints[i] if i < len(hints) else None
+        how = ""
         if i < len(binds) and binds[i] != "":
             type_name = types[i] if i < len(types) else None
             value, source = _format_bind_value(binds[i], type_name, left_ctx), "bind"
+        elif hint is not None:
+            value, source, how = hint.value, getattr(hint, "source", "stats"), hint.how
         elif typed is not None:
             value, source = typed, "type"
         else:
             value, source = _choose_with_history(left_ctx, subs)
-        subs.append(Substitution(start, token, context, value, source))
+        subs.append(Substitution(start, token, context, value, source, how))
 
     # Replace back-to-front so earlier offsets stay valid.
     out = sql_text
@@ -103,7 +114,7 @@ def _format_bind_value(value: str, type_name: str | None, left_ctx: str) -> str:
     Explicit SQL literals remain supported for callers that already pass them.
 
     判定顺序要紧,**列类型优先于值的长相**:账号/机构号是"存在 varchar 列里的
-    纯数字",按长相放行会拼出 `acct_no = 6222021234567`(operator does not
+    纯数字",按长相放行会拼出 `account_code = 6222021234567`(operator does not
     exist: character varying = bigint)。类型未知时才退回按值判断,兜底一律引
     起来——bind 收的是数据值不是 SQL 片段,裸文本拼进去会被当成标识符,报
     `column "abc" does not exist`,而这个报错根本指不到 bind 上。
@@ -257,7 +268,7 @@ def _choose(left_ctx: str) -> tuple[str, str]:
         return "50", "rule"
 
     # 只认「占位符就在 IN 列表里」:原先是 `"in (" in trimmed` 子串判断,80 字窗口里出现过
-    # `NOT IN (SELECT …` 就当成 IN 列表填 'test'(og5 S3 的 `c.grade + ?` 就是这么炸的)。
+    # `NOT IN (SELECT …` 就当成 IN 列表填 'test'(openGauss 5.0.3 S3 的 `c.grade + ?` 就是这么炸的)。
     if _IN_LIST_TAIL_RE.search(trimmed):
         col = comparison_column(left_ctx)
         if col and _int_like_name(col):

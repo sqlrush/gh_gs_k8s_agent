@@ -1,11 +1,11 @@
 """脚本定义：YAML（仓库内单一事实源）→ ScriptRecord（script_config 21 列）。
 
-字段刻意与行方 script_config 的 21 列逐一对齐，包括我们自己用不到的
+字段刻意与本行 script_config 的 21 列逐一对齐，包括我们自己用不到的
 region / deployment_form / refered_appbusiness 等作用域列 —— 这样注册工具
-导出的 INSERT DML 可以直接交给行方走版本发布，不需要再做一次映射。
+导出的 INSERT DML 可以直接交给本行走版本发布，不需要再做一次映射。
 
-脚本没有 API 可注册（行方原文：「由于安全原因，目前脚本仅能通过版本 dml
-带出」），所以「注册」在两边都是发布期动作：行方走版本 DML，我们走本工具。
+脚本没有 API 可注册（本行原文：「由于安全原因，目前脚本仅能通过版本 dml
+带出」），所以「注册」在两边都是发布期动作：本行走版本 DML，我们走本工具。
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from . import routing
 from .placeholder import ParamDef, api_type_name, extract_placeholders
 from .statement import is_read_only
 
-# 行方 script_config 的 21 列，顺序即样例 DML 的列顺序
+# 本行 script_config 的 21 列，顺序即样例 DML 的列顺序
 SCRIPT_CONFIG_COLUMNS: Tuple[str, ...] = (
     "id",
     "script_type",
@@ -83,7 +83,7 @@ class ScriptError(Exception):
 
 
 def quoted_column(name: str) -> str:
-    """按行方 DML 的写法给列名加引号。"""
+    """按本行 DML 的写法给列名加引号。"""
     return '"%s"' % name if name in _QUOTED_COLUMNS else name
 
 
@@ -115,8 +115,8 @@ class ScriptRecord:
     extend: Optional[str] = None
     compliance_mode: str = "ALL"
 
-    # 本地概念，**不属于行方 script_config 的 21 列**：执行器据此决定开
-    # 只读还是可写会话。行方文档全篇未提执行会话是否只读，所以这一项是
+    # 本地概念，**不属于本行 script_config 的 21 列**：执行器据此决定开
+    # 只读还是可写会话。本行文档全篇未提执行会话是否只读，所以这一项是
     # 我们自己加的约束，存储上也不占 script_config 的列（见 store.py）。
     readonly: bool = True
 
@@ -126,9 +126,9 @@ class ScriptRecord:
     def parameter_config(self) -> str:
         """【实】与现场样例逐字一致：键名、键序、无空格。
 
-        这份 JSON 是双方共享的数据资产，格式偏一点，导出的 DML 行方就用不了。
+        这份 JSON 是双方共享的数据资产，格式偏一点，导出的 DML 本行就用不了。
         autoAcquire 是 JSON 布尔 false，不是字符串。
-        appbusiness 的脚本最前面多一项 dbName(路由参数,见 routing.py),写法与行方已改好的记录逐字一致。
+        appbusiness 的脚本最前面多一项 dbName(路由参数,见 routing.py),写法与本行已改好的记录逐字一致。
         """
         items = ([routing.CONFIG_ENTRY] if self.database_type == routing.APPBUSINESS else []) + [
             {
@@ -148,7 +148,7 @@ class ScriptRecord:
         """填入审计列，取值形态照现场样例。时间由调用方给，本模块不取当前时刻。
 
         last_modify_user 在创建时就与 create_user 同值填上，last_modify_time
-        留 NULL —— 行方既有记录就是这个形态，交付的 DML 要与之同形。
+        留 NULL —— 本行既有记录就是这个形态，交付的 DML 要与之同形。
         """
         return dataclasses.replace(
             self,
@@ -187,7 +187,7 @@ class ScriptRecord:
     def to_api_detail(self) -> Dict[str, Any]:
         """CommonOmOperationDetail —— 接口一响应里的一条命令详情。
 
-        description 取 script_name：行方响应里这两个值完全相同，且
+        description 取 script_name：本行响应里这两个值完全相同，且
         script_config 根本没有 description 列。照此复刻，不自作主张
         把 YAML 里给人看的描述填进去 —— 那会让本地调用方依赖一个
         现场环境不存在的信息。
@@ -199,7 +199,7 @@ class ScriptRecord:
             "description": self.script_name,
             "cmd_type": self.script_type,
             # OperationParam（四字段），与请求里的 OperationValue 不是同一结构;
-            # appbusiness 的脚本最前面是路由参数 dbName(行方规范 required:false)
+            # appbusiness 的脚本最前面是路由参数 dbName(本行规范 required:false)
             "param": ([dict(routing.API_PARAM)] if self.database_type == routing.APPBUSINESS else []) + [
                 {
                     "param_name": p.key,

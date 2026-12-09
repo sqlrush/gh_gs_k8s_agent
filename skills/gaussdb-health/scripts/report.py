@@ -21,6 +21,10 @@ JSON(health_dict)只加字段(unavailable),现有字段不删不改名 —— �
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import json
 
 import aggregate
@@ -175,7 +179,7 @@ def _evidence_with_source(f) -> str:
 def _title(ev: HealthEvidence) -> str:
     out = (f"# Health Evidence — {ev.conn} ({ev.target})\n\n" if ev.target
            else f"# Health Evidence — {ev.conn}\n\n")
-    # 检查时间(2026-12-01 v1.5.5):健康的库简短作答时要说清「什么时候查的」(Harbor D05)
+    # 检查时间(2026-12-01 v1.5.5):健康的库简短作答时要说清「什么时候查的」(评测试跑发现)
     if ev.checked_at:
         out = out.rstrip("\n") + f"\n检查时间：{ev.checked_at}\n\n"
     # 容器里每个 Pod 一个人(GSDB_USER_ID 由平台注入):报告抬头写明执行人,审计落到人。

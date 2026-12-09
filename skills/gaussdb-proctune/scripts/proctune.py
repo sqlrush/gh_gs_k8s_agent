@@ -52,6 +52,7 @@ from common import kbsection  # noqa: E402
 from common import limits  # noqa: E402
 from common import proc_locate  # noqa: E402
 from common import proc_source  # noqa: E402
+from common import proc_next_steps  # noqa: E402
 from common import procname  # noqa: E402
 from common import output_split  # noqa: E402
 from common.triage import dispatch as tdispatch  # noqa: E402
@@ -181,7 +182,7 @@ _NO_HYPOPG_BODY = (
 )
 
 # 收尾那句按访问路径分叉，理由同 sqltune：白名单部署里没有可切换的直连
-# 通道，劝行方「改用 driver: psycopg2」不是建议，是把人往绕过白名单的方向引。
+# 通道，劝本行「改用 driver: psycopg2」不是建议，是把人往绕过白名单的方向引。
 _HYPOPG_HINT_DIRECT = "需要验证背书请改用 driver: psycopg2 的连接重跑。"
 # 白名单这边讲清真实原因与开放条件(2026-11-30 口径,common/limits.py),不再说「没有可切换的选项」
 _HYPOPG_HINT_WHITELIST = (
@@ -343,7 +344,8 @@ def _context_block(d: pa.ProcDef) -> str:
             "取自 ADM_SOURCE 的包体。\n\n" + render.code_block("", d.context))
 
 
-def proc_collect_report(pe: ProcEvidence) -> str:
+def proc_collect_report(pe: ProcEvidence, session: str = "", steps_inline: bool = True) -> str:
+    """steps_inline=False:拿不到运行时归因时的下一步不放在 ## Runtime Attribution 里(摘要把它挪到最前面)。"""
     d = pe.proc
     b = ["# Proc Collect\n\n## Procedure Source\n",
          f"- Name: `{procname.qualified(d.schema, getattr(d, 'package', ''), d.name)}`"
@@ -371,6 +373,7 @@ def proc_collect_report(pe: ProcEvidence) -> str:
         out += render.table(["Line", "Kind", "SQL"], rows)
 
     out += "\n## Runtime Attribution\n\n> " + pe.runtime_note + "\n"
+    out += proc_next_steps.markdown(session) if steps_inline else ""
     out += dyncall.ask_section(getattr(pe, "dynamic", ()))
 
     out += "\n## Key Parameters (GUC)\n\n"
@@ -447,12 +450,13 @@ def _proc_dict(p: pa.ProcDef) -> dict:
             "source": {"origin": p.origin, "note": p.origin_note, "package_decls": p.context}}
 
 
-def _collect_json(pe: ProcEvidence) -> str:
+def _collect_json(pe: ProcEvidence, session: str = "") -> str:
     return json.dumps({
         "proc": _proc_dict(pe.proc),
         "structure": [f.__dict__ for f in pe.structure],
         "embedded": [e.__dict__ for e in pe.embedded],
         "runtime_note": pe.runtime_note,
+        "runtime_next_steps": proc_next_steps.as_json(session),
         "gucs": [g.__dict__ for g in pe.gucs],
         "dynamic": [dict(s.__dict__) for s in getattr(pe, "dynamic", ())],
         "ask_user": dyncall.ask_section(getattr(pe, "dynamic", ())),
@@ -506,6 +510,29 @@ def build_proctune_dispatch_plan(
             est_seconds=22.0,
         ))
     return tdispatch.build_dispatch_plan(intent="proctune", candidates=branches, env=env)
+
+
+def _collect_markdown(runner, pe: ProcEvidence, args) -> str:
+    """collect 的 markdown 输出;--summary 时全文落盘,stdout 只出 ≤2 KB 摘要。
+
+    摘要从头截取,长源码会把末尾的 ## Runtime Attribution 挤掉,所以摘要里「拿不到运行时归因时的下一步」放在最前面。
+    """
+    head = compat.report_line(runner)
+    full_md = head + proc_collect_report(pe, args.session)
+    if not getattr(args, "summary", False):
+        return full_md
+    plan = build_proctune_dispatch_plan(pe, session_handle=args.session)
+    prefix = ""
+    if plan.mode == "fanout":
+        prefix = "调度计划：mode=fanout\n" + "\n".join(tdispatch.branch_command(br, plan) for br in plan.branches) + "\n"
+    detail = {"proc": args.proc, "markdown": prefix + full_md, "dispatch_plan": plan.to_dict()}
+    summary = (prefix + proc_next_steps.markdown(args.session).lstrip("\n") + "\n" + head
+               + proc_collect_report(pe, args.session, steps_inline=False))
+    if pe.dynamic and not pe.embedded and all(f.kind == "dynamic_sql" for f in pe.structure):
+        summary = (f"# 过程 {_proc_name(pe.proc)}\n"
+                   + dyncall.ask_section(pe.dynamic)
+                   + "\n本轮到此。用户已给出慢调用取值时，直接查对应目标；缺少时，把上面的问题和取值转给用户。")
+    return output_split.emit_split("gaussdb-proctune", summary, detail).summary
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -567,24 +594,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 else access.DEFAULT_SKILL_TIMEOUT_SECONDS)
         if args.cmd == "collect":
             pe = proc_collect(runner, args.proc)
-            if args.format == "json":
-                out = _collect_json(pe)
-            else:
-                full_md = compat.report_line(runner) + proc_collect_report(pe)
-                if getattr(args, "summary", False):
-                    plan = build_proctune_dispatch_plan(pe, session_handle=args.session)
-                    if plan.mode == "fanout":
-                        tasks = [tdispatch.branch_command(br, plan) for br in plan.branches]
-                        full_md = "调度计划：mode=fanout\n" + "\n".join(tasks) + "\n" + full_md
-                    detail = {"proc": args.proc, "markdown": full_md, "dispatch_plan": plan.to_dict()}
-                    summary = full_md
-                    if pe.dynamic and not pe.embedded and all(f.kind == "dynamic_sql" for f in pe.structure):
-                        summary = (f"# 过程 {_proc_name(pe.proc)}\n"
-                                   + dyncall.ask_section(pe.dynamic)
-                                   + "\n本轮到此。用户已给出慢调用取值时，直接查对应目标；缺少时，把上面的问题和取值转给用户。")
-                    out = output_split.emit_split("gaussdb-proctune", summary, detail).summary
-                else:
-                    out = full_md
+            out = _collect_json(pe, args.session) if args.format == "json" else _collect_markdown(runner, pe, args)
         else:
             tr = tune_cursors(runner, db, args.proc, args.cursor, binds)
             out = _tune_json(tr) if args.format == "json" else compat.report_line(runner) + cursor_tune_report(tr)

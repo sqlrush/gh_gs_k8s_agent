@@ -76,10 +76,14 @@ def prose_errors(judgment, ledger):
     if data.get("root_causes"):
         data.pop("root_cause", None)
     by_id = ledger.by_id()
+    # 潜在根因(v1.6.1)本身就是尚未确证的原因,根因字段里的「可能 / 疑似」措辞放行;处置与其余字段照旧拦。
+    potential = judgment.status == "potential"
     for field, text in strings(data):
         if field.startswith("actions[") and field.endswith(".note"):
             continue  # 候选的补充说明由提交入口单独核对字段矛盾。
         claims = re.sub(r"(?:无法|不能|无需|不再)(?:推测|猜测|判断)(?:根因|原因)?", "", text)
+        if potential and field.startswith(("root_causes", "root_cause")):
+            claims = ""
         if _SPECULATION.search(claims):
             yield field, "gate1.no_candidate_list", "描述含有未确证原因，请只保留已核实的事实"
         if _PLACEHOLDER.search(text) or _EMPTY_DETAIL.fullmatch(text.strip()):
@@ -301,6 +305,11 @@ def _supports_object(root, rows):
             if any(mentions(obj, name) for name in it.objects if name):
                 return True
     return False
+
+
+def supports_root_object(root, rows):
+    """根因所指对象是否出现在给定实测记录里(潜在根因的对象核对也用这一条)。"""
+    return _supports_object(root, rows)
 
 
 def _associated(root, row, witnesses):

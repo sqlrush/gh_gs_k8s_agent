@@ -95,7 +95,7 @@ def _derive_recheck_targets(
     judgment: Optional[StructuredJudgment],
 ) -> Tuple[FollowupItem, ...]:
     ids = ({eid for root in judgment.confirmed_root_causes() for eid in root_ids(root)}
-           if judgment and judgment.status == "confirmed" else set(ledger.measured_confirmed_ids()))
+           if judgment and judgment.status in ("confirmed", "potential") else set(ledger.measured_confirmed_ids()))
     measured = measured_targets(entries((it.id for it in ledger.items if it.id in ids), ledger))
     if judgment and judgment.followups:
         chosen = [target for target in judgment.followups if any(matches_target(target, actual) for actual in measured)]

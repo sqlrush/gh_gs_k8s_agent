@@ -21,8 +21,9 @@
     基线由每次运行自动留下(与报告存档同一个目录),所以越跑越有用。
 
 **三件必须说清、不能静默处理的事:**
-  ① 两端都观测到同一 SQL 的累计调用及耗时才能求窗口增量。显式零起点可以证明新活动。
-     只在终点榜出现的 SQL 保留其终点累计值，单列为补查线索。
+  ① 两端都观测到同一 SQL 的累计调用及耗时才能求窗口增量。显式零起点可以证明新活动;
+     起点取数**没截断**(返回行数不到取数宽度,见 Sample.complete)时,起点里查不到 = 那一刻调用为零,
+     同样按「窗口内新出现」整条计入。起点截断了、终点才出现的 SQL 保留其终点累计值，单列为补查线索。
   ② 计数倒退的 SQL 单列；须另查统计重置与实例启动记录才能确定原因。
   ③ 采样是 `ORDER BY 累计值 LIMIT n` 取回来的**前 n 条**,不是全量。一条冲高的语句,它的
      累计值里已经含了这次冲高,所以通常在前 n 条里;但理论上存在「累计很小、刚冲高一点」
@@ -30,6 +31,10 @@
      并在报告里写明这是「从前 n 条里算的增量」。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import json
 import pathlib
@@ -81,8 +86,8 @@ BASELINE_NAME = "_baseline.json"
 
 # 增量模式下能排序的维度。`reads` 不在列:取数脚本的 SELECT 里没有块数列,
 # 没有原始值就算不出增量 —— 宁可明确拒绝,也不能悄悄按别的维度排。
-# self / self_avg 按 CPU + 数据 IO(自身耗时)排,见 waits.py。
-DELTA_SORT_KEYS = ("time", "avg", "calls", "rows") + waits.SELF_KEYS
+# cpu 只按 CPU 时间排;self / self_avg 按 CPU + 数据 IO(自身耗时)排,见 waits.py。
+DELTA_SORT_KEYS = ("time", "avg", "calls", "rows") + waits.CPU_KEYS + waits.SELF_KEYS
 
 
 class Counters(NamedTuple):
@@ -97,9 +102,14 @@ class Counters(NamedTuple):
 
 
 class Sample(NamedTuple):
-    """某一刻的一批累计值。at 是数据库时间的字符串,只用于呈现,不参与计算。"""
+    """某一刻的一批累计值。at 是数据库时间的字符串,只用于呈现,不参与计算。
+
+    complete:取数没截断(返回行数不到取数宽度)。取数脚本只返回调用次数 > 0 的语句,所以没截断时
+    这一刻查不到的语句,累计调用就是零 —— 作起点时可以把终点才出现的语句整条算作窗口内新出现。
+    不知道取数宽度(老基线、手工构造)时为 False,不做这个断言。"""
     at: str
     rows: Dict[str, Counters]
+    complete: bool = False
 
 
 class DeltaRow(NamedTuple):
@@ -111,6 +121,7 @@ class DeltaRow(NamedTuple):
     rows: Optional[int] # 窗口内返回行数，两端需有读数
     is_new: bool        # 已观测到起点为零、终点有活动
     self_sec: Optional[float] = None   # 窗口内自身耗时(CPU + 数据 IO);任一端缺这两列时为 None
+    cpu_sec: Optional[float] = None    # 窗口内 CPU 时间(不含数据 IO);任一端缺 CPU 列时为 None
 
 
 class EndpointObservation(NamedTuple):
@@ -132,6 +143,8 @@ class DeltaResult(NamedTuple):
     note: str           # 给报告照抄的一句话
     system_sql: Optional[dict] = None   # 排除内核系统 SQL 的结果(common/syssql Screening.as_dict);没筛 = None
     endpoint_observations: Tuple[EndpointObservation, ...] = ()
+    unknown_count: int = 0              # 增量未知的业务 SQL 条数(表里列出的那些)
+    unknown_at_least: bool = False      # True = 只筛到前 limit 条,实际不止 unknown_count 条
 
 
 def parse_window(text: str) -> int:
@@ -210,11 +223,11 @@ def _trim(v: float) -> str:
     return "%d" % int(round(v)) if abs(v - round(v)) < 0.05 else "%.1f" % v
 
 
-def to_sample(at: str, rows) -> Sample:
+def to_sample(at: str, rows, complete: bool = False) -> Sample:
     """把取数结果转成一刻的采样。rows 里每项要有 sql_id / calls / total_sec / rows / query。
 
     **同一个 sql_id 出现多行时求和,不是覆盖。** dbe_perf.statement 按执行用户拆行
-    (og5 实测 217 行里 29 行重复)。原来写的是 `out[sid] = …`,后一行覆盖前一行 ——
+    (openGauss 5.0.3 实测 217 行里 29 行重复)。原来写的是 `out[sid] = …`,后一行覆盖前一行 ——
     两次采样留下的可能是不同用户的那一行,于是算出凭空的增量,或者负数被判成
     「统计清零」。取数脚本现在已经在 SQL 里聚合了,这里再求和一次是兜底:
     老版本的白名单(现场还没重导)仍然会送来重复行。
@@ -237,7 +250,7 @@ def to_sample(at: str, rows) -> Sample:
             cpu_sec=_add(prev.cpu_sec, c.cpu_sec), io_sec=_add(prev.io_sec, c.io_sec),
             participants=participant_counts.decode(prev.participants + c.participants)
             if prev.participants and c.participants else None)
-    return Sample(at=at, rows=out)
+    return Sample(at=at, rows=out, complete=complete)
 
 
 def _add(a: Optional[float], b: Optional[float]) -> Optional[float]:
@@ -263,9 +276,14 @@ def _opt_float(v) -> Optional[float]:
         return None
 
 
-def from_rows(at: str, rows) -> Sample:
+def from_rows(at: str, rows, width: Optional[int] = None) -> Sample:
     """取数脚本的原始行(按列名)→ 采样。topsql.top_sql 与 topsql.snap_statement 列名一致,
-    两边都走这一个函数 —— 不会一边按列名、一边按位置取值。"""
+    两边都走这一个函数 —— 不会一边按列名、一边按位置取值。
+
+    width = 这次取数的 LIMIT。返回行数不到它 = 没截断(中间件超过上限是拒绝执行、不截断),记进 Sample.complete。
+    一行都没有不算:多半是那一刻没采到语句级数据,不能据此把终点上的每条语句都当成新出现。"""
+    rows = list(rows or [])
+    complete = width is not None and 0 < len(rows) < int(width)
     return to_sample(at, [_Row(sql_id=str(r.get("unique_sql_id") or ""),
                                calls=_int(r.get("calls")),
                                total_sec=_opt_float(r.get("total_sec")),
@@ -273,13 +291,21 @@ def from_rows(at: str, rows) -> Sample:
                                query=str(r.get("query") or ""),
                                cpu_sec=_opt_float(r.get("cpu_sec")),
                                io_sec=_opt_float(r.get("io_sec")), participants=r.get("participant_counters"))
-                          for r in rows or []])
+                          for r in rows], complete)
+
+
+def _zero_start(a: Counters) -> Optional[Counters]:
+    """起点没截断时,终点才出现的语句在起点的值:同一组参与方、计数全零。没有参与方计数时给 None。"""
+    zero = participant_counts.zero_like(a.participants)
+    return Counters(0, 0.0, 0, a.query, participants=zero) if zero else None
 
 
 def _window_rows(before: Sample, after: Sample):
     measured, observations = [], []
     for sid, a in after.rows.items():
         b = before.rows.get(sid)
+        if b is None and before.complete:
+            b = _zero_start(a)
         query = a.query or (b.query if b else "")
         if b is None:
             observations.append(EndpointObservation(sid, query, "end_only", a.calls, a.total_sec, a.rows))
@@ -295,8 +321,12 @@ def _window_rows(before: Sample, after: Sample):
             elapsed = change.elapsed_us / 1e6
             new = all(m.calls == 0 and m.elapsed_us == 0 for m in b.participants)
             measured.append(DeltaRow(sid, query, change.calls, elapsed, elapsed * 1000.0 / change.calls,
-                                     change.rows, new, change.self_us / 1e6 if change.self_us is not None else None))
+                                     change.rows, new, _sec(change.self_us), _sec(change.cpu_us)))
     return measured, observations
+
+
+def _sec(us: Optional[int]) -> Optional[float]:
+    return us / 1e6 if us is not None else None
 
 
 def _self_avg_ms(r: "DeltaRow") -> float:
@@ -308,6 +338,7 @@ _DELTA_KEYS = {"time": lambda r: -r.total_sec,
                "avg": lambda r: -r.avg_ms,
                "calls": lambda r: -r.calls,
                "rows": lambda r: (r.rows is None, -(r.rows or 0)),
+               "cpu": lambda r: (r.cpu_sec is None, -(r.cpu_sec or 0.0)),
                "self": lambda r: (r.self_sec is None, -(r.self_sec or 0.0)),
                "self_avg": lambda r: (r.self_sec is None, -_self_avg_ms(r))}
 
@@ -327,6 +358,10 @@ def diff(before: Sample, after: Sample, span_s: float, by: str = "time",
         raise ValueError("按自身耗时(CPU + 数据 IO)排不了:这个窗口有一端没有 CPU / 数据 IO 列 —— 起点是升级前"
                          "留下的基线,或白名单里的 topsql.top_sql / topsql.snap_statement 还没更新。"
                          "改用 --by time / avg,或等下一次采样之后再看")
+    if by in waits.CPU_KEYS and out and all(r.cpu_sec is None for r in out):
+        raise ValueError("按 CPU 时间排不了:这个窗口有一端没有 CPU 列 —— 起点是升级前留下的基线,"
+                         "或白名单里的 topsql.top_sql / topsql.snap_statement 还没更新。"
+                         "改用 --by time / avg,或等下一次采样之后再看")
     out.sort(key=_DELTA_KEYS[by])
     reset = any(r.window_status == "counter_decreased" for r in observations)
     note = "窗口增量取自 %d 秒内两端均可比的 SQL，终点采样覆盖累计榜前 %d 条。" % (int(span_s), SAMPLE_WIDTH)
@@ -334,11 +369,15 @@ def diff(before: Sample, after: Sample, span_s: float, by: str = "time",
         note += " 部分语句累计计数倒退，原因须核对统计重置记录及实例启动时间。"
     observations.sort(key=lambda r: (r.end_total_sec is None, -(r.end_total_sec or 0), r.sql_id))
     want = max(1, int(limit))
+    visible = observations[:want] if screen is None else (screen(observations, want).kept if observations else ())
+    # 只筛到前 want 条就停:筛满了而后面还有,实际条数只知道下限
+    at_least = len(visible) >= want and len(observations) > want
     if screen is None:
-        return DeltaResult(out[:want], span_s, reset, note, endpoint_observations=tuple(observations[:want]))
+        return DeltaResult(out[:want], span_s, reset, note, endpoint_observations=tuple(visible),
+                           unknown_count=len(visible), unknown_at_least=at_least)
     screening = screen(out, want)
-    visible = screen(observations, want).kept if observations else ()
-    return DeltaResult(list(screening.kept), span_s, reset, note, screening.as_dict(), tuple(visible))
+    return DeltaResult(list(screening.kept), span_s, reset, note, screening.as_dict(), tuple(visible),
+                       len(visible), at_least)
 
 
 # ---------------------------------------------------------------- 基线存取
@@ -388,7 +427,7 @@ def save_baseline(path: Optional[pathlib.Path], sample: Sample) -> bool:
 
 
 def _sample_to_dict(s: Sample, keep_query: bool = True) -> dict:
-    return {"at": s.at,
+    return {"at": s.at, "complete": bool(s.complete),
             "rows": {sid: {"calls": c.calls, "total_sec": c.total_sec, "rows": c.rows,
                            **({"query": c.query} if keep_query else {}),
                            **({"participants": c.participants} if c.participants is not None else {}),
@@ -419,7 +458,8 @@ def _sample_from_dict(d) -> Optional[Sample]:
             continue
     if not out:
         return None
-    return Sample(at=str(d.get("at") or ""), rows=out)
+    # 加这个标记之前留下的基线读成 False:不知道当时取数有没有截断,不断言「查不到 = 零」
+    return Sample(at=str(d.get("at") or ""), rows=out, complete=d.get("complete") is True)
 
 
 def load_history(path: Optional[pathlib.Path]) -> List[Sample]:

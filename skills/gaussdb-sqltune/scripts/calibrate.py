@@ -20,6 +20,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import math
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
@@ -103,8 +107,9 @@ def calibrate(root: PlanNode, resolver: Resolver,
     if not modeled:
         return Calibration(
             variant=variant, checks=checks, passed=False,
-            reason="一个节点都没能复算 —— 没有任何可比对的证据。"
-                   "空集上的「全部吻合」是恒真命题，不能当成校准通过。")
+            reason="一个节点都没能复算（%d 个节点全部未建模，原因见逐节点表）—— "
+                   "没有任何可比对的证据。空集上的「全部吻合」是恒真命题，"
+                   "不能当成校准通过。" % len(checks))
 
     bad = [c for c in modeled if c.status == MISMATCHED]
     if bad:
@@ -148,6 +153,10 @@ def calibrate_best_variant(root: PlanNode, resolver_factory,
         return (-c.coverage, worst if worst is not None else float("inf"))
 
     best = sorted(attempts, key=rank)[0]
+    if not best.modeled:
+        # 一个节点都没复算出来时，四种变体的结果一模一样，跟内核版本无关。
+        # 说成「四种变体都对不上」会让人以为算了、算错了、数据有问题。
+        return best
     return Calibration(
         variant=best.variant, checks=best.checks, passed=False,
         reason="四种内核版本变体都对不上。最接近的一次：%s。%s"

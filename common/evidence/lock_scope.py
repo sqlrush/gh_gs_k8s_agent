@@ -8,6 +8,7 @@ from typing import Mapping
 from ..kb.text import normalize
 from ..lockmodes import LOCK_MODES
 from ..sqlqualify import comparison_tokens
+from ..triage import waiter_digest
 from ..triage.lock_chain import estimated_lock_seconds
 from . import action_policy
 
@@ -154,38 +155,66 @@ def _edge_fact(pair):
     return "，".join(fields)
 
 
-def lock_sample_material(row, *, measured_wait=False):
-    """逐边说明计时与更新目标；锁模式始终归属于采得它的锁对象。"""
-    if row.source != "triage.lock_chain" or row.metric != "root_waiters":
-        return []
-    lines = []
+def _waiter_lines(row, holder, sample, measured_wait):
+    """一条等待边：等待方语句与计时；能对上同一行更新时补一句冲突推断。"""
+    waiter = sample.get("sessionid") or "未知"
+    blocking = sample.get("holder_sessionid") or "未知"
+    subject = "等待方会话 " + waiter + ("（%s）" % sample["app"] if sample.get("app") else "")
+    sql = sample.get("query") or ""
+    parts = [subject + " 等待阻塞方会话 " + blocking, ("当前语句 " + sql) if sql else "没采到等待方语句"]
+    if sample.get("query_age_s") is not None:
+        parts.append("等待方语句已运行 %ss" % sample["query_age_s"])
+        if not measured_wait and estimated_lock_seconds(row, sample) is not None:
+            parts.append("这段时间基本都在等锁")
+    lines = ["，".join(parts)]
+    locktypes = {p.get("locktype") for p in row.waiter_pairs if p.get("holder_sessionid") == blocking
+                 and p.get("waiter_sessionid") == waiter}
+    target = _update_target(sql)
+    if target and holder == target and locktypes.intersection(("transactionid", "tuple")):
+        lines.append("会话 %s 与 %s 的 UPDATE 都针对 %s 的 %s = %s，结合这条等待边可推断为同一行更新冲突。" %
+                     (blocking, waiter, *target))
+    elif target and "transactionid" in locktypes:
+        lines.append("等待方的 UPDATE 指向 %s 的 %s = %s，事务号锁记录未定位到具体冲突行。" % target)
+    return lines
+
+
+def _sample_lines(row, shown, merged, measured_wait):
     holder = _update_target(row.summary.partition("，持锁方语句 ")[2])
     samples = row.waiter_statements
-    pairs = list(row.waiter_pairs)
-    for sample in samples:
-        pairs.extend(sample.get("locks") or ())
-        waiter = sample.get("sessionid") or "未知"
-        blocking = sample.get("holder_sessionid") or "未知"
-        subject = "等待方会话 " + waiter + ("（%s）" % sample["app"] if sample.get("app") else "")
-        sql = sample.get("query") or ""
-        parts = [subject + " 等待阻塞方会话 " + blocking, ("当前语句 " + sql) if sql else "没采到等待方语句"]
-        if sample.get("query_age_s") is not None:
-            parts.append("等待方语句已运行 %ss" % sample["query_age_s"])
-            if not measured_wait and estimated_lock_seconds(row, sample) is not None:
-                parts.append("这段时间基本都在等锁")
-        lines.append("，".join(parts))
-        locktypes = {p.get("locktype") for p in row.waiter_pairs if p.get("holder_sessionid") == blocking
-                     and p.get("waiter_sessionid") == waiter}
-        target = _update_target(sql)
-        if target and holder == target and locktypes.intersection(("transactionid", "tuple")):
-            lines.append("会话 %s 与 %s 的 UPDATE 都针对 %s 的 %s = %s，结合这条等待边可推断为同一行更新冲突。" %
-                         (blocking, waiter, *target))
-        elif target and "transactionid" in locktypes:
-            lines.append("等待方的 UPDATE 指向 %s 的 %s = %s，事务号锁记录未定位到具体冲突行。" % target)
+    lines = [waiter_digest.waiter_total_line(len(samples), len(shown))] if merged else []
+    for sample in shown:
+        lines.extend(_waiter_lines(row, holder, sample, measured_wait))
+    waiting = None if measured_wait else (lambda sample: estimated_lock_seconds(row, sample) is not None)
+    lines.extend(waiter_digest.merged_waiter_lines(merged, waiting=waiting))
     if not samples:
         lines.append("没采到等待方语句")
-    lines.extend(_edge_fact(p) for p in pairs if p.get("locktype"))
+    # 只逐条写直接锁对和逐条列出的等待方的锁记录;归并的等待方的锁记录一并归并。
+    own = (lock for sample in shown for lock in sample.get("locks") or ())
+    listed = [p for p in (*row.waiter_pairs, *own) if p.get("locktype")]
+    hidden = [lock for s in merged for lock in s.get("locks") or () if lock.get("locktype")]
+    direct = {id(p) for p in row.waiter_pairs}
+    pairs, rest = waiter_digest.pick(listed, limit=waiter_digest.PAIR_SHOWN, key=waiter_digest.pair_key,
+                                     first=lambda p: id(p) in direct)
+    lines.extend(_edge_fact(p) for p in pairs)
+    lines.extend(waiter_digest.merged_pair_lines((*rest, *hidden)))
     return list(dict.fromkeys(lines))
+
+
+def lock_sample_material(row, *, measured_wait=False):
+    """逐边说明计时与更新目标；锁模式始终归属于采得它的锁对象。
+    等待方多时逐条只列前几个(直接被根会话挡住的优先)，其余按应用、阻塞方和语句归并，总数照实写；
+    台账仍是全量，证据门按全量核对。"""
+    if row.source != "triage.lock_chain" or row.metric != "root_waiters":
+        return []
+    roots = set(row.objects)
+    limit = waiter_digest.WAITER_SHOWN
+    while True:
+        shown, merged = waiter_digest.pick(row.waiter_statements, limit=limit, key=waiter_digest.waiter_key,
+                                           first=lambda s: s.get("holder_sessionid") in roots)
+        lines = _sample_lines(row, shown, merged, measured_wait)
+        if not merged or limit <= 1 or waiter_digest.text_bytes(lines) <= waiter_digest.MATERIAL_MAX_BYTES:
+            return lines
+        limit -= 1
 
 
 def _waiter_review_fact(row, pair):

@@ -7,6 +7,8 @@ is the configuration itself the problem (L6).
 
     memanalyze.py snapshot -c <conn>              # spike is happening now
     memanalyze.py history  -c <conn> [--top 20]   # spike is over (needs history tables)
+    memanalyze.py history  -c <conn> --from "YYYY-MM-DD HH:MM" --to "YYYY-MM-DD HH:MM"   # look back at a span
+    memanalyze.py history  -c <conn> --around 60m-ago [--span 10m]
     memanalyze.py watch    -c <conn> --interval 5 --count 12   # leak or spike?
 
 Exit codes: 0 = script ran (memory problems or not), 1 = runtime error,
@@ -22,6 +24,7 @@ import argparse
 import pathlib
 import sys
 import time
+from dataclasses import replace
 from typing import Optional
 
 _HERE = pathlib.Path(__file__).resolve()
@@ -40,6 +43,9 @@ from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
 
 import capability  # noqa: E402
 import collectors  # noqa: E402
+import histconn  # noqa: E402
+import histsql  # noqa: E402
+import histwin  # noqa: E402
 import oplayer  # noqa: E402
 import probe  # noqa: E402
 import report  # noqa: E402
@@ -48,10 +54,14 @@ import wlm  # noqa: E402
 from model import DIM_CONTEXT, DIM_INSTANCE, DIM_SESSION, MemEvidence  # noqa: E402
 from model import degraded  # noqa: E402
 from thresholds import default_thresholds  # noqa: E402
+from common import windata  # noqa: E402
 
 # 直连时不给 --timeout 用的语句超时(与改动前 --timeout 的默认值一致;走 default_timeout,中间件路径不提示)
 DEFAULT_TIMEOUT_SECONDS = 60
 _HIST_NOTE = "实时视图，冲高过去后不保留当时的数据，history 模式回看不了"
+# history 也读 L1(2026-12-08,1.6.1):dynamic_peak_memory 一直保留到实例重启,是事后唯一的内存层证据,但没有时间
+_PEAK_NOTE = ("history 模式：这一层是此刻的读数。dynamic_peak_memory 是实例启动以来的最大值，没有时间，"
+              "不能单凭它确定就是所问的那次冲高")
 
 
 def _setup(runner):
@@ -89,12 +99,37 @@ def run_snapshot(runner, conn: str, top: int) -> MemEvidence:
     )
 
 
-def run_history(runner, conn: str, top: int) -> MemEvidence:
+def _history_l1(runner, cat, th, top):
+    d = collectors.collect_instance(runner, cat, th, top)
+    return replace(d, note=_PEAK_NOTE) if d.available else d
+
+
+def _resolve_window(runner, req: Optional["histwin.Request"]):
+    """(所问时段, 数据库时钟);不按时段时 (None, None)。时段说不通抛 ValueError,先于取数报给用户。"""
+    if req is None or req.empty:
+        return None, None
+    ck = windata.clock(runner, with_stats_reset=False)
+    return histwin.resolve(req, ck.db_now if ck is not None else None), ck
+
+
+def _window_dims(runner, cat, th, top, span, ck):
+    """时段回看的三节与读数提示。"""
+    now, offset = (ck.db_now, ck.offset) if ck is not None else (None, None)
+    dims = [histwin.active_dim(runner, span, th), histconn.conn_dim(runner, cat, span, offset, th),
+            histsql.sql_dim(runner, span, now, th, top)]
+    notes = histwin.guidance(span)
+    if ck is None:
+        notes.append("取不到数据库时钟（health.live_counters），时段按给定的绝对时间理解，连接建立时间没法换算。")
+    return dims, notes
+
+
+def run_history(runner, conn: str, top: int, window: Optional["histwin.Request"] = None) -> MemEvidence:
     th = default_thresholds()
+    span, ck = _resolve_window(runner, window)
     cat, cap = _setup(runner)
     l4 = wlm.collect_sql(runner, cat, cap, th, top, historical=True)
     dims = [
-        degraded(DIM_INSTANCE, _HIST_NOTE),
+        _history_l1(runner, cat, th, top),
         degraded(DIM_CONTEXT, _HIST_NOTE),
         degraded(DIM_SESSION, _HIST_NOTE),
         l4,
@@ -102,11 +137,16 @@ def run_history(runner, conn: str, top: int) -> MemEvidence:
         oplayer.history(runner, cat, cap, th, top, l4),
         collectors.collect_config(runner, cap, th, top, mem=_instance_mem(runner, cat)),
     ]
-    # L1/L2/L3 回看不了的原因只在「无法查询的部分」说一次(原来这里还有一条注,同一件事说两遍)
+    notes = histwin.guidance(None)
+    if span is not None:
+        extra, notes = _window_dims(runner, cat, th, top, span, ck)
+        dims = dims[:1] + extra + [histsql.demote_outside(d, span) if d is l4 else d for d in dims[1:]]
+    # L2/L3 回看不了的原因只在「无法查询的部分」说一次(原来这里还有一条注,同一件事说两遍)
+    target = ("历史回溯（所问时段 %s，Top %d）" % (span.label(), top)) if span else f"历史回溯（Top {top}）"
     return MemEvidence(
-        conn=conn, target=f"历史回溯（Top {top}）", mode="history",
-        capability=cap, catalog=cat, dims=dims,
-        findings=[f for d in dims for f in d.findings],
+        conn=conn, target=target, mode="history", capability=cap, catalog=cat, dims=dims,
+        findings=[f for d in dims for f in d.findings], notes=notes,
+        window=histwin.describe(span) if span else {},
     )
 
 
@@ -184,7 +224,12 @@ def _parse_args(argv):
                     "(默认子命令：snapshot)")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("snapshot", parents=[shared], help="现场：内存正在高位（默认）")
-    sub.add_parser("history", parents=[shared], help="事后：冲高已过去，读 WLM 历史表")
+    h = sub.add_parser("history", parents=[shared], help="事后：冲高已过去，读 WLM 历史表")
+    h.add_argument("--from", dest="from_text", default="",
+                   help="所问时段起点：YYYY-MM-DD HH:MM[:SS]（数据库所在时区）或 85m-ago")
+    h.add_argument("--to", dest="to_text", default="", help="所问时段终点（同上；不给就到此刻）")
+    h.add_argument("--around", default="", help="以这个时刻为中心回看（写法同 --from），与 --from/--to 二选一")
+    h.add_argument("--span", default="", help="配 --around：时段总长（默认 %s，前后各一半）" % histwin.DEFAULT_SPAN)
     w = sub.add_parser("watch", parents=[shared], help="持续采样，判定泄漏还是尖峰")
     w.add_argument("--interval", type=int, default=5, help="采样间隔秒（默认 5）")
     w.add_argument("--count", type=int, default=12, help="采样次数（默认 12）")
@@ -209,7 +254,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     try:
         if args.cmd == "history":
-            ev = run_history(runner, common.config.resolved_name(args.conn), args.top)
+            window = histwin.Request(args.from_text, args.to_text, args.around, args.span)
+            ev = run_history(runner, common.config.resolved_name(args.conn), args.top, window)
         elif args.cmd == "watch":
             ev = run_watch(runner, common.config.resolved_name(args.conn), args.top, args.interval, args.count)
         else:
@@ -220,6 +266,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(out, end="" if out.endswith("\n") else "\n")
         return 0
     except common.DBError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except ValueError as exc:            # 时段写法说不通(histwin.resolve 写清了为什么)
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

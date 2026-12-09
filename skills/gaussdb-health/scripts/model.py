@@ -5,6 +5,10 @@ Ordering matters: higher int = worse.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass, field
 
 # Finding 与 Severity 统一在 common/finding.py —— 本文件曾存一份完全相同的
@@ -37,6 +41,8 @@ DIM_WIN_TXN = "Window Transactions"
 DIM_WIN_IO = "Window IO / Temp / Checkpoint"
 DIM_WIN_WAITS = "Window Waits"
 DIM_WIN_TOPSQL = "Window Top SQL"
+# 按分钟、按应用的活跃会话走势(v1.6.1,只读落表的 gs_asp,asp_series.py)。空闲连接内核不采,只有活跃会话
+DIM_WIN_ASP = "Window Active Sessions by App"
 
 # 维度的中文简称(2026-12-01 v1.5.5):「无法查询的部分」「环境说明」这类合并成一句的地方用它。
 # 各维度自己的小节标题仍是上面的英文名 —— SKILL.md 与大盘按英文名找小节。
@@ -47,6 +53,7 @@ DIM_LABELS = {
     DIM_LOCKS: "锁与阻塞链", DIM_WAITS: "等待事件", DIM_LWLOCK: "轻量锁",
     DIM_WIN_COVER: "评估时段", DIM_WIN_LOAD: "时段负载", DIM_WIN_TXN: "时段事务",
     DIM_WIN_IO: "时段 IO/临时文件/Checkpoint", DIM_WIN_WAITS: "时段等待", DIM_WIN_TOPSQL: "时段 Top SQL",
+    DIM_WIN_ASP: "时段活跃会话（按应用）",
 }
 
 # 环境类维度(2026-12-01 v1.5.5 N10):单机、归档 off、checkpoint 请求占比低这类环境事实,

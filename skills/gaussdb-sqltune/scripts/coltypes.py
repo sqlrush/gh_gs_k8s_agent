@@ -11,6 +11,10 @@ sqltune 因它而失败。
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import re
 import sys
 
@@ -63,6 +67,59 @@ def infer_types(runner, sql_text: str, schema: str = "") -> list:
               file=sys.stderr)
         return [None] * len(contexts)
     return [_operand_type(ctx, mapping.get(c)) if c else None for ctx, c in zip(contexts, columns)]
+
+
+def column_stats(runner, sql_text: str, schema: str = "") -> dict:
+    """占位符合成值用的列统计(samplevals.stats_index 的索引),拿不到返回 {}。
+
+    与 infer_types 同一个口径:走已注册的列统计查询,按 SQL 所在 schema 剔掉别处的同名表。
+    这是增强不是依赖:任何失败都退回文本规则,stderr 说一声,不让 sqltune 因它失败。
+    """
+    if not placeholder.placeholder_contexts(sql_text):
+        return {}
+    try:
+        import samplevals
+        from common import catalog_scope as cs
+        from common import search_path as sp
+        fold = compat.folds_unquoted(runner)
+        tables = evidence.extract_tables(sql_text, fold)
+        scope = cs.Scope(explicit=cs.explicit_schemas(evidence.extract_table_refs(sql_text, fold)),
+                         default=sp.primary_schema(schema))
+        rows = evidence.collect_column_stats(runner, tables, scope)
+        return samplevals.stats_index(rows, sql_text)
+    except Exception as exc:  # 探测是增强,不是硬依赖——失败就退回文本规则
+        print(f"warning: 列统计读取失败,占位符合成值退回文本规则: {exc}", file=sys.stderr)
+        return {}
+
+
+def sample_hints(runner, sql_text: str, types: list, binds: list, schema: str = "", recorded=()) -> list:
+    """没给 --bind 的占位符:先用语句历史记下的真实参数(recorded,见 samplevals.recorded_params),
+    再按列统计挑合成值(samplevals.choose)。全部位置都有真实值时不查统计。"""
+    import samplevals
+    history = samplevals.history_hints(sql_text, recorded) if recorded else []
+    count = len(placeholder.placeholder_contexts(sql_text))
+    if all((i < len(binds) and binds[i] != "") or (i < len(history) and history[i] is not None)
+           for i in range(count)):
+        return history
+    return samplevals.merged(history, samplevals.choose(sql_text, types, column_stats(runner, sql_text, schema=schema)))
+
+
+def literal_text(runner, sql_text: str, sql_id) -> tuple:
+    """(调优用的 SQL 文本, 说明)。语句历史把原文常量归一化成了 ? 时,用正在执行该 SQL 的会话里的原文
+    (pg_stat_activity.query,常量原样、绑定参数仍是 $n)还原;没有会话或两份文本对不上就用历史文本。"""
+    if "?" not in sql_text:
+        return sql_text, ""
+    import samplevals
+    from common import kernel_funcs as kf
+    try:
+        sess = kf.active_session_for_sql(runner, sql_id)
+    except Exception as exc:  # noqa: BLE001  尽力而为:找不到原文就照旧合成
+        print(f"warning: 取正在执行的会话原文失败,归一化的常量照旧合成: {exc}", file=sys.stderr)
+        return sql_text, ""
+    restored = samplevals.restore_literals(sql_text, getattr(sess, "query", "") if sess else "")
+    if restored is None:
+        return sql_text, ""
+    return restored, samplevals.restored_note(sql_text)
 
 
 def _operand_type(left_ctx: str, column_type):

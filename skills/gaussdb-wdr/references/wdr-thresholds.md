@@ -5,7 +5,7 @@
 | 维度 | 🟡关注 | 🟠告警 | 🔴严重 |
 |---|---|---|---|
 | 单条 SQL 占 DB time | >30% | >50% | >80% |
-| 高 DB time 但 CPU 极低（CPU/elapsed） | <10% → `WDR_TOPSQL_LOW_CPU`(阻塞/睡眠,非资源元凶) | — | — |
+| 高 DB time 但 CPU 极低（CPU/elapsed） | <10% 时再看数据 IO/elapsed：≥50% → `WDR_TOPSQL_IO_BOUND`(读盘主导)；<20% → `WDR_TOPSQL_LOW_CPU`(阻塞/睡眠,非资源元凶)；介于其间或 IO 分项取不到 → `WDR_TOPSQL_LOW_CPU_UNCLEAR`(去向待定,不断言是锁) | — | — |
 | 回滚率（事务总数≥1000 才判） | >5% | >15% | — |
 | 死锁数（窗口内） | ≥1 | ≥5 | — |
 | 缓存命中率 | <99% | <95% | — |

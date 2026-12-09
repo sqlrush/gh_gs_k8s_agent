@@ -76,6 +76,10 @@ WAIT_WARN_S = 5.0
 WAIT_CRIT_S = 60.0
 
 PAIRS_SCRIPT = "lockwait.pairs"
+# 计数用的取数上限(v1.6.1):lockwait.pairs 的 LIMIT 在 SQL 里生效,原先直接按 --limit(默认 20)取,
+# 「排在等锁 DDL 后面的会话数」「N 个会话被阻塞」都是在截断后的 20 行上数的 —— 阻塞会话多于 20 个时会严重少算。
+# 现在按这个上限取全(中间件结果集上限 10000 行),计数与判定在全量上做,阻塞明细仍按 --limit 截断并注明。
+FETCH_CAP = 2000
 CHAIN_SCRIPT = "lockwait.chain"
 
 TS_FMT = "%Y-%m-%d %H:%M:%S"
@@ -100,6 +104,13 @@ class LockReport:
     deadlocks: list = field(default_factory=list)
     findings: list = field(default_factory=list)
     checked_at: str = ""          # 取数时刻 'YYYY-MM-DD HH:MM:SS'(本机时间,2026-12-01 v1.5.5 N9)
+    all_pairs: list = field(default_factory=list)   # 截断前的全部阻塞对(计数用);pairs 是按 --limit 截断后的明细
+    capped: bool = False          # 原始行取满了 FETCH_CAP,计数可能偏少
+
+    @property
+    def counted(self) -> list:
+        """计数用的阻塞对:有全量就用全量(单测直接构造 LockReport 时没有,退回明细)。"""
+        return self.all_pairs or self.pairs
 
 
 def _mode_conflict(holder_mode, waiter_mode):
@@ -209,22 +220,22 @@ def _ddl_findings(pairs: list) -> list:
 
 
 def collect(runner, limit: int) -> LockReport:
-    # 注意：LIMIT 在 SQL 里先于这里的冲突过滤生效——lockwait.pairs 先按
-    # limit 截断原始行，_filter_conflicting() 再从截断后的结果里剔除旁观
-    # 者。所以 --limit 20 之后拿到的真冲突对可能少于 20 条（截断掉的那些
-    # 原始行里如果混了旁观者，真冲突的名额被占掉了）。不是本次要改的行为。
+    # lockwait.pairs 的 LIMIT 在 SQL 里先于这里的冲突过滤与锁队列补回生效,所以按 FETCH_CAP 取全:
+    # 计数(排在等锁 DDL 后面的会话数、被阻塞会话数)与判定都在全量上做,只有阻塞明细按 --limit 截断(v1.6.1)。
     checked_at = _clock()
-    raw_pairs = runner.run(PAIRS_SCRIPT, {"limit": int(limit)})
-    pairs = _filter_conflicting(raw_pairs)
-    pairs = pairs + _queued_behind(raw_pairs, pairs)
+    fetch = max(int(limit), FETCH_CAP)
+    raw_pairs = runner.run(PAIRS_SCRIPT, {"limit": fetch})
+    all_pairs = _filter_conflicting(raw_pairs)
+    all_pairs = all_pairs + _queued_behind(raw_pairs, all_pairs)
     raw_edges = runner.run(CHAIN_SCRIPT, {})
     edges = [(as_int(e["sessionid"]), as_int(e["block_sessionid"]))
              for e in raw_edges]
     roots = chain.roots(edges)
     deadlocks = chain.cycles(edges)
-    findings = _judge(pairs, deadlocks) + _ddl_findings(pairs)
-    return LockReport(pairs=pairs, edges=edges, roots=roots,
-                      deadlocks=deadlocks, findings=findings, checked_at=checked_at)
+    findings = _judge(all_pairs, deadlocks) + _ddl_findings(all_pairs)
+    return LockReport(pairs=all_pairs[:max(int(limit), 1)], edges=edges, roots=roots,
+                      deadlocks=deadlocks, findings=findings, checked_at=checked_at,
+                      all_pairs=all_pairs, capped=len(raw_pairs) >= fetch)
 
 
 def _wait_seconds(p: dict):
@@ -278,7 +289,8 @@ def _judge(pairs: list, deadlocks: list) -> list:
     out.append(Finding(
         DIM, code, sev, "等待方最长语句运行时间", value, thr,
         "%d 个会话被阻塞；最久的一条等在 %s 上"
-        % (len(pairs), pairs[0].get("lock_object") or pairs[0].get("locktype"))))
+        % (len({as_int(p.get("waiter_sessionid")) for p in pairs}),
+           pairs[0].get("lock_object") or pairs[0].get("locktype"))))
 
     for p in pairs:
         if str(p.get("holder_state") or "").startswith("idle in transaction"):
@@ -332,9 +344,9 @@ def summary(rep: LockReport) -> str:
     at = _hms(rep.checked_at)
     if not rep.pairs:
         return "检测到 %d 个死锁环，但未能取得对应的持有者/等待者明细（检查于 %s）。" % (len(rep.deadlocks), at)
-    waiters = {as_int(p.get("waiter_sessionid")) for p in rep.pairs}
+    waiters = {as_int(p.get("waiter_sessionid")) for p in rep.counted}
     ring = "；检测到 %d 个死锁环" % len(rep.deadlocks) if rep.deadlocks else ""
-    return "此刻有 %d 对阻塞关系，涉及 %d 个等待会话（检查于 %s）%s。" % (len(rep.pairs), len(waiters), at, ring)
+    return "此刻有 %d 对阻塞关系，涉及 %d 个等待会话（检查于 %s）%s。" % (len(rep.counted), len(waiters), at, ring)
 
 
 def to_json(rep: LockReport) -> str:
@@ -357,7 +369,7 @@ def render_markdown(rep: LockReport) -> str:
         # 一句话结论 + 长事务的去处(2026-12-01 v1.5.5 N9;原先是「当前无锁等待 —— 查询正常返回……」)
         return "# 锁堵塞分析\n\n" + empty_sentence(rep) + "\n\n" + kb_section(rep.findings)
 
-    waiter_ids = sorted({as_int(p.get("waiter_sessionid")) for p in rep.pairs})
+    waiter_ids = sorted({as_int(p.get("waiter_sessionid")) for p in rep.counted})
     deepest = max((chain.depth(rep.edges, sid) for sid in waiter_ids), default=0)
     unknown_mode_count = sum(
         1 for p in rep.pairs
@@ -366,7 +378,8 @@ def render_markdown(rep: LockReport) -> str:
 
     out = ["# 锁堵塞分析\n",
            "共 %d 条阻塞链、%d 对阻塞关系，涉及 %d 个等待会话，阻塞链最深 %d 层。\n"
-           % (len(root_groups), len(rep.pairs), len(waiter_ids), deepest)]
+           % (len(root_groups), len(rep.counted), len(waiter_ids), deepest)]
+    out.extend(_truncation_notes(rep))
     if unknown_mode_count:
         out.append("> %d 对的锁模式不在已知的 8 级矩阵里，互斥关系无法判定，"
                    "已保留在明细中并单独标注，未按「不冲突」丢弃。\n"
@@ -385,6 +398,18 @@ def render_markdown(rep: LockReport) -> str:
     out.extend(_root_sections(rep, root_groups))
     out.append("\n" + _render_recovery_section(rep))
     return "\n".join(out)
+
+
+def _truncation_notes(rep: LockReport) -> list:
+    """明细被 --limit 截断、或取数到了上限时说清楚:计数按全部算,明细与恢复核对只列前 N 对(v1.6.1)。"""
+    out = []
+    total = len(rep.counted)
+    if total > len(rep.pairs):
+        out.append("> 阻塞明细只列前 %d 对（共 %d 对，--limit 调整）；上面的计数和下面的判定按全部 %d 对算，"
+                   "快速恢复操作一节只核对明细里列出的这 %d 对。\n" % (len(rep.pairs), total, total, len(rep.pairs)))
+    if rep.capped:
+        out.append("> 成对明细取到了上限 %d 行，阻塞对可能没取全，计数可能偏少。\n" % FETCH_CAP)
+    return out
 
 
 def _pair_details(rep: LockReport) -> list:

@@ -4,7 +4,7 @@
 # 探测到什么就查什么，缺的列补 NULL。固定白名单覆盖不了这种形态，
 # 所以脚本名固定、正文按实例生成。
 #
-# 生成依据（来自实例 og5）：
+# 生成依据（来自实例 db01）：
 #   视图  dbe_perf.statement
 #   列    node_name, node_id, user_name, user_id, unique_sql_id, query, n_calls, min_elapse_time, max_elapse_time, total_elapse_time, n_returned_rows, n_tuples_fetched, n_tuples_returned, n_tuples_inserted, n_tuples_updated, n_tuples_deleted, n_blocks_fetched, n_blocks_hit, n_soft_parse, n_hard_parse, db_time, cpu_time, execution_time, parse_time, plan_time, rewrite_time, pl_execution_time, pl_compilation_time, data_io_time, net_send_info, net_recv_info, net_stream_send_info, net_stream_recv_info, last_updated, sort_count, sort_time, sort_mem_used, sort_spill_count, sort_spill_size, hash_count, hash_time, hash_mem_used, hash_spill_count, hash_spill_size
 #

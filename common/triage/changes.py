@@ -5,13 +5,18 @@
   2. change.recent_ddl    近 N 小时业务对象 DDL 新建/修改
   3. change.recent_stats  近 N 小时 ANALYZE / VACUUM 统计信息更新
   4. change.config_diff   两个 WDR 快照间的 GUC 参数差异(若提供快照区间)
+  5. config.db_role_settings 库级 / 用户级参数覆盖(1.6.1,只在 gaussdb-changes 里取,见 collect_changes)
+
+第 5 项为什么放进变更追溯:「计划突然变了」最常见的人为原因之一是有人对某个库 ALTER DATABASE … SET enable_* /
+对某个账号 ALTER ROLE … SET work_mem,而 WDR 快照的参数差异只记实例级参数、DDL 目录也不记这类操作 —— 前四项都看不到。
+系统表里没有设置时间,所以只能列出「现在有哪些覆盖」,报告里写明不能据此判断是不是这段时间设的。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .. import io_util, timeline as tl
+from .. import io_util, role_settings, timeline as tl
 from ..grmp.values import as_bool, is_null
 from ..grmp.safe_call import SafeResult, collect_stale_findings, format_unavailable, safe_run
 
@@ -34,6 +39,12 @@ class ChangesReport:
     stale_findings: Tuple[Dict[str, Any], ...] = ()
 
     measured_sources: Tuple[str, ...] = ()
+    # 库级 / 用户级参数覆盖(当前状态,不是变更记录;不计入 has_changes)
+    role_overrides: Tuple[role_settings.Override, ...] = ()
+
+    @property
+    def overrides_measured(self) -> bool:
+        return role_settings.SCRIPT in self.measured_sources
 
     def count(self, name: str):
         script, records = {
@@ -69,6 +80,7 @@ class ChangesReport:
             "timeline": [e.to_dict() for e in self.timeline],
             "skipped_items": list(self.skipped_items),
             "stale_findings": list(self.stale_findings),
+            **({"db_role_overrides": role_settings.to_dicts(self.role_overrides)} if self.overrides_measured else {}),
         }
 
 
@@ -159,6 +171,8 @@ def build_changes_report(
     ddls = res["change.recent_ddl"].rows if res.get("change.recent_ddl") and res["change.recent_ddl"].ok else ()
     stats = res["change.recent_stats"].rows if res.get("change.recent_stats") and res["change.recent_stats"].ok else ()
     diffs = res["change.config_diff"].rows if res.get("change.config_diff") and res["change.config_diff"].ok else ()
+    ovr = res.get(role_settings.SCRIPT)
+    overrides = role_settings.parse(ovr.rows) if ovr is not None and ovr.ok else ()
 
     all_results = [v for v in res.values() if isinstance(v, SafeResult)]
     skipped = tuple(format_unavailable(all_results))
@@ -183,6 +197,7 @@ def build_changes_report(
         timeline=timeline,
         skipped_items=skipped,
         stale_findings=stales,
+        role_overrides=overrides,
     )
 
 
@@ -201,6 +216,8 @@ def collect_changes(
         "env.fingerprint": lambda: safe_run(runner, "env.fingerprint"),
         "change.recent_ddl": lambda: safe_run(runner, "change.recent_ddl", {"hours": int(hours), "limit": int(limit)}),
         "change.recent_stats": lambda: safe_run(runner, "change.recent_stats", {"hours": int(hours), "limit": int(limit)}),
+        # 当前生效的库级 / 用户级参数覆盖(postgres 库执行,一次读共享系统表);首诊包不取(pack.py 自己的任务表)
+        role_settings.SCRIPT: lambda: safe_run(runner, role_settings.SCRIPT),
     }
     if begin_snap is not None and end_snap is not None and int(begin_snap) < int(end_snap):
         tasks["change.config_diff"] = lambda: safe_run(
@@ -245,6 +262,19 @@ def _catalog_chronology(events: Sequence[tl.TimelineEvent]) -> str:
     return "".join(facts)
 
 
+OVERRIDE_SUMMARY_CAP = 3   # 概要里最多列几条覆盖(计划类、内存类排在前面);放在 DDL 清单之前,不被 1.5 KB 截断截掉
+
+
+def _override_lines(report: ChangesReport, detail: bool) -> List[str]:
+    """库级 / 用户级参数覆盖。没取(首诊包)不出;取了没有也写一句(「没有」本身就是排除项)。"""
+    if not report.overrides_measured:
+        return []
+    if not report.role_overrides:
+        return ["- 库级 / 用户级参数覆盖：没有（各库、各用户新建的连接都用实例级值；会话里 SET 的值查不了）"]
+    cap = len(report.role_overrides) if detail else OVERRIDE_SUMMARY_CAP
+    return role_settings.brief_lines(report.role_overrides, cap)
+
+
 def render_changes_markdown(report: ChangesReport, *, detail: bool = False, environment: str = "") -> str:
     """渲染变更追溯输出:概要模式硬控 ≤1.5 KB,明细模式展开全量对象与参数差异。"""
     lines: List[str] = [
@@ -267,6 +297,7 @@ def render_changes_markdown(report: ChangesReport, *, detail: bool = False, envi
         if report.stats_items:
             sources.append("统计维护作业日志")
         lines.append("- 核实操作及事由时，按对象名和记录时间查阅相应的" + "、".join(sources) + "或已执行的变更单。")
+    lines.extend(_override_lines(report, detail))
     ddl_cap = len(report.ddl_items) if detail else 5
     if report.ddl_items:
         lines.append("### DDL 对象目录")

@@ -7,6 +7,10 @@ A rule that survives loading is guaranteed executable by checks.py.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import pathlib
 import re
 from typing import Any, Mapping

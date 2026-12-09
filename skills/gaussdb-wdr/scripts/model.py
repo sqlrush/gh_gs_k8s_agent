@@ -6,6 +6,10 @@ tags exactly so a Go-produced evidence pack and a Python one are interchangeable
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass, field
 
 # Finding 与 Severity 统一在 common/finding.py —— 本文件曾存一份完全相同的

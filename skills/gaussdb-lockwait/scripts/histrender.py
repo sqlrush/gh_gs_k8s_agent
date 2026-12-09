@@ -6,11 +6,17 @@ asp_recent_gap);不再提内存视图里有多少样本。
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from typing import List
 
 from common import histchain as hc
 from common import limits
 from common.finding import Finding
+
+CHAINS_SHOWN = 10              # 阻塞链一节列出的条数
 
 
 def _sql_label(sql_id: str, query: str, n: int = 80) -> str:
@@ -78,7 +84,7 @@ def render_markdown(rep: hc.HistReport, findings: List[Finding], conn: str, limi
 
 def render_chains(rep: hc.HistReport) -> str:
     out = "## 阻塞链（等待者 → … → 根）\n\n"
-    for i, c in enumerate(rep.chains[:10], 1):
+    for i, c in enumerate(rep.chains[:CHAINS_SHOWN], 1):
         root = rep.session(c.path[-1])
         waiter = rep.session(c.path[0])
         tag = "（根，%s）" % root.state if root and root.state else "（根，%s）" % hc.NOT_SAMPLED
@@ -89,13 +95,19 @@ def render_chains(rep: hc.HistReport) -> str:
                    _sql_label(c.sql_id, c.query) or "（采样里没记语句）"))
         if waiter and waiter.app:
             out += "   等待应用：%s（会话 %d）\n" % (waiter.app, waiter.sessionid)
-    if len(rep.chains) > 10:
-        out += "\n…另有 %d 条较短的链，见下面的阻塞对明细。\n" % (len(rep.chains) - 10)
+    heads = hc.chain_heads(rep.pairs)
+    if len(rep.chains) >= hc.MAX_CHAINS and heads > len(rep.chains):
+        # 链条数被上限截断(v1.6.1):没列出的链不一定更短,不说「较短」;挡住会话数不受这个上限影响
+        out += ("\n…阻塞链只连了前 %d 条（链条数上限 %d，链头共 %d 个会话），这里列了前 %d 条，另有 %d 条链未列出；"
+                "根阻塞者的挡住会话数按全部 %d 对阻塞关系算，逐对见下面的阻塞对明细。\n"
+                % (len(rep.chains), hc.MAX_CHAINS, heads, CHAINS_SHOWN, len(rep.chains) - CHAINS_SHOWN, len(rep.pairs)))
+    elif len(rep.chains) > CHAINS_SHOWN:
+        out += "\n…另有 %d 条较短的链，见下面的阻塞对明细。\n" % (len(rep.chains) - CHAINS_SHOWN)
     return out + "\n"
 
 
 def render_roots(rep: hc.HistReport) -> str:
-    blocked = hc.blocked_by_root(rep.chains)
+    blocked = rep.blocked()
     out = ("## 根阻塞者\n\n| 会话 | 时段内最后状态 | 应用 | 客户端 | 事务开始 | 最后语句 | 挡住会话数 |\n"
            "|---|---|---|---|---|---|---|\n")
     for r in rep.roots:
@@ -129,7 +141,7 @@ def summary(rep: hc.HistReport) -> str:
     tail = "；其中 %s 这一段没有落表样本" % hc.gap_label(g) if g else ""
     if not rep.pairs:
         return "%s 落表的活跃会话采样里没有采到锁等待（%d 个样本）%s。" % (span, rep.status.samples, tail)
-    blocked = hc.blocked_by_root(rep.chains)
+    blocked = rep.blocked()
     root = max(rep.roots, key=lambda r: blocked.get(r, 0)) if rep.roots else None
     longest = max((c.wait_s for c in rep.chains if c.wait_s is not None), default=None)
     head = "%s 活跃会话采样（gs_asp）回看：%d 条阻塞链、%d 个会话被挡" % (span, len(rep.chains), len({p.waiter for p in rep.pairs}))
@@ -143,7 +155,7 @@ def to_dict(rep: hc.HistReport) -> dict:
 
     键与 v1.5.4 的 asp 段一致,另加 available / gaps;sources 只有落表这一侧(不再读内存样本)。"""
     st = rep.status
-    blocked = hc.blocked_by_root(rep.chains)
+    blocked = rep.blocked()
     roots = []
     for r in rep.roots:
         s = rep.session(r)

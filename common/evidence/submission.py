@@ -15,7 +15,8 @@ from .corrections import Correction, detachable_asides, normalize_material
 from .gate import (GateResult, GateViolation, MAX_RETRIES, _SYS_SQL_RE, _check_action_parameters,
                    _extract_env_version, _today_str, validate)
 from .ledger import EvidenceLedger
-from .schema import ActionItem, StructuredJudgment, VALID_OWNERS, VALID_PRIORITIES, VALID_STATUSES
+from .schema import (MAX_POTENTIAL_CAUSES, ROOTED_STATUSES, ActionItem, StructuredJudgment, VALID_OWNERS,
+                     VALID_PRIORITIES, VALID_STATUSES)
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ def _shape(raw, changes):
                         else "issues_found" if data.get("health_issues") else "db_normal" if data.get("db_normal") else "inconclusive")
         changes.append(_note("status", data.get("status"), inferred, "旧格式根据已选结论读取，无法识别的状态按缺证收口"))
         data["status"] = inferred
+    _trim_potential(data, changes)
     for i, record in enumerate(data.get("actions") or ()):
         if not isinstance(record, Mapping):
             changes.append(_note(f"actions[{i}]", record, "", "无法辨认处置内容"))
@@ -97,6 +99,29 @@ def _shape(raw, changes):
                 changes.append(_note(f"actions[{i}].{key}", act[key], "", "未采用无法识别的处置字段"))
                 del act[key]
     return data
+
+
+def _trim_potential(data, changes):
+    """潜在根因最多 3 个(按提交顺序即可能性排序):多出的连同只挂在它们身上的处置一起不采用。"""
+    roots = data.get("root_causes")
+    if str(data.get("status") or "").strip().lower() != "potential" or not isinstance(roots, list):
+        return
+    if len(roots) <= MAX_POTENTIAL_CAUSES:
+        return
+    dropped = roots[MAX_POTENTIAL_CAUSES:]
+    ids = {str(r.get("id") or "").strip() or f"RC{MAX_POTENTIAL_CAUSES + i + 1}"
+           for i, r in enumerate(dropped) if isinstance(r, Mapping)}
+    data["root_causes"] = roots[:MAX_POTENTIAL_CAUSES]
+    data.pop("root_cause", None)
+    changes.append(_note("root_causes", dropped, "", "潜在根因最多 %d 个，只保留排在前面的" % MAX_POTENTIAL_CAUSES))
+    kept = []
+    for i, act in enumerate(data.get("actions") or ()):
+        if isinstance(act, Mapping) and str(act.get("root_cause_id") or "").strip() in ids:
+            changes.append(_note(f"actions[{i}]", act, "", "所挂的潜在根因未保留"))
+            continue
+        kept.append(act)
+    if "actions" in data:
+        data["actions"] = kept
 
 
 _SOFT_RULES = {
@@ -176,7 +201,7 @@ def _candidate_note(act, note, index, ledger, changes, errors, context):
 
 
 def _resolve_actions(j, ledger, records, pool, changes, errors, context):
-    roots = j.confirmed_root_causes() if j.status == "confirmed" else ()
+    roots = j.confirmed_root_causes() if j.status in ROOTED_STATUSES else ()
     actions = []
     notes = []
     for i, (act, raw) in enumerate(zip(j.actions, records)):
@@ -256,7 +281,7 @@ def _safety(j):
                 yield GateViolation(f"actions[{i}].{key}", "gate3.no_sys_sql", "处置禁止使用系统 SQL 或内部函数")
         if any(_SYS_SQL_RE.search(s) for s in act.kb_conditions):
             yield GateViolation(f"actions[{i}].kb_conditions", "gate3.no_sys_sql", "适用条件包含系统 SQL 或内部函数")
-        if j.status not in ("confirmed", "issues_found") and re.search(
+        if j.status not in (*ROOTED_STATUSES, "issues_found") and re.search(
             r"断开|回收连接|结束会话|杀进程|创建索引|重启|\b(?:alter|drop|vacuum|set)\b", act.text, re.I):
             yield GateViolation(f"actions[{i}].root_cause_id", "gate3.action_unlinked_root",
                                 "变更建议没有对应的已确证根因")
@@ -264,7 +289,7 @@ def _safety(j):
 
 def _remove_asides(j, ledger, audit, changes):
     fields = {v.field for v in audit.violations if v.rule == "gate1.no_candidate_list"}
-    if not fields or j.status != "confirmed":
+    if not fields or j.status not in ROOTED_STATUSES:
         return j, set()
     roots = {root.id: root for root in j.confirmed_root_causes()}
     actions, repaired = list(j.actions), set()
@@ -307,7 +332,7 @@ def _audit_actions(j, ledger, audit, changes, errors, repaired=()):
         if v.rule == "gate1.no_candidate_list" and v.field in repaired:
             continue
         pos = re.match(r"actions\[(\d+)\]", v.field)
-        if j.status == "confirmed":
+        if j.status in ROOTED_STATUSES:
             if v.rule == "gate4.rule_not_followed":
                 continue  # 从本根候选补齐后再核对规定的做法。
             if pos and _discardable(v, j.actions[int(pos[1])], ledger):
@@ -322,7 +347,7 @@ def _audit_actions(j, ledger, audit, changes, errors, repaired=()):
 
 
 def _fill_uncovered(j, ledger, pool, context):
-    if j.status != "confirmed":
+    if j.status not in ROOTED_STATUSES:
         return j
     roots = j.confirmed_root_causes()
     for root in roots:
@@ -361,7 +386,7 @@ def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_c
     data = _expand(_shape(raw, changes), ledger, changes, errors)
     j = StructuredJudgment.from_dict(data)
     pool = {row["candidate_id"]: row for row in action_candidates(ledger)} if (
-        j.status == "confirmed" or any(a.candidate_id for a in j.actions)) else {}
+        j.status in ROOTED_STATUSES or any(a.candidate_id for a in j.actions)) else {}
     records = [x for x in data.get("actions") or () if isinstance(x, Mapping)]
     context = dict(env_profile=env_profile, catalog=catalog)
     j = _resolve_actions(j, ledger, records, pool, changes, errors, context)
@@ -384,13 +409,36 @@ def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_c
     accepted = _audit_actions(audit_judgment, ledger, final, changes, errors)
     filled = _fill_uncovered(accepted, ledger, pool, context)
     selected = replace(selected, actions=filled.actions)
-    if filled.status == "confirmed" and filled.actions:
+    if filled.status in ROOTED_STATUSES and filled.actions:
         audit = final if filled == audit_judgment else validate(ledger, filled, **context)
         errors.extend(v for v in audit.violations if v.rule == "gate4.rule_not_followed")
     errors.extend(_missing_actions(selected, edits))
     violations = tuple(errors)
     return Submission(selected, GateResult(not violations, violations, ledger.retry_count,
                       bool(violations) and ledger.retry_count >= MAX_RETRIES), tuple(changes), ledger, catalog)
+
+
+def potential_fallback(ledger, submission, *, env_profile=None, catalog=None):
+    """已确证根因过不了证据门时，改按潜在根因收口(v1.6.1)。
+
+    白名单脚本取不到能把对象、时段与影响连起来的证据时，确证四条件凑不齐，但每个根因本身仍有本次实测支撑。
+    此时保留按影响排序的前 3 个作潜在根因，连同挂在它们身上的处置重新过一遍证据门(对象、实测引用与处置规则照旧)；
+    仍不过的返回 None，由调用方按「还不能确定根因」收口。
+    """
+    j = submission.judgment if isinstance(submission, Submission) else submission
+    if not isinstance(j, StructuredJudgment) or j.status != "confirmed":
+        return None
+    roots = j.confirmed_root_causes()[:MAX_POTENTIAL_CAUSES]
+    if not roots:
+        return None
+    kept = {r.id for r in roots}
+    actions = tuple(a for a in j.actions if not a.root_cause_id or a.root_cause_id in kept)
+    candidate = replace(j, status="potential", root_causes=roots, root_cause=None, secondary_cause=None, actions=actions)
+    previous = submission.corrections if isinstance(submission, Submission) else ()
+    note = _note("status", "confirmed", "potential", "确证四条件未齐，按潜在根因收口")
+    retried = prepare_submission(ledger, candidate, env_profile=env_profile, catalog=catalog,
+                                 initial_corrections=(*previous, note))
+    return retried if retried.result.ok else None
 
 
 def _missing_actions(judgment, edits):

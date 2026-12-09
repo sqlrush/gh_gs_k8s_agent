@@ -1,5 +1,5 @@
 # 过程「找不到」时的排查脚本之三:按名字模糊搜过程与包。
-# 两个 LEFT JOIN 是有意的:对象隔离下 pg_namespace 行被藏、pg_proc 行还在(og5 实测),内联 JOIN 会把它丢掉;
+# 两个 LEFT JOIN 是有意的:对象隔离下 pg_namespace 行被藏、pg_proc 行还在(openGauss 5.0.3 实测),内联 JOIN 会把它丢掉;
 # LEFT JOIN 让它以 nspname 为空的形态回来——这就是「过程在、schema 不可见」的证据。
 # 包那半段只在给了包名时才搜(A 兼容库 '' 即 NULL,所以用 length 判空而不是 <> '')。
 # {{name}} / {{package}} 进的是 LIKE 的引号里,调用方(common/procname.py)只放行合法标识符。

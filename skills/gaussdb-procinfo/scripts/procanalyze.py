@@ -6,6 +6,10 @@ REF cursors and FOR UPDATE / dynamic cursors are detected but marked ineligible.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import re
 from dataclasses import dataclass, field
 

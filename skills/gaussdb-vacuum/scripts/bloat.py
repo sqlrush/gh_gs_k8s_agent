@@ -6,7 +6,7 @@
 所以阈值取得宽，呈现时一律写明"估算"，并且**不给回收多少空间的承诺**。
 
 **必须先做陈旧校验，否则会输出一个很严重的假数字。** `relpages` / `reltuples` 来自
-最后一次 ANALYZE/VACUUM。og5 实测：`statement_history` 的 `relpages=428232`，而
+最后一次 ANALYZE/VACUUM。openGauss 5.0.3 实测：`statement_history` 的 `relpages=428232`，而
 真实只有 14 页（表被清空过但没重新 analyze）。拿这个 reltuples 去估算，会算出天文数字
 的「膨胀率」—— 它看起来是最该处理的一张表，而真相是统计陈旧、表其实是空的。
 所以 `estimate()` 先比 relpages 与 real_pages：差得过多就**拒绝估算**，返回
@@ -18,6 +18,10 @@
 死元组高 → VACUUM；估算膨胀高而死元组低 → 要 `VACUUM FULL` / 重建（都要锁表）。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import pathlib
 import sys

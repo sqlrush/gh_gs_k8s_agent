@@ -13,9 +13,13 @@
 门二的判据**只用不会被独立重置的信号**（relpages vs curpages，以及 pg_stats
 里有没有行），不用 pg_stat_user_tables 的 last_analyze / n_live_tup ——
 后两者会被 pg_stat_reset() 清掉，而 ANALYZE 的成果存在 pg_statistic 里不受影响。
-用它们当门会把统计完好的表判成「从未分析」。og5 上实测过，见 freshness()。
+用它们当门会把统计完好的表判成「从未分析」。openGauss 5.0.3 上实测过，见 freshness()。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
@@ -97,7 +101,7 @@ class Catalog:
     def freshness(self, name: str) -> FreshnessVerdict:
         """判据只用**不会被独立重置**的信号。
 
-        原先拿 pg_stat_user_tables 的 last_analyze / n_live_tup 当门，og5 上
+        原先拿 pg_stat_user_tables 的 last_analyze / n_live_tup 当门，openGauss 5.0.3 上
         实测发现它会误判：gsbench.fact_sales 报 last_analyze=never、n_live_tup=0，
         但 pg_stats 里实实在在有 8 列统计信息 —— 计数器被 pg_stat_reset() 清过，
         或统计收集器的数据在重启时没落盘。**统计完好的表被判成从未分析，

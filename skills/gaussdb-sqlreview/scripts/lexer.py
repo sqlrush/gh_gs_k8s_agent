@@ -17,6 +17,10 @@ structured checks that look up Statement.literals. See checks.py.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import re
 from dataclasses import dataclass
 
@@ -275,7 +279,7 @@ _RE_CREATE_TABLE = re.compile(
     r"(?:IF\s+NOT\s+EXISTS\s+)?([\w.\"`]+)", re.I)
 # 列清单用 _index_items 按括号配对取:原先 `ON t (…)` 紧挨着,`USING btree/gin (…)`(gs_dump 与各种建表工具导出的
 # DDL 默认都带)整条匹配不上,IDX001 / IDX002 静默失效;函数索引 `(lower(name))` 被 [^)]* 截断、列取成了函数名
-# (2026-11-08 行方报告 M1 / M2)。
+# (2026-11-08 本行报告 M1 / M2)。
 _RE_CREATE_INDEX = re.compile(
     r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"
     r"([\w.\"`]+)?\s*ON\s+(?:ONLY\s+)?([\w.\"`]+)\s*(?:USING\s+(\w+)\s*)?\(", re.I)

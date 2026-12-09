@@ -346,7 +346,7 @@ def announce(skill: str, path: Optional[pathlib.Path], instance: str, by: str = 
              span: Optional[tuple] = None) -> str:
     """存档成功后在**标准错误**说一句已存档;返回这份报告的大盘地址(给需要的调用方与测试),**不打印**。
 
-    2026-11-04 起报告由行方自己的前端调用(报告接口见 docs/api/reports-contract.json),回答里不给报告链接。
+    2026-11-04 起报告由本行自己的前端调用(报告接口见 docs/api/reports-contract.json),回答里不给报告链接。
     以前这里打 Markdown 链接、还写着「把这个链接原样放进回答里」—— 模型照做,只删技能说明拦不住(演练实测)。
     走标准错误:JSON 模式的 stdout 必须是纯 JSON,WDR 的最终报告必须是 render 的原样输出,都不能多一行。
     """

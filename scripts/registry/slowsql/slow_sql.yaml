@@ -4,7 +4,7 @@
 #
 # 注意 begin_time 的引号由脚本作者写（CAST('{{begin_time}}' AS TIMESTAMP)），
 # 这是决策表第 5 项定下的约定：中间件只做纯文本替换，不按类型补引号。
-# **多取执行账号 user_name(2026-11-08)。** 行方测试报告:榜首是云平台运维账号 rdsAdmin 的 ASP 采样 SQL,
+# **多取执行账号 user_name(2026-11-08)。** 本行测试报告:榜首是云平台运维账号 rdsAdmin 的 ASP 采样 SQL,
 # 查的是它自己 schema 下的表,按对象认不出是非业务;按账号认(common/syssql.platform_accounts)。
 name: slowsql.slow_sql
 description: 查询平均耗时超阈值的 SQL（dbe_perf.statement）

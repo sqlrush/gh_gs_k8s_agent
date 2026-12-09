@@ -4,7 +4,7 @@
 # 按会话号关联 pg_stat_activity 拿到应用、用户、正在执行的语句(站在应用 DBA 角度:要追到是哪个业务)。
 # 不取客户端地址:报告与回答里不出现内网地址(安全红线),应用名与会话号足够定位。
 #
-# 关联两路:开线程池时 pg_running_xacts.pid 是会话号(= pg_stat_activity.sessionid,og5 实测),
+# 关联两路:开线程池时 pg_running_xacts.pid 是会话号(= pg_stat_activity.sessionid,openGauss 5.0.3 实测),
 # 不开线程池时会话号与线程号相同;第二路 LEFT JOIN 只在第一路没对上时按 pid 补。
 # **不加 client_port 过滤**:作业调度线程里跑的存储过程 client_port 为空,同样会卡回收,过滤掉就漏了这一类;
 # 改为带一列 background 标明它是不是后台 / 作业线程。

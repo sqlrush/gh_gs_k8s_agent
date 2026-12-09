@@ -8,12 +8,13 @@ from difflib import SequenceMatcher
 
 from .. import guc_policy
 from ..kb.text import normalize
-from . import action_policy, grounding, kb_policy, lock_scope
+from . import action_policy, grounding, kb_policy, lock_scope, relayed_facts
 from .schema import DbNormalInfo, FollowupItem
 from ..triage.assessment import (
     HISTORY_COVERAGE_SOURCES, LOCK_HISTORY_FOLLOWUP, LOCK_HISTORY_NO_FLUSH_FOLLOWUP, WINDOW_FOLLOWUP,
 )
 from ..triage.candidates import candidate_causes
+from ..triage import normal_metrics
 
 
 @dataclass(frozen=True)
@@ -62,11 +63,20 @@ class Material:
             return value
         return self.change(field, value, "", "所引来源未证实该表述", rows)
 
-    def root(self, rc, index, context, candidates):
+    def hypothesis(self, text, rows):
+        """潜在根因的标题就是待确证的假设,原文不必逐字见于实测;但其中的数字与对象仍须出自所引实测。"""
+        environment = " ".join(self.environment)
+        return bool(text) and not grounding.ungrounded_number(text, rows, environment) and not grounding._named_facts(
+            text, rows, environment)
+
+    def root(self, rc, index, context, candidates, *, potential=False):
         path = f"root_causes[{index}]"
         rows = grounding.entries(rc.evidence_ids + rc.confirm_check.all_ids(), self.ledger)
         candidate = candidates.get(rc.candidate_id) or {}
-        title = self.fact(path + ".title", rc.title, rows, (candidate.get("title", ""),))
+        if potential and self.hypothesis(rc.title, rows):
+            title = rc.title
+        else:
+            title = self.fact(path + ".title", rc.title, rows, (candidate.get("title", ""),))
         points = tuple(s for i, v in enumerate(rc.evidence_points)
                        if (s := self.fact(f"{path}.evidence_points[{i}]", v, rows, self.environment)))
         ids = list(rc.evidence_ids)
@@ -77,7 +87,8 @@ class Material:
             obj = self.change(path + ".primary_object", obj, "", "所引记录未证实完整的对象名称", rows)
         return replace(rc, title=title, primary_object=obj, evidence_ids=tuple(ids), evidence_points=points,
                        app_view=self.fact(path + ".app_view", rc.app_view, rows),
-                       db_mechanism=self.fact(path + ".db_mechanism", rc.db_mechanism, rows),
+                       # 判断模板把候选标题原样填作机制:脚本据实测拟的标题,不算未证实的表述
+                       db_mechanism=self.fact(path + ".db_mechanism", rc.db_mechanism, rows, (candidate.get("title", ""),)),
                        impact=self.fact(path + ".impact", rc.impact, rows),
                        mechanism=self.fact(path + ".mechanism", rc.mechanism, rows))
 
@@ -730,10 +741,11 @@ def normalize_material(judgment, ledger, catalog=None, *, env_version="", today=
     candidates = {g["candidate_id"]: g for g in candidate_causes(ledger.items, query_text=ledger.query_text,
                                                                   eval_window=ledger.eval_window)}
     selected_roots = judgment.confirmed_root_causes()
-    if judgment.status != "confirmed" and selected_roots:
+    if judgment.status not in ("confirmed", "potential") and selected_roots:
         m.change("root_causes", [root.to_dict() for root in selected_roots], "", "非确证结论不采用根因")
         selected_roots = ()
-    roots = tuple(m.root(rc, n, context, candidates) for n, rc in enumerate(selected_roots))
+    potential = judgment.status == "potential"
+    roots = tuple(m.root(rc, n, context, candidates, potential=potential) for n, rc in enumerate(selected_roots))
     by_ids = tuple(eid for r in roots for eid in r.evidence_ids + r.confirm_check.all_ids())
     rows = grounding.entries(by_ids if roots else ledger.measured_confirmed_ids(), ledger)
     kb = judgment.kb_adoption
@@ -753,6 +765,9 @@ def normalize_material(judgment, ledger, catalog=None, *, env_version="", today=
             m.change("secondary_cause.contribution_pct", secondary.contribution_pct, "", "所引来源未证实该占比", evidence)
     for field in ("data_interpretation", "mechanism_notes", "followup_prompt"):
         changes[field] = m.fact(field, getattr(judgment, field), rows, m.environment)
+    changes["facts"], notes = relayed_facts.normalize(judgment.facts)
+    for field, original, reason in notes:
+        m.change(field, original, "", reason)
     changes.update(_status_material(m, judgment, rows))
     return replace(judgment, **changes), tuple(m.changes)
 
@@ -775,19 +790,19 @@ def _status_material(m, judgment, rows):
                      if any(it.source in HISTORY_COVERAGE_SOURCES for it in rows) else limits)
             fields["inconclusive"] = replace(inc,
                 confirmed_so_far=m.fact("inconclusive.confirmed_so_far", inc.confirmed_so_far, rows, limits),
-                missing_evidence=m.fact("inconclusive.missing_evidence", inc.missing_evidence, rows, limits),
+                missing_evidence=m.fact("inconclusive.missing_evidence", inc.missing_evidence, rows,
+                                        (*limits, normal_metrics.MISSING)),
                 next_step=m.followup("inconclusive.next_step", inc.next_step, rows, steps))
         if judgment.actions:
             m.change("actions", [a.to_dict() for a in judgment.actions], "", "缺证时不采用处置建议")
             fields["actions"] = ()
     elif status == "db_normal" and judgment.db_normal is None and m.ledger.stop_code == "STOP_DB_NORMAL":
-        metrics = tuple(it.summary for it in rows if it.source in (
-            "triage.time_model", "triage.top_sql", "triage.sql_window_current"))
-        if metrics:
-            fields["db_normal"] = DbNormalInfo("本次采样范围内未观察到数据库侧瓶颈。", metrics)
+        # 只用此刻 / 所问时段的已证实实测,累计榜不充数;一条都没有时关键指标写明缺什么
+        fields["db_normal"] = DbNormalInfo("本次采样范围内未观察到数据库侧瓶颈。", normal_metrics.key_metrics(rows))
     elif status == "db_normal" and judgment.db_normal:
         dn = judgment.db_normal
-        metrics = tuple(s for i, v in enumerate(dn.key_metrics) if (s := m.fact(f"db_normal.key_metrics[{i}]", v, rows)))
+        metrics = tuple(s for i, v in enumerate(dn.key_metrics)
+                        if (s := m.fact(f"db_normal.key_metrics[{i}]", v, rows, (normal_metrics.MISSING,))))
         fields["db_normal"] = replace(dn, summary=m.fact("db_normal.summary", dn.summary, rows), key_metrics=metrics,
                                       handoff_direction=m.followup("db_normal.handoff_direction", dn.handoff_direction, rows))
     elif status == "issues_found":

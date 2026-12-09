@@ -4,6 +4,10 @@ Vendored per-skill: produces stable section headings that SKILL.md references.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 
 def _cell(s: str) -> str:
     """单元格:转义竖线;换行压成空格 —— 带「\\n提示:…」的报错原样进格子会把表从中间断开

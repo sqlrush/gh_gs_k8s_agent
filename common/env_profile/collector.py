@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from .. import io_util
 from ..config import Connection
 from ..grmp.safe_call import SafeResult, safe_run
+from . import apps as app_conns
 from . import parsers, store
 from .expectations import derive_expectations
 from .schema import (
@@ -29,6 +30,30 @@ from .schema import (
 
 DEFAULT_ITEM_TIMEOUT_S = 10.0
 DEFAULT_MAX_WORKERS = 4
+APP_CONNECTIONS = app_conns.SCRIPT
+APP_CONN_LIMIT = 50
+
+
+def _fetch_app_connections(runner: Any) -> SafeResult:
+    return safe_run(runner, APP_CONNECTIONS, {"limit": APP_CONN_LIMIT})
+
+
+def _refresh_app_connections(profile: EnvProfile, res: Optional[SafeResult]) -> EnvProfile:
+    """复用缓存时重采的连接分布叠到这次返回的档案上(v1.6.1)。
+
+    连接分布变化快,几天前的快照会误导;这条在 postgres 库执行,很便宜。重采结果**不落盘**:落盘的连接分布
+    保持建档时的快照,--status 读回来照常标「不是此刻」。重采失败时退回缓存快照,跳过项写明原因,摘要同样标「不是此刻」。
+    """
+    if res is None:
+        return profile
+    tag = APP_CONNECTIONS + ":"
+    skipped = tuple(s for s in profile.monitor_layer.skipped_items if not s.startswith(tag))
+    if res.ok:
+        config = replace(profile.config_layer, apps=app_conns.parse_app_rows(res.rows), apps_live=True)
+        return replace(profile, config_layer=config, monitor_layer=replace(profile.monitor_layer, skipped_items=skipped))
+    config = replace(profile.config_layer, apps_live=False)
+    monitor = replace(profile.monitor_layer, skipped_items=skipped + (tag + (res.reason or "采集失败"),))
+    return replace(profile, config_layer=config, monitor_layer=monitor)
 
 
 def _load_kb_context(conn: Connection, version: VersionLayer) -> Tuple[KbContext, Tuple[str, ...]]:
@@ -122,7 +147,7 @@ def _build_tasks(runner: Any, top_limit: int) -> Dict[str, Callable[[], SafeResu
         "health.wal_slots": lambda: safe_run(runner, "health.wal_slots"),
         "health.storage": lambda: safe_run(runner, "health.storage"),
         "env.top_tables": lambda: safe_run(runner, "env.top_tables", {"limit": top_limit}),
-        "env.app_connections": lambda: safe_run(runner, "env.app_connections", {"limit": 50}),
+        APP_CONNECTIONS: lambda: _fetch_app_connections(runner),
         "env.scheduled_jobs": lambda: safe_run(runner, "env.scheduled_jobs", {"limit": 50}),
         "env.obs_coverage": lambda: safe_run(runner, "env.obs_coverage"),
         "env.wdr_coverage": lambda: safe_run(runner, "env.wdr_coverage"),
@@ -245,6 +270,9 @@ def build_or_reuse_profile(
     target = conn.route_db or conn.database or "postgres"
     if cached is not None and target != "postgres":
         tasks["env.top_tables"] = lambda: safe_run(runner, "env.top_tables", {"limit": 20})
+    if cached is not None:
+        # v1.6.1:连接分布变化快,复用缓存时与指纹一起重采(见 _refresh_app_connections)
+        tasks[APP_CONNECTIONS] = lambda: _fetch_app_connections(runner)
     probe, _ = _run_concurrent(tasks, max_workers=max_workers, timeout_s=deadline - time.monotonic())
     fp_res = probe["env.fingerprint"]
     live_fp = parsers.parse_fingerprint(fp_res)
@@ -252,11 +280,14 @@ def build_or_reuse_profile(
         updated = _refresh_business_tables(cached, probe["env.top_tables"]) if "env.top_tables" in probe else cached
         if updated != cached:
             store.save_profile(updated)
+        reused = updated == cached
+        # 重采的连接分布只叠在这次返回的档案上(已落盘的保持建档时快照),不影响「复用缓存」的判定
+        updated = _refresh_app_connections(updated, probe.get(APP_CONNECTIONS))
         if not fp_res.ok:
             tag = "（指纹未校验）"
             summary = updated.summary_line if tag in updated.summary_line else updated.summary_line + tag
             return replace(updated, summary_line=summary), True
-        return updated, updated == cached
+        return updated, reused
     profile = collect_env_profile(
         runner, conn, fingerprint=live_fp, fp_res=fp_res,
         timeout_s=max(0.0, deadline - time.monotonic()), max_workers=max_workers,

@@ -5,7 +5,7 @@
 
 累计计数器没有历史,任何「一段时间」都只能由两个时刻的累计值相减得到。可用的时刻有三类:
 
-  snapshot  WDR 快照。库自己按 wdr_snapshot_interval 定时拍(og5 是每小时一个,
+  snapshot  WDR 快照。库自己按 wdr_snapshot_interval 定时拍(openGauss 5.0.3 是每小时一个,
             保留 wdr_snapshot_retention_days 天)。最可靠,但粒度粗。
   sample    我们自己存的采样。有人问过才有,通常比快照更贴近用户要的时刻。
   live      此刻的实时值。用户的终点在最新快照之后(所有「最近 N 分钟」都是)时,
@@ -40,7 +40,7 @@ WIDEN_QUIET_S = 120
 # 宽到这个倍数以上,提醒「冲高会被摊薄」。
 DILUTE_FACTOR = 2.0
 # WDR 快照最短也保留这么久(wdr_snapshot_retention_days 取值 1~8 天)。最早的快照比这还新,
-# 就不可能是「过了保留期被清理」—— 是快照(或实例)那时才开始有(2026-12-01 v1.5.5,Harbor B02)。
+# 就不可能是「过了保留期被清理」—— 是快照(或实例)那时才开始有(2026-12-01 v1.5.5,评测试跑发现)。
 MIN_RETENTION = _dt.timedelta(days=1)
 # 统计重置时刻紧跟在实例启动之后(新起的实例,库级统计在首次访问时才落时刻)时,按「实例启动」说。
 STARTUP_SLACK = _dt.timedelta(minutes=10)
@@ -199,7 +199,7 @@ def cover(want_from: _dt.datetime, want_to: _dt.datetime, points: List[Point],
 def _why_short(want_from, start, pts, reset_at, crossed, now=None, started_at=None) -> str:
     """包不住起点时,少了开头那一段的**真实**原因。
 
-    2026-12-01 v1.5.5(Harbor B02):一个只起了 4 分钟的实例,用户问 5 分钟前,原先一律说「更早的快照已按保留期
+    2026-12-01 v1.5.5(评测试跑发现):实例刚起几分钟、用户问的起点比实例启动还早,原先一律说「更早的快照已按保留期
     清理」—— 原因说错了。分四种:跨过重启(重启前的快照不能相减);用户的起点早于实例启动 / 统计重置(那之前没有数);
     最早的快照比最短保留期(1 天)还新(快照那时才开始有,不是被清理);其余才是过了保留期。"""
     if crossed and any(p.at <= want_from for p in pts):

@@ -9,6 +9,10 @@ in sqltune.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import common
 from common import access  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、int("3704.0") 会抛异常。
@@ -94,7 +98,7 @@ def assess(gucs: dict, catalog: Catalog) -> Capability:
     track_on = _on(gucs, "enable_resource_track", "on")
     level = _level(gucs)
     # 没读到(白名单脚本是旧版没取它,或本内核没有这个参数)不等于 off:旧版 memanalyze.gucs 不取
-    # enable_resource_record,这里按 off 处理,报告就写「= off(需设为 on)」—— og5 上它实际是 on。
+    # enable_resource_record,这里按 off 处理,报告就写「= off(需设为 on)」—— openGauss 5.0.3 上它实际是 on。
     # 读不到就照常去查历史表,查出来是空的再由 wlm.py 把前置参数逐个摆出来。
     record_on = _on(gucs, "enable_resource_record", "on")
 

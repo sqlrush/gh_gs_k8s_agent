@@ -3,9 +3,11 @@
 五道硬校验(对齐 RULINGS 第十/十一节):
   1. 已确证核心根因闸: confirmed 允许 1 个及以上与问题强相关的核心根因(按影响排序,均须点名对象、
      不含未确证原因/候选列表措辞);诊断类回答严禁附带与根因无关的观察项(健康检查保留 observations ≤ 5);
+     potential(v1.6.1)允许 1–3 个潜在根因,每个点名对象、引本次实测证据,可挂 P0/P1;
      inconclusive 必填 3 项且仅 1 个下一步动作(禁 P0/P1);
   2. 确证四条件闸: 每一个已确证核心根因均须通过 exists / time_match / magnitude / chain_closed 四条件,
-     且全引台账 measured+confirmed 真实证据;
+     且全引台账 measured+confirmed 真实证据;潜在根因不要求四条件齐全,但所引对象须出现在所引实测证据里,
+     已填的条件证据也须是真实实测;
   3. 建议可靠性、根因挂钩与 D6 四条件放行闸:
      - 取消 P0/P1 数量上限,改为每条高优建议必须挂钩某个已确证根因、引用台账实测证据,禁可观测开关/环境事实/系统 SQL;
      - 清单内参数写法违规静态拦截不动;清单外参数仅在同时满足 D6 全部 4 条件时放行;
@@ -27,11 +29,16 @@ from ..kb import versions as kbversions
 from . import action_policy, grounding, kb_policy
 from .ledger import EvidenceItem, EvidenceLedger
 from .schema import (
+    MAX_POTENTIAL_CAUSES,
+    ROOTED_STATUSES,
     VALID_PRIORITIES,
     VALID_STATUSES,
     ActionItem,
     StructuredJudgment,
 )
+
+# 诊断类结论:不附带与问题无关的观察项
+_DIAG_STATUSES = ("confirmed", "potential", "db_normal", "inconclusive")
 
 MAX_RETRIES = 2
 MAX_OBSERVATIONS = 5
@@ -204,17 +211,19 @@ def _check_gate1_single_root(
     if judgment.status not in VALID_STATUSES:
         violations.append(GateViolation("status", "gate1.status", "status=%r 非法,必须为 %s 之一" % (judgment.status, "/".join(VALID_STATUSES))))
         return
-    if judgment.status in ("confirmed", "db_normal", "inconclusive") and judgment.observations:
+    if judgment.status in _DIAG_STATUSES and judgment.observations:
         violations.append(GateViolation(
             "observations", "gate1.diag_no_unrelated_observations",
             "诊断类回答不允许附带与本次问题无关的观察项(共 %d 条);无关发现仅留结论包或待健康检查时再报" % len(judgment.observations),
         ))
-    elif judgment.status not in ("confirmed", "db_normal", "inconclusive") and len(judgment.observations) > MAX_OBSERVATIONS:
+    elif judgment.status not in _DIAG_STATUSES and len(judgment.observations) > MAX_OBSERVATIONS:
         violations.append(GateViolation("observations", "gate1.observations_cap", "观察项共 %d 条,超过上限 %d 条" % (len(judgment.observations), MAX_OBSERVATIONS)))
     if judgment.status in ("healthy", "db_normal") and _has_contradicting_fault_evidence(ledger):
         violations.append(GateViolation("status", "gate1.contradicts_evidence", "台账已存在明确的阻塞或异常高负载实测证据，不能判定为正常或无异常"))
     if judgment.status == "confirmed":
         _check_confirmed_roots(judgment, ledger.by_id(), violations)
+    elif judgment.status == "potential":
+        _check_potential_roots(judgment, ledger.by_id(), violations)
     elif judgment.status == "inconclusive":
         _check_inconclusive(judgment, violations)
     elif judgment.status == "db_normal":
@@ -264,6 +273,38 @@ def _check_confirmed_roots(judgment, ev_map, violations):
             ))
 
 
+def _check_potential_roots(judgment, ev_map, violations):
+    """潜在根因:1–3 个,按可能性排序;每个点名对象、引本次实测证据。还差什么由 missing 写明(不写时素材按缺的条件补)。"""
+    roots = judgment.confirmed_root_causes()
+    if not roots:
+        violations.append(GateViolation(
+            "root_causes", "gate1.missing_root",
+            "status=potential 必须提供 1–%d 个潜在根因(root_causes)" % MAX_POTENTIAL_CAUSES,
+        ))
+    elif len(roots) > MAX_POTENTIAL_CAUSES:
+        violations.append(GateViolation(
+            "root_causes", "gate1.potential_max",
+            "潜在根因共 %d 个,最多 %d 个;按可能性只保留最有实测支撑的几个" % (len(roots), MAX_POTENTIAL_CAUSES),
+        ))
+    for idx, rc in enumerate(roots):
+        prefix = "root_causes[%d]" % idx
+        if not rc.title:
+            violations.append(GateViolation(prefix + ".title", "gate1.missing_root", "潜在根因缺少标题(title)"))
+            continue
+        if not rc.primary_object and not _CONCRETE_OBJ_RE.search(rc.title):
+            violations.append(GateViolation(
+                prefix + ".primary_object", "gate1.primary_object_required",
+                "潜在根因也必须点名到具体对象(会话号/应用/SQL/表/变更等),不能只写笼统类别",
+            ))
+        bad = [eid for eid in rc.evidence_ids if not _is_measured_confirmed(eid, ev_map)]
+        if not rc.evidence_ids or bad:
+            violations.append(GateViolation(
+                prefix + ".evidence_ids", "gate1.potential_evidence",
+                "潜在根因必须引用本次台账里已证实的实测证据%s;没有实测支撑的猜测不能写" % (
+                    (":无效编号 " + ", ".join(bad)) if bad else ""),
+            ))
+
+
 def _check_inconclusive(judgment, violations):
     inc = judgment.inconclusive
     if inc is None:
@@ -289,11 +330,31 @@ def _is_measured_confirmed(eid: str, ev_map: Mapping[str, EvidenceItem]) -> bool
     return it is not None and it.kind == "measured" and it.confirmed
 
 
+def _check_gate2_potential(ledger: EvidenceLedger, judgment: StructuredJudgment, violations: List[GateViolation]) -> None:
+    """潜在根因不要求四条件齐全;所指对象须出现在所引实测里,已填的条件证据须是真实实测,不能是已排除的假设。"""
+    ev_map = ledger.by_id()
+    for idx, rc in enumerate(judgment.confirmed_root_causes()):
+        prefix = "root_causes[%d]" % idx
+        direct = grounding.entries(rc.evidence_ids, ledger)
+        if direct and not grounding.supports_root_object(rc, direct):
+            violations.append(GateViolation(prefix + ".primary_object", "gate2.causal_support",
+                                            "潜在根因所指对象没有出现在所引实测记录里"))
+        if any(ex.hypothesis == rc.title for ex in judgment.investigation_trace.excluded):
+            violations.append(GateViolation(prefix, "gate2.excluded", "该原因已在本次诊断中排除"))
+        bad = [eid for eid in rc.confirm_check.all_ids() if not _is_measured_confirmed(eid, ev_map)]
+        if bad:
+            violations.append(GateViolation(prefix + ".confirm_check", "gate2.measured_only",
+                                            "潜在根因的条件证据引用了无效/非实测编号: %s" % ", ".join(bad)))
+
+
 def _check_gate2_confirm_four(
     ledger: EvidenceLedger,
     judgment: StructuredJudgment,
     violations: List[GateViolation],
 ) -> None:
+    if judgment.status == "potential":
+        _check_gate2_potential(ledger, judgment, violations)
+        return
     if judgment.status != "confirmed":
         return
     roots = judgment.confirmed_root_causes()
@@ -471,8 +532,8 @@ def _check_d6_unlisted_param(idx, action, param, cat, ledger, env_version, today
 
 def _check_action_support(act, field, roots, status, ledger, violations, kb_sources):
     root = grounding.resolve_action_root(act, roots, ledger)
-    binding = status == "confirmed"
-    if status not in ("confirmed", "issues_found") and (
+    binding = status in ROOTED_STATUSES
+    if status not in (*ROOTED_STATUSES, "issues_found") and (
             act.kind not in ("未知", "复查观察", "加监控") or action_policy.advice_operations(act)):
         violations.append(GateViolation(field + ".root_cause_id", "gate3.action_unlinked_root",
                                         "变更须关联已确证的根因或巡检异常"))
@@ -506,7 +567,7 @@ def _check_gate3_actions_and_guc(
     today: str,
     violations: List[GateViolation],
 ) -> None:
-    roots = judgment.confirmed_root_causes() if judgment.status == "confirmed" else ()
+    roots = judgment.confirmed_root_causes() if judgment.status in ROOTED_STATUSES else ()
 
     for idx, act in enumerate(judgment.actions):
         fld = "actions[%d]" % idx
@@ -640,7 +701,7 @@ def validate(
         violations.append(GateViolation("ledger.items", "gate2.duplicate_id", "台账证据编号为空或重复"))
     if judgment.health_issues and judgment.status != "issues_found":
         violations.append(GateViolation("health_issues", "gate1.issue_status", "当前状态不能附带巡检异常"))
-    if judgment.status != "confirmed" and roots:
+    if judgment.status not in ROOTED_STATUSES and roots:
         violations.append(GateViolation("root_causes", "gate1.status", "该结论状态不能同时提交已确证根因"))
     for ex in judgment.investigation_trace.excluded:
         if ex.evidence_id and ex.evidence_id not in ledger.by_id():

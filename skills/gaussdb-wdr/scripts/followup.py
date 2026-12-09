@@ -22,6 +22,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import datetime as _dt
 import json
 import shlex
@@ -54,29 +58,36 @@ _PLAN: Dict[str, Tuple[str, List[str], bool]] = {
         ["python3 $GSDB_SKILLS_DIR/gaussdb-explain/scripts/explain.py --sql-id {sql_id}",
          "python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py {sql_id}"],
         False),
+    # CPU 极低的榜首按数据 IO 分三种(2026-12-08 v1.6.1,见 wdr_lowcpu.py):只有 CPU、IO 都低的才去查锁;
+    # 读盘主导的去看物理读与执行计划;分不清的两头都看,不先认定是锁。
     "WDR_TOPSQL_LOW_CPU": (
-        "这条在等（CPU 近零），要查谁挡着它；**不要**去调它的执行计划",
+        "这条在等（CPU、读盘都很低），要查谁挡着它；**不要**去调它的执行计划",
         ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py"],
         True),
+    "WDR_TOPSQL_IO_BOUND": (
+        "这条主要在读盘（IO 主导），不是被锁住：看它的物理读、缓存命中和执行计划（是不是在大范围读冷数据）；"
+        "它也可能是缓存被别的大扫描挤掉的受害者 —— 先对照本报告的物理读冠军，别急着给它建索引；**不要**去查锁",
+        ["python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py {sql_id}"],
+        False),
+    "WDR_TOPSQL_LOW_CPU_UNCLEAR": (
+        "这条 CPU 很低，但时间花在读盘还是锁 / 睡眠上分不清：先对照本报告的等待类与物理读，"
+        "再看它的单次读盘与执行计划；锁类再回看这段时间谁持锁（只读已落表的活跃会话采样，最近还没落表的那段看不到）",
+        ["python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py {sql_id}",
+         "python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"],
+        False),
     # 等待类倾斜是实例级指标,要追到业务(2026-11-05:站在应用 / 运维 DBA 角度)。原先发 waitevent,
     # 它同样只到等待事件、给不出 SQL 与会话,是死胡同:元凶请求在本报告的 Top SQL 里按等待类找。
-    # 锁类再回看同一时段谁持锁:`lockwait.py --from/--to`。2026-12-01 v1.5.5:那条原先连 ASP 内存视图一起读
-    # (生产禁查,概率触发内存耗尽与主备倒换),现在只读落表的 gs_asp(lockwait.hist_*)—— 最近还没落表的那段看不到,
-    # lockwait 会写明是哪一段并附限制说明。**命令必须带本次窗口的时间**:不带窗口跑出来是「现在」,
-    # 而报告分析的是另一段时间(第一版的实打实的 bug)。
-    "WDR_WAIT_CLASS_SKEW": (
-        "等待集中在某一类，这是实例级指标：先在本报告 Top SQL 里按等待类找元凶请求（IO → 物理读冠军；"
-        "LOCK → CPU 近零而耗时高的被阻塞语句），锁类再回看这段时间谁持锁"
-        "（只读已落表的活跃会话采样，最近还没落表的那段看不到，照脚本的说明写）",
-        ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"],
-        False),
+    # 等待类倾斜(WDR_WAIT_CLASS_SKEW)按倾斜的是哪一类给命令,见下面的 _SKEW_KIND / _SKEW_PLAN。
+    # 时间主要花在等待上(WDR_DBTIME_WAIT_HEAVY)本身不知道等的是哪一类(2026-12-08 v1.6.1):同一份报告里有等待类倾斜时
+    # 照倾斜的类走 _SKEW_PLAN(见 _hit_for);没有倾斜、判不出类别时才用这里 —— 仍发锁回看,但说明里先让看等待事件一节。
     "WDR_DBTIME_WAIT_HEAVY": (
-        "时间主要花在等待上，不是 CPU 不够：先在本报告 Top SQL 里找 CPU 近零而耗时高的语句（它们在等），"
-        "锁类再回看这段时间谁挡着它们（只读已落表的活跃会话采样，最近还没落表的那段看不到，照脚本的说明写）",
+        "时间主要花在等待上，不是 CPU 不够：等待以哪类为主先看本报告等待事件一节；是锁类再在本报告 Top SQL 里"
+        "找 CPU 近零而耗时高的语句（它们在等），回看这段时间谁挡着它们（只读已落表的活跃会话采样，最近还没落表的那段看不到，"
+        "照脚本的说明写）",
         ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"],
         False),
     # **死锁不发 lockwait 当"看死锁对"的手段。** lockwait 是在 Python 里对
-    # pg_thread_wait_status 的边做环检测 —— 它只能抓**正在发生**的环,而 og5 的
+    # pg_thread_wait_status 的边做环检测 —— 它只能抓**正在发生**的环,而 openGauss 5.0.3 的
     # deadlock_timeout 是 1 秒,内核 1 秒内就杀掉牺牲者解开环。等命令跑起来环早没了。
     # 发它只会让模型拿到一份"当前无死锁"然后说不出话。
     # 真正的去处是数据库日志,而本工具读不到(pg_read_file 要 initial account),
@@ -91,6 +102,79 @@ _PLAN: Dict[str, Tuple[str, List[str], bool]] = {
         ["python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py {sql_id}"],
         False),
 }
+
+# 等待类倾斜追到业务(2026-11-05):先在本报告 Top SQL 里按等待类找元凶请求。**按倾斜的是哪一类给命令**
+# (2026-12-08 v1.6.1):原来不管哪类都发 lockwait,倾斜的是磁盘 IO(如 DataFileRead)时
+# 也被引去查锁 —— 与「CPU 极低就说成在等锁」(wdr_lowcpu.py)是同一种误导。
+# 发现的 value 是「<等待类> <占比>%」(collectors.collect_waits),等待类取第一个词。
+_SKEW_CODE = "WDR_WAIT_CLASS_SKEW"
+_SKEW_KIND: Dict[str, str] = {
+    "LOCK_EVENT": "lock", "LOCK": "lock",            # 常规锁:行锁(transactionid / tuple)、表锁(relation)等
+    "IO_EVENT": "io", "IO": "io",                    # 磁盘 IO:DataFileRead / WALWrite 等
+    "LWLOCK_EVENT": "lwlock", "LWLOCK": "lwlock",    # 轻量锁:WALWriteLock、BufferContentLock 等
+}
+_LOCK_HIST_NOTE = "（只读已落表的活跃会话采样，最近还没落表的那段看不到，照脚本的说明写）"
+# 等待类 → (为什么要查, 命令模板)。模板占位符同 _PLAN;{sql_id} 在这里是本报告 Top SQL 表里的物理读冠军。
+# 锁类回看同一时段谁持锁:`lockwait.py --from/--to`。2026-12-01 v1.5.5:那条原先连 ASP 内存视图一起读
+# (生产禁查,概率触发内存耗尽与主备倒换),现在只读落表的 gs_asp(lockwait.hist_*)。**命令必须带本次窗口的时间**:
+# 不带窗口跑出来是「现在」,而报告分析的是另一段时间(第一版的实打实的 bug)。
+_SKEW_PLAN: Dict[str, Tuple[str, List[str]]] = {
+    "lock": ("锁等待集中（行锁 / 表锁）：先在本报告 Top SQL 里找 CPU 近零而耗时高的被阻塞语句，"
+             "再回看这段时间谁持锁" + _LOCK_HIST_NOTE,
+             ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --from '{begin_ts}' --to '{end_ts}'"]),
+    "io": ("磁盘 IO 等待集中，这不是锁的问题，不用查锁：元凶请求在本报告 Top SQL 里按耗时和物理读找 ——"
+           "物理读冠军（各维度元凶那一行）常不是耗时第一，读盘多的语句也可能是缓存被它挤掉的受害者；"
+           "看物理读冠军的单次读盘与执行计划",
+           ["python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py {sql_id}"]),
+    "lwlock": ("轻量锁等待集中（不是行锁 / 表锁，不用查锁）：主要事件见本报告等待一节"
+               "（WALWrite 类 → 写 WAL 跟不上，BufferContentLock / buffer_mapping → 热块争用）；"
+               "用同一时段的 Top SQL 找耗时里既不是 CPU 也不是数据 IO 的占比高的语句",
+               ["python3 $GSDB_SKILLS_DIR/gaussdb-topsql/scripts/topsql.py --by time --from '{begin_ts}' --to '{end_ts}'"]),
+}
+# 磁盘 IO 倾斜而表里找不到物理读冠军(物理读列没采到)时,退到同一时段按耗时的 Top SQL
+_SKEW_IO_FALLBACK = ["python3 $GSDB_SKILLS_DIR/gaussdb-topsql/scripts/topsql.py --by time --from '{begin_ts}' --to '{end_ts}'"]
+# 没有对应下钻命令的等待类:只给说明,不发查锁命令
+_SKEW_OTHER_NOTE = ("等待集中在 %s 类：本工具没有对应的下钻命令，先在本报告的等待事件与 Top SQL 里找对应的请求；"
+                    "它不是锁类，不发查锁命令")
+
+
+_WAIT_HEAVY_CODE = "WDR_DBTIME_WAIT_HEAVY"
+_WAIT_HEAVY_HEAD = "时间主要花在等待上，不是 CPU 不够；"
+
+
+def _skew_words(f) -> List[str]:
+    return str(getattr(f, "value", "") or "").split()
+
+
+def skew_kind(f) -> str:
+    """等待类倾斜那条发现倾斜的是哪一类:lock / io / lwlock;认不出返回 ""。"""
+    words = _skew_words(f)
+    return _SKEW_KIND.get(words[0].upper(), "") if words else ""
+
+
+def _skew_class(f) -> str:
+    words = _skew_words(f)
+    return words[0] if words else "未知"
+
+
+def wait_kind(findings) -> Optional[str]:
+    """同一份报告里等待类倾斜的类别:lock / io / lwlock / other(认得出等待类、但没有对应下钻命令);
+    没有等待类倾斜那条、或它的等待类为空 → None(判不出类别)。"""
+    f = next((x for x in findings or [] if getattr(x, "code", "") == _SKEW_CODE), None)
+    if f is None or not _skew_words(f):
+        return None
+    return skew_kind(f) or "other"
+
+
+def _skew_hit(kind: str, phys: str, head: str = "") -> Optional[Tuple[str, List[str], bool, str]]:
+    """按等待类给 (说明, 命令模板, 是否只反映当前, 填进 {sql_id} 的语句);没有对应命令的类返回 None。"""
+    if kind not in _SKEW_PLAN:
+        return None                                       # 只给说明,见 look_instead_notes
+    why, cmds = _SKEW_PLAN[kind]
+    if kind == "io" and not phys:
+        cmds = _SKEW_IO_FALLBACK
+    return head + why, cmds, False, (phys if kind == "io" else "")
+
 
 # 发现码 → 不发命令、改看哪里。不发命令也要说出来 —— 不说,区块里这条发现就没了下文。
 # 2026-12-01 v1.5.5 曾把锁类两条(WDR_WAIT_CLASS_SKEW / WDR_DBTIME_WAIT_HEAVY)放在这里(当时时段锁回看已移除);
@@ -126,26 +210,52 @@ def staleness_s(end_ts: str, now: Optional[_dt.datetime] = None) -> Optional[flo
     return max(0.0, gap)
 
 
+def _column_champion(headers: List[str], rows: List[list], prefix: str) -> str:
+    """Top SQL 表里某一列(按列名前缀找)最大的那条的 sql_id;找不到列、全是 0 或「未采到」时返回 ""。"""
+    try:
+        i_sid = headers.index("sql_id")
+        i_col = next(i for i, h in enumerate(headers) if str(h).startswith(prefix))
+    except (ValueError, StopIteration, AttributeError):
+        return ""
+    best, best_v = "", 0.0
+    for r in rows or []:
+        try:
+            v = float(r[i_col])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if v > best_v:
+            best, best_v = str(r[i_sid]), v
+    return best
+
+
 def _spill_sql_id(headers: List[str], rows: List[list]) -> str:
     """Top SQL 表里落盘最多的那条的 sql_id。
 
     溢出那条发现来自库级计数器，它本身不知道是哪条语句落的盘；Top SQL 表里有 spill 列，
     取最大的那条，命令里才填得出 sql_id。
     """
-    try:
-        i_sid = headers.index("sql_id")
-        i_spill = next(i for i, h in enumerate(headers) if str(h).startswith("spill"))
-    except (ValueError, StopIteration, AttributeError):
-        return ""
-    best, best_v = "", 0.0
-    for r in rows or []:
-        try:
-            v = float(r[i_spill])
-        except (TypeError, ValueError, IndexError):
-            continue
-        if v > best_v:
-            best, best_v = str(r[i_sid]), v
-    return best
+    return _column_champion(headers, rows, "spill")
+
+
+def _phys_sql_id(headers: List[str], rows: List[list]) -> str:
+    """Top SQL 表里物理读最多的那条(磁盘 IO 倾斜时要下钻的那条)。"""
+    return _column_champion(headers, rows, "物理读")
+
+
+def _hit_for(f, spill: str, phys: str, waits: Optional[str] = None) -> Optional[Tuple[str, List[str], bool, str]]:
+    """一条发现 → (为什么要查, 命令模板, 是否只反映当前, 填进 {sql_id} 的语句);不发命令返回 None。
+    waits 是同一份报告里等待类倾斜的类别(wait_kind),「时间主要花在等待上」按它分流。"""
+    code = getattr(f, "code", "")
+    sid = getattr(f, "sql_id", "") or ""
+    if code == _SKEW_CODE:
+        return _skew_hit(skew_kind(f), phys)
+    if code == _WAIT_HEAVY_CODE and waits is not None:
+        return _skew_hit(waits, phys, _WAIT_HEAVY_HEAD)
+    hit = _PLAN.get(code)
+    if not hit:
+        return None
+    why, cmds, now_only = hit
+    return why, cmds, now_only, (spill if not sid and code == "WDR_TEMP_SPILL" else sid)
 
 
 def plan(findings, window, top_sql_headers=(), top_sql_rows=(),
@@ -158,7 +268,8 @@ def plan(findings, window, top_sql_headers=(), top_sql_rows=(),
     end = str(getattr(window, "end_id", "") or "")
     begin_ts = str(getattr(window, "begin_ts", "") or "")[:16]       # lockwait 的 --from/--to 到分钟
     end_ts = str(getattr(window, "end_ts", "") or "")[:16]
-    spill = _spill_sql_id(list(top_sql_headers or []), list(top_sql_rows or []))
+    headers, rows = list(top_sql_headers or []), list(top_sql_rows or [])
+    spill, phys = _spill_sql_id(headers, rows), _phys_sql_id(headers, rows)
 
     steps: List[Step] = []
     seen = set()
@@ -169,16 +280,14 @@ def plan(findings, window, top_sql_headers=(), top_sql_rows=(),
         seen.add(cmd)
         steps.append(Step(code=code, why=why, cmd=cmd, now_only=now_only))
 
+    waits = wait_kind(findings)
     for f in findings or []:
-        hit = _PLAN.get(getattr(f, "code", ""))
+        hit = _hit_for(f, spill, phys, waits)
         if not hit:
             continue
-        why, cmds, now_only = hit
+        why, cmds, now_only, sid = hit
         if now_only and not fresh:
             continue
-        sid = getattr(f, "sql_id", "") or ""
-        if not sid and f.code == "WDR_TEMP_SPILL":
-            sid = spill
         for tpl in cmds:
             if "{sql_id}" in tpl and not sid:
                 continue    # 填不出 sql_id 的命令不发 —— 带占位符的命令跑不起来
@@ -248,8 +357,14 @@ def manual_notes(findings) -> List[str]:
 
 
 def look_instead_notes(findings) -> List[str]:
-    """本次发现里,哪些不发命令、改看本报告别处(见 _LOOK_INSTEAD)。"""
-    return _notes_for(findings, _LOOK_INSTEAD)
+    """本次发现里,哪些不发命令、改看本报告别处(见 _LOOK_INSTEAD;等待类倾斜在没有对应下钻命令的类上也在这里)。"""
+    out = _notes_for(findings, _LOOK_INSTEAD)
+    for f in findings or []:
+        if getattr(f, "code", "") == _SKEW_CODE and wait_kind([f]) == "other":   # 类别为空的判不出,不说「不是锁类」
+            note = _SKEW_OTHER_NOTE % _skew_class(f)
+            if note not in out:
+                out.append(note)
+    return out
 
 
 def _stale_note(stale_s: Optional[float]) -> str:
@@ -258,7 +373,7 @@ def _stale_note(stale_s: Optional[float]) -> str:
     return _STALE_NOTE % int(stale_s // 60) if stale_s > STALE_AFTER_S else ""
 
 
-# Top SQL 表里文本被截断的(2026-12-01 v1.5.6,Harbor A12:截断的文本被按列名猜成不存在的表)。
+# Top SQL 表里文本被截断的(2026-12-01 v1.5.6,评测试跑发现:截断的文本被按列名猜成不存在的表)。
 # 证据包里已给全文的,只提醒照全文说;证据包里也放不全的,先用 gaussdb-sqlfetch 按 sql_id 取全文。
 _FETCH_CMD = "python3 $GSDB_SKILLS_DIR/gaussdb-sqlfetch/scripts/sqlfetch.py {sql_id}"
 _FETCH_WHY = ("Top SQL 表里这条的文本被截断、证据包里也放不全：先用 gaussdb-sqlfetch 取全文，再解释它做什么"
@@ -276,7 +391,7 @@ def fulltext_items(cuts) -> Tuple[List[Step], List[str]]:
 
 
 def render_step(script: str, evidence_path: str, save_error: str = "", *, findings=(), overview=False) -> str:
-    """区块最后一项:渲染报告的确切命令(2026-12-01 v1.5.5,Harbor 试跑缺陷 A)。
+    """区块最后一项:渲染报告的确切命令(2026-12-01 v1.5.5,评测试跑发现)。
 
     生产容器禁止 shell 重定向写文件、禁止 write 工具:证据包 collect 已经存好(wdr_store),判断从标准输入给,
     用加引号的 heredoc(`<<'JSON'`,正文里的 $、反引号都不展开)。命令行顶格写 —— heredoc 的收尾 JSON 必须单独顶格一行,
@@ -338,7 +453,8 @@ def build_wdr_dispatch_plan(
             continue
         seen_cmds.add(cmd)
         skill = "gaussdb-diagnose"
-        for cand in ("gaussdb-sqltune", "gaussdb-explain", "gaussdb-lockwait", "gaussdb-vacuum", "gaussdb-health", "gaussdb-sqlfetch"):
+        for cand in ("gaussdb-sqltune", "gaussdb-explain", "gaussdb-lockwait", "gaussdb-vacuum", "gaussdb-health",
+                     "gaussdb-sqlfetch", "gaussdb-topsql"):
             if cand in cmd:
                 skill = cand
                 break

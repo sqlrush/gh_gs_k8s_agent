@@ -6,7 +6,7 @@
 # **判据也换了。** 原先用
 #   last_analyze IS NULL OR last_data_changed > last_analyze
 # 而这两列都来自统计收集器，会被 pg_stat_reset() 清掉，或在重启时丢失 ——
-# 而 ANALYZE 的成果存在 pg_statistic 里，不受影响。og5 上实测：
+# 而 ANALYZE 的成果存在 pg_statistic 里，不受影响。openGauss 5.0.3 上实测：
 # gsbench.fact_sales 报 last_analyze=never、n_live_tup=0，但 pg_stats 里
 # 实实在在有 8 列统计信息。**统计完好的表会被判成「从未分析」并建议去 ANALYZE。**
 #
@@ -23,12 +23,12 @@
 # **候选怎么取（2026-10-24 故障演练改）。** 原先 `reltuples > min_rows ORDER BY relpages DESC
 # LIMIT n`：从没 ANALYZE 过的表 reltuples、relpages 都是 0 —— 门槛就过不去，排序也在最后，
 # **最该报的表恰好进不了候选**（V7 的 fl.import_stage：导入 50 万行、没做 ANALYZE，不在表里）。
-# og5 这种大表多的库，前 n 张全是统计完好的大表。现在：
+# openGauss 5.0.3 这种大表多的库，前 n 张全是统计完好的大表。现在：
 #   门槛  冻结行数够大，**或实时页数够大**（min_pages）。实时页数取自文件大小，不靠统计收集器 ——
-#         n_live_tup 不能用：og5 线程池模式下，导入的会话还连着时它一直是 0（实测 6 万行、n_live_tup=0）。
+#         n_live_tup 不能用：openGauss 5.0.3 线程池模式下，导入的会话还连着时它一直是 0（实测 6 万行、n_live_tup=0）。
 #   排序  ① 没有统计列、或冻结页数为 0 的表（判定会报的两类）排最前；
 #         ② 冻结页数与实时页数偏离比例（判定用的同一个量）从高到低；③ 实时页数从大到小。
-# pg_stats 的列数要参与排序，所以挪进了子查询，对每张候选表都数一次（og5 36 张候选 36 毫秒）。
+# pg_stats 的列数要参与排序，所以挪进了子查询，对每张候选表都数一次（openGauss 5.0.3 36 张候选 36 毫秒）。
 # 拼接一律 concat(…),不用 ||(2026-11-17 现场):本脚本切到业务库执行,业务库可能是 M 兼容模式,那里 || 是逻辑或、
 # 不是字符串拼接,整条报「argument … not type name」。concat 在 A / M 两种兼容模式下都是拼接。守卫:test_registry_m_compat_units.py。
 # M 兼容(v1.5.1,2026-11-20 现场反馈):本脚本切到业务库执行,业务库可能是 M 兼容模式(sql_compatibility='M')。

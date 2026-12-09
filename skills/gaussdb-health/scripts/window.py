@@ -23,10 +23,14 @@
   · DB time 构成只拆 CPU / 非 CPU(同一来源 instance_time,两者之和就是 DB time);
   · 等待类分布只算「占总等待时长」。
 
-**空闲窗口不判比例。** 平均活跃会话低于 IDLE_SESSIONS 时(og5 那几个小时窗口每小时 DB time
+**空闲窗口不判比例。** 平均活跃会话低于 IDLE_SESSIONS 时(openGauss 5.0.3 那几个小时窗口每小时 DB time
 只有 0.2 秒),任何比例都是噪声 —— 一次 0.03 秒的后台锁等待就能「占」一大半。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import dataclasses
 import json
@@ -58,7 +62,7 @@ _NUM_KEYS = ("db_time_us", "cpu_time_us", "xact_commit", "xact_rollback", "deadl
 # 平均活跃会话低于这个数就不判比例(见模块说明)。0.05 = 窗口里平均只有 1/20 个会话在干活。
 IDLE_SESSIONS = 0.05
 
-# 空闲类等待:会话在等客户端发下一条命令("wait cmd")。og5 故障窗口里它占了全部等待的 65%,
+# 空闲类等待:会话在等客户端发下一条命令("wait cmd")。openGauss 5.0.3 故障窗口里它占了全部等待的 65%,
 # 不剔除的话「等待最多的是 STATUS」会盖过真正的锁等待。脚本里已经剔除(health.snap_waits /
 # live_waits);这里再剔一次,防现场导的是没剔的旧版本。
 IDLE_WAIT_CLASSES = frozenset({"STATUS", "NONE"})
@@ -84,7 +88,9 @@ class WinThresholds:
 
 # 回看不了的瞬时维度:终点在过去时逐一列出,说清为什么。
 _INSTANT = [
-    ("Connections", "连接数与线程池用量是此刻的状态"),
+    # v1.6.1:活跃会话按应用的走势从落表的 gs_asp 回看(asp_series.py);空闲连接内核不采样,连接总数仍回看不了
+    ("Connections", "连接数与线程池用量是此刻的状态，空闲连接内核不留历史"
+                    "（活跃会话按应用的走势见「Window Active Sessions by App」）"),
     ("Long & Idle Transactions", "长事务与空闲事务是此刻的状态，快照里没有事务开始时间"),
     ("Dead Tuples & Bloat", "死元组与膨胀是此刻的状态；快照里的死元组数不可靠（实测 540 万记成 0）"),
     ("Replication / Standby", "复制延迟是此刻的状态"),
@@ -526,7 +532,7 @@ def _spill_extra(runner, cov: timewin.Coverage, temp_bytes: float) -> Tuple[str,
             partial = True
             continue
         items.append(it)
-        # 冠军不从内核系统 SQL 里挑(2026-10-22 行方要求);它们的落盘仍算进「能归到语句的」总量
+        # 冠军不从内核系统 SQL 里挑(2026-10-22 本行要求);它们的落盘仍算进「能归到语句的」总量
         q = str(r.get("query") or "")
         if syssql.classify(q, not syssql.looks_cut(q)) != syssql.SYSTEM:
             pool.append(it)
@@ -569,5 +575,5 @@ def plan(runner, from_text: str, to_text: str, window_text: str):
         raise ValueError("取不到任何 WDR 快照（enable_wdr_snapshot 未开启，或快照已全部过期），"
                          "累计计数器没有历史，回看不了这段时间；不带时间参数的普通巡检照常可用")
     # started_at:实例启动时刻,把「少了开头一段」的原因说准 —— 实例那时才启动 / 统计那时重置 / 过了保留期
-    # (2026-12-01 v1.5.5,Harbor B02:新起 4 分钟的实例被说成「更早的快照已按保留期清理」)
+    # (2026-12-01 v1.5.5,评测试跑发现:刚起几分钟的实例被说成「更早的快照已按保留期清理」)
     return timewin.cover(want_from, want_to, pts, ck.db_now, ck.reset_at, started_at=ck.postmaster_start), ck

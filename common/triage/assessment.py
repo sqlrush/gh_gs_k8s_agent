@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, 
 
 from .. import histchain, timeline as tl
 from ..grmp.safe_call import SafeResult, safe_run
-from . import budget, dispatch, history
+from . import budget, dispatch, history, reltime
 from .candidates import candidate_causes, fact_question
 from .changes import ChangesReport
 from .sql_delta import SqlDeltaItem
@@ -62,9 +62,17 @@ class Observations:
     history_gap: str = ""
     lock_history_gap: str = ""
     historical_locks: tuple = ()
+    running_sql: tuple = ()     # 此刻仍在执行、以磁盘读写为主的长语句(running_sql.observe 的结果)
+    running_plans: tuple = ()   # 上述长语句此刻的运行态计划与索引目录(runtime_plan.runtime_plans)
+    replication: tuple = ()     # 复制一路:备库回放落后、主库各备库落后分段与日志来源(replication.observe)
+    cpu_sessions: tuple = ()    # 问 CPU 时:此刻在 CPU 上的会话集中在哪条语句(cpu_rank.session_evidence)
+    cpu_contrast: tuple = ()    # 问 CPU 时:总耗时榜第一却主要耗在数据 IO 的语句(cpu_rank.contrast)
+    window_facts: tuple = ()    # 所问时段那几分钟留下的实测(winprobe.Fact:活跃会话、快照对计数、峰值)
 
 
 WINDOW_EVIDENCE_GAP = "本次未取得能够解释该时段故障的历史负载记录"
+WINDOW_FACTS_GAP = ("已取得所问时段留下的分钟级活跃会话或快照级计数（见台账里的时段实测），"
+                    "但首诊还不能据此确证到具体对象")
 WINDOW_FOLLOWUP = "请提供故障时段的数据库运行日志，以便核对当时的慢语句或等待记录。"
 LOCK_HISTORY_FOLLOWUP = (
     "请提供故障时段的数据库运行日志并结合同一时段的应用日志排查；"
@@ -78,7 +86,8 @@ HISTORY_COVERAGE_SOURCES = ("triage.lock_history_coverage", "triage.history_cove
 
 
 def relative_window(query, db_timezone, now=None):
-    """日期时段按库时区解释；刚恢复的锁等待按最近十分钟搜索，以实际样本时间报告。"""
+    """日期时段按库时区解释；刚恢复的锁等待按最近十分钟搜索，以实际样本时间报告；
+    「大约 N 小时 M 分钟前」「N 分钟前」这类相对说法见 reltime。"""
     day = r"(昨晚|昨夜|昨天|昨日|前天|今天|今日)"
     clock = r"([01]?\d|2[0-3])[:：]([0-5]\d)(?:[:：]([0-5]\d))?"
     matches = re.findall(day + r"\s*" + clock + r"\s*(?:到|至|[-~～—])\s*" + clock + r"(?![\d:：])", query)
@@ -87,6 +96,8 @@ def relative_window(query, db_timezone, now=None):
         zone = tl.resolve_tz(db_timezone)
         end = (now or dt.datetime.now(zone)).astimezone(zone).replace(tzinfo=None, microsecond=0)
         return str(end - dt.timedelta(minutes=10)), str(end)
+    if not matches and not re.search(day, query):
+        return reltime.ago_window(query, reltime.local_now(db_timezone, now))
     if len(matches) != 1 or len(re.findall(day, query)) != 1 or len(re.findall(clock, query)) != 2:
         return "", ""
     label, h1, m1, s1, h2, m2, s2 = matches[0]
@@ -194,14 +205,23 @@ def assess_reliability(request: TriageRequest, model: TimeModelSummary, change_r
     return model, reliability
 
 
-def timeline_events(obs: Observations):
+ASP_ONSET_TEXT = "按 ASP 每分钟活跃会话判出的拐点（分辨率一分钟；%s，峰值/基线=%.1fx）"
+
+
+def _onset_event(model, evidence):
+    """拐点事件指向判出它的那条证据(按来源找编号,不写死 E1);分钟序列补出的拐点写明出处与分辨率。"""
+    source = model.onset_source or "triage.time_model"
+    evidence_id = next((ev.id for ev in evidence if ev.source == source), "")
+    summary = (ASP_ONSET_TEXT if model.onset_source else "负载/等待拐点(%s, 峰值/基线=%.1fx)") % (
+        model.onset_shape, model.peak_to_baseline_ratio)
+    return tl.make_event(model.onset_ts, source=source, category="symptom", evidence_id=evidence_id, summary=summary)
+
+
+def timeline_events(obs: Observations, evidence=()):
     events = list(obs.changes.timeline) if obs.changes else []
     model = obs.time_model
     if model.onset_ts:
-        events.append(tl.make_event(
-            model.onset_ts, source="triage.time_model", category="symptom", evidence_id="E1",
-            summary="负载/等待拐点(%s, 峰值/基线=%.1fx)" % (model.onset_shape, model.peak_to_baseline_ratio),
-        ))
+        events.append(_onset_event(model, evidence))
     if obs.locks.root_sessions and obs.locks.root_sessions[0].get("xact_start"):
         root = obs.locks.root_sessions[0]
         events.append(tl.make_event(
@@ -238,6 +258,9 @@ def _candidate_branches(request, obs, business_sqls, abnormal, roots, past, quie
                   (request.has_snap or not locks.edge_count or re.search(r"查询|慢\s*SQL|报表", request.query_text, re.I)))
     sql_ids = tuple(sql.sql_id for sql in abnormal
                     if sql.delta_db_ms is not None or sql.driver == "baseline_unobserved" or allow_rank)
+    if obs.cpu_sessions:   # 问 CPU:定向查证先查此刻在 CPU 上的头号语句,而不是累计榜第一
+        hot = str(obs.cpu_sessions[0]["objects"][0])
+        sql_ids = (hot, *(sid for sid in sql_ids if sid != hot))
     begin, end = request.lock_window(obs.snapshots)
     return dispatch.infer_candidate_branches(
         session_handle=request.session_handle, query_text=request.query_text,
@@ -273,6 +296,8 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
         if any(sql.driver == "baseline_unobserved" for sql in business_sqls):
             if not (branches or roots):
                 gap = "已取得故障窗内的语句记录，基线缺少同一对象的完整样本，尚不能判断耗时变化或据此归因"
+        elif obs.window_facts:
+            gap = WINDOW_FACTS_GAP
         else:
             gap = WINDOW_EVIDENCE_GAP if obs.history_gap else "首诊未取得覆盖所问故障时段的快照或语句记录，当前采样不能用于追溯"
     elif not (normal or branches or roots):

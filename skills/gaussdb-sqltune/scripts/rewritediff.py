@@ -3,6 +3,11 @@
 sqltune 与 proctune 的改写验证共用(common/rewrite_cost.py)。这里把本模块换成 common 那一个(同一个模块对象),
 sqltune 各处 `import rewritediff` 不用改。
 """
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import pathlib
 import sys
 

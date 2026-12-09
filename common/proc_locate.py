@@ -4,7 +4,7 @@
 模型守住了「不要解释成不支持包」的规矩,但手里没有任何可继续查的工具,写了两条跑不了的 SQL 后把问题推回用户
 「确认拼写」。用户看到的是:过程明明在,skill 说没有。
 
-og5 实测(A 兼容库,ALTER DATABASE … ENABLE PRIVATE OBJECT 对象隔离):
+openGauss 5.0.3 实测(A 兼容库,ALTER DATABASE … ENABLE PRIVATE OBJECT 对象隔离):
   · 隔离藏的是 pg_namespace 那一行——无权限账号查 pg_proc 单表仍有、查 gs_package 仍有,三表 JOIN 就成了 0 行;
   · 授 USAGE 后全部可见;pg_database 里没有任何标志能探出隔离开没开。
 所以「过程在但 schema 不可见」可以推断出来(LEFT JOIN 的 nspname 为空),其余情况要用户或 DBA 回答。
@@ -237,7 +237,7 @@ def _hits_line(ref: ProcRef, loc: Locate) -> str:
 
 
 def with_adm(v: Verdict, loc: Locate, adm_denied: bool) -> Verdict:
-    """ADM_SOURCE 兜底因为没有读权限而失败时,在问题清单与 DBA 处理里补上授权一项 —— 授不授由行方 DBA 决定。"""
+    """ADM_SOURCE 兜底因为没有读权限而失败时,在问题清单与 DBA 处理里补上授权一项 —— 授不授由本行 DBA 决定。"""
     if not adm_denied:
         return v
     acct = loc.user or "<中间件执行账号>"
@@ -245,7 +245,7 @@ def with_adm(v: Verdict, loc: Locate, adm_denied: bool) -> Verdict:
         v,
         questions=v.questions + (
             "执行账号 %s 没有 ADM_SOURCE 的读权限。是否请 DBA 授权?授权后本命令直接从 ADM_SOURCE 取源码,"
-            "不受对象隔离影响(ADM_SOURCE 能看到全库的过程定义,授不授由贵方决定)。" % acct,),
+            "不受对象隔离影响(ADM_SOURCE 能看到全库的过程定义,授不授由本行决定)。" % acct,),
         actions=v.actions + ("由 DBA 决定是否给执行账号 %s 授 ADM_SOURCE 的读权限(授权由 DBA 按行内规范执行),授权后重跑" % acct,))
 
 

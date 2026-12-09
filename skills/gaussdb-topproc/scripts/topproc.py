@@ -87,7 +87,7 @@ def _where(runner) -> tuple[str, str]:
         pass
     if not target:
         return "", "会话没有切到业务库:登录时没给业务库,或登录写了「未直连」(原因见登录输出)"
-    return "", ("行方白名单里这条脚本(%s)没有声明 dbName —— 增量白名单 scripts-delta-20261111.sql 还没导入"
+    return "", ("本行白名单里这条脚本(%s)没有声明 dbName —— 增量白名单 scripts-delta-20261111.sql 还没导入"
                 % TOP_PROCS_SCRIPT)
 
 

@@ -19,7 +19,7 @@ Usage:
     {…判断…}
     JSON
 
-2026-12-01 v1.5.5(Harbor 试跑缺陷 A):生产容器禁止 shell 重定向写文件、禁止 write 工具。collect 自己把证据包
+2026-12-01 v1.5.5(评测试跑发现):生产容器禁止 shell 重定向写文件、禁止 write 工具。collect 自己把证据包
 存盘(wdr_store.py)并在「给智能体的下一步」区块里给出 render 的确切命令;判断从标准输入读(`--interp -`,
 加引号的 heredoc)。老写法 `--evidence ev.json --interp interp.json` 照样能用。
 """
@@ -224,7 +224,7 @@ def _announce_followup(ev, final: str = "", session_handle: str = "", *, overvie
                           top_sql_headers=getattr(top, "headers", []) if top else [],
                           top_sql_rows=getattr(top, "rows", []) if top else [],
                           fresh=fresh)
-    # Top SQL 表里文本被截断的:先弄清这条 SQL 做什么,再去看计划(2026-12-01 v1.5.6,Harbor A12)
+    # Top SQL 表里文本被截断的:先弄清这条 SQL 做什么,再去看计划(2026-12-01 v1.5.6,评测试跑发现)
     cuts = wdr_topsql.cut_texts(getattr(top, "rows", []) if top else [], getattr(ev, "sql_texts", {}) or {})
     fetch_steps, cut_notes = followup.fulltext_items(cuts)
     # 概览依据快照回答整个窗口的负载和风险，当前膨胀或锁链证实不了历史归因。

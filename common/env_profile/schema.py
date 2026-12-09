@@ -207,9 +207,12 @@ class ConfigLayer:
     top_tables: Tuple[Dict[str, Any], ...] = ()
     apps: Tuple[Dict[str, Any], ...] = ()
     scheduled_jobs: Tuple[Dict[str, Any], ...] = ()
+    # v1.6.1:apps 是不是这次登录复用缓存时刚重采的(collector._refresh_app_connections)。只在进程内有意义:
+    # 不落盘、不参与相等比较 —— 落盘的连接分布永远是建档时的快照,读回来一律当快照(标「不是此刻」)
+    apps_live: bool = field(default=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
-        return _plain(asdict(self))
+        return {k: v for k, v in _plain(asdict(self)).items() if k != "apps_live"}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ConfigLayer":

@@ -5,6 +5,10 @@ one missing view or permission gap cannot abort the other five layers.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass
 
 import common
@@ -105,8 +109,8 @@ def collect_instance(runner, cat: Catalog, th: Thresholds, _top: int) -> DimResu
 _CTX_COLS = ("contextname", "totalsize", "freesize", "usedsize")
 
 # 占大头的上下文「是什么」(2026-12-01 v1.5.5):现场 L2 最大的是 StorageTopMemoryContext(28%),回答却去建议开算子级
-# 采集 —— 它是每个线程一份的存储层内存(og5 实测父上下文 ThreadTopMemoryContext、每个线程各一份),算子级采集记不到。
-# 归类见 opclass.py(以 og5 实测的上下文名为准)。
+# 采集 —— 它是每个线程一份的存储层内存(openGauss 5.0.3 实测父上下文 ThreadTopMemoryContext、每个线程各一份),算子级采集记不到。
+# 归类见 opclass.py(以 openGauss 5.0.3 实测的上下文名为准)。
 _CTX_WHY = {
     opclass.STORAGE: "它是存储层内存，每个线程各有一份，总量随线程数（连接数）增长，不属于任何算子 —— 算子级资源跟踪也记不到它；"
                      "先看连接数与连接来源（gaussdb-health 的 conn）",
@@ -187,7 +191,7 @@ class SessionRow:
 
 _UNMATCHED = "（未关联到活动会话，可能已结束）"
 
-# 「已用」为负:这一行的内存计数已经失真。og5(openGauss-lite 5.0.3,线程池开)实测都出现在以工作线程号
+# 「已用」为负:这一行的内存计数已经失真。openGauss 5.0.3(openGauss-lite 5.0.3,线程池开)实测都出现在以工作线程号
 # 为后缀的行上(如 1792581802.281454235604640 -80 MB)—— 线程池下会话在工作线程间迁移,内存在一处记账、
 # 在另一处释放,按行的计数会被减成负数。负值不能当用量,同一行的峰值也只能当下限参考;不参与任何判定。
 _NEGATIVE_NOTE = ("%d 个会话的「已用」是负数（已标「不可信」）：dbe_perf.session_memory 按行记账，"
@@ -201,7 +205,7 @@ _ACT_COLS = ("sessionid", "pid", "usename", "application_name", "state", "query"
 def activity_of(sessid: str, activity: dict) -> dict:
     """sessid → pg_stat_activity 那一行(纯函数):先整串,再尾号。
 
-    og5(线程池开)实测:执行中会话的 sessid 是「时间戳.会话号」,尾号就是 pg_stat_activity.sessionid
+    openGauss 5.0.3(线程池开)实测:执行中会话的 sessid 是「时间戳.会话号」,尾号就是 pg_stat_activity.sessionid
     (1796122727.3925 ↔ sessionid 3925);后台线程是「时间戳.线程号」,尾号是 pid。"""
     info = activity.get(sessid)
     if info is None and "." in sessid:

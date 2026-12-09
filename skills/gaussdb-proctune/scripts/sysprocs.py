@@ -5,12 +5,16 @@ GaussDB/openGauss 自带的过程与包由内核维护,用户既不能也不应�
 在它们身上做调优分析,给出的建议要么没法落地,要么落地了就是改内核对象。
 
 判定按 **schema 名**:proctune 拿到的是中间件已注册脚本返回的 `nspname`,报文里
-没有 oid —— 要用 `pg_proc.oid < 16384` 就得改脚本让行方重新登记,代价远大于收益。
+没有 oid —— 要用 `pg_proc.oid < 16384` 就得改脚本让本行重新登记,代价远大于收益。
 
 判定**保守**:schema 取不到、或不在名单里,一律当用户过程放行。误放行只是多出
 一份无害的分析;误拦截会吞掉用户真实的调优请求,而且用户很难意识到发生了什么。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 from dataclasses import dataclass
 from typing import Optional

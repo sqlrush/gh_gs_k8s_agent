@@ -2,6 +2,10 @@
 xact.go (sev_by_duration), locks.go (escalate), repl.go (human_bytes)."""
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from model import Severity
 
 
@@ -21,7 +25,7 @@ def summarize_err(exc: Exception) -> str:
     """Make a degrade note: truncate the raw error, keep the Chinese hint whole.
 
     GRMP 路径的报错前缀(status / task_id)本来就长,一刀切在 160 字会把
-    「提示:…」切成半句——那段才是行方能照做的内容,不能截。
+    「提示:…」切成半句——那段才是本行能照做的内容,不能截。
     """
     head, sep, hint = str(exc).partition(HINT_MARK)
     if len(head) > ERR_HEAD_MAX:

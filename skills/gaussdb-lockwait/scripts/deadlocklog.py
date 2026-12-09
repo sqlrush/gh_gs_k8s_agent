@@ -1,22 +1,26 @@
 """死锁日志解析 —— 纯函数,不连库。
 
 **为什么读日志、而且是用户给的日志。** 死锁的明细(环上是谁、各自在跑什么、谁被牺牲)数据库里不留:
-pg_stat_database.deadlocks 只有次数;lockwait 抓的是正在发生的环,而 deadlock_timeout(og5 是 1 秒)
+pg_stat_database.deadlocks 只有次数;lockwait 抓的是正在发生的环,而 deadlock_timeout(openGauss 5.0.3 是 1 秒)
 一到内核就杀掉牺牲者、解开环,等命令跑起来环早没了。明细只写在数据库日志里,而读日志的
-pg_read_file 要 initial account —— 行方不会为此给权限(用户 2026-10-18 定:需要改生产数据库的一律不做)。
+pg_read_file 要 initial account —— 本行不会为此给权限(用户 2026-10-18 定:需要改生产数据库的一律不做)。
 所以这里解析**用户贴过来的日志段**:用户从日志里把 `deadlock detected` 那几段复制给我们即可。
 
-**不依赖 log_line_prefix。** 各现场的前缀不同(og5 是「时间 用户 库 地址 线程号 会话[…] 事务号 [BACKEND]」),
+**不依赖 log_line_prefix。** 各现场的前缀不同(openGauss 5.0.3 是「时间 用户 库 地址 线程号 会话[…] 事务号 [BACKEND]」),
 贴进对话时 tab 也可能丢了。所以只认三样东西:
   · 标记行:含 `deadlock detected`(中文环境 `检测到死锁`)的那一行,一次死锁从这里开始;
   · 等待边:`Process A waits for <锁> on <对象>; blocked by process B.`(中文 `进程A等待在<对象>上的<锁>; 由进程B阻塞`);
   · 语句:`Process A: <SQL>`(中文 `进程A: <SQL>`)与 `STATEMENT:  <SQL>`(牺牲者自己的那条)。
 
 **牺牲者是第一条等待边的那个进程。** 内核的 DeadLockReport 从检测到死锁的那个进程开始沿环列出
-(它就是报 ERROR、被回滚的那个)。og5 2026-10-17 那份日志实测:27 次死锁,ERROR 行前缀里的线程号
+(它就是报 ERROR、被回滚的那个)。openGauss 5.0.3 2026-10-17 那份日志实测:27 次死锁,ERROR 行前缀里的线程号
 与第一条等待边的进程 27 次全部一致,STATEMENT 行也都是它的语句;27 个环全部首尾闭合。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import re
 from dataclasses import dataclass, field

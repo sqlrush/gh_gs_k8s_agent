@@ -11,6 +11,10 @@ this skill exists to prevent.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import re
 
 import common
@@ -76,7 +80,7 @@ _OP_COLS = ("queryid", "plan_node_id", "plan_node_name", "duration",
 # value: a list of "possible causes" alone (the previous wording) left the reader
 # unable to tell "a parameter is off" from "the kernel never fills these views" —
 # fault drill 2026-10-24: S2/S6 spilled several GB and memanalyze never said why L4/L5
-# were blank. On og5 (openGauss-lite 5.0.3, single node) every prerequisite is on and a
+# were blank. On openGauss 5.0.3 (openGauss-lite 5.0.3, single node) every prerequisite is on and a
 # 9-second spilling sort still leaves gs_wlm_session_statistics / operator_statistics /
 # *_info at 0 rows: the kernel does not populate them.
 _ON = frozenset({"on", "true", "1", "yes"})
@@ -123,7 +127,7 @@ def _empty_note(cap: Capability, operator: bool, historical: bool) -> str:
         else:
             when = "采样那一刻没有代价超过 resource_track_cost 的作业在跑（实时视图只显示正在运行的，冲高已结束时改用 history 子命令）"
         out += ("前置参数都已满足，视图仍是空的。两种可能：(1) %s；(2) 内核不填这几张视图 —— "
-                "openGauss-lite 单机实测如此（og5 2026-10-24：S2/S6 落盘几 GB 期间、以及单独跑一条 9 秒的落盘排序时，"
+                "openGauss-lite 单机实测如此（openGauss 5.0.3 2026-10-24：S2/S6 落盘几 GB 期间、以及单独跑一条 9 秒的落盘排序时，"
                 "gs_wlm_session_statistics / gs_wlm_operator_statistics / gs_wlm_session_info 都是 0 行）。"
                 "分不清时按「这一层看不到」处理：落盘改看 gaussdb-wdr 的 WDR_TEMP_SPILL 与 Top SQL 的溢出列。" % when)
     return out + f"不能据此认为「{'算子层没有问题' if operator else '没有大内存 SQL'}」。"
@@ -133,7 +137,7 @@ def _empty_note(cap: Capability, operator: bool, historical: bool) -> str:
 # max_peak_memory, average_peak_memory, spill_info;算子:… NULL AS estimate_memory, NULL AS memory_used,
 # max_peak_memory, average_peak_memory, NULL AS spill_size, warning)。原来的取法把 used_memory(恒 NULL)当峰值、
 # max_peak_memory 当下盘量、spill_info 当 GaussDB 告警、算子的 average_peak_memory 当下盘量 —— history 模式
-# 一能用(2026-10-24 修好 enable_resource_record 的读取之后),og5 上 20 条 SQL 各报一条「GaussDB 自带告警:None」,
+# 一能用(2026-10-24 修好 enable_resource_record 的读取之后),openGauss 5.0.3 上 20 条 SQL 各报一条「GaussDB 自带告警:None」,
 # 「下盘」一列其实是峰值内存。下盘量只有脚本取了 max_spill_size 才判;现行白名单只有 spill_info(是否下盘)。
 _SPILL_FLAG = {"none": "否", "all": "是（All）", "partial": "部分（Partial）"}
 _NO_SPILL_SIZE_NOTE = ("「下盘」一列只有是否下盘（spill_info）：注册脚本没取下盘量（max_spill_size），"
@@ -205,7 +209,7 @@ def _history_dim(kept, th: Thresholds, why: str) -> DimResult:
 
 
 def _from_history(runner, th: Thresholds, top: int, why: str) -> DimResult:
-    """L4 的退路(2026-11-12 行方:生产环境权限与参数固定,能调的只有 SQL)。WLM 那一层取不到时改从 SQL 执行历史
+    """L4 的退路(2026-11-12 本行:生产环境权限与参数固定,能调的只有 SQL)。WLM 那一层取不到时改从 SQL 执行历史
     按单条语句内存用量排;这里也取不到(openGauss 没有 used_memory 列、历史里没有记录)就如实写「这一项无法查询」,
     不影响其余层的结论与报告。"""
     why = (why or "SQL 级资源跟踪不可用").rstrip("。")

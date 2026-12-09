@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import sys
 from typing import Optional
@@ -28,7 +29,9 @@ import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import reports  # noqa: E402
+from common import role_settings  # noqa: E402
 from common.finding import findings_to_json  # noqa: E402
+from common.grmp import stale  # noqa: E402
 
 import audit  # noqa: E402
 import baseline  # noqa: E402
@@ -36,6 +39,9 @@ import render  # noqa: E402
 
 SKILL = "gaussdb-config"
 SETTINGS_SCRIPT = "config.settings"
+# 库级 / 用户级参数覆盖(1.6.1,读 pg_db_role_setting)。与 common/role_settings.SCRIPT 是同一个名字 ——
+# 这里必须写全名:交付与自检按技能代码里出现的全名决定带哪些脚本。
+OVERRIDES_SCRIPT = "config.db_role_settings"
 
 
 def collect(runner) -> tuple:
@@ -43,6 +49,32 @@ def collect(runner) -> tuple:
     rows = runner.run(SETTINGS_SCRIPT, {})
     st = baseline.to_settings(rows)
     return st, audit.audit(st)
+
+
+def collect_overrides(runner, st) -> tuple:
+    """(覆盖清单, 取不到的原因)。取不到只记原因,不影响参数体检本身。
+
+    这条脚本是 1.6.1 新加的:现场没导这份增量时 Guard 报「未登记」(StaleScriptError,也是 QueryError),
+    报告里写明这部分没查、**不等于没有覆盖**,报告开头另有「白名单没对齐」一节说怎么补。
+    """
+    try:
+        rows = runner.run(OVERRIDES_SCRIPT, {})
+    except (access.QueryError, common.DBError) as exc:
+        return (), str(exc)
+    return role_settings.parse(rows, lambda name: st[name].category if name in st else ""), ""
+
+
+def _self_affected(st) -> list:
+    """取数会话自己被库级 / 用户级覆盖了的参数(pg_settings.source 是 database / user / database user)。"""
+    return sorted(n for n, s in st.items() if s.source.strip().lower() in ("database", "user", "database user"))
+
+
+def _json(findings, overrides, note: str, found) -> str:
+    payload = json.loads(findings_to_json(findings, skill=SKILL))
+    payload["db_role_overrides"] = ({"unavailable": note} if note else
+                                    {"items": role_settings.to_dicts(overrides),
+                                     "limit": role_settings.SESSION_LIMIT})
+    return stale.json_with(json.dumps(payload, ensure_ascii=False, indent=2), found)
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -60,25 +92,32 @@ def main(argv: Optional[list] = None) -> int:
     cli.apply_session_arg(args)
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        # Guard:认出没登记 / 还是旧版本的脚本(1.6.1 起,库级 / 用户级覆盖是新脚本,common/grmp/stale.py)
+        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
         st, findings = collect(runner)
     except (common.DBError, access.QueryError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        stale.record(runner, args.conn)
+        print(stale.error_line(runner, exc), file=sys.stderr)
         return 2
+    overrides, overrides_note = collect_overrides(runner, st)
+    stale.record(runner, args.conn)
     try:
         conn_name = common.config.resolved_name(args.conn)
         if args.format == "json":
-            print(findings_to_json(findings, skill=SKILL))
+            print(_json(findings, overrides, overrides_note, runner.found))
         else:
             wanted = [x.strip() for x in args.show.split(",") if x.strip()]
-            print(render.report(st, findings, wanted), end="")
+            text = render.report(st, findings, wanted, overrides=overrides,
+                                 overrides_note=overrides_note, self_affected=_self_affected(st))
+            print(stale.prepend(text, runner.found, "参数体检"), end="")
         payload = {"conn": conn_name,
                    "findings": [f.to_dict() for f in findings],
-                   "settings_count": len(st)}
+                   "settings_count": len(st),
+                   "db_role_overrides": role_settings.to_dicts(overrides)}
         saved = reports.archive("config", payload, instance=conn_name)
         reports.announce("config", saved, conn_name)
         return 0

@@ -6,7 +6,7 @@
 # 只能回答「占了多少、涨得多快」,回答不了「盘还剩多少」。
 # 判定文案必须跟着这个边界走 —— 说成「磁盘快满了」是在用一个取不到的事实下结论。
 #
-# **只量执行账号有权限的**(2026-11-08 行方报告:受限账号下整条 HTTP 400)。pg_database_size 要对目标库有 CONNECT 权限、
+# **只量执行账号有权限的**(2026-11-08 本行报告:受限账号下整条 HTTP 400)。pg_database_size 要对目标库有 CONNECT 权限、
 # pg_tablespace_size 要对表空间有 CREATE 权限(或它是本库的默认表空间);原先对实例上每个库、每个表空间都量,
 # 受限账号碰到一个没权限的就整条失败。没权限的那行 bytes 为 NULL,报告里写「无权限查看」,其余照常。
 #
@@ -15,7 +15,7 @@
 #   tablespace  —— 哪个表空间在涨。表空间常挂在不同的盘上,
 #                  单看库大小看不出"是哪块盘在被填满"。
 #
-# `pg_tablespace_size()` 诊断账号可调(实测 og5 返回 pg_default / pg_global /
+# `pg_tablespace_size()` 诊断账号可调(实测 openGauss 5.0.3 返回 pg_default / pg_global /
 # 自建表空间三行)。`pg_database_size(oid)` 对**所有** datallowconn 的库都可调,
 # 不只是当前库(实测),所以不用逐库建连接。
 name: health.storage

@@ -6,10 +6,15 @@ are delegated via aggregate.py so SQL and thresholds stay single-sourced.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from model import (
     DIM_CONCURRENCY, DIM_CONN, DIM_LOGS, DIM_OVERVIEW, DIM_REPL, DIM_SCHEMA,
     DIM_SLOWSQL, DIM_STORAGE, DIM_WAL, DIM_XACT, DimResult, Finding, Severity, degraded,
 )
+import replseg
 import running_sql
 import wal
 import walslots
@@ -127,7 +132,7 @@ def _slowsql_degraded(reason: str, chk) -> DimResult:
 
 
 def _completed_slowsql(runner, th: Thresholds, top: int, fetched) -> DimResult:
-    # 2026-10-22 行方要求:排除 GaussDB 自己的系统 SQL(common/syssql.py),标题里写明排除了几条
+    # 2026-10-22 本行要求:排除 GaussDB 自己的系统 SQL(common/syssql.py),标题里写明排除了几条
     screening = syssql.screen(fetched, want=top, sql_id=lambda r: r["unique_sql_id"], text=lambda r: r["query"],
                               user=lambda r: r.get("user_name"),
                               shown_chars=SLOWSQL_QUERY_CHARS, full_text=syssql.full_text_lookup(runner),
@@ -276,17 +281,20 @@ def collect_conn(runner, th: Thresholds, _top: int) -> DimResult:
                         DIM_CONN, "ACTIVE_SQL_HOT", Severity.NOTICE, "活跃集中在单条 SQL",
                         f"{conc:.0f}% ({top_c}/{real_total}) 在: {trunc(top_q, 40)}",
                         f">{th.active_conc_pct:.0f}%", "pg_stat_activity active client SQL"))
-    _thread_pool(runner, th, d)
+    _thread_pool(runner, th, d, active)
     d.headline = f"共 {total}：active {active}、idle {idle}、IIT {iit}"
     return d
 
 
-def _thread_pool(runner, th: Thresholds, d: DimResult) -> None:
-    """线程池用量。**开了线程池时真正的并发上限是池大小,不是 max_connections。**
+def _thread_pool(runner, th: Thresholds, d: DimResult, active: int) -> None:
+    """线程池用量 = **活跃会话数 ÷ 池大小**,不是全部会话数 ÷ 池大小。
 
-    og5 实测:max_connections=1000 而 thread_pool_attr='800, 2, (nobind)' ——
-    先碰到的是 800。池满之后新请求排队,现场表现是「库没响应」,而连接数看着
-    离 1000 还远,于是这个维度一片绿。
+    线程池模式下会话和工作线程是解耦的:一个工作线程轮流服务多个会话,空闲会话
+    只挂在线程组的会话表上,不占工作线程(openGauss 线程组统计把会话分成
+    total / waiting / running / idle,running 不超过工作线程数)。所以会话总数
+    远超池大小是常态 —— 1.6.0 拿全部会话数做分子,开了线程池的库会长期误报
+    (例如会话数是线程数的四倍多时报 400% 以上)。真正会让新请求排队的是**同时在执行**
+    的会话逼近池大小,分子用 health.conn_states 数出的 active(sessionid<>0)。
 
     池大小的解析放在这里而不是 SQL 里:格式是 '<线程数>, <组数>, (绑核策略)',
     在 SQL 里 split_part 一层层剥,格式一变就静默给出错的分母。解析不出来
@@ -306,9 +314,11 @@ def _thread_pool(runner, th: Thresholds, d: DimResult) -> None:
     if size is None:
         d.rows.append(["线程池", "已开启，但池大小解析不出来：thread_pool_attr=%s" % attr])
         return
-    used = as_int(kv.get("real_sessions"))
+    sessions = as_int(kv.get("real_sessions"))
+    used = max(as_int(active), 0)
     pct = 100.0 * used / size if size > 0 else 0.0
-    d.rows.append(["线程池用量", "%d/%d（%.0f%%）" % (used, size, pct)])
+    d.rows.append(["线程池用量", "活跃 %d/%d（%.0f%%），会话共 %d（空闲会话不占工作线程）"
+                   % (used, size, pct, sessions)])
     sev, thr = None, 0.0
     if pct >= th.thread_pool_warn:
         sev, thr = Severity.WARN, th.thread_pool_warn
@@ -316,11 +326,11 @@ def _thread_pool(runner, th: Thresholds, d: DimResult) -> None:
         sev, thr = Severity.NOTICE, th.thread_pool_notice
     if sev is not None:
         d.findings.append(Finding(
-            DIM_CONN, "THREAD_POOL_HIGH", sev, "线程池用量",
+            DIM_CONN, "THREAD_POOL_HIGH", sev, "线程池用量（活跃会话 / 池大小）",
             "%.0f%%（%d/%d）" % (pct, used, size), f">{thr:.0f}%",
-            "thread_pool_attr 的池大小 %d，pg_stat_activity 里 sessionid<>0 的真实会话 %d。"
-            "池满后新连接排队，表现为「库没响应」，而连接数离 max_connections 还远"
-            % (size, used)))
+            "thread_pool_attr 的池大小 %d，同时在执行的活跃会话 %d（会话共 %d，空闲会话不占工作线程）。"
+            "活跃会话逼近池大小后，新请求要在线程池里排队，表现为「库没响应」，"
+            "而连接数离 max_connections 还远" % (size, used, sessions)))
 
 
 def _pool_size(attr: str):
@@ -389,47 +399,40 @@ def _wal_slots(runner, th: Thresholds, d: DimResult) -> int:
 # --- replication / standby ---------------------------------------------------
 
 
+_NO_DOWNSTREAM = "无下游备库（单机，或本节点为备库）"
+
+
 def collect_repl(runner, th: Thresholds, _top: int) -> DimResult:
+    """下游备库(每个一行,延迟拆成发送 / 写入 / 落盘 / 回放几段)+ 同步提交 + 本节点是备库时的接收与回放位置。
+    分段与备库侧的判定在 replseg.py(v1.6.1);旧白名单没有分段列时退回单个 lag_bytes 并说明。"""
     try:
         rows = runner.run("health.replication")
     except access.QueryError as exc:
         return degraded(DIM_REPL, summarize_err(exc))
+    # 前五列名字不变(大盘 pages/health.js 按 replay_lag / state / sync 取格子),分段列只加在后面
     d = DimResult(dimension=DIM_REPL, available=True,
-                  headers=["standby", "client", "state", "sync", "replay_lag"])
-    n = 0
-    for row in rows:
-        app, caddr, state, sync = (row["application_name"], row["client_addr"],
-                                   row["state"], row["sync_state"])
-        lag = row["lag_bytes"]
-        n += 1
-        d.rows.append([trunc(app, 24), caddr, state, sync, human_bytes(int(lag or 0))])
-        if state != "Streaming":
-            d.findings.append(Finding(DIM_REPL, "REPL_NOT_STREAMING", Severity.WARN,
-                                      f"备库 {app} 状态", state, "=Streaming",
-                                      "pg_stat_replication.state"))
-        if not is_null(lag) and as_int(lag) > th.repl_lag_notice:
-            sev = Severity.NOTICE
-            thr = th.repl_lag_notice
-            if int(lag) > th.repl_lag_warn:
-                sev, thr = Severity.WARN, th.repl_lag_warn
-            d.findings.append(Finding(DIM_REPL, "REPL_LAG", sev, f"备库 {app} replay 延迟",
-                                      human_bytes(int(lag)), ">" + human_bytes(thr),
-                                      "pg_stat_replication sent vs replay"))
+                  headers=["standby", "client", "state", "sync", "replay_lag"] + replseg.seg_headers(rows))
+    n = replseg.downstream_into(rows, th, d)
     sync_note, sync_brief = _sync_commit_parts(runner, d, rows)
-    d.headline = ("无下游备库（单机，或本节点为备库）" if n == 0 else f"{n} 个备库")
-    if sync_note:
-        d.headline += "；" + sync_note
-    d.brief = _repl_brief(n, sync_brief)
+    standby = replseg.standby_into(runner, th, d)
+    lag = replseg.lag_summary(rows, th)
+    if n:
+        head = [f"{n} 个备库", lag, standby]
+    else:
+        head = [standby, "无下游备库"] if standby else [_NO_DOWNSTREAM]
+    d.headline = "；".join(p for p in head + [sync_note] if p)
+    d.brief = _repl_brief(n, sync_brief, extra=(lag, standby))
     return d
 
 
-def _repl_brief(n_standby: int, sync_brief: str) -> str:
+def _repl_brief(n_standby: int, sync_brief: str, extra=()) -> str:
     """复制维度正常时文字输出的那一行(2026-12-01 v1.5.5 N10,例「单机部署，同步提交不适用」)。
-    只在没有发现时用;有发现时照旧展开整张表。"""
-    if n_standby == 0:
-        return sync_brief or "无下游备库（单机，或本节点为备库）"
-    base = "%d 个备库均在流复制、延迟在阈值内" % n_standby
-    return base + ("；" + sync_brief if sync_brief else "")
+    只在没有发现时用;有发现时照旧展开整张表。extra:延迟最大的备库分段、本节点是备库时的回放位置(v1.6.1)。"""
+    extra = [p for p in extra if p]
+    if n_standby == 0 and not extra:
+        return sync_brief or _NO_DOWNSTREAM
+    base = ["%d 个备库均在流复制、延迟在阈值内" % n_standby] if n_standby else []
+    return "；".join(base + extra + ([sync_brief] if sync_brief else []))
 
 
 # 会等同步备确认的 synchronous_commit 取值。local / off 不等。
@@ -447,13 +450,13 @@ def _sync_commit_parts(runner, d: DimResult, repl_rows: list) -> tuple:
     短说法(2026-12-01 v1.5.5 N10):不带 GUC 取值,例「单机部署，同步提交不适用」——
     取值仍在 headline 里进 JSON,有发现时 finding 带全部细节。
 
-    **必须先分辨单机/集群,这是这段代码存在的全部理由。** og5 实测:
+    **必须先分辨单机/集群,这是这段代码存在的全部理由。** openGauss 5.0.3 实测:
     `synchronous_commit=on`、`synchronous_standby_names='*'`、
     `pg_stat_replication` 一个备库都没有 —— 按 PostgreSQL 的语义每次提交都该
-    无限等待,但 og5 写入完全正常。原因是 openGauss 的同步复制要靠
+    无限等待,但 openGauss 5.0.3 写入完全正常。原因是 openGauss 的同步复制要靠
     `replconninfo1..N` 定义对端才生效,而单机部署上那些全是空的。
 
-    所以只看两个 GUC 就报警,会在**每一个单机库上乱报** —— 而单机库是行方
+    所以只看两个 GUC 就报警,会在**每一个单机库上乱报** —— 而单机库是本行
     环境里最多的一类。虚报一次之后,真的配错时也没人会再看这条。
     """
     try:
@@ -467,6 +470,8 @@ def _sync_commit_parts(runner, d: DimResult, repl_rows: list) -> tuple:
     commit = kv.get("sync_commit", "").lower()
     names = kv.get("standby_names", "").strip()
     in_recovery = kv.get("in_recovery", "").lower() in ("t", "true", "on", "1")
+    # 进程内交给 replseg.standby_into:备库侧脚本取不到时,只有已知本节点是备库才说明(不进 to_dict)
+    d.raw["in_recovery"] = in_recovery
 
     # **不往 d.rows 里塞这些。** 这一维的表是「每行一个备库」,表头是
     # standby/client/state/sync/replay_lag 五列;塞一行 ["synchronous_commit","on"]
@@ -595,7 +600,7 @@ def collect_schema(runner, th: Thresholds, top: int) -> DimResult:
                        f"（偏离 {drift_text}），pg_stats {stat_columns} 列，"
                        f"上次 ANALYZE {last_analyze}"])
 
-        # 判据只用不会被 pg_stat_reset() 清掉的信号。og5 实测过：
+        # 判据只用不会被 pg_stat_reset() 清掉的信号。openGauss 5.0.3 实测过：
         # gsbench.fact_sales 报 last_analyze=never、n_live_tup=0，但 pg_stats
         # 里有 8 列统计信息 —— 拿 last_analyze 当判据会把好表判成从未分析。
         if stat_columns == 0:

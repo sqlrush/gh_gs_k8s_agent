@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..config import Connection
 from ..grmp.safe_call import SafeResult
+from . import apps as app_conns
 from .expectations import connection_setting, parse_memory_mb, sampled_timeouts
 from .schema import (
     VERIFIED_ON_NOTE,
@@ -269,14 +270,8 @@ def parse_config_layer(
                     db_size = to_int(r.get("bytes"))
                 break
     tables = parse_top_tables(tables_res)
-    apps = tuple(
-        {
-            "datname": str(r.get("datname") or ""), "usename": str(r.get("usename") or ""),
-            "app_name": str(r.get("app_name") or ""), "client_ip": str(r.get("client_ip") or ""),
-            "state": str(r.get("state") or ""), "conn_cnt": to_int(r.get("conn_cnt")),
-        }
-        for r in (apps_res.rows if apps_res.ok else ())
-    )
+    # v1.6.1:连接建立时间与空闲时长三列一并解析;旧白名单没有这三列时为 None(见 apps.py)
+    apps = app_conns.parse_app_rows(apps_res.rows if apps_res.ok else ())
     repl_mode = ("primary_standby" if standbys else "single_node") if repl_res.ok else "unknown"
     return ConfigLayer(
         os_runtime=parse_os_runtime(os_res),
@@ -444,6 +439,21 @@ def _instance_summary(profile: EnvProfile) -> str:
     return "- **实例画像**：%s%s" % (profile.summary_line, suffix)
 
 
+def _conn_limit_text(params: Mapping[str, Any], threshold: int) -> str:
+    """开了线程池时阈值取池大小,它限制的是**同时执行的会话数**,不是连接数。
+
+    线程池模式下一个工作线程轮流服务多个会话,空闲会话不占线程,连接数仍以
+    max_connections 为上限。写成「连接上限 <池大小>」会让人以为连接到池大小就满了。
+    """
+    pool_on = to_bool(params.get("enable_thread_pool"))
+    m = re.match(r"^\s*(\d+)", str(params.get("thread_pool_attr") or ""))
+    if not pool_on or not m or int(m.group(1)) != threshold:
+        return "连接上限 %d" % threshold
+    max_conn = str(params.get("max_connections") or "").strip()
+    tail = "；连接上限 max_connections=%s" % max_conn if max_conn else ""
+    return "线程池 %d 个工作线程（限制同时执行的会话数，空闲会话不占线程%s）" % (threshold, tail)
+
+
 def format_login_summary(profile: EnvProfile, *, from_cache: bool = False) -> str:
     """生成给登录输出用的 3~5 行精简环境档案摘要。"""
     source_tag = "复用缓存（指纹未变）" if from_cache else "实时建档"
@@ -468,7 +478,7 @@ def format_login_summary(profile: EnvProfile, *, from_cache: bool = False) -> st
         scope = "当前连接" if connection_setting(profile.param_layer, "work_mem") else "库级配置"
         beh_parts.append("%s work_mem≈%s%s" % (scope, mem_txt, qnote))
     if exp.conn_queue_threshold is not None:
-        beh_parts.append("连接上限 %d" % exp.conn_queue_threshold)
+        beh_parts.append(_conn_limit_text(profile.param_layer, exp.conn_queue_threshold))
     if exp.like_prefix_btree_usable is not None:
         beh_parts.append(
             "前缀 LIKE 普通索引%s（lc_collate=%s）"
@@ -479,6 +489,13 @@ def format_login_summary(profile: EnvProfile, *, from_cache: bool = False) -> st
         beh_parts.append(timeouts)
     if beh_parts:
         lines.append("- **行为预期**：%s" % "；".join(beh_parts))
+    # v1.6.1:接入应用的连接画像(连接数、最早 / 最晚建立、空闲最久),来自 env.app_connections
+    # 复用缓存时登录会重采(collector._refresh_app_connections);重采失败的原因在跳过项里
+    refresh_failed = any(s.startswith(app_conns.SCRIPT + ":") for s in profile.monitor_layer.skipped_items)
+    apps_line = app_conns.summary_line(profile.config_layer.apps, built_at=profile.built_at, from_cache=from_cache,
+                                       live=profile.config_layer.apps_live, refresh_failed=refresh_failed)
+    if apps_line:
+        lines.append(apps_line)
     if profile.monitor_layer.skipped_items:
         skipped = "、".join(profile.monitor_layer.skipped_items[:4])
         extra = "等 %d 项" % len(profile.monitor_layer.skipped_items) if len(profile.monitor_layer.skipped_items) > 4 else ""

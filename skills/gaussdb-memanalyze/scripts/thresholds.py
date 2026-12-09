@@ -1,6 +1,10 @@
 """memanalyze thresholds (immutable; every deterministic finding cites one)."""
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass
 
 
@@ -30,6 +34,12 @@ class Thresholds:
     estimate_dev_ratio: float = 10.0    # actual peak / estimated memory
     rows_dev_ratio: float = 10.0        # tuple_processed / estimated_rows
     skew_warn_pct: float = 50.0         # memory_skew_percent across DNs
+
+    # history 时段回看(histwin / histconn):活跃会话比对照段中位数高这么多倍、且至少多这么多才算激增;
+    # 一个应用在所问时段里建立的连接至少这么多条才算集中建连
+    active_surge_ratio: float = 3.0
+    active_surge_min: float = 50.0
+    conn_burst_min: int = 50
 
     # watch / trend
     trend_flat_pct: float = 10.0        # peak growth below this -> flat, no verdict

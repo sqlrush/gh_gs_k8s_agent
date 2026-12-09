@@ -14,7 +14,7 @@ from common.grmp.values import is_null
 
 SNAPSHOTS_SCRIPT = "wdr.snapshots"
 CLOCK_SCRIPT = "health.live_counters"
-SNAPSHOT_LOOKBACK = 500     # 每小时一个快照时 500 个是 20 天,够覆盖保留期(og5 是 8 天)
+SNAPSHOT_LOOKBACK = 500     # 每小时一个快照时 500 个是 20 天,够覆盖保留期(openGauss 5.0.3 是 8 天)
 
 _TS = "%Y-%m-%d %H:%M:%S"
 

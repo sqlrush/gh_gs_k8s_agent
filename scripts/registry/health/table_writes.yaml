@@ -2,7 +2,7 @@
 # 用来回答「xlog 涨得快,是哪张表在写」(站在应用 DBA 角度:追到业务对象)。
 #
 # **TOAST 折回所属的业务表。** 大字段(长文本、bytea、大 JSON)超过约 2KB 会切块写进这张表的 TOAST 表
-# (pg_toast.pg_toast_<oid>),那里的插入行数就是「大字段写入」的量 —— 行方原话里的例子「大量大字段写入导致 xlog
+# (pg_toast.pg_toast_<oid>),那里的插入行数就是「大字段写入」的量 —— 本行原话里的例子「大量大字段写入导致 xlog
 # 膨胀」靠它认出来。TOAST 表名对业务没有意义,按 pg_class.reltoastrelid 换成所属的业务表,另带 TOAST 大小。
 #
 # 按 last_data_changed(这张表最近一次数据变化的时间)倒序取前 {{limit}} 张:正在写的表一定排在前面;

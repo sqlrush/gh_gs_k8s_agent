@@ -17,7 +17,7 @@
 **配了字段名却取不到工号 → ConfigError,不发空值。** 悄悄发空,中间件看到的是
 「有人调用但没有身份」,而我方退出码 0、报告照出,正是最难查的那类失效。
 默认签名原文是「路径 + 时间戳」,不含头与报文,所以加这两样不影响签名;
-若行方日后改成对报文签名,`GRMP_USER_ID_PARAM` 要在签名之前加进去,届时再调顺序。
+若本行日后改成对报文签名,`GRMP_USER_ID_PARAM` 要在签名之前加进去,届时再调顺序。
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def settings_from(env: Mapping[str, str]) -> Optional[UserIdSettings]:
 
 
 def apply_headers(settings: Optional[UserIdSettings], headers: Dict[str, str]) -> Dict[str, str]:
-    """返回新的头字典;没配头名时原样返回。头名按行方给的原文发,不做大小写归一。"""
+    """返回新的头字典;没配头名时原样返回。头名按本行给的原文发,不做大小写归一。"""
     if settings is None or not settings.header:
         return headers
     return {**headers, settings.header: settings.user_id}

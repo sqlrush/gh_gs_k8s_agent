@@ -47,7 +47,7 @@ metadata:
    只补问一件事：“请提供要查看执行计划的 SQL。”
 4. 如果用户没有提供连接名：
    **选择连接 —— 先登录，不要自己猜连接名。** 本对话里已经登录过就直接用登录输出里的句柄；没登录就调 **gaussdb-login** 一步登录（不要先 `--status`、`--list`）：
-   用户点名了实例别名（如「og5」）就 `python3 {baseDir}/../gaussdb-login/scripts/login.py --alias <别名>`（要看某个业务库的表、执行计划、存储过程再加 `--database <库名>`；Top SQL、慢 SQL、会话、锁、WDR 是整个实例的数据，不用加），给了实例 IP 就 `--ip <实例IP> --database <库名>`；没说是哪个实例才 `--list` 让用户选（`gsql` 模式下 `--list` 列出可选连接让用户挑）。
+   用户点名了实例别名（如「db01」）就 `python3 {baseDir}/../gaussdb-login/scripts/login.py --alias <别名>`（要看某个业务库的表、执行计划、存储过程再加 `--database <库名>`；Top SQL、慢 SQL、会话、锁、WDR 是整个实例的数据，不用加），给了实例 IP 就 `--ip <实例IP> --database <库名>`；没说是哪个实例才 `--list` 让用户选（`gsql` 模式下 `--list` 列出可选连接让用户挑）。
    登录之后本 skill **不需要传 `-c`** —— 省略时自动用登录选定的那条连接；只有要临时换一个库时才显式传 `-c <连接名>`。
    **api 模式下每条命令都要带 `--session <句柄>`**：句柄是 gaussdb-login 在**本对话里**登录成功时输出的那一串（平台也可能按用户注入环境变量 `GSDB_SESSION`）。不带句柄的命令会被拒绝并提示「本对话未登录」——这时让用户先 gaussdb-login 登录，**不要自己挑一个**、不要猜、不要去看会话目录；别人的会话对本对话不可见，换一个对话要重新登录。
    **不要自己去读 config.yaml 挑名字**：不同应用下可能有同名连接，猜错会在另一个库上做诊断，而输出看起来完全正常。口令在 `{baseDir}/../common/credentials/*.enc`，由脚本解密，**你不要去读/解密它**。
@@ -56,12 +56,14 @@ metadata:
 6. 如果用户没有提供连接名，且存在多个连接：
    再询问要使用哪个连接。
 7. 除非用户明确要求 `EXPLAIN ANALYZE`，或明确同意执行 analyze，否则默认只跑普通 `EXPLAIN`。
-   现场注册脚本按行方只读要求把 ANALYZE 固定关闭：`--analyze` 拿到的仍是估算计划，报告来源行会写「ANALYZE 未生效,这是估算计划」并附说明。
+   现场注册脚本按本行只读要求把 ANALYZE 固定关闭：`--analyze` 拿到的仍是估算计划，报告来源行会写「ANALYZE 未生效,这是估算计划」并附说明。
    这时如实告诉用户「现场策略不执行 SQL，这是估算计划」，行数与耗时都是规划器估算，**不要说成实测**。
 8. 用户提供只读查询要看计划时，包括在系统目录上做计数，登录后用普通 EXPLAIN 取计划。依据节点、估算行数与代价说明扫描方式；目录查询只转述执行路径，不贴系统 SQL，不建议更改系统对象。
 9. SQL语句要求只读、不允许用户`EXPLAIN`或`EXPLAIN ANALYZE`执行时加DML、DDL等操作
 
 ## 标准工作流
+
+`scripts/` 里只有 `explain.py` 是入口，其余（如 `sqlfetch.py`）是它调用的内部模块，直接运行只会报错退出。
 
 1. 如果用户给的是 **sql_id**（Top SQL / 慢 SQL 清单 / sqlfetch 里的 unique_sql_id），**直接按 id 取**，不要先 sqlfetch 再把文本贴回来：
 
@@ -117,7 +119,7 @@ python3 {baseDir}/scripts/explain.py -c <conn> --schema <schema> --sql-stdin <<'
 SQL
 ```
 
-   **脚本自己把 SQL 里不带 schema 的表名按该 schema 补全后取计划**（不发两段 SQL，行方中间件会拦截），计划下方会有
+   **脚本自己把 SQL 里不带 schema 的表名按该 schema 补全后取计划**（不发两段 SQL，本行中间件会拦截），计划下方会有
    「已把 SQL 里不带 schema 的表名按该 schema 补全」说明——计划与原 SQL 等价，照常分析。
    **你不要自己动手改写表名**，也不要换别的 schema 反复试；两条路都没成功时把脚本原话转给用户。
 

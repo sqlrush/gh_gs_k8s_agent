@@ -5,7 +5,7 @@
 # 里的哪种互斥」需要两边的模式。所以从 pg_locks 自连接：同一个 locktag 上
 # granted=false 的是等待者、granted=true 的是持有者。
 #
-# 实测（og5，造了一次真实堵塞）：
+# 实测（openGauss 5.0.3，造了一次真实堵塞）：
 #   waiter AccessShareLock ← holder AccessExclusiveLock，locktag 3985:b2123:0:0:0:0
 #   等待时长 4.0 秒，与实际让它等的秒数对得上
 #
@@ -23,7 +23,7 @@
 # 时间差一律 date_part('epoch', clock_timestamp() - 列)(v1.4.14):本脚本切到业务库执行,业务库可能是 M 兼容模式
 # (dbcompatibility='M')—— 那里 now() 返回 datetime,与 timestamptz 列相减后 EXTRACT(EPOCH …) 的结果
 # 类型 GaussDB JDBC 驱动不认识,整条报 un support type(2026-11-16 现场反馈与实测)。clock_timestamp() 两种
-# 兼容模式下都返回 timestamptz,date_part 返回 double precision,A 兼容(postgres 库、og5)下结果与原写法一致。
+# 兼容模式下都返回 timestamptz,date_part 返回 double precision,A 兼容(postgres 库、openGauss 5.0.3)下结果与原写法一致。
 # 守卫测试 test_registry_m_compat_units.py:业务库脚本不许再出现 now()。
 # 拼接一律 concat(…),不用 ||(2026-11-17 现场):本脚本切到业务库执行,业务库可能是 M 兼容模式,那里 || 是逻辑或、
 # 不是字符串拼接,整条报「argument … not type name」。concat 在 A / M 两种兼容模式下都是拼接。守卫:test_registry_m_compat_units.py。

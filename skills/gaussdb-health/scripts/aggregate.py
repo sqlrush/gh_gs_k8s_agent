@@ -30,10 +30,14 @@ health 都能把它记成失败」，不是「这几种已经想到的畸形能�
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import pathlib
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, List, Optional
 
 _HERE = pathlib.Path(__file__).resolve()
@@ -59,6 +63,11 @@ _SKILLS_DIR = _HERE.parents[2]
 # 能在没有额外输入（sql_id / 目标 SQL / 目标存储过程）的情况下自己查完的子 skill。
 # health 汇总时把它们各跑一遍。
 SUB_SKILLS: tuple[str, ...] = ("gaussdb-lockwait", "gaussdb-waitevent", "gaussdb-vacuum")
+
+# 逐快照窗口各判一次的子 skill(v1.6.1):waitevent 对最近几个窗口分别判定,--format json 里只有发现、
+# 不带窗口标注,并进健康检查的结论表后同一条看起来重复 4–5 行。汇总时按 (code, metric) 合成一条,
+# 证据里写明几个窗口越过阈值、从早到晚各是多少(见 collapse_windows)。
+PER_WINDOW_SKILLS: frozenset = frozenset({"gaussdb-waitevent"})
 
 # 需要用户指名 SQL / sql_id / 存储过程才能跑的 skill —— health 没有这类输入，
 # 跑不了。列出来是为了让 health 的报告明说「这几项没覆盖」，而不是悄悄漏掉。
@@ -114,6 +123,27 @@ def process_timeout(timeout: Optional[int] = None) -> int:
     return base + PROCESS_GRACE_SECONDS
 
 
+def collapse_windows(findings: list) -> list:
+    """同一条发现(code 与 metric 都相同)在多个窗口各出一次时合成一条。
+
+    子 skill 按快照升序逐窗口输出,同组的先后就是窗口的先后。留下最重的那个窗口(一样重取最晚的),
+    值与严重度不变;证据末尾补一句各窗口的值。只出现一次的原样保留,位置按每组第一次出现的位置。"""
+    groups: dict = {}
+    for f in findings:
+        groups.setdefault((f.code, f.metric), []).append(f)
+    out = []
+    for group in groups.values():
+        if len(group) == 1:
+            out.append(group[0])
+            continue
+        pick = max(reversed(group), key=lambda f: int(f.severity))   # reversed:一样重时 max 取到最晚的
+        note = ("近几个快照窗口里有 %d 个越过阈值（从早到晚依次 %s），这里列的是%s那个窗口"
+                % (len(group), "、".join(str(f.value) for f in group),
+                   "最近" if pick is group[-1] else "最严重"))
+        out.append(replace(pick, evidence="%s；%s" % (pick.evidence, note) if pick.evidence else note))
+    return out
+
+
 def run_sub_skill(skill: str, conn: str, timeout: Optional[int] = None,
                    runner: Optional[Callable[..., Any]] = None) -> SubSkillResult:
     """跑一个子 skill 的脚本，`--format json` 拿结果。
@@ -165,6 +195,8 @@ def run_sub_skill(skill: str, conn: str, timeout: Optional[int] = None,
             skill=skill, ok=False, findings=[],
             error="解析子 skill 输出失败（%s）：%s" % (type(exc).__name__, exc))
 
+    if skill in PER_WINDOW_SKILLS:
+        findings = collapse_windows(findings)
     return SubSkillResult(skill=skill, ok=True, findings=findings, error="",
                           whitelist=stale.from_json(proc.stdout))
 

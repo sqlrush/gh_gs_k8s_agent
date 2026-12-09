@@ -2,7 +2,7 @@
 """gaussdb-diagnose — 通用主诊统一入口脚本(triage / detail / merge-branches / confirm / render / trace / recheck / emergency)。
 
 只读。核心约束:
-  - 60 秒纪律: 以台账 started_at 为起点, 45s 渲染截止线仍未确证则直接按 D3 模板收敛;
+  - 响应纪律: 以台账 started_at 为起点, 到本类截止线(分析类 150s, 首轮多线索的复合题自动延长到 260s / 搜索类 45s)仍未确证时先按潜在根因收口, 不成立再按 D3 模板收敛;
   - 五道硬门: render 强制过 common.evidence.gate.validate(), 失败最多退回 2 次(exit 2), 第 3 次走 D3 降级模板;
   - 应急模式: 一次并发完成先留证(<state_dir>/incidents/)与止血三查(阻塞链/Top SQL/近期 DDL);
   - 零连库回放: trace 仅读本地 ConclusionPack, 不触发任何数据库访问。
@@ -30,7 +30,6 @@ from common import access, action_risk, cli, config as gconfig, io_util, session
 from common.config import ConfigError  # noqa: E402
 from common.env_profile import store as ep_store  # noqa: E402
 from common.evidence import (  # noqa: E402
-    DEFAULT_RENDER_DEADLINE_S,
     MAX_RETRIES, GateViolation,
     EvidenceItem,
     StructuredJudgment,
@@ -44,7 +43,9 @@ from common.evidence import (  # noqa: E402
     load_ledger,
     merge_branch_results,
     needs_peer_review,
+    potential_fallback,
     prepare_submission,
+    render_deadline_s,
     render_degraded_inconclusive,
     render_trace,
     save_ledger,
@@ -55,16 +56,20 @@ from common.evidence import (  # noqa: E402
 from common.grmp.safe_call import SafeResult, format_unavailable, safe_run  # noqa: E402
 from common.evidence.corrections import Correction  # noqa: E402
 from common.evidence import renderer  # noqa: E402
+from common.evidence import skillrec  # noqa: E402
 from common.evidence.public_answer import render_public_answer  # noqa: E402
 from common.kb import catalog as kbcatalog  # noqa: E402
 from common.kb import config as kbconfig  # noqa: E402
 from common.memory import store as mem_store  # noqa: E402
 from common.triage.candidates import action_candidates, candidate_causes, fact_question  # noqa: E402
 from common.triage.assessment import relative_window  # noqa: E402
+from common.triage.reltime import absolute_times  # noqa: E402
 from common.triage import compare as tcompare  # noqa: E402
 from common.triage import detail as tdetail  # noqa: E402
 from common.triage import pack as tpack  # noqa: E402
 from common.triage import summary as tsummary  # noqa: E402
+from common.triage import runtime_plan as truntime  # noqa: E402
+from common.triage import waiter_digest  # noqa: E402
 
 
 def _read_json_input(path_or_dash: str) -> Any:
@@ -139,9 +144,14 @@ def _cmd_triage(args: argparse.Namespace) -> int:
         return 2
     if getattr(args, "query_stdin", False):
         args.query = sys.stdin.read().strip()
+    db_timezone = getattr(getattr(profile, "version_layer", None), "db_timezone", "")
+    try:   # 85m-ago、now 这类相对此刻的写法换成数据库所在时区的绝对时间
+        args.begin_time, args.end_time = absolute_times(args.begin_time or "", args.end_time or "", db_timezone)
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
     if not (args.begin_time or args.end_time or args.begin_snap is not None or args.end_snap is not None):
-        args.begin_time, args.end_time = relative_window(
-            args.query or "", getattr(getattr(profile, "version_layer", None), "db_timezone", ""))
+        args.begin_time, args.end_time = relative_window(args.query or "", db_timezone)
     kb_dir = kbconfig.resolve_kb_dir(args.kb)
     tier = "fast" if str(args.tier or "").strip().lower() == "quick" else args.tier
     handle = gsession.current_handle() or ""
@@ -168,32 +178,46 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     summary_txt = tsummary.render_triage_summary(pack)
     ledger = from_triage_pack(pack, triage_summary=summary_txt.splitlines()[0] if summary_txt else "",
                               query_text=args.query or "", session_handle=handle)
-    ledger_path = save_ledger(ledger)
+    ledger_path = save_ledger(ledger).resolve()
+    stdout, submission = tsummary.triage_stdout_parts(
+        pack, str(ledger_path), session_handle=handle, script_path=os.path.abspath(__file__))
     if args.format == "json":
         print(json.dumps({
             "ledger_file": str(ledger_path),
-            "pack": pack.to_dict(),
+            "pack": waiter_digest.compact_pack(pack.to_dict()),
             "judgment_template": tsummary.build_judgment_template(pack),
         }, ensure_ascii=False, indent=2))
     else:
-        print(
-            tsummary.render_triage_stdout(
-                pack, str(ledger_path), session_handle=handle, script_path=os.path.abspath(__file__),
-            ),
-            end="",
-        )
+        print(stdout, end="")
     call = os.environ.get("GSDB_RENDER_CALL")
     if call:
-        clock = {"call": call, "ledger_id": ledger.ledger_id, "deadline_ms": _deadline_ms(ledger, DEFAULT_RENDER_DEADLINE_S),
+        clock = {"call": call, "ledger_id": ledger.ledger_id, "deadline_ms": _deadline_ms(ledger, render_deadline_s(ledger)),
                  "require_submission": not fact_question(args.query or "") and pack.stop_decision.code != "STOP_HEALTH_NO_DRILLDOWN",
-                 "ledger_file": str(ledger_path.resolve()),
-                 "session": gsession.current_handle() or ""}
+                 "ledger_file": str(ledger_path), "compound": bool(ledger.compound_leads),
+                 "session": gsession.current_handle() or "",
+                 # 首诊回包末尾那段提交块的原文(逐字相同),插件把它附在「还没通过证据门」的提醒里
+                 "submission": submission}
         # 单一已确证原因、无需分支和知识库取舍时，可把首诊自己的模板原样交给证据门。
         if (pack.stop_decision.code == "STOP_EXPLAINED" and len(pack.candidate_causes) == 1
                 and pack.dispatch_plan and not pack.dispatch_plan.branches
                 and not any(pack.kb_hits.values())):
             clock["direct_judgment"] = tsummary.build_judgment_template(pack)
         print("GSDB_TRIAGE_CLOCK " + json.dumps(clock, separators=(",", ":")), flush=True)
+    return 0
+
+
+def _record_runtime_plan(args) -> int:
+    """--pid:仍在执行的会话此刻的运行态计划与索引目录记进台账(explain.py --pid 的输出不进台账,不能当证据)。"""
+    cli.apply_session_arg(args)
+    try:
+        ledger = load_ledger(args.ledger)
+        runner, key, _profile = _resolve_runner_and_key(None)   # gs_get_explain 很快；grmp 也设不了语句超时
+        if key != ledger.instance_key:
+            raise ConfigError("所选会话与诊断台账属于不同实例")
+    except (OSError, ValueError, ConfigError, access.AccessError) as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+    print(truntime.record(runner, args.ledger, ledger, args.pid), flush=True)
     return 0
 
 
@@ -206,11 +230,15 @@ def _cmd_plan_branch(args):
         command += ["--session", args.session]
     if args.branch_deadline is not None:
         command += ["--branch-deadline", str(args.branch_deadline)]
-    result = subprocess.run(command)
-    if result.returncode:
-        return result.returncode
+    code = _record_runtime_plan(args) if args.pid is not None else subprocess.run(command).returncode
+    if code:
+        return code
     ledger = load_ledger(args.ledger)
-    print(json.dumps({"action_candidates": action_candidates(ledger)}, ensure_ascii=False))
+    choices = action_candidates(ledger)
+    print(json.dumps({"action_candidates": choices}, ensure_ascii=False))
+    # 回包里总带一条照抄即可执行的提交命令和判断样例;没有候选或处置编号时写清怎么交。
+    handle = args.session or gsession.current_handle() or ""
+    print(tsummary.ledger_submission(ledger, args.ledger, handle, choices, script_path=os.path.abspath(__file__)), end="")
     return 0
 
 
@@ -225,7 +253,7 @@ def _cmd_merge_branches(args: argparse.Namespace) -> int:
     before = len(ledger.items)
     updated, path = update_ledger(args.ledger, ledger, lambda current: merge_branch_results(current, branches))
     elapsed = elapsed_since_start(updated)
-    remain = max(0.0, DEFAULT_RENDER_DEADLINE_S - elapsed)
+    remain = max(0.0, render_deadline_s(updated) - elapsed)
     truncated = [b.branch_id for b in updated.branches[-len(branches):] if b.truncated]
     out = {
         "ledger_file": str(path),
@@ -262,7 +290,7 @@ def _collection_budget(ledger, timeout):
     requested = max(1.0, float(timeout if timeout is not None else 10.0))
     if ledger is None or ledger.started_at <= 0:
         return requested
-    return min(requested, max(0.0, DEFAULT_RENDER_DEADLINE_S - elapsed_since_start(ledger)))
+    return min(requested, max(0.0, render_deadline_s(ledger) - elapsed_since_start(ledger)))
 
 
 def _skip_collection(args) -> int:
@@ -357,7 +385,8 @@ def _cmd_confirm(args: argparse.Namespace) -> int:
     updated, path = update_ledger(args.ledger, ledger, lambda current: append_items(current, new_items))
     print(json.dumps({
         "ledger_file": str(path),
-        "added_evidence": [it.to_dict() for it in updated.items[-len(new_items):]] if new_items else [],
+        "added_evidence": waiter_digest.compact_section(
+            "added_evidence", [it.to_dict() for it in updated.items[-len(new_items):]] if new_items else []),
         "risks": risks,
         "action_candidates": action_candidates(updated),
         "skipped": format_unavailable(list(results.values())),
@@ -408,17 +437,23 @@ def _cmd_render(args: argparse.Namespace) -> int:
             checklist = build_critic_checklist(ledger, judgment, force=args.peer_review)
             print(checklist.render_markdown(), file=sys.stderr, end="")
             return 3
-        md, sections = renderer.render_writing_views(ledger, submission, catalog=cat)
-        pack = build_pack(ledger, md, judgment=judgment, degraded=False, corrections=submission.corrections)
-        save_pack(pack)
-        mem_store.record_conclusion(ledger.instance_key, pack)
-        print(md, end="", flush=True)
-        if os.environ.get("GSDB_RENDER_CALL"):
-            _print_render_receipt("GSDB_RENDER_WRITING ", pack, sections=sections,
-                                  environment=renderer.ledger_environment(ledger), fallback=render_public_answer(submission))
-        return 0
+        return _emit_writing(ledger, submission, cat)
 
-    return _return_judgment(args, ledger, res.violations)
+    fallback = lambda: potential_fallback(ledger, submission, env_profile=profile, catalog=cat)  # noqa: E731
+    return _return_judgment(args, ledger, res.violations, fallback=fallback, catalog=cat)
+
+
+def _emit_writing(ledger, submission, cat):
+    """证据门通过:输出写作素材、存结论包,并给运行时回执。"""
+    md, sections = renderer.render_writing_views(ledger, submission, catalog=cat)
+    pack = build_pack(ledger, md, judgment=submission.judgment, degraded=False, corrections=submission.corrections)
+    save_pack(pack)
+    mem_store.record_conclusion(ledger.instance_key, pack)
+    print(md, end="", flush=True)
+    if os.environ.get("GSDB_RENDER_CALL"):
+        _print_render_receipt("GSDB_RENDER_WRITING ", pack, sections=sections,
+                              environment=renderer.ledger_environment(ledger), fallback=render_public_answer(submission))
+    return 0
 
 
 def _print_render_receipt(prefix, conclusion, **data):
@@ -443,21 +478,34 @@ def _degrade(ledger, violations, reason):
 def _deadline_ms(ledger, limit):
     now = time.time()
     started = min(now, ledger.started_at) if ledger.started_at > 0 else now
-    return int((started + min(float(limit), DEFAULT_RENDER_DEADLINE_S)) * 1000)
+    return int((started + min(float(limit), render_deadline_s(ledger))) * 1000)
 
 
-def _return_judgment(args, ledger, violations):
+def _close_out(ledger, violations, reason, fallback, cat):
+    """最后一次机会:已确证根因凑不齐四条件但各有实测支撑时按潜在根因收口(v1.6.1),否则按「还不能确定根因」。"""
+    accepted = fallback() if fallback else None
+    if accepted is not None:
+        print("确证四条件未齐，已按潜在根因（最多 3 个）收口：%s。" % reason, file=sys.stderr)
+        # 用提交所绑定的那份台账渲染(退回计数加过一次后台账对象已换,渲染器会核对两者是同一份)
+        return _emit_writing(accepted.ledger or ledger, accepted, cat)
+    return _degrade(ledger, violations, reason)
+
+
+def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
     if is_past_render_deadline(ledger, deadline_s=float(args.deadline)):
-        return _degrade(ledger, violations, "采集时间已到")
+        return _close_out(ledger, violations, "采集时间已到", fallback, catalog)
     attempts = MAX_RETRIES + 1
     bumped, _ = update_ledger(args.ledger, ledger, lambda current: with_retry_count(
         current, min(attempts, current.retry_count + 1)))
     if bumped.retry_count >= attempts:
-        return _degrade(bumped, violations, "已用完修正机会")
+        return _close_out(bumped, violations, "已用完修正机会", fallback, catalog)
     lines = ["证据门校验未通过（第 %d 次退回，还剩 %d 次修正机会）：" % (
         bumped.retry_count, attempts - bumped.retry_count)]
     for v in violations:
         lines.append("- [%s] %s: %s" % (v.rule, v.field, v.message))
+    if any(v.rule.startswith("gate2.") for v in violations):
+        lines.append("白名单脚本取不到能确证的证据时，可改交 status=potential：按可能性列 1–3 个潜在根因，"
+                     "每个点名对象、引本次实测编号，并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
     roots = candidate_causes(bumped.items, query_text=bumped.query_text, eval_window=bumped.eval_window)
     choices = action_candidates(bumped)
     lines.append("可选根因编号：" + ("、".join(r["candidate_id"] for r in roots) or "当前没有已核实的候选"))
@@ -475,6 +523,8 @@ def _return_judgment(args, ledger, violations):
     call = os.environ.get("GSDB_RENDER_CALL")
     if call:
         reason = "首诊采集时间已到"
+        # 备选包只能是已核验的缺证结论(common/evidence/deferred.py 只发布 degraded+inconclusive);
+        # 按潜在根因收口要模型在截止前重新提交,由 _close_out 处理。
         md = render_degraded_inconclusive(bumped, violations, reason=reason)
         snapshot = build_pack(bumped, md, degraded=True, degrade_reason=reason)
         # 每个工具调用单独命名，避免同秒内的其他有效结论与备选包共用物理文件。
@@ -550,6 +600,25 @@ def _persist_incident(inst_key: str, payload: Mapping[str, Any]) -> pathlib.Path
     safe_key = "".join(ch if (ch.isalnum() or ch in "._-") else "-" for ch in inst_key).strip("-") or "default"
     path = gconfig.state_dir() / "incidents" / ("%s-%s.json" % (ts, safe_key))
     return io_util.atomic_write_0600(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+
+def _cmd_record(args: argparse.Namespace) -> int:
+    """record:子进程执行白名单只读技能,实测记进台账。技能连的必须是台账所属的实例,否则不执行、台账不变。"""
+    try:
+        ledger = load_ledger(args.ledger, instance_key=args.instance_key)
+        _runner, key, _profile = _resolve_runner_and_key(None)
+        if key != ledger.instance_key:
+            raise ConfigError("所选会话与诊断台账属于不同实例")
+    except (OSError, ValueError, ConfigError, access.AccessError) as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 2
+    budget = _collection_budget(ledger, args.timeout if args.timeout is not None else skillrec.MAX_TIMEOUT_S + 10)
+    return skillrec.cli(
+        args.skill_argv, ledger=ledger, ledger_ref=args.ledger, budget_s=budget,
+        update=lambda fn: update_ledger(args.ledger, ledger, fn),
+        skills_dir=pathlib.Path(os.path.abspath(__file__)).parents[2],
+        session=args.session or gsession.current_handle() or "",
+        dims=[d.strip() for d in args.dims.split(",") if d.strip()], script_path=os.path.abspath(__file__))
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
@@ -668,6 +737,27 @@ def _cmd_emergency(args: argparse.Namespace) -> int:
     return 0
 
 
+RENDER_USAGE = """\
+判断 JSON 经单引号输入块从标准输入传入（--judgment=-），判断之后单独一行写结束标记 JSON：
+  python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py render --session <句柄> --ledger <首诊台账> --judgment=- <<'JSON'
+  {"status":"confirmed","root_causes":[{"candidate_id":"E2","db_mechanism":"<沿用候选的实测因果>"}],"actions":[{"root_cause_id":"RC1","candidate_id":"A-E2-APP"}]}
+  JSON
+首诊摘要和 plan-branch 回包末尾就是照抄即可执行的同款命令，台账路径与编号已填好。
+
+status 取值：
+  confirmed     已确证。root_causes[].candidate_id 取首诊或 plan-branch 列出的候选编号；
+                actions[].candidate_id 取同一根因下的处置编号（root_cause_id 依次为 RC1、RC2），没有可选编号时 actions 交 []。
+  potential     有实测但确证不了，1–3 个按可能性排序。有候选时写 candidate_id，
+                没有候选时写 title、primary_object、evidence_ids（本次实测编号）；每个都写 missing（还差什么证据）。
+  inconclusive  缺证。填 inconclusive 的 confirmed_so_far、missing_evidence、next_step，不挂 P0/P1。
+  db_normal     数据库侧正常。填 db_normal 的 summary、key_metrics、handoff_direction。
+facts（可选，各状态通用）：本轮用其他技能核实、台账里没有的关键事实，写成
+  ["<技能或命令>：<观察到的数值和对象，如会话 pid、语句号、表名>"]，原样进写作素材；只写事实，不写建议和因果。
+  facts 不进证据门，不能替代证据或当根因依据；技能实测优先用 record 记进台账，拿到证据编号再引用。
+候选与处置编号也可用 detail --section candidate_causes / action_candidates 查看。
+"""
+
+
 def _add_conn_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("-c", "--conn", default=None, help="连接名(登录之后可省略)")
     cli.add_session_arg(p)
@@ -681,6 +771,7 @@ def _add_judgment_parsers(sub):
     source = p_plan.add_mutually_exclusive_group(required=True)
     source.add_argument("--sql-stdin", action="store_true")
     source.add_argument("sql_id", nargs="?", type=int)
+    source.add_argument("--pid", type=int, help="仍在执行的会话：取它此刻的运行态计划和索引目录记进台账")
 
     p_mb = sub.add_parser("merge-branches", help="合并子代理分支查证结果(每支 ≤1 KB)")
     cli.add_session_arg(p_mb)
@@ -697,16 +788,28 @@ def _add_judgment_parsers(sub):
     p_cf.add_argument("--ddl-action", default="create_index_concurrently", help="待评估 DDL 动作名")
     p_cf.add_argument("--timeout", type=float, default=None)
 
-    p_rd = sub.add_parser("render", help="过五道硬校验证据门并输出自然语言写作素材")
+    # render / record 绑定本轮台账:插件按完整选项名认 --ledger(docker/toolscope.py),不认缩写,这里也不收缩写,
+    # 否则 `--ledger A --led B` 实际用 B,插件核对的却是 A
+    p_rd = sub.add_parser("render", help="过五道硬校验证据门并输出自然语言写作素材", allow_abbrev=False,
+                          formatter_class=argparse.RawDescriptionHelpFormatter, epilog=RENDER_USAGE)
     cli.add_session_arg(p_rd)
     p_rd.add_argument("--ledger", required=True)
     p_rd.add_argument("--instance-key", default=None)
     p_rd.add_argument("--judgment", default="-", help="StructuredJudgment JSON 文件路径或 '-'")
     p_rd.add_argument("--kb", default=None)
-    p_rd.add_argument("--deadline", type=float, default=DEFAULT_RENDER_DEADLINE_S,
-                      help="可缩短渲染时限；最长为首诊开始后 45 秒")
+    p_rd.add_argument("--deadline", type=float, default=float("inf"),
+                      help="可缩短渲染时限；最长为首诊开始后的本类截止线（分析类 150 秒、复合题 260 秒、搜索类 45 秒）")
     p_rd.add_argument("--peer-review", action="store_true", help="显式触发同行复核反证自检")
     p_rd.add_argument("--peer-reviewed", action="store_true", help="已完成同行复核自检,放行终稿渲染")
+
+    p_rec = sub.add_parser("record", help="执行白名单只读技能并把实测记进台账(模型只交命令,数字取自技能输出)",
+                           allow_abbrev=False)
+    cli.add_session_arg(p_rec)
+    p_rec.add_argument("--ledger", required=True, help="台账路径或 ledger_id")
+    p_rec.add_argument("--instance-key", default=None)
+    p_rec.add_argument("--dims", default="", help="要逐行记明细的维度,逗号分隔;默认只记各维度概况与发现")
+    p_rec.add_argument("--timeout", type=float, default=None)
+    p_rec.add_argument("skill_argv", nargs=argparse.REMAINDER, help="-- <技能名> <技能参数…>")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -729,8 +832,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_tri.add_argument("--end-snap", type=int, default=None)
     p_tri.add_argument("--base-begin-snap", type=int, default=None)
     p_tri.add_argument("--base-end-snap", type=int, default=None)
-    p_tri.add_argument("--begin-time", default="")
-    p_tri.add_argument("--end-time", default="")
+    p_tri.add_argument("--begin-time", default="",
+                       help="所问时段起点（数据库所在时区）；可写 85m-ago 这类相对此刻的写法，或者不给，由首诊从问题原文里换算")
+    p_tri.add_argument("--end-time", default="",
+                       help="所问时段终点（数据库所在时区）；可写 85m-ago、now，或者不给，由首诊从问题原文里换算")
     p_tri.add_argument("--window-seconds", type=float, default=0.0, help="观测窗口时长(秒,用于基线速率比对)")
     p_tri.add_argument("--wdr-requested", action="store_true", help="用户显式要求深度 WDR 分析")
     p_tri.add_argument("--memory-pressure", action="store_true", help="用户反馈内存冲高/OOM")
@@ -780,6 +885,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "trace": _cmd_trace,
         "recheck": _cmd_recheck,
         "compare": _cmd_compare,
+        "record": _cmd_record,
         "emergency": _cmd_emergency,
     }
     try:

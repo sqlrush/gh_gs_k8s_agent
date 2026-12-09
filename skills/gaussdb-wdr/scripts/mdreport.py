@@ -13,6 +13,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from typing import Dict, List, Tuple
 
 import render
@@ -144,7 +148,7 @@ def _finding(m, f) -> str:
 
 
 def cut_fulltext(m, t) -> List[str]:
-    """Top SQL 表里被截断的前几条的全文(2026-12-01 v1.5.6 Harbor A12:读的人别按截断的片段去猜语句)。"""
+    """Top SQL 表里被截断的前几条的全文(2026-12-01 v1.5.6,评测试跑发现:读的人别按截断的片段去猜语句)。"""
     return wdr_topsql.report_fulltext(t.rows, m.sql_texts or {}) if t.title == DIM_TOPSQL else []
 
 

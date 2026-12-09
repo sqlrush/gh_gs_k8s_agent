@@ -1,13 +1,13 @@
 """把 SQL 里不带 schema 的表名补全成 schema.表 —— search_path 切不成时的替代路;也用来找出「哪些表名不带 schema」。
 
-现场(2026-09-09 早截图):「SET search_path; EXPLAIN」两语句模板在行方的执行器上没走通(探测脚本没灌 /
+现场(2026-09-09 早截图):「SET search_path; EXPLAIN」两语句模板在本行的执行器上没走通(探测脚本没灌 /
 执行器不认两条语句 / JDBC 只取第一个结果集),退回提示里的备选②「把表名写全」是模型手工做的。这一步该由脚本做:
 确定性、可测、报告注明。补全后的 SQL 解析到同一张表,EXPLAIN 的计划与原 SQL 等价。
 
 只动**表位置**上的名字:FROM / JOIN / UPDATE / INSERT INTO / MERGE INTO / DELETE FROM 后面的标识符,DELETE / MERGE 的
 USING 后面的标识符,以及 FROM 列表里逗号后的项(任意嵌套深度,子查询里的 FROM 同样处理);不动列名、别名、函数调用、
 CTE 名、已带 schema 的名字、字符串与注释里的东西。
-**函数调用括号里的 FROM 不是表引导词**(2026-11-08 行方测试报告 Bug 1):EXTRACT(HOUR FROM 列)、TRIM(BOTH 'x' FROM 列)、
+**函数调用括号里的 FROM 不是表引导词**(2026-11-08 本行测试报告 Bug 1):EXTRACT(HOUR FROM 列)、TRIM(BOTH 'x' FROM 列)、
 SUBSTRING(s FROM 1 FOR 3)、OVERLAY(… PLACING … FROM …)、POSITION … 里的 FROM 后面是列或表达式;原先一律当表补全,
 `EXTRACT(HOUR FROM sample_time)` 被改成 `"rdsAdmin".sample_time`。括号按「由谁开启」区分:前面紧挨着函数名的是函数括号,
 里面只认真正的子查询(`(SELECT …)` 另开一层)。
