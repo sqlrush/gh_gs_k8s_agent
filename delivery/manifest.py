@@ -23,11 +23,13 @@ TEST_REPO = "gh_agent_k8s"  # 测试仓库(写进补充说明与 .delivery.json)
 SOURCE_ROOT = "agent"       # 技能代码在测试仓库里的位置
 
 # 装配前在完整源码上跑的核对(工作目录 agent/,{agent} 换成它的绝对路径):注入到各 SKILL.md / AGENTS.md 的
-# 红线、回答模板、知识库契约必须与正文一致。交付包里不带这些工具,所以只能在裁剪前核对。
+# 红线、回答模板、知识库契约必须与正文一致;各技能内部模块的守卫薄壳与 common/notentry.py 一致(v1.6.1)。
+# 交付包里不带这些工具,所以只能在裁剪前核对。
 PRECHECKS = (
     ("红线注入", ("tools/inject_red_lines.py", "--check", "--root", "{agent}")),
     ("回答模板注入", ("tools/inject_answer_templates.py", "--check", "--root", "{agent}")),
     ("知识库契约注入", ("skills/gaussdb-kb-import/scripts/kb.py", "contract", "--skills-dir", "{agent}/skills")),
+    ("内部模块守卫", ("tools/inject_notentry.py", "--check", "--root", "{agent}")),
 )
 WHITELIST_DIR = "docs/delivery"   # 给中间件团队的白名单 DML(全量 + 历次增量 + 清单),在测试仓库根下
 
@@ -84,6 +86,8 @@ COMMON = {
         "kb/store_graph.py", "kb/store_sqlite.py", "kb/supersede.py", "kb/syncadmin.py", "kb/synccheck.py", "kb/syncstatus.py", "kb/text.py",
         "kb/topics.py",
         "kb/types.py", "kb/versions.py",
+        # 内部模块守卫的说明正文(v1.6.1):两个包的技能 scripts/notentry.py 薄壳都按路径加载它,只用标准库
+        "notentry.py",
         # 非代码:配置样例、红线与回答模板的正文(已注入各 SKILL.md / AGENTS.md,正文随包留一份供核对)
         "config.yaml", "config.example.yaml", "red_lines.md", "answer_templates/*",
     ),
@@ -96,10 +100,17 @@ COMMON = {
         "schema_infer.py", "search_path.py", "sqlpair.py",
         "spillnote.py", "sqlnotfound.py", "sqlqualify.py", "sqlrefs.py", "sysdict.py", "sysobjects.py",
         "syssql.py", "timeline.py", "timewin.py", "windata.py",
+        "role_settings.py", "proc_next_steps.py",
         "triage/__init__.py", "triage/assessment.py", "triage/budget.py", "triage/candidates.py", "triage/changes.py", "triage/compare.py", "triage/detail.py", "triage/dispatch.py",
         "triage/history.py", "triage/knowledge.py", "triage/lock_chain.py", "triage/pack.py", "triage/sql_delta.py", "triage/summary.py", "triage/time_model.py",
+        "triage/compound.py", "triage/cpu_rank.py", "triage/replication.py", "triage/running_sql.py",
+        "triage/runtime_plan.py", "triage/waiter_digest.py", "triage/reltime.py", "triage/winprobe.py", "triage/winsnap.py",
+        "triage/potential.py", "triage/nextrec.py", "triage/normal_metrics.py",
         "evidence/__init__.py", "evidence/action_policy.py", "evidence/deferred.py", "evidence/gate.py", "evidence/grounding.py", "evidence/kb_policy.py", "evidence/ledger.py", "evidence/lock_scope.py", "evidence/pack.py",
         "evidence/peer_review.py", "evidence/public_answer.py", "evidence/renderer.py", "evidence/schema.py", "evidence/corrections.py", "evidence/submission.py",
+        "evidence/relayed_facts.py", "evidence/skillrec.py",
+        # 技能实测记进台账(v1.6.1,diagnose.py record):各技能一个解析器,整个目录归诊断包
+        "skillrecord/*",
         "memory/__init__.py", "memory/exemptions.py", "memory/store.py",
         # 交互耗时报告(v1.4.14):运维在终端里运行,不是技能(模型看不到)
         "timing/__init__.py", "timing/analysis.py", "timing/cli.py", "timing/grmplog.py", "timing/mask.py",
@@ -111,7 +122,7 @@ COMMON = {
         "grmp/serialize.py", "grmp/settings.py", "grmp/signing.py", "grmp/sm2.py", "grmp/sm3.py", "grmp/stale.py",
         "grmp/statement.py", "grmp/timing.py", "grmp/userid.py", "grmp/values.py",
         "env_profile/__init__.py", "env_profile/collector.py", "env_profile/expectations.py",
-        "env_profile/parsers.py", "env_profile/schema.py", "env_profile/store.py",
+        "env_profile/parsers.py", "env_profile/schema.py", "env_profile/store.py", "env_profile/apps.py",
     ),
     "kbimport": (
         "kb/docset_pack.py", "kb/imgconv.py", "kb/ingest.py", "kb/initstd.py", "kb/pdfpages.py",
@@ -179,7 +190,7 @@ ENV = {
     "GRMP_SIGN_FORMAT": (("diag",), "否", "签名格式:raw(默认)/ der"),
     "GRMP_SIGN_ENCODING": (("diag",), "否", "签名编码:hex(默认)/ base64"),
     "GRMP_SIGN_PAYLOAD": (("diag",), "否", "签名原文的拼法(按中间件约定)"),
-    "GRMP_SIGN_USER_ID": (("diag",), "否", "SM2 签名 userId(国标默认值;行方用什么要问清)"),
+    "GRMP_SIGN_USER_ID": (("diag",), "否", "SM2 签名 userId(国标默认值;本行用什么要问清)"),
     "GRMP_USER_ID_HEADER": (("diag",), "否", "调用人工号放进哪个请求头"),
     "GRMP_USER_ID_PARAM": (("diag",), "否", "调用人工号放进哪个报文键"),
     "G_EXPORT_DIR": (("diag",), "否", "慢 SQL 导出文件的目录"),
@@ -193,7 +204,7 @@ ENV = {
     "KB_CLIP_RECEIVER": (("kbimport",), "否", "设为 1 表示本环境有剪藏接收服务(容器部署由平台设置)"),
 }
 
-# 根规范(行方 3 份规范文档)的约定:不在交付包里,随镜像发布
+# 根规范(本行 3 份规范文档)的约定:不在交付包里,随镜像发布
 ROOTSPEC = ("根提示词按「本行知识库 → 根规范 → 模型自带知识」的顺序检索。根规范放在 `$GSDB_ROOTSPEC_HOME/docs/`,"
             "用 `$GSDB_ROOTSPEC_HOME/search_docs.py` 检索(md / txt / docx;装了 pdftotext 时也搜 pdf;只读、不联网)。"
             "部署时把本包的 `rootspec/search_docs.py` 放到 `$GSDB_ROOTSPEC_HOME/` 下;行内正式规范由行内放进 `$GSDB_ROOTSPEC_HOME/docs/`,"

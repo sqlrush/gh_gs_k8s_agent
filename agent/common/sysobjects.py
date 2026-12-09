@@ -7,7 +7,7 @@ GaussDB/openGauss 自带的一律忽略。系统对象的结构与访问路径�
 
 名单从真实实例取,不是拍脑袋:
     select nspname, oid from pg_namespace where oid < 16384
-在 og5(openGauss-lite 5.0.3)与 og7(7.0.0-RC1)各取一遍求并集,再补上商用 GaussDB
+在 openGauss 5.0.3(openGauss-lite 5.0.3)与 openGauss 7.0.0(7.0.0-RC1)各取一遍求并集,再补上商用 GaussDB
 才有的几个。两个版本 information_schema 的 oid 不同(13728 / 14975),所以 oid 本身
 不能写死,但「< 16384 = 初始化时就有」这条界线两边都成立。
 
@@ -15,7 +15,7 @@ GaussDB/openGauss 自带的一律忽略。系统对象的结构与访问路径�
 ① `public` 的 oid 是 2200,也小于 16384,但它正是用户建对象的地方 —— 一刀切会把
    用户的东西全忽略,而且是静默忽略,用户只看到「按策略跳过」。
 ② proctune 拿到的是中间件已注册脚本返回的 `nspname`,报文里**没有 oid**;要用 oid
-   就得改脚本让行方重新登记,代价远大于收益。
+   就得改脚本让本行重新登记,代价远大于收益。
 
 判定**保守**:拿不准一律当用户对象。误放行只是多出一份无害的分析;误拦截会吞掉
 用户真实的调优请求,而且用户很难意识到发生了什么。
@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-# og5 ∪ og7 实测(oid < 16384,不含 public)+ 商用 GaussDB 才有的几个。
+# openGauss 5.0.3 ∪ openGauss 7.0.0 实测(oid < 16384,不含 public)+ 商用 GaussDB 才有的几个。
 # 改这张表前先在目标实例上跑一遍上面那句 SQL,别凭印象加减。
 SYSTEM_SCHEMAS = frozenset({
     # 两个测试实例上实测存在的

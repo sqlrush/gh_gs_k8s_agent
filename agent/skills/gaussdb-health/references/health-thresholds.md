@@ -20,7 +20,10 @@
 | 活跃会话数 | > 20 | > 50 | — | `ACTIVE_HIGH` |
 | 活跃集中度（top SQL 占真实客户端活跃，且 ≥5） | > 60% | — | — | `ACTIVE_SQL_HOT` |
 | 复制 replay 延迟 | > 16MB | > 64MB | — | `REPL_LAG` |
+| 复制发送段（主库当前 − 已发送） | > 16MB | > 64MB | — | `REPL_SEND_LAG` |
 | 备库状态非 Streaming | — | 非 Streaming | — | `REPL_NOT_STREAMING` |
+| 本节点（备库）未回放（已接收 − 已回放） | > 16MB | > 64MB | — | `STANDBY_REPLAY_LAG` |
+| 本节点（备库）没有 WAL 接收线程（DCF 模式不判） | — | 未运行 | — | `STANDBY_NO_RECEIVER` |
 | 无用索引体积（idx_scan=0） | > 10MB | — | — | `INDEX_UNUSED` |
 | 失效索引 | — | > 0 | — | `INDEX_INVALID` |
 | 统计陈旧（pg_stats 无统计列 / 冻结页数为 0 / 冻结与实时页数偏离 > 10%；候选：冻结行数 > 1 万或实时页数 > 128 页） | 命中 | — | — | `STALE_STATS` |

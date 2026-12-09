@@ -15,7 +15,7 @@
 # 时间差一律 date_part('epoch', clock_timestamp() - 列)(v1.4.14):本脚本切到业务库执行,业务库可能是 M 兼容模式
 # (dbcompatibility='M')—— 那里 now() 返回 datetime,与 timestamptz 列相减后 EXTRACT(EPOCH …) 的结果
 # 类型 GaussDB JDBC 驱动不认识,整条报 un support type(2026-11-16 现场反馈与实测)。clock_timestamp() 两种
-# 兼容模式下都返回 timestamptz,date_part 返回 double precision,A 兼容(postgres 库、og5)下结果与原写法一致。
+# 兼容模式下都返回 timestamptz,date_part 返回 double precision,A 兼容(postgres 库、openGauss 5.0.3)下结果与原写法一致。
 # 守卫测试 test_registry_m_compat_units.py:业务库脚本不许再出现 now()。
 # 输出类型(v1.5.2,2026-11-25 现场反馈):业务库可能是 M 兼容模式,中间件按 JDBC 类型映射取值再转成文字,布尔列在那里
 #   变成 Java 字节数组 [B@…、原值丢失。输出列一律收口到《M-Compatibility 开发指南》JDBC 映射表里取出来就是文字 / 整数 /

@@ -14,10 +14,13 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import argparse
 import pathlib
 import re
-import sys
 from typing import Any, List, Optional, Tuple
 
 import yaml
@@ -362,7 +365,7 @@ _TEMPLATE_META = {
                  "metric_source": "<哪个技能 / 视图>", "window": "<采样窗口>", "value_kind": "差值"},
     "product": {"product": "GaussDB 集中式", "versions": "<版本范围,如 505.*>", "deployment": "<部署形态>"},
     "wiki": {"verification": "未验证", "as_of": "<YYYY-MM>"},
-    "profile": {"system": "<系统简称>", "aliases": ["<连接别名,如 og5>"], "product": "GaussDB 集中式",
+    "profile": {"system": "<系统简称>", "aliases": ["<连接别名,如 db01>"], "product": "GaussDB 集中式",
                 "version": "<如 505.2.0>", "deployment": "<如 一主两备>"},
 }
 
@@ -454,7 +457,3 @@ def add_subcommands(sub: "argparse._SubParsersAction") -> None:
     p = sub.add_parser("template", help="新条目的骨架(导入时照着写,再 kb.py add)")
     p.add_argument("type", choices=sorted(kbtypes.TYPED))
     p.set_defaults(func=cmd_template)
-
-
-if __name__ == "__main__":                              # pragma: no cover  只经 kb.py 调用
-    sys.exit("请通过 kb.py 调用")

@@ -4,6 +4,10 @@ Vendored per-skill: produces stable section headings that SKILL.md references.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import math
 
 
@@ -68,7 +72,7 @@ def bar(pct: float, width: int = BAR_WIDTH) -> str:
         v = 0.0
     # NaN 要单独挡:它和任何数比较都是 False,夹取那两行放不住它,
     # 到 round() 才抛 ValueError —— 一个格式问题把整份报告弄挂。
-    # 用 math.isnan 而不是 `v != v`:行方的代码扫描(SonarQube S1764)会把自比较报成缺陷,
+    # 用 math.isnan 而不是 `v != v`:本行的代码扫描(SonarQube S1764)会把自比较报成缺陷,
     # 这条已经被 tests/test_code_scan_gate_units.py 钉住了。
     if math.isnan(v):
         v = 0.0

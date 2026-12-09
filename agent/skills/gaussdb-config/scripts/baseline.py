@@ -7,8 +7,8 @@
 所以只收三类**客观上就是错的**情形：
 
   ① **自相矛盾**：两个参数放在一起必然有一个不生效，或互相打架。
-     例：`archive_mode=on` 但归档目标空着 —— 归档必然失败；
-         `max_connections` 超过线程池大小 —— 多出来的那部分永远用不上。
+     例：`archive_mode=on` 但归档目标空着 —— 归档必然失败。
+     (`max_connections` 大于线程池大小不算:线程池里空闲会话不占工作线程,见 audit.py。)
   ② **会静默丢数据/丢可观测性**：`fsync=off`、`zero_damaged_pages=on`、
      `logging_collector=off` 这类，与机器规格无关，开了就是错。
   ③ **按本实例自己的预算**算出来的超卖：用 `max_process_memory`(openGauss
@@ -18,6 +18,10 @@
 "建议调到 X" 一律不写 —— 这正是本仓库其他 skill 一直守的那条线。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 from typing import Dict, NamedTuple, Optional
 

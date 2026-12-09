@@ -4,8 +4,8 @@
 
   · 同步提交无同步备 —— 主库提交会一直等下去，写入全部挂住；
   · 复制槽未活跃/落后 —— 本次保留量可测，持续写入且保留位置不动时可能进一步增长；
-  · 线程池用满     —— 新请求排队，现场表现「库没响应」，而连接数看着离
-                      max_connections 还很远，连接维度一片绿；
+  · 线程池用满     —— 活跃会话逼近池大小后新请求排队，现场表现「库没响应」，
+                      而连接数看着离 max_connections 还很远，连接维度一片绿；
   · 库/表空间占用  —— 只是占用量，**不是**「盘快满了」。
 
 **其中最该钉死的是「单机库上不许乱报同步提交」。** og5 实测
@@ -207,35 +207,44 @@ def test_unregistered_slot_script_is_silent():
 
 # ================================================================ 线程池
 
-def _conn(runner):
+def _conn(runner, active):
     d = DimResult(dimension=DIM_CONN, available=True, headers=[])
-    C._thread_pool(runner, _th(), d)
+    C._thread_pool(runner, _th(), d, active)
     return d
 
 
+def _pool(attr="800, 2, (nobind)", sessions=900, enabled="on"):
+    return _Runner(**{"health.thread_pool": _kv(
+        enable_thread_pool=enabled, thread_pool_attr=attr,
+        max_connections="1000", real_sessions=sessions)})
+
+
+def test_the_numerator_is_active_sessions_not_all_sessions():
+    """线程池模式下一个工作线程轮流服务多个会话，空闲会话不占线程。
+    分子拿全部会话会长期误报（1.6.0：478 个会话、112 个线程报 427%）。"""
+    d = _conn(_pool(attr="112, 4", sessions=478), active=40)
+    assert d.findings == []
+    assert any("活跃 40/112" in str(row) and "会话共 478" in str(row) for row in d.rows)
+
+
 def test_the_denominator_is_the_pool_size_not_max_connections():
-    """**og5 实测**：max_connections=1000、thread_pool_attr='800, 2, (nobind)'。
-    先碰到的是 800。用 1000 做分母，占比会偏低 20%，刚好可能跨过告警线。"""
-    r = _Runner(**{"health.thread_pool": _kv(
-        enable_thread_pool="on", thread_pool_attr="800, 2, (nobind)",
-        max_connections="1000", real_sessions=700)})
-    d = _conn(r)
+    """用 max_connections=1000 做分母，占比会偏低 20%，刚好可能跨过告警线。"""
+    d = _conn(_pool(sessions=950), active=700)
     assert [f.code for f in d.findings] == ["THREAD_POOL_HIGH"]
     assert "700/800" in d.findings[0].value       # 87.5%，不是 70%
 
 
 def test_a_pool_well_under_the_line_is_not_reported():
-    r = _Runner(**{"health.thread_pool": _kv(
-        enable_thread_pool="on", thread_pool_attr="800, 2, (nobind)",
-        max_connections="1000", real_sessions=12)})     # og5 实测 12/800
-    assert _conn(r).findings == []
+    assert _conn(_pool(sessions=51), active=12).findings == []
+
+
+def test_many_idle_sessions_alone_never_raise_the_finding():
+    """会话数超过池大小是线程池的常态，只要同时在执行的不多就不报。"""
+    assert _conn(_pool(sessions=5000), active=10).findings == []
 
 
 def test_a_pool_that_is_off_says_so_and_judges_nothing():
-    r = _Runner(**{"health.thread_pool": _kv(
-        enable_thread_pool="off", thread_pool_attr="", max_connections="1000",
-        real_sessions=900)})
-    d = _conn(r)
+    d = _conn(_pool(attr="", enabled="off"), active=900)
     assert d.findings == []
     assert any("未开启" in str(row) for row in d.rows)
 
@@ -244,10 +253,7 @@ def test_a_pool_that_is_off_says_so_and_judges_nothing():
 def test_an_unparsable_pool_size_judges_nothing_and_says_why(attr):
     """解析不出池大小就不判 —— **绝不能拿 max_connections 顶上去当分母**，
     那个分母是错的，算出来的占比看着正常却毫无意义。"""
-    r = _Runner(**{"health.thread_pool": _kv(
-        enable_thread_pool="on", thread_pool_attr=attr,
-        max_connections="1000", real_sessions=900)})
-    d = _conn(r)
+    d = _conn(_pool(attr=attr), active=900)
     assert d.findings == []
     assert any("解析不出来" in str(row) for row in d.rows)
 
@@ -260,20 +266,21 @@ def test_pool_size_parsing(attr, size):
 
 def test_the_pool_evidence_explains_the_green_connection_dimension():
     """这条发现的价值就在于解释「为什么连接数看着没问题，库却没响应」。"""
-    r = _Runner(**{"health.thread_pool": _kv(
-        enable_thread_pool="on", thread_pool_attr="800, 2, (nobind)",
-        max_connections="1000", real_sessions=780)})
-    ev = _conn(r).findings[0].evidence
-    assert "排队" in ev and "max_connections" in ev
+    ev = _conn(_pool(sessions=820), active=780).findings[0].evidence
+    assert "排队" in ev and "max_connections" in ev and "空闲会话不占工作线程" in ev
 
 
-def test_the_real_session_count_comes_from_the_script_not_a_guess():
-    """脚本里用 `sessionid <> 0` 过滤掉线程池的空闲工作线程（faultlab 踩过：
-    不过滤会把 12 个真实会话报成几十个）。这里只验占比用的就是那个数。"""
-    r = _Runner(**{"health.thread_pool": _kv(
-        enable_thread_pool="on", thread_pool_attr="100, 2", max_connections="1000",
-        real_sessions=86)})
-    assert "86/100" in _conn(r).findings[0].value
+def test_collect_conn_feeds_the_active_count_into_the_pool_check():
+    """collect_conn 数出的 active（sessionid<>0）就是线程池占比的分子。"""
+    runner = _Runner(**{
+        "health.conn_states": [{"state": "active", "cnt": "86"}, {"state": "idle", "cnt": "392"}],
+        "health.conn_concentration": [],
+        "health.thread_pool": _kv(enable_thread_pool="on", thread_pool_attr="100, 2",
+                                  max_connections="1000", real_sessions=478),
+    })
+    d = C.collect_conn(runner, _th(), 10)
+    pool = [f for f in d.findings if f.code == "THREAD_POOL_HIGH"]
+    assert len(pool) == 1 and "86/100" in pool[0].value
 
 
 # ================================================================ 占用量

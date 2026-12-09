@@ -38,6 +38,12 @@ def _f(code, sql_id=""):
     return Finding("Top SQL", code, Severity.WARN, "m", "v", "t", "e", sql_id=sql_id)
 
 
+def _skew(wait_class, pct=86):
+    """等待类倾斜的发现:value 是「<等待类> <占比>%」,与 collectors.collect_waits 一致。"""
+    return Finding("Wait Events / Classes", "WDR_WAIT_CLASS_SKEW", Severity.WARN, "等待类倾斜",
+                   "%s %d%%" % (wait_class, pct), ">60%", "e")
+
+
 _W = Window(begin_id=2981, end_id=2987, begin_ts="2026-10-17 10:46:29",
             end_ts="2026-10-17 11:06:30")
 
@@ -53,18 +59,19 @@ def test_the_wait_findings_look_back_at_this_windows_time():
     **命令必须带本次窗口的时间**:不带窗口的检查跑出来是「现在」,而报告分析的是另一段时间(第一版的实打实的 bug)。
     2026-12-01 v1.5.5:时段回看改为只读落表的 gs_asp(生产禁查 ASP 内存视图),两条锁类发现照旧发命令,
     说明里写明最近还没落表的那段看不到。"""
-    for code in ("WDR_WAIT_CLASS_SKEW", "WDR_DBTIME_WAIT_HEAVY"):
-        steps = F.plan([_f(code)], _W)
+    for f in (_skew("LOCK_EVENT"), _f("WDR_DBTIME_WAIT_HEAVY")):        # 等待类倾斜只在锁类时发 lockwait
+        code = f.code
+        steps = F.plan([f], _W)
         assert not any("waitevent" in c for c in _cmds(steps))
         cmd = next(c for c in _cmds(steps) if "lockwait" in c)
         assert "--from '2026-10-17 10:46'" in cmd and "--to '2026-10-17 11:06'" in cmd, code
         why = next(s.why for s in steps if "lockwait" in s.cmd)
         assert "CPU 近零而耗时高" in why and "还没落表的那段看不到" in why, code
-    assert F.look_instead_notes([_f("WDR_WAIT_CLASS_SKEW"), _f("WDR_DBTIME_WAIT_HEAVY")]) == []
+    assert F.look_instead_notes([_skew("LOCK_EVENT"), _f("WDR_DBTIME_WAIT_HEAVY")]) == []
 
 
 def test_the_lock_lookback_block_reads_as_steps_for_the_agent():
-    out = F.render_plan(F.plan([_f("WDR_WAIT_CLASS_SKEW"), _f("WDR_DBTIME_WAIT_HEAVY")], _W), 10.0)
+    out = F.render_plan(F.plan([_skew("LOCK_EVENT"), _f("WDR_DBTIME_WAIT_HEAVY")], _W), 10.0)
     assert out.startswith(F.BLOCK_TITLE + "\n")
     assert out.count("lockwait.py --from '2026-10-17 10:46' --to '2026-10-17 11:06'") == 1, "同一条命令只发一次"
     assert "给你执行" not in out
@@ -73,7 +80,7 @@ def test_the_lock_lookback_block_reads_as_steps_for_the_agent():
 
 def test_a_window_without_times_drops_the_command_instead_of_guessing():
     """填不出窗口时间就不发 —— 不带窗口的回看会给出另一段时间的答案。"""
-    steps = F.plan([_f("WDR_WAIT_CLASS_SKEW")], Window())
+    steps = F.plan([_skew("LOCK_EVENT")], Window())
     assert not any("lockwait" in c for c in _cmds(steps))
 
 
@@ -259,3 +266,120 @@ def test_the_deadlock_note_asks_for_the_log_and_names_the_parser():
     """用户贴回日志段之后要有地方接 —— 去处里点名 lockwait 的日志解析,不只是「去日志里看」。"""
     note = F.manual_notes([_f("WDR_DEADLOCK")])[0]
     assert "贴回对话里" in note and "--deadlock-log -" in note and "不连库" in note
+
+
+# ------------------------------------- 等待类倾斜按倾斜的类给下一步(2026-12-08 v1.6.1)
+# 原来不管哪类都发 lockwait:回放 SQL-3 倾斜的是磁盘 IO(48%,DataFileRead),也被引去查锁。
+
+_TOP_HEADERS = ["sql_id", "calls", "elapsed_s", "cpu_s", "spill_MB", "物理读(块)", "占DB time%", "query"]
+_TOP_ROWS = [["1736620984", "182364", "11179.11", "731.28", "0.00", "13682793", "6.46", "SELECT …"],
+             ["2240718853", "3521433", "4824.36", "2500.22", "0.00", "281715", "2.79", "SELECT …"],
+             ["3307719264", "6", "1281.00", "451.94", "0.00", "156904182", "0.74", "〔榜外·物理读冠军〕SELECT …"]]
+
+
+def _lock_cmds(cmds):
+    return [c for c in cmds if "lockwait" in c]
+
+
+@pytest.mark.parametrize("cls", ["LOCK_EVENT", "LOCK", "lock_event"])
+def test_lock_skew_still_looks_back_at_who_held_the_lock(cls):
+    cmds = _cmds(F.plan([_skew(cls)], _W, _TOP_HEADERS, _TOP_ROWS))
+    assert _lock_cmds(cmds) == ["python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py "
+                                "--from '2026-10-17 10:46' --to '2026-10-17 11:06'"]
+
+
+def test_io_skew_drills_into_the_physical_read_champion_not_locks():
+    steps = F.plan([_skew("IO_EVENT", 48)], _W, _TOP_HEADERS, _TOP_ROWS)
+    cmds = _cmds(steps)
+    assert not _lock_cmds(cmds), "磁盘 IO 倾斜不该引去查锁"
+    assert "python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py 3307719264" in cmds   # 物理读冠军,不是耗时第一
+    why = next(s.why for s in steps if s.code == "WDR_WAIT_CLASS_SKEW")
+    assert "物理读冠军" in why and "不用查锁" in why
+    assert F.look_instead_notes([_skew("IO_EVENT", 48)]) == []
+
+
+def test_io_skew_without_a_read_column_falls_back_to_the_window_ranking():
+    rows = [r[:5] + ["未采到"] + r[6:] for r in _TOP_ROWS]
+    cmds = _cmds(F.plan([_skew("IO_EVENT", 48)], _W, _TOP_HEADERS, rows))
+    assert not _lock_cmds(cmds) and not any("sqltune" in c for c in cmds)
+    assert ("python3 $GSDB_SKILLS_DIR/gaussdb-topsql/scripts/topsql.py --by time "
+            "--from '2026-10-17 10:46' --to '2026-10-17 11:06'") in cmds
+
+
+def test_lwlock_skew_ranks_the_waiting_statements_in_the_same_window():
+    steps = F.plan([_skew("LWLOCK_EVENT", 55)], _W, _TOP_HEADERS, _TOP_ROWS)
+    cmds = _cmds(steps)
+    assert not _lock_cmds(cmds)
+    assert any("topsql.py --by time --from '2026-10-17 10:46' --to '2026-10-17 11:06'" in c for c in cmds)
+    assert "不是行锁 / 表锁" in next(s.why for s in steps if s.code == "WDR_WAIT_CLASS_SKEW")
+
+
+def _blank_skew():
+    return Finding("Wait Events / Classes", "WDR_WAIT_CLASS_SKEW", Severity.WARN, "等待类倾斜", "", ">60%", "e")
+
+
+@pytest.mark.parametrize("cls", ["NETWORK_EVENT", "v"])
+def test_other_skew_gets_a_note_and_no_lock_command(cls):
+    f = _skew(cls)
+    steps = F.plan([f], _W, _TOP_HEADERS, _TOP_ROWS)
+    assert not [s for s in steps if s.code == "WDR_WAIT_CLASS_SKEW"]
+    [note] = F.look_instead_notes([f, f])                  # 同一条说明只出一次
+    assert "没有对应的下钻命令" in note and "不发查锁命令" in note and cls in note
+    assert "## 给智能体的下一步" in F.render_plan(steps, 10.0, look=[note])
+
+
+def test_a_skew_without_a_class_neither_drills_nor_claims_it_is_not_locks():
+    f = _blank_skew()
+    assert not [s for s in F.plan([f], _W, _TOP_HEADERS, _TOP_ROWS) if s.code == "WDR_WAIT_CLASS_SKEW"]
+    assert F.look_instead_notes([f]) == []
+    assert F.wait_kind([f]) is None
+
+
+def test_skew_mapping_is_a_constant_table():
+    assert {F.skew_kind(_skew(c)) for c in ("LOCK_EVENT", "IO_EVENT", "LWLOCK_EVENT")} == set(F._SKEW_PLAN)  # noqa: SLF001
+    assert F.skew_kind(_skew("STATUS")) == ""
+
+
+# ------------------------- 「时间主要花在等待上」照同一份报告的等待类倾斜分流(2026-12-08 v1.6.1)
+# 它本身不知道等的是哪一类,原来一律发锁回看;现在复用 _SKEW_PLAN,只有锁类才发 lockwait,与倾斜那条发同一条命令时去重。
+
+_LOCKWAIT_W = ("python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py "
+               "--from '2026-10-17 10:46' --to '2026-10-17 11:06'")
+
+
+def _heavy():
+    return Finding("Load Profile", "WDR_DBTIME_WAIT_HEAVY", Severity.WARN, "CPU 占 DB time", "12%", "<30%", "e")
+
+
+def test_wait_heavy_with_io_skew_drills_reads_once_and_never_locks():
+    steps = F.plan([_heavy(), _skew("IO_EVENT", 77)], _W, _TOP_HEADERS, _TOP_ROWS)
+    cmds = _cmds(steps)
+    assert not _lock_cmds(cmds)
+    sqltune = "python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py 3307719264"
+    assert cmds.count(sqltune) == 1, "与等待类倾斜那条同一条命令,只发一次"
+    step = next(s for s in steps if s.cmd == sqltune)
+    assert step.code == "WDR_DBTIME_WAIT_HEAVY" and step.why.startswith("时间主要花在等待上，不是 CPU 不够；磁盘 IO")
+
+
+def test_wait_heavy_with_lock_skew_sends_one_lockwait():
+    for order in ([_heavy(), _skew("LOCK_EVENT")], [_skew("LOCK_EVENT"), _heavy()]):
+        cmds = _cmds(F.plan(order, _W, _TOP_HEADERS, _TOP_ROWS))
+        assert _lock_cmds(cmds) == [_LOCKWAIT_W]
+
+
+def test_wait_heavy_with_lwlock_or_other_skew_sends_no_lockwait():
+    cmds = _cmds(F.plan([_heavy(), _skew("LWLOCK_EVENT", 55)], _W, _TOP_HEADERS, _TOP_ROWS))
+    assert not _lock_cmds(cmds)
+    assert sum("topsql.py --by time --from '2026-10-17 10:46'" in c for c in cmds) == 1
+    other = [_heavy(), _skew("NETWORK_EVENT", 50)]
+    steps = F.plan(other, _W, _TOP_HEADERS, _TOP_ROWS)
+    assert not [s for s in steps if s.code in ("WDR_DBTIME_WAIT_HEAVY", "WDR_WAIT_CLASS_SKEW")]
+    assert len(F.look_instead_notes(other)) == 1
+
+
+@pytest.mark.parametrize("extra", [[], [_blank_skew()]])
+def test_wait_heavy_without_a_known_class_keeps_lockwait_but_says_to_check_the_waits_first(extra):
+    steps = F.plan([_heavy(), *extra], _W, _TOP_HEADERS, _TOP_ROWS)
+    assert _lock_cmds(_cmds(steps)) == [_LOCKWAIT_W]
+    why = next(s.why for s in steps if s.cmd == _LOCKWAIT_W)
+    assert "等待以哪类为主先看本报告等待事件一节" in why and "是锁类再" in why

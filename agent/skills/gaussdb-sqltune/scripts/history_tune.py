@@ -1,11 +1,15 @@
 """目标库与取数库不同时,按 SQL 历史里的真实执行计划做调优分析。
 
-2026-11-06 行方「部分 SQL 无法调优」:SQL 的表在业务库,中间件按实例 IP 固定连 postgres,现取执行计划找不到对象。
-SQL 历史(statement_history)只在系统库里有数据、覆盖实例上全部库(og5 实测),取数库是 postgres 时正好取得到:
+2026-11-06 本行「部分 SQL 无法调优」:SQL 的表在业务库,中间件按实例 IP 固定连 postgres,现取执行计划找不到对象。
+SQL 历史(statement_history)只在系统库里有数据、覆盖实例上全部库(openGauss 5.0.3 实测),取数库是 postgres 时正好取得到:
 用当时真实执行的计划,加上计划规则(evidence.scan_plan、planrules.root_causes)出一份分析。
 没有现场取计划、没有表与索引统计、索引建议没经过假设索引验证 —— 报告开头写明,不冒充完整调优。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import json
 from types import SimpleNamespace

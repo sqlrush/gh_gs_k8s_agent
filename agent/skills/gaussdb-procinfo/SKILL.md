@@ -39,8 +39,10 @@ metadata:
 
 ## 工作流
 
+`scripts/` 里只有 `procinfo.py` 是入口，其余是它调用的内部模块，直接运行只会报错退出。
+
 1. **选择连接 —— 先登录，不要自己猜连接名。** 本对话里已经登录过就直接用登录输出里的句柄；没登录就调 **gaussdb-login** 一步登录（不要先 `--status`、`--list`）：
-   用户点名了实例别名（如「og5」）就 `python3 {baseDir}/../gaussdb-login/scripts/login.py --alias <别名>`（要看某个业务库的表、执行计划、存储过程再加 `--database <库名>`；Top SQL、慢 SQL、会话、锁、WDR 是整个实例的数据，不用加），给了实例 IP 就 `--ip <实例IP> --database <库名>`；没说是哪个实例才 `--list` 让用户选（`gsql` 模式下 `--list` 列出可选连接让用户挑）。
+   用户点名了实例别名（如「db01」）就 `python3 {baseDir}/../gaussdb-login/scripts/login.py --alias <别名>`（要看某个业务库的表、执行计划、存储过程再加 `--database <库名>`；Top SQL、慢 SQL、会话、锁、WDR 是整个实例的数据，不用加），给了实例 IP 就 `--ip <实例IP> --database <库名>`；没说是哪个实例才 `--list` 让用户选（`gsql` 模式下 `--list` 列出可选连接让用户挑）。
    登录之后本 skill **不需要传 `-c`** —— 省略时自动用登录选定的那条连接；只有要临时换一个库时才显式传 `-c <连接名>`。
    **api 模式下每条命令都要带 `--session <句柄>`**：句柄是 gaussdb-login 在**本对话里**登录成功时输出的那一串（平台也可能按用户注入环境变量 `GSDB_SESSION`）。不带句柄的命令会被拒绝并提示「本对话未登录」——这时让用户先 gaussdb-login 登录，**不要自己挑一个**、不要猜、不要去看会话目录；别人的会话对本对话不可见，换一个对话要重新登录。
    **不要自己去读 config.yaml 挑名字**：不同应用下可能有同名连接，猜错会在另一个库上做诊断，而输出看起来完全正常。口令在 `{baseDir}/../common/credentials/*.enc`，由脚本解密，**你不要去读/解密它**。
@@ -69,13 +71,29 @@ metadata:
 
    产 `## Procedure Source`、`## Structural Findings`、`## Embedded Statements`、`## Runtime Attribution`、`## Key Parameters (GUC)`。
 
-3. 对照源码、结构热点和已采集的逐语句统计，指出关键语句和行号。没有运行时证据时，只能报告代码中看得到的结构，并说明还需要什么才能证实其耗时。需要验证具体优化收益时使用 `gaussdb-proctune`。
+   **`## Runtime Attribution` 写着没有运行时数据时（本脚本不按过程汇总运行时数据，目前都是这样），不要只凭源码结构下结论**，
+   照它给的下一步查过程里各条语句的执行历史。命令都带上本次的 `--session <句柄>`：
+
+   ```bash
+   # 1) 找出过程里单次就慢的语句：过程内每条语句在语句统计里与 CALL 那一行分开记，按 QUERY 与过程源码对上 SQL_ID
+   python3 {baseDir}/../gaussdb-slowsql/scripts/slowsql.py --threshold 1000 --limit 50
+   # 2) 对上的语句逐条看 ## Trend（逐日 / 按小时的平均耗时，哪天开始变慢）与 ## Plan Changes（执行历史里记下的真实计划前后有没有变）
+   python3 {baseDir}/../gaussdb-sqltune/scripts/sqltune.py <sql_id>
+   # 3) 第 1 步对不上（循环里反复执行、单次很快的语句）时：看慢的那次所在时段累计耗时最多的语句，对上后同样做第 2 步；
+   #    那次不在最近 6 小时内的，把 --window 换成 --from / --to 包住那次执行
+   python3 {baseDir}/../gaussdb-topsql/scripts/topsql.py --by time --limit 30 --window 6h
+   ```
+
+   哪条语句的耗时或计划在出问题的那次变了，就把它指给用户：引用 Trend 的前后耗时和 Plan Changes 的前后计划，对上过程源码里的行号；
+   计划变化要找原因时，用 gaussdb-changes 看同一时段的对象变更（新建 / 删除的索引、统计信息）。
+
+3. 对照源码、结构热点和上一步查到的逐语句执行历史，指出关键语句和行号。按上一步也查不到运行时证据时，只能报告代码中看得到的结构，并说明还需要什么才能证实其耗时。需要验证具体优化收益时使用 `gaussdb-proctune`。
 
 ## 规则
 
 - 只诊断，不改写、不验证、不执行过程或任何 DML。
 - 每个观察都引用脚本输出里的某个数字，不编造。
-- 运行时归因不可用时（实例未开 `track_stmt_stat_level`），如实说明并降级为纯静态结构分析。
+- 运行时归因不可用时（实例未开 `track_stmt_stat_level`），如实说明，并按第 2 步给的下一步用 slowsql / topsql 找出过程里的语句、用 sqltune 看它们的 `## Trend` 与 `## Plan Changes`；查到实测数据就以实测为准，查不到才降级为纯静态结构分析。
 - 先说人话，再补术语。先解释“这段在干什么、为什么慢”，再补 `loop_sql`、`per_row_dml`、`dynamic_sql` 这些标签。
 - 不要只说“有热点”，要指出热点和慢之间的关系。比如不是只写“发现 loop_sql”，而是写“在循环里每次都单独查一次表，调用次数一多就会把总耗时抬高”。
 - 不要越权承诺收益。`procinfo` 只能说明“哪里像问题、为什么像问题、建议下一步查什么”；“改了后提升多少”要交给 `gaussdb-proctune`。

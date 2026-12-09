@@ -9,7 +9,7 @@ metadata:
   name: gateway-config
   namespace: gaussdb-agent
 data:
-  USER_IMAGE_TAG: "agent-v1.6.0-oc1.18.27"
+  USER_IMAGE_TAG: "agent-v1.6.1-oc1.18.27"
   # 用户 Pod 镜像的仓库前缀,与网关、前端镜像推在同一个仓库时填同一个前缀,例如 registry.example/gaussdb-agent
   # (网关据此建 registry.example/gaussdb-agent/gaussdb-agent-runtime:<USER_IMAGE_TAG>)。
   # 留空 = 不带前缀,只适用于镜像直接载在每个节点上的环境(kind load / docker load)。
@@ -19,7 +19,7 @@ data:
   # 大盘前端的 Service 名(/dash/* 代理到它)。没部署前端镜像时这条路回 502,不影响对话与报告。
   FRONTEND_SERVICE: "frontend"
 
-  # 上游 SSO / WAF 把工号放在哪个请求头里。按客户实际填。
+  # 上游 SSO / WAF 把工号放在哪个请求头里。按本行实际填。
   USER_HEADER: "X-Agent-User"
   # 角色/组,逗号分隔。另外工号登记在 ConfigMap agent-roles(kb-admins)里的人也算知识库管理员,
   # SSO 不传角色时就用那张表;两者满足一个即可。

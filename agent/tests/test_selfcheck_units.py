@@ -202,7 +202,7 @@ def test_a_switch_that_did_not_happen_is_a_failure(monkeypatch, tmp_path, capsys
 def test_an_old_whitelist_explains_how_to_get_the_switch(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(sys.modules[__name__], "CONN", replace(CONN, route_db=""))     # 旧白名单:登录时切不过去
     rc, out = _run(monkeypatch, tmp_path, _Runner(Registry().names(), dbname=()), capsys)
-    assert "行方白名单还没有带 dbName 的脚本" in out and "--database <业务库>" in out
+    assert "本行白名单还没有带 dbName 的脚本" in out and "--database <业务库>" in out
 
 
 def test_marks_that_differ_from_this_version_are_listed(monkeypatch, tmp_path, capsys):

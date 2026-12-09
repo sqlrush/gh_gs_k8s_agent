@@ -1,6 +1,10 @@
 """环境深挖与账号权限白名单查询封装(单项失败自动降级)。"""
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from typing import Any, Dict, Optional, Tuple
 
 from common.grmp.safe_call import SafeResult, safe_run
@@ -51,6 +55,8 @@ def fetch_top_tables(runner: Any, limit: int = 20) -> SafeResult:
 
 
 def fetch_app_connections(runner: Any, limit: int = 50) -> SafeResult:
+    """连接分布。v1.6.1 起每组多 oldest_conn_sec / newest_conn_sec / max_idle_sec 三列(连接建立时间与空闲时长);
+    旧白名单取回的行没有这三列,解析与展示统一走 common.env_profile.apps(缺列解析成 None 并写明是旧正文)。"""
     return safe_run(runner, APP_CONNECTIONS, {"limit": int(limit)})
 
 

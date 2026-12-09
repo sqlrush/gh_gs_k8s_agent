@@ -12,6 +12,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import argparse
 import difflib
 import json
@@ -357,7 +361,7 @@ def review_candidates(kb: pathlib.Path, slug: str, candidates: List[Dict[str, An
         if str(case.get("conclusion") or "") not in kbcases.CONCLUSION_CONFIDENCE:
             errors.append(f"候选 {item_id}:conclusion 必须是 已确认/推测/待验证")
         # 材料经 gaussdb-kb-init 标准化过的:候选与标准化文档说法不一,当场点名。
-        # 静默采用候选那一版,知识库与交给行方的标准化文档就此分叉,而两边都还「看起来正常」。
+        # 静默采用候选那一版,知识库与交给本行的标准化文档就此分叉,而两边都还「看起来正常」。
         for fld, settled in _settled_fields(item_path).items():
             got = str(case.get(fld) or "").strip()
             if got and got != settled:

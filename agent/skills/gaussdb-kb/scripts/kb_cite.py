@@ -16,6 +16,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import argparse
 import json
 import pathlib
@@ -65,8 +69,8 @@ def extract_ids(text: str) -> List[Tuple[str, str]]:
 
 
 def _rules_api():
-    """条款文件的读取与 status 判定。两个仓库共用这一份 kb_cite,而函数放的地方不同:
-    容器线(gh_agent_k8s)在 common/kb/rulesfile.py,gh_skill 在同目录 kb.py。
+    """条款文件的读取与 status 判定。两条代码线共用这一份 kb_cite,而函数放的地方不同:
+    容器线在 common/kb/rulesfile.py,单独的技能线在同目录 kb.py。
 
     2026-10-26 测试环境:WDR 渲染时核对引用编号(skills/gaussdb-wdr/scripts/kbrefs.py)走到这里,
     `import kb` 拿到的是容器线查询侧的 kb.py —— 那一份没有 load_rule_file,渲染直接崩了。先找 rulesfile。
@@ -74,7 +78,7 @@ def _rules_api():
     try:
         from common.kb import rulesfile as api        # 容器线
     except ImportError:
-        import kb as api                              # gh_skill:同目录 kb.py
+        import kb as api                              # 单独的技能线:同目录 kb.py
     return api
 
 

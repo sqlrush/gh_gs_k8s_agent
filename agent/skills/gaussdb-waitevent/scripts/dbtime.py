@@ -12,7 +12,7 @@
        ├ DATA_IO_TIME
        └ NET_SEND_TIME
 
-`tools/probe_dbtime_containment.py` 用 5 个真实快照窗口（og5 / openGauss-lite
+`tools/probe_dbtime_containment.py` 用 5 个真实快照窗口（openGauss 5.0.3 / openGauss-lite
 5.0.3，快照 1508–1513）实测过这棵树成立所需的两条包含关系，结论记在那份
 docstring 里，不重测：
 
@@ -75,10 +75,14 @@ DATA_IO_TIME 可能是各执行线程（含并行 worker）的累加耗时，而
 2. **口径不同。** 等待事件统计包含后台线程（WAL 写入、刷盘……）的等待，DB time 只算前台
    会话。CPU 加上某一类等待已经超过 DB time，就说明那类等待里混着后台线程，它「占 DB time
    多少」这个数自相矛盾、不可信 —— 这一类不判，并在报告里明说（`gate().contradictory`）。
-   锁等待（LOCK_EVENT）只由前台会话产生，正常情况下过得了这道闸；og5 故障窗口里
+   锁等待（LOCK_EVENT）只由前台会话产生，正常情况下过得了这道闸；openGauss 5.0.3 故障窗口里
    CPU 14.9% + LOCK 65.4% 合计 80%，照判不误。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 from dataclasses import dataclass, field
 from typing import Optional

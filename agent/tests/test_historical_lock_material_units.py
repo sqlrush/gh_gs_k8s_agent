@@ -19,7 +19,7 @@ def test_historical_lock_gap_survives_render_when_other_history_exists(tmp_path,
                      "--query", "几分钟前有一阵业务卡了半分钟，现在已经恢复，查查当时谁挡了谁",
                      "--kb", str(tmp_path / "kb")]) == 0
     out = capsys.readouterr().out
-    judgment = json.loads(out.splitlines()[-1])
+    judgment = json.loads(out.splitlines()[-2])
     assert judgment["status"] == "inconclusive" and "gs_asp" in judgment["inconclusive"]["confirmed_so_far"]
     path = tmp_path / "judgment.json"
     path.write_text(json.dumps(judgment))

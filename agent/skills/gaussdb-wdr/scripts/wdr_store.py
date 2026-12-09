@@ -1,4 +1,4 @@
-"""WDR 证据包存盘:collect 自己存,render 按路径读(2026-12-01 v1.5.5,Harbor 试跑缺陷 A)。
+"""WDR 证据包存盘:collect 自己存,render 按路径读(2026-12-01 v1.5.5,评测试跑发现)。
 
 **为什么脚本自己存。** 原来的流程是模型 `collect --format json > /tmp/wdr_ev.json`,再自己写 /tmp/wdr_interp.json,
 最后 render 读这两个文件。生产环境的诊断容器禁止 shell 重定向写文件(命令白名单的 `*>*` 规则),也禁止 edit / write
@@ -11,6 +11,10 @@ render 的确切命令;判断(interp)由 render 从标准输入读(`--interp - <
 文件名带时间戳与快照号,每个实例只留最近 KEEP_PER_INSTANCE 份。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import json
 import os

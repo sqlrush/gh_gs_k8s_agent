@@ -240,14 +240,22 @@ def test_the_gate_infers_where_the_whitelist_stopped_from_its_contents(tmp_path,
     sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261111)
     assert sh["suggest"] == ["scripts-delta-20261112.sql", "scripts-delta-20261116.sql", "scripts-delta-20261119.sql",
                              "scripts-delta-20261123.sql", "scripts-delta-20261125.sql", "scripts-delta-20261201.sql",
-                             "scripts-delta-20261204.sql"]
+                             "scripts-delta-20261204.sql", "scripts-delta-20261208.sql"]
 
 
 def test_a_whitelist_one_delta_behind_gets_only_that_delta(tmp_path, monkeypatch):
-    def stopped_at_20261201(regs, deltas):          # v1.6.0:最新一份是 20261204,停在 20261201 只差这一份
-        regs.pop("env.version_probe")               # 20261204 新增的,没导
+    def stopped_at_20261204(regs, deltas):          # v1.6.1:最新一份是 20261208,停在 20261204 只差这一份
+        d1204 = next(d for d in deltas if d["file"] == "scripts-delta-20261204.sql")
+        regs["env.top_tables"][1] = d1204["added"]["env.top_tables"]       # 正文停在 20261204 那一版
+    sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261204)
+    assert sh["suggest"] == ["scripts-delta-20261208.sql"]
+
+
+def test_a_whitelist_two_deltas_behind_gets_both_in_order(tmp_path, monkeypatch):
+    def stopped_at_20261201(regs, deltas):          # 还停在 20261201:20261204 新增的没导,20261208 也得接着导
+        regs.pop("env.version_probe")
     sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261201)
-    assert sh["suggest"] == ["scripts-delta-20261204.sql"]
+    assert sh["suggest"] == ["scripts-delta-20261204.sql", "scripts-delta-20261208.sql"]
 
 
 def test_a_body_no_delta_explains_asks_for_the_export_instead_of_guessing(tmp_path, monkeypatch):

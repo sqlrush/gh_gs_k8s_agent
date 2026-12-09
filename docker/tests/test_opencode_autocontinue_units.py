@@ -103,7 +103,7 @@ await tool("fixture_probe")
 await assert.rejects(tool("fixture_probe"), /步数上限/)
 await tool("fixture_probe", "parent")
 await idle()
-session.get = async () => ({data: {time: {created: created - 26000}}})
+session.get = async () => ({data: {time: {created: created - 61000}}})
 await assert.rejects(send(), /截止时间/)
 session.get = async () => ({data: {time: {created}}})
 session.messages = async () => ({error: {message: "fixture"}})
@@ -433,7 +433,9 @@ Date.now = () => now
 const saved = []
 const history = []
 const client = {session:{messages:async()=>({data:history})}}
-const turns = new DiagnosisTurns(client, "/tmp", pack => saved.push(pack))
+const closeouts = []
+let closeout = () => { throw Error("台账不可读") }
+const turns = new DiagnosisTurns(client, "/tmp", pack => saved.push(pack), file => { closeouts.push(file); return closeout(file) })
 const call = {sessionID: "one", callID: "command"}
 const user = id => {
   const info = {id,role:"user",agent:"build"}, parts=[{type:"text",text:"原问题"}]
@@ -481,6 +483,38 @@ await receive("diagnose-render", "GSDB_RENDER_WRITING ", 0, {ledger_id:"b",pack_
 now = 60000
 assert.deepEqual((await turns.final(call)).sections,["准用事实"]); assert.equal(saved.length,1)
 assert.equal(await turns.final({...call,sessionID:"another"}),undefined)
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
+                            input=source, text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_compound_triage_extends_the_turn_deadline_once_from_the_earliest_start(retry_protocol):
+    """v1.6.1 复合题:首诊回执带 compound=true 时,本轮截止点顺延到 260 秒(150 秒占位 + 110 秒),再跑首诊不能二次顺延。"""
+    source = retry_protocol + r"""
+user("a")
+const diagnosis = history[0]
+diagnosis.parts[0].text = "请诊断下单更新卡住、报表查询也变慢的根因。"
+turns.user(call, {message: diagnosis.info, parts: diagnosis.parts})
+await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 2, {ledger_id: "failed", deadline_ms: 1}, "采集失败")
+now = 9000
+const first = {ledger_id: "first", deadline_ms: 269000, compound: true}
+assert.equal((await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, first, "首诊摘要")).output, "首诊摘要")
+await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {...first, deadline_ms: 400000}, "再跑首诊")
+await retry("first", 400000)
+now = 260999
+assert.equal(await turns.final(call), undefined); assert.equal(saved.length, 0)
+now = 261000
+assert.equal(await turns.answer(call), "first的已核验事实"); assert.deepEqual(saved.map(p => p.ledger_id), ["first"])
+now = 300000
+user("b")
+await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {ledger_id: "b", deadline_ms: 450000}, "普通首诊")
+await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {ledger_id: "b", deadline_ms: 560000, compound: true}, "再跑")
+await retry("b", 999999)
+now = 559999
+assert.equal(await turns.final(call), undefined)
+now = 560000
+assert.equal(await turns.answer(call), "b的已核验事实")
 """
     result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
                             input=source, text=True, capture_output=True, timeout=8)

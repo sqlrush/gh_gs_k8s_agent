@@ -10,11 +10,19 @@ ANALYZE —— 全部抛错。推演的可信度全靠校准闸，而校准闸�
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
+import dataclasses
 import re
 from typing import List, Optional
 
+import aggcount
 import costmodel
+import indexquals
 import selectivity
+from catalog import CatalogError
 from costmodel import ModelError
 from plantree import PlanNode
 
@@ -51,8 +59,13 @@ def indexed_columns(index_def: str) -> List[str]:
     return out
 
 
-def make_resolver(catalog, cost, variant: Optional[costmodel.Variant] = None):
-    """返回给 calibrate.calibrate() 用的 resolver。"""
+def make_resolver(catalog, cost, variant: Optional[costmodel.Variant] = None,
+                  sql_text: str = ""):
+    """返回给 calibrate.calibrate() 用的 resolver。
+
+    sql_text 是被 EXPLAIN 的那条 SQL：普通聚合的代价按聚合个数收费，而不带 VERBOSE 的计划里
+    没有输出列，个数只能从 SQL 文本数（aggcount）。不给就把普通聚合判为未建模。
+    """
     variant = variant or costmodel.Variant()
     dop = getattr(cost, "query_dop", 1)
 
@@ -114,6 +127,9 @@ def make_resolver(catalog, cost, variant: Optional[costmodel.Variant] = None):
                 cost=cost,
                 num_hashclauses=_count_clauses(node.raw.get("Hash Cond", "")),
                 join_quals=count_qual_operators(node.raw.get("Join Filter", "")))
+
+        if kind == "Aggregate":
+            return _aggregate(node, children, cost, sql_text)
 
         if kind == "Merge Join":
             outer, inner = _two_children(node, children)
@@ -195,6 +211,20 @@ def _count_clauses(cond: str) -> int:
     return max(1, cond.count("=") - cond.count("=="))
 
 
+def _aggregate(node: PlanNode, children: List[PlanNode], cost, sql_text: str):
+    if str(node.raw.get("Strategy", "") or "") != "Plain":
+        return None      # 分组聚合（Hashed / Sorted）未建模
+    if len(children) != 1:
+        raise ModelError("普通聚合应有 1 个子节点，实际 %d 个" % len(children))
+    count, why = aggcount.plain_aggregate_count(sql_text)
+    if count is None:
+        raise ModelError("聚合个数数不出来：%s。每个聚合每行收一份 cpu_operator_cost，"
+                         "个数不对代价就不对。" % why)
+    child = children[0]
+    return costmodel.plain_aggregate(child.total_cost, child.plan_rows, count, cost,
+                                     n_final=aggcount.final_function_count(sql_text))
+
+
 def _index_scan(node: PlanNode, catalog, cost, variant, dop):
     index = catalog.index(node.index_name) if node.index_name else None
     if index is None:
@@ -216,18 +246,48 @@ def _index_scan(node: PlanNode, catalog, cost, variant, dop):
     if planner_tuples <= 0:
         raise ModelError("表 %s 的规划器行数为 0，选择率无从反推" % table.name)
 
-    # **选择率从实测 Plan Rows 反推**，不自己估：校准检验的是代价公式，
-    # 与选择率估算解耦。两处误差混在一起时，对不上就分不清是哪边错的。
-    selectivity = min(1.0, max(0.0, node.plan_rows / planner_tuples))
-
-    inp = costmodel.IndexScanInput(
+    index_cond = node.raw.get("Index Cond", "")
+    base = dict(
         index_pages=float(index.pages), index_tuples=float(index.tuples),
         table_pages=float(table.cur_pages), table_tuples=planner_tuples,
-        selectivity=selectivity, correlation=float(stat.correlation),
+        correlation=float(stat.correlation),
         total_table_pages=catalog.total_table_pages(),
         # **不要 max(1, …)。** 没有 Index Cond 时（merge join 底下的全索引
         # 扫描就是这样）条件数就是 0，凑成 1 会给每个索引条目多收一份
-        # cpu_operator_cost。og5 实测:bench_order_items 多收 4999991×0.0025
+        # cpu_operator_cost。openGauss 5.0.3 实测:bench_order_items 多收 4999991×0.0025
         # = 12500，正好是当时 9.46% 偏差的全部来源。
-        num_index_quals=count_qual_operators(node.raw.get("Index Cond", "")))
+        num_index_quals=count_qual_operators(index_cond))
+
+    sp = indexquals.split(index_cond, node.raw.get("Filter", ""), columns)
+    if not sp.back_derivable:
+        return _split_index_scan(node, sp, base, catalog, table.name, columns, cost, variant)
+
+    # **选择率从实测 Plan Rows 反推**，不自己估：校准检验的是代价公式，
+    # 与选择率估算解耦。两处误差混在一起时，对不上就分不清是哪边错的。
+    # 只在「没有 Filter、Index Cond 全是边界条件」时成立 —— 那时要扫的索引项、
+    # 回表行、输出行是同一个数（见 indexquals）。
+    selectivity_ = min(1.0, max(0.0, node.plan_rows / planner_tuples))
+    inp = costmodel.IndexScanInput(selectivity=selectivity_, **base)
     return costmodel.index_scan(inp, cost, loop_count=1.0, variant=variant)
+
+
+def _split_index_scan(node: PlanNode, sp, base: dict, catalog, table_name: str,
+                      columns: List[str], cost, variant):
+    """要扫的索引项、回表行、输出行三个数不相等的计划：选择率按统计信息估，结果置 approximate。"""
+    sels = indexquals.estimate(sp, _stats_lookup(catalog, table_name),
+                               base["table_tuples"], node.plan_rows, columns)
+    inp = costmodel.IndexScanInput(
+        selectivity=sels.heap, boundary_selectivity=sels.boundary,
+        filter_operators=count_qual_operators(node.raw.get("Filter", "")), **base)
+    est = costmodel.index_scan(inp, cost, loop_count=1.0, variant=variant)
+    return dataclasses.replace(est, approximate=True,
+                               notes=list(est.notes) + list(sels.notes))
+
+
+def _stats_lookup(catalog, table_name: str):
+    def stats_of(column: str) -> selectivity.ColumnStats:
+        try:
+            return selectivity.from_row(catalog.column(table_name, column))
+        except CatalogError as exc:
+            raise selectivity.SelectivityError(str(exc)) from exc
+    return stats_of

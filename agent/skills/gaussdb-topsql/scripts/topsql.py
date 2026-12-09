@@ -5,7 +5,7 @@ Port of internal/probe/topsql.go + internal/cli/topsql.go. Ranks
 dbe_perf.statement by a whitelisted sort key (--by).
 
 Usage:
-    topsql.py -c <conn> [--by time|avg|calls|reads|rows] [--limit 10] [--format json]
+    topsql.py -c <conn> [--by time|avg|calls|reads|rows|cpu|self|self_avg|writes] [--limit 10] [--format json]
 """
 from __future__ import annotations
 
@@ -53,6 +53,9 @@ _SORT_COLS = {
     "calls": "n_calls DESC",
     "reads": "n_blocks_hit + n_blocks_fetched DESC",
     "rows": "n_returned_rows DESC",
+    # CPU 时间:只算 CPU,不含数据 IO 与等待。问「谁最吃 CPU」按它排 —— 不能用 self:那里含数据 IO,
+    # 读冷数据的大报表 IO 占大头,按 self 会排第一,把真正吃 CPU 的语句盖住(1.6.1)。
+    "cpu": "cpu_time DESC",
     # 自身耗时 = CPU + 数据 IO,不含等锁等等待(waits.py)。两列 2026-10-24 才进取数脚本,
     # 老白名单上按它排会报列不存在 —— top_sql() 里接住并说明。
     "self": "cpu_time + data_io_time DESC",
@@ -60,7 +63,7 @@ _SORT_COLS = {
     # 写入行数(插入 + 更新 + 删除):xlog 涨得快、表上死元组多时追到是哪些 SQL 在大量写。2026-11-05 进取数脚本。
     "writes": "n_tuples_written DESC",
 }
-SORT_KEYS = ["time", "avg", "calls", "reads", "rows", "self", "self_avg", "writes"]
+SORT_KEYS = ["time", "avg", "calls", "reads", "rows", "cpu", "self", "self_avg", "writes"]
 
 
 @dataclass(frozen=True)
@@ -71,7 +74,7 @@ class StmtRow:
     total_sec: float
     avg_ms: float
     rows: int
-    # None = 取数脚本里没有这一列(行方还没重导白名单),不是 0 —— 当 0 会把每条都标成「全在等」
+    # None = 取数脚本里没有这一列(本行还没重导白名单),不是 0 —— 当 0 会把每条都标成「全在等」
     cpu_sec: Optional[float] = None
     io_sec: Optional[float] = None
     rows_written: Optional[int] = None     # None = 老白名单没有这一列
@@ -105,8 +108,8 @@ def top_sql(runner, by: str, limit: int) -> list[StmtRow]:
     try:
         rows = runner.run(TOP_SQL_SCRIPT, {"order": order, "limit": int(limit)})
     except access.QueryError as exc:
-        if by in waits.SELF_KEYS and ("cpu_time" in str(exc) or "data_io_time" in str(exc)):
-            raise ValueError("按自身耗时排要用 2026-10-24 起的 topsql.top_sql(聚合里带 cpu_time / data_io_time);"
+        if by in waits.SELF_KEYS + waits.CPU_KEYS and ("cpu_time" in str(exc) or "data_io_time" in str(exc)):
+            raise ValueError("按 CPU 时间 / 自身耗时排要用 2026-10-24 起的 topsql.top_sql(聚合里带 cpu_time / data_io_time);"
                              "这套白名单里还是旧版本,请先重新注册。改用 --by time / avg 仍可用。原始报错:%s"
                              % exc) from exc
         if by == "writes" and "n_tuples_written" in str(exc):
@@ -127,7 +130,7 @@ def top_sql(runner, by: str, limit: int) -> list[StmtRow]:
 def _screener(runner, include_system: bool):
     """排行用的筛子:(排好序的行, 要几条) → Screening。include_system 时返回 None(不筛)。
 
-    2026-10-22 行方要求:Top SQL 排除 GaussDB 自己的系统 SQL(WDR 快照、监控采集、诊断工具查系统视图),
+    2026-10-22 本行要求:Top SQL 排除 GaussDB 自己的系统 SQL(WDR 快照、监控采集、诊断工具查系统视图),
     报告里写明排除了几条(common/syssql.py)。正文只有 80 字,长语句按 sql_id 补取全文再判。
     """
     if include_system:
@@ -169,7 +172,7 @@ def _sample(runner, at: str) -> "delta_mod.Sample":
     """采一刻的累计值。**按累计耗时取宽一些**(SAMPLE_WIDTH),增量再在这批里算 ——
     累计榜靠后的语句完全可能是本窗口的冲高元凶。"""
     rows = runner.run(TOP_SQL_SCRIPT, {"order": _SORT_COLS["time"], "limit": delta_mod.SAMPLE_WIDTH})
-    return delta_mod.from_rows(at, rows)
+    return delta_mod.from_rows(at, rows, delta_mod.SAMPLE_WIDTH)
 
 
 def _now() -> str:
@@ -177,7 +180,7 @@ def _now() -> str:
 
     两次采样都由同一个进程打时间戳,所以相隔多久是准的 —— 这正是增量需要的。
     没有去查数据库的 now():白名单里没有「只返回当前时间」的脚本,而为了一个时间戳
-    去加一条下发脚本、让行方重导,不值得。报告里会写明这是采样时刻。
+    去加一条下发脚本、让本行重导,不值得。报告里会写明这是采样时刻。
     """
     return reports.utc_stamp()
 
@@ -255,20 +258,21 @@ def _observation_table(observations) -> str:
             render.table(["SQL_ID", "端点情况", "末端累计调用", "末端累计耗时(s)", "末端累计返回行", "可比参与方的窗口增量", "QUERY"], body) + "\n")
 
 
-def delta_table(title: str, res: "delta_mod.DeltaResult", by: str) -> str:
-    """窗口内实测增量与端点受限的 SQL 分表呈现。"""
+def delta_table(title: str, res: "delta_mod.DeltaResult", by: str, banner: str = "") -> str:
+    """窗口内实测增量与端点受限的 SQL 分表呈现。banner:表格上方的醒目提示(窗口退回 / 增量未知,见 span.window_warning)。"""
     observations = _observation_table(res.endpoint_observations)
+    lead = "## %s\n\n%s" % (title, banner + "\n" if banner else "")
     if not res.rows:
-        return ("## %s\n\n可比端点中未见调用增加。%s\n" % (title, res.note) +
+        return (lead + "可比端点中未见调用增加。%s\n" % res.note +
                 observations + _screen_line(res.system_sql))
     hints = _hints(res.rows)
-    body = [[str(i + 1), r.sql_id, str(r.calls), "%.2f" % r.avg_ms, "%.2f" % r.total_sec,
+    body = [[str(i + 1), r.sql_id, str(r.calls), "%.2f" % r.avg_ms, "%.2f" % r.total_sec, waits.sec_cell(r.cpu_sec),
              waits.sec_cell(r.self_sec), waits.share_cell(waits.wait_ratio(r.total_sec, r.self_sec)),
              str(r.rows) if r.rows is not None else "未知", ("新" if r.is_new else "")] + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
             for i, r in enumerate(res.rows)]
-    head = (["#", "SQL_ID", "窗口内调用", "窗口内平均(ms)", "窗口内耗时(s)", "窗口内CPU+IO(s)",
+    head = (["#", "SQL_ID", "窗口内调用", "窗口内平均(ms)", "窗口内耗时(s)", "窗口内CPU(s)", "窗口内CPU+IO(s)",
              "等待占比", "窗口内返回行", "窗口内新出现"] + ([PLAN_COL] if any(hints) else []) + ["QUERY"])
-    return ("## " + title + "\n\n" + render.table(head, body) +
+    return (lead + render.table(head, body) +
             "\n" + res.note + "\n" + waits.board_note(res.rows, by) + _query_foot(hints) + observations + _screen_line(res.system_sql))
 
 
@@ -279,12 +283,12 @@ def stmt_table(title: str, rows: list[StmtRow], by: str = "time") -> str:
     # 等待占比 = 1 − (CPU + 数据 IO) / 总耗时:榜首被等锁语句占住时,读榜的人要一眼看出它不是自己慢(waits.py)
     writes = by == "writes"              # 按写入排时多一列写入行数(插入 + 更新 + 删除)
     hints = _hints(rows)
-    body = [[str(i + 1), r.sql_id, str(r.calls), f"{r.avg_ms:.2f}", f"{r.total_sec:.2f}",
+    body = [[str(i + 1), r.sql_id, str(r.calls), f"{r.avg_ms:.2f}", f"{r.total_sec:.2f}", waits.sec_cell(r.cpu_sec),
              waits.sec_cell(r.self_sec), waits.share_cell(r.wait_ratio),
              str(r.rows)] + ([("未知" if r.rows_written is None else str(r.rows_written))] if writes else [])
             + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
             for i, r in enumerate(rows)]
-    head = ["#", "SQL_ID", "CALLS", "AVG_MS", "TOTAL_S", "CPU+IO_S", "等待占比", "ROWS"] + \
+    head = ["#", "SQL_ID", "CALLS", "AVG_MS", "TOTAL_S", "CPU_S", "CPU+IO_S", "等待占比", "ROWS"] + \
         (["写入行数"] if writes else []) + ([PLAN_COL] if any(hints) else []) + ["QUERY"]
     return ("## " + title + "\n\n" + render.table(head, body) +
             waits.board_note(rows, by) + _query_foot(hints))
@@ -311,8 +315,27 @@ def _leave_baseline(runner, conn_name: str) -> None:
 
 
 _BY_CN = {"time": "耗时", "avg": "平均耗时", "calls": "调用次数", "rows": "返回行数",
-          "reads": "读块数", "self": "自身耗时(CPU+IO)", "self_avg": "平均自身耗时(CPU+IO)",
+          "reads": "读块数", "cpu": "CPU 时间", "self": "自身耗时(CPU+数据IO)", "self_avg": "平均自身耗时(CPU+数据IO)",
           "writes": "写入行数"}
+
+# 每个口径算的是什么 —— 写进榜单标题(1.6.1:self 曾被当成「实际消耗 CPU」,其实含数据 IO)
+_BY_DEF = {"time": "耗时 = 执行时间合计，含 CPU、数据 IO 和各种等待",
+           "avg": "平均耗时 = 总耗时 / 调用次数",
+           "calls": "调用次数 = 执行了多少次",
+           "rows": "返回行数 = 返回给客户端的行数",
+           "reads": "读块数 = 命中缓存的块 + 读入的块（逻辑读）",
+           "cpu": waits.CPU_DEF,
+           "self": "自身耗时 = CPU + 数据 IO，不含等待",
+           "self_avg": "平均自身耗时 = (CPU + 数据 IO) / 调用次数，不含等待",
+           "writes": "写入行数 = 插入 + 更新 + 删除的行数"}
+
+
+def by_meaning(by: str) -> str:
+    return _BY_DEF.get(by, by)
+
+
+def _cumulative_title(by: str) -> str:
+    return "Top SQL by %s（%s）" % (by, by_meaning(by))
 
 
 def _run_span(runner, args, conn_name: str) -> Optional[int]:
@@ -344,10 +367,10 @@ def _run_span(runner, args, conn_name: str) -> Optional[int]:
         print("## Top SQL（时间段）\n\n口径：%s\n" % cov.note)
         return 0
 
-    return _span_endpoints(runner, args, conn_name, bpath, (want_from, want_to), cov)
+    return _span_endpoints(runner, args, conn_name, bpath, (want_from, want_to), cov, pl.points)
 
 
-def _span_endpoints(runner, args, conn_name, bpath, wanted, cov) -> int:
+def _span_endpoints(runner, args, conn_name, bpath, wanted, cov, points=()) -> int:
     live = {}
 
     def live_sample():
@@ -365,8 +388,9 @@ def _span_endpoints(runner, args, conn_name, bpath, wanted, cov) -> int:
                          screen=_screener(runner, args.include_system))
     if "s" in live:                       # 此刻的采样留进历史,下次问「最近」能贴得更近
         delta_mod.save_baseline(bpath, live["s"])
-
-    return _publish_span(args, conn_name, wanted, cov, res)
+    warning = span_mod.window_warning(cov, points, res.unknown_count, res.unknown_at_least,
+                                      window_mode=bool(args.window))
+    return _publish_span(args, conn_name, wanted, cov, res, warning)
 
 
 def _delta_data(res) -> dict:
@@ -375,7 +399,7 @@ def _delta_data(res) -> dict:
             "endpoint_observations": [row_json(r._asdict()) for r in res.endpoint_observations]}
 
 
-def _publish_span(args, conn_name, wanted, cov, res) -> int:
+def _publish_span(args, conn_name, wanted, cov, res, warning: str = "") -> int:
     want_from, want_to = wanted
     payload = {"conn": conn_name, "by": args.by, "limit": args.limit, "mode": "span",
                "want_from": want_from.strftime("%Y-%m-%d %H:%M:%S"),
@@ -383,6 +407,7 @@ def _publish_span(args, conn_name, wanted, cov, res) -> int:
                "eval_from": cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
                "eval_to": cov.end.at.strftime("%Y-%m-%d %H:%M:%S"),
                "complete": cov.complete, "span_note": cov.note,
+               "window_warning": warning.strip(),
                # 存档索引按它筛时间段(common/reports._window_summary):报告的存档时间是「现在」,
                # 而它说的是另一段时间,不带这个字段,大盘按时间段筛时会找不到它。
                "window": {"begin_ts": cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
@@ -392,7 +417,8 @@ def _publish_span(args, conn_name, wanted, cov, res) -> int:
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        print(delta_table(span_mod.title(cov, _BY_CN.get(args.by, args.by)), res, args.by), end="")
+        title = "%s：%s" % (span_mod.title(cov, _BY_CN.get(args.by, args.by)), by_meaning(args.by))
+        print(delta_table(title, res, args.by, banner=warning), end="")
         # 口径必须跟着表走:用户问的是 A–B,拿到的是 S–E,不说清楚他会把这张表
         # 当成 A–B 的答案(用户 2026-10-18 定的要求)。
         print("\n口径：%s\n" % cov.note)
@@ -481,7 +507,8 @@ def _publish_delta(args, conn_name, before, after, label, extra, res) -> int:
         print(json.dumps(payload["rows"] + payload["endpoint_observations"], ensure_ascii=False, indent=2))
         _note_after(res.system_sql)
     else:
-        print(delta_table("Top SQL(%s,按%s)" % (label, args.by), res, args.by), end="")
+        print(delta_table("Top SQL（%s，按%s）：%s" % (label, _BY_CN.get(args.by, args.by), by_meaning(args.by)),
+                          res, args.by), end="")
         # 口径说明要跟着表走 —— 用户问的是「最近 10 分钟」,拿到的可能是「最近 55 秒」,
         # 不说清楚他会把这张表当成那 10 分钟的答案。
         if extra:
@@ -577,12 +604,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             win = _stats_window(runner)
             if screening.all_excluded():
                 # 榜是空的,「另有 N 条系统 SQL 未列入」那句不再重复(2026-12-01 v1.5.5);审计那一句照样要有
-                print("## Top SQL by %s\n\n%s。\n" % (args.by, screening.all_excluded_text(
+                print("## %s\n\n%s。\n" % (_cumulative_title(args.by), screening.all_excluded_text(
                     args.limit + syssql.SCREEN_MARGIN, "按%s排的" % _BY_CN.get(args.by, args.by))))
                 if screening.audit_note():
                     print("> %s\n" % screening.audit_note())
             else:
-                print(stmt_table("Top SQL by " + args.by, rows, args.by), end="")
+                print(stmt_table(_cumulative_title(args.by), rows, args.by), end="")
                 print(_screen_line(system_sql), end="")
             if win:
                 print("\n> %s。要看最近一段时间的变化,用 `--window 10m` 或 `--since-last`。\n" % win)

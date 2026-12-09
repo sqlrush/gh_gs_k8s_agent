@@ -53,7 +53,7 @@ def test_three_submissions_to_same_ledger(tmp_path, monkeypatch, capsys, diagnos
 def test_at_deadline_no_runner_or_query(diagnose, tmp_path, monkeypatch, capsys, args):
     path = tmp_path / "expired.json"
     path.write_text(json.dumps(EvidenceLedger("late", "test", "测试主库", started_at=1000).to_dict()))
-    monkeypatch.setattr(time, "time", lambda: 1045.0)
+    monkeypatch.setattr(time, "time", lambda: 1150.0)   # 分析类问题 150 秒截止(v1.6.1)
     monkeypatch.setattr(diagnose, "_resolve_runner_and_key", lambda *a, **kw: pytest.fail("到点还在建立连接"))
     assert diagnose.main(args + ["--ledger", str(path)]) == 0
     data = json.loads(capsys.readouterr().out)
@@ -87,7 +87,7 @@ def test_confirm_limits_remaining_budget_and_reports_missing_values(diagnose, tm
 
     path = tmp_path / "active.json"
     path.write_text(json.dumps(EvidenceLedger("active", "test", "测试主库", started_at=1000).to_dict()))
-    monkeypatch.setattr(time, "time", lambda: 1044.75)
+    monkeypatch.setattr(time, "time", lambda: 1149.75)   # 距分析类 150 秒截止线还剩 0.25 秒
     budgets = []
     def runner(conn, *, timeout):
         budgets.append(timeout)
@@ -155,7 +155,7 @@ def test_bound_retry_retains_a_checked_fallback_without_publishing_until_selecte
     assert raw.out.startswith("GSDB_RENDER_RETRY ") and not load_latest(ledger.instance_key)
     receipt = json.loads(raw.out.split(" ", 1)[1])
     assert receipt['call'] == 'test-call' and receipt['repair'] in raw.err
-    assert abs(receipt['deadline_ms'] - (stamp + 45) * 1000) < 2
+    assert abs(receipt['deadline_ms'] - (stamp + 150) * 1000) < 2   # 分析类问题 150 秒截止(v1.6.1)
     assert receipt['pack']['ledger_id'] == receipt['ledger_id'] == ledger.ledger_id
     publish(receipt['pack'])
     final = load_latest(ledger.instance_key)

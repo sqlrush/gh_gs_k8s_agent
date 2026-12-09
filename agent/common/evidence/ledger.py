@@ -2,7 +2,7 @@
 
 职责:
   1. 统一承载首诊包(TriagePack)、专项子代理分支与确证检查产生的全部带编号证据(E1..En);
-  2. 维护 60 秒纪律起点(started_at)与证据门退回计数(retry_count);
+  2. 维护响应纪律起点(started_at,分析类 180 秒 / 搜索类 60 秒)与证据门退回计数(retry_count);
   3. 强制校验/裁剪子代理分支返回体 ≤1024 字节,避免主代理上下文膨胀;
   4. 原子 0600 落盘 <state_dir>/evidence/<instance_key>/<ledger_id>.json,并保留最近 30 份。
 """
@@ -170,8 +170,9 @@ def _branch_items(raw_evs, branch_id, truncated):
             ev_sum = _trim_utf8(ev_sum, 120)
         source = str(x.get("source") or f"branch:{branch_id}").strip()
         kind = str(x.get("kind") or "measured").strip()
-        # 父首诊锁链和原生风险采样均不可由分支自报登记。
+        # 父首诊锁链、原生风险采样和 record 执行技能记下的实测(source 以「record:」开头)均不可由分支自报登记。
         native_claim = (source in ("triage.lock_chain", "confirm.xact_rollback_risk")
+                        or source.startswith("record:")
                         or x.get("metric") == "rollback_observation")
         items.append(EvidenceItem(
             id=str(x.get("id") or "").strip(),
@@ -260,6 +261,7 @@ class EvidenceLedger:
     triage_summary: str = ""
     query_text: str = ""
     session_digest: str = ""
+    compound_leads: Tuple[str, ...] = ()   # 非空表示首轮多线索、本轮已自动延长到复合档(v1.6.1)
 
     def by_id(self) -> Dict[str, EvidenceItem]:
         return {it.id: it for it in self.items if it.id}
@@ -309,6 +311,7 @@ class EvidenceLedger:
             "triage_summary": self.triage_summary,
             "query_text": self.query_text,
             "session_digest": self.session_digest,
+            "compound_leads": list(self.compound_leads),
         }
 
     @classmethod
@@ -340,6 +343,7 @@ class EvidenceLedger:
             triage_summary=str(data.get("triage_summary") or "").strip(),
             query_text=str(data.get("query_text") or "").strip(),
             session_digest=str(data.get("session_digest") or ""),
+            compound_leads=_str_tuple(data.get("compound_leads")),
         )
 
 
@@ -387,6 +391,7 @@ def from_triage_pack(pack: TriagePack, *, triage_summary: str = "", query_text: 
         triage_summary=triage_summary,
         query_text=query_text,
         session_digest=_session_digest(session_handle),
+        compound_leads=pack.compound.leads if pack.compound.extended else (),
     )
 
 

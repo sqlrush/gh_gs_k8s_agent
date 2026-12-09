@@ -4,6 +4,10 @@ OLTP-oriented; v1 has no override flag (parity with the Go version).
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass
 
 
@@ -12,7 +16,13 @@ class Thresholds:
     top_sql_dbtime_notice: float = 30   # 单条 SQL 占窗口 DB time %
     top_sql_dbtime_warn: float = 50
     top_sql_dbtime_crit: float = 80
-    top_sql_low_cpu_ratio: float = 0.10  # CPU/elapsed 低于此 → 阻塞/睡眠主导
+    top_sql_low_cpu_ratio: float = 0.10  # CPU/elapsed 低于此 → 时间不在 CPU 上,再按数据 IO 分流(见下两项)
+    # CPU 极低时再看数据 IO 占自身耗时多少(2026-12-08 v1.6.1,wdr_lowcpu.py):
+    # 原来 CPU 一低就断言「阻塞/睡眠主导」,可读盘慢的语句也是 CPU 低 —— 单次耗时大半在读盘的语句
+    # 也会被说成在等锁。IO 不低于 io_bound → 读盘主导;IO 低于 low_io(其余七成以上既不在 CPU 也不在读盘)
+    # → 才是阻塞/睡眠主导;介于两者之间或取不到 IO 分项 → 只说时间去向待定,不断言是锁。
+    top_sql_io_bound_ratio: float = 0.5
+    top_sql_low_io_ratio: float = 0.2
     # 「等了很久而 CPU≈0」要能**独立**报出来,不挂在占比门槛后面。
     # 2026-10-17 实测:榜首那条等了 5963 秒、CPU 0.03 秒,占 DB time 25.4% —— 没够 30% 的线,
     # 于是整个 Top SQL 维度一条发现都没出、判成健康。而「等几千秒、CPU 近零」本身就是

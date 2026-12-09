@@ -19,15 +19,40 @@ export function triageCommand(prefix, question) {
   return prefix + " <<'" + mark + "'\n" + question + "\n" + mark
 }
 
-export function directCommand(receipt) {
-  const { direct_judgment: judgment, ledger_file: ledger, session } = receipt
-  if (!judgment || judgment.status !== "confirmed" || !Array.isArray(judgment.root_causes) ||
-      judgment.root_causes.length !== 1 || !judgment.root_causes[0]?.candidate_id) return
+const DIAGNOSE = "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py"
+
+// 回执里的台账文件与会话句柄拼进命令前先核对写法；不合格返回 undefined（不拼命令）。
+function ledgerArgs({ ledger_file: ledger, session }) {
   if (typeof ledger !== "string" || !/^\/[a-zA-Z0-9_.:/-]+\.json$/.test(ledger) ||
       ledger.split("/").includes("..") || (session && !/^[a-z0-9]{4,16}$/.test(session))) return
-  const handle = session ? " --session " + session : ""
-  return "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py render" + handle +
-    " --ledger " + ledger + " --judgment - <<'JSON'\n" + JSON.stringify(judgment) + "\nJSON"
+  return (session ? " --session " + session : "") + " --ledger " + ledger
+}
+
+export function directCommand(receipt) {
+  const { direct_judgment: judgment } = receipt
+  if (!judgment || judgment.status !== "confirmed" || !Array.isArray(judgment.root_causes) ||
+      judgment.root_causes.length !== 1 || !judgment.root_causes[0]?.candidate_id) return
+  const target = ledgerArgs(receipt)
+  if (target) return DIAGNOSE + " render" + target + " --judgment - <<'JSON'\n" + JSON.stringify(judgment) + "\nJSON"
+}
+
+// 技能实测记进本轮台账的命令（diagnose.py record：record 自己执行白名单只读技能，读数记入台账并编号）。
+// 与上面的提交命令同一写法，台账与句柄取自首诊回执；技能名与参数由模型按要补的实测填。
+export function recordCommand(receipt) {
+  const target = ledgerArgs(receipt)
+  if (target) return DIAGNOSE + " record" + target + " -- <技能名> <参数…>"
+}
+
+// 首诊回执里照抄即可执行的提交块（common/triage/summary.py submission_block 生成，与首诊摘要末尾同一写法）。
+// 插件只原样转进每次请求的提醒，不自己拼；块必须是本次台账的 render 命令并以 JSON 结束标记收尾。
+export function submitCommand(receipt) {
+  const block = typeof receipt?.submission === "string" ? receipt.submission.trim() : ""
+  const ledger = receipt?.ledger_file
+  if (!block || block.length > 6000 || typeof ledger !== "string" || !ledger) return
+  const lines = block.split("\n")
+  const command = lines.find(line => /^python3 \S*\/gaussdb-diagnose\/scripts\/diagnose\.py render\b/u.test(line))
+  if (!command?.includes(" --ledger " + ledger + " ") || !command.endsWith(" <<'JSON'") || lines.at(-1) !== "JSON") return
+  return block
 }
 
 // 返回真正的工具请求，由引擎执行原有 bash 权限、入口、超时与证据校验。此处没有工具结果。

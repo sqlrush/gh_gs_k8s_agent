@@ -357,8 +357,10 @@ def test_stop_rule_db_normal():
     assert st.should_stop is True and st.code == STOP_DB_NORMAL
 
 
-def test_stop_rule_45s_time_deadline():
-    st = evaluate_stop_rules(tier=TIER_STANDARD, elapsed_s=45.5, steps_used=1)
+def test_stop_rule_150s_time_deadline():
+    """v1.6.1:标准诊断属分析类问题,上限 180 秒、150 秒截止渲染;45 秒不再截止。"""
+    assert evaluate_stop_rules(tier=TIER_STANDARD, elapsed_s=45.5, steps_used=1).code != STOP_TIME_BUDGET
+    st = evaluate_stop_rules(tier=TIER_STANDARD, elapsed_s=150.5, steps_used=1)
     assert st.should_stop is True and st.code == STOP_TIME_BUDGET
 
 
@@ -388,7 +390,7 @@ def test_dispatch_fanout_when_multi_independent_branches_over_40s():
     assert plan.mode == "fanout"
     assert [b.id for b in plan.branches] == ["B1", "B2", "B3"]
     assert plan.serial_est_s == 49.0 and plan.parallel_est_s == 30.0
-    assert plan.render_deadline_s == 45.0 and plan.hard_limit_s == 60.0
+    assert plan.render_deadline_s == 150.0 and plan.hard_limit_s == 180.0 and plan.branch_timeout_s == 60.0
     assert plan.fallback_branch is not None and plan.fallback_branch.id == "B1"
 
 

@@ -16,6 +16,10 @@ analysis in one pass: version → plan → findings → tables/indexes/stats →
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -49,7 +53,7 @@ KEY_GUCS_SCRIPT = "sqltune.key_gucs"
 STATS_FRESHNESS_SCRIPT = "sqltune.stats_freshness"
 PLAN_JSON_SCRIPT = "sqltune.plan_json"
 PLAN_YAML_SCRIPT = "sqltune.plan_yaml"   # M 兼容业务库上 JSON 计划取不到原值时的退路(v1.5.2)
-# 带 schema 时:v1.4.13 起不再用两语句模板(行方中间件拦截两段 SQL),表名按 schema 补全后走单语句模板,
+# 带 schema 时:v1.4.13 起不再用两语句模板(本行中间件拦截两段 SQL),表名按 schema 补全后走单语句模板,
 #   见 common/search_path.py
 
 
@@ -91,7 +95,7 @@ def explain_plan_via_script(runner, sql_text: str, analyze: bool, schema: str = 
     """走已注册的 EXPLAIN 模板 —— 没有原始会话时用这条。返回 (计划, 实际切到的 schema, 说明)。
 
     有 schema 就把不带 schema 的表名按它补全后走单语句模板(现场 400 的修法;v1.4.13 起不发两段 SQL,
-    行方中间件会拦截),见 common/search_path.py。
+    本行中间件会拦截),见 common/search_path.py。
     调用前必须先过 ensure_explainable()：模板是文本替换，参数位就是注入面。
     """
     script = "sqltune.plan_text_analyze" if analyze else "sqltune.plan_text"
@@ -205,7 +209,7 @@ class TableInfo:
         """规划器实际使用的行数估算。
 
         estimate_rel_size(): density = reltuples/relpages，再乘实时块数。
-        表在上次 ANALYZE 之后长大了的话，这个值与 reltuples 不同 —— og5 上
+        表在上次 ANALYZE 之后长大了的话，这个值与 reltuples 不同 —— openGauss 5.0.3 上
         实测 snap_summary_statement 冻结 535865 行、换算后 554914 行，
         而 EXPLAIN 报的 Plan Rows 正是后者。
         """
@@ -415,7 +419,7 @@ def evidence_report(ev: Evidence) -> str:
         "# Tuning Evidence Bundle\n\n## Environment\n\n- Version: " + ev.version +
         "\n- EXPLAIN Analyzed: " + str(ev.analyzed).lower() + "（仅指是否执行了 SQL；表统计见 Statistics Freshness）\n" +
         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
-        # 计划性质写成一句人话(2026-12-01 v1.5.6,Harbor E04):这是现在做的 EXPLAIN,不是当时实际执行的计划
+        # 计划性质写成一句人话(2026-12-01 v1.5.6,评测试跑发现):这是现在做的 EXPLAIN,不是当时实际执行的计划
         "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
         render.code_block("", ev.plan)
     )

@@ -1,10 +1,10 @@
 # 按名字取存储过程/函数的定义。**包(Package)内的过程也在这里**:openGauss / GaussDB 把包体里的过程
-# 照样登记成 pg_proc 一行,proname 是过程名、prosrc 是过程体、propackageid 指向 gs_package(og5 A 兼容库实测)。
+# 照样登记成 pg_proc 一行,proname 是过程名、prosrc 是过程体、propackageid 指向 gs_package(openGauss 5.0.3 A 兼容库实测)。
 # 所以联上 gs_package 把包名带回来,并允许按包名过滤——不同包里的同名过程(Oracle 迁移库里很常见)
 # 由调用方(common/procname.py)按候选数判断:不止一个又没指定包就拒绝,不再 LIMIT 1 静默取第一个。
 # LIMIT 5 只是防止异常膨胀;正常情况下候选不会超过几个。
 # 「'{{x}}' IS NULL OR '{{x}}' = ''」两个条件都要:A 兼容库(Oracle 迁移库)里空串就是 NULL,只写 '' = '' 会得到 NULL,
-# 整条 WHERE 变假,过程「找不到」——og5 的 kf_a(DBCOMPATIBILITY='A')实测踩到。
+# 整条 WHERE 变假,过程「找不到」——openGauss 5.0.3 的 kf_a(DBCOMPATIBILITY='A')实测踩到。
 # gs_package 在 openGauss 3.0+ 与 GaussDB 505 的所有库里都有(PG 兼容库里也有,只是空的)。
 # M 兼容(v1.5.1,2026-11-20 现场反馈):本脚本切到业务库执行,业务库可能是 M 兼容模式(sql_compatibility='M')。
 #   名字类列(name 类型)进 concat / COALESCE 前先 ::text:M 库按自己的类型推导矩阵处理 name 类型,

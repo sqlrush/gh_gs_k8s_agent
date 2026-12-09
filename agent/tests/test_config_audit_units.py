@@ -181,27 +181,13 @@ def test_the_archive_evidence_admits_what_it_cannot_check():
 
 # ================================================================ 自相矛盾
 
-def test_max_connections_above_the_thread_pool_is_a_contradiction():
-    """og5 实测:max_connections=1000、池=800。这不是调优建议,是客观矛盾 ——
-    多出来的 200 永远用不上,而按 1000 做容量规划的人会以为还有余量。"""
-    st = _st(_row("enable_thread_pool", "on"),
-             _row("thread_pool_attr", "800, 2, (nobind)"),
-             _row("max_connections", "1000", context="postmaster"))
-    fs = [f for f in A.audit(st) if f.code == "CFG_POOL_LT_CONNS"]
-    assert len(fs) == 1
-    assert "需重启实例" in fs[0].evidence
-
-
-def test_no_contradiction_when_the_pool_is_off():
-    st = _st(_row("enable_thread_pool", "off"),
-             _row("thread_pool_attr", "800, 2"), _row("max_connections", "1000"))
-    assert "CFG_POOL_LT_CONNS" not in _codes(st)
-
-
-@pytest.mark.parametrize("attr", ["", "坏的", "(nobind)", "0, 2"])
-def test_an_unparsable_pool_size_judges_nothing(attr):
+@pytest.mark.parametrize("attr", ["800, 2, (nobind)", "112, 4", "", "坏的"])
+def test_max_connections_above_the_thread_pool_is_not_a_contradiction(attr):
+    """线程池模式下一个工作线程轮流服务多个会话，空闲会话不占线程，
+    会话数远多于线程数是线程池的正常用法。1.6.0 把它报成「多出来的连接永远用不上」
+    并建议把线程数调到不低于 max_connections，1.6.1 起不再报。"""
     st = _st(_row("enable_thread_pool", "on"), _row("thread_pool_attr", attr),
-             _row("max_connections", "1000"))
+             _row("max_connections", "1000", context="postmaster"))
     assert "CFG_POOL_LT_CONNS" not in _codes(st)
 
 

@@ -1,0 +1,1810 @@
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index 90d6c45..44828bc 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -59,2 +59,5 @@ RUN chmod 0755 /opt/agent/entrypoint.sh /opt/agent/toolscope.py && chown -R root
+     && mkdir -p /data /nas && chown agent:agent /data
++# 插件加载自检(v1.6.1):用 opencode 自带的 Bun(BUN_BE_BUN=1)按 opencode 的方式 import podctl.OPENCODE_PLUGINS 的入口插件
++# 及其依赖。opencode 加载插件失败(缺文件、语法错)时不留日志、整个插件静默失效,所以在这里就让构建失败(docker/plugincheck.mjs)
++RUN --mount=type=bind,source=docker/plugincheck.mjs,target=/tmp/plugincheck.mjs BUN_BE_BUN=1 opencode /tmp/plugincheck.mjs
+ # 根规范:随镜像发布、不依赖 NAS。本行知识库不可用或查不到时,智能体用 /workspace/search_docs.py 检索 /workspace/docs/。
+diff --git a/docker/credproxy.py b/docker/credproxy.py
+index 58e47d8..306db8e 100644
+--- a/docker/credproxy.py
++++ b/docker/credproxy.py
+@@ -46,3 +46,3 @@ SOCKET_NAME = "credproxy.sock"         # 只转中间件
+ MODEL_SOCKET_NAME = "model.sock"        # 只转模型(固定池化:槽位的模型中继接这个)
+-GRMP_SOCKET_ENV = "GRMP_PROXY_SOCKET"   # 技能侧读这个变量走代理(<内部路径> common/grmp/proxy.py)
++GRMP_SOCKET_ENV = "GRMP_PROXY_SOCKET"   # 技能侧读这个变量走代理(common/grmp/proxy.py)
+ MODEL_PORT = 4099                       # 按需模式:opencode 经 127.0.0.1:4099 访问模型
+diff --git a/docker/modelbroker.py b/docker/modelbroker.py
+index 9971699..06e4a83 100644
+--- a/docker/modelbroker.py
++++ b/docker/modelbroker.py
+@@ -48,3 +48,3 @@ def launch(argv, *, harbor_job=False):
+                     env["MODEL_PROVIDER_NAME"] = "deepseek"
+-            # <评测编号> 的子进程运行在 Mac，使用代理的智能体运行在 Docker 容器。
++            # 评测框架的子进程运行在宿主机，使用代理的智能体运行在 Docker 容器。
+             host = "host.docker.internal" if harbor_job else "127.0.0.1"
+diff --git a/docker/opencode-plugins/denial-digest.js b/docker/opencode-plugins/denial-digest.js
+new file mode 100644
+index 0000000..4920201
+--- /dev/null
++++ b/docker/opencode-plugins/denial-digest.js
+@@ -0,0 +1,25 @@
++// opencode 原生权限拒绝时，工具结果正文是一段英文说明加整份 bash 规则表（一次拒绝约 50KB），
++// 原样发给模型既会把上下文撑过压缩阈值，也等于把全部拒绝规则交给模型。发往模型服务前换成一句短提示；
++// 引擎自己保存的记录不动。只换工具结果，系统提示和其他消息原样保留。
++const NATIVE_DENIAL = "The user has specified a rule which prevents you from using this specific tool call"
++export const DENIAL_HINT = "工具权限拒绝：该命令不在只读白名单内。请改用技能脚本入口或白名单内的只读命令，不要重试同一写法。"
++
++function denied(text) {
++  return typeof text === "string" && text.includes(NATIVE_DENIAL)
++}
++
++function digestContent(content) {
++  if (denied(content)) return DENIAL_HINT
++  if (Array.isArray(content) && content.some(part => denied(part?.text))) return [{ type: "text", text: DENIAL_HINT }]
++  return content
++}
++
++export function digestDenials(body) {
++  if (!denied(body)) return body
++  let request
++  try { request = JSON.parse(body) } catch { return body }
++  if (!Array.isArray(request?.messages)) return body
++  const messages = request.messages.map(message =>
++    message?.role === "tool" ? { ...message, content: digestContent(message.content) } : message)
++  return JSON.stringify({ ...request, messages })
++}
+diff --git a/docker/opencode-plugins/diagnosis-submission.js b/docker/opencode-plugins/diagnosis-submission.js
+index 3d12cd3..d07439d 100644
+--- a/docker/opencode-plugins/diagnosis-submission.js
++++ b/docker/opencode-plugins/diagnosis-submission.js
+@@ -21,11 +21,36 @@ export function triageCommand(prefix, question) {
+ 
++const DIAGNOSE = "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py"
++
++// 回执里的台账文件与会话句柄拼进命令前先核对写法；不合格返回 undefined（不拼命令）。
++function ledgerArgs({ ledger_file: ledger, session }) {
++  if (typeof ledger !== "string" || !/^\/[a-zA-Z0-9_.:/-]+\.json$/.test(ledger) ||
++      ledger.split("/").includes("..") || (session && !/^[a-z0-9]{4,16}$/.test(session))) return
++  return (session ? " --session " + session : "") + " --ledger " + ledger
++}
++
+ export function directCommand(receipt) {
+-  const { direct_judgment: judgment, ledger_file: ledger, session } = receipt
++  const { direct_judgment: judgment } = receipt
+   if (!judgment || judgment.status !== "confirmed" || !Array.isArray(judgment.root_causes) ||
+       judgment.root_causes.length !== 1 || !judgment.root_causes[0]?.candidate_id) return
+-  if (typeof ledger !== "string" || !/^\/[a-zA-Z0-9_.:/-]+\.json$/.test(ledger) ||
+-      ledger.split("/").includes("..") || (session && !/^[a-z0-9]{4,16}$/.test(session))) return
+-  const handle = session ? " --session " + session : ""
+-  return "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py render" + handle +
+-    " --ledger " + ledger + " --judgment - <<'JSON'\n" + JSON.stringify(judgment) + "\nJSON"
++  const target = ledgerArgs(receipt)
++  if (target) return DIAGNOSE + " render" + target + " --judgment - <<'JSON'\n" + JSON.stringify(judgment) + "\nJSON"
++}
++
++// 技能实测记进本轮台账的命令（diagnose.py record：record 自己执行白名单只读技能，读数记入台账并编号）。
++// 与上面的提交命令同一写法，台账与句柄取自首诊回执；技能名与参数由模型按要补的实测填。
++export function recordCommand(receipt) {
++  const target = ledgerArgs(receipt)
++  if (target) return DIAGNOSE + " record" + target + " -- <技能名> <参数…>"
++}
++
++// 首诊回执里照抄即可执行的提交块（common/triage/summary.py submission_block 生成，与首诊摘要末尾同一写法）。
++// 插件只原样转进每次请求的提醒，不自己拼；块必须是本次台账的 render 命令并以 JSON 结束标记收尾。
++export function submitCommand(receipt) {
++  const block = typeof receipt?.submission === "string" ? receipt.submission.trim() : ""
++  const ledger = receipt?.ledger_file
++  if (!block || block.length > 6000 || typeof ledger !== "string" || !ledger) return
++  const lines = block.split("\n")
++  const command = lines.find(line => /^python3 \S*\/gaussdb-diagnose\/scripts\/diagnose\.py render\b/u.test(line))
++  if (!command?.includes(" --ledger " + ledger + " ") || !command.endsWith(" <<'JSON'") || lines.at(-1) !== "JSON") return
++  return block
+ }
+diff --git a/docker/opencode-plugins/diagnosis-turn.js b/docker/opencode-plugins/diagnosis-turn.js
+index 1e16650..8b29943 100644
+--- a/docker/opencode-plugins/diagnosis-turn.js
++++ b/docker/opencode-plugins/diagnosis-turn.js
+@@ -3,3 +3,11 @@ import { randomUUID } from "node:crypto"
+ import { awaitingSubmission, changesResponse, writingResponse } from "./writing-response.js"
+-import { diagnosisQuestion, directCommand, MISSING_MATERIAL, submitTool, triageCommand } from "./diagnosis-submission.js"
++import {
++  diagnosisQuestion, directCommand, MISSING_MATERIAL, recordCommand, submitCommand, submitTool, triageCommand,
++} from "./diagnosis-submission.js"
++import { digestDenials } from "./denial-digest.js"
++import { trimSkillBody } from "./skill-trim.js"
++import {
++  ANALYSIS_DEADLINE_MS, COMPOUND_DEADLINE_MS, appendNote, closingAnswer, closingMaterial, closingRequest,
++  ledgerCloseout, ledgerRecorded, noteTitle, turnCap, writeUntil,
++} from "./turn-closing.js"
+ 
+@@ -11,2 +19,12 @@ const CHANGES_ENV = "GSDB_CHANGES_ENV "
+ const LOCAL_REPLY = "x-gsdb-diagnosis-final"
++const CLOSED = "本轮采证已结束。请根据本次诊断回包直接向用户作答。"
++const EXPIRED = "本轮取证时间已到，正在收尾，不再调用工具。"
++// 提交命令 render 与记账命令 record 都只能用本轮首诊的台账
++const LEDGER_REQUIRED = {
++  "diagnose-render": "请先完成本轮首诊，并使用该次首诊返回的台账提交判断。",
++  "diagnose-record": "请先完成本轮首诊，并用该次首诊返回的台账记录实测。",
++}
++// 诊断题属分析类:首诊回执到达前先按分析类截止线计(v1.6.1:上限 180 秒、150 秒截止渲染,与 common/triage/budget.py 一致)。
++// 首轮发现不止一条独立线索的复合题自动延长到 300 秒、260 秒截止(budget.py COMPOUND_RENDER_DEADLINE_S),
++// 首诊回执带 compound=true;同一轮只延长一次。两档都以提问时刻封顶(turn-closing.js turnCap)。
+ 
+@@ -71,7 +89,9 @@ function verifiedResult(result, call) {
+     if (prefix === TRIAGE_CLOCK) {
+-      if (result.metadata?.exit === 0 && Number.isSafeInteger(receipt.deadline_ms)) return {
++      if (result.metadata?.exit !== 0 || !Number.isSafeInteger(receipt.deadline_ms)) return
++      const submit = submitCommand(receipt)
++      return {
+         deadline: receipt.deadline_ms, ledger: receipt.ledger_id, require: receipt.require_submission === true,
+         file: receipt.ledger_file, direct: receipt.require_submission === true ? directCommand(receipt) : undefined,
++        compound: receipt.compound === true, submit, record: recordCommand(receipt),
+       }
+-      return
+     }
+@@ -163,4 +183,6 @@ function publishFallback(pack) {
+ export class DiagnosisTurns {
+-  constructor(client, directory, publish = publishFallback) {
++  constructor(client, directory, publish = publishFallback, closeout = ledgerCloseout, recorded = ledgerRecorded) {
+     this.publish = publish
++    this.closeout = closeout
++    this.recorded = recorded
+     this.client = client
+@@ -175,3 +197,4 @@ export class DiagnosisTurns {
+     const session = this.sessions.get(sessionID) || { calls: new Map(), closed: new Map(), pending: new Map(),
+-      environments: new Map(), knownNames: new Map(), tickets: new Map(), users: 0 }
++      environments: new Map(), knownNames: new Map(), tickets: new Map(), users: 0,
++      starts: new Map(), notes: new Map(), tracked: new Map() }
+     if (session.user !== id) session.users += 1
+@@ -180,2 +203,3 @@ export class DiagnosisTurns {
+     session.question = questionParts(output.parts)
++    if (!session.starts.has(id)) session.starts.set(id, Date.now())
+     this.sessions.set(sessionID, session)
+@@ -187,7 +211,8 @@ export class DiagnosisTurns {
+     session.calls.clear()
++    session.tracked.clear()
+     for (const ticket of session.tickets.values()) this.replies.delete(ticket)
+     session.tickets.clear()
+-    for (const user of session.closed.keys()) if (user !== session.user) session.closed.delete(user)
+-    for (const user of session.pending.keys()) if (user !== session.user) session.pending.delete(user)
+-    for (const user of session.environments.keys()) if (user !== session.user) session.environments.delete(user)
++    for (const map of [session.closed, session.pending, session.environments, session.starts, session.notes]) {
++      for (const user of map.keys()) if (user !== session.user) map.delete(user)
++    }
+     if (!session.closed.size && !session.pending.size && !session.environments.size && !session.knownNames.size) this.sessions.delete(id)
+@@ -229,3 +254,4 @@ export class DiagnosisTurns {
+     if (!s.pending.has(id) && diagnosisQuestion(parts)) {
+-      s.pending.set(id, {require: true, agent, deadline: Infinity})
++      const started = s.starts.get(id) ?? Date.now()
++      s.pending.set(id, {require: true, agent, started, deadline: turnCap(started, false), user: id, sessionID: input.sessionID})
+     }
+@@ -240,6 +266,6 @@ export class DiagnosisTurns {
+ 
+-  async checkLedger(input, target) {
++  async checkLedger(input, target, kind = "diagnose-render") {
+     const pending = await this.required(input)
+     if (pending?.require && (!pending.ledger || (target !== pending.file && target !== pending.ledger))) {
+-      throw new Error("请先完成本轮首诊，并使用该次首诊返回的台账提交判断。")
++      throw new Error(LEDGER_REQUIRED[kind] || LEDGER_REQUIRED["diagnose-render"])
+     }
+@@ -264,2 +290,3 @@ export class DiagnosisTurns {
+     provider.options.fetch = async (url, init) => {
++      if (typeof init?.body === "string") init = { ...init, body: digestDenials(init.body) }
+       const headers = new Headers(init?.headers || (url instanceof Request ? url.headers : undefined))
+@@ -285,5 +312,6 @@ export class DiagnosisTurns {
+         }
+-        if (!request.tools?.length || Date.now() >= final.deadline) return localReply(MISSING_MATERIAL, request)
+-        return awaitingSubmission(body => upstream(url, {...init, headers, body: JSON.stringify(body)}),
+-          request, localReply, final)
++        const send = (body, signal) => upstream(url, {...init, headers, body: JSON.stringify(body), ...(signal ? {signal} : {})})
++        const close = () => this.closing(final, request, send, id, init?.signal || url?.signal)
++        if (!request.tools?.length || Date.now() >= final.deadline) return close()
++        return awaitingSubmission(send, request, localReply, final, close)
+       }
+@@ -304,3 +332,5 @@ export class DiagnosisTurns {
+     const compact = source.compact && agent === "compaction"
+-    if (compact && !closed) return
++    // 截止之后不再压缩：收尾写作只用原题和收尾素材，不带历史（压缩本身也占截止前的时间）
++    const expired = pending?.require && Date.now() >= pending.deadline
++    if (compact && !closed && !expired) return
+     if (!final || (!compact && final.agent && final.agent !== agent)) return
+@@ -336,6 +366,9 @@ export class DiagnosisTurns {
+     }
++    const source = messages.find(message => message.info.role === "user" && message.info.id === user)
++    const question = source ? questionParts(source.parts) : user === s.user ? s.question : []
++    const turn = {sessionID, user, agent, question, started: prev?.started ?? s.starts.get(user) ?? Date.now()}
+     if (!final) {
+-      const source = messages.find(message => message.info.role === "user" && message.info.id === user)
+-      const parts = source ? questionParts(source.parts) : user === s.user ? s.question : []
+-      if (!prev && diagnosisQuestion(parts)) s.pending.set(user, { require: true, agent, deadline: Date.now() + 45000 })
++      if (!prev && diagnosisQuestion(question)) {
++        s.pending.set(user, {require: true, ...turn, deadline: Math.min(Date.now(), turn.started) + ANALYSIS_DEADLINE_MS})
++      }
+       return
+@@ -348,16 +381,20 @@ export class DiagnosisTurns {
+     rememberNames(s, final.environment)
+-    if (final.deadline !== undefined) {
+-      const deadline = Math.min(prev?.deadline ?? Infinity, final.deadline)
+-      const require = prev?.require || final.require
+-      const pack = final.pack || (!require || prev?.ledger === final.ledger ? prev?.pack : undefined)
+-      s.pending.set(user, {deadline, pack, require, agent, direct: final.direct, ledger: final.ledger,
+-        file: final.file || prev?.file})
+-      this.active(s, user)
+-      return
+-    }
++    if (final.deadline !== undefined) return this.extendPending(s, turn, prev, final)
+     s.pending.delete(user)
+-    const source = messages.find(message => message.info.role === "user" && message.info.id === user)
+-    const question = source ? questionParts(source.parts) : user === s.user ? s.question : []
+     if (final.sections && !question.length) throw new Error("无法关联本次写作素材与原用户问题")
+-    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent: owner?.agent || call.agent })
++    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent })
++  }
++
++  // 复合题把本轮已有截止点顺延到复合档(与新回执取早者),再跑首诊不能二次顺延;两档都以提问时刻封顶。
++  extendPending(s, turn, prev, final) {
++    const compound = Boolean(prev?.compound || final.compound)
++    const extend = final.compound && !prev?.compound ? COMPOUND_DEADLINE_MS - ANALYSIS_DEADLINE_MS : 0
++    const deadline = Math.min((prev?.deadline ?? Infinity) + extend, final.deadline, turnCap(turn.started, compound))
++    const require = prev?.require || final.require
++    const pack = final.pack || (!require || prev?.ledger === final.ledger ? prev?.pack : undefined)
++    const same = prev?.ledger === final.ledger
++    s.pending.set(turn.user, {...turn, deadline, pack, require, direct: final.direct, ledger: final.ledger,
++      file: final.file || prev?.file, compound, submit: final.submit || (same ? prev?.submit : undefined),
++      record: final.record || (same ? prev?.record : undefined)})
++    this.active(s, turn.user)
+   }
+@@ -369,3 +406,3 @@ export class DiagnosisTurns {
+ 
+-  async final({ sessionID, messageID, callID }, withPending = false) {
++  async turn({ sessionID, messageID, callID }) {
+     const s = this.sessions.get(sessionID)
+@@ -375,5 +412,86 @@ export class DiagnosisTurns {
+     if (owner?.summary === true) return
+-    const user = originalTurn(history, owner?.parentID || s.user).user
+-    const closed = this.active(s, user)
+-    return closed || (withPending ? s.pending.get(user) : undefined)
++    return {s, user: originalTurn(history, owner?.parentID || s.user).user}
++  }
++
++  async final(input, withPending = false) {
++    const turn = await this.turn(input)
++    if (!turn) return
++    const closed = this.active(turn.s, turn.user)
++    return closed || (withPending ? turn.s.pending.get(turn.user) : undefined)
++  }
++
++  // 工具执行入口:本轮已结束或已过收尾时刻时拒绝；否则给出本轮收尾时刻，用来给 bash 封顶超时。
++  async gate(input) {
++    const turn = await this.turn(input)
++    if (!turn) return {}
++    if (this.active(turn.s, turn.user)) return {error: CLOSED}
++    const pending = turn.s.pending.get(turn.user)
++    if (!pending?.require || !Number.isFinite(pending.deadline)) return {}
++    return Date.now() >= pending.deadline ? {error: EXPIRED} : {until: pending.deadline}
++  }
++
++  track({ sessionID, callID }, tool, args) {
++    const title = noteTitle(tool, args)
++    const s = this.sessions.get(sessionID)
++    if (title && s && callID) s.tracked.set(callID, title)
++  }
++
++  // 诊断轮首诊之后的技能脚本与子代理输出留一份摘录，截止收尾时作素材（子代理分支的结果不在台账里）。
++  async note(input, output) {
++    const s = this.sessions.get(input.sessionID)
++    const title = s?.tracked.get(input.callID)
++    if (!title) return
++    s.tracked.delete(input.callID)
++    if (typeof output?.output !== "string" || !output.output.trim()) return
++    const turn = await this.turn(input)
++    const pending = turn?.s.pending.get(turn.user)
++    if (!pending?.require || !pending.ledger) return
++    turn.s.notes.set(turn.user, appendNote(turn.s.notes.get(turn.user), title, output.output))
++  }
++
++  async skillLoaded(input, output) {
++    if (typeof output?.output !== "string") return
++    const turn = await this.turn(input)
++    const pending = turn?.s.pending.get(turn.user)
++    if (pending?.require && pending.ledger) output.output = trimSkillBody(output.output)
++  }
++
++  // 截止收尾：同一轮只做一次，结果记为本轮终答。没有首诊台账或台账渲染失败时照旧只交缺素材说明，不结束本轮。
++  async closing(pending, request, send, provider, signal) {
++    if (!pending.file) return localReply(MISSING_MATERIAL, request)
++    pending.closing ??= this.closingText(pending, request, send, provider, signal)
++    const result = await pending.closing
++    if (!result) {
++      delete pending.closing
++      return localReply(MISSING_MATERIAL, request)
++    }
++    const s = this.sessions.get(pending.sessionID)
++    if (s && pending.user && !s.closed.has(pending.user)) {
++      s.pending.delete(pending.user)
++      s.closed.set(pending.user, { answer: result.text, agent: pending.agent })
++    }
++    return localReply(result.text, request, result.usage)
++  }
++
++  async closingText(pending, request, send, provider, signal) {
++    const closeout = this.ledgerFallback(pending)
++    if (!closeout) return
++    const notes = this.sessions.get(pending.sessionID)?.notes.get(pending.user)
++    const question = pending.question?.length ? pending.question : request.messages?.find(m => m.role === "user")?.content || ""
++    const material = closingMaterial(closeout.markdown, notes, closeout.recorded)
++    const writing = writingRequest(request, { question, sections: [material] }, provider)
++    return closingAnswer(send, closingRequest(writing), closeout.markdown, writeUntil(pending), signal)
++  }
++
++  // 台账降级渲染（兜底文本）与本轮台账里 record 记下的实测（收尾素材单列）。
++  ledgerFallback(pending) {
++    try {
++      const result = this.closeout(pending.file)
++      if (result?.ledger_id === pending.ledger && typeof result.markdown === "string" && result.markdown.trim()) {
++        return { markdown: result.markdown, recorded: this.recorded(pending.file) }
++      }
++      console.warn("gsdb-diagnosis-closeout 台账渲染结果与本轮首诊不符")
++    } catch (error) {
++      console.warn("gsdb-diagnosis-closeout " + (error?.message || error))
++    }
+   }
+diff --git a/docker/opencode-plugins/skill-trim.js b/docker/opencode-plugins/skill-trim.js
+new file mode 100644
+index 0000000..4665dff
+--- /dev/null
++++ b/docker/opencode-plugins/skill-trim.js
+@@ -0,0 +1,23 @@
++// 诊断轮首诊之后再加载其他技能时，去掉正文里的「回答模板」「本行知识库」两节（连着加载两三份
++// 子技能正文就可能有两万多 token，把上下文推过压缩阈值）。终答走证据门的写作素材，用不到技能自带的模板；
++// 知识库取舍在首诊和证据门里做。安全红线保留。两节都以注入块的结束标记为界（开始标记可在标题前一行），
++// 且不跨过下一个二级标题；找不到就原样放行。
++const SECTIONS = [
++  /^(?:<!-- ANSWER-TEMPLATE:BEGIN[^\n]*\n)?## 回答模板[^\n]*\n(?:(?!^## )[^])*?<!-- ANSWER-TEMPLATE:END -->[^\n]*\n?/mu,
++  /^(?:<!-- KB-CONTRACT:BEGIN[^\n]*\n)?## 本行知识库[^\n]*\n(?:(?!^## )[^])*?<!-- KB-CONTRACT:END -->[^\n]*\n?/mu,
++]
++const SKILL_NAME = /^<skill_content name="(gaussdb-[a-z0-9-]+)">/u
++const KEEP = new Set(["gaussdb-diagnose"])
++const NOTE = "> 诊断轮已省略本技能的「回答模板」「本行知识库」两节：终答按证据门的写作素材组织，知识库取舍以首诊和证据门为准。\n"
++
++export function trimSkillBody(text) {
++  if (typeof text !== "string") return text
++  const name = text.match(SKILL_NAME)?.[1]
++  if (!name || KEEP.has(name)) return text
++  let trimmed = text
++  for (const section of SECTIONS) trimmed = trimmed.replace(section, "")
++  if (trimmed === text) return text
++  const at = trimmed.lastIndexOf("\n\nBase directory for this skill:")
++  return at < 0 ? trimmed.replace(/\n<\/skill_content>$/u, "\n" + NOTE + "</skill_content>") :
++    trimmed.slice(0, at) + "\n\n" + NOTE.trimEnd() + trimmed.slice(at)
++}
+diff --git a/docker/opencode-plugins/tool-scope.js b/docker/opencode-plugins/tool-scope.js
+index d8a3643..958c845 100644
+--- a/docker/opencode-plugins/tool-scope.js
++++ b/docker/opencode-plugins/tool-scope.js
+@@ -7,5 +7,7 @@ const GUARD = "/opt/agent/toolscope.py"
+ const PYTHON = "/usr/local/bin/python3"
+-const BRANCH_MS = 25_000
++const BRANCH_MS = 60_000  // 分支时限(v1.6.1 分析类问题上限 180 秒后由 25 秒放宽;与 common/triage/budget.py BRANCH_BUDGET_S 一致)
++const SHELL_MS = 120_000  // opencode 1.18.27 bash 工具的默认超时
+ const DEFAULT_MAX_STEPS = 3
+ const EXPIRED = "该分支已到查证截止时间"
++const LEDGER_BOUND = new Set(["diagnose-render", "diagnose-record"])  // 绑定本轮首诊台账的命令(toolscope.py 分类)
+ const READ = new Set(["read", "glob", "grep", "list", "ls"])
+@@ -105,2 +107,22 @@ export const GsdbToolScope = async ({ client, directory }) => {
+ 
++  async function checkCommand(input, args, branch, until) {
++    let [kind, detail] = checkShell(directory, args, branch, limit).split("\n")
++    if (kind === "diagnose-emergency") {
++      const command = await turns.emergency(input, detail)
++      if (!command) return
++      args.command = command
++      kind = checkShell(directory, args, branch, limit)
++    }
++    // 诊断轮的查证命令到本轮收尾时刻为止(提交命令 render 自己按截止线收口,不截断)。记账命令 record 也截:
++    // 它自己按台账截止线收口,插件收尾时刻更早时(以提问时刻封顶)不能跑过收尾时刻,两者取较早的。
++    // render、record 都只能用本轮首诊的台账;截止之后同样由 gate 拒绝。
++    if (until && kind !== "diagnose-render") args.timeout = Math.max(1, Math.min(args.timeout || SHELL_MS, until - Date.now()))
++    // record 记下的条目在台账里,截止收尾从台账取,它自己的输出不再进脚本输出摘录
++    if (kind !== "diagnose-record") turns.track(input, "bash", args)
++    if (kind === "diagnose-triage") await turns.required(input)
++    if (LEDGER_BOUND.has(kind)) await turns.checkLedger(input, detail, kind)
++    if (kind === "changes-environment") return turns.changes(input)
++    if (kind && kind !== "diagnose-record") turns.render(input, kind)
++  }
++
+   return {
+@@ -127,3 +149,7 @@ export const GsdbToolScope = async ({ client, directory }) => {
+     "shell.env": async (input, output) => turns.shell(input, output),
+-    "tool.execute.after": async (input, output) => turns.completed(input, output),
++    "tool.execute.after": async (input, output) => {
++      if (input.tool === "skill") return turns.skillLoaded(input, output)
++      await turns.completed(input, output)
++      await turns.note(input, output)
++    },
+     "experimental.text.complete": async (input, output) => {
+@@ -134,3 +160,4 @@ export const GsdbToolScope = async ({ client, directory }) => {
+       const { tool, sessionID } = input
+-      if (await turns.final(input)) throw new Error("本轮采证已结束。请根据本次诊断回包直接向用户作答。")
++      const gate = await turns.gate(input)
++      if (gate.error) throw new Error(gate.error)
+       const branch = timers.get(sessionID)
+@@ -138,16 +165,4 @@ export const GsdbToolScope = async ({ client, directory }) => {
+       if (tool === "skill" && args.name === "gaussdb-diagnose") await turns.required(input)
+-      if (tool === "bash" || tool === "shell") {
+-        let [kind, detail] = checkShell(directory, args, branch, limit).split("\n")
+-        if (kind === "diagnose-emergency") {
+-          const command = await turns.emergency(input, detail)
+-          if (!command) return
+-          args.command = command
+-          kind = checkShell(directory, args, branch, limit)
+-        }
+-        if (kind === "diagnose-triage") await turns.required(input)
+-        if (kind === "diagnose-render") await turns.checkLedger(input, detail)
+-        if (kind === "changes-environment") return turns.changes(input)
+-        if (kind) turns.render(input, kind)
+-        return
+-      }
++      if (tool === "bash" || tool === "shell") return checkCommand(input, args, branch, gate.until)
++      if (tool === "task") turns.track(input, tool, args)
+       if (tool === "apply_patch") throw new Error("请使用受目录权限约束的编辑工具")
+diff --git a/docker/opencode-plugins/turn-closing.js b/docker/opencode-plugins/turn-closing.js
+new file mode 100644
+index 0000000..a480e2a
+--- /dev/null
++++ b/docker/opencode-plugins/turn-closing.js
+@@ -0,0 +1,143 @@
++// 诊断轮截止收尾：本轮已有首诊台账、到截止线仍没通过证据门时，不再只交一句「尚未取得素材」。
++// 先用台账走一次降级渲染（common/evidence/deferred.py --ledger，缺证结论照常存档，这份文本就是兜底），
++// 再发一次不带工具的收尾写作：素材是降级渲染、本轮 record 记进台账的实测（v1.6.1）和本轮技能脚本输出摘录，
++// 只写结论未定、已查到的事实、缺口和下一步。
++// 收尾在「现有截止线」与「提问后 150 / 260 秒」中更早者开始，写作到提问后 175 / 295 秒硬中止，中止或失败就交兜底。
++import { execFileSync } from "node:child_process"
++import { readFileSync, statSync } from "node:fs"
++import { TOOL_MARKER } from "./writing-response.js"
++
++const CLOSEOUT = "/opt/agent/config/opencode/skills/common/evidence/deferred.py"
++export const ANALYSIS_DEADLINE_MS = 150000
++export const COMPOUND_DEADLINE_MS = 260000
++const WRITE_UNTIL_MS = { [ANALYSIS_DEADLINE_MS]: 175000, [COMPOUND_DEADLINE_MS]: 295000 }
++const MIN_WRITE_MS = 8000
++const NOTE_CHARS = 3000
++const NOTES_CHARS = 12000
++const MAX_RECORDED = 40       // 与单次 record 的条数上限(common/evidence/skillrec.py MAX_ITEMS)一致
++const RECORDED_CHARS = 300
++const RECORD_SOURCE = "record:"  // common/evidence/skillrec.py SOURCE_PREFIX
++const MAX_LEDGER_BYTES = 20 * 1024 * 1024
++const NUMERALS = ["一", "二", "三"]
++const SKILL_COMMAND = /^\s*python3?\s+["']?[^\s"']*\/gaussdb-[a-z0-9-]+\/scripts\/[A-Za-z0-9_]+\.py["']?(?:\s|$)/u
++
++export const CLOSING_RULES = "本轮取证时间已到，不能再调用任何工具。请只根据上面的收尾素材，用中文给用户写一份结论未定的答复：\n" +
++  "1. 开头写明结论未定：取证时间已到，现有证据还不足以确证根因；\n" +
++  "2. 已查到的事实：只转述素材里出现过的数字、对象名和时刻，原样照抄，不换算、不补充；\n" +
++  "3. 缺口：还差哪些证据才能确证；\n" +
++  "4. 下一步：只写查证动作（例如「建议由 DBA 核对某对象的某项记录」），不写任何会改动数据库的语句或命令，也不给处置方案。\n" +
++  "不得把任何原因写成已确证的根因。"
++
++export function ledgerCloseout(file) {
++  const out = execFileSync("/usr/local/bin/python3", ["-I", CLOSEOUT, "--ledger", file, "--reason", "采集时间已到"],
++    { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] })
++  return JSON.parse(out)
++}
++
++// 本轮的收尾时刻：提问后 150 秒（复合题 260 秒）封顶。
++export function turnCap(started, compound) {
++  return started + (compound ? COMPOUND_DEADLINE_MS : ANALYSIS_DEADLINE_MS)
++}
++
++export function writeUntil(pending) {
++  const cap = pending.compound ? COMPOUND_DEADLINE_MS : ANALYSIS_DEADLINE_MS
++  const started = Number.isFinite(pending.started) ? pending.started : pending.deadline - cap
++  return started + WRITE_UNTIL_MS[cap]
++}
++
++export function noteTitle(tool, args) {
++  if (tool === "task") return "子代理分支 " + String(args?.description || "").slice(0, 80)
++  if ((tool === "bash" || tool === "shell") && SKILL_COMMAND.test(args?.command || "")) {
++    return String(args.command).split("\n", 1)[0].slice(0, 200)
++  }
++}
++
++export function appendNote(notes = [], title, text) {
++  const body = text.length > NOTE_CHARS ? text.slice(0, NOTE_CHARS) + "\n…（以下截断）" : text
++  const kept = [...notes, { title, text: body }]
++  const size = list => list.reduce((total, note) => total + note.title.length + note.text.length, 0)
++  while (kept.length > 1 && size(kept) > NOTES_CHARS) kept.shift()
++  return kept
++}
++
++// record 条目（「[编号] 摘要（来源）」）：只收非空字符串，条数封顶留最新的，每条截长。
++export function recordedFacts(value) {
++  if (!Array.isArray(value)) return []
++  return value.filter(line => typeof line === "string" && line.trim()).slice(-MAX_RECORDED)
++    .map(line => line.trim().slice(0, RECORDED_CHARS))
++}
++
++// 本轮台账里 diagnose.py record 记下的已证实实测（来源带 record: 前缀，读数取自技能输出）。
++// 转换规则标成推断（kind=inferred）或未证实（confirmed=false，如累计榜条目）的不列：收尾写作只能把实测当事实转述。
++// 台账 JSON 没写 kind / confirmed 时按台账默认值（measured、已证实）；confirmed 是 null、0、"false" 等都算未证实。
++// 摘要为空时退回口径与读数。台账读不了就当没有。
++function recordedLine(item) {
++  if (typeof item?.source !== "string" || !item.source.startsWith(RECORD_SOURCE) || typeof item.id !== "string") return
++  // 与 EvidenceItem.from_dict 同一口径:confirmed 没写或字面 true 才算已证实
++  if ((item.kind ?? "measured") !== "measured" || (item.confirmed !== undefined && item.confirmed !== true)) return
++  const value = typeof item.value === "object" && item.value !== null ? JSON.stringify(item.value) : item.value
++  const reading = typeof item.metric === "string" && item.metric && value != null ? item.metric + " = " + value : ""
++  const text = (typeof item.summary === "string" ? item.summary.trim() : "") || reading
++  if (text) return "[" + item.id + "] " + text + "（" + item.source + "）"
++}
++
++export function ledgerRecorded(file) {
++  try {
++    if (statSync(file).size > MAX_LEDGER_BYTES) return []
++    const items = JSON.parse(readFileSync(file, "utf8"))?.items
++    return Array.isArray(items) ? recordedFacts(items.map(recordedLine)) : []
++  } catch {
++    return []
++  }
++}
++
++// 素材按「台账降级模板 → record 记进台账的实测 → 未经核对的脚本输出摘录」排列，没有的节不出现，序号连续。
++export function closingMaterial(fallback, notes = [], recorded = []) {
++  const blocks = [["台账中已核实的事实与缺口（证据门降级模板原文）：", fallback.trim()]]
++  if (recorded.length) {
++    blocks.push(["本轮用 record 记进台账的实测（读数取自技能输出，方括号里是证据编号）：", ...recorded.map(line => "- " + line)])
++  }
++  if (notes.length) {
++    blocks.push(["本轮技能脚本输出摘录（原文，未经证据门核对；只能当作已查到的事实转述，不能据此断言根因）：",
++      ...notes.flatMap((note, index) => ["", "### 命令 " + (index + 1) + "：" + note.title, note.text.trim()])])
++  }
++  return ["本轮取证时间已到，证据门尚未通过。以下是收尾素材。",
++    ...blocks.flatMap(([title, ...body], index) => ["", NUMERALS[index] + "、" + title, ...body])].join("\n")
++}
++
++export function closingRequest(writing) {
++  const { stream, stream_options, ...rest } = writing
++  return { ...rest, stream: false, messages: [...writing.messages, { role: "user", content: CLOSING_RULES }] }
++}
++
++function acceptable(data) {
++  const choice = data?.choices?.[0]
++  const text = choice?.message?.content
++  return choice?.finish_reason === "stop" && !choice.message.tool_calls?.length && typeof text === "string" &&
++    Boolean(text.trim()) && !TOOL_MARKER.test(text) ? text : undefined
++}
++
++// 写作请求到 until 硬中止；引擎取消时照常抛出，其余失败一律交兜底文本。
++export async function closingAnswer(send, body, fallback, until, signal) {
++  const budget = until - Date.now()
++  if (budget < MIN_WRITE_MS) return { text: fallback }
++  const controller = new AbortController()
++  const relay = () => controller.abort()
++  const timer = setTimeout(relay, budget)
++  signal?.addEventListener?.("abort", relay)
++  try {
++    const response = await send(body, controller.signal)
++    if (!response.ok) {
++      await response.body?.cancel()
++      return { text: fallback }
++    }
++    const data = JSON.parse(await response.text())
++    return { text: acceptable(data) ?? fallback, usage: data.usage }
++  } catch (error) {
++    if (signal?.aborted) throw error
++    return { text: fallback }
++  } finally {
++    clearTimeout(timer)
++    signal?.removeEventListener?.("abort", relay)
++  }
++}
+diff --git a/docker/opencode-plugins/writing-response.js b/docker/opencode-plugins/writing-response.js
+index f5e11c5..600c67b 100644
+--- a/docker/opencode-plugins/writing-response.js
++++ b/docker/opencode-plugins/writing-response.js
+@@ -3,3 +3,3 @@ import { MISSING_MATERIAL } from "./diagnosis-submission.js"
+ // 写作请求中的协议标记都当数据，绝不回放其中的工具。
+-const TOOL_MARKER = /<\/?(?:[|｜]+\s*(?:DSML\b|tool[▁_]calls?[▁_])|(?:tool_calls?|function_calls?)(?=[\s>]))/iu
++export const TOOL_MARKER = /<\/?(?:[|｜]+\s*(?:DSML\b|tool[▁_]calls?[▁_])|(?:tool_calls?|function_calls?)(?=[\s>]))/iu
+ const UNAVAILABLE = "本轮未能生成可交付的诊断正文，请重新发送问题。"
+@@ -84,9 +84,19 @@ function nativeResponse(raw, response) {
+ 
++// 每次请求都附上的提醒（证据门退回后、首诊缺证时都在）。带上本轮台账的 record 命令与首诊回执给的提交命令原文
++// （v1.6.1：压缩后模型不必再查用法；技能读数由 record 记进台账、拿到编号再提交，不靠模型转述数字）。
++const RECORD_HINT = "技能实测用 record 记进台账再提交（record 自己执行技能，读数记入台账并编号，判断里引用这些编号）："
++
++export function submissionReminder(pending) {
++  const head = (pending.ledger ? "" : "先登录并用原问题运行首诊。") +
++    "本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"
++  const record = pending.record ? "\n" + RECORD_HINT + "\n" + pending.record : ""
++  return head + record + (pending.submit ? "\n提交命令（照抄执行，判断 JSON 按本轮实测改写）：\n" + pending.submit : "")
++}
++
+ // 还有定向查证或知识库取舍时，让模型选择工具。完整响应核对后才交给引擎，
+ // 这一步的普通 stop 正文不能替代本轮证据门。HTTP 失败沿用引擎的错误处理。
+-export async function awaitingSubmission(send, request, localReply, pending) {
++// 到截止线或两次都没有工具调用时交给 exhausted（截止收尾）；没有收尾办法时交缺素材说明。
++export async function awaitingSubmission(send, request, localReply, pending, exhausted) {
+   let usage
+-  const next = {...request, messages: [...request.messages, {role: "user", content:
+-    (pending.ledger ? "" : "先登录并用原问题运行首诊。") +
+-    "本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"}]}
++  const next = {...request, messages: [...request.messages, {role: "user", content: submissionReminder(pending)}]}
+   for (let attempt = 0; attempt < 2; attempt++) {
+@@ -122,3 +132,3 @@ export async function awaitingSubmission(send, request, localReply, pending) {
+   }
+-  return localReply(MISSING_MATERIAL, request, usage)
++  return exhausted ? exhausted() : localReply(MISSING_MATERIAL, request, usage)
+ }
+diff --git a/docker/plugincheck.mjs b/docker/plugincheck.mjs
+new file mode 100644
+index 0000000..4d43ecc
+--- /dev/null
++++ b/docker/plugincheck.mjs
+@@ -0,0 +1,50 @@
++// 插件加载自检(v1.6.1):按 opencode 的方式加载入口插件 —— import 插件文件(连带它 import 的所有文件),
++// 入口文件的每个导出都会被 opencode 当作插件函数调用。opencode 1.18.27 加载插件失败(缺文件、语法错)时
++// 不留任何日志,整个插件静默失效:入口插件 tool-scope.js 依赖的文件缺一个,权限核对、时限与证据门就全没了。
++//
++// 入口清单取自镜像里 /opt/agent/podctl.py 的 OPENCODE_PLUGINS(与 opencode 配置同一来源);单测用环境变量
++// GSDB_PLUGINS(空格分隔的 file:// 地址)直接给。镜像构建时(docker/Dockerfile)与镜像冒烟(scripts/smoke-image.sh)
++// 都用镜像里 opencode 自带的 Bun 跑:BUN_BE_BUN=1 opencode plugincheck.mjs
++// 通过时打印一行「插件加载核对通过」并退出 0;拿不到清单退出 2;任何一个入口加载失败退出 1。
++import { execFileSync } from "node:child_process"
++
++const PODCTL_DIR = "/opt/agent"
++const LIST = `import sys; sys.path.insert(0, ${JSON.stringify(PODCTL_DIR)}); import podctl; print(" ".join(podctl.OPENCODE_PLUGINS))`
++
++function entryUrls() {
++  if (process.env.GSDB_PLUGINS) return process.env.GSDB_PLUGINS.split(/\s+/).filter(Boolean)
++  try {
++    return execFileSync("python3", ["-I", "-c", LIST], {encoding: "utf8"}).split(/\s+/).filter(Boolean)
++  } catch (err) {
++    console.error(`插件加载核对:读不到 podctl.OPENCODE_PLUGINS:${err?.message || err}`)
++    process.exit(2)
++  }
++}
++
++const urls = entryUrls()
++if (!urls.length) {
++  console.error("插件加载核对:入口插件清单是空的")
++  process.exit(2)
++}
++
++async function exportsOf(url) {
++  const mod = await import(url)
++  const names = Object.keys(mod)
++  const bad = names.filter(name => typeof mod[name] !== "function")
++  if (!names.length || bad.length) {
++    throw new Error(names.length ? `导出了不是函数的 ${bad.join("、")}(opencode 会把每个导出当插件函数调用)` : "没有导出插件函数")
++  }
++  return names
++}
++
++const loaded = []
++for (const url of urls) {
++  const name = url.split("/").pop()
++  try {
++    loaded.push(`${name}(${(await exportsOf(url)).join("、")})`)
++  } catch (err) {
++    console.error(`插件加载失败:${name}:${err?.message || err}`)
++    process.exit(1)
++  }
++}
++console.log("插件加载核对通过:" + loaded.join(","))
+diff --git a/docker/podctl.py b/docker/podctl.py
+index f7472a3..fc1f454 100644
+--- a/docker/podctl.py
++++ b/docker/podctl.py
+@@ -163,7 +163,7 @@ _COMPACTION_PROMPT_ZH = (
+     "对话是中文时，摘要一律用简体中文写；模板的小节标题也换成对应中文，顺序不变：## 目标、## 重要细节、"
+-    "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。"
+-    "摘要须精炼紧凑（全文尽量控制在 1200 字以内），每条用一行短要点："
+-    "禁止抄录 SKILL.md 规则、回答模板、安全红线或白名单全表；"
+-    "但必须原样保留已采集的精确数值与小数（如命中率、回滚率、耗时、sql_id、会话句柄、文件路径）"
+-    "以及口径限定词（如「非所选时间段」「实时累计」「推断」「估算」「回看不了」），不得四舍五入抹掉小数或去掉口径限定。"
++    "## 工作状态（### 已完成 / ### 进行中 / ### 受阻）、## 下一步、## 相关文件。摘要须精炼紧凑（全文尽量控制在 1200 字以内），"
++    "每条用一行短要点：禁止抄录 SKILL.md 规则、回答模板、安全红线或白名单全表；但必须原样保留已采集的精确数值与小数"
++    "（如命中率、回滚率、耗时、sql_id、会话句柄、文件路径）以及口径限定词（如「非所选时间段」「实时累计」「推断」「估算」「回看不了」），"
++    "不得四舍五入抹掉小数或去掉口径限定。诊断题已跑过首诊的，在「重要细节」里原样保留本轮台账路径、会话句柄、"
++    "调度计划给出的定向命令和首诊回包末尾的提交命令（diagnose.py render 那一行及其判断 JSON）。"
+ )
+diff --git a/docker/tests/test_diagnosis_closing_units.py b/docker/tests/test_diagnosis_closing_units.py
+new file mode 100644
+index 0000000..3ce6488
+--- /dev/null
++++ b/docker/tests/test_diagnosis_closing_units.py
+@@ -0,0 +1,297 @@
++"""v1.6.1 A1:诊断轮截止收尾。
++
++此前截止一到,插件只交一句「尚未取得通过校验的诊断素材」,本轮已查到的变更、突变倍数等事实全部丢失。
++现在本轮有首诊台账时:先用台账走一次降级渲染(兜底文本),再发一次不带工具的收尾写作,素材是降级渲染加
++本轮技能脚本输出摘录;收尾在「现有截止线」与「提问后 150/260 秒」中更早者开始,写作到提问后 175/295 秒硬中止。
++"""
++import pathlib
++import subprocess
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++_PLUGINS = _ROOT / "docker" / "opencode-plugins"
++
++_FIXTURE = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const closing = await import(new URL("./turn-closing.js", process.argv[2]))
++const {MISSING_MATERIAL} = await import(new URL("./diagnosis-submission.js", process.argv[2]))
++let now = 1000
++Date.now = () => now
++const history = []
++const closeouts = []
++const FALLBACK = "**结论**\n\n当前还不能确定根因。已确认到这一步：近 24 小时 DDL 2 项。\n"
++let closeout = file => ({ledger_id: "L", pack_id: "P", markdown: FALLBACK})
++const turns = new DiagnosisTurns({session: {messages: async () => ({data: history})}}, "/tmp", () => {},
++  file => { closeouts.push(file); return closeout(file) })
++const call = {sessionID: "s", callID: "tool"}
++const QUESTION = "数据库最近一次变更之后业务变慢了，是变更引起的吗？请诊断根因。"
++function ask(id = "u") {
++  const info = {id, role: "user", agent: "build"}, parts = [{type: "text", text: QUESTION}]
++  turns.user(call, {message: info, parts})
++  history.push({info, parts}, {info: {id: "a-" + id, role: "assistant", parentID: id, agent: "build"},
++    parts: [{type: "tool", callID: "tool"}]})
++}
++async function triage(extra = {}) {
++  turns.track(call, "bash", {command: "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py triage --session s --query-stdin <<'QUESTION'"})
++  turns.render(call, "diagnose-triage")
++  const env = {}; turns.shell(call, {env})
++  const clock = {call: env.GSDB_RENDER_CALL, ledger_id: "L", ledger_file: "/store/L.json", deadline_ms: 999999999,
++    require_submission: true, ...extra}
++  const result = {metadata: {exit: 0}, output: "首诊摘要\nGSDB_TRIAGE_CLOCK " + JSON.stringify(clock)}
++  await turns.completed(call, result)
++  await turns.note(call, result)
++}
++async function skill(command, output) {
++  turns.track(call, "bash", {command})
++  await turns.note(call, {output})
++}
++let upstream = () => Response.json({choices: [{message: {content: "不该调用"}, finish_reason: "stop"}]})
++const seen = []
++const options = {baseURL: "http://localhost", fetch: async (_url, init) => { seen.push(JSON.parse(init.body)); return upstream(init) }}
++turns.transport({model: "deepseek/deepseek-flash", provider: {deepseek: {npm: "@ai-sdk/openai-compatible", options}}})
++const SYSTEM = {role: "system", content: "运行安全要求与回答模板"}
++function compaction(id) {
++  history.push({info: {id, role: "user", agent: "build"}, parts: [{type: "compaction", auto: true}]})
++}
++async function step(agent = "build", body = {}, message = "u") {
++  const out = {headers: {}}
++  await turns.headers({...call, message: {id: message}, agent, model: {providerID: "deepseek"}}, out)
++  if (!Object.keys(out.headers).length) return
++  const request = {model: "deepseek-flash", stream: true, stream_options: {include_usage: true},
++    tools: [{type: "function", function: {name: "bash"}}], messages: [SYSTEM, {role: "user", content: QUESTION}], ...body}
++  const raw = await (await options.fetch("unused", {...out, body: JSON.stringify(request)})).text()
++  const chunks = raw.split("\n\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)))
++  return chunks.map(chunk => chunk.choices?.[0]?.delta?.content || "").join("")
++}
++"""
++
++
++def _run(source):
++    result = subprocess.run(["node", "--input-type=module", "-", (_PLUGINS / "diagnosis-turn.js").as_uri()],
++                            input=_FIXTURE + source, text=True, capture_output=True, timeout=10)
++    assert result.returncode == 0, result.stderr
++
++
++def test_deadline_closes_out_with_ledger_facts_and_this_turns_skill_outputs():
++    _run(r"""
++ask()
++await skill("python3 $GSDB_SKILLS_DIR/gaussdb-login/scripts/login.py --alias db-primary", "首诊之前的登录输出")
++await triage()
++await skill("python3 /data/config/opencode/skills/gaussdb-changes/scripts/changes.py --session s --detail",
++  "- `demo.t_sample` (r) @ 2026-01-01 08:10:00，对象创建者 demo_user")
++await skill("python3 $GSDB_SKILLS_DIR/gaussdb-sqltune/scripts/sqltune.py --session s 1000001",
++  "- **突然变慢**：2026-01-01 08:00 这一小时平均 120.0 ms，是此前 24 小时中位数 3.0 ms 的 40.0 倍。")
++await skill("date '+%F %T'", "不是技能脚本，不进素材")
++assert.deepEqual(await turns.gate(call), {until: 151000})
++const written = "**结论未定**\n\n截止前已查到 demo.t_sample 于 08:10:00 新建，语句 1000001 突变 40.0 倍。"
++upstream = () => Response.json({choices: [{message: {role: "assistant", content: written}, finish_reason: "stop"}], usage: {completion_tokens: 30}})
++now = 151000
++assert.deepEqual(await turns.gate(call), {error: "本轮取证时间已到，正在收尾，不再调用工具。"})
++assert.equal(await step(), written)
++assert.deepEqual(closeouts, ["/store/L.json"])
++assert.equal(seen.length, 1)
++const body = seen[0]
++assert.equal(body.tools, undefined); assert.equal(body.stream, false); assert.equal(body.stream_options, undefined)
++assert.deepEqual(body.thinking, {type: "disabled"})
++assert.deepEqual(body.messages[0], SYSTEM)
++assert.deepEqual(body.messages[1], {role: "user", content: [{type: "text", text: QUESTION}]})
++const material = body.messages[2].content
++assert(material.includes(FALLBACK.trim()) && material.includes("40.0 倍") && material.includes("demo.t_sample"))
++assert(material.includes("首诊摘要") && !material.includes("登录输出") && !material.includes("不是技能脚本"))
++assert.equal(body.messages[3].content, closing.CLOSING_RULES)
++assert(closing.CLOSING_RULES.includes("不写任何会改动数据库的语句") && closing.CLOSING_RULES.includes("不得把任何原因写成已确证的根因"))
++assert.equal(body.messages.length, 4)
++assert.equal(await turns.answer(call), written)
++assert.equal(await step(), written)
++assert.equal(seen.length, 1, "收尾结果记为本轮终答，不再请求模型")
++assert.deepEqual(await turns.gate(call), {error: "本轮采证已结束。请根据本次诊断回包直接向用户作答。"})
++""")
++
++
++def test_closing_falls_back_to_the_ledger_render_when_writing_fails_or_has_no_time():
++    _run(r"""
++ask()
++await triage()
++upstream = () => new Response(null, {status: 503})
++now = 151000
++assert.equal(await step(), FALLBACK)
++assert.equal(await turns.answer(call), FALLBACK)
++history.length = 0; seen.length = 0
++ask("u2")
++call.callID = "tool"
++history[1].info.id = "a-u2"
++""")
++    for bad in ('Response.json({choices: [{message: {content: "", tool_calls: [{}]}, finish_reason: "tool_calls"}]})',
++                'Response.json({choices: [{message: {content: "写到一半"}, finish_reason: "length"}]})',
++                'new Response("不是 JSON")',
++                'Response.json({choices: [{message: {content: "<｜｜DSML｜｜ calls>"}, finish_reason: "stop"}]})'):
++        _run(r"""
++ask()
++await triage()
++upstream = () => %s
++now = 151000
++assert.equal(await step(), FALLBACK)
++""" % bad)
++    _run(r"""
++ask()
++await triage()
++now = 168001
++assert.equal(await step(), FALLBACK)
++assert.equal(seen.length, 0, "离硬中止不到 8 秒就直接交兜底，不再请求模型")
++""")
++
++
++def test_closing_without_a_usable_ledger_render_keeps_the_missing_material_reply_and_the_turn_open():
++    _run(r"""
++ask()
++await triage()
++closeout = () => ({ledger_id: "另一份台账", markdown: "别的台账"})
++now = 151000
++assert.equal(await step(), MISSING_MATERIAL)
++closeout = () => { throw Error("台账不可读") }
++assert.equal(await step(), MISSING_MATERIAL)
++assert.equal(seen.length, 0)
++assert.equal(await turns.answer(call), MISSING_MATERIAL)
++closeout = () => ({ledger_id: "L", markdown: FALLBACK})
++upstream = () => new Response(null, {status: 500})
++assert.equal(await step(), FALLBACK, "台账恢复可读后下一次请求照常收尾")
++""")
++    _run(r"""
++ask()
++turns.render(call, "diagnose-triage")
++const env = {}; turns.shell(call, {env})
++await turns.completed(call, {metadata: {exit: 2}, output: "采集失败"})
++now = 151000
++assert.equal(await step(), MISSING_MATERIAL)
++assert.deepEqual(closeouts, [], "没有首诊台账就没有可渲染的事实")
++""")
++
++
++def test_closing_time_is_the_earlier_of_the_receipt_deadline_and_the_question_time_cap():
++    _run(r"""
++ask()
++now = 20000
++await triage({deadline_ms: 170000})
++assert.deepEqual(await turns.gate(call), {until: 151000}, "首诊从 20 秒起算的截止线晚于提问后 150 秒，取早者")
++now = 30000
++await triage({deadline_ms: 100000})
++assert.deepEqual(await turns.gate(call), {until: 100000})
++history.length = 0
++now = 500000
++ask("c")
++now = 509000
++await triage({deadline_ms: 769000, compound: true})
++assert.deepEqual(await turns.gate(call), {until: 760000}, "复合题提问后 260 秒封顶")
++const pending = turns.sessions.get("s").pending.get("c")
++assert.equal(closing.writeUntil(pending), 795000)
++assert.equal(closing.writeUntil({deadline: 151000}), 176000)
++assert.equal(closing.writeUntil({deadline: 261000, compound: true}), 296000)
++""")
++
++
++def test_compaction_after_the_deadline_is_skipped_and_replies_without_tools_close_out():
++    _run(r"""
++ask()
++await triage()
++now = 100000
++compaction("compress-1")
++assert.equal(await step("compaction", {}, "compress-1"), undefined, "截止前照常压缩")
++upstream = () => Response.json({choices: [{message: {content: "没调工具的正文"}, finish_reason: "stop"}]})
++const reply = await step()
++assert.equal(seen.length, 3, "两次都没调工具后再发一次收尾写作")
++assert.equal(seen[2].tools, undefined)
++assert.equal(reply, "没调工具的正文", "收尾写作的正文照常交付")
++assert.equal(await turns.answer(call), "没调工具的正文")
++history.length = 0; seen.length = 0
++ask("v")
++await triage()
++now = 250000
++compaction("compress-2")
++const out = {headers: {}}
++await turns.headers({...call, message: {id: "compress-2"}, agent: "compaction", model: {providerID: "deepseek"}}, out)
++const summary = await (await options.fetch("unused", {...out, body: JSON.stringify({model: "m", messages: []})})).json()
++assert.equal(summary.choices[0].message.content, "", "截止之后不再压缩")
++assert.equal(seen.length, 0)
++""")
++
++
++def test_closing_writer_is_aborted_at_the_hard_stop_and_engine_cancel_still_propagates():
++    source = r"""
++import assert from "node:assert/strict"
++const closing = await import(process.argv[2])
++const realTimeout = globalThis.setTimeout
++globalThis.setTimeout = (fn, ms) => realTimeout(fn, ms > 8000 ? 0 : ms)
++let aborted = false
++const hang = (_body, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => {
++  aborted = true; reject(new DOMException("超时", "AbortError"))
++}))
++const result = await closing.closingAnswer(hang, {}, "兜底", Date.now() + 20000)
++assert.deepEqual(result, {text: "兜底"}); assert(aborted)
++const engine = new AbortController()
++const pending = closing.closingAnswer(hang, {}, "兜底", Date.now() + 20000 * 1000, engine.signal)
++engine.abort()
++await assert.rejects(pending, {name: "AbortError"})
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", (_PLUGINS / "turn-closing.js").as_uri()],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_turn_notes_keep_skill_outputs_bounded_and_newest_first_to_survive():
++    source = r"""
++import assert from "node:assert/strict"
++const {appendNote, noteTitle, closingMaterial} = await import(process.argv[2])
++let notes = []
++for (let i = 0; i < 8; i++) notes = appendNote(notes, "命令 " + i, String(i).repeat(5000))
++assert(notes.reduce((n, x) => n + x.title.length + x.text.length, 0) <= 12000)
++assert.equal(notes.at(-1).title, "命令 7"); assert(notes.at(-1).text.endsWith("（以下截断）"))
++assert.equal(noteTitle("bash", {command: "python3 $GSDB_SKILLS_DIR/gaussdb-topsql/scripts/topsql.py --window 15m"}),
++  "python3 $GSDB_SKILLS_DIR/gaussdb-topsql/scripts/topsql.py --window 15m")
++assert.equal(noteTitle("bash", {command: 'python3 "${GSDB_SKILLS_DIR}/gaussdb-wdr/scripts/wdr.py" --top 5'}).includes("wdr.py"), true)
++for (const command of ["date '+%F'", "cat /tmp/x", "python3 /tmp/y.py", "python3 -c 'print(1)'"]) {
++  assert.equal(noteTitle("bash", {command}), undefined, command)
++}
++assert.equal(noteTitle("task", {description: "锁链分支"}), "子代理分支 锁链分支")
++assert.equal(noteTitle("read", {filePath: "/x"}), undefined)
++assert(!closingMaterial("兜底", []).includes("二、"))
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", (_PLUGINS / "turn-closing.js").as_uri()],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_closing_material_puts_record_measurements_between_the_ledger_render_and_the_skill_outputs():
++    """record 记进台账的实测(插件从本轮台账取来源 record: 开头、kind=measured 且已证实的条目)单列一节,
++    排在未经核对的脚本输出摘录之前;没有就不出这一节。推断、未证实的条目不以实测名义进素材。
++    台账读不了、不是 JSON 或没有条目时当没有。"""
++    _run(r"""
++const notes = [{title: "python3 health.py", text: "体检输出"}]
++const recorded = closing.recordedFacts(["[E7] 连接数 480，上限 500（record:gaussdb-health）", "", 3, null, " [E8] 活跃会话 52（record:gaussdb-health） "])
++assert.deepEqual(recorded, ["[E7] 连接数 480，上限 500（record:gaussdb-health）", "[E8] 活跃会话 52（record:gaussdb-health）"])
++const material = closing.closingMaterial(FALLBACK, notes, recorded)
++assert(material.includes("二、本轮用 record 记进台账的实测（读数取自技能输出，方括号里是证据编号）：\n- [E7] 连接数 480，上限 500（record:gaussdb-health）\n- [E8] "))
++assert(material.includes("三、本轮技能脚本输出摘录") && material.indexOf("[E8]") < material.indexOf("体检输出"))
++const plain = closing.closingMaterial(FALLBACK, notes)
++assert(plain.includes("二、本轮技能脚本输出摘录") && !plain.includes("record") && !plain.includes("三、"))
++assert.deepEqual(closing.recordedFacts(undefined), [])
++assert.deepEqual(closing.recordedFacts("[E1] 不是数组"), [])
++const many = closing.recordedFacts(Array.from({length: 45}, (_, i) => "[E" + i + "] " + "长".repeat(400)))
++assert.equal(many.length, 40)
++assert(many[0].startsWith("[E5] ") && many.every(line => line.length <= 300), "条数封顶留最新的,每条截到 300 字")
++const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path")
++const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ledger-"))
++const write = (name, text) => { const file = path.join(dir, name); fs.writeFileSync(file, text); return file }
++assert.deepEqual(closing.ledgerRecorded(path.join(dir, "missing.json")), [])
++assert.deepEqual(closing.ledgerRecorded(write("bad.json", "{不是 JSON")), [])
++assert.deepEqual(closing.ledgerRecorded(write("empty.json", JSON.stringify({items: "x"}))), [])
++const items = [{id: "E1", source: "triage.lock_chain", summary: "首诊条目"}, {id: "E2", source: "record:gaussdb-topsql", summary: "语句 A 增量 12.0 s"},
++  {id: 3, source: "record:gaussdb-topsql", summary: "编号不是字符串"}, {id: "E4", source: "record:gaussdb-health"},
++  {id: "E5", source: "record:gaussdb-topsql", kind: "inferred", confirmed: true, summary: "转换规则标的推断"},
++  {id: "E6", source: "record:gaussdb-topsql", kind: "measured", confirmed: false, summary: "累计榜第一（未证实）"},
++  {id: "E7", source: "record:gaussdb-health", kind: "measured", confirmed: true, summary: " ", metric: "conn_used", value: 480},
++  ...[null, 0, "false", "true"].map((confirmed, i) => ({id: "N" + i, source: "record:gaussdb-health", confirmed, summary: "非布尔 confirmed"}))]
++assert.deepEqual(closing.ledgerRecorded(write("ok.json", JSON.stringify({items}))),
++  ["[E2] 语句 A 增量 12.0 s（record:gaussdb-topsql）", "[E7] conn_used = 480（record:gaussdb-health）"],
++  "只列已证实的实测:推断、未证实的不列;摘要为空退回口径与读数")
++fs.rmSync(dir, {recursive: true})
++""")
+diff --git a/docker/tests/test_diagnosis_record_units.py b/docker/tests/test_diagnosis_record_units.py
+new file mode 100644
+index 0000000..e1e9430
+--- /dev/null
++++ b/docker/tests/test_diagnosis_record_units.py
+@@ -0,0 +1,166 @@
++"""诊断轮里的 diagnose.py record(v1.6.1,技能实测记进台账)。
++
++record 自己执行白名单只读技能,把技能输出的读数记进本轮首诊台账并编号。插件对它的处理和提交命令 render 一致:
++截止前放行,核对台账是本轮首诊的那份,截止后同样被拒。bash 超时截到插件收尾时刻:record 自己按台账截止线收口,
++插件收尾时刻更早(以提问时刻封顶)时不能跑过它,两者取较早的。
++「还没通过证据门」的提醒里带一行照抄即可执行的 record 命令(与提交命令同一写法,台账与句柄取自首诊回执)。
++record 记下的条目在台账里,截止收尾时插件直接从本轮台账取(来源 record: 开头、已证实的实测),
++record 自己的输出不再重复进脚本输出摘录。
++
++钩子的固定镜像路径映射到同版 docker/toolscope.py,命令分类和路径许可执行真实实现;截止收尾的降级渲染用桩。
++"""
++import json
++import os
++import pathlib
++import subprocess
++import sys
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++_SCOPE = _ROOT / "docker" / "toolscope.py"
++_PLUGIN = _ROOT / "docker" / "opencode-plugins" / "tool-scope.js"
++
++_FIXTURE = r"""
++import assert from "node:assert/strict"
++import cp from "node:child_process"
++import {syncBuiltinESMExports} from "node:module"
++const [python, scopeFile, moduleUrl, ledger] = process.argv.slice(2)
++const RECORDED = "[E9] 连接数 480，上限 500（record:gaussdb-health --include conn）"
++const SCRIPT = "/opt/agent/config/opencode/skills/gaussdb-diagnose/scripts/diagnose.py"
++const real = cp.execFileSync
++const closeouts = []
++cp.execFileSync = (file, args, options) => {
++  if (args[1] === "/opt/agent/toolscope.py") return real(python, ["-I", scopeFile, ...args.slice(2)], options)
++  assert(args[1].endsWith("/common/evidence/deferred.py"), args.join(" "))
++  closeouts.push(args[3])
++  return JSON.stringify({ledger_id: "L", pack_id: "P", markdown: "**结论**\n\n当前还不能确定根因。\n"})
++}
++syncBuiltinESMExports()
++let now = 1000
++Date.now = () => now
++const {GsdbToolScope} = await import(moduleUrl)
++const history = []
++const hooks = await GsdbToolScope({directory: process.env.WORKSPACE, client: {session: {messages: async () => ({data: history})}}})
++const QUESTION = "交易从十点开始变慢，帮我诊断根因。"
++const user = {id: "u", role: "user", agent: "build"}, parts = [{type: "text", text: QUESTION}]
++history.push({info: user, parts})
++await hooks["chat.message"]({sessionID: "s", agent: "build"}, {message: user, parts})
++const ENTRY = "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py"
++const record = (target, tail = "gaussdb-health --include conn") =>
++  ENTRY + " record --session s1x2 --ledger " + target + " -- " + tail
++let serial = 0
++async function before(command, extra = {}) {
++  const id = "a" + ++serial
++  const input = {sessionID: "s", callID: "c" + id, messageID: id, tool: "bash"}
++  history.push({info: {id, role: "assistant", parentID: "u", agent: "build"}, parts: [{type: "tool", callID: input.callID}]})
++  const args = {command, workdir: process.env.WORKSPACE, ...extra}
++  await hooks["tool.execute.before"](input, {args})
++  const env = {}
++  await hooks["shell.env"](input, {env})
++  return {input, args, env}
++}
++async function after(call, output) {
++  const out = {output, metadata: {exit: 0, output}}
++  await hooks["tool.execute.after"](call.input, out)
++  return out
++}
++const submission = (handle = " --session s1x2", target = ledger) => ["判断模板（选择根因与处置编号，整段照抄执行即提交）：",
++  "python3 " + SCRIPT + " render" + handle + " --ledger " + target + " --judgment=- <<'JSON'", '{"status":"inconclusive"}', "JSON"].join("\n") + "\n"
++async function triage(extra = {}) {
++  const call = await before(ENTRY + " triage --session s1x2 --query-stdin <<'QUESTION'\n" + QUESTION + "\nQUESTION")
++  const clock = {call: call.env.GSDB_RENDER_CALL, ledger_id: "L", ledger_file: ledger, deadline_ms: 200000,
++    require_submission: true, session: "s1x2", submission: submission(), ...extra}
++  await after(call, "首诊摘要：证据不足\nGSDB_TRIAGE_CLOCK " + JSON.stringify(clock))
++}
++const seen = []
++let reply = {choices: [{message: {tool_calls: [{type: "function", function: {name: "bash", arguments: "{}"}}]}, finish_reason: "tool_calls"}]}
++const options = {baseURL: "fixture", fetch: async (_url, init) => { seen.push(JSON.parse(init.body)); return Response.json(reply) }}
++await hooks.config({model: "test/test", provider: {test: {npm: "@ai-sdk/openai-compatible", options}}})
++async function step() {
++  const out = {headers: {}}
++  await hooks["chat.headers"]({sessionID: "s", message: user, agent: "build", model: {providerID: "test"}}, out)
++  const body = {model: "test", tools: [{type: "function", function: {name: "bash"}}], messages: [{role: "user", content: QUESTION}]}
++  return (await options.fetch("unused", {headers: out.headers, body: JSON.stringify(body)})).json()
++}
++"""
++
++
++def _run(tmp_path, source):
++    home = tmp_path.resolve() / "gdaa"
++    ledger = home / "evidence" / "192.0.2.10__demo" / "20261209-100000-0123456789ab.json"
++    ledger.parent.mkdir(parents=True)
++    items = [{"id": "E1", "source": "triage.time_model", "summary": "首诊自己的条目"},
++             {"id": "E9", "source": "record:gaussdb-health --include conn", "summary": "连接数 480，上限 500"},
++             {"id": "E10", "source": "record:gaussdb-health --include conn", "summary": "  "},
++             {"id": "E11", "source": "record:gaussdb-topsql", "kind": "inferred", "summary": "转换规则标的推断"},
++             {"id": "E12", "source": "record:gaussdb-topsql", "confirmed": False, "summary": "累计榜第一"}]
++    ledger.write_text(json.dumps({"ledger_id": "L", "items": items}, ensure_ascii=False), encoding="utf-8")
++    env = {**os.environ, "WORKSPACE": str(tmp_path.resolve()), "GSDB_HOME": str(home)}
++    script = tmp_path / "record.mjs"
++    script.write_text(_FIXTURE + source, encoding="utf-8")
++    result = subprocess.run(["node", str(script), sys.executable, str(_SCOPE), _PLUGIN.as_uri(), str(ledger)],
++                            capture_output=True, text=True, env=env, timeout=20)
++    assert result.returncode == 0, result.stderr
++    return ledger
++
++
++def test_record_follows_the_submission_rules_ledger_bound_and_never_runs_past_the_closing_time(tmp_path):
++    _run(tmp_path, r"""
++const help = await before(ENTRY + " record --help")
++assert.equal(help.env.GSDB_RENDER_CALL, undefined, "只看用法:按普通只读命令放行,不核对台账")
++await assert.rejects(before(record(ledger)), /请先完成本轮首诊，并用该次首诊返回的台账记录实测/)
++await triage()
++now = 100000
++const recorded = await before(record(ledger), {timeout: 90000})
++assert.equal(recorded.args.timeout, 51000, "插件收尾时刻(提问后 150 秒)早于台账截止线:record 截到收尾时刻")
++assert.equal((await before(record(ledger), {timeout: 30000})).args.timeout, 30000, "自己给的更早就用自己的")
++assert.equal(recorded.env.GSDB_RENDER_CALL, undefined, "record 不产出回执")
++assert.equal((await after(recorded, "已记入台账 1 条（E9–E9）")).output, "已记入台账 1 条（E9–E9）")
++assert((await before(record("L"))).args.timeout <= 51000, "台账写编号也认")
++const other = ledger.replace(/[^/]+\.json$/u, "20261209-090000-ffffffffffff.json")
++await assert.rejects(before(record(other)), /该次首诊返回的台账/)
++await assert.rejects(before(ENTRY + " record --session s1x2 --ledger " + other + " gaussdb-health --include conn"), /该次首诊返回的台账/)
++const plain = await before("python3 $GSDB_SKILLS_DIR/gaussdb-health/scripts/health.py --session s1x2")
++assert.equal(plain.args.timeout, 51000, "普通查证命令同样截到本轮收尾时刻")
++now = 151000
++await assert.rejects(before(record(ledger)), /本轮取证时间已到/)
++""")
++
++
++def test_reminders_carry_a_copyable_record_command_for_this_turns_ledger(tmp_path):
++    _run(tmp_path, r"""
++await triage()
++await step()
++const reminder = seen.at(-1).messages.at(-1).content
++assert(reminder.startsWith("本轮还没有通过证据门。"), reminder)
++assert(reminder.includes("用 record 记进台账再提交"), reminder)
++assert(reminder.includes("\n" + record(ledger, "<技能名> <参数…>") + "\n提交命令"), "与提交命令同一写法:" + reminder)
++await triage({session: ""})
++await step()
++assert(seen.at(-1).messages.at(-1).content.includes(ENTRY + " record --ledger " + ledger + " -- <技能名> <参数…>"))
++for (const [n, bad] of [{ledger_file: "relative.json"}, {ledger_file: "/x/../y.json"}, {session: "BAD handle"}].entries()) {
++  await triage({ledger_id: "L-bad-" + n, ...bad})
++  await step()
++  assert(!seen.at(-1).messages.at(-1).content.includes(" record "), JSON.stringify(bad))
++}
++""")
++
++
++def test_closing_material_cites_what_record_wrote_from_this_turns_ledger_and_skips_records_own_output(tmp_path):
++    _run(tmp_path, r"""
++await triage()
++now = 100000
++await after(await before(record(ledger)), "已记入台账 1 条（E9–E9），来源 gaussdb-health：\n- [E9] record 自己的输出")
++await after(await before("python3 $GSDB_SKILLS_DIR/gaussdb-health/scripts/health.py --session s1x2"), "体检输出：等待事件 LockMgrLock")
++now = 151000
++reply = {choices: [{message: {role: "assistant", content: "结论未定：连接数 480，上限 500。"}, finish_reason: "stop"}]}
++const answer = await step()
++assert.equal(answer.choices[0].message.content, "结论未定：连接数 480，上限 500。")
++assert.deepEqual(closeouts, [ledger])
++const material = seen.at(-1).messages.at(-2).content
++assert(material.includes("record 记进台账的实测") && material.includes("\n- " + RECORDED + "\n"), material)
++assert(!material.includes("首诊自己的条目") && !material.includes("[E10]"), "只取 record 记的、摘要非空的条目")
++assert(!material.includes("转换规则标的推断") && !material.includes("累计榜第一"), "推断、未证实的不以实测名义进素材")
++assert(material.includes("体检输出：等待事件 LockMgrLock"), material)
++assert(!material.includes("record 自己的输出"), "record 的输出不再重复进脚本输出摘录")
++assert(material.indexOf(RECORDED) < material.indexOf("体检输出"), "台账里的实测排在未经核对的脚本摘录前面")
++""")
+diff --git a/docker/tests/test_opencode_autocontinue_units.py b/docker/tests/test_opencode_autocontinue_units.py
+index bbb17a0..dc90535 100644
+--- a/docker/tests/test_opencode_autocontinue_units.py
++++ b/docker/tests/test_opencode_autocontinue_units.py
+@@ -105,3 +105,3 @@ await tool("fixture_probe", "parent")
+ await idle()
+-session.get = async () => ({data: {time: {created: created - 26000}}})
++session.get = async () => ({data: {time: {created: created - 61000}}})
+ await assert.rejects(send(), /截止时间/)
+@@ -435,3 +435,5 @@ const history = []
+ const client = {session:{messages:async()=>({data:history})}}
+-const turns = new DiagnosisTurns(client, "/tmp", pack => saved.push(pack))
++const closeouts = []
++let closeout = () => { throw Error("台账不可读") }
++const turns = new DiagnosisTurns(client, "/tmp", pack => saved.push(pack), file => { closeouts.push(file); return closeout(file) })
+ const call = {sessionID: "one", callID: "command"}
+@@ -489,2 +491,34 @@ assert.equal(await turns.final({...call,sessionID:"another"}),undefined)
+ 
++def test_compound_triage_extends_the_turn_deadline_once_from_the_earliest_start(retry_protocol):
++    """v1.6.1 复合题:首诊回执带 compound=true 时,本轮截止点顺延到 260 秒(150 秒占位 + 110 秒),再跑首诊不能二次顺延。"""
++    source = retry_protocol + r"""
++user("a")
++const diagnosis = history[0]
++diagnosis.parts[0].text = "请诊断下单更新卡住、报表查询也变慢的根因。"
++turns.user(call, {message: diagnosis.info, parts: diagnosis.parts})
++await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 2, {ledger_id: "failed", deadline_ms: 1}, "采集失败")
++now = 9000
++const first = {ledger_id: "first", deadline_ms: 269000, compound: true}
++assert.equal((await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, first, "首诊摘要")).output, "首诊摘要")
++await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {...first, deadline_ms: 400000}, "再跑首诊")
++await retry("first", 400000)
++now = 260999
++assert.equal(await turns.final(call), undefined); assert.equal(saved.length, 0)
++now = 261000
++assert.equal(await turns.answer(call), "first的已核验事实"); assert.deepEqual(saved.map(p => p.ledger_id), ["first"])
++now = 300000
++user("b")
++await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {ledger_id: "b", deadline_ms: 450000}, "普通首诊")
++await receive("diagnose-triage", "GSDB_TRIAGE_CLOCK ", 0, {ledger_id: "b", deadline_ms: 560000, compound: true}, "再跑")
++await retry("b", 999999)
++now = 559999
++assert.equal(await turns.final(call), undefined)
++now = 560000
++assert.equal(await turns.answer(call), "b的已核验事实")
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
++                            input=source, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
+ def test_invalid_writer_delivers_only_the_current_verified_result_without_running_tools():
+diff --git a/docker/tests/test_opencode_context_units.py b/docker/tests/test_opencode_context_units.py
+new file mode 100644
+index 0000000..aafa680
+--- /dev/null
++++ b/docker/tests/test_opencode_context_units.py
+@@ -0,0 +1,219 @@
++"""v1.6.1:减少触发压缩的大块上下文(插件侧)。
++
++- 原生权限拒绝的报错正文带整份规则表(一次拒绝约 50KB),发给模型前换成一句短提示;
++- 诊断轮首诊之后再加载其他技能时,去掉「回答模板」「本行知识库」两节,安全红线保留。
++"""
++import json
++import pathlib
++import re
++import subprocess
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++_PLUGINS = _ROOT / "docker" / "opencode-plugins"
++_SKILLS = _ROOT / "agent" / "skills"
++_DENIAL = ("The user has specified a rule which prevents you from using this specific tool call. "
++           "Here are some of the relevant rules ")
++
++
++def _node(source, *args, timeout=8):
++    result = subprocess.run(["node", "--input-type=module", "-", *args], input=source,
++                            text=True, capture_output=True, timeout=timeout)
++    assert result.returncode == 0, result.stderr
++    return result.stdout
++
++
++def test_native_denial_bodies_are_replaced_by_one_short_hint():
++    rules = json.dumps([{"permission": "bash", "pattern": "date +*", "action": "allow"}] * 400)
++    source = r"""
++import assert from "node:assert/strict"
++const {digestDenials, DENIAL_HINT} = await import(process.argv[2])
++const denial = process.argv[3] + process.argv[4]
++const body = {model: "m", stream: true, messages: [
++  {role: "system", content: "系统提示里提到 " + process.argv[3]},
++  {role: "assistant", content: null, tool_calls: [{id: "c1", type: "function", function: {name: "bash", arguments: "{}"}}]},
++  {role: "tool", tool_call_id: "c1", content: denial},
++  {role: "tool", tool_call_id: "c2", content: [{type: "text", text: "Error: " + denial}]},
++  {role: "tool", tool_call_id: "c3", content: "正常输出"}]}
++const raw = JSON.stringify(body)
++const digested = JSON.parse(digestDenials(raw))
++assert.equal(digested.messages[2].content, DENIAL_HINT)
++assert.deepEqual(digested.messages[3].content, [{type: "text", text: DENIAL_HINT}])
++assert.equal(digested.messages[4].content, "正常输出")
++assert.equal(digested.messages[0].content, body.messages[0].content, "只换工具结果")
++assert.deepEqual({...digested, messages: undefined}, {...body, messages: undefined})
++assert(digestDenials(raw).length < raw.length / 10)
++const plain = JSON.stringify({messages: [{role: "tool", content: "无拒绝"}]})
++assert.equal(digestDenials(plain), plain)
++for (const other of [undefined, "", "不是 JSON " + denial, JSON.stringify({messages: "x", note: denial})]) {
++  assert.equal(digestDenials(other), other)
++}
++assert(DENIAL_HINT.length < 120 && !/rule/i.test(DENIAL_HINT))
++"""
++    _node(source, (_PLUGINS / "denial-digest.js").as_uri(), _DENIAL, rules)
++
++
++def test_every_model_request_reaches_upstream_with_the_denial_digested():
++    """不论本轮是否诊断轮,发往模型服务的请求都先换掉原生拒绝正文(压缩判断用的是模型服务回报的用量)。"""
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const {DENIAL_HINT} = await import(new URL("./denial-digest.js", process.argv[2]))
++const turns = new DiagnosisTurns({}, "/tmp")
++let seen
++const options = {baseURL: "http://localhost", fetch: async (_url, init) => {seen = JSON.parse(init.body); return Response.json({ok: 1})}}
++turns.transport({model: "p/m", provider: {p: {npm: "@ai-sdk/openai-compatible", options}}})
++const body = {model: "m", messages: [{role: "tool", tool_call_id: "c", content: process.argv[3] + "[...]"}]}
++await options.fetch("unused", {headers: {}, body: JSON.stringify(body)})
++assert.equal(seen.messages[0].content, DENIAL_HINT)
++"""
++    _node(source, (_PLUGINS / "diagnosis-turn.js").as_uri(), _DENIAL)
++
++
++def _skill_output(name):
++    body = (_SKILLS / name / "SKILL.md").read_text(encoding="utf-8").lstrip("\ufeff")
++    body = re.sub(r"^---\n.*?\n---\n", "", body, count=1, flags=re.S)
++    return ('<skill_content name="%s">\n# Skill: %s\n\n%s\n\nBase directory for this skill: /data/config/opencode/skills/%s\n'
++            "Note: file list is sampled.\n\n<skill_files>\n<file>scripts/x.py</file>\n</skill_files>\n</skill_content>"
++            % (name, name, body.strip(), name))
++
++
++_TRIMMED = ["gaussdb-sqltune", "gaussdb-topsql", "gaussdb-memanalyze", "gaussdb-lockwait", "gaussdb-wdr"]
++
++
++@pytest.mark.parametrize("name", _TRIMMED)
++def test_trimming_drops_answer_templates_and_kb_contract_but_keeps_red_lines_verbatim(name):
++    text = _skill_output(name)
++    red = re.search(r"<!-- RED-LINES:BEGIN.*?<!-- RED-LINES:END -->", text, re.S).group(0)
++    source = r"""
++const {trimSkillBody} = await import(process.argv[1])
++let text = ""
++process.stdin.setEncoding("utf8")
++for await (const chunk of process.stdin) text += chunk
++process.stdout.write(trimSkillBody(text))
++"""
++    result = subprocess.run(["node", "--input-type=module", "-e", source, (_PLUGINS / "skill-trim.js").as_uri()],
++                            input=text, text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++    out = result.stdout
++    assert "ANSWER-TEMPLATE" not in out and not re.search(r"(?m)^## 回答模板", out)
++    assert "KB-CONTRACT" not in out and not re.search(r"(?m)^## 本行知识库", out)
++    assert red in out, "安全红线原样保留"
++    assert "## 安全红线" in out and out.endswith("</skill_files>\n</skill_content>")
++    assert "Base directory for this skill" in out
++    assert "诊断轮已省略" in out and len(out) < len(text)
++    first = re.search(r"(?m)^## ", text).start()
++    assert out[:first] == text[:first], "工作流等前文不动"
++
++
++def test_trimming_passes_through_skills_without_the_two_sections_and_the_diagnose_skill():
++    source = r"""
++import assert from "node:assert/strict"
++const {trimSkillBody} = await import(process.argv[2])
++const wrap = (name, body) => `<skill_content name="${name}">\n# Skill: ${name}\n\n${body}\n</skill_content>`
++const plain = wrap("gaussdb-changes", "## 工作流\n照常执行。\n\n## 安全红线\n只读。")
++assert.equal(trimSkillBody(plain), plain)
++const unmarked = wrap("gaussdb-x", "## 回答模板\n没有结束标记的模板\n\n## 安全红线\n只读。")
++assert.equal(trimSkillBody(unmarked), unmarked, "找不到注入块的结束标记就原样放行")
++const crossing = wrap("gaussdb-y", "## 回答模板\n模板\n\n## 安全红线\n只读。\n<!-- ANSWER-TEMPLATE:END -->\n")
++assert.equal(trimSkillBody(crossing), crossing, "不能跨过下一个二级标题删到别的节")
++const diagnose = wrap("gaussdb-diagnose", "## 回答模板\n<!-- ANSWER-TEMPLATE:BEGIN -->\nx\n<!-- ANSWER-TEMPLATE:END -->\n")
++assert.equal(trimSkillBody(diagnose), diagnose)
++for (const other of [undefined, "", "普通输出 ## 回答模板"]) assert.equal(trimSkillBody(other), other)
++"""
++    _node(source, (_PLUGINS / "skill-trim.js").as_uri())
++
++
++def test_trimming_only_applies_inside_a_diagnosis_turn_after_triage():
++    text = _skill_output("gaussdb-sqltune")
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const skill = process.argv[3]
++const history = []
++const turns = new DiagnosisTurns({session: {messages: async () => ({data: history})}}, "/tmp")
++const call = {sessionID: "s", callID: "skill"}
++const info = {id: "u", role: "user", agent: "build"}
++const load = async () => { const out = {output: skill, metadata: {}}; await turns.skillLoaded({...call, tool: "skill"}, out); return out.output }
++turns.user(call, {message: info, parts: [{type: "text", text: "看一下这条 SQL 的计划"}]})
++history.push({info, parts: [{type: "text", text: "看一下这条 SQL 的计划"}]},
++  {info: {id: "a", role: "assistant", parentID: "u", agent: "build"}, parts: [{type: "tool", callID: "skill"}, {type: "tool", callID: "triage"}]})
++assert.equal(await load(), skill, "非诊断轮照常给全文")
++history[0].parts[0].text = "交易变慢了，帮我诊断根因"
++turns.user(call, {message: info, parts: history[0].parts})
++await turns.required(call)
++assert.equal(await load(), skill, "诊断轮首诊之前照常给全文")
++turns.render({...call, callID: "triage"}, "diagnose-triage")
++const env = {}; turns.shell({...call, callID: "triage"}, {env})
++const clock = {call: env.GSDB_RENDER_CALL, ledger_id: "L", ledger_file: "/store/L.json", deadline_ms: Date.now() + 100000, require_submission: true}
++await turns.completed({...call, callID: "triage"}, {metadata: {exit: 0}, output: "首诊摘要\nGSDB_TRIAGE_CLOCK " + JSON.stringify(clock)})
++const trimmed = await load()
++assert(trimmed.length < skill.length && !trimmed.includes("KB-CONTRACT") && trimmed.includes("RED-LINES:BEGIN"))
++"""
++    _node(source, (_PLUGINS / "diagnosis-turn.js").as_uri(), text)
++
++
++def test_every_request_in_a_diagnosis_turn_reminds_the_submission_block_from_the_triage_receipt():
++    """压缩后模型可能忘了 render 写法。首诊回执带上照抄即可执行的提交块
++    (common/triage/summary.py submission_block,与首诊摘要末尾同一写法),插件原样放进每次请求的提醒。"""
++    source = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const history = []
++const turns = new DiagnosisTurns({session: {messages: async () => ({data: history})}}, "/tmp")
++const call = {sessionID: "s", callID: "triage"}
++const info = {id: "u", role: "user", agent: "build"}, parts = [{type: "text", text: "交易变慢，帮我诊断根因"}]
++turns.user(call, {message: info, parts})
++history.push({info, parts}, {info: {id: "a", role: "assistant", parentID: "u", agent: "build"}, parts: [{type: "tool", callID: "triage"}]})
++const ledger = "/data/gdaa/evidence/192.0.2.10__demo/20260101-000000-0123456789ab.json"
++const block = ["判断模板（选择根因与处置编号，整段照抄执行即提交）：",
++  "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py render --session 62c92acpm9tq --ledger " + ledger + " --judgment=- <<'JSON'",
++  '{"status":"inconclusive"}', "JSON"].join("\n")
++async function triage(submission) {
++  turns.render(call, "diagnose-triage")
++  const env = {}; turns.shell(call, {env})
++  const clock = {call: env.GSDB_RENDER_CALL, ledger_id: "L" + Math.random(), ledger_file: ledger, deadline_ms: Date.now() + 100000,
++    require_submission: true, submission}
++  await turns.completed(call, {metadata: {exit: 0}, output: "首诊摘要\nGSDB_TRIAGE_CLOCK " + JSON.stringify(clock)})
++}
++const seen = []
++const tool = {choices: [{message: {tool_calls: [{type: "function", function: {name: "bash", arguments: "{}"}}]}, finish_reason: "tool_calls"}]}
++const options = {baseURL: "http://localhost", fetch: async (_url, init) => { seen.push(JSON.parse(init.body)); return Response.json(tool) }}
++turns.transport({model: "p/m", provider: {p: {npm: "@ai-sdk/openai-compatible", options}}})
++async function step() {
++  const out = {headers: {}}
++  await turns.headers({...call, message: {id: "u"}, agent: "build", model: {providerID: "p"}}, out)
++  await options.fetch("unused", {...out, body: JSON.stringify({model: "m", tools: [{type: "function", function: {name: "bash"}}], messages: []})})
++  return seen.at(-1).messages.at(-1).content
++}
++await triage(block + "\n")
++const reminder = await step()
++assert(reminder.startsWith("本轮还没有通过证据门。"), reminder)
++assert(reminder.endsWith(block), "提交块原样转进提醒")
++for (const bad of [block.replace(ledger, "/tmp/other.json"), block.replace(/\nJSON$/u, ""), "随便一段话",
++                   block.replace("diagnose.py render", "diagnose.py trace"), block + "\n" + "x".repeat(7000)]) {
++  await triage(bad)
++  const text = await step()
++  assert(text.startsWith("本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"), text)
++  assert(!text.includes("提交命令") && !text.includes("render"), bad.slice(0, 60))
++}
++"""
++    _node(source, (_PLUGINS / "diagnosis-turn.js").as_uri())
++
++
++def test_tool_scope_routes_skill_results_to_trimming_and_other_results_to_receipts_and_notes():
++    source = r"""
++import assert from "node:assert/strict"
++const {GsdbToolScope} = await import(process.argv[2])
++const session = {messages: async () => ({data: []}), get: async () => ({data: {}}), abort: async () => ({data: true})}
++const hooks = await GsdbToolScope({client: {session}, directory: "/tmp"})
++const skill = {output: '<skill_content name="gaussdb-sqltune">\n## 回答模板\n<!-- ANSWER-TEMPLATE:END -->\n</skill_content>'}
++const before = skill.output
++await hooks["tool.execute.after"]({tool: "skill", sessionID: "none", callID: "c"}, skill)
++assert.equal(skill.output, before, "不在诊断轮里不裁剪")
++const bash = {output: "普通输出", metadata: {exit: 0}}
++await hooks["tool.execute.after"]({tool: "bash", sessionID: "none", callID: "c"}, bash)
++assert.equal(bash.output, "普通输出")
++"""
++    _node(source, (_PLUGINS / "tool-scope.js").as_uri())
+diff --git a/docker/tests/test_plugin_load_check_units.py b/docker/tests/test_plugin_load_check_units.py
+new file mode 100644
+index 0000000..28940a1
+--- /dev/null
++++ b/docker/tests/test_plugin_load_check_units.py
+@@ -0,0 +1,91 @@
++"""插件加载自检(docker/plugincheck.mjs):镜像构建与冒烟时按 opencode 的方式 import 入口插件及其依赖。
++
++opencode 1.18.27 加载插件失败(缺文件、语法错)时不留日志、整个插件静默失效 —— 入口插件 tool-scope.js 依赖的文件
++缺一个(例如新文件没提交、按标签构建的镜像里就没有),权限核对、时限与证据门全部失效,冒烟对话照样能答。
++镜像里用 opencode 自带的 Bun 跑(BUN_BE_BUN=1);这里用 node 跑同一个脚本,核对它能拦住缺文件、语法错与非函数导出。
++"""
++import os
++import pathlib
++import re
++import shutil
++import subprocess
++import sys
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++import podctl  # noqa: E402
++_PLUGINS = _ROOT / "docker" / "opencode-plugins"
++_CHECK = _ROOT / "docker" / "plugincheck.mjs"
++_DOCKERFILE = _ROOT / "docker" / "Dockerfile"
++_SMOKE = _ROOT / "scripts" / "smoke-image.sh"
++
++
++def _entries():
++    return [url.rsplit("/", 1)[1] for url in podctl.OPENCODE_PLUGINS]
++
++
++def _run(plugin_dir, entries=None, env_extra=None):
++    env = {k: v for k, v in os.environ.items() if k != "GSDB_PLUGINS"}
++    if entries is not None:
++        env["GSDB_PLUGINS"] = " ".join((plugin_dir / name).as_uri() for name in entries)
++    env.update(env_extra or {})
++    return subprocess.run(["node", str(_CHECK)], capture_output=True, text=True, timeout=20, env=env)
++
++
++@pytest.fixture()
++def plugin_copy(tmp_path):
++    dst = tmp_path / "opencode-plugins"
++    shutil.copytree(_PLUGINS, dst, ignore=shutil.ignore_patterns("__pycache__"))
++    return dst
++
++
++def test_every_entry_in_podctl_exists_and_the_working_tree_set_loads():
++    entries = _entries()
++    assert entries and all((_PLUGINS / name).is_file() for name in entries)
++    result = _run(_PLUGINS, entries)
++    assert result.returncode == 0, result.stderr
++    assert result.stdout.startswith("插件加载核对通过") and all(name in result.stdout for name in entries)
++
++
++@pytest.mark.parametrize("missing", ["diagnosis-turn.js", "turn-closing.js", "skill-trim.js", "denial-digest.js"])
++def test_a_missing_dependency_of_an_entry_fails_the_check(plugin_copy, missing):
++    (plugin_copy / missing).unlink()
++    result = _run(plugin_copy, _entries())
++    assert result.returncode == 1
++    assert "插件加载失败:tool-scope.js" in result.stderr and missing in result.stderr
++
++
++def test_a_syntax_error_in_a_dependency_fails_the_check(plugin_copy):
++    with open(plugin_copy / "skill-trim.js", "a", encoding="utf-8") as f:
++        f.write("\nexport const broken = (\n")
++    result = _run(plugin_copy, _entries())
++    assert result.returncode == 1 and "插件加载失败:tool-scope.js" in result.stderr
++
++
++def test_an_entry_exporting_a_non_function_fails_because_opencode_calls_every_export(plugin_copy):
++    with open(plugin_copy / "tool-scope.js", "a", encoding="utf-8") as f:
++        f.write("\nexport const LIMIT = 3\n")
++    result = _run(plugin_copy, _entries())
++    assert result.returncode == 1 and "LIMIT" in result.stderr
++
++
++def test_without_an_entry_list_and_without_podctl_the_check_refuses_to_pass(plugin_copy):
++    result = _run(plugin_copy, None, {"PATH": os.environ.get("PATH", "")})
++    if pathlib.Path("/opt/agent/podctl.py").is_file():
++        pytest.skip("本机有 /opt/agent/podctl.py(镜像里),清单能读到")
++    assert result.returncode == 2 and "podctl.OPENCODE_PLUGINS" in result.stderr
++
++
++def test_the_image_build_and_the_smoke_run_the_check_with_the_bundled_bun():
++    dockerfile = _DOCKERFILE.read_text(encoding="utf-8")
++    run = re.search(r"^RUN --mount=type=bind,source=docker/plugincheck\.mjs,target=(\S+) BUN_BE_BUN=1 opencode (\S+)$",
++                    dockerfile, re.MULTILINE)
++    assert run and run.group(1) == run.group(2), "构建期要用 opencode 自带的 Bun 跑 docker/plugincheck.mjs"
++    copies = [dockerfile.index("COPY docker/opencode-plugins/ /opt/agent/opencode-plugins/"),
++              dockerfile.index("COPY docker/podctl.py ")]
++    assert max(copies) < run.start(), "自检要在插件与 podctl 都拷进镜像之后"
++    smoke = _SMOKE.read_text(encoding="utf-8")
++    assert "docker/plugincheck.mjs:/tmp/plugincheck.mjs:ro" in smoke and "-e BUN_BE_BUN=1" in smoke
++    assert 'has "插件加载核对通过"' in smoke
+diff --git a/docker/tests/test_podctl.py b/docker/tests/test_podctl.py
+index 64fe402..bf8583f 100644
+--- a/docker/tests/test_podctl.py
++++ b/docker/tests/test_podctl.py
+@@ -109,2 +109,10 @@ def test_compaction_prompt_is_opencode_builtin_verbatim_plus_chinese():
+ 
++def test_compaction_prompt_keeps_the_diagnosis_submission_handles():
++    """压缩后模型可能忘了 render 写法,去试 --help、重读 SKILL.md,白白耗掉截止前的时间。"""
++    zh = podctl.COMPACTION_PROMPT[len(podctl._COMPACTION_PROMPT_BUILTIN):]
++    for must in ("台账路径", "会话句柄", "调度计划", "提交命令"):
++        assert must in zh, must
++    assert "禁止抄录 SKILL.md" in zh, "照旧不抄技能规则全文"
++
++
+ def test_rendered_config_agent_section_by_role():
+diff --git a/docker/tests/test_podctl_permissions_units.py b/docker/tests/test_podctl_permissions_units.py
+index 19724a7..0381026 100644
+--- a/docker/tests/test_podctl_permissions_units.py
++++ b/docker/tests/test_podctl_permissions_units.py
+@@ -129,5 +129,5 @@ def test_only_a_single_installed_diagnosis_render_gets_a_completion_receipt(root
+     script = root + "/gaussdb-diagnose/scripts/diagnose.py"
+-    for suffix in ("render --help", "--session handle render --help", "--session=handle render --help"):
++    for suffix in ("render --judgment -", "--session handle render --judgment -", "--session=handle render --judgment -"):
+         assert scope.shell(f"python3 {script} {suffix}", classify=True) == "diagnose-render"
+-    for command in (f"python3 {script} trace", f"python3 {script} render --help | wc -l", "echo GSDB_RENDER_FINAL"):
++    for command in (f"python3 {script} trace", f"python3 {script} render --judgment - | wc -l", "echo GSDB_RENDER_FINAL"):
+         assert scope.shell(command, classify=True) == ""
+@@ -138,2 +138,76 @@ def test_only_a_single_installed_diagnosis_render_gets_a_completion_receipt(root
+ 
++@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
++@pytest.mark.parametrize("suffix", ["render --help", "render -h", "--session handle render --help",
++                                    "render --session handle --help"])
++def test_render_usage_runs_without_a_ledger_check(root, suffix):
++    """只看用法的 render 不读台账、不提交:不归入提交命令,工具层不按首诊台账拦它(带管道照旧不放行)。"""
++    command = "python3 %s/gaussdb-diagnose/scripts/diagnose.py %s" % (root, suffix)
++    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], command) == "allow"
++    assert podctl.toolscope.Scope({}).shell(command, classify=True) == ""
++    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], command + " 2>&1 | head -60") == "deny"
++
++
++@pytest.mark.parametrize("cmd", [
++    "date", "date -u", "date -Iseconds", "date +%s", "date -u +%Y-%m-%dT%H:%M:%SZ",
++    "date '+%Y-%m-%d %H:%M:%S %Z'", 'date "+%Y-%m-%d %H:%M:%S"', "date -u '+%F %T'", 'date -u "+%F %T"',
++    "date '+%F %T' 2>&1", 'date "+%s" 2>/dev/null',
++])
++def test_date_forms_the_executor_accepts_are_also_allowed_by_the_native_rules(cmd):
++    """执行层认 `date '+…'`,原生规则只有 `date +*`,被拒时报错带出整份规则表(约 50KB)触发压缩。"""
++    assert podctl.toolscope.Scope({}).shell(cmd)
++    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], cmd) == "allow", cmd
++
++
++@pytest.mark.parametrize("cmd", [
++    "date '+%s' -s 2026-01-01", 'date -u "+%s" --set=2026-01-01', "date '+%s' -f /etc/hostname",
++    "date '+%s' > /tmp/x", "date '+%s' >/tmp/x 2>&1",
++])
++def test_quoted_date_formats_do_not_open_set_file_or_redirect_forms(cmd):
++    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], cmd) == "deny", cmd
++
++
++@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
++def test_the_copyable_submission_block_from_triage_is_allowed_and_bound_to_its_ledger(tmp_path, root):
++    """首诊和 plan-branch 回包末尾的提交块照抄就能执行,并按块里的台账核对本轮首诊(块里写脚本实际路径或环境变量都行)。"""
++    home = tmp_path / "gdaa"
++    ledger = home / "evidence" / "10.0.0.9__coredb" / "20261209-004230-4656d2667456.json"
++    block = ("python3 %s/gaussdb-diagnose/scripts/diagnose.py render --session qmxfmexw4xu6 "
++             "--ledger %s --judgment=- <<'JSON'\n"
++             '{"status":"confirmed","root_causes":[{"candidate_id":"E5","db_mechanism":"指定查询的计划需要排序"}],"actions":[]}'
++             "\nJSON" % (root, ledger))
++    scope = podctl.toolscope.Scope({"GSDB_HOME": str(home)})
++    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], block) == "allow"
++    assert scope.shell(block).endswith("\nJSON")
++    assert scope.shell(block, classify=True) == "diagnose-render\n%s" % ledger
++
++
++@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
++def test_record_is_allowed_and_bound_to_its_ledger_like_the_submission(tmp_path, root):
++    """diagnose.py record(技能实测记进台账)照抄就能执行,和 render 一样带出台账给插件核对本轮首诊。
++    record 的技能参数是 argparse.REMAINDER:`--` 可写可不写,技能名(第一个位置参数)或 `--` 之后的 --ledger、-h 都归技能。
++    只看用法的 record 不归入。"""
++    home = tmp_path / "gdaa"
++    ledger = home / "evidence" / "10.0.0.9__coredb" / "20261209-004230-4656d2667456.json"
++    other = home / "evidence" / "10.0.0.9__coredb" / "20261209-004231-000000000000.json"
++    script = root + "/gaussdb-diagnose/scripts/diagnose.py"
++    scope = podctl.toolscope.Scope({"GSDB_HOME": str(home)})
++    rules = podctl.opencode_permissions({})["bash"]
++    heads = ("record --session qmxfmexw4xu6 --ledger %s" % ledger, "--session qmxfmexw4xu6 record --ledger=%s" % ledger,
++             "record --ledger %s --dims topsql,waits --timeout 30 --session qmxfmexw4xu6" % ledger)
++    tails = ("gaussdb-health --include conn", "gaussdb-topsql --from '2026-12-08 10:00' --to '2026-12-08 10:30'",
++             "gaussdb-memanalyze snapshot", "gaussdb-health --help", "gaussdb-topsql --ledger %s" % other)
++    for head in heads:
++        for sep in (" -- ", " "):
++            for tail in tails:
++                command = "python3 %s %s%s%s" % (script, head, sep, tail)
++                assert _eval_glob_rules(rules, command) == "allow", command
++                assert scope.shell(command)
++                assert scope.shell(command, classify=True) == "diagnose-record\n%s" % ledger, command
++    assert scope.shell("python3 %s record --ledger L-1 -- gaussdb-health" % script, classify=True) == "diagnose-record\nL-1"
++    for usage in ("record -h", "record --help", "--session qmxfmexw4xu6 record --help", "record --ledger L-1 --help"):
++        assert scope.shell("python3 %s %s" % (script, usage), classify=True) == ""
++    piped = "python3 %s record --ledger %s -- gaussdb-health | wc -l" % (script, ledger)
++    assert scope.shell(piped, classify=True) == ""
++
++
+ @pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
+diff --git a/docker/toolscope.py b/docker/toolscope.py
+index 078746f..e716d52 100755
+--- a/docker/toolscope.py
++++ b/docker/toolscope.py
+@@ -58,2 +58,4 @@ _RESTRICTED_READ_ONLY = (
+     "date", "date -u", "date -I", "date -I*", "date +*", "date -u +*",
++    # 带引号的格式串:执行层 shlex 后照样认,原生规则缺这几种写法时会拒,报错带出整份规则表
++    "date '+*'", 'date "+*"', "date -u '+*'", 'date -u "+*"',
+ )
+@@ -109,2 +111,11 @@ def _heredoc_rules(skill_cmds) -> list:
+ 
++def _redirect_forms(pattern: str) -> list:
++    """放行规则补安全重定向结尾:`*` 结尾的直接接(星号已含空格);引号格式串结尾的隔一个空格再接。"""
++    if pattern.endswith("*"):
++        return [pattern + suffix for suffix in _SAFE_REDIRECTS]
++    if pattern.endswith(("*'", '*"')):
++        return [pattern + " " + suffix for suffix in _SAFE_REDIRECTS]
++    return []
++
++
+ def bash_permissions(skills: str) -> dict:
+@@ -120,3 +131,3 @@ def bash_permissions(skills: str) -> dict:
+     bash["*>*"] = "deny"
+-    bash.update((p + suffix, "allow") for p in allowed if p.endswith("*") for suffix in _SAFE_REDIRECTS)
++    bash.update((form, "allow") for p in allowed for form in _redirect_forms(p))
+     bash.update((p, "deny") for p in _BASH_DENY_FINAL)
+@@ -382,2 +393,23 @@ class Scope:
+ 
++# diagnose.py record 自己带值的选项;技能名(第一个位置参数)或 `--` 之后全归技能(argparse.REMAINDER)
++_RECORD_VALUE_OPTS = ("--session", "--ledger", "--instance-key", "--dims", "--timeout")
++
++
++def _record_own(args):
++    """record 自己的参数:到 `--` 或技能名为止。技能参数里的 --ledger、-h 不算 record 的。"""
++    index = 1
++    while index < len(args) and args[index] != "--" and args[index].startswith("-"):
++        index += 2 if args[index] in _RECORD_VALUE_OPTS else 1
++    return args[:index]
++
++
++def _ledger_arg(args):
++    for index in range(len(args) - 1, 0, -1):
++        if args[index].startswith("--ledger="):
++            return args[index].partition("=")[2]
++        if args[index] == "--ledger" and index + 1 < len(args):
++            return args[index + 1]
++    return ""
++
++
+ def _shell_result(parts, final, tail, classify):
+@@ -393,11 +425,10 @@ def _shell_result(parts, final, tail, classify):
+             args = args[1:]
+-        if not parts and final[:len(target)] == target and args[:1] in (["render"], ["triage"]):
+-            kind = "diagnose-" + args[0]
+-            if args[0] == "render":
+-                for index in range(len(args) - 1, 0, -1):
+-                    if args[index].startswith("--ledger="):
+-                        return kind + "\n" + args[index].partition("=")[2]
+-                    if args[index] == "--ledger" and index + 1 < len(args):
+-                        return kind + "\n" + args[index + 1]
+-            return kind
++        own = _record_own(args) if args[:1] == ["record"] else args   # record:v1.6.1 技能实测记进台账
++        if final[:len(target)] == target and own[:1] in (["render"], ["record"]) and any(a in ("-h", "--help") for a in own[1:]):
++            return ""  # 只打印用法即退出,不读台账、不提交:按普通只读技能命令执行,不走台账核对
++        if not parts and final[:len(target)] == target and own[:1] in (["render"], ["triage"], ["record"]):
++            kind = "diagnose-" + own[0]
++            ledger = _ledger_arg(own) if own[0] != "triage" else ""
++            # render、record 带出台账,插件据此核对本轮首诊
++            return kind + "\n" + ledger if ledger else kind
+         if not parts and final[:len(target)] == target and args[:1] == ["emergency"] and not tail:
+diff --git a/k8s/base/configmap-agent.yaml b/k8s/base/configmap-agent.yaml
+index 5871b5e..6bb6dcc 100644
+--- a/k8s/base/configmap-agent.yaml
++++ b/k8s/base/configmap-agent.yaml
+@@ -15,3 +15,3 @@ data:
+   # 私钥在 Secret grmp-sm2。下面四个旋钮按中间件口径填,缺省 = 国标 / Java BouncyCastle 常见形态;
+-  # 注意 OpenSSL 签出来的默认 userId 是空串,现场用什么必须问清(docs/env-contract.md)。
++  # 注意 OpenSSL 签出来的默认 userId 是空串,本行中间件用的是哪个必须确认清楚(docs/env-contract.md)。
+   # 过渡期(私钥还没到位):先只发 Appkey + Timestamp,不发 Signature。
+@@ -28,4 +28,4 @@ data:
+   GRMP_SIGN_PAYLOAD: "{path}+{timestamp}"
+-  # 2026-09-20 现场确认中间件要显式收调用人工号。工号取自 GSDB_USER_ID(模板按 Pod 注入),
+-  # 这里只说放哪儿:请求头名 / 报文顶层键名,按现场给的字段填,两个都留空 = 不发工号。
++  # 2026-09-20 本行确认中间件要显式收调用人工号。工号取自 GSDB_USER_ID(模板按 Pod 注入),
++  # 这里只说放哪儿:请求头名 / 报文顶层键名,按本行中间件要求的字段填,两个都留空 = 不发工号。
+   # 填了字段名而 GSDB_USER_ID 为空时,建连接就报错——不会悄悄发一个空工号。
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index 0c1e2f4..4bffadd 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -6,3 +6,3 @@
+ #   mixed_with   新版本能与哪些旧版本同时在线(网关新、池子槽位旧的那段时间)→ 池子按槽位在线替换;不在里面的按 Pod 整体替换
+-#   required     必须由现场填写、没有可用默认值的新配置项(没填发版台在开跑前拦下)
++#   required     必须由本行填写、没有可用默认值的新配置项(没填发版台在开跑前拦下)
+ #   steps        新清单表达不了的特有动作:rebuild_kb_import(删 role=kb-import 的 Deployment,NAS 不动)
+@@ -14,2 +14,28 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.6.1
++    mixed_with: [agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变
++    required: []                  # 没有新配置项
++    steps: [rebuild_kb_import]    # 导入镜像里的公共代码(证据门、预算)随诊断技能包一起更新
++    whitelist: [scripts-delta-20261208.sql]   # 新增 4、更新 3,共 159 条
++    notes:
++      - "白名单导 scripts-delta-20261208.sql(新增 4 条、更新 3 条,共 159 条);拿不准导到了哪一份,直接执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
++      - "诊断技能包更新(证据门新增「潜在根因」出口、回答模板与根提示词改写),换包或升级后新开对话"
++      - "响应时限按问题分两类:分析类(变慢根因、慢 SQL 优化等要多轮推理的)180 秒内,搜索类(版本、主备、账号、规范查询等有标准答案的)仍是 60 秒内;子代理分支时限 25 秒放宽到 60 秒"
++      - "白名单证据不足以确证时,回答可给 1–3 个潜在根因(各有本次实测依据并写明还差什么证据),可附 P0/P1 处置;连实测依据都没有时仍答「还不能确定根因」"
++      - "vacuum 报告的死元组、膨胀估算没切到业务库时会写明原因;原因是白名单 vacuum.bloat_estimate 没声明 dbName 时,请中间件执行交付目录里的 scripts-align.sql(第一部分整段执行)"
++      - "首轮发现不止一条独立线索的分析类复合题(如锁阻塞与另一条查询变慢同时存在),本轮时限自动从 180 秒延长到 300 秒(260 秒截止取证),不再问用户;深挖档仍须用户同意"
++      - "诊断轮到截止线仍没提交判断时,改交一份结论未定的答复:写明截止前已查到的事实、还缺的证据和下一步,仍守住 180 / 300 秒上限;同时减少触发上下文压缩的大块内容。这两项在 runtime 镜像的插件里,只在 K8s 容器版和鲲鹏 / Fuyao 沙箱模式生效,技能包里不带"
++      - "新增 diagnose.py record:由它执行白名单只读技能,把输出转成带编号的实测记进本轮台账,数字一律取自技能输出;本版只放行 gaussdb-health、gaussdb-memanalyze、gaussdb-topsql(须带 --from/--to)"
++      - "白名单新增的 4 条补齐复制延迟分段、历史活跃会话走势、表级事务号年龄、库级 / 用户级参数覆盖;没导增量时用到它们的地方单独标「白名单没对齐」,报告其余部分照常输出"
++      - "线程池模式下健康检查的占比改为活跃会话数 ÷ 池大小,不再把会话数多误报成线程池用满;参数检查不再把 max_connections 大于池大小报成配置矛盾"
++      - "修正几处技能输出:报错退出、把读盘说成等锁、没有依据时断言计划没变、首诊漏掉正在执行的 IO 大语句、数字少算与结论重复(见 v1.6.1 修改说明 3.8)"
++      - "只给时段的首诊会自动选覆盖所问时段的快照对,快照判不出拐点时按 ASP 每分钟活跃会话定拐点;首诊起止时间和 DateTime 类型参数只写到分钟时自动补秒"
++      - "首诊补三类候选:备库上问复制延迟不再误判数据库正常并引导到主库找写入大户;仍在执行的 IO 大语句取运行态计划记进台账并给需人工执行的取消;问 CPU 时按 CPU 时间挑语句"
++      - "问题发生在过去某个时段时,首诊把题述里的「多久之前」换算成时段,自取那段时间的分钟级活跃会话、WDR 增量和内存峰值;memanalyze history 可按 --from/--to/--around 回看时段;证据不足时首诊按现象给出可直接执行的 record 命令"
++      - "没有对比窗口时累计 Top SQL 第一名只作背景,不再当成此刻的实测;判数据库侧正常时只引用此刻或所问时段的实测,没有就改交结论未定"
++      - "Top SQL 新增 --by cpu(只算 CPU 时间),问 CPU 不再按含数据 IO 的自身耗时排;时段榜窗口退回或有增量未知时在表格上方醒目提示并给出建议窗口"
++      - "镜像构建和冒烟时自动核对 opencode 插件能否全部加载,加载失败直接报错,不再静默失效;发版构建日志里应有一行「插件加载核对通过」"
++      - "交付物里的旧称呼统一改为「本行」,清掉测试库的内部实例代号与内部路径;发版前在仓库根运行 python3 agent/tools/wording_scan.py 核对(有命中时退出码 1)"
++      - "产品镜像不再带中间件模拟器代码和开发工具目录(agent/grmp_middleware、agent/tools 等,运行时本来就不用);构建时由 .dockerignore 排除"
++      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-6-1 / gsdb-import-v1-6-1"
+   - version: agent-v1.6.0
+@@ -133,3 +159,3 @@ versions:
+       - "(按需)换过根规范的,用本版本的离线包重做 rootspec-overlay.sh 再推内网仓库(版本说明 v1.4.5「根规范模板替换」)"
+-      - "导入白名单前可用 agent/tools/compare_whitelist.py 核对现场现有白名单,按它给出的顺序导增量;8 条两段 SQL 的旧脚本可保留"
++      - "导入白名单前可用 agent/tools/compare_whitelist.py 核对本行现有白名单,按它给出的顺序导增量;8 条两段 SQL 的旧脚本可保留"
+   - version: agent-v1.4.12
+@@ -141,3 +167,3 @@ versions:
+       - "(按需)换过根规范的,用本版本的离线包重做 rootspec-overlay.sh 再推内网仓库(版本说明 v1.4.5「根规范模板替换」)"
+-      - "现场白名单没导入 scripts-delta-20261111.sql 时本版也不报错(取数在 postgres);要切到业务库仍须导入并确认登录「已直连」"
++      - "本行白名单没导入 scripts-delta-20261111.sql 时本版也不报错(取数在 postgres);要切到业务库仍须导入并确认登录「已直连」"
+   - version: agent-v1.4.11
+@@ -149,3 +175,3 @@ versions:
+       - "(按需)换过根规范的,用本版本的离线包重做 rootspec-overlay.sh 再推内网仓库(版本说明 v1.4.5「根规范模板替换」)"
+-      - "切到业务库要现场中间件支持 dbName、并导入 scripts-delta-20261111.sql;导入后用 --database <业务库> 登录看到「已直连」即生效"
++      - "切到业务库要本行中间件支持 dbName、并导入 scripts-delta-20261111.sql;导入后用 --database <业务库> 登录看到「已直连」即生效"
+   - version: agent-v1.4.10
+@@ -204,3 +230,3 @@ versions:
+     notes:
+-      - "(按需,由现场 DBA 决定)给中间件执行账号授 ADM_SOURCE 读权限:GRANT SELECT ON pg_catalog.adm_source TO <执行账号>;"
++      - "(按需,由本行 DBA 决定)给中间件执行账号授 ADM_SOURCE 读权限:GRANT SELECT ON pg_catalog.adm_source TO <执行账号>;"
+   - version: agent-v1.4.2

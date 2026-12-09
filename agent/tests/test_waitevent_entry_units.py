@@ -244,3 +244,27 @@ def test_lock_heavy_next_step_without_window_drops_the_time_arguments():
     text = "\n".join(waitevent._next_steps([_lock_finding()], None))
     assert "{b}" not in text and "--from" not in text
     assert "`gaussdb-lockwait`" in text and "`gaussdb-topsql`" in text
+
+
+# ---------------------------------------------------------------- CPU 耗时高的下一步(1.6.1 回放评测 CPU-3)
+# topsql 的 `--by self` 是 CPU + 数据 IO:读冷数据的大报表 IO 占九成也会排第一,把真正吃 CPU 的语句盖住。
+# CPU 耗时高时要按纯 CPU 时间排(`--by cpu`)。
+
+def _cpu_finding():
+    from common.finding import Finding, Severity
+    return Finding("DB Time", "DBTIME_CPU_HEAVY", Severity.NOTICE, "CPU 占 DB time", "60%", ">50%", "e")
+
+
+def test_cpu_heavy_next_step_ranks_by_pure_cpu_time_not_self_time():
+    text = "\n".join(waitevent._next_steps([_cpu_finding()], _win("2026-12-09 08:06:00 → 2026-12-09 09:06:02")))
+    assert "`gaussdb-topsql --from '2026-12-09 08:06' --to '2026-12-09 09:06' --by cpu`" in text
+    assert "--by self" not in text
+
+
+def test_cpu_heavy_next_step_names_a_sort_key_topsql_accepts():
+    import re
+    src = (_ROOT / "skills" / "gaussdb-topsql" / "scripts" / "topsql.py").read_text(encoding="utf-8")
+    keys = set(re.findall(r'"(\w+)"', re.search(r"^SORT_KEYS\s*=\s*\[(.*?)\]", src, re.M).group(1)))
+    for code, hint in waitevent._NEXT.items():
+        for by in re.findall(r"--by (\w+)", hint):
+            assert by in keys, (code, by)

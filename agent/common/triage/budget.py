@@ -1,8 +1,14 @@
-"""诊断分档预算与 6 条停止规则确定性评估(对齐 RULINGS.md 第三节 60 秒纪律)。
+"""诊断分档预算与 6 条停止规则确定性评估(对齐 RULINGS.md 第三节响应纪律)。
+
+v1.6.1(用户 12-07)起问题分两类,各有响应上限:
+  · 分析类:结论要靠模型多轮推理(数据库变慢的核心根因、慢 SQL 优化方案等),180 秒内答完;
+  · 搜索类:有标准答案可查(数据库版本、主备角色、规范怎么规定等),严格 60 秒内答完。
 
 三档模型步数与耗时预算:
   · FAST(快答):    ≤2 步 / ≤10s(基本信息、追问、复查、知识问答);
-  · STANDARD(标准): ≤4 步 / 硬上限 60s(首诊 10s + 分支 25s + 合并渲染 15s + 10s 余量,45s 截止渲染);
+  · STANDARD(标准): ≤4 步 / 硬上限 180s(首诊 10s + 分支 60s + 合并渲染与写作,150s 截止渲染,留 30s 写作);
+                    搜索类问题走首诊时截止线仍是 45s、硬线 60s;
+                    分析类复合题(首轮发现 ≥2 条独立线索,判据见 compound.py)自动延长到 300s、260s 截止,不问用户;
   · DEEP(深挖):    须用户同意并预估耗时(时段对比、日志解析、全面复核)。
 """
 from __future__ import annotations
@@ -23,10 +29,27 @@ STOP_TIME_BUDGET = "STOP_TIME_BUDGET"
 STOP_HEALTH_NO_DRILLDOWN = "STOP_HEALTH_NO_DRILLDOWN"
 
 EXPLAINED_SHARE_THRESHOLD = 70.0
-RENDER_DEADLINE_S = 45.0
-HARD_LIMIT_S = 60.0
+
+QUESTION_ANALYSIS = "analysis"
+QUESTION_SEARCH = "search"
+# 两类问题的响应上限与渲染截止线(截止线到了就按已证实证据收敛,余下时间留给写作)
+ANALYSIS_LIMIT_S = 180.0
+ANALYSIS_RENDER_DEADLINE_S = 150.0
+SEARCH_LIMIT_S = 60.0
+SEARCH_RENDER_DEADLINE_S = 45.0
+RESPONSE_LIMITS_S = {QUESTION_ANALYSIS: ANALYSIS_LIMIT_S, QUESTION_SEARCH: SEARCH_LIMIT_S}
+RENDER_DEADLINES_S = {QUESTION_ANALYSIS: ANALYSIS_RENDER_DEADLINE_S, QUESTION_SEARCH: SEARCH_RENDER_DEADLINE_S}
+# 分析类复合题(v1.6.1):首轮发现不少于 COMPOUND_MIN_LEADS 条独立线索时自动延长,不再问用户;
+# 与深挖档同样是 300s / 260s,但步数预算不变,也不需要用户同意。只作用于分析类,搜索类不延长。
+COMPOUND_LIMIT_S = 300.0
+COMPOUND_RENDER_DEADLINE_S = 260.0
+COMPOUND_MIN_LEADS = 2
+
+# 标准诊断(分析类)的预算
+RENDER_DEADLINE_S = ANALYSIS_RENDER_DEADLINE_S
+HARD_LIMIT_S = ANALYSIS_LIMIT_S
 TRIAGE_BUDGET_S = 10.0
-BRANCH_BUDGET_S = 25.0
+BRANCH_BUDGET_S = 60.0
 SINGLE_SQL_TIMEOUT_S = 10.0
 
 
@@ -51,8 +74,27 @@ class BudgetSpec:
 BUDGETS: Dict[str, BudgetSpec] = {
     TIER_FAST: BudgetSpec(TIER_FAST, max_model_steps=2, hard_limit_s=10.0, render_deadline_s=8.0),
     TIER_STANDARD: BudgetSpec(TIER_STANDARD, max_model_steps=4, hard_limit_s=HARD_LIMIT_S, render_deadline_s=RENDER_DEADLINE_S),
-    TIER_DEEP: BudgetSpec(TIER_DEEP, max_model_steps=6, hard_limit_s=120.0, render_deadline_s=95.0),
+    TIER_DEEP: BudgetSpec(TIER_DEEP, max_model_steps=6, hard_limit_s=300.0, render_deadline_s=260.0),
 }
+
+
+def _is_compound(question_class: str, compound: bool) -> bool:
+    """复合题延长只给分析类(不认识的类别按分析类),搜索类始终 60s。"""
+    return bool(compound) and str(question_class or "").strip().lower() != QUESTION_SEARCH
+
+
+def render_deadline_for(question_class: str, *, compound: bool = False) -> float:
+    """按问题类别取渲染截止线;不认识的类别按分析类。compound=True 时分析类复合题取 260s,搜索类不受影响。"""
+    if _is_compound(question_class, compound):
+        return COMPOUND_RENDER_DEADLINE_S
+    return RENDER_DEADLINES_S.get(str(question_class or "").strip().lower(), ANALYSIS_RENDER_DEADLINE_S)
+
+
+def response_limit_for(question_class: str, *, compound: bool = False) -> float:
+    """按问题类别取响应上限;不认识的类别按分析类。compound=True 时分析类复合题取 300s。"""
+    if _is_compound(question_class, compound):
+        return COMPOUND_LIMIT_S
+    return RESPONSE_LIMITS_S.get(str(question_class or "").strip().lower(), ANALYSIS_LIMIT_S)
 
 
 @dataclass(frozen=True)
@@ -121,7 +163,7 @@ def evaluate_stop_rules(
             steps_used=steps_used, budget=spec, triggered_rules=tuple(triggered),
         )
 
-    # 规则 3b: 时间预算截止线(45s 强制进入收敛渲染,守住 60s 硬线)
+    # 规则 3b: 时间预算截止线(分析类 150s / 搜索类 45s 强制进入收敛渲染,守住 180s / 60s 硬线)
     if elapsed_s >= spec.render_deadline_s:
         triggered.append(STOP_TIME_BUDGET)
         return StopDecision(

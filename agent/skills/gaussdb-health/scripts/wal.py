@@ -1,6 +1,6 @@
 """WAL 维度:xlog 生成速度与写入来源(2026-11-05 加)。
 
-行方原话里的例子:「大量大字段写入导致 xlog 膨胀迅速 —— 这不是内核异常,是业务异常导致的内核指标报警」。
+本行原话里的例子:「大量大字段写入导致 xlog 膨胀迅速 —— 这不是内核异常,是业务异常导致的内核指标报警」。
 此前 health 只有 checkpoint 请求占比(间接信号),测不到 xlog 每秒生成多少,更说不出是谁在写。这一维:
 
   1. 隔 th.wal_sample_s 秒采两次 xlog 位置(health.xlog_position),差值 / 时间 = 每秒生成量;
@@ -14,6 +14,10 @@ GaussDB 没有按语句记的 xlog 字节数,表与 SQL 两路用的是写入行
 采样期间一行都没写的(写入已经停了),写「尚未定位到引起它的业务」并指向时段分析,不编来源。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import time
 from typing import Dict, List, Optional, Tuple

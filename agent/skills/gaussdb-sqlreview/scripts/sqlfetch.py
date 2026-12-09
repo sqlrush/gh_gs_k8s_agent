@@ -11,6 +11,10 @@ EXPLAIN-ing a half statement and emitting a cryptic syntax error.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import re
 from dataclasses import dataclass
 
@@ -117,7 +121,7 @@ def sql_fetch(runner, raw_id: str) -> FetchResult:
         if not srows:
             # **「查不到」最常见的原因不是配置问题,而是这条语句已经不在统计里了。**
             # dbe_perf.statement 是**自上次清零以来**的累计视图:实例一重启就清空
-            # (og5 实测重启后整个视图只剩 51 条,上午那些 sql_id 全没了);
+            # (openGauss 5.0.3 实测重启后整个视图只剩 51 条,上午那些 sql_id 全没了);
             # statement_history 则会随时间把老语句挤出去。
             # 只报一句 "not found ... check enable_stmt_track" 会把人往配置方向带,
             # 而真正该做的是换一条路:手上已经有 SQL 文本(比如 WDR 报告的 SQL 附录、

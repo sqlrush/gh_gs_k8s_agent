@@ -58,7 +58,7 @@ spec:
     matchLabels: {app: agent-gateway}
   policyTypes: [Ingress, Egress]
   ingress:
-    # 上游是谁由平台决定:Ingress 控制器、客户的 SSO 反代、或另一个命名空间的网关。
+    # 上游是谁由平台决定:Ingress 控制器、本行的 SSO 反代、或另一个命名空间的网关。
     # **平台务必按实际收紧这条**:能打到网关就意味着能尝试伪造工号头
     # (还挡在 TRUST_SECRET 那一层,但少一层暴露更好)。
     - from: [{namespaceSelector: {}}, {ipBlock: {cidr: 10.0.0.0/8}}]

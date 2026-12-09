@@ -153,7 +153,7 @@ def test_top_sql_still_flags_a_genuinely_dominant_statement():
     """修完不能走到另一个极端:真占了大半个窗口的语句还得报出来。"""
     rows = [dict(_TOPSQL_ROWS[0], elapsed_us="8000000"), _TOPSQL_ROWS[1]]
     opt = _opt(db_time_us=10_000_000)        # 10 秒窗口里占了 8 秒
-    d = C.collect_topsql(Runner(**{"wdr.top_sql": rows}), opt)
+    d = C.collect_topsql(Runner(**{"wdr.top_sql": rows, "diag.sql_baseline_compare": []}), opt)
     codes = [f.code for f in d.findings]
     assert "WDR_TOPSQL_DBTIME" in codes
 
@@ -265,7 +265,8 @@ def test_top_sql_flags_long_elapsed_with_near_zero_cpu_below_the_share_threshold
             {"window_status": "measured", "sid": "648622204", "query": "SELECT pg_advisory_lock(?)", "calls": "4",
              "elapsed_us": "2882260000", "cpu_us": "0", "spill_kb": "0", "phys_blocks": "1"}]
     opt = _opt(db_time_us=23_517_792_505)
-    d = C.collect_topsql(Runner(**{"wdr.top_sql": rows}), opt)
+    io = [{"sql_id": "3167133288", "cur_io_ms": "120.00"}]          # 读盘也几乎为零:是真被挡住
+    d = C.collect_topsql(Runner(**{"wdr.top_sql": rows, "diag.sql_baseline_compare": io}), opt)
     top_pct = float(d.rows[0][d.headers.index("占DB time%")])
     assert top_pct < opt.thresholds.top_sql_dbtime_notice, "前提:占比确实没够门槛"
     assert "WDR_TOPSQL_LOW_CPU" in [f.code for f in d.findings], \

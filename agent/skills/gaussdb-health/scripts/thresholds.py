@@ -6,6 +6,10 @@ the original report verbatim (e.g. ">5m0s", ">2h0m0s", ">30s").
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass
 
 _MIN = 60
@@ -85,8 +89,8 @@ class Thresholds:
     # 无效值大于当前位置时为负;而 v1.5.5 设计稿记下的现场堆积 648G 比上限小 25 倍,真实堆积不会被误放过。
     # 新白名单带 restart_lsn 原值,0/0 这类直接认得出;这个上限主要给旧白名单(只有落后量)兜底。
     slot_lag_implausible: int = 16 << 40
-    # 线程池用量百分比。开了线程池时真正的并发上限是池大小，不是 max_connections；
-    # 池满后新请求排队，现场表现是「库没响应」而连接数维度一片绿。
+    # 线程池用量百分比 = 活跃会话 ÷ 池大小(空闲会话不占工作线程,会话总数超过池大小是常态)。
+    # 活跃会话逼近池大小后新请求排队,现场表现是「库没响应」而连接数维度一片绿。
     thread_pool_notice: float = 70
     thread_pool_warn: float = 85
     # 单个库/表空间占用多少算该说一声。**这不是「盘快满了」** ——

@@ -4,6 +4,11 @@ proctune 的改写验证经中间件时也要按估算代价比(common/rewrite_c
 这里把本模块换成 common 那一个(同一个模块对象):sqltune 各处 `import plantree` / `from plantree import …`
 不用改,测试里对 plantree 的替换也照样作用在同一份代码上。
 """
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import pathlib
 import sys
 

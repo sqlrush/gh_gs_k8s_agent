@@ -3,6 +3,11 @@
 初值的依据：naptime 是 30 秒，autovac_overdue_s 取 3600（= 120 个 naptime）——
 autovacuum 一轮都没轮到这张表上，才算「没跟上」，而不是「这一秒还没跑」。
 """
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass
 
 MB = 1024 * 1024

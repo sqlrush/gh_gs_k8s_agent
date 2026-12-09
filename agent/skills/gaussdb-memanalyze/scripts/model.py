@@ -6,6 +6,10 @@ so the two skills' reports read the same way.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
@@ -144,15 +148,20 @@ class MemEvidence:
     findings: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     overall: Severity = Severity.OK
+    # history 按时段回看时的所问时段与对照段(数据库所在时区);不按时段时为空,JSON 里不出现这个键
+    window: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.overall = worst([f.severity for f in self.findings])
 
     def to_dict(self) -> dict:
-        return {"conn": self.conn, "target": self.target, "mode": self.mode,
-                "capability": self.capability.to_dict(),
-                "catalog": self.catalog.to_dict(),
-                "dims": [d.to_dict() for d in self.dims],
-                "findings": [f.to_dict() for f in self.findings],
-                "notes": list(self.notes),
-                "overall": int(self.overall)}
+        out = {"conn": self.conn, "target": self.target, "mode": self.mode,
+               "capability": self.capability.to_dict(),
+               "catalog": self.catalog.to_dict(),
+               "dims": [d.to_dict() for d in self.dims],
+               "findings": [f.to_dict() for f in self.findings],
+               "notes": list(self.notes),
+               "overall": int(self.overall)}
+        if self.window:
+            out["window"] = dict(self.window)
+        return out

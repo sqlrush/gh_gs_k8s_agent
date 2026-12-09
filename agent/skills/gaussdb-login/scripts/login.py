@@ -164,8 +164,8 @@ def _verify(conn: Connection) -> tuple:
                            "过期、端点不通。" % exc)
         if not ops:
             # 白名单不配在目标库上:中间件按实例属性(部署形态、内核版本、地域等)从 script_config 里挑出匹配的脚本返回。
-            # 我方 DML 登记的是集中式(cluster_deployment_mode = 'centralization')。2026-11-08 行方批量登录 92 个库,
-            # 90 个有清单、2 个是空的 —— 原先这里说「先把脚本灌进去」,行方指出不对:脚本都在,是这个实例匹配不上。
+            # 我方 DML 登记的是集中式(cluster_deployment_mode = 'centralization')。2026-11-08 本行批量登录 92 个库,
+            # 90 个有清单、2 个是空的 —— 原先这里说「先把脚本灌进去」,本行指出不对:脚本都在,是这个实例匹配不上。
             return False, ("中间件对这个实例返回的脚本清单为空，任何 skill 都取不到数。"
                            "脚本清单由中间件按实例属性（部署形态、内核版本等）匹配后返回，我方白名单登记的是集中式实例；"
                            "同一套白名单其他实例能取到、这个实例取不到，多半是它的属性（例如是分布式实例）与脚本登记的不匹配。"
@@ -220,7 +220,7 @@ def _verify_direct(conn: Connection) -> tuple:
 # --- api 模式:库名核对 --------------------------------------------------------
 
 # 已随白名单下发的「当前库 / 当前账号 / 实例上的库清单」脚本(过程找不到时的排查用),两份 SQL 同体。
-# 复用它而不新加一条:新脚本要行方重新导入白名单才生效。
+# 复用它而不新加一条:新脚本要本行重新导入白名单才生效。
 DB_SCRIPTS = ("procinfo.locate_context", "proctune.locate_context")
 
 
@@ -242,10 +242,10 @@ def _check_database(conn: Connection) -> DbCheck:
     写错了不会报错,只会变成报告抬头与大盘上的错误标签,还把同一个库的历史劈成两份(2026-10-14 抓到)。
     核不了(脚本没登记、查不动)时返回 unknown,由调用方如实写「未核实」,不猜。
 
-    **库名核对不再拦登录(2026-11-06 行方):** 中间件对各实例都固定连 postgres,用户填业务库名一律对不上,
+    **库名核对不再拦登录(2026-11-06 本行):** 中间件对各实例都固定连 postgres,用户填业务库名一律对不上,
     原先「不一致就拦」让 api 模式谁都登不上。用户填的库名是「要诊断哪个库」,不是「连哪个库」—— 会话按它登记,
     取数库另记。实例库清单里有这个名字是 routed;没有(多半写错,也可能清单取得不全)是 unlisted,同样登录,
-    由调用方把库清单摆给用户确认名字 —— 行方要求库名限制全部放开(v1.4.9),写错的代价是报告抬头跟着错,不再是登不上。
+    由调用方把库清单摆给用户确认名字 —— 本行要求库名限制全部放开(v1.4.9),写错的代价是报告抬头跟着错,不再是登不上。
     """
     last = ""
     for script in DB_SCRIPTS:
@@ -274,13 +274,13 @@ def _check_database(conn: Connection) -> DbCheck:
 class RouteCheck(NamedTuple):
     ok: bool
     note: str = ""                                   # 没切过去的原因 / 切过去后的提醒
-    pending: Tuple[str, ...] = ()                    # 我们划为业务库类、但行方白名单里还没带 dbName 的脚本
+    pending: Tuple[str, ...] = ()                    # 我们划为业务库类、但本行白名单里还没带 dbName 的脚本
     compat: str = ""                                 # 探针顺带取的业务库兼容模式(v1.5.1;旧探针没有这一列 → 空 = 未知)
     lctn: str = ""                                   # 业务库的 lower_case_table_names(M 库表名大小写规则)
 
 
 def _try_route(conn: Connection, target: str) -> RouteCheck:
-    """中间件能不能按 dbName 切到 target(2026-11-11 行方切库方案,common/grmp/routing.py)。
+    """中间件能不能按 dbName 切到 target(2026-11-11 本行切库方案,common/grmp/routing.py)。
 
     用探针 login.current_db(appbusiness,SELECT current_database())带 dbName 跑一次,回来的库名等于 target 才算切过去。
     没登记探针、探针没声明 dbName、调用报错、回来的还是 postgres,都如实说原因 —— 登录照常,只是不切库。
@@ -292,9 +292,9 @@ def _try_route(conn: Connection, target: str) -> RouteCheck:
         if client is None:
             return RouteCheck(False, "直连模式不经中间件,不需要切库")
         if not client.registered(routing.PROBE):
-            return RouteCheck(False, "行方白名单里还没有探针 %s(本版增量白名单未导入)" % routing.PROBE)
+            return RouteCheck(False, "本行白名单里还没有探针 %s(本版增量白名单未导入)" % routing.PROBE)
         if not client.declares(routing.PROBE, routing.PARAM):
-            return RouteCheck(False, "行方白名单里探针 %s 没有声明 dbName(本版增量白名单未按本版导入,或中间件还不支持切库)"
+            return RouteCheck(False, "本行白名单里探针 %s 没有声明 dbName(本版增量白名单未按本版导入,或中间件还不支持切库)"
                               % routing.PROBE)
         rows = runner.run(routing.PROBE)
     except Exception as exc:                          # noqa: BLE001 —— 切不过去就说切不过去,不挡登录
@@ -332,7 +332,7 @@ def _direct_cell(target: str, pg: str, rc: RouteCheck) -> str:
     cell = ("已切到业务库「%s」：表、索引、执行计划、统计信息、存储过程在「%s」上取；"
             "SQL 执行历史、WDR 快照与实例级视图仍在「%s」上取" % (target, target, pg or "postgres"))
     if rc.pending:
-        cell += ("。**行方白名单里还有 %d 条该切库的脚本没带 dbName**（如 %s），它们仍在「%s」上执行 —— 请白名单团队按本版增量导入"
+        cell += ("。**本行白名单里还有 %d 条该切库的脚本没带 dbName**（如 %s），它们仍在「%s」上执行 —— 请白名单团队按本版增量导入"
                  % (len(rc.pending), "、".join(rc.pending[:3]), pg or "postgres"))
     return cell
 
@@ -464,7 +464,7 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
          ["技能包", package_version() or "未知（技能目录里没有 common/VERSION，可能还是旧包）"],
          ["应用", conn.app or "—"],         
          ["实例 IP（dataIp）", conn.data_ip],
-         # 取数库不是目标库时分两行写明:行方 11-08 批量登录后以为「登录成功」= 业务库连上了(实际全在 postgres 上取数)
+         # 取数库不是目标库时分两行写明:本行 11-08 批量登录后以为「登录成功」= 业务库连上了(实际全在 postgres 上取数)
          *([["要诊断的库", "%s（未直连）" % conn.database],
             ["实际连接", "实例 %s 的 %s 库（所有取数都在这里执行）" % (conn.data_ip, conn.exec_database)]]
            if conn.exec_database else
@@ -541,7 +541,7 @@ def _kb_note() -> str:
     attached, reason = kb_status()
     if attached:
         return ""
-    # 2026-12-01 v1.5.5(Harbor D03):原先写「回答里也不用提」,模型仍在调优回答末尾加了「本环境未接入知识库,
+    # 2026-12-01 v1.5.5(评测试跑发现):原先写「回答里也不用提」,模型仍在调优回答末尾加了「本环境未接入知识库,
     # 以上不含规范 / 历史案例依据」—— 写明是给智能体的背景、点名不要写的话
     return ("\n> 知识库：未接入（%s）。这是给你的背景信息：诊断回答里不要提知识库"
             "（不写「未接入知识库」「不含规范 / 案例依据」「知识库中未找到相关内容」这类话），"
@@ -617,7 +617,7 @@ def _build_env_profile(
 
 
 def _status(handle: str) -> int:
-    """只看本对话的会话。不带句柄就是未登录——沙箱里别人的会话一个字不提(2026-09-11 行方反馈的越权)。"""
+    """只看本对话的会话。不带句柄就是未登录——沙箱里别人的会话一个字不提(2026-09-11 本行反馈的越权)。"""
     import time
     handle = handle or session.selected() or ""
     if not handle:
@@ -709,8 +709,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             if missing:
                 print("模式：api（GRMP 中间件）")
                 print("端点：%s:%s\n" % (endpoint.resolve_host(), endpoint.port))
-                # 部署时登记了别名的,先把清单摆出来:用户说的多是别名(「og5」),缺参数时只说「要 IP 和库名」,
-                # 模型就会去问用户要 IP(2026-11-06 验收:A1、B8、B11 三题卡在这里,其余题先跑了 --list 才登上)。
+                # 部署时登记了别名的,先把清单摆出来:用户说的多是别名(「db01」),缺参数时只说「要 IP 和库名」,
+                # 模型就会去问用户要 IP(2026-11-06 验收发现:有几题卡在这里,先跑了 --list 的才登上)。
                 if config.instance_aliases() and not (args.ip or args.database):
                     print(_render_aliases(config.instance_aliases(), config.instance_alias_errors()))
                     print("\n用户说的是清单里的别名时，用 `gaussdb-login --alias <别名>` 登录，不要向用户要 IP。"

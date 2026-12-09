@@ -61,6 +61,7 @@ from model import HealthEvidence, Severity, degraded, worst  # noqa: E402
 from report import health_dict, render_health, render_health_json  # noqa: E402,F401
 from thresholds import Thresholds, default_thresholds  # noqa: E402
 import window as window_mod  # noqa: E402
+import asp_series  # noqa: E402
 
 # 四个退役的本地维度名，现在路由到对应子 skill 而不是本地 collector。
 # waits 和 lwlock 出自同一份 gaussdb-waitevent 报告（同一次 DB time 分解的
@@ -349,6 +350,9 @@ def _run_window(runner, args) -> int:
     ev = window_mod.collect(runner, cov)
     ev.dims.append(window_mod.topsql_dim(cov, args.top, aggregate.script_path("gaussdb-topsql"),
                                          timeout, args.conn))
+    # v1.6.1:按分钟、按应用的活跃会话走势(只读落表的 gs_asp,asp_series.py)。终点在过去、终点是此刻都出;
+    # 采样不必对齐快照,按用户要的起止取(与锁阻塞回看同一口径)。旧白名单没有这条脚本时只这一维不可用
+    ev.dims.append(asp_series.series_dim(runner, cov.want_from, cov.want_to))
     subs = []
     past = cov.want_to < clock.db_now
     if not past:

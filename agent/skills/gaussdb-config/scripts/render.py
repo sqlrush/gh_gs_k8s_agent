@@ -1,9 +1,14 @@
 """参数体检的渲染 —— 纯函数，不连库。"""
 from __future__ import annotations
 
-from typing import Dict, List
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
+from typing import Dict, List, Sequence
 
 from baseline import Setting, how_to_apply
+from common import role_settings
 
 # 名字里带这些词的参数,取值一律不展示 —— `--show` 是用户自己点名要看的,
 # 但点名也不该把口令类取值打印到聊天记录/报告存档里(两者都会被转发、被备份)。
@@ -67,7 +72,23 @@ _HEAD = """# 运行参数体检
 """
 
 
-def report(st: Dict[str, Setting], findings: list, show: List[str]) -> str:
+def _instance_value(st: Dict[str, Setting], name: str) -> str:
+    """覆盖表里「实例级值」那一列:本次取数会话读到的现值(带归一后的人类可读值)。"""
+    s = st.get(name)
+    if s is None:
+        return ""
+    if _redacted(name):
+        return "[已隐去]"
+    # 用 effective:取数层给自己的会话 SET 过的(statement_timeout)要显示全局值,换算也按它算
+    shown, h = "`%s`" % (s.effective or "(空)"), human(s._replace(raw=s.effective, num=s.effective_num))
+    if h == "-":
+        return shown
+    return shown + (h[1:] if h.startswith("0（") else "（%s）" % h)   # 0（不限制）不再套一层括号
+
+
+def report(st: Dict[str, Setting], findings: list, show: List[str], *, overrides=None,
+           overrides_note: str = "", self_affected: Sequence[str] = ()) -> str:
+    """overrides 为 None = 本次没有取库级 / 用户级覆盖(老调用方),不出那一节;取了就一定出(取不到写原因)。"""
     out = _HEAD
     out += "共读取 %d 个运行参数。\n\n" % len(st)
 
@@ -96,6 +117,10 @@ def report(st: Dict[str, Setting], findings: list, show: List[str]) -> str:
                          "是" if s.changed_from_default else "否", how_to_apply(s)])
         out += table(["参数", "现值", "单位", "归一后", "改过默认值", "生效方式"],
                      rows) + "\n"
+
+    if overrides is not None or overrides_note:
+        out += role_settings.markdown_section(overrides or (), overrides_note,
+                                              lambda name: _instance_value(st, name), self_affected) + "\n"
 
     out += ("—— 本报告只读采集；所有处置都要 DBA 人工执行，"
             "本 skill 不会修改任何参数。\n")

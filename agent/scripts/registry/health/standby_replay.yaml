@@ -1,0 +1,69 @@
+# 备库侧的接收与回放位置(v1.6.1)—— 在备库实例上执行,回答「备库卡在接收、落盘还是回放」。
+#
+# **为什么主库那条(health.replication)不够。** 主库看到的备库位置是备库隔一段时间回报的;连到备库时
+# pg_stat_replication 只列它的下游(通常为空),原来的复制维度只能写「无下游备库」。备库上的报表查询挡住回放时,
+# 主库只看到「已发送 − 已回放」很大,说不出是回放被挡;连到备库本身才看得到「已接收很新、已回放停住」。
+#
+# **怎么知道连的是备库。** 不靠 GRMP 的 execute_node_type(现有白名单这一列全是 NULL,中间件按调用时给的实例 IP
+# 连库),靠本脚本自己的 is_standby = pg_is_in_recovery()(与 health.overview、health.sync_commit 同一判据)。
+# 主库上照常执行、不报错:is_standby = 0,其余位置列为 NULL —— 技能据此判「不是备库」,不出备库这一段。
+#
+# 各列出处(GaussDB 25.1.32 集中式版产品文档「恢复控制函数」「统计信息函数」「其他系统函数」「特性介绍」,
+# 文档没写到的地方对照 openGauss 源码 builtin_funcs.ini / xlogfuncs.cpp / walreceiver.cpp):
+#   receive_lsn      pg_last_xlog_receive_location():文档「恢复控制函数」返回 text,备库已接收并同步到磁盘的位置;
+#                    流复制不可用或没开始时返回 NULL。
+#   replay_lsn       pg_last_xlog_replay_location():文档「恢复控制函数」返回 text;openGauss 5.x 源码里是记录
+#                    (term, lsn)。转成 text 再取「十六进制/十六进制」那一段:text 时原样取回,记录时取出 lsn
+#                    (同 lockwait.hist_pairs 的 substring … from 写法);内核没回放过时是 0/0,此时不算未回放字节。
+#   replay_gap_bytes 已接收 − 已回放(numeric,不转 bigint):备库已落盘、还没回放的 xlog。
+#   last_replay_at / replay_delay_s  pg_last_xact_replay_timestamp():最后回放的事务在主库的提交时间与距今秒数。
+#                    时间用 clock_timestamp(),不用 now()。**主库没有新事务时这个秒数也会一直涨**,要和
+#                    replay_gap_bytes 一起看:未回放字节为 0 就是已追平。
+#   receiver_count   count(*) FROM pg_stat_get_wal_receiver():文档「其他系统函数」列为支持,「特性介绍」用
+#                    select count(*) from pg_stat_get_wal_receiver() 取备机与主机的连接数。0 = 没有接收线程
+#                    (与主库断开)。判断接收线程在不在只用这一列,不依赖下面任何列名。
+#   receiver_* 等    pg_stat_get_wal_receiver() 的明细列。**文档没有列出这个函数的输出列**,列名按 openGauss 源码,
+#                    所以一律经 row_to_json(w)->>'列名' 取(同 env.scheduled_jobs 取 pg_job 可能没有的列):
+#                    某个版本列名不同只会让该列为 NULL,不会让整条脚本报错。没有接收线程时 LEFT JOIN 后全为 NULL。
+#                    除 receiver_pid 外的列只有 sysadmin(或运维模式下的 opradmin)看得到,其余账号为 NULL ——
+#                    技能据此写「权限看不到接收线程详情」,不当成断开。
+#                    primary_flush_lsn = 主库已落盘位置(接收线程从主库得知),received / write / flush 是本机三个位置。
+#   三个参数         max_standby_streaming_delay(与回放冲突的查询最多让回放等多久,-1 = 一直等)、
+#                    recovery_min_apply_delay(有意延迟回放的备库,未回放是配置使然)、enable_dcf(DCF 模式日志
+#                    不走接收线程,没有接收线程不算断开)。参数不存在时为空串。
+#
+# 每个位置函数都包在 CASE WHEN pg_is_in_recovery() 里:主库上不求值。
+name: health.standby_replay
+description: 备库侧的已接收/已回放位置、最后回放事务时间与接收线程状态（主库上 is_standby=0）
+readonly: true
+sql: |
+  SELECT b.is_standby,
+         b.receive_lsn,
+         b.replay_lsn,
+         CASE WHEN b.replay_lsn <> '0/0'
+              THEN pg_xlog_location_diff(b.receive_lsn, b.replay_lsn) END     AS replay_gap_bytes,
+         to_char(b.replay_ts, 'YYYY-MM-DD HH24:MI:SS')                       AS last_replay_at,
+         date_part('epoch', clock_timestamp() - b.replay_ts)::bigint         AS replay_delay_s,
+         n.receiver_count,
+         row_to_json(w)->>'receiver_pid'                                     AS receiver_pid,
+         row_to_json(w)->>'state'                                            AS receiver_state,
+         row_to_json(w)->>'peer_role'                                        AS peer_role,
+         row_to_json(w)->>'peer_state'                                       AS peer_state,
+         row_to_json(w)->>'sender_flush_location'                            AS primary_flush_lsn,
+         row_to_json(w)->>'receiver_received_location'                       AS received_lsn,
+         row_to_json(w)->>'receiver_write_location'                          AS write_lsn,
+         row_to_json(w)->>'receiver_flush_location'                          AS flush_lsn,
+         row_to_json(w)->>'sync_percent'                                     AS sync_percent,
+         row_to_json(w)->>'channel'                                          AS channel,
+         COALESCE((SELECT setting FROM pg_settings WHERE name = 'max_standby_streaming_delay'), '') AS max_standby_streaming_delay,
+         COALESCE((SELECT setting FROM pg_settings WHERE name = 'recovery_min_apply_delay'), '')    AS recovery_min_apply_delay,
+         COALESCE((SELECT setting FROM pg_settings WHERE name = 'enable_dcf'), '')                  AS enable_dcf
+    FROM (SELECT CASE WHEN pg_is_in_recovery() THEN 1 ELSE 0 END AS is_standby,
+                 CASE WHEN pg_is_in_recovery()
+                      THEN pg_last_xlog_receive_location()::text END AS receive_lsn,
+                 CASE WHEN pg_is_in_recovery()
+                      THEN substring(pg_last_xlog_replay_location()::text FROM '[0-9A-Fa-f]+/[0-9A-Fa-f]+') END AS replay_lsn,
+                 CASE WHEN pg_is_in_recovery()
+                      THEN pg_last_xact_replay_timestamp() END AS replay_ts) b
+    CROSS JOIN (SELECT count(*) AS receiver_count FROM pg_stat_get_wal_receiver()) n
+    LEFT JOIN pg_stat_get_wal_receiver() w ON 1 = 1;

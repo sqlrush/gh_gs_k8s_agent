@@ -14,6 +14,8 @@ SOURCE = "triage.historical_lock_chain"
 def evidence(report):
     if not isinstance(report, histchain.HistReport) or report.unavailable or report.truncated:
         return
+    # 挡住的会话数在全部阻塞对上数:链条数有上限(MAX_CHAINS),只数链上的会话会少算(阻塞对多于链条上限时差得很多)。
+    blocked_by_root = report.blocked()
     for root in report.roots:
         chains = [c for c in report.chains if c.path[-1] == root]
         chain = max(chains, key=lambda c: c.wait_s or 0)
@@ -32,7 +34,7 @@ def evidence(report):
         if holder and holder.state:
             observed += f"（窗内最后状态 {holder.state}）"
         observed += f"挡住等待方{waiter_label}会话 {chain.path[0]}，阻塞链（等待方到根）" + " → ".join(map(str, chain.path))
-        blocked = histchain.blocked_by_root(chains)[root]
+        blocked = blocked_by_root[root]
         if blocked > 1:
             observed += f"，该根直接或间接挡住 {blocked} 个会话"
         if chain.lock:

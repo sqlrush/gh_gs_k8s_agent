@@ -2,15 +2,15 @@
 #
 # K8s 的存储分申请与供给两边:
 #   nas-pvc.yaml  申请:「我要一个 500Gi 的 RWX 卷」——我方提供,一般不用改
-#   本文件        供给:「这个卷是哪台 NFS 的哪个目录」——**客户按实际填**
+#   本文件        供给:「这个卷是哪台 NFS 的哪个目录」——**本行按实际填**
 #
 # 两种情形,只需要走一条:
 #   ① 集群已有 RWX 的 StorageClass(装了 NFS provisioner)
-#      → 不需要本文件。把 nas-pvc.yaml 的 storageClassName 改成贵方那个类名即可,卷会自动创建。
+#      → 不需要本文件。把 nas-pvc.yaml 的 storageClassName 改成本行那个类名即可,卷会自动创建。
 #   ② 集群没有
 #      → 复制本文件去掉 .example,填上 server 与 path,**先 apply 它**,再 apply base。
 #
-# 本文件刻意不在 kustomization.yaml 里:情形 ① 的客户 apply 它只会多出一个用不上的 PV,
+# 本文件刻意不在 kustomization.yaml 里:情形 ① 下 apply 它只会多出一个用不上的 PV,
 # 而一个 storageClassName 相同、容量相同的闲置 PV 会把 PVC 绑到错的地方去。
 #
 # 另外三件事,漏了会以「能对话但历史全丢」的形态出现,而当时没有任何报错:

@@ -77,11 +77,11 @@ def test_full_text_keeps_line_breaks_so_line_comments_stay_comments():
 # ---------------------------------------------------------------- 两类语句分开
 
 class Runner:
-    def __init__(self, rows):
-        self.rows = rows
+    def __init__(self, rows, io=()):
+        self.rows, self.io = rows, list(io)
 
     def run(self, name, params=None):
-        return self.rows
+        return self.io if name == "diag.sql_baseline_compare" else self.rows
 
 
 def _row(sid, elapsed_s, cpu_s, spill_kb=0, calls=1, query="SELECT * FROM fl.acct WHERE id = ?"):
@@ -108,7 +108,8 @@ def test_a_cpu_bound_statement_is_flagged_as_doing_real_work():
 
 def test_a_lock_victim_is_not_flagged_as_doing_real_work():
     """CPU≈0 是被锁住,**不能**往执行计划的方向指 —— 方向错了用户会白查半天。"""
-    d = C.collect_topsql(Runner([_row("lock1", 5963.0, 0.03)]), _opt(db_time_us=23_000_000_000))
+    d = C.collect_topsql(Runner([_row("lock1", 5963.0, 0.03)], io=[{"sql_id": "lock1", "cur_io_ms": "0.00"}]),
+                         _opt(db_time_us=23_000_000_000))
     codes = [f.code for f in d.findings]
     assert "WDR_TOPSQL_CPU_HEAVY" not in codes
     assert "WDR_TOPSQL_LOW_CPU" in codes

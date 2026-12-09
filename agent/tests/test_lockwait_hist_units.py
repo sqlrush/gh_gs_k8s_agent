@@ -328,3 +328,44 @@ def test_hist_scripts_read_only_gs_asp_in_the_postgres_database(name):
     assert rec.readonly is True and "gs_asp" in sql and "need_flush_sample" not in sql
     assert rec.database_type == "postgres", "gs_asp 在 postgres 库(common/grmp/routing.py)"
     assert [p.key for p in rec.params][:2] == ["begin_time", "end_time"]
+
+
+def test_blocked_count_uses_every_pair_not_only_the_capped_chains():
+    """v1.6.1 #2:LCK-3 回看根阻塞者「挡住 51」,同一份输出里却是「161 个会话被挡」—— 链只连 MAX_CHAINS 条,
+    原先挡住会话数在截断后的链上数。现在在全部阻塞对上数;链条数照旧受上限控制,并说明。"""
+    ddl = _pair(5200, 5141, "relation", "AccessExclusiveLock", "fl.acct", 115, T0, sql="1", q="ALTER TABLE fl.acct ADD c int")
+    queue = [_pair(6000 + i, 5200, "relation", "RowExclusiveLock", "fl.acct", 100, "2026-10-21 18:35:00")
+             for i in range(160)]
+    rep = hc.collect(FakeRunner(pairs=[ddl] + queue), BEGIN, END)
+    assert len(rep.chains) == hc.MAX_CHAINS and rep.roots == (5141,)          # 链条数仍受上限控制
+    assert hc.blocked_by_root(rep.chains) == {5141: 51}                        # 旧口径(只给链)不变
+    assert rep.blocked() == {5141: 161}
+    idle = next(f for f in hc.judge(rep, "Locks", 5, 60) if f.code == "LOCK_ROOT_IDLE_XACT")
+    assert "挡住 161 个会话" in idle.evidence
+    assert "| 5141 | idle in transaction |" in hr.render_roots(rep) and hr.render_roots(rep).rstrip().endswith("| 161 |")
+    assert hr.to_dict(rep)["roots"][0]["blocked"] == 161
+    chains_md = hr.render_chains(rep)
+    assert "阻塞链只连了前 50 条（链条数上限 50，链头共 160 个会话），这里列了前 10 条，另有 40 条链未列出" in chains_md
+    assert "较短" not in chains_md                                             # 被上限截断的链不一定更短
+    assert "161 个会话被挡" in hr.summary(rep)
+
+
+def test_full_graph_count_follows_the_same_time_overlap_rule():
+    """不重叠的一对不算进根挡住的会话(与连链同一规则);环不会死循环。"""
+    late = _pair(7000, 5146, "tuple", "ExclusiveLock", "fl.acct", 3, "2026-10-21 18:52:30", last="2026-10-21 18:52:50")
+    ring = [_pair(8001, 8002, "advisory", "ExclusiveLock", "", 5, T0), _pair(8002, 8001, "advisory", "ExclusiveLock", "", 5, T0)]
+    rep = hc.collect(FakeRunner(pairs=PAIRS + [late] + ring), BEGIN, END)
+    assert rep.blocked()[5141] == 6
+    by_holder = {}
+    for p in hc.parse_pairs(ring):
+        by_holder.setdefault(p.holder, []).append(p)
+    from common import histchain as core                                       # 包装模块只转出公开名字
+    assert core._downstream(8001, by_holder) == {8002}                        # noqa: SLF001  环:不算自己,不死循环
+
+
+def test_chains_beyond_the_shown_ten_are_still_called_shorter_when_not_capped():
+    """链条数没到上限时,链按长度排,没列出的确实不更长:保持原话「另有 N 条较短的链」。"""
+    pairs = [_pair(6000 + i, 5141, "relation", "RowExclusiveLock", "fl.acct", 10, T0) for i in range(12)]
+    rep = hc.collect(FakeRunner(pairs=pairs), BEGIN, END)
+    md = hr.render_chains(rep)
+    assert len(rep.chains) == 12 and "另有 2 条较短的链" in md and "链条数上限" not in md

@@ -61,11 +61,14 @@ from evidence import (  # noqa: E402
 from hypoindex import MIN_SPEEDUP, IndexCandidate, verify_indexes  # noqa: E402
 import placeholder  # noqa: E402
 import planrules  # noqa: E402
+import samplevals  # noqa: E402
+import sqlidfind  # noqa: E402
 from placeholder import SubstituteResult, substitute  # noqa: E402
 from sqlfetch import sql_fetch  # noqa: E402
 import history_tune  # noqa: E402
 import sqltrend  # noqa: E402
 import sqltrendmd  # noqa: E402
+import writeskip  # noqa: E402
 
 # 代价推演。hypopg 走不通时它是唯一的定量证据来源 —— 见 _derivation_report。
 import calibrate  # noqa: E402
@@ -91,8 +94,8 @@ import whatif  # noqa: E402
 # 从而得出「加这个索引没用」的**错误结论**。所以宁可在入口失败。
 #
 # 不为任意 SQL 注册「EXPLAIN {{user_sql}}」这类直通脚本：那等于给白名单开一个
-# 通用入口，任何 SQL 都能从这一条进去。要不要开属于行方的安全策略决策，
-# 不是交付方能替行方定的技术选择。同 gaussdb-explain 的处理。
+# 通用入口，任何 SQL 都能从这一条进去。要不要开属于本行的安全策略决策，
+# 不是交付方能替本行定的技术选择。同 gaussdb-explain 的处理。
 _SESSION_REQUIRED = (
     "sqltune 的两项核心能力都要求一条原始数据库会话：\n"
     "  · EXPLAIN 用户给的任意 SQL —— 白名单按逻辑脚本名放行预注册的 SQL，"
@@ -128,8 +131,10 @@ class TuneResult:
     runtime_plan: str = ""
     runtime_plan_pid: int = 0
     runtime_note: str = ""
-    # 现状与趋势(回答模板 R4 第 ① 段):按 sql_id 调优时由 sqltrend.collect 取;按 SQL 文本调优时没有
+    # 现状与趋势(回答模板 R4 第 ① 段):按 sql_id 调优时由 sqltrend.collect 取;按 SQL 文本调优时先按文本找 sql_id
     trend: object = None
+    # 按 SQL 文本调优时按归一化文本找 sql_id 的结果(sqlidfind.Located);按 id 调优时为 None
+    id_lookup: object = None
 
 
 # 运行态计划依赖的白名单脚本(走中间件必须先注册;交付闸按脚本名全串在 skills/ 里检索,故写全):
@@ -222,14 +227,14 @@ def _derivation_bundle(runner, db, sql_text: str, ev) -> tuple[str, str]:
 
     try:
         cal = calibrate.calibrate_best_variant(
-            root, lambda v: resolve.make_resolver(cat, cost, v))
+            root, lambda v: resolve.make_resolver(cat, cost, v, sql_text=sql_text))
         verdicts = cat.freshness_report([t.name for t in ev.tables])
-        proposals = _index_proposals(root, cat, cost, cal, verdicts)
+        proposals = _index_proposals(root, cat, cost, cal, verdicts, sql_text)
         full = "\n" + derivation.render_report(cal, cost, verdicts, proposals=proposals)
         compact = "\n" + derivation.render_compact_summary(cal, verdicts, proposals=proposals)
         return full, compact
     except Exception as exc:            # noqa: BLE001 —— 推演是附加证据,任何一步失败都只落到报告
-        # og5 实测:没 ANALYZE 过的表,计划里一个 Index Scan 就让 catalog.column 抛 CatalogError
+        # openGauss 5.0.3 实测:没 ANALYZE 过的表,计划里一个 Index Scan 就让 catalog.column 抛 CatalogError
         # (pg_stats 里没那一列),原先这里没兜住,整条 sqltune 命令 Traceback。
         msg = header + "未进行：推演中途失败 —— %s\n" % exc
         return msg, msg
@@ -242,7 +247,7 @@ def _derivation_report(runner, db, sql_text: str, ev) -> str:
 _DEFAULT_DERIVATION_REPORT = _derivation_report
 
 
-def _index_proposals(root, cat, cost, cal, verdicts) -> list:
+def _index_proposals(root, cat, cost, cal, verdicts, sql_text: str = "") -> list:
     """算候选索引的假设代价。
 
     **门没过就一条都不算。** 不是算了再标成不可信 —— 数字一旦印出来就会被读，
@@ -253,7 +258,7 @@ def _index_proposals(root, cat, cost, cal, verdicts) -> list:
     if not ok:
         return []
 
-    resolver = resolve.make_resolver(cat, cost, cal.variant)
+    resolver = resolve.make_resolver(cat, cost, cal.variant, sql_text=sql_text)
     out = []
     for cand in whatif.propose_from_plan(root, cat, cost, plantree.walk):
         stat = cand["stat"]
@@ -304,7 +309,7 @@ def _collect_tolerant(runner, db, original_sql: str, sub: SubstituteResult, do_a
                       schema: str) -> tuple:
     """取证据包,返回 (证据, 最终的占位符替换结果)。
 
-    **列类型推断不出来不该让整条调优失败**(og5 2026-10-24:S3 的 `c.grade + ?` 被猜成 'test',
+    **列类型推断不出来不该让整条调优失败**(openGauss 5.0.3 2026-10-24:S3 的 `c.grade + ?` 被猜成 'test',
     EXPLAIN 报 invalid input syntax for integer,rc=1)。数据库拒了一个合成值时,报错里写着它要的类型:
     按 coltypes.fallback_for_error 换成那个类型解析得了的值重取计划,替换表里记成 fallback、报告里说明。
     bind 值不替用户改;换值后仍失败、或报错与合成值无关,就带着点名坏值的说明原样抛。
@@ -375,7 +380,8 @@ def route_json(name: str, sql_id: str = "") -> dict:
 
 
 def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
-          sql_id: str = "", source: str = "", schema: str = "") -> TuneResult:
+          sql_id: str = "", source: str = "", schema: str = "", literal_note: str = "",
+          recorded_params=()) -> TuneResult:
     verdict = systables.system_verdict(original_sql)
     if verdict.is_system:
         raise systables.SystemSQLSkipped(verdict.system_objects)
@@ -383,7 +389,11 @@ def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
     if called:
         raise ProcCallRouted(called)
     types = coltypes.infer_types(runner, original_sql, schema=schema)
-    sub = substitute(original_sql, binds, types=types)
+    hints = (coltypes.sample_hints(runner, original_sql, types, binds, schema=schema, recorded=recorded_params)
+             if _gets_plan(db, original_sql) else [])
+    sub = substitute(original_sql, binds, types=types, hints=hints)
+    if literal_note:        # 原文常量已按正在执行的会话还原(tune_by_id → _literal_text)
+        sub = replace(sub, notes=(literal_note,) + tuple(sub.notes))
     coltypes.validate_binds(sub.substitutions, types)
     if db is None:
         # 没有会话时 SQL 要递进 EXPLAIN 模板 —— 无论它从哪来都得过守卫。
@@ -422,8 +432,13 @@ def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
                       limits=tuple(lims))
 
 
+def _gets_plan(db, sql_text: str) -> bool:
+    """这条 SQL 会不会取估算计划:没有会话时写语句不取(_guard_sql),合成值相关的查询也就不必发。"""
+    return db is not None or stmt_mod.is_read_only(sql_text)
+
+
 def _with_note(exc: Exception, note: str) -> Exception:
-    """原异常加一段说明;异常类的构造签名特殊(不是单个消息参数)时原样返回,不让「加说明」掩盖原始错误(行方报告 M5)。"""
+    """原异常加一段说明;异常类的构造签名特殊(不是单个消息参数)时原样返回,不让「加说明」掩盖原始错误(本行报告 M5)。"""
     try:
         return type(exc)("%s\n补充:%s" % (exc, note))
     except Exception:  # noqa: BLE001
@@ -442,10 +457,21 @@ def tune_by_id(runner, db, raw_id: str, binds: list[str], do_analyze: bool,
             f"track_activity_query_size 限制了留存长度，数据库里就没有完整 SQL。"
             f"无法对半截 SQL 做调优。请改用 `--sql-stdin` 传入完整 SQL 文本"
             f"（或由运维调大 track_activity_query_size 留存长度、该 SQL 重新执行后才能按 id 取全）。")
-    schema, schema_source = resolve_schema(runner, fr.sql, schema, schema_source)   # 推测值让位给目录唯一匹配
+    sql_text, recorded = samplevals.recorded_params(fr.sql)    # 开了 track_stmt_parameter 时语句历史带着真实参数
+    schema, schema_source = resolve_schema(runner, sql_text, schema, schema_source)   # 推测值让位给目录唯一匹配
+    sql_text, literal_note = (coltypes.literal_text(runner, sql_text, fr.sql_id)   # 归一化的常量按正在执行的会话还原
+                              if _gets_plan(db, sql_text) else (sql_text, ""))
     try:
-        tr = _tune(runner, db, original_sql=fr.sql, binds=binds, do_analyze=do_analyze,
-                   sql_id=fr.sql_id, source=fr.source, schema=schema)
+        tr = _tune(runner, db, original_sql=sql_text, binds=binds, do_analyze=do_analyze, sql_id=fr.sql_id,
+                   source=fr.source, schema=schema, literal_note=literal_note, recorded_params=recorded)
+    except ExplainNotAllowed as exc:
+        # 写语句(含 INSERT … SELECT):没有会话时不取估算计划(原因同 --sql-stdin 给写语句时的报错),
+        # 但现状与趋势不依赖 EXPLAIN,照常给出,退出码 0。只读语句被拦(多语句等)不是这回事,原样抛。
+        if stmt_mod.is_read_only(sql_text):
+            raise
+        raise writeskip.WriteStatementSkipped(
+            fr.sql_id, sql_text, stmt_mod.leading_keyword(sql_text).upper() or "非查询语句", str(exc),
+            sqltrend.collect(runner, fr.sql_id)) from exc
     except (access.QueryError, common.DBError) as exc:
         # 切了 search_path 仍报表不存在(或中间件不支持两条语句没切成):把 schema 说出来——
         # DBA 要知道该给执行账号设哪个 search_path,这个名字就是答案。直连原始会话报的是 DBError,同样接。
@@ -463,16 +489,27 @@ def tune_by_id(runner, db, raw_id: str, binds: list[str], do_analyze: bool,
 
 
 def tune_by_sql(runner, db, sql_text: str, binds: list[str], do_analyze: bool,
-                schema: str = "") -> TuneResult:
+                schema: str = "", cmd_suffix: str = "") -> TuneResult:
     schema, source = resolve_schema(runner, sql_text, schema, "--schema" if schema else "")
     tr = _tune(runner, db, original_sql=sql_text, binds=binds, do_analyze=do_analyze, schema=schema)
-    return replace(tr, schema_source=source) if schema else tr
+    return _with_found_id(runner, replace(tr, schema_source=source) if schema else tr, sql_text, cmd_suffix)
+
+
+def _with_found_id(runner, tr: TuneResult, sql_text: str, cmd_suffix: str) -> TuneResult:
+    """按文本调优时按归一化文本找 sql_id(sqlidfind):唯一对上就和按 id 调优一样带上现状、趋势、计划变化与运行态计划;
+    对不上时报告里给出取 id 的命令,「暂不可得」那句指向它们。cmd_suffix 是命令里要带的 -c / --session。"""
+    found = sqlidfind.locate(runner, sql_text, cmd_suffix)
+    if not found.sql_id:
+        return replace(tr, id_lookup=found, trend=sqltrend.unavailable(sqlidfind.NO_ID_NOTE))
+    plan, pid, note = _runtime_plan_for(runner, found.sql_id)
+    return replace(tr, sql_id=found.sql_id, id_lookup=found, runtime_plan=plan, runtime_plan_pid=pid,
+                   runtime_note=note, trend=sqltrend.collect(runner, found.sql_id))
 
 
 def resolve_schema(runner, sql_text: str, schema: str, source: str) -> tuple[str, str]:
     """贴文本没带 --schema(09-09 早:模型漏了参数 → 400)/ 按 id 只有按账号名推测的值时,按表名在目录里找:
     唯一匹配就用(来源记 catalog);同名表跨 schema 时按规则选一个(来源记 catalog_picked,报告里写明候选),
-    不再拒绝(2026-11-06 行方:技能不要做跨 schema 的限制);目录里没有就照旧。
+    不再拒绝(2026-11-06 本行:技能不要做跨 schema 的限制);目录里没有就照旧。
     用户显式给的 --schema 和 statement_history 的记录值不动。"""
     if schema and source != "user_name":
         return schema, source
@@ -528,8 +565,13 @@ def _substitution_section(sub: SubstituteResult) -> str:
     # 但**不能无条件自称合成值**:调用方全程用 --bind 传了真实值时,再劝
     # 一句"re-run with --bind"会让模型给真实结论硬加一条合成值免责,
     # 把已经可靠的倍数说弱。降级要说出口,没降级也别装。
-    if any(s.source != "bind" for s in sub.substitutions):
+    if not _is_synthetic(sub) and any(s.source == "history" for s in sub.substitutions):
+        out = "## Placeholder Substitution (real values from statement history)\n\n"
+        out += ("> 每个占位符都用了真实值：语句历史记下的绑定参数（track_stmt_parameter），或 `--bind` 给的值。"
+                "**行数与选择率按这次执行的真实参数估**，不需要合成值的免责。\n\n")
+    elif _is_synthetic(sub):
         out = "## Placeholder Substitution (synthetic values)\n\n"
+        out += "> " + samplevals.SYNTHETIC_CAVEAT + "\n>\n"
         out += ("> Placeholders have been replaced with synthetic values to generate "
                 "an execution plan. **Plan shape is reliable; row counts and "
                 "selectivity estimates are approximate.**\n")
@@ -540,13 +582,17 @@ def _substitution_section(sub: SubstituteResult) -> str:
                 "`--bind`. **Row counts and selectivity reflect these actual "
                 "parameters** — the approximate-value caveat does not apply "
                 "to this report.\n\n")
-    rows = [[str(i + 1), s.token, s.value, s.source, render.truncate(s.context, 60)]
+    rows = [[str(i + 1), s.token, s.value, s.source, samplevals.how_text(s), render.truncate(s.context, 60)]
             for i, s in enumerate(sub.substitutions)]
-    out += render.table(["#", "Token", "Value", "Source", "Context"], rows) + "\n"
+    out += render.table(["#", "Token", "Value", "Source", "取值依据", "Context"], rows) + "\n"
     # 换过值(Source = fallback)要说出口:那几个位置的类型是数据库报错告诉我们的,不是推断出来的
     for note in getattr(sub, "notes", ()) or ():
         out += "> " + note + "\n\n"
     return out
+
+
+def _is_synthetic(sub) -> bool:
+    return any(s.source not in samplevals.REAL_SOURCES for s in (getattr(sub, "substitutions", None) or ()))
 
 
 def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = "") -> str:
@@ -555,6 +601,7 @@ def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = 
         sb.append(f"- SQL_ID: `{tr.sql_id}`")
         if tr.source:
             sb.append(f"- Source: `dbe_perf.{tr.source}`")
+        sb += sqlidfind.header_lines(getattr(tr, "id_lookup", None))
     if tr.schema:
         label = _SCHEMA_SOURCE_LABEL.get(getattr(tr, "schema_source", ""), "")
         sb.append(f"- Schema: `{tr.schema}`" + (f"（{label}）" if label else ""))
@@ -572,6 +619,7 @@ def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = 
         out += "## 调优前提\n\n" + prerequisite + "\n\n"
     # 回答模板第 ① 段「现状与趋势」的三节放在最前:先看这条 SQL 平时什么样、什么时候变慢的,再看计划
     out += sqltrendmd.report(_trend_of(tr))
+    out += sqlidfind.markdown(getattr(tr, "id_lookup", None))     # 按文本没找到 sql_id 时:取 id 的命令
     out += _substitution_section(tr.substitution)
     out += evidence_report(tr.evidence)
 
@@ -613,6 +661,8 @@ def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = 
             out += f"- 完整调优与逐项代价推演报告已落盘：`{detail_file}`（需要逐项算式可用 read 工具查看或加 `--full` 重跑）\n"
     elif tr.derivation_report:
         out += tr.derivation_report
+    if _is_synthetic(getattr(tr, "substitution", None)):     # 代价推演读到这里时再提醒一次:数字出自合成参数
+        out += "\n> 以上计划与代价基于合成参数(见 Placeholder Substitution 的「取值依据」),代价量级不代表真实执行。\n"
     out += limits.section(getattr(tr, "limits", ()))
     return out
 
@@ -671,6 +721,7 @@ def _to_jsonable(tr: TuneResult) -> dict:
         "runtime_note": getattr(tr, "runtime_note", ""),
         "kb_refs": kb_section(tr)[1],
         "trend": sqltrendmd.to_dict(_trend_of(tr)),
+        "id_lookup": sqlidfind.as_json(getattr(tr, "id_lookup", None)),
     }
 
 
@@ -753,7 +804,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if has_id:
             tr = tune_by_id(runner, db, args.sql_id, args.bind, args.analyze, schema_override=args.schema)
         else:
-            tr = tune_by_sql(runner, db, sql_text, args.bind, args.analyze, schema=args.schema)
+            tr = tune_by_sql(runner, db, sql_text, args.bind, args.analyze, schema=args.schema,
+                             cmd_suffix=sqlidfind.cmd_suffix(args.conn, args.session or ""))
 
         if len(args.bind) > tr.substitution.placeholders:
             print(f"warning: {len(args.bind)} --bind value(s) given but only "
@@ -784,6 +836,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps(route_json(exc.name, sid), ensure_ascii=False, indent=2) if args.format == "json"
               else route_report(exc.name, sid), end="\n" if args.format == "json" else "")
         return 0
+    except writeskip.WriteStatementSkipped as exc:
+        return writeskip.emit(exc, args.format)
+    except ExplainNotAllowed as exc:
+        # 与入口处 --sql-stdin 的守卫同一口径:递不进 EXPLAIN 模板(多语句等)就说明原因、退出码 2,不吐异常栈
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except systables.SystemSQLSkipped as exc:
         # 策略性跳过是确定性结论,不是失败——exit 0,免得现场 agent 当错误反复重试。
         if args.format == "json":
@@ -800,7 +858,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (ValueError, KeyError, OSError, common.DBError, access.QueryError) as exc:
         conn = exec_db.routed(args.conn) if exec_db.object_missing(str(exc)) else None
         if conn is not None and has_id:
-            # 目标库与取数库不同:按 SQL 历史里的真实执行计划出分析(行方「部分 SQL 无法调优」);取不到再报原因
+            # 目标库与取数库不同:按 SQL 历史里的真实执行计划出分析(本行「部分 SQL 无法调优」);取不到再报原因
             md = history_tune.report(runner, args.sql_id, conn, args.format)
             if md:
                 print(md, end="")

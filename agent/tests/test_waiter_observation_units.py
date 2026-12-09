@@ -205,7 +205,7 @@ def test_compact_triage_shows_live_waiter_query_and_preserves_a_submittable_temp
     text = render_triage_stdout(pack, "/tmp/ledger.json")
     assert pair["waiter_query"] in text and "锁记录 transactionid" in text
     assert len(text.encode()) <= 2048 and "detail" in text
-    assert json.loads(text.splitlines()[-1])["root_causes"][0]["candidate_id"]
+    assert json.loads(text.splitlines()[-2])["root_causes"][0]["candidate_id"]
 
 
 @pytest.mark.parametrize(("age", "holder_age", "status", "measured_wait", "approx"), [

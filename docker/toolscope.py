@@ -56,6 +56,8 @@ _RESTRICTED_READ_ONLY = (
     "uniq", "uniq -c", "uniq -d", "uniq -u", "uniq -i",
     "uniq -ci", "uniq -ic", "uniq -cd", "uniq -cu", "uniq -c -i", "uniq -i -c",
     "date", "date -u", "date -I", "date -I*", "date +*", "date -u +*",
+    # 带引号的格式串:执行层 shlex 后照样认,原生规则缺这几种写法时会拒,报错带出整份规则表
+    "date '+*'", 'date "+*"', "date -u '+*'", 'date -u "+*"',
 )
 # 无害的重定向后缀:丢弃输出或把错误并进标准输出。只给放行过的命令补这几种结尾;一条命令里有两个以上 `>` 一律拒。
 _SAFE_REDIRECTS = ("2>/dev/null", "2> /dev/null", "2>&1", ">/dev/null", "> /dev/null")
@@ -107,6 +109,15 @@ def _heredoc_rules(skill_cmds) -> list:
     return rules + [(pat + "<<'*", "deny") for pat in _HEREDOC_HEADER_DENY]
 
 
+def _redirect_forms(pattern: str) -> list:
+    """放行规则补安全重定向结尾:`*` 结尾的直接接(星号已含空格);引号格式串结尾的隔一个空格再接。"""
+    if pattern.endswith("*"):
+        return [pattern + suffix for suffix in _SAFE_REDIRECTS]
+    if pattern.endswith(("*'", '*"')):
+        return [pattern + " " + suffix for suffix in _SAFE_REDIRECTS]
+    return []
+
+
 def bash_permissions(skills: str) -> dict:
     skill_cmds = _skill_script_patterns(skills)
     allowed = list(skill_cmds)
@@ -118,7 +129,7 @@ def bash_permissions(skills: str) -> dict:
     bash: dict[str, str] = {"*": "deny"}
     bash.update((p, "allow") for p in allowed)
     bash["*>*"] = "deny"
-    bash.update((p + suffix, "allow") for p in allowed if p.endswith("*") for suffix in _SAFE_REDIRECTS)
+    bash.update((form, "allow") for p in allowed for form in _redirect_forms(p))
     bash.update((p, "deny") for p in _BASH_DENY_FINAL)
     bash.update(_heredoc_rules(skill_cmds))
     return bash
@@ -380,6 +391,27 @@ class Scope:
         return _shell_result(parts, self.command(words), tail, classify)
 
 
+# diagnose.py record 自己带值的选项;技能名(第一个位置参数)或 `--` 之后全归技能(argparse.REMAINDER)
+_RECORD_VALUE_OPTS = ("--session", "--ledger", "--instance-key", "--dims", "--timeout")
+
+
+def _record_own(args):
+    """record 自己的参数:到 `--` 或技能名为止。技能参数里的 --ledger、-h 不算 record 的。"""
+    index = 1
+    while index < len(args) and args[index] != "--" and args[index].startswith("-"):
+        index += 2 if args[index] in _RECORD_VALUE_OPTS else 1
+    return args[:index]
+
+
+def _ledger_arg(args):
+    for index in range(len(args) - 1, 0, -1):
+        if args[index].startswith("--ledger="):
+            return args[index].partition("=")[2]
+        if args[index] == "--ledger" and index + 1 < len(args):
+            return args[index + 1]
+    return ""
+
+
 def _shell_result(parts, final, tail, classify):
     if classify:
         if not parts and final[:4] == ["/usr/local/bin/python3", "-E", "-s",
@@ -391,15 +423,14 @@ def _shell_result(parts, final, tail, classify):
             args = args[2:]
         elif args and args[0].startswith("--session="):
             args = args[1:]
-        if not parts and final[:len(target)] == target and args[:1] in (["render"], ["triage"]):
-            kind = "diagnose-" + args[0]
-            if args[0] == "render":
-                for index in range(len(args) - 1, 0, -1):
-                    if args[index].startswith("--ledger="):
-                        return kind + "\n" + args[index].partition("=")[2]
-                    if args[index] == "--ledger" and index + 1 < len(args):
-                        return kind + "\n" + args[index + 1]
-            return kind
+        own = _record_own(args) if args[:1] == ["record"] else args   # record:v1.6.1 技能实测记进台账
+        if final[:len(target)] == target and own[:1] in (["render"], ["record"]) and any(a in ("-h", "--help") for a in own[1:]):
+            return ""  # 只打印用法即退出,不读台账、不提交:按普通只读技能命令执行,不走台账核对
+        if not parts and final[:len(target)] == target and own[:1] in (["render"], ["triage"], ["record"]):
+            kind = "diagnose-" + own[0]
+            ledger = _ledger_arg(own) if own[0] != "triage" else ""
+            # render、record 带出台账,插件据此核对本轮首诊
+            return kind + "\n" + ledger if ledger else kind
         if not parts and final[:len(target)] == target and args[:1] == ["emergency"] and not tail:
             # 仅返回同一已校验入口与参数的首诊形式；调用方附原题后仍要走常规权限检查。
             prefix = final[len(target):len(final) - len(args)]

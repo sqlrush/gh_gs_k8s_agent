@@ -299,3 +299,30 @@ def test_collect_all_keeps_going_after_one_sub_skill_fails():
     assert by_skill["gaussdb-lockwait"].ok is False
     assert by_skill["gaussdb-waitevent"].ok is True
     assert by_skill["gaussdb-vacuum"].ok is True
+
+
+def _lwlock(value, sev=Severity.WARN):
+    return _finding(dimension="DB Time", code="WAIT_LWLOCK_HEAVY", severity=sev, metric="LWLOCK_EVENT 耗时占 DB_TIME",
+                    value=value, threshold=">=10.0%", evidence="snapshot.snap_global_wait_events wait_class=LWLOCK_EVENT")
+
+
+def test_waitevent_per_window_repeats_collapse_to_one_row():
+    """v1.6.1 #3:waitevent 每个快照窗口各出一条,JSON 里不带窗口标注 —— 健康检查结论表里同一条重复 4–5 行。
+    合成一条:留最近的窗口,证据写明几个窗口越过阈值、从早到晚各是多少;别的发现与别的子 skill 不动。"""
+    other = _finding(dimension="DB Time", code="WAIT_LOCK_HEAVY", metric="LOCK_EVENT 耗时占 DB_TIME", value="30.0%")
+    fs = [_lwlock("12.2%"), other, _lwlock("12.2%"), _lwlock("12.1%"), _lwlock("12.3%")]
+    out = json.dumps(json.loads(findings_to_json(fs, skill="gaussdb-waitevent")))
+    r = aggregate.run_sub_skill("gaussdb-waitevent", "c", runner=_fake(out=out))
+    assert r.ok and [f.code for f in r.findings] == ["WAIT_LWLOCK_HEAVY", "WAIT_LOCK_HEAVY"]
+    lw = r.findings[0]
+    assert lw.value == "12.3%" and lw.severity == Severity.WARN
+    assert "有 4 个越过阈值（从早到晚依次 12.2%、12.2%、12.1%、12.3%），这里列的是最近那个窗口" in lw.evidence
+    assert (r.findings[1].code, r.findings[1].value, r.findings[1].evidence) == (other.code, other.value, other.evidence)
+    lock = aggregate.run_sub_skill("gaussdb-lockwait", "c", runner=_fake(out=out))
+    assert len(lock.findings) == 5                                  # 只合并逐窗口出发现的子 skill
+
+
+def test_waitevent_collapse_keeps_the_worst_window():
+    fs = [_lwlock("12.0%"), _lwlock("31.0%", Severity.CRITICAL), _lwlock("12.5%")]
+    (one,) = aggregate.collapse_windows(fs)
+    assert one.severity == Severity.CRITICAL and one.value == "31.0%" and "最严重那个窗口" in one.evidence

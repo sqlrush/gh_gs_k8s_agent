@@ -109,7 +109,7 @@ def current_alias() -> str:
         if conn is None:
             return ""
         # api(中间件)模式下会话里的连接名是按实例地址生成的(10-0-0-9-postgres),用户、画像认的是登录时的
-        # 别名(og5)——按部署时登记的别名表反查回去(2026-10-24 测试环境:画像登记了 og5,诊断时没匹配上)
+        # 别名(db01)——按部署时登记的别名表反查回去(2026-10-24 测试环境:画像登记了 db01,诊断时没匹配上)
         if getattr(conn, "data_ip", ""):
             from common import config as gconfig
             for a in gconfig.instance_aliases():

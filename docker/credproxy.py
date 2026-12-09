@@ -44,7 +44,7 @@ GRMP_SUFFIXES = ("/common-operations", "/common-operations/invoke")
 MODEL_PREFIX = "/model"
 SOCKET_NAME = "credproxy.sock"         # 只转中间件
 MODEL_SOCKET_NAME = "model.sock"        # 只转模型(固定池化:槽位的模型中继接这个)
-GRMP_SOCKET_ENV = "GRMP_PROXY_SOCKET"   # 技能侧读这个变量走代理(gh_skill common/grmp/proxy.py)
+GRMP_SOCKET_ENV = "GRMP_PROXY_SOCKET"   # 技能侧读这个变量走代理(common/grmp/proxy.py)
 MODEL_PORT = 4099                       # 按需模式:opencode 经 127.0.0.1:4099 访问模型
 MAX_BODY = 32 * 1024 * 1024             # 一次对话的请求体(含历史与图片)的上限
 # 模型服务把「输入超长」报成 HTTP 200 + 正文错误时,改写成 opencode 认得的超长报错(2026-12-01,v1.5.5)。

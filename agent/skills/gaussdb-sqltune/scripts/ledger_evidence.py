@@ -1,4 +1,9 @@
 """把本次计划与索引目录核对结果记入同一实例的诊断台账。"""
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import datetime
 
 from common import config

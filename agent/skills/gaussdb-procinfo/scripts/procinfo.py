@@ -32,6 +32,7 @@ import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import proc_locate  # noqa: E402
+from common import proc_next_steps  # noqa: E402
 from common import proc_source  # noqa: E402
 from common import procname  # noqa: E402
 import procanalyze as pa  # noqa: E402
@@ -137,7 +138,8 @@ def _context_block(d: pa.ProcDef) -> str:
             "取自 ADM_SOURCE 的包体。\n\n" + render.code_block("", d.context))
 
 
-def proc_info_report(pe: ProcEvidence) -> str:
+def proc_info_report(pe: ProcEvidence, session: str = "") -> str:
+    """session:本次的会话句柄,写进 ## Runtime Attribution 给的下一步命令里(见 common/proc_next_steps.py)。"""
     d = pe.proc
     b = ["# Proc Info（只读诊断）\n\n## Procedure Source\n",
          f"- Name: `{procname.qualified(d.schema, getattr(d, 'package', ''), d.name)}`"
@@ -166,6 +168,7 @@ def proc_info_report(pe: ProcEvidence) -> str:
         out += render.table(["Line", "Kind", "SQL"], rows)
 
     out += "\n## Runtime Attribution\n\n> " + pe.runtime_note + "\n"
+    out += proc_next_steps.markdown(session)
 
     out += "\n## Key Parameters (GUC)\n\n"
     out += render.table(["NAME", "SETTING", "UNIT"],
@@ -173,7 +176,7 @@ def proc_info_report(pe: ProcEvidence) -> str:
     return out
 
 
-def _to_jsonable(pe: ProcEvidence) -> dict:
+def _to_jsonable(pe: ProcEvidence, session: str = "") -> dict:
     p = pe.proc
     return {
         "proc": {"schema": p.schema, "package": getattr(p, "package", ""), "name": p.name, "lang": p.lang,
@@ -183,6 +186,7 @@ def _to_jsonable(pe: ProcEvidence) -> dict:
         "structure": [f.__dict__ for f in pe.structure],
         "embedded": [e.__dict__ for e in pe.embedded],
         "runtime_note": pe.runtime_note,
+        "runtime_next_steps": proc_next_steps.as_json(session),
         "gucs": [g.__dict__ for g in pe.gucs],
     }
 
@@ -207,9 +211,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         pe = proc_collect(runner, args.proc)
         if args.format == "json":
-            print(json.dumps(_to_jsonable(pe), ensure_ascii=False, indent=2))
+            print(json.dumps(_to_jsonable(pe, args.session), ensure_ascii=False, indent=2))
         else:
-            print(proc_info_report(pe), end="")
+            print(proc_info_report(pe, args.session), end="")
         return 0
     except proc_source.TooLong as exc:
         # 源码超长:讲清做不到的原因、请 DBA 提供源码(stdout,模型原样转达;2026-11-30 口径)

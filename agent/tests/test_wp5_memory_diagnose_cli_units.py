@@ -296,7 +296,7 @@ def test_diagnose_cli_render_retry_and_d3_degrade_and_trace(tmp_path, monkeypatc
 def test_degraded_stdin_reply_matches_its_stored_conclusion_and_tool_call(tmp_path, monkeypatch, capsys, render_args, call):
     monkeypatch.setenv("GSDB_HOME", str(tmp_path))
     monkeypatch.setenv("GSDB_RENDER_CALL", call)
-    ledger = _make_ledger(started_at=time.time() - 60)
+    ledger = _make_ledger(started_at=time.time() - 160)   # 已过分析类 150 秒截止线(v1.6.1)
     path = save_ledger(ledger)
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"status":"confirmed","actions":[]}'))
     assert _load_diagnose_module().main(["render", "--ledger", str(path), *render_args]) == 0
@@ -585,7 +585,7 @@ def test_diagnose_cli_triage_creates_ledger_and_compact_summary(tmp_path, monkey
     assert cli_mod.main(["triage", "--query", "锁等待超时"]) == 0
     out = capsys.readouterr().out
     assert "台账文件：" in out and "判断模板" in out and "已核实证据组" in out
-    short = json.loads(out.splitlines()[-1])
+    short = json.loads(out.splitlines()[-2])
     assert short["root_causes"] == [{"candidate_id": "E2", "db_mechanism": "空闲事务持锁阻塞后续请求"}]
     assert len(out.encode("utf-8")) <= 2048
 
@@ -603,7 +603,7 @@ def test_plan_branch_returns_observed_plan_actions_in_same_call(tmp_path, monkey
         return cli_mod.subprocess.CompletedProcess(command, 0)
     monkeypatch.setattr(cli_mod.subprocess, "run", run_plan)
     assert cli_mod.main(["plan-branch", "--sql-stdin", "--ledger", path]) == 0
-    choice, = json.loads(capsys.readouterr().out)["action_candidates"]
+    choice, = json.loads(capsys.readouterr().out.split("\n", 1)[0])["action_candidates"]
     assert choice["cause_candidate_id"] == plan.id and choice["action"]["evidence_ids"] == [plan.id]
 
 
@@ -728,7 +728,7 @@ def test_window_without_retained_samples_goes_from_triage_to_final_material(tmp_
     assert cli_mod.main(argv) == 0
     out = capsys.readouterr().out
     assert "STOP_EVIDENCE_INSUFFICIENT" in out and "直接 render" in out and "根会话" not in out
-    judgment = json.loads(out.splitlines()[-1])
+    judgment = json.loads(out.splitlines()[-2])
     ledger = next((tmp_path / "evidence" / "demo").glob("*.json"))
     assert [it.source for it in load_ledger(str(ledger)).items] == ["triage.history_coverage"]
     path = tmp_path / "result.json"

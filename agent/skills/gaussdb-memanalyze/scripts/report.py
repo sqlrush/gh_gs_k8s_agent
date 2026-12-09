@@ -8,13 +8,17 @@ user must know which layers had data and which were blind, and why.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import json
 
 import capability
 import render
 from common import kbsection, limits
 from model import (
-    DIM_CONFIG, DIM_CONTEXT, DIM_INSTANCE, DIM_OPERATOR, DIM_SESSION, DIM_SQL,
+    DIM_CONFIG, DIM_CONTEXT, DIM_INSTANCE, DIM_OPERATOR, DIM_SESSION, DIM_SQL, LAYER_OF_DIM,
     MemEvidence, Severity,
 )
 
@@ -101,8 +105,24 @@ def _findings_block(ev: MemEvidence) -> str:
     return "\n".join(out) + "\n"
 
 
+def _extra_block(d) -> str:
+    """L1–L6 之外的节(history 的时段回看):不在「能力与视图探测」里,没数据、取不到都在本节自己说清。"""
+    out = [f"## {d.dimension}", ""]
+    if not d.available:
+        return "\n".join(out + ["> 取不到：%s\n" % (d.note or "原因不明")])
+    if d.headline:
+        out.append(d.headline + "\n")
+    if d.note:
+        out.append(f"> {d.note}\n")
+    if d.headers and d.rows:
+        out.append(render.table(d.headers, [[str(c) for c in r] for r in d.rows]))
+    return "\n".join(out)
+
+
 def _dim_block(d) -> str:
     """只展开有数据的层;不可用、没数据的层已经在「能力与视图探测」里合并说过,这里不再各说一遍。"""
+    if d.dimension not in LAYER_OF_DIM:
+        return _extra_block(d)
     if not d.available or not d.rows:
         return ""
     out = [f"## {d.dimension}", ""]

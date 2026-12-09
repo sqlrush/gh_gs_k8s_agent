@@ -7,7 +7,8 @@ from ..triage.knowledge import knowledge_guidance
 from ..triage.history import SOURCE as HISTORICAL_LOCK
 from .grounding import entries
 from .lock_scope import session_lock_total
-from .renderer import _format_kb_cite, _requested_plan_observation, change_review, environment_window, ledger_environment
+from .renderer import (_format_kb_cite, _requested_plan_observation, change_review, environment_window, ledger_environment,
+                       root_label)
 
 
 def _sentence(text):
@@ -38,9 +39,9 @@ def _lock_finding(row):
 
 
 def _root_paragraph(root, ledger):
-    subject = "（%s）" % root.primary_object if root.primary_object else ""
+    subject = "（%s）" % root.primary_object if root.primary_object and root.title else ""
     rows = entries(root.evidence_ids + root.confirm_check.all_ids(), ledger)
-    finding = _sentence(root.title + subject)
+    finding = _sentence(root_label(root, ledger.by_id()) + subject)
     for item in rows:
         if item.source == HISTORICAL_LOCK:
             finding = _sentence(item.summary)
@@ -137,6 +138,20 @@ def _changes_paragraph(ledger, judgment):
     return changes
 
 
+def _potential_paragraphs(ledger, judgment):
+    """潜在根因块:**潜在根因** 独占一行,每个原因一条顶层编号条目;没有处置时以 **下一步** 收住这一块。"""
+    roots = judgment.confirmed_root_causes()
+    lines = ["**潜在根因**", "现有白名单脚本取到的证据还不足以确证根因，按可能性列出 %d 个潜在根因：" % len(roots)]
+    lines.extend("%d. %s%s" % (n, _root_paragraph(root, ledger), _sentence("还差" + root.missing.removeprefix("还差"))
+                               if root.missing else "") for n, root in enumerate(roots, 1))
+    if not judgment.actions:
+        gap = roots[0].missing.removeprefix("还差") if roots and roots[0].missing else ""
+        step = ("先补取第 1 个潜在根因还差的%s，确证或排除后再定处置。" % gap.rstrip("。") if gap
+                else "先补取上面各潜在根因还差的实测证据，确证或排除后再定处置。")
+        lines.append("**下一步**\n\n" + step)
+    return lines
+
+
 def render_public_answer(submission):
     """仅接收与台账绑定、通过证据门的提交，不采用自由说明或被丢弃的判断。"""
     if not submission.result.ok:
@@ -146,6 +161,8 @@ def render_public_answer(submission):
     if judgment.status == "confirmed":
         lines.extend(_root_paragraph(root, ledger) for root in judgment.confirmed_root_causes())
         lines.append(_changes_paragraph(ledger, judgment))
+    elif judgment.status == "potential":
+        lines.extend(_potential_paragraphs(ledger, judgment))
     elif judgment.status == "inconclusive":
         inc = judgment.inconclusive
         details = (inc.confirmed_so_far, inc.missing_evidence, inc.next_step) if inc else ()

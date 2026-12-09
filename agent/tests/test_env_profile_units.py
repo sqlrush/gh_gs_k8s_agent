@@ -337,7 +337,9 @@ def test_build_or_reuse_profile_caches_and_refreshes_on_fingerprint_change(tmp_p
 
     r2 = _FakeRunner(_sample_rows(guc_md5="md5_v1"))
     p2, reused2 = collector.build_or_reuse_profile(r2, c)
-    assert reused2 is True and p2 == p1 and sorted(r2.calls) == ["env.fingerprint", "env.top_tables"]
+    # v1.6.1:复用缓存时连接分布(env.app_connections)也随指纹一起重采
+    assert reused2 is True and p2 == p1
+    assert sorted(r2.calls) == ["env.app_connections", "env.fingerprint", "env.top_tables"]
 
     r3 = _FakeRunner(_sample_rows(guc_md5="md5_v2"))
     p3, reused3 = collector.build_or_reuse_profile(r3, c)
@@ -430,7 +432,9 @@ def test_login_integrates_env_profile_cache_refresh_and_status(tmp_path, monkeyp
     runner.calls.clear()
     assert login.main(["--ip", "192.0.2.10", "--database", "postgres"]) == 0
     out2 = capsys.readouterr().out
-    assert "环境档案摘要（复用缓存" in out2 and runner.calls == ["env.fingerprint"]
+    # v1.6.1:复用缓存时连接分布随指纹一起重采,摘要里标「登录时采样」
+    assert "环境档案摘要（复用缓存" in out2 and sorted(runner.calls) == ["env.app_connections", "env.fingerprint"]
+    assert "**接入应用连接**（登录时采样）" in out2
 
     runner.calls.clear()
     assert login.main(["--ip", "192.0.2.10", "--database", "postgres", "--refresh-env"]) == 0
@@ -442,6 +446,7 @@ def test_login_integrates_env_profile_cache_refresh_and_status(tmp_path, monkeyp
     assert login.main(["--status", "--session", handle]) == 0
     out_st = capsys.readouterr().out
     assert "环境档案摘要（复用缓存" in out_st and "openGauss 7.0.0-RC3" in out_st
+    assert "的快照，不是此刻" in out_st, "--status 不查库,连接分布是落盘的建档时快照"
     session.use(None)
 
 
@@ -491,3 +496,20 @@ def test_followup_can_reuse_a_public_instance_name_only_from_the_same_connection
     assert followup["identifiers"] == ["demo-primary"]
     other = public_environment(summary, "other__inventory", "还有其他变化吗？")
     assert other["identifiers"] == [] and "demo-primary" not in other["sentence"]
+
+
+# ---------------------------------------------------------------- 线程池阈值的说法(1.6.1)
+
+@pytest.mark.parametrize("params,threshold,expect,absent", [
+    ({"enable_thread_pool": "on", "thread_pool_attr": "800, 2, (nobind)", "max_connections": "1000"},
+     800, ("线程池 800 个工作线程", "空闲会话不占线程", "max_connections=1000"), "连接上限 800"),
+    ({"enable_thread_pool": "off", "max_connections": "1000"}, 997, ("连接上限 997",), "线程池"),
+    # 开了线程池但池大小解析不出来,阈值退回 max_connections,仍按连接上限说
+    ({"enable_thread_pool": "on", "thread_pool_attr": "坏的", "max_connections": "1000"},
+     1000, ("连接上限 1000",), "线程池"),
+])
+def test_thread_pool_threshold_is_not_called_a_connection_limit(params, threshold, expect, absent):
+    """线程池限制的是同时执行的会话数;写成「连接上限 800」会让人以为连接到 800 就满了。"""
+    text = parsers._conn_limit_text(params, threshold)
+    assert all(e in text for e in expect)
+    assert absent not in text

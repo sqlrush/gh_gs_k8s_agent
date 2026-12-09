@@ -127,13 +127,87 @@ def test_config_beside_installed_skills_allows_read_only_discovery_and_image_exe
 def test_only_a_single_installed_diagnosis_render_gets_a_completion_receipt(root):
     scope = podctl.toolscope.Scope({})
     script = root + "/gaussdb-diagnose/scripts/diagnose.py"
-    for suffix in ("render --help", "--session handle render --help", "--session=handle render --help"):
+    for suffix in ("render --judgment -", "--session handle render --judgment -", "--session=handle render --judgment -"):
         assert scope.shell(f"python3 {script} {suffix}", classify=True) == "diagnose-render"
-    for command in (f"python3 {script} trace", f"python3 {script} render --help | wc -l", "echo GSDB_RENDER_FINAL"):
+    for command in (f"python3 {script} trace", f"python3 {script} render --judgment - | wc -l", "echo GSDB_RENDER_FINAL"):
         assert scope.shell(command, classify=True) == ""
     changes = f"python3 {root}/gaussdb-changes/scripts/changes.py --hours 24"
     assert scope.shell(changes, classify=True) == "changes-environment"
     assert scope.shell(changes + " | wc -l", classify=True) == ""
+
+
+@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
+@pytest.mark.parametrize("suffix", ["render --help", "render -h", "--session handle render --help",
+                                    "render --session handle --help"])
+def test_render_usage_runs_without_a_ledger_check(root, suffix):
+    """只看用法的 render 不读台账、不提交:不归入提交命令,工具层不按首诊台账拦它(带管道照旧不放行)。"""
+    command = "python3 %s/gaussdb-diagnose/scripts/diagnose.py %s" % (root, suffix)
+    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], command) == "allow"
+    assert podctl.toolscope.Scope({}).shell(command, classify=True) == ""
+    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], command + " 2>&1 | head -60") == "deny"
+
+
+@pytest.mark.parametrize("cmd", [
+    "date", "date -u", "date -Iseconds", "date +%s", "date -u +%Y-%m-%dT%H:%M:%SZ",
+    "date '+%Y-%m-%d %H:%M:%S %Z'", 'date "+%Y-%m-%d %H:%M:%S"', "date -u '+%F %T'", 'date -u "+%F %T"',
+    "date '+%F %T' 2>&1", 'date "+%s" 2>/dev/null',
+])
+def test_date_forms_the_executor_accepts_are_also_allowed_by_the_native_rules(cmd):
+    """执行层认 `date '+…'`,原生规则只有 `date +*`,被拒时报错带出整份规则表(约 50KB)触发压缩。"""
+    assert podctl.toolscope.Scope({}).shell(cmd)
+    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], cmd) == "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "date '+%s' -s 2026-01-01", 'date -u "+%s" --set=2026-01-01', "date '+%s' -f /etc/hostname",
+    "date '+%s' > /tmp/x", "date '+%s' >/tmp/x 2>&1",
+])
+def test_quoted_date_formats_do_not_open_set_file_or_redirect_forms(cmd):
+    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], cmd) == "deny", cmd
+
+
+@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
+def test_the_copyable_submission_block_from_triage_is_allowed_and_bound_to_its_ledger(tmp_path, root):
+    """首诊和 plan-branch 回包末尾的提交块照抄就能执行,并按块里的台账核对本轮首诊(块里写脚本实际路径或环境变量都行)。"""
+    home = tmp_path / "gdaa"
+    ledger = home / "evidence" / "10.0.0.9__coredb" / "20261209-004230-4656d2667456.json"
+    block = ("python3 %s/gaussdb-diagnose/scripts/diagnose.py render --session qmxfmexw4xu6 "
+             "--ledger %s --judgment=- <<'JSON'\n"
+             '{"status":"confirmed","root_causes":[{"candidate_id":"E5","db_mechanism":"指定查询的计划需要排序"}],"actions":[]}'
+             "\nJSON" % (root, ledger))
+    scope = podctl.toolscope.Scope({"GSDB_HOME": str(home)})
+    assert _eval_glob_rules(podctl.opencode_permissions({})["bash"], block) == "allow"
+    assert scope.shell(block).endswith("\nJSON")
+    assert scope.shell(block, classify=True) == "diagnose-render\n%s" % ledger
+
+
+@pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])
+def test_record_is_allowed_and_bound_to_its_ledger_like_the_submission(tmp_path, root):
+    """diagnose.py record(技能实测记进台账)照抄就能执行,和 render 一样带出台账给插件核对本轮首诊。
+    record 的技能参数是 argparse.REMAINDER:`--` 可写可不写,技能名(第一个位置参数)或 `--` 之后的 --ledger、-h 都归技能。
+    只看用法的 record 不归入。"""
+    home = tmp_path / "gdaa"
+    ledger = home / "evidence" / "10.0.0.9__coredb" / "20261209-004230-4656d2667456.json"
+    other = home / "evidence" / "10.0.0.9__coredb" / "20261209-004231-000000000000.json"
+    script = root + "/gaussdb-diagnose/scripts/diagnose.py"
+    scope = podctl.toolscope.Scope({"GSDB_HOME": str(home)})
+    rules = podctl.opencode_permissions({})["bash"]
+    heads = ("record --session qmxfmexw4xu6 --ledger %s" % ledger, "--session qmxfmexw4xu6 record --ledger=%s" % ledger,
+             "record --ledger %s --dims topsql,waits --timeout 30 --session qmxfmexw4xu6" % ledger)
+    tails = ("gaussdb-health --include conn", "gaussdb-topsql --from '2026-12-08 10:00' --to '2026-12-08 10:30'",
+             "gaussdb-memanalyze snapshot", "gaussdb-health --help", "gaussdb-topsql --ledger %s" % other)
+    for head in heads:
+        for sep in (" -- ", " "):
+            for tail in tails:
+                command = "python3 %s %s%s%s" % (script, head, sep, tail)
+                assert _eval_glob_rules(rules, command) == "allow", command
+                assert scope.shell(command)
+                assert scope.shell(command, classify=True) == "diagnose-record\n%s" % ledger, command
+    assert scope.shell("python3 %s record --ledger L-1 -- gaussdb-health" % script, classify=True) == "diagnose-record\nL-1"
+    for usage in ("record -h", "record --help", "--session qmxfmexw4xu6 record --help", "record --ledger L-1 --help"):
+        assert scope.shell("python3 %s %s" % (script, usage), classify=True) == ""
+    piped = "python3 %s record --ledger %s -- gaussdb-health | wc -l" % (script, ledger)
+    assert scope.shell(piped, classify=True) == ""
 
 
 @pytest.mark.parametrize("root", ["$GSDB_SKILLS_DIR", "/data/config/opencode/skills", str(podctl.toolscope.IMAGE_SKILLS)])

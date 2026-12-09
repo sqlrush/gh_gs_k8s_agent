@@ -1,5 +1,13 @@
 # 业务库 Top N 大表规模、死活元组、扫描次数、索引数与表级 reloptions(用于推导表级 autovacuum 行为)。
 # 在业务库(appbusiness)执行,兼容 A 与 M/B 模式:无 ||、无 now()、名字列 ::text、输出列均安全类型。只读。
+#
+# 候选集(1.6.1):最终按 pg_total_relation_size(含 TOAST 与索引)排序取前 limit,原先候选只按本体页数、估算行数粗筛前
+#   GREATEST(limit*3, 50) 张 —— 大字段(TOAST)或索引占大头、本体很小的表永远进不了候选(日志表本体排第 87、limit 20 时
+#   候选只有前 60,就漏了)。relpages 是统计估值,只插入的表 TOAST 子表可能从没 VACUUM、relpages 一直是 0,靠它补不可靠。
+#   现在候选再并一批按实际总大小取的前 GREATEST(limit*3, 50) 张:与最终排序是同一个量,最终的前 limit 张必在这一批里。
+#   分区表与最终排序一样直接用 pg_total_relation_size(oid)(由它汇总各分区);取回 NULL(表刚被删除)按 0 排,不占名额。
+#   代价:业务库每张用户表各取一次文件大小(只读;与最终 SELECT 一样每张表短暂加 AccessShareLock),与 vacuum.dead_tuples
+#   对每张表取 pg_total_relation_size 同一量级。原有两批照旧保留(只多几十行候选)。守卫:test_env_top_tables_candidates_units.py。
 name: env.top_tables
 database_type: appbusiness
 description: 业务库 Top N 大表规模、死活元组、扫描量、索引数与表级 reloptions
@@ -40,6 +48,10 @@ sql: |
       UNION
       (SELECT oid FROM base WHERE parttype IN ('p', 's') AND relpages = 0
         ORDER BY GREATEST(COALESCE(est_rows, 0), stat_tups) DESC, oid DESC
+        LIMIT GREATEST({{limit}} * 3, 50))
+      UNION
+      (SELECT oid FROM base
+        ORDER BY COALESCE(pg_total_relation_size(oid), 0) DESC, oid DESC
         LIMIT GREATEST({{limit}} * 3, 50))
   ),
   cand AS (

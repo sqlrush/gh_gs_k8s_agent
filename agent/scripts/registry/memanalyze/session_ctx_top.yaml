@@ -4,7 +4,7 @@
 # 探测到什么就查什么，缺的列补 NULL。固定白名单覆盖不了这种形态，
 # 所以脚本名固定、正文按实例生成。
 #
-# 生成依据（来自实例 og5）：
+# 生成依据（来自实例 db01）：
 #   视图  gs_session_memory_detail
 #   列    sessid, sesstype, contextname, level, parent, totalsize, freesize, usedsize
 #

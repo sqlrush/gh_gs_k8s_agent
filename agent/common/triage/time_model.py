@@ -47,6 +47,8 @@ class TimeModelSummary:
     realtime_max_wait_s: Optional[float] = None
     realtime_lock_root: str = ""
     counters_decreased: bool = False
+    # 拐点出处:空 = WDR 负载序列判出;否则是补出拐点的那条证据的来源(如 winprobe 的分钟级活跃会话 triage.window_active)
+    onset_source: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -62,6 +64,7 @@ class TimeModelSummary:
             "top_events": list(self.top_events),
             "onset_shape": self.onset_shape,
             "onset_ts": self.onset_ts,
+            "onset_source": self.onset_source,
             "peak_to_baseline_ratio": self.peak_to_baseline_ratio,
             "baseline_db_ms_per_s": self.baseline_db_ms_per_s,
             "current_db_ms_per_s": self.current_db_ms_per_s,

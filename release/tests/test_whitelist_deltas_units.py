@@ -30,15 +30,30 @@ def test_each_delta_file_is_read_in_order_and_the_newest_bodies_match_the_full_s
     assert sorted(d1201["changed"]) == ["health.wal_slots", "memanalyze.activity"]
     for name, md5 in d1201["changed"].items():
         assert md5 == full[name].md5, "20261201 增量导完后的正文应与全量一致:%s" % name
-    last = deltas[-1]
+    d1204 = next(d for d in deltas if d["file"] == "scripts-delta-20261204.sql")
     # v1.6.0 增量 20261204:集中新增 20 条只读白名单(16 postgres + 4 appbusiness)，更新两条历史计划查询和三条 Top SQL 查询
-    assert last["file"] == "scripts-delta-20261204.sql"
-    assert len(last["added"]) == 20
-    assert set(last["changed"]) == {
+    assert len(d1204["added"]) == 20
+    assert set(d1204["changed"]) == {
         "explain.plan_from_history", "topsql.snap_statement", "topsql.top_sql", "wdr.plan_in_window", "wdr.top_sql",
     }
+    later = {"env.app_connections", "env.top_tables"}            # 20261204 新增、20261208 又改过正文
+    for name, md5 in {**d1204["added"], **d1204["changed"]}.items():
+        if name not in later:
+            assert md5 == full[name].md5, "20261204 增量导完后的正文应与全量一致:%s" % name
+    for name in later:
+        assert d1204["added"][name] != full[name].md5, "%s 在 20261208 里更新过正文" % name
+    last = deltas[-1]
+    # v1.6.1 增量 20261208:新增 4 条(库级 / 用户级参数覆盖、按分钟按应用的活跃会话、备库侧接收与回放、冻结水位下钻到表);
+    # 更新 3 条只改正文(env.top_tables 候选集并入按实际总大小取的一批;env.app_connections、health.replication 只加列)
+    assert last["file"] == "scripts-delta-20261208.sql"
+    assert set(last["added"]) == {
+        "config.db_role_settings", "diag.asp_app_series", "health.standby_replay", "vacuum.table_freeze_age",
+    }
+    assert set(last["changed"]) == later | {"health.replication"}
+    assert set(last["params"]) == set(last["added"]), "更新的 3 条只改正文,不写执行库与参数定义"
+    assert last["params"]["vacuum.table_freeze_age"][0] == ["dbName", "String"], "业务库脚本带路由参数 dbName"
     for name, md5 in {**last["added"], **last["changed"]}.items():
-        assert md5 == full[name].md5, "最新一份增量新增的正文就是全量里的正文:%s" % name
+        assert md5 == full[name].md5, "最新一份增量导完后的正文就是全量里的正文:%s" % name
     d1111 = next(d for d in deltas if d["file"] == "scripts-delta-20261111.sql")
     assert list(d1111["added"]) == ["login.current_db"] and len(d1111["changed"]) == 71
     assert d1111["params"]["sqltune.indexes"][0] == ["dbName", "String"], "改执行库的那份带参数定义"

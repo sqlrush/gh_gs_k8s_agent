@@ -53,9 +53,16 @@
 
 ### Replication / Standby（复制 / 主备）
 - `pg_stat_replication`（主库视角）：每个 walsender 的 state、sync_state、replay 延迟字节（sent vs replay）。
+- 分段（v1.6.1，`health.replication` 新列）：发送段 = 主库当前（`pg_current_xlog_location()`）− 已发送；写入段 = 已发送 − 已写入；
+  落盘段 = 已写入 − 已落盘；回放段 = 已落盘 − 已回放；网络 = 已发送 − 已接收（`pg_stat_get_wal_senders().receiver_received_location`）。
+  openGauss 备库写线程写完即 fsync（已写入与已落盘一起推进），所以「写入段 − 网络」归为备机落盘。占比最大的一段即「卡在」哪：
+  网络 / 主库发送、备机落盘（同步备会直接拖慢主库提交）、备机回放（回放慢或被备库查询挡住）。
 - `REPL_NOT_STREAMING`：备库状态非 Streaming（Catchup/Startup/Down）→ 复制未跟上或断连。
-- `REPL_LAG`：replay 延迟字节超阈值 → 备库落后，故障切换有丢数据风险。
-- 检测到备库才出；单机或本节点是备库时自降级为"无下游备库"。备库角色已在 Overview 的 `in_recovery=true` 体现。
+- `REPL_LAG`：replay 延迟字节超阈值 → 备库落后，故障切换有丢数据风险。证据带分段与「卡在哪」；旧白名单没有分段列时写明拆不出。
+- `REPL_SEND_LAG`：发送段超阈值（与 `REPL_LAG` 同一组阈值）→ 主库写了还没发出去，这一段不在 replay 延迟里。
+- 备库侧（`health.standby_replay`，本节点 `pg_is_in_recovery()` 为真时）：已接收 / 已回放位置、未回放字节、最后回放事务时间、
+  接收线程（`pg_stat_get_wal_receiver()`）。`STANDBY_REPLAY_LAG`：未回放超阈值；`STANDBY_NO_RECEIVER`：没有接收线程（DCF 模式不报）。
+- 单机或本节点是备库且无下游时，主库视角一段降级为"无下游备库"；本节点是备库时另出备库侧一段。备库角色也在 Overview 的 `in_recovery=true` 体现。
 
 ### Schema / Objects（对象 / Schema 健康）
 - `INDEX_UNUSED`：`idx_scan=0` 且体积大的索引——白占空间、拖慢写入；删前**确认不是低频/周期性查询所用**。（已排除主键/唯一约束索引——它们 idx_scan=0 正常但不可删）。

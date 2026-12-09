@@ -88,7 +88,8 @@ def test_slowsql_stmt_table_rows():
 def test_topsql_sort_keys_and_reject():
     # self / self_avg:2026-10-24 加的不含等待口径(CPU + 数据 IO),见 skills/gaussdb-topsql/scripts/waits.py
     # writes:2026-11-05 加的写入行数(插入 + 更新 + 删除),xlog 与死元组追到写入的 SQL
-    assert topsql.SORT_KEYS == ["time", "avg", "calls", "reads", "rows", "self", "self_avg", "writes"]
+    # cpu:1.6.1 加的纯 CPU 时间口径(不含数据 IO),问「谁最吃 CPU」按它排
+    assert topsql.SORT_KEYS == ["time", "avg", "calls", "reads", "rows", "cpu", "self", "self_avg", "writes"]
     # Bad key must raise before touching the DB.
     try:
         topsql.top_sql(None, "bogus", 10)

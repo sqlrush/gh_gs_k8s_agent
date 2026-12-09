@@ -13,7 +13,7 @@ data:
   GRMP_PATH_PREFIX: ""
   # 2026-09-18 中间件加固:请求头带 Appkey / Timestamp / Signature。GRMP_APPKEY 为空 = 不签名。
   # 私钥在 Secret grmp-sm2。下面四个旋钮按中间件口径填,缺省 = 国标 / Java BouncyCastle 常见形态;
-  # 注意 OpenSSL 签出来的默认 userId 是空串,客户用什么必须问清(docs/env-contract.md)。
+  # 注意 OpenSSL 签出来的默认 userId 是空串,本行中间件用的是哪个必须确认清楚(docs/env-contract.md)。
   # 过渡期(私钥还没到位):先只发 Appkey + Timestamp,不发 Signature。
   #   过渡期填:GRMP_APPKEY: <中间件给的 Appkey> / GRMP_SIGN_MODE: headers-only / GRMP_SIGN_TIMESTAMP: s
   #   密钥到位后:GRMP_SIGN_MODE 改回 full,并建 Secret grmp-sm2。
@@ -26,8 +26,8 @@ data:
   GRMP_SIGN_FORMAT: raw
   GRMP_SIGN_ENCODING: hex
   GRMP_SIGN_PAYLOAD: "{path}+{timestamp}"
-  # 2026-09-20 客户确认中间件要显式收调用人工号。工号取自 GSDB_USER_ID(模板按 Pod 注入),
-  # 这里只说放哪儿:请求头名 / 报文顶层键名,按客户给的字段填,两个都留空 = 不发工号。
+  # 2026-09-20 本行确认中间件要显式收调用人工号。工号取自 GSDB_USER_ID(模板按 Pod 注入),
+  # 这里只说放哪儿:请求头名 / 报文顶层键名,按本行中间件要求的字段填,两个都留空 = 不发工号。
   # 填了字段名而 GSDB_USER_ID 为空时,建连接就报错——不会悄悄发一个空工号。
   GRMP_USER_ID_HEADER: ""
   GRMP_USER_ID_PARAM: ""

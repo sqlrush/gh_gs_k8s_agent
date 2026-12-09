@@ -9,6 +9,10 @@ handed to the LLM together with the evidence it needs to decide them.
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import json
 
 import render
@@ -102,7 +106,7 @@ def kb_items(res: ReviewResult) -> list:
 
     同一条规则常常命中几十处(--top 50 里每条 SELECT * 一处);逐处查出来是同一段参照重复几十遍,
     所以按规则合并,证据带规则名、第一处的说明与语句、前几处位置。advisory 规则同样要查 ——
-    脚本判不了的,恰恰最需要行方自己的条款来参照。
+    脚本判不了的,恰恰最需要本行自己的条款来参照。
     """
     groups: dict = {}
     for f in sort_findings(res.findings):

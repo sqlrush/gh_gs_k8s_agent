@@ -1,6 +1,6 @@
 # Mac 本地覆盖:中间件 = 宿主上的 GRMP mock(经 scripts/tcp-forward.py 8781 → 8779);
 # 模型服务 = DeepSeek 的 OpenAI 兼容端点(密钥在 Secret model-api,由 scripts/k8s/e2e-web.sh 从本机 0600 文件创建,不进仓库)。
-# 客户环境不要用这个文件。
+# 本行环境不要用这个文件。
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """部署后自检:装完技能包、导完白名单、登录之后跑一次,把「不是代码问题、但会让功能用不了」的环境问题一次查出来。
 
-2026-11-08 行方测试报告后加。那份报告里一半的「失败 / 受限」不是代码 bug,而是环境:新包下载了没装进正在用的技能目录、
+2026-11-08 本行测试报告后加。那份报告里一半的「失败 / 受限」不是代码 bug,而是环境:新包下载了没装进正在用的技能目录、
 白名单停在 133 条没导全、中间件跑不了一条脚本里的多条语句、受限账号对别的库没权限、track_functions 关着、
 知识库目录不存在 —— 每一样都是用到时才以「HTTP 400 agent诊断脚本执行失败」或「列为空」的形态冒出来,排查要一层层倒推。
 
@@ -37,7 +37,7 @@ from common.grmp.registry import Registry, RegistryError, skill_call_sources  # 
 
 OK, WARN, FAIL = "✓", "！", "✕"
 DEPLOY, MIDDLEWARE, OPS = "部署方", "中间件团队", "运维 DBA"
-BANK_OPAQUE = "agent诊断脚本执行失败"      # 行方 GRMP 执行失败时只回这一句,数据库的原始报错留在中间件日志里
+BANK_OPAQUE = "agent诊断脚本执行失败"      # 本行 GRMP 执行失败时只回这一句,数据库的原始报错留在中间件日志里
 
 # 关键脚本试跑:(脚本, 参数, 新版本才有的列, 用途)。只挑每类能力的入口与现场出过问题的几条,不逐条跑全部 138 条
 PROBES = (
@@ -192,7 +192,7 @@ def _stale_item(what: str, finding, mark: str = FAIL) -> Item:
 def check_scripts(runner, tally: Optional[Tally] = None) -> List[Item]:
     items = []
     tally = tally or Tally([], set())
-    # v1.4.13 起不再交付两语句脚本(行方中间件拦截一条脚本里的两段 SQL),「中间件能否跑多条语句」这一项不再检查
+    # v1.4.13 起不再交付两语句脚本(本行中间件拦截一条脚本里的两段 SQL),「中间件能否跑多条语句」这一项不再检查
     for name, values, new_cols, what in PROBES:
         try:
             rows = runner.run(name, values)
@@ -231,9 +231,9 @@ def check_remembered(conn, tally: Tally) -> List[Item]:
 
 
 def check_routing(conn, runner, used: Optional[set] = None, marks: bool = True) -> List[Item]:
-    """切到业务库(dbName,2026-11-11 行方切库方案):本会话切过去没有;行方白名单里的标注与本版是否一致。
+    """切到业务库(dbName,2026-11-11 本行切库方案):本会话切过去没有;本行白名单里的标注与本版是否一致。
 
-    used:本版用到的脚本。标注只比这些 —— 本版不再调用的旧脚本(如 v1.4.13 起不交付的两语句脚本)行方可以留着,
+    used:本版用到的脚本。标注只比这些 —— 本版不再调用的旧脚本(如 v1.4.13 起不交付的两语句脚本)本行可以留着,
     增量不生成删除,按它们报「不一致」导完增量也消不掉(2026-11-12 回归)。
     marks=False:本地脚本定义读不到时只查「业务库切换」,标注比对由调用方标「无法比对」。"""
     client = getattr(runner, "client", None)
@@ -258,7 +258,7 @@ def check_routing(conn, runner, used: Optional[set] = None, marks: bool = True) 
                           "会话记的是「%s」,探针带 dbName 回的是「%s」:中间件没按 dbName 切库" % (conn.route_db, got),
                           "" if ok else MIDDLEWARE))
     elif not reg or not any(client.declares(n, routing.PARAM) for n in reg):
-        items.append(Item("业务库切换", WARN, "行方白名单还没有带 dbName 的脚本:对象类取数(执行计划、表结构、索引等)只能在 postgres 上做。"
+        items.append(Item("业务库切换", WARN, "本行白名单还没有带 dbName 的脚本:对象类取数(执行计划、表结构、索引等)只能在 postgres 上做。"
                           "按本版增量白名单导入后,登录时带 --database <业务库> 即可切库", MIDDLEWARE))
     else:
         items.append(Item("业务库切换", WARN, "本会话没有切到业务库(登录时没给业务库名,或核实没通过 —— 见登录输出)。"
@@ -424,7 +424,7 @@ def trial_summary(rows: List[List[str]], conn) -> List[Item]:
 
 
 # ---------------------------------------------------------------- 一句话结论(2026-12-01 v1.5.5)
-# Harbor 试跑 A01:健康检查全部查不了时,模型按提示词跑了自检,把整张表转述给用户(764 字)。用户要的只是
+# 评测试跑发现:健康检查全部查不了时,模型按提示词跑了自检,把整张表转述给用户(764 字)。用户要的只是
 # 「整个实例查不了、原因、找谁」。所以表格上面先给一段结论(同一原因的几项合成一句、点名找谁),
 # 另给 --brief 只出这段结论 —— 自检是诊断失败时顺手跑的一步时,模型只看得到结论,也就只转述结论。
 

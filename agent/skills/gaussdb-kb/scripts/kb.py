@@ -219,7 +219,7 @@ def _share_health(kb: pathlib.Path, d: dict) -> None:
     """知识库可写(导入环境)时,状态另写一份到共享知识库 index/health.json。
 
     个人报告在导入环境写进 admins/<工号>/reports,而大盘只读诊断环境那份 —— 知识库管理员照大盘的提示「在会话里查一次」
-    却看不到(2026-11-03 行方反馈,测试环境复现)。报告服务在本人那份缺失或更旧时读这一份。状态本来就是共享知识库的
+    却看不到(2026-11-03 本行反馈,测试环境复现)。报告服务在本人那份缺失或更旧时读这一份。状态本来就是共享知识库的
     (索引、文档集、收件目录、缺口都在知识库目录里),不该按人和环境分开存。写失败只 warn。"""
     from common.kb import atomic
     try:
@@ -360,7 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--q", help="问题文本")
     skill_cli.add_branch_deadline(p)
     p.add_argument("--from-findings", help="skill 输出的 findings json 文件")
-    p.add_argument("--alias", help="当前连接别名(如 og5):按它匹配环境画像,判断条目适不适用本实例")
+    p.add_argument("--alias", help="当前连接别名(如 db01):按它匹配环境画像,判断条目适不适用本实例")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_query)
 

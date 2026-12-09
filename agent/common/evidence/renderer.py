@@ -5,8 +5,11 @@
   - 保留轻量小标题做骨架(如「根因」「止血（P0）」「根治（P1）」/「结论」「建议」「下一步」),
     每一块里面用连贯的自然段落写,严禁「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项填表标签;
   - 写作素材会把台账里被引用的实测数字与上下文一并展开,确保模型「把数据讲透」而不只输出 E1/E2 编号;
-  - D3 降级:第 3 次证据门仍不通过或超 45s 截止仍未证实时,统一走 render_degraded_inconclusive(),
-    严格按「还不能确定根因」收敛,绝不退化成候选列表或编造 P0/P1。
+  - 潜在根因(v1.6.1):GRMP 与技能白名单的证据不足以确证时,允许 1–3 个按可能性排序的潜在根因,
+    每个都有本次实测依据并写明还差什么才能确证,可以挂 P0/P1;
+  - D3 降级:第 3 次证据门仍不通过或到截止线(分析类 150s / 搜索类 45s)仍未证实时,先试按潜在根因收口
+    (submission.potential_fallback),仍不成立才走 render_degraded_inconclusive(),按「还不能确定根因」收敛,
+    不罗列无实测支撑的猜测、不编造 P0/P1。
 """
 from __future__ import annotations
 
@@ -19,20 +22,23 @@ from typing import Dict, List, Mapping, Optional, Sequence, Union
 from ..action_risk import assess_terminate_session
 from ..reports import metric_text
 from ..env_profile.store import public_environment
-from ..triage.candidates import candidate_causes, historical_question
+from ..triage.budget import ANALYSIS_RENDER_DEADLINE_S, render_deadline_for
+from ..triage.candidates import candidate_causes, historical_question, question_class
 from ..triage.dispatch import explicit_select
+from ..triage import potential as tpotential
 from ..kb import catalog as kbcatalog
 from ..kb import citestyle
-from . import kb_policy
+from . import kb_policy, relayed_facts
 from .corrections import _verbatim, change_coverage
 from .submission import Submission, prepare_submission
 from .gate import GateViolation, _condition_parts, _declared_conditions, _extract_kernel_version_str, _today_str
-from .grounding import _wait_times, duration_basis, entries, recorded_summary, resolve_action_root, root_ids
+from .grounding import _wait_times, duration_basis, entries, proof_errors, recorded_summary, resolve_action_root, root_ids
 from .ledger import EvidenceItem, EvidenceLedger
 from .lock_scope import lock_sample_material, session_lock_total, supports_table_lock_claim
 from .schema import ActionItem, RootCause, StructuredJudgment
 
-DEFAULT_RENDER_DEADLINE_S = 45.0
+# 分析类问题的渲染截止线(上限 180s,留 30s 写作);搜索类按 render_deadline_s() 取 45s
+DEFAULT_RENDER_DEADLINE_S = ANALYSIS_RENDER_DEADLINE_S
 _PRIORITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "INFO": 3}
 _OWNER_LABEL = {"app": "应用侧", "ops": "运维侧", "dba": "DBA 侧", "both": "应用+运维"}
 _BriefParts = tuple[list[str], list[str], list[str]]
@@ -45,14 +51,19 @@ def elapsed_since_start(ledger: EvidenceLedger, now: Optional[float] = None) -> 
     return max(0.0, cur - ledger.started_at)
 
 
+def render_deadline_s(ledger: EvidenceLedger) -> float:
+    """本次问题的渲染截止线:分析类 150s(上限 180s;首轮多线索自动延长的复合题 260s / 300s),搜索类 45s(上限 60s)。"""
+    return render_deadline_for(question_class(ledger.query_text), compound=bool(ledger.compound_leads))
+
+
 def is_past_render_deadline(
     ledger: EvidenceLedger,
     *,
     now: Optional[float] = None,
-    deadline_s: float = DEFAULT_RENDER_DEADLINE_S,
+    deadline_s: float = float("inf"),
 ) -> bool:
-    """60 秒纪律:判断是否已到 45s 渲染截止线。"""
-    return elapsed_since_start(ledger, now=now) >= min(DEFAULT_RENDER_DEADLINE_S, float(deadline_s))
+    """响应纪律:判断是否已到本次问题的渲染截止线(含复合题延长);调用方可传 deadline_s 再收紧。"""
+    return elapsed_since_start(ledger, now=now) >= min(render_deadline_s(ledger), float(deadline_s))
 
 
 def _window_str(ledger: EvidenceLedger) -> str:
@@ -406,14 +417,21 @@ def _is_active_obj(obj: str, exact, bare_tables, pids, sqls) -> bool:
     return False
 
 
+def _named_in(obj, text):
+    return bool(re.search(r"(?<![\w.])" + re.escape(str(obj)) + r"(?![\w])", text, re.I))
+
+
 def _excluded_brief(ledger, judgment, cited, unrelated_events):
     exact, bare_tables, pids, sqls = _active_object_sets(ledger, judgment, cited)
+    # 所引实测原文里点了名的对象(如对照证据里的另一条语句)不能同时列进禁提。
+    cited_text = " ".join(it.summary for it in ledger.items if it.id in cited)
     names = []
     for it in ledger.items:
         if it.id in cited:
             continue
         if it.objects:
-            kept = [o for o in it.objects if not _is_active_obj(o, exact, bare_tables, pids, sqls)]
+            kept = [o for o in it.objects
+                    if not _is_active_obj(o, exact, bare_tables, pids, sqls) and not _named_in(o, cited_text)]
             if kept:
                 names.append("、".join(kept))
         elif it.summary:
@@ -425,8 +443,18 @@ def _excluded_brief(ledger, judgment, cited, unrelated_events):
     return ["- " + n for n in dict.fromkeys(names)]
 
 
+def root_label(rc, ev_map) -> str:
+    """根因的显示标题:标题被校正清空时,依次回退到因果链实测、直接引用实测的摘要和所指对象。"""
+    if rc.title:
+        return rc.title
+    for eid in (*rc.confirm_check.chain_closed_ids, *rc.evidence_ids):
+        if eid in ev_map and ev_map[eid].summary:
+            return ev_map[eid].summary
+    return rc.primary_object or "（未命名的原因）"
+
+
 def _root_brief(rc, ev_map):
-    title = rc.title or next((ev_map[e].summary for e in rc.confirm_check.chain_closed_ids if e in ev_map), "")
+    title = root_label(rc, ev_map)
     lines = ["- " + title]
     if rc.primary_object:
         lines.append("  对象=" + rc.primary_object)
@@ -477,10 +505,17 @@ def _render_confirmed_brief(
 ) -> _BriefParts:
     roots: Sequence[RootCause] = judgment.confirmed_root_causes()
     ev_map = ledger.by_id()
-    lines = _env_brief_lines(ledger, "已确证（共 %d 个核心根因）" % len(roots))
-    lines.extend(["", "### 已确证核心根因（按影响排序，有几个讲几个）"])
-    for rc in roots:
-        lines.extend(_root_brief(rc, ev_map))
+    potential = judgment.status == "potential"
+    if potential:
+        lines = _env_brief_lines(ledger, "潜在根因（共 %d 个，尚未确证）" % len(roots))
+        lines.extend(["", "### 潜在根因（按可能性排序，最多 3 个；白名单脚本取到的证据还不足以确证）"])
+        for n, rc in enumerate(roots, 1):
+            lines.extend(_potential_brief(rc, n, ev_map, ledger))
+    else:
+        lines = _env_brief_lines(ledger, "已确证（共 %d 个核心根因）" % len(roots))
+        lines.extend(["", "### 已确证核心根因（按影响排序，有几个讲几个）"])
+        for rc in roots:
+            lines.extend(_root_brief(rc, ev_map))
 
     if judgment.data_interpretation:
         lines.extend(["", "### 数据解读补充", judgment.data_interpretation])
@@ -500,9 +535,10 @@ def _render_confirmed_brief(
                                                cause_title=(root.title or root.primary_object) if root else "",
                                                catalog=catalog))
     covered = {r.id for a in judgment.actions if (r := resolve_action_root(a, roots, ledger))}
+    uncovered = "先补齐确证所缺的证据，再决定处置。" if potential else "本次没有能落地的处置建议，需要人工判断。"
     for root in roots:
         if root.id not in covered:
-            lines.append(f"- {root.title or root.primary_object}：本次没有能落地的处置建议，需要人工判断。")
+            lines.append(f"- {root.title or root.primary_object}：{uncovered}")
 
     root_evidence = {eid for rc in roots for eid in root_ids(rc)}
     cited = root_evidence | {eid for act in judgment.actions for eid in act.evidence_ids}
@@ -519,7 +555,58 @@ def _render_confirmed_brief(
     related, other = _partition_timeline(ledger, cited)
     if related:
         lines.extend(["", "### 与根因相关的时间线", *("- " + v for v in related)])
-    return lines, _excluded_brief(ledger, judgment, cited, other), _confirmed_instructions(judgment)
+    instructions = _potential_instructions(judgment) if potential else _confirmed_instructions(judgment)
+    return lines, _excluded_brief(ledger, judgment, cited, other), instructions
+
+
+_CONDITION_LABELS = (("exists_ids", "存在性"), ("time_match_ids", "时间吻合"),
+                     ("magnitude_ids", "量级贡献"), ("chain_closed_ids", "因果闭环"))
+
+
+def confirm_gaps(rc: RootCause, ledger: EvidenceLedger) -> List[str]:
+    """潜在根因离确证还差哪几条:没填或没有真实实测支撑的确证条件,外加四条件核对给出的缺口说明。"""
+    measured = set(ledger.measured_confirmed_ids())
+    gaps = ["缺「%s」的实测记录" % label for key, label in _CONDITION_LABELS
+            if not measured.intersection(getattr(rc.confirm_check, key))]
+    if not gaps:
+        gaps = [detail for _, detail in proof_errors(rc, ledger)]
+    return list(dict.fromkeys(gaps))[:4]
+
+
+def _potential_brief(rc, index, ev_map, ledger):
+    lines = _root_brief(rc, ev_map)
+    lines[0] = "%d. %s" % (index, lines[0][2:])
+    if rc.missing:
+        lines.append("  还差什么才能确证（提交者）：%s" % rc.missing)
+    gaps = confirm_gaps(rc, ledger)
+    if gaps:
+        lines.append("  证据门核对未齐的确证条件：%s" % "；".join(gaps))
+    return lines
+
+
+def _potential_instructions(judgment):
+    lines = ["### 写作要求（不要照抄本素材）"]
+    lines.append("- 骨架：`**潜在根因**` 独占一行作小标题，先用一句话说明白名单脚本取到的证据只能缩小到这几个方向、还不能确证；"
+                 "再按可能性每个潜在根因写成一条顶层编号条目（1. 2. 3.，最多 3 条），点名对象，实测依据与还差哪项证据才能确证"
+                 "写成这一条下缩进的子项，不另起编号。简洁，不铺陈。")
+    lines.append("- 潜在根因块写完后，必须另起一行接独占一行的小标题（**止血（P0）** / **处置建议（P1）** / **下一步**），"
+                 "「可能是 / 疑似」只许出现在潜在根因块里。")
+    priorities = sorted({act.priority for act in judgment.actions if act.priority in _PRIORITY_ORDER},
+                        key=_PRIORITY_ORDER.get)
+    if priorities:
+        lines.append("- 处置：本次通过的处置优先级为 %s，用 **止血（P0）** / **处置建议（P1）** 写，说明针对哪一个潜在根因、"
+                     "做完看什么既能验证效果也能顺带确认或排除这个原因；审批、执行人和风险只用上面有依据的要素。" % "、".join(priorities))
+    else:
+        lines.append("- 处置：本次没有通过的处置建议，不写 P0/P1；用 **下一步** 给出最能区分这几个潜在根因的一项取证。")
+    lines.append("- 口吻：每个都要明说是「潜在根因」、尚未确证，不写成「根因是」；像资深 DBA 跟同事讲明白，"
+                 "严禁「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签。")
+    lines.append("- 严禁：超出上面列出的潜在根因（最多 3 个）；写没有实测依据的原因；提与本次问题无关的发现或全景表；"
+                 "写系统 SQL（如 pg_terminate_backend / pg_* / gs_*）；"
+                 "用「候选原因」「可能原因1 / 可能原因一」「可能有以下」「以下几种可能」这类候选列表措辞。")
+    if judgment.followup_prompt:
+        followup = re.sub(r"[，,]?\s*(?:大约|约需|预计|约)\s*\d+(?:\.\d+)?\s*(?:分钟|秒)", "", judgment.followup_prompt)
+        lines.append("- 可选收尾引导：%s" % followup)
+    return lines
 
 
 def _confirmed_instructions(judgment):
@@ -574,6 +661,12 @@ def _render_inconclusive_brief(ledger: EvidenceLedger, judgment: StructuredJudgm
         "### 写作要求",
         "- 用 **结论** 和 **下一步** 轻量小标题自然说清「现在还不能确定根因」，仅采用已核对的事实和已提交的取证方向；严禁猜列「可能是 A、可能是 B」候选原因，严禁输出 P0/P1 处置。",
     ]
+    seeds = tpotential.anomalies(ledger.items)
+    if seeds:
+        instructions.append(
+            "- 台账里已有带对象的实测异常（%s）：有实测依据的方向改交 potential —— 不要按「还不能确定」写，"
+            "改交 status=potential 重新 render，1–3 个潜在根因各引实测编号，missing 写还差什么。"
+            % "、".join("%s %s" % (ev.id, ev.objects[0]) for ev in seeds))
     if _has_unflushed_asp_gap(ledger):
         instructions.append(
             "- 历史回看缺证要求：正文须明确说清「回看不了」及主因（活跃会话样本还在内存里、尚未落进 gs_asp 历史表，且生产环境禁止查询 ASP 内存视图），切勿把实例重启或数据可信度提醒写成回看不了的主因；将「下一步」里列出的替代排查路径全部交代清楚。"
@@ -659,7 +752,7 @@ def render_writing_views(
     if not submitted.result.ok:
         return render_degraded_inconclusive(ledger, submitted.result.violations), []
     judgment = submitted.judgment
-    if judgment.status == "confirmed":
+    if judgment.status in ("confirmed", "potential"):
         facts, excluded, instructions = _render_confirmed_brief(ledger, judgment, catalog=catalog)
     elif judgment.status == "db_normal":
         facts, excluded, instructions = _render_db_normal_brief(ledger, judgment)
@@ -667,11 +760,12 @@ def render_writing_views(
         facts, excluded, instructions = _render_inconclusive_brief(ledger, judgment)
     else:
         facts, excluded, instructions = _render_health_brief(ledger, judgment, catalog=catalog)
-    if judgment.status != "confirmed":
+    if judgment.status not in ("confirmed", "potential"):
         facts.extend(_format_kb_brief(judgment, ledger, catalog=catalog))
     comparison, history = _case_comparison(judgment, ledger, catalog)
     if comparison:
         facts.extend(["", *comparison])
+    facts.extend(relayed_facts.brief_lines(judgment.facts))
     edits = dict.fromkeys((*submitted.corrections, *(corrections or ())))
     audit = _audit_lines(excluded, edits)
     notes = [a.note for a in judgment.actions if a.candidate_id and a.note]
@@ -680,9 +774,10 @@ def render_writing_views(
     if history:
         audit.extend(["", "### 旧案原文（保留供查证）", *history])
     instructions.extend(_sample_wording(ledger, judgment))
+    instructions.extend(relayed_facts.rules(judgment))
     if ledger_environment(ledger):
         instructions.append("第一句话带出素材首项的实例与环境，可和结论合写。")
-    instructions.append("取证已结束，直接用自己的话讲给用户。把同一处置的审批、执行人、风险和复查融入做法；"
+    instructions.append("取证已结束，直接用自己的话讲给用户。把同一处置的审批、执行人、实施方式、风险和复查融入做法；"
                         "保留实测数字、条件与知识出处。只输出正文。")
     trusted = [metric_text("\n".join(part).strip()) for part in (facts, instructions)]
     return "\n\n".join((trusted[0], metric_text("\n".join(audit)), trusted[1])) + "\n", trusted
@@ -758,7 +853,7 @@ def render_degraded_inconclusive(
     *,
     reason: str = "",
 ) -> str:
-    """D3 硬降级输出:第 3 次校验仍不过或超 45s 截止仍未证实时使用。
+    """D3 硬降级输出:第 3 次校验仍不过或到截止线仍未证实、且按潜在根因也收不了口时使用。
 
     以轻量小标题「结论 / 下一步」自然表达「还不能确定根因 + 已确认到哪一步 + 还差哪一样 + 一个下一步」,
     绝不罗列候选列表、绝不堆砌原始事实清单、绝不编造 P0/P1 结论。

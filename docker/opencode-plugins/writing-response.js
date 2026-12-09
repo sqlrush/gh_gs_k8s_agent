@@ -1,7 +1,7 @@
 import { MISSING_MATERIAL } from "./diagnosis-submission.js"
 
 // 写作请求中的协议标记都当数据，绝不回放其中的工具。
-const TOOL_MARKER = /<\/?(?:[|｜]+\s*(?:DSML\b|tool[▁_]calls?[▁_])|(?:tool_calls?|function_calls?)(?=[\s>]))/iu
+export const TOOL_MARKER = /<\/?(?:[|｜]+\s*(?:DSML\b|tool[▁_]calls?[▁_])|(?:tool_calls?|function_calls?)(?=[\s>]))/iu
 const UNAVAILABLE = "本轮未能生成可交付的诊断正文，请重新发送问题。"
 
 function frames(raw, stream) {
@@ -82,13 +82,23 @@ function nativeResponse(raw, response) {
   return new Response(raw, {status: response.status, headers})
 }
 
+// 每次请求都附上的提醒（证据门退回后、首诊缺证时都在）。带上本轮台账的 record 命令与首诊回执给的提交命令原文
+// （v1.6.1：压缩后模型不必再查用法；技能读数由 record 记进台账、拿到编号再提交，不靠模型转述数字）。
+const RECORD_HINT = "技能实测用 record 记进台账再提交（record 自己执行技能，读数记入台账并编号，判断里引用这些编号）："
+
+export function submissionReminder(pending) {
+  const head = (pending.ledger ? "" : "先登录并用原问题运行首诊。") +
+    "本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"
+  const record = pending.record ? "\n" + RECORD_HINT + "\n" + pending.record : ""
+  return head + record + (pending.submit ? "\n提交命令（照抄执行，判断 JSON 按本轮实测改写）：\n" + pending.submit : "")
+}
+
 // 还有定向查证或知识库取舍时，让模型选择工具。完整响应核对后才交给引擎，
 // 这一步的普通 stop 正文不能替代本轮证据门。HTTP 失败沿用引擎的错误处理。
-export async function awaitingSubmission(send, request, localReply, pending) {
+// 到截止线或两次都没有工具调用时交给 exhausted（截止收尾）；没有收尾办法时交缺素材说明。
+export async function awaitingSubmission(send, request, localReply, pending, exhausted) {
   let usage
-  const next = {...request, messages: [...request.messages, {role: "user", content:
-    (pending.ledger ? "" : "先登录并用原问题运行首诊。") +
-    "本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"}]}
+  const next = {...request, messages: [...request.messages, {role: "user", content: submissionReminder(pending)}]}
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await send(next)
     if (!response.ok) return response
@@ -120,7 +130,7 @@ export async function awaitingSubmission(send, request, localReply, pending) {
     if (Date.now() >= pending.deadline) break
     next.messages = [...next.messages, {role: "user", content: "刚才未收到工具调用。请发起实际工具调用以继续本次诊断。"}]
   }
-  return localReply(MISSING_MATERIAL, request, usage)
+  return exhausted ? exhausted() : localReply(MISSING_MATERIAL, request, usage)
 }
 
 // 原始正文可能跨多个 SSE 事件，连最后一个事件也可能是调用标记。

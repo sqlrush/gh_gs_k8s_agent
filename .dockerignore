@@ -3,9 +3,18 @@ docs
 scripts
 docker/tests
 agent/tests
-agent/grmp_middleware/fixtures
+# 中间件模拟器(含回放 mock)只给开发机与评测用,产品镜像不带:运行时不用(装进技能目录的只有 common / registry / skills),
+# 评测的 grmp 镜像走命名构建上下文 agent=,不受本文件影响。delivery/worktree_audit.py 的 IMAGE_IGNORED 与这里一致(单测核对)
+agent/grmp_middleware
+# 开发与发版工具、部署脚本、同步记录、知识库验收稿:构建与运行时都不用(install-opencode.sh 只装 common / registry / skills)
+agent/tools
+agent/deploy.sh
+agent/UPSTREAM
+agent/scripts/kb-e2e.md
 **/__pycache__
 **/*.pyc
+**/.ruff_cache
+**/.pytest_cache
 release/tests
 # 测试仓库专用:转化脚本与验收题库不进镜像
 delivery

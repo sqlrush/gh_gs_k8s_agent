@@ -38,6 +38,10 @@ run_rt smoke-rt 15096
 wait_ready 15096 || { out=$(docker logs smoke-rt 2>&1); bad "runtime 90 秒内没就绪"; }
 out=$(curl -s http://127.0.0.1:15096/global/health)
 check "runtime 启动,/global/health 返回 healthy"              'has "\"healthy\":true"'
+# 插件加载(v1.6.1):入口插件及其依赖能按 opencode 的方式 import。缺文件、语法错时 opencode 不留日志、整个插件静默失效
+out=$(docker run --rm --network none -v "$HERE/docker/plugincheck.mjs:/tmp/plugincheck.mjs:ro" -e BUN_BE_BUN=1 \
+  --entrypoint /usr/local/bin/opencode "$RT" /tmp/plugincheck.mjs 2>&1)
+check "入口插件及其依赖能按 opencode 的方式加载(docker/plugincheck.mjs)"  'has "插件加载核对通过"'
 # 状态本地化(2026-09-21)之后对话库在本地盘 /data/state,首次回写后才出现在 NAS;gdaa 始终在 NAS
 out=$(X smoke-rt "id -u; ls -la /nas/me; cat /nas/me/.owner; echo LOCAL:; ls /data/state")
 check "以 uid 1000 运行,/nas/me 下有 .owner、gdaa,本地态有 xdg-data"    'has "^1000" && has ".owner" && has "gdaa" && has "xdg-data"'

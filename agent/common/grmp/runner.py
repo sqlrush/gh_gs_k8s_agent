@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from . import serialize
 from .columns import check_columns
 from .errors import QueryError
-from .params import to_param_value
+from .params import to_typed_param_value
 from .placeholder import render
 from .registry import Registry
 from .settings import Settings
@@ -67,7 +67,8 @@ class DirectRunner:
         self, script_name: str, values: Mapping[str, Any] = None
     ) -> List[Dict[str, str]]:
         record = self._registry.find(script_name)
-        raw = {k: to_param_value(v) for k, v in (values or {}).items()}
+        types = {p.key: p.type for p in record.params}
+        raw = {k: to_typed_param_value(v, types.get(k)) for k, v in (values or {}).items()}
 
         # 渲染（含类型校验）在连库之前：参数不合法时根本不该建立连接
         sql = render(record.script_content, record.params, raw, self._settings)

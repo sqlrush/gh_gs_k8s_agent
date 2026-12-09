@@ -9,6 +9,10 @@ item 元组的形状:(sql_id, query, calls, elapsed_us, cpu_us, spill_kb, phys_b
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import List, NamedTuple
@@ -30,9 +34,9 @@ NO_TEXT = "文本未采集"
 # 元凶的维度 → 在 item 元组里的下标
 _CHAMP_IDX = (("CPU", 4), ("溢出", 5), ("物理读", 6), ("调用", 2))
 
-# ---- 表里截断的 SQL 文本(2026-12-01 v1.5.6,Harbor A12)----------------------------------------------------
-# A12:Top SQL 表里第二条的文本被截成「select a.customer_id, count(*) from app.orders a, …」(实际是订单表自连接),
-# 模型没取全文,按列名猜成「orders / customers 关联」—— 库里根本没有 customers 表。脚本层兜底两件事:
+# ---- 表里截断的 SQL 文本(2026-12-01 v1.5.6,评测试跑发现)------------------------------------------------
+# 评测试跑发现:Top SQL 表里一条自连接语句的文本被截断,只剩选择列表和第一张表,
+# 模型没取全文,按列名猜成和另一张表关联 —— 库里根本没有那张表。脚本层兜底两件事:
 #   ① 表格里截断的格子带明确的标记(TRUNC_MARK),不再只是一个容易看漏的「…」;
 #   ② collect 的证据包在 Top SQL 表后列出被截断那几条的全文(前 FULLTEXT_ROWS 条、每条最多 FULLTEXT_CHARS 字,
 #      篇幅可控);那里也放不下的,「给智能体的下一步」里给一步 gaussdb-sqlfetch 按 sql_id 取全文。
@@ -110,7 +114,7 @@ def report_fulltext(rows: list, sql_texts: dict) -> List[str]:
 def _strip_lead_comments(text: str) -> str:
     """剥掉 SQL **开头**的注释,只为显示。
 
-    现场的 SQL 常常在最前面挂注释:ORM 的 `/* app=order-svc */`、批处理的说明、
+    现场的 SQL 常常在最前面挂注释:ORM 的 `/* app=<应用名> */`、批处理的说明、
     或者整段中文说明。表格里那一列只有几十个字,被注释占满之后显示出来的是
     「-- S6 窗口函数 + 大排序落盘(5 张表)…」——看着像一段注释,根本认不出是哪条语句,
     用户会以为报告里没有慢 SQL(2026-10-17 实测就是这样)。

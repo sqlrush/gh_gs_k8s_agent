@@ -11,6 +11,7 @@ from ..kb import types as kbtypes
 from ..sqlqualify import comparison_tokens
 from ..timeline import TZ_SHANGHAI, parse_ts
 from .dispatch import explicit_select
+from . import cpu_rank, replication, running_sql, runtime_plan
 from .history import SOURCE as HISTORICAL_LOCK
 from .knowledge import current_source, fallback_options, root_state
 
@@ -39,6 +40,12 @@ def fact_question(query_text):
                           r"数据库版本|当前版本|版本号|主备角色|登录账号|登录用户|"
                           r"是主库还是备(?:库|机)|当前(?:库名|数据库名|会话号).{0,8}(?:多少|什么)|"
                           r"支持哪些(?:功能|技能)|有哪些(?:功能|技能)", query_text))
+
+
+def question_class(query_text):
+    """问题类别(v1.6.1):有标准答案可查的短问题(版本、主备、账号、能力清单)是搜索类,其余诊断问题是分析类。"""
+    from .budget import QUESTION_ANALYSIS, QUESTION_SEARCH
+    return QUESTION_SEARCH if fact_question(query_text or "") else QUESTION_ANALYSIS
 
 
 def lock_question_text(question):
@@ -102,6 +109,18 @@ def _plan_title(summary):
     return ""
 
 
+def _replication_candidate(item, rows, query_text):
+    """备库:回放落后只能作潜在根因(写入大户在主库);主库:日志用量遥遥领先的会话,配日志生成速度与备库落后。"""
+    if replication.candidate_kind(item, query_text) == "standby":
+        return {**_candidate(item, replication.STANDBY_TITLE, replication.STANDBY_OBJECT),
+                "missing": replication.STANDBY_MISSING}
+    rate, lag = replication.writer_support(rows)
+    if not rate or not lag:
+        return None
+    return _candidate(item, replication.WRITER_TITLE, "pid=" + item.objects[0], magnitude=[item, *rate[-1:]],
+                      context=lag[-1:])
+
+
 def candidate_causes(items, *, query_text="", eval_window=None):
     """供首诊与提交判断共用。累计排行、变更次数、空闲计数和参数本身不能建立因果链。"""
     if fact_question(query_text):
@@ -133,6 +152,15 @@ def candidate_causes(items, *, query_text="", eval_window=None):
             title = _plan_title(item.summary)
             if title:
                 candidate = _candidate(item, title, "、".join(item.objects))
+        elif (item.source == running_sql.SOURCE and item.metric == running_sql.METRIC and item.objects
+              and item.objects[0].isdigit() and not past and running_sql.relevant(query_text)):
+            plans = [it for it in rows if it.source == runtime_plan.PLAN_SOURCE and it.objects[:1] == item.objects[:1]]
+            candidate = _candidate(item, running_sql.CANDIDATE_TITLE, "pid=" + item.objects[0], context=plans[-1:])
+        elif item.source == cpu_rank.SESSION_SOURCE and item.objects and not past and cpu_rank.relevant(query_text):
+            candidate = _candidate(item, cpu_rank.CANDIDATE_TITLE, "SQL " + item.objects[0],
+                                   context=[it for it in rows if it.source == cpu_rank.CONTRAST_SOURCE][-1:])
+        elif not past and replication.candidate_kind(item, query_text):
+            candidate = _replication_candidate(item, rows, query_text)
         elif item.source == "triage.sql_delta" and item.metric in ("sql_calls_surge", "sql_new_load"):
             if item.objects and not re.search(r"单次|接口慢|请求慢", query_text):
                 title = "语句调用增加，推高窗口内累计耗时" if item.metric == "sql_calls_surge" else "新增业务语句贡献窗口内耗时增量"
@@ -156,6 +184,12 @@ def _action_basis(item):
         return _plan_title(item.summary)
     if item.source == "triage.sql_delta":
         return "这条语句的调用量及累计耗时已与基线窗口作过对照。"
+    if item.source == running_sql.SOURCE:
+        return "该语句在本次连续采样中一直在执行，等待以磁盘读写为主。"
+    if item.source == replication.WRITER_SOURCE:
+        return replication.WRITER_BASIS
+    if item.source == cpu_rank.SESSION_SOURCE:
+        return cpu_rank.BASIS
     return "阻塞链已采到环形等待。" if item.metric == "lock_cycle" else "该会话位于本次实测阻塞链的根部。"
 
 
@@ -224,7 +258,45 @@ def _base_action(item, query):
         return _action(item, target, "复查观察", f"请应用负责人按语句编号 {target} 核对窗口内的调用来源和频次。",
                        "在相同业务时段比较该语句的调用次数、累计耗时和单次耗时。", "比较时段的业务量不同会影响结果。",
                        executor="应用侧", priority="P2")
+    if item.source == replication.WRITER_SOURCE and item.objects and item.objects[0].isdigit():
+        return _action(item, "pid=" + item.objects[0], "应用侧处理", replication.throttle_text(item),
+                       replication.THROTTLE_VERIFY, replication.THROTTLE_RISK, executor="应用侧", priority="P0",
+                       approval="需要且待审批")
+    if item.source == cpu_rank.SESSION_SOURCE and item.objects:
+        # 止血:此刻吃 CPU 的语句由应用侧降低调用频率(需人工执行、待审批)
+        return _action(item, item.objects[0], "应用侧处理", cpu_rank.throttle_text(item),
+                       cpu_rank.THROTTLE_VERIFY, cpu_rank.THROTTLE_RISK, executor="应用侧", priority="P0",
+                       approval="需要且待审批")
+    if item.source == running_sql.SOURCE and item.objects and item.objects[0].isdigit():
+        # 止血:仍在执行、以磁盘读写为主的长语句,确认可中断后取消(需人工执行、待审批)
+        return _action(item, "pid=" + item.objects[0], "应用侧处理", running_sql.cancel_text(item),
+                       running_sql.CANCEL_VERIFY, running_sql.cancel_risk(item), executor="应用侧", priority="P0",
+                       approval="需要且待审批")
     return None
+
+
+def _running_sql_options(item, evidence):
+    """长语句止血之外的两项:此刻计划的复查(P2),运行态计划里有大排序时的改写(P1 根治)。"""
+    target = "pid=" + item.objects[0]
+    options = [_action(item, target, "复查观察",
+                       f"在会话 {target} 仍在执行时查看该语句此刻的执行计划，核对读写量大的计划节点（全表扫描、排序或哈希写临时文件）。",
+                       "复查该会话是否仍在执行，以及磁盘读写是否随它结束而回落。",
+                       "语句可能在复查前已经结束，届时此刻的执行计划已取不到。", priority="P2")]
+    plans = [it for it in evidence if it.source == runtime_plan.PLAN_SOURCE and it.objects[:1] == item.objects[:1]]
+    if plans and runtime_plan.plan_shows_sort(plans[-1]):
+        options.append(_action(item, target, "改语句", running_sql.rewrite_text(item), running_sql.REWRITE_VERIFY,
+                               running_sql.REWRITE_RISK, executor="应用侧", approval="需要且待审批", role="根治"))
+    return options
+
+
+def _extra_options(item, evidence):
+    """止血之外按证据补的处置:长语句见 _running_sql_options;CPU 头号语句补一项取计划的复查(P2)。"""
+    if item.source == running_sql.SOURCE:
+        return _running_sql_options(item, evidence)
+    if item.source == cpu_rank.SESSION_SOURCE:
+        return [_action(item, item.objects[0], "复查观察", cpu_rank.plan_text(item), cpu_rank.PLAN_VERIFY,
+                        cpu_rank.PLAN_RISK, priority="P2")]
+    return ()
 
 
 def _current_record(item, ledger):
@@ -352,6 +424,8 @@ def _kb_matches(item, row, description):
         return bool(_LOCK_SYMPTOM.search(description) or re.search(r"空闲事务|事务内空闲|idle in transaction", description, re.I))
     if item.source == "sqltune.plan":
         return bool(declared or re.search(r"查询|执行计划|扫描|排序|过滤", description))
+    if item.source in (running_sql.SOURCE, cpu_rank.SESSION_SOURCE, *replication.SOURCES):
+        return False  # 只给复查执行计划的观察项，知识库处置不在首诊直接绑定到仍在执行的会话上。
     return bool(re.search(r"高频|调用|提交频次|小事务", description))
 
 
@@ -417,8 +491,8 @@ def _permitted(action, rows):
     return True
 
 
-def _action_options(item, base, rows):
-    bases = [base]
+def _action_options(item, base, rows, extra=()):
+    bases = [base, *extra]
     state = root_state(item)
     if state in ("active", "idle in transaction") and base.kind == "应用侧处理":
         boundary = ("将可独立的耗时步骤移至事务外，在保持业务原子性的前提下缩短持锁区间。"
@@ -451,9 +525,11 @@ def action_candidates(ledger):
             continue
         rows = _kb_rows(ledger, item)
         fallbacks = fallback_options(item, rows)
-        codes = {"应用侧处理": "APP", "复查观察": "CHECK", "建索引": "IDX", "收集统计信息": "STATS", "合并小事务": "BATCH"}
+        codes = {"应用侧处理": "APP", "复查观察": "CHECK", "建索引": "IDX", "收集统计信息": "STATS", "合并小事务": "BATCH",
+                 "改语句": "SQL"}
+        extra = _extra_options(item, evidence)
         seen = set()
-        for action in _action_options(item, base, rows):
+        for action in _action_options(item, base, rows, extra):
             code = f"A-{item.id}-{codes[action.kind]}"
             if action.role == "根治" and action.kind == "应用侧处理":
                 code += "-XACT"

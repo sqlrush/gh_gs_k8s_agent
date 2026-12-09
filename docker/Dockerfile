@@ -57,6 +57,9 @@ COPY docker/opencode-plugins/ /opt/agent/opencode-plugins/
 # **归 root、所有人只读**(1.5.7):程序文件只由镜像提供,运行时不改。容器版根文件系统本来只读,不受影响
 RUN chmod 0755 /opt/agent/entrypoint.sh /opt/agent/toolscope.py && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
     && mkdir -p /data /nas && chown agent:agent /data
+# 插件加载自检(v1.6.1):用 opencode 自带的 Bun(BUN_BE_BUN=1)按 opencode 的方式 import podctl.OPENCODE_PLUGINS 的入口插件
+# 及其依赖。opencode 加载插件失败(缺文件、语法错)时不留日志、整个插件静默失效,所以在这里就让构建失败(docker/plugincheck.mjs)
+RUN --mount=type=bind,source=docker/plugincheck.mjs,target=/tmp/plugincheck.mjs BUN_BE_BUN=1 opencode /tmp/plugincheck.mjs
 # 根规范:随镜像发布、不依赖 NAS。本行知识库不可用或查不到时,智能体用 /workspace/search_docs.py 检索 /workspace/docs/。
 # 镜像里只放三个模板(带 ROOTSPEC-TEMPLATE 标记,检索时跳过);行内部署时用 scripts/rootspec-overlay.sh 换成正式规范。
 # 只读:root 所有、所有人可读,容器根文件系统本来就是只读挂载

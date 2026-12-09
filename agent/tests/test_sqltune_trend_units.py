@@ -55,6 +55,36 @@ def test_jump_needs_a_real_jump_and_enough_baseline():
     assert T.find_jump(small) is None                              # 涨了 50 倍但只有 50 ms,不报
 
 
+def _daily(per_day_ms):
+    """每天 20:00 前后跑一次(PRC-1 的日终结算那种):快照相减后一天只有一个点。"""
+    rows, total = [_snap(0, "2026-12-01 20:59:58", 0, 0)], 0.0
+    for d, ms in enumerate(per_day_ms, 1):
+        total += ms
+        rows.append(_snap(d, "2026-12-%02d 20:59:58" % (1 + d), d, total))
+    return T.hourly(rows)[0]
+
+
+def test_sparse_daily_runs_say_the_jump_cannot_be_judged():
+    """一天只跑一次:此前 24 小时凑不够 3 个点,一个小时都判不了。修前写「近 7 天没有突然变慢的小时」,会误导。"""
+    points = _daily([229300, 241800, 251000, 236200, 226400, 238600, 1797400])
+    assert T.find_jump(points) is None and not T.judged_any(points)
+    out = TM.trend_section(T.TrendReport(points=points))
+    assert "执行太稀或刚开始执行(此前 24 小时不足 3 个点),判不了突然变慢" in out
+    assert "没有突然变慢的小时" not in out and "是之前的 7.6 倍" in out
+
+
+def test_enough_baseline_keeps_no_jump_wording_and_names_later_gaps():
+    steady = [T.HourPoint("2026-10-24 %02d:00" % h, 10, 10 * 20.0) for h in range(10)]
+    assert T.judged_any(steady) and T.unjudged_hours(steady) == ()           # 开头攒基线的 3 个小时不算
+    out = TM.trend_section(T.TrendReport(points=steady))
+    assert "近 7 天没有突然变慢的小时" in out and "判不了" not in out
+    later = steady + [T.HourPoint("2026-10-26 09:00", 1, 25.0)]               # 停了一天多,再跑的这一小时没基线
+    assert T.unjudged_hours(later) == ("2026-10-26 09:00",)
+    out = TM.trend_section(T.TrendReport(points=later))
+    assert "近 7 天没有突然变慢的小时" in out
+    assert "另有 1 个小时此前 24 小时不足 3 个点,判不了突然变慢(最近的是 2026-10-26 09:00)" in out
+
+
 def test_plan_shape_ignores_numbers_and_bind_values():
     a = ("Seq Scan on orders o  (cost=0.00..1234.50 rows=10 width=8) (actual time=0.1..90.2 rows=3 loops=1)\n"
          "  Filter: ((cust_code)::text = 'C001'::text)\n")
@@ -118,6 +148,47 @@ def test_correlation_between_jump_and_plan_change_is_stated():
     r = T.TrendReport(points=points, jump=T.find_jump(points), history=hist, changes=T.plan_changes(hist))
     out = TM.plan_section(r)
     assert "与执行计划变化(2026-10-25 10:00)吻合" in out and "### 2026-10-25 10:00 起执行计划变了" in out
+
+
+_IDX_PLAN = "Index Scan using idx_txn_date_acct on t_acct_txn  (cost=0.00..17324634.45 rows=1 width=5)"
+
+
+def _hist(*hours):
+    return T.parse_history([{"hour": h, "runs": "3", "avg_ms": "900", "max_ms": "1440", "plan_sig": "a",
+                             "query_plan": _IDX_PLAN if i == 0 else ""} for i, h in enumerate(hours)])
+
+
+def test_no_record_before_the_jump_does_not_claim_the_plan_is_unchanged():
+    """CHG-1 的 S1:删索引前每次 2.3 ms,没到记录门槛、从没进执行历史;记下的只有变慢之后的一种计划。
+    这时不能说「计划没有变」,要说比不了、前后对比去看每小时快照的平均耗时与估算计划。"""
+    points, _ = T.hourly(_steady_then_jump())
+    hist = _hist("2026-10-25 10:00")
+    r = T.TrendReport(points=points, jump=T.find_jump(points), history=hist, changes=T.plan_changes(hist))
+    assert T.no_record_before_jump(r)
+    out = TM.plan_section(r)
+    assert "没有变过" not in out and "计划没有变," not in out and "原因多半在计划之外" not in out
+    assert "突然变慢(2026-10-25 10:00)之前没有记下的执行" in out and "无法比对变慢前后的计划" in out
+    assert "Trend 里每小时快照的平均耗时" in out and "估算计划" in out
+    later = _hist("2026-10-25 10:00", "2026-10-25 11:00")            # 变慢之后记了两个小时,也一样比不了
+    r2 = T.TrendReport(points=points, jump=T.find_jump(points), history=later, changes=T.plan_changes(later))
+    assert "记下的 2 个小时都在变慢之后" in TM.plan_section(r2)
+
+
+def test_records_before_and_after_the_jump_with_the_same_plan_keep_the_old_wording():
+    points, _ = T.hourly(_steady_then_jump())
+    hist = _hist("2026-10-25 07:00", "2026-10-25 10:00")
+    r = T.TrendReport(points=points, jump=T.find_jump(points), history=hist, changes=T.plan_changes(hist))
+    assert not T.no_record_before_jump(r)
+    out = TM.plan_section(r)
+    assert "近 7 天记下的 2 个小时里,执行计划没有变过(节点结构一致)" in out
+    assert "突然变慢那一小时执行计划没有变,原因多半在计划之外" in out and "无法比对" not in out
+
+
+def test_a_single_recorded_hour_without_a_jump_is_not_called_unchanged():
+    hist = _hist("2026-10-25 07:00")
+    out = TM.plan_section(T.TrendReport(history=hist, changes=T.plan_changes(hist)))
+    assert "只记下了 1 个小时的执行" in out and "没有变过" not in out
+    assert not T.no_record_before_jump(T.TrendReport(history=hist))
 
 
 def test_sql_diff_and_comparison_section():

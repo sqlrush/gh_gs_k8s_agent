@@ -60,12 +60,12 @@ def render(manifest, package: str, root: pathlib.Path, source: Dict[str, str], v
                        "平时问答不读它(技能按脚本名调中间件),但部署自检要拿它和中间件登记的清单比对;漏了,"
                        "自检的「白名单」「白名单切库标注」两项会标「无法比对」。")
     L += ["- " + m for m in must] + [""]
-    # 2026-11-06 行方升级:GSDB_HOME 不设时就是技能目录下的 common/,本地配置与会话都在里面,整包覆盖会把配置冲掉
+    # 2026-11-06 本行升级:GSDB_HOME 不设时就是技能目录下的 common/,本地配置与会话都在里面,整包覆盖会把配置冲掉
     L += ["**升级时保留本地状态**:`GSDB_HOME` 不设时就是技能目录下的 `common/`,里面的 `config.yaml`(连接方式、中间件地址)、"
           "`credentials/`、`sessions/` 是本地状态。覆盖前先备份 `common/config.yaml`,覆盖后还原(包里的 `common/config.yaml` "
           "只是模板);`credentials/`、`sessions/` 包里没有,不受影响。换完新开对话:旧对话里读进来的还是旧版技能说明。", ""]
     if "gaussdb-login" in pkg["skills"]:
-        # 2026-11-08 行方测试报告:一半的「失败」是环境问题(新包没装进运行目录、白名单没导全、受限账号、监控开关),
+        # 2026-11-08 本行测试报告:一半的「失败」是环境问题(新包没装进运行目录、白名单没导全、受限账号、监控开关),
         # 用到时才以 HTTP 400 冒出来;装完先自检,一次查清、并写明找谁
         L += ["**装完先自检**:登录任一实例后运行 `python3 $GSDB_SKILLS_DIR/gaussdb-login/scripts/selfcheck.py --session <句柄>`"
               "(或在对话里说「做一次部署自检」)。它核对技能包版本、`GSDB_SKILLS_DIR`、知识库目录、白名单是否导全、白名单切库标注、"

@@ -21,6 +21,7 @@ sys.path.insert(0, str(_ROOT))
 
 from common.finding import Severity  # noqa: E402
 from rules import default_thresholds, evaluate, judge_tables, trigger_line  # noqa: E402
+from rules import _holder_detail, is_proc_call, partition_table_findings  # noqa: E402
 
 _SETTINGS = {"autovacuum_vacuum_threshold": "50",
              "autovacuum_vacuum_scale_factor": "0.2",
@@ -222,3 +223,46 @@ def test_each_table_finding_names_its_table():
     for f in judge_tables([big], _SETTINGS, [], default_thresholds()):
         if f.code != "VACUUM_XMIN_BLOCKED":
             assert f.evidence.startswith("biz.fact"), f.evidence
+
+
+_XMIN = [{"source": "long_xact", "identifier": "2259", "xmin_age_s": "3600", "detail": "idle in transaction"}]
+
+
+def test_r4_is_one_finding_for_all_blocked_tables():
+    """v1.6.1 #3:阻塞源是全库的,原先每张命中 R4 的表各出一条一模一样的,健康检查结论表里重复十几行。
+    现在合成一条,写明受影响几张表、点名前几张;R1/R3 仍按表各出。"""
+    tables = [_tbl(schema="trade", table="t%02d" % i, n_dead_tup=300) for i in range(8)]
+    fs = judge_tables(tables, _SETTINGS, _XMIN, default_thresholds())
+    r4 = [f for f in fs if f.code == "VACUUM_XMIN_BLOCKED"]
+    assert len(r4) == 1
+    assert "受影响的表 8 张：trade.t00、trade.t01、trade.t02、trade.t03、trade.t04 等" in r4[0].evidence
+    assert sum(f.code == "VACUUM_OVERDUE" for f in fs) == 8                 # 按表的发现不受影响
+    at = fs.index(r4[0])                                                    # 位置同原先第一张表的 R4
+    assert fs[at - 1].evidence.startswith("trade.t00") and fs[at + 1].evidence.startswith("trade.t01")
+    actionable, _obs = partition_table_findings(tables, _SETTINGS, _XMIN, default_thresholds())
+    assert [f.code for f in actionable].count("VACUUM_XMIN_BLOCKED") == 1
+    one = judge_tables(tables[:1], _SETTINGS, _XMIN, default_thresholds())
+    assert "受影响的表 1 张：trade.t00。" in next(f for f in one if f.code == "VACUUM_XMIN_BLOCKED").evidence
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("SELECT count(*) FROM trade.t_order WHERE status = 'NEW'", False),   # LCK-3:聚合 + FROM,不是存储过程
+    ("select count(*)", False),
+    ("SELECT now()", False),
+    ("SELECT pg_sleep(600)", False),
+    ("SELECT dbe_output.print_line('x')", False),
+    ("SELECT pg_catalog.lower('X')", False),
+    ("SELECT fl.calc(1) FROM fl.acct", False),                            # 带 FROM:是查询
+    ("SELECT fl.settle_all(1)", True),
+    ("select \"Fl\".\"Settle\"(1) from dual", True),                       # FROM dual 视同没有 FROM
+    ("CALL fl.settle_all(1)", True),
+    ("EXEC fl.settle_all(1)", True),
+    ("PERFORM fl.settle_all(1)", True),
+    ("UPDATE fl.acct SET bal = 0", False),
+    ("", False),
+])
+def test_is_proc_call_only_flags_real_procedure_calls(query, expected):
+    """v1.6.1 #4:原先 SELECT 开头的一律当成过程调用,`SELECT count(*) FROM …` 被说成「正在执行存储过程」。"""
+    assert is_proc_call(query) is expected
+    detail = _holder_detail({"state": "active", "query": query})
+    assert ("正在执行存储过程" in detail) is expected

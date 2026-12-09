@@ -736,11 +736,17 @@ def test_d3_retry_escalation_and_degraded_template():
     assert "可能原因 1" not in md and "P0" not in md
 
 
-def test_45s_render_deadline_check():
+def test_render_deadline_check_by_question_class():
+    """v1.6.1:分析类 150 秒截止(上限 180 秒),搜索类 45 秒截止(上限 60 秒)。"""
+    from dataclasses import replace
     t0 = 1700000000.0
     led = _make_ledger(started_at=t0)
-    assert not is_past_render_deadline(led, now=t0 + 44.9, deadline_s=DEFAULT_RENDER_DEADLINE_S)
-    assert is_past_render_deadline(led, now=t0 + 45.0, deadline_s=DEFAULT_RENDER_DEADLINE_S)
+    assert DEFAULT_RENDER_DEADLINE_S == 150.0
+    assert not is_past_render_deadline(led, now=t0 + 149.9, deadline_s=DEFAULT_RENDER_DEADLINE_S)
+    assert is_past_render_deadline(led, now=t0 + 150.0, deadline_s=DEFAULT_RENDER_DEADLINE_S)
+    search = replace(led, query_text="数据库版本是多少")
+    assert not is_past_render_deadline(search, now=t0 + 44.9, deadline_s=DEFAULT_RENDER_DEADLINE_S)
+    assert is_past_render_deadline(search, now=t0 + 45.0, deadline_s=DEFAULT_RENDER_DEADLINE_S)
 
 
 def test_conclusion_pack_save_and_zero_db_trace(tmp_path, monkeypatch):

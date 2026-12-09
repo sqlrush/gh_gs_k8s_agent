@@ -6,7 +6,7 @@
 1. **SQL 执行历史里单条内存最高的 SQL**(L4 取自 statement_history.used_memory 时由 oplayer 传入):
    覆盖所有算子,但只说「这条 SQL 用了多少」。
 2. **SQL 的排序 / 哈希连接统计(实测)**:dbe_perf.statement 每条归一化 SQL 的 sort_mem_used / sort_spill_size /
-   hash_mem_used / hash_spill_size(KB,GaussDB 25.1.32 官方文档 STATEMENT 视图)。og5 2026-12-01 实测:200 万行自连接
+   hash_mem_used / hash_spill_size(KB,GaussDB 25.1.32 官方文档 STATEMENT 视图)。openGauss 5.0.3 2026-12-01 实测:200 万行自连接
    记 hash_mem_used 12888 KB、hash_spill_size 41038 KB;落盘的大排序 sort_mem_used 记 0、sort_spill_size 279992 KB;
    **哈希聚合、集合运算、物化不计入**(group by id 的 HashAggregate、EXCEPT 的 HashSetOp 两组都是 0)。
    所以按「内存 + 落盘」排,并如实写清覆盖范围。
@@ -16,6 +16,10 @@
 取不到计划就如实说,并指向 gaussdb-explain。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import re
 from dataclasses import dataclass
@@ -41,8 +45,8 @@ SOURCE_WITH_HISTORY = "SQL 执行历史 + dbe_perf.statement 的排序 / 哈希�
 NOTE_STATS = ("「每次排序 / 哈希连接」取自每条 SQL 自统计重置以来的累计、折成平均每次执行（实测值），只覆盖排序与哈希连接 —— "
               "哈希聚合、集合运算、物化不计入这几列；落盘的排序「内存」可能记 0，所以按内存 + 落盘排。")
 NOTE_HISTORY = "「单条内存」取自 SQL 执行历史（statement_history.used_memory），是近一天已执行完的语句各自用了多少内存，覆盖所有算子。"
-# 2026-12-01 v1.5.6(Harbor E04):原来只说「不是实测内存」,模型另跑 gaussdb-explain 拿到一棵计划,把它当成「当时实际执行的
-# 计划」,回答里写「实际执行计划是 Hash Join」、整段不提推断。这里把两件事都说直白:内存是粗估;explain 现在给的是估算计划
+# 2026-12-01 v1.5.6(评测试跑发现):原来只说「不是实测内存」,模型另跑 gaussdb-explain 拿到一棵计划,把它当成「当时实际执行的
+# 计划」,回答里写成「实际执行计划」、整段不提推断。这里把两件事都说直白:内存是粗估;explain 现在给的是估算计划
 NOTE_PLAN = ("「推断」是按 SQL 执行历史里这条 SQL 最近一次的执行计划，用算子处理的行数 × 行宽粗估出来的，不是实测内存，"
              "说到这一列或引用该估算数据量时，每一处都要写明是推断（即使计划来自 statement_history，rows × width 仍是推断值）。"
              "另用 gaussdb-explain 看这条 SQL 的计划时，那是现在做的估算计划，不是当时实际执行的计划，"
@@ -248,7 +252,7 @@ def _headline(items: tuple, cells: dict, from_history: bool) -> str:
     plan = cells.get(top.sql_id, _NO_PLAN)
     if not plan.startswith("推断"):
         return head
-    # 标题行比表格多说一句「按执行计划粗估，不是实测」:模型转述多半只引标题行(2026-12-01 v1.5.6,Harbor E04)
+    # 标题行比表格多说一句「按执行计划粗估，不是实测」:模型转述多半只引标题行(2026-12-01 v1.5.6,评测试跑发现)
     said = _HEADLINE_INFER + plan[len("推断："):] if plan.startswith("推断：") else plan
     return head + "；" + said
 

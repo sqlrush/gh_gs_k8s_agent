@@ -6,7 +6,7 @@
 # 变长字段的实际分布 —— 所以判定阈值要宽,呈现时要写明是估算。
 #
 # **`relpages` / `reltuples` 来自最后一次 ANALYZE/VACUUM,可能严重陈旧 ——
-# 这正是必须同时取真实大小的原因。** og5 实测:`statement_history` 的
+# 这正是必须同时取真实大小的原因。** openGauss 5.0.3 实测:`statement_history` 的
 # relpages=428232,而 pg_relation_size 换算只有 14 页(表被清空过但没重新 analyze)。
 # 拿陈旧的 reltuples 去估算,会算出一个天文数字的"膨胀率",而那完全是假的。
 # 判定侧必须先比 relpages 与 real_pages:差得过多就**拒绝估算**并说明统计已陈旧,

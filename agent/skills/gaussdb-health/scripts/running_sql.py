@@ -1,13 +1,13 @@
 """执行中、还没结束的长 SQL —— 慢 SQL 维度的另一半。
 
-**为什么要有这一项(故障演练 S1,2026-10-24):** 一条相关子查询在 og5 上跑了 1123 秒、
+**为什么要有这一项(故障演练 S1,2026-10-24):** 一条相关子查询在 openGauss 5.0.3 上跑了 1123 秒、
 一次没跑完,health 一句没提。慢 SQL 维度读的 dbe_perf.statement **只记已完成的执行**,
 还在跑的语句在那里一行都没有 —— 而「现在有条 SQL 跑了二十分钟还没完」恰恰是用户问
 「库为什么卡」时最想知道的。
 
 **取数复用 health.long_xact,不加白名单脚本。** 那条本来就列出所有 active / 空闲事务中的
 客户端会话;active 行的 state_age_s(now − state_change)就是这条语句已经执行了多久 ——
-openGauss 在语句开始时同时刷新 query_start 与 state_change(og5 上逐秒核对过,两者相同)。
+openGauss 在语句开始时同时刷新 query_start 与 state_change(openGauss 5.0.3 上逐秒核对过,两者相同)。
 
 **等锁的语句不算进来,只点数。** 它们的耗时花在等锁上(pg_stat_activity.waiting),
 该看锁阻塞链(gaussdb-lockwait 会报 LOCK_WAIT_*),把它们报成「执行中的慢 SQL」会把人导去调 SQL。
@@ -17,6 +17,10 @@ openGauss 在语句开始时同时刷新 query_start 与 state_change(og5 上逐
 所以取回的最后一行事务时长还没过阈值时,截掉的那些不可能过阈值;过了,就可能漏,要明说。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 import dataclasses
 from typing import Sequence, Tuple
@@ -75,7 +79,7 @@ def judge(rows: Sequence, th: Thresholds, top: int, fetched_cap: int) -> Running
     """health.long_xact 的行 → 执行中长 SQL 的发现与一句标题。纯函数。"""
     floor = th.running_sql_notice
     long_rows = [r for r in rows if r.get("state") == "active" and _secs(r, "state_age_s") >= floor]
-    # 老白名单(行方还没重导)没有 waiting 列:当作没在等锁,照常判
+    # 老白名单(本行还没重导)没有 waiting 列:当作没在等锁,照常判
     waiting = [r for r in long_rows if as_bool(r.get("waiting", ""))]
     executing = [r for r in long_rows if not as_bool(r.get("waiting", ""))]
     screening = syssql.screen(executing, sql_id=lambda r: "pid %s" % r.get("pid"),

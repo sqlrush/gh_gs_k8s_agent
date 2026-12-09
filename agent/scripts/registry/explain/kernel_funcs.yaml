@@ -1,7 +1,7 @@
 # 探测目标内核有没有 GaussDB 私有函数(gs_get_explain / gs_get_kernel_info)。
 #
 # 一次往返同时带回 version():「该有而没有」只对 GaussDB 成立(openGauss 从来没有这两个函数,
-# og5 5.0.3 / og7 7.0.0 实测),调用方(common/kernel_funcs.py)据 version 决定要不要给中文说明。
+# openGauss 5.0.3 / openGauss 7.0.0 实测),调用方(common/kernel_funcs.py)据 version 决定要不要给中文说明。
 # 行形为 item / detail:
 #   item = 'version'                  detail = version() 原文
 #   item = 'func:gs_get_explain'      detail = pg_get_function_arguments(),如 'integer'

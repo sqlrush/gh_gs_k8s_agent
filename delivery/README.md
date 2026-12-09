@@ -57,3 +57,14 @@ python3 delivery/transform.py --ref agent-v1.4.7 --package kbimport --out /tmp/k
 ```bash
 python3 -m pytest -q -p no:cacheprovider delivery/tests     # 在仓库根跑(用根 pytest.ini)
 ```
+
+发版或代码冻结前,再用 `worktree_audit.py` 按 git 的增删逐个看去向(进哪个包的哪个位置、不交付、不在交付范围),
+漏登记的 common 文件、删了还留在清单里的登记、没进任何包的新技能直接报错(退出 1):
+
+```bash
+python3 delivery/worktree_audit.py --base agent-v1.6.0 --require-tracked && python3 -m pytest -q -p no:cacheprovider delivery/tests
+```
+
+不带 `--base` 时对比 HEAD(未跟踪 + 未提交的增删改名)。`--require-tracked`:会进交付包或 runtime 镜像
+(`agent/`、`docker/opencode-plugins/`)却还没进 git 的文件也算错误 —— 转化脚本按标签 `git archive`、正式镜像按标签构建,
+漏提交的文件两边都带不上;插件缺一个被 import 的文件时 opencode 整个插件不加载,也不留日志。

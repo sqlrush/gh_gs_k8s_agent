@@ -4,7 +4,7 @@
 # 只写「从新清单推不出来」的东西。新配置项的默认值在 k8s/base 的 ConfigMap 里,发版台按「集群现值 + 新清单默认值」迁移;
 # 新的网络策略、kbstd 安装 Job 也都在新清单里,渲染时自然带上。这里写的是:
 #   mixed_with   新版本能与哪些旧版本同时在线(网关新、池子槽位旧的那段时间)→ 池子按槽位在线替换;不在里面的按 Pod 整体替换
-#   required     必须由行方填写、没有可用默认值的新配置项(没填发版台在开跑前拦下)
+#   required     必须由本行填写、没有可用默认值的新配置项(没填发版台在开跑前拦下)
 #   steps        新清单表达不了的特有动作:rebuild_kb_import(删 role=kb-import 的 Deployment,NAS 不动)
 #   whitelist    本版本给白名单团队的增量文件(核对按全量,这里只用来告诉运维该交哪个文件)
 #   notes        给运维看的提醒(不自动做的事)
@@ -12,6 +12,32 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.6.1
+    mixed_with: [agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变
+    required: []                  # 没有新配置项
+    steps: [rebuild_kb_import]    # 导入镜像里的公共代码(证据门、预算)随诊断技能包一起更新
+    whitelist: [scripts-delta-20261208.sql]   # 新增 4、更新 3,共 159 条
+    notes:
+      - "白名单导 scripts-delta-20261208.sql(新增 4 条、更新 3 条,共 159 条);拿不准导到了哪一份,直接执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "诊断技能包更新(证据门新增「潜在根因」出口、回答模板与根提示词改写),换包或升级后新开对话"
+      - "响应时限按问题分两类:分析类(变慢根因、慢 SQL 优化等要多轮推理的)180 秒内,搜索类(版本、主备、账号、规范查询等有标准答案的)仍是 60 秒内;子代理分支时限 25 秒放宽到 60 秒"
+      - "白名单证据不足以确证时,回答可给 1–3 个潜在根因(各有本次实测依据并写明还差什么证据),可附 P0/P1 处置;连实测依据都没有时仍答「还不能确定根因」"
+      - "vacuum 报告的死元组、膨胀估算没切到业务库时会写明原因;原因是白名单 vacuum.bloat_estimate 没声明 dbName 时,请中间件执行交付目录里的 scripts-align.sql(第一部分整段执行)"
+      - "首轮发现不止一条独立线索的分析类复合题(如锁阻塞与另一条查询变慢同时存在),本轮时限自动从 180 秒延长到 300 秒(260 秒截止取证),不再问用户;深挖档仍须用户同意"
+      - "诊断轮到截止线仍没提交判断时,改交一份结论未定的答复:写明截止前已查到的事实、还缺的证据和下一步,仍守住 180 / 300 秒上限;同时减少触发上下文压缩的大块内容。这两项在 runtime 镜像的插件里,只在 K8s 容器版和鲲鹏 / Fuyao 沙箱模式生效,技能包里不带"
+      - "新增 diagnose.py record:由它执行白名单只读技能,把输出转成带编号的实测记进本轮台账,数字一律取自技能输出;本版只放行 gaussdb-health、gaussdb-memanalyze、gaussdb-topsql(须带 --from/--to)"
+      - "白名单新增的 4 条补齐复制延迟分段、历史活跃会话走势、表级事务号年龄、库级 / 用户级参数覆盖;没导增量时用到它们的地方单独标「白名单没对齐」,报告其余部分照常输出"
+      - "线程池模式下健康检查的占比改为活跃会话数 ÷ 池大小,不再把会话数多误报成线程池用满;参数检查不再把 max_connections 大于池大小报成配置矛盾"
+      - "修正几处技能输出:报错退出、把读盘说成等锁、没有依据时断言计划没变、首诊漏掉正在执行的 IO 大语句、数字少算与结论重复(见 v1.6.1 修改说明 3.8)"
+      - "只给时段的首诊会自动选覆盖所问时段的快照对,快照判不出拐点时按 ASP 每分钟活跃会话定拐点;首诊起止时间和 DateTime 类型参数只写到分钟时自动补秒"
+      - "首诊补三类候选:备库上问复制延迟不再误判数据库正常并引导到主库找写入大户;仍在执行的 IO 大语句取运行态计划记进台账并给需人工执行的取消;问 CPU 时按 CPU 时间挑语句"
+      - "问题发生在过去某个时段时,首诊把题述里的「多久之前」换算成时段,自取那段时间的分钟级活跃会话、WDR 增量和内存峰值;memanalyze history 可按 --from/--to/--around 回看时段;证据不足时首诊按现象给出可直接执行的 record 命令"
+      - "没有对比窗口时累计 Top SQL 第一名只作背景,不再当成此刻的实测;判数据库侧正常时只引用此刻或所问时段的实测,没有就改交结论未定"
+      - "Top SQL 新增 --by cpu(只算 CPU 时间),问 CPU 不再按含数据 IO 的自身耗时排;时段榜窗口退回或有增量未知时在表格上方醒目提示并给出建议窗口"
+      - "镜像构建和冒烟时自动核对 opencode 插件能否全部加载,加载失败直接报错,不再静默失效;发版构建日志里应有一行「插件加载核对通过」"
+      - "交付物里的旧称呼统一改为「本行」,清掉测试库的内部实例代号与内部路径;发版前在仓库根运行 python3 agent/tools/wording_scan.py 核对(有命中时退出码 1)"
+      - "产品镜像不再带中间件模拟器代码和开发工具目录(agent/grmp_middleware、agent/tools 等,运行时本来就不用);构建时由 .dockerignore 排除"
+      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-6-1 / gsdb-import-v1-6-1"
   - version: agent-v1.6.0
     mixed_with: [agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变
     required: []                  # GSDB_FANOUT_MAX / GSDB_TRIAGE_CONCURRENCY 均可选,有默认值
@@ -131,7 +157,7 @@ versions:
     whitelist: [scripts-delta-20261112.sql]
     notes:
       - "(按需)换过根规范的,用本版本的离线包重做 rootspec-overlay.sh 再推内网仓库(版本说明 v1.4.5「根规范模板替换」)"
-      - "导入白名单前可用 agent/tools/compare_whitelist.py 核对行方现有白名单,按它给出的顺序导增量;8 条两段 SQL 的旧脚本可保留"
+      - "导入白名单前可用 agent/tools/compare_whitelist.py 核对本行现有白名单,按它给出的顺序导增量;8 条两段 SQL 的旧脚本可保留"
   - version: agent-v1.4.12
     mixed_with: [agent-v1.4.11, agent-v1.4.10]  # 网关没改;会话文件格式不变,槽位换到哪版用哪版
     required: []
@@ -139,7 +165,7 @@ versions:
     whitelist: []                 # 脚本与 v1.4.11 相同;从 v1.4.10 升级时 20261111 由 v1.4.11 那条带上
     notes:
       - "(按需)换过根规范的,用本版本的离线包重做 rootspec-overlay.sh 再推内网仓库(版本说明 v1.4.5「根规范模板替换」)"
-      - "行方白名单没导入 scripts-delta-20261111.sql 时本版也不报错(取数在 postgres);要切到业务库仍须导入并确认登录「已直连」"
+      - "本行白名单没导入 scripts-delta-20261111.sql 时本版也不报错(取数在 postgres);要切到业务库仍须导入并确认登录「已直连」"
   - version: agent-v1.4.11
     mixed_with: [agent-v1.4.10]  # 网关没改;切库与登录改动跟着用户镜像走,槽位换到哪版用哪版(白名单没导本版增量时不切库)
     required: []
@@ -147,7 +173,7 @@ versions:
     whitelist: [scripts-delta-20261111.sql]
     notes:
       - "(按需)换过根规范的,用本版本的离线包重做 rootspec-overlay.sh 再推内网仓库(版本说明 v1.4.5「根规范模板替换」)"
-      - "切到业务库要行方中间件支持 dbName、并导入 scripts-delta-20261111.sql;导入后用 --database <业务库> 登录看到「已直连」即生效"
+      - "切到业务库要本行中间件支持 dbName、并导入 scripts-delta-20261111.sql;导入后用 --database <业务库> 登录看到「已直连」即生效"
   - version: agent-v1.4.10
     mixed_with: [agent-v1.4.9, agent-v1.4.8]  # 网关没改;技能修复与自检跟着镜像走,槽位换到哪版用哪版(新脚本没导时按旧口径降级)
     required: []
@@ -202,7 +228,7 @@ versions:
     steps: []
     whitelist: [scripts-delta-20261030.sql]
     notes:
-      - "(按需,由行方 DBA 决定)给中间件执行账号授 ADM_SOURCE 读权限:GRANT SELECT ON pg_catalog.adm_source TO <执行账号>;"
+      - "(按需,由本行 DBA 决定)给中间件执行账号授 ADM_SOURCE 读权限:GRANT SELECT ON pg_catalog.adm_source TO <执行账号>;"
   - version: agent-v1.4.2
     mixed_with: []
     required: []

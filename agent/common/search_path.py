@@ -6,8 +6,8 @@
 
 两条路:
   · 白名单模板(中间件与直连都走这条):把 SQL 里不带 schema 的表名按 schema 补全,再用单语句模板取计划。
-    原先先发一条两语句探测、能跑就用「SET search_path …; EXPLAIN …」模板 —— 行方中间件拦截一条脚本里的两段 SQL
-    (2026-11-12 现场),探测每次对话都撞一次拦截,那 8 条两语句脚本在行方永远跑不成,v1.4.13 起不再交付。
+    原先先发一条两语句探测、能跑就用「SET search_path …; EXPLAIN …」模板 —— 本行中间件拦截一条脚本里的两段 SQL
+    (2026-11-12 现场),探测每次对话都撞一次拦截,那 8 条两语句脚本在本行永远跑不成,v1.4.13 起不再交付。
   · 直连原始会话:直接在会话上 SET search_path,后面的 EXPLAIN 与 hypopg 都受益(set_search_path)。
 
 schema 名同时进 SET 语句的引号里:不是合法标识符一律不用——中间件是文本替换,这里就是注入面。
@@ -56,7 +56,7 @@ _QUOTED_RE = re.compile(r'^"([^"]*)"$')
 
 
 def business_path(text: Any) -> str:
-    """SQL 历史里记的搜索路径 → 能用来找业务表的那几段(2026-11-06 行方:技能不要做跨 schema 的限制)。
+    """SQL 历史里记的搜索路径 → 能用来找业务表的那几段(2026-11-06 本行:技能不要做跨 schema 的限制)。
 
     statement_history.schema_name 记的是业务会话的搜索路径原文,默认就是 `"$user",public`。原先整串按「带引号、
     不合法」拒掉、一段都不切,业务表就找不到。这里:`"$user"` 去掉(它指的是业务账号自己,换成中间件执行账号
@@ -141,7 +141,7 @@ def explain_plan(runner, base_script: str, sql: str, schema: str) -> Tuple[str, 
         return (_join(runner.run(base_script, {"sql": sql})), "",
                 "%s,未切换 search_path;表名不带 schema 时 EXPLAIN 可能报对象不存在" % _invalid_reason(schema, bad))
     path = ", ".join(segs)
-    # 不切 search_path(行方中间件拦截两段 SQL):先把 SQL 里不带 schema 的表名补全再走单语句模板——
+    # 不切 search_path(本行中间件拦截两段 SQL):先把 SQL 里不带 schema 的表名补全再走单语句模板——
     # 不依赖执行器、不依赖 DBA;补全后解析到同一张表,计划与原 SQL 等价。没有可补的才原样退回。
     # 路径有多段时按第一段补(业务表绝大多数在第一段,public 垫底),说明里如实写这个前提。
     from common import sqlqualify           # 延迟导入:sqlqualify 反过来引用本模块的 valid_schema
@@ -152,7 +152,7 @@ def explain_plan(runner, base_script: str, sql: str, schema: str) -> Tuple[str, 
         rows = runner.run(base_script, {"sql": qualified if changed else sql})
     except Exception as exc:               # noqa: BLE001
         if changed:
-            # 补全出来的 SQL 执行失败:先用原 SQL 再试一次 —— 补全规则漏了某种语法时(2026-11-08 行方报告 Bug 1 那类),
+            # 补全出来的 SQL 执行失败:先用原 SQL 再试一次 —— 补全规则漏了某种语法时(2026-11-08 本行报告 Bug 1 那类),
             # 原 SQL 往往本来就能执行(表在执行账号的 search_path 里),不该因为这一步把整条调优搞挂
             try:
                 rows = runner.run(base_script, {"sql": sql})
@@ -174,7 +174,7 @@ def explain_plan(runner, base_script: str, sql: str, schema: str) -> Tuple[str, 
 
 def qualified_note(schema: str, changed) -> str:
     """补全表名后取计划时的说明:补了哪些名字、计划等价。不再给 DBA 改执行账号 search_path 的命令 ——
-    生产环境权限与配置固定(2026-11-12 行方),能调的只有发出去的 SQL。
+    生产环境权限与配置固定(2026-11-12 本行),能调的只有发出去的 SQL。
 
     schema 是搜索路径时按第一段补全:只有表确实在第一段下才与原 SQL 等价,这个前提要写出来,不笼统说「等价」。
     """

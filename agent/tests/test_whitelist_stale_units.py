@@ -87,6 +87,10 @@ def test_java_object_columns_are_found_by_value():
     (stale.Finding("memanalyze.sql_sort_hash", stale.MISSING), "scripts-delta-20261201.sql"),
     (stale.Finding("env.version_probe", stale.MISSING), "scripts-delta-20261204.sql"),
     (stale.Finding("emergency.snapshot_capture", stale.MISSING), "scripts-delta-20261204.sql"),
+    (stale.Finding("env.top_tables", stale.MISSING), "scripts-delta-20261204.sql"),       # 新增它的那份
+    (stale.Finding("env.top_tables", stale.STALE), "scripts-delta-20261208.sql"),         # 最近一次更新它的那份
+    (stale.Finding("vacuum.table_freeze_age", stale.MISSING), "scripts-delta-20261208.sql"),
+    (stale.Finding("health.replication", stale.STALE), "scripts-delta-20261208.sql"),
     (stale.Finding("no.such_script", stale.STALE), ""),
 ])
 def test_each_script_is_tied_to_the_delta_that_carries_it(finding, delta):

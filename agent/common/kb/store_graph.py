@@ -1,6 +1,6 @@
 """Neo4j —— 经 HTTP Query API(POST /db/<db>/query/v2)跑 Cypher,urllib 实现,零新依赖。
 
-图里只有行方专属、强类型、带出处的关系:节点标签 = kind,关系类型 = rel,
+图里只有本行专属、强类型、带出处的关系:节点标签 = kind,关系类型 = rel,
 关系属性 confidence / status / source / case_id / valid_from / valid_to。**没有共现边。**
 进「本行处置路径」的边必须 status = accepted 且 confidence ≥ 1.0(见 confirmed())。
 边的身份是 (src, rel, dst, source):同一条因果由两份材料各自佐证时是两条边,
@@ -334,6 +334,6 @@ class GraphStore:
         out["edges.confirmed"] = sum(v for k, v in out.items() if k.endswith(".confirmed"))
         if legacy:
             # 旧版索引写的边不带 status,一律不进路径;状态行据此提示「重建索引后恢复」,
-            # 否则路径小节突然全是「无」,看起来像行方没有先例。
+            # 否则路径小节突然全是「无」,看起来像本行没有先例。
             out["edges.no_status"] = legacy
         return out

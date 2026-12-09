@@ -1,4 +1,15 @@
 # 按库、账号、应用名、客户端地址与状态汇总连接分布,识别接入应用画像。在 postgres 库执行。只读。
+#
+# 连接建立时间与空闲时长(v1.6.1 加列,原有列不变):
+#   oldest_conn_sec  这一组里最早建立的那条连接已连了多久(clock_timestamp() − min(backend_start),秒)
+#   newest_conn_sec  这一组里最晚建立的那条连接已连了多久(clock_timestamp() − max(backend_start),秒)
+#   max_idle_sec     这一组里 state = 'idle' 的会话自进入空闲以来最长多久(clock_timestamp() − state_change,秒);
+#                    分组本身按状态分,只有 idle 那一组有值,其余组是 0
+# 为什么要:应用经负载均衡转换后都是同一个客户端地址、又没开 session_timeout 时,只看连接数分不出是长连接 / 连接池
+# (连接建立得早、长时间空闲)还是连接风暴(连接都是刚建立的)。时间差的算法、输出形态与 max_xact_sec 一致:
+# clock_timestamp() 相减取秒、::bigint、空值折成 0。clock_timestamp() 在 A / M 兼容下都返回 timestamptz
+# (见 vacuum.dead_tuples 头注释);本脚本在 postgres 库执行。
+# 旧白名单(没导本版增量)取回的行没有这三列:登录环境档案(common/env_profile/apps.py)按「旧正文」降级说明。
 name: env.app_connections
 description: 按库、账号、应用名、客户端地址与状态汇总当前连接分布
 readonly: true
@@ -13,7 +24,11 @@ sql: |
          COALESCE(host(client_addr), 'local') AS client_ip,
          COALESCE(state::text, 'unknown') AS state,
          count(*)::bigint AS conn_cnt,
-         COALESCE(max(EXTRACT(EPOCH FROM (clock_timestamp() - xact_start)))::bigint, 0) AS max_xact_sec
+         COALESCE(max(EXTRACT(EPOCH FROM (clock_timestamp() - xact_start)))::bigint, 0) AS max_xact_sec,
+         COALESCE(max(EXTRACT(EPOCH FROM (clock_timestamp() - backend_start)))::bigint, 0) AS oldest_conn_sec,
+         COALESCE(min(EXTRACT(EPOCH FROM (clock_timestamp() - backend_start)))::bigint, 0) AS newest_conn_sec,
+         COALESCE(max(CASE WHEN state = 'idle'
+                           THEN EXTRACT(EPOCH FROM (clock_timestamp() - state_change)) END)::bigint, 0) AS max_idle_sec
     FROM pg_stat_activity
    WHERE pid <> pg_backend_pid()
    GROUP BY 1, 2, 3, 4, 5

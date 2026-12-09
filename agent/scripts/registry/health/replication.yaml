@@ -1,11 +1,55 @@
 # SQL 取自 common/sql.py 的 skill_health_010。
 # **改动：COALESCE(client_addr::text,'') 加了别名 client_addr。**
 # 原来列名是 coalesce，虽不重名但作为 JSON 键无意义。
+#
+# **分段位置(v1.6.1)。** 原来只有 lag_bytes = 已发送 − 已回放:不含「主库写了还没发」那一段,也拆不出
+# 卡在网络、备机落盘还是回放 —— 备库上报表查询挡住回放(主库只看到一个很大的 lag_bytes)和同步备落盘慢拖住提交,
+# 在报告里长得一样。现在补上主库当前写入位置、每个备库的已发送 / 已写入 / 已落盘 / 已回放位置,以及四段差值:
+#   send_lag_bytes   发送段 = 主库当前 − 已发送   (主库写了、还没发出去:发送进程或网络发送受阻)
+#   write_lag_bytes  写入段 = 已发送 − 已写入     (在网络上、或备库还没写入)
+#   flush_lag_bytes  落盘段 = 已写入 − 已落盘     (备库写了、还没刷盘:备库磁盘慢)
+#   replay_lag_bytes 回放段 = 已落盘 − 已回放     (备库落盘了、还没回放:回放慢或被备库上的查询挡住)
+# 原有五列的名字与语义不变(lag_bytes 仍是 已发送 − 已回放),只在后面加列;技能读不到新列(旧白名单)时退回 lag_bytes。
+#
+# **写入段要再拆一刀:已接收(received_lsn / net_lag_bytes)。** openGauss 备库的接收线程先把数据收进内存缓冲
+# (已接收),再由写线程写文件并立即 fsync,写完同时推进「已写入」和「已落盘」(walrcvwriter.cpp:
+# writePtr = flushPtr = recptr)。所以主库视角的「落盘段」通常是 0,备机磁盘慢积压在「写入段」里,和网络在途混在一起。
+# pg_stat_replication 视图没有已接收这一列,它在视图底下的 pg_stat_get_wal_senders() 里(receiver_received_location,
+# 同样为 0 时以已发送代替;GaussDB 25.1.32 集中式版产品文档「统计信息函数」的 pg_stat_get_wal_senders() 返回字段表
+# 列有 receiver_received_location text「备节点接收位置」与 pid bigint)。按 pid 左连接取这一列:
+#   net_lag_bytes    网络段 = 已发送 − 已接收     (在网络上);写入段 − 网络段 = 备库收到了、还没写盘
+# 网络段的两个位置都取自同一次 pg_stat_get_wal_senders() 调用,不和视图那次调用的位置混着减。
+# 左连接取不到(两次调用之间 walsender 换了 pid)时这两列为 NULL,技能把写入段当作「网络或备机写盘,分不开」。
+#
+# 出处(openGauss 源码 system_views.sql / builtin_funcs.ini / walsender.cpp):pg_stat_replication 定义在
+# pg_stat_get_activity(NULL) 与 pg_stat_get_wal_senders() 之上(两边 pid 都是 int8),四个位置列都是 text,
+# 由 pg_stat_get_wal_senders() 按「%X/%X」格式化,为 0 时以已发送位置代替 —— 不会出现解析不了的值。
+# 详细位置只有 sysadmin / monadmin(或运维模式下的 opradmin)看得到,其余账号为 NULL(差值也为 NULL)。
+# pg_xlog_location_diff(text, text) 返回 numeric;新加的差值列不转 bigint(同 health.wal_slots 的教训)。
+#
+# **备库上不报错。** pg_current_xlog_location() 在恢复中直接报错(见 health.xlog_position);级联备库的
+# pg_stat_replication 有行,不加判断整条脚本就失败。所以主库位置写成 CASE WHEN pg_is_in_recovery() 取 NULL:
+# 两个函数都是 volatile,不会在计划阶段被提前求值,CASE 在执行时才走分支。备库上 primary_lsn 与发送段为 NULL。
+# 主库位置放在只有一行的子查询里,所有备库与同一个位置比较。
 name: health.replication
-description: 主备复制状态与延迟
+description: 主备复制状态与延迟（含主库当前位置与发送/写入/落盘/回放分段）
 sql: |
-  SELECT application_name,
-         COALESCE(client_addr::text,'') AS client_addr,
-         state, sync_state,
-         pg_xlog_location_diff(sender_sent_location, receiver_replay_location)::bigint AS lag_bytes
-  FROM pg_stat_replication;
+  SELECT r.application_name,
+         COALESCE(r.client_addr::text,'') AS client_addr,
+         r.state, r.sync_state,
+         pg_xlog_location_diff(r.sender_sent_location, r.receiver_replay_location)::bigint AS lag_bytes,
+         p.primary_lsn,
+         r.sender_sent_location     AS sent_lsn,
+         r.receiver_write_location  AS write_lsn,
+         r.receiver_flush_location  AS flush_lsn,
+         r.receiver_replay_location AS replay_lsn,
+         pg_xlog_location_diff(p.primary_lsn, r.sender_sent_location)                AS send_lag_bytes,
+         pg_xlog_location_diff(r.sender_sent_location, r.receiver_write_location)    AS write_lag_bytes,
+         pg_xlog_location_diff(r.receiver_write_location, r.receiver_flush_location) AS flush_lag_bytes,
+         pg_xlog_location_diff(r.receiver_flush_location, r.receiver_replay_location) AS replay_lag_bytes,
+         w.receiver_received_location AS received_lsn,
+         pg_xlog_location_diff(w.sender_sent_location, w.receiver_received_location) AS net_lag_bytes
+  FROM pg_stat_replication r
+       CROSS JOIN (SELECT CASE WHEN pg_is_in_recovery() THEN NULL
+                               ELSE pg_current_xlog_location()::text END AS primary_lsn) p
+       LEFT JOIN pg_stat_get_wal_senders() w ON w.pid = r.pid;

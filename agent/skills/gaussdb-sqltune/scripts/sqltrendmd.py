@@ -4,13 +4,17 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import dataclasses
 import datetime as _dt
 from typing import List
 
 import render
-from sqltrend import (CORRELATE_HOURS, JUMP_MIN_MS, JUMP_RATIO, PLAN_MAX, TREND_DAYS, HourPoint, TrendReport,
-                   HOUR_FMT)
+from sqltrend import (CORRELATE_HOURS, JUMP_MIN_MS, JUMP_RATIO, MIN_BASELINE_POINTS, PLAN_MAX, TREND_DAYS, HourPoint,
+                   TrendReport, HOUR_FMT, judged_any, no_record_before_jump, unjudged_hours)
 
 _AROUND = 3          # 突然变慢那一小时前后各列几小时
 
@@ -44,6 +48,20 @@ def _avg(points: List[HourPoint]) -> float:
     return sum(p.total_ms for p in points) / calls if calls else 0.0
 
 
+def _no_jump_line(r: TrendReport) -> str:
+    """没找到突然变慢时怎么说:基线够数才说「没有」;执行太稀或刚开始执行(此前 24 小时点数不够)就说判不了。"""
+    if not judged_any(r.points):
+        return "- 执行太稀或刚开始执行(此前 24 小时不足 %d 个点),判不了突然变慢;前后对比请看本节的平均耗时与逐日表。\n" % (
+            MIN_BASELINE_POINTS)
+    out = "- 近 %d 天没有突然变慢的小时(判定:某小时平均 ≥ 此前 24 小时中位数的 %.0f 倍且 ≥ %.0f ms)。\n" % (
+        TREND_DAYS, JUMP_RATIO, JUMP_MIN_MS)
+    gaps = unjudged_hours(r.points)
+    if gaps:
+        out += "- 另有 %d 个小时此前 24 小时不足 %d 个点,判不了突然变慢(最近的是 %s)。\n" % (
+            len(gaps), MIN_BASELINE_POINTS, gaps[-1])
+    return out
+
+
 def trend_section(r: TrendReport) -> str:
     out = "## Trend\n\n"
     if not r.points:
@@ -61,8 +79,7 @@ def trend_section(r: TrendReport) -> str:
         out += "- **突然变慢**:%s 这一小时平均 %s,是此前 24 小时中位数 %s 的 %.1f 倍。\n" % (
             r.jump.hour, _ms(r.jump.avg_ms), _ms(r.jump.baseline_ms), r.jump.ratio)
     else:
-        out += "- 近 %d 天没有突然变慢的小时(判定:某小时平均 ≥ 此前 24 小时中位数的 %.0f 倍且 ≥ %.0f ms)。\n" % (
-            TREND_DAYS, JUMP_RATIO, JUMP_MIN_MS)
+        out += _no_jump_line(r)
     if r.resets:
         out += "- 计数器在 %s 前后被清零(实例重启或统计重置),跨清零的那一段不计。\n" % "、".join(r.resets)
     days: dict = {}
@@ -87,6 +104,27 @@ def _plan_block(plan: str) -> str:
     return render.code_block("", body)
 
 
+def _plan_verdict(r: TrendReport) -> str:
+    """计划变没变的结论。有得比才下结论:变慢之前一次都没记下、或只记下一个小时,都不说「计划没变」。"""
+    if no_record_before_jump(r):
+        return ("- 突然变慢(%s)之前没有记下的执行(单次耗时没到记录门槛,或早于执行历史的保留期),"
+                "记下的 %d 个小时都在变慢之后,**无法比对变慢前后的计划**,不能据此说计划没变。"
+                "变慢前后的对比请看上面 Trend 里每小时快照的平均耗时;计划可对照现在的估算计划"
+                "与近期的对象变更(索引增删、统计信息)。\n" % (r.jump.hour, len(r.history)))
+    out = ""
+    if not r.changes and len(r.history) < 2:
+        out += "- 近 %d 天只记下了 1 个小时的执行,没有另一份计划可比,看不出计划变没变。\n" % TREND_DAYS
+    elif not r.changes:
+        out += "- 近 %d 天记下的 %d 个小时里,执行计划没有变过(节点结构一致)。\n" % (TREND_DAYS, len(r.history))
+    if r.jump:
+        hit = [c for c in r.changes if abs((_t(c.hour) - _t(r.jump.hour)).total_seconds()) <= CORRELATE_HOURS * 3600]
+        if hit:
+            out += "- **突然变慢的时间(%s)与执行计划变化(%s)吻合**,计划变化是首要怀疑对象。\n" % (r.jump.hour, hit[0].hour)
+        elif any(h.hour == r.jump.hour for h in r.history) and not r.changes:
+            out += "- 突然变慢那一小时执行计划没有变,原因多半在计划之外(锁等待、数据量、资源争用)。\n"
+    return out
+
+
 def plan_section(r: TrendReport) -> str:
     out = "## Plan Changes\n\n"
     if not r.history:
@@ -95,14 +133,7 @@ def plan_section(r: TrendReport) -> str:
             "保留期由参数决定),每小时取最近一次。\n\n")
     slow = max(r.history, key=lambda h: h.max_ms)
     out += "- 记下的执行里最慢的一次在 %s 这一小时:%s。\n" % (slow.hour, _ms(slow.max_ms))
-    if not r.changes:
-        out += "- 近 %d 天记下的 %d 个小时里,执行计划没有变过(节点结构一致)。\n" % (TREND_DAYS, len(r.history))
-    if r.jump:
-        hit = [c for c in r.changes if abs((_t(c.hour) - _t(r.jump.hour)).total_seconds()) <= CORRELATE_HOURS * 3600]
-        if hit:
-            out += "- **突然变慢的时间(%s)与执行计划变化(%s)吻合**,计划变化是首要怀疑对象。\n" % (r.jump.hour, hit[0].hour)
-        elif any(h.hour == r.jump.hour for h in r.history) and not r.changes:
-            out += "- 突然变慢那一小时执行计划没有变,原因多半在计划之外(锁等待、数据量、资源争用)。\n"
+    out += _plan_verdict(r)
     for c in r.changes:
         out += "\n### %s 起执行计划变了(之前一份记于 %s)\n\n之前:\n\n%s\n之后:\n\n%s" % (
             c.hour, c.before_hour, _plan_block(c.before_plan), _plan_block(c.after_plan))

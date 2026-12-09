@@ -1,6 +1,10 @@
 """Small formatting helpers — port of internal/probe/wdr/util.go."""
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 
 def f2(v: float) -> str:
     return f"{v:.2f}"
@@ -11,7 +15,7 @@ def i64(v: int) -> str:
 
 
 def minutes_text(minutes) -> str:
-    """窗口时长:不到 1 分钟写「不足 1 分钟」(2026-12-01 v1.5.6,Harbor A12:11 秒的窗口显示成「时长 0 分钟」)。"""
+    """窗口时长:不到 1 分钟写「不足 1 分钟」(2026-12-01 v1.5.6,评测试跑发现:不到 1 分钟的窗口显示成「时长 0 分钟」)。"""
     try:
         m = int(minutes or 0)
     except (TypeError, ValueError):
@@ -27,7 +31,7 @@ def summarize_err(exc: Exception) -> str:
     """Make a degrade note: truncate the raw error, keep the Chinese hint whole.
 
     GRMP 路径的报错前缀(status / task_id)本来就长,一刀切在 160 字会把
-    「提示:…」切成半句——那段才是行方能照做的内容,不能截。
+    「提示:…」切成半句——那段才是本行能照做的内容,不能截。
     """
     head, sep, hint = str(exc).partition(HINT_MARK)
     if len(head) > ERR_HEAD_MAX:

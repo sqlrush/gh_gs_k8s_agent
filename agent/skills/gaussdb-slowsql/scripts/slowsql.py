@@ -104,7 +104,7 @@ FALLBACK_SQL_CHARS = 80                                          # topsql.top_sq
 def fetch_rows_via_top_sql(runner, threshold_ms: int, limit: int) -> list[tuple]:
     """慢 SQL 脚本执行失败时的退路:Top SQL 那条脚本按平均耗时取,在这里按阈值筛,摊成与 fetch_rows 相同的元组。
 
-    2026-11-08 行方:同一条 slowsql.slow_sql 在一台实例上正常、在另一台上中间件回 HTTP 400(原始报错被中间件吞掉,
+    2026-11-08 本行:同一条 slowsql.slow_sql 在一台实例上正常、在另一台上中间件回 HTTP 400(原始报错被中间件吞掉,
     原因待查)。两条脚本读的是同一个视图,只要 Top SQL 能跑,慢 SQL 就不该整个不可用。没有「开始时间」筛选 ——
     Top SQL 那条没有这个条件,报告里写明。
     """
@@ -141,7 +141,7 @@ def slow_sql_screened(runner, threshold_ms: int, limit: int, begin_time: str, ex
 
 
 def _screened(runner, fetched: list, limit: int, export: bool, include_system: bool, shown_chars: int):
-    """2026-10-22 行方要求:慢 SQL 定位排除 GaussDB 自己的系统 SQL(WDR 快照、监控采集、诊断工具查系统视图),
+    """2026-10-22 本行要求:慢 SQL 定位排除 GaussDB 自己的系统 SQL(WDR 快照、监控采集、诊断工具查系统视图),
     报告里写明排除了几条。include_system=True(--include-system)原样保留。"""
     if include_system:
         screening = syssql.keep_all(fetched)
@@ -156,7 +156,7 @@ def _summarize(rows: list[tuple], export: bool) -> list[StmtRow]:
     """排除之后的行 → 展示行;按需导出 CSV。
 
     展示条数就是 --limit(行在取数与排除系统 SQL 时已按它截好)。原先这里再按 min(…, 5) 截一刀:
-    --limit 大于 20 或带 --export 时报告只剩 5 条、CSV 却是全量(2026-11-08 行方报告 Bug 4,早期调试遗留)。
+    --limit 大于 20 或带 --export 时报告只剩 5 条、CSV 却是全量(2026-11-08 本行报告 Bug 4,早期调试遗留)。
     """
     shown = [StmtRow(r[0], r[1], as_int(r[2]), as_float(r[3]), as_float(r[4]), as_float(r[5]), as_int(r[6]))
              for r in rows]

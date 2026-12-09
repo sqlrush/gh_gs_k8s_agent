@@ -8,10 +8,10 @@
 > 一直走到浏览器里出健康检查大盘。输出都是那次的原样；`<...>` 是需要你换成自己的值的地方。
 > x86_64（amd64）与 ARM（arm64）两种架构的镜像都构建并验证过。验证记录见附录 C。
 >
-> **当前发布版本 `agent-v1.6.0`（2026-12-05）。** 第 2 章 `git checkout agent-v1.6.0` 后按本手册构建，`TAG` 就是 `agent-v1.6.0-oc1.18.27`；
+> **当前发布版本 `agent-v1.6.1`（2026-12-09）。** 第 2 章 `git checkout agent-v1.6.1` 后按本手册构建，`TAG` 就是 `agent-v1.6.1-oc1.18.27`；
 > 第 3 章的镜像验证输出按 v1.3.0 重跑（之后各版构建步骤相同；v1.3.2 起镜像里多了 sqlite-vec，导入镜像多了 pillow / pillow-heif；v1.4.2 起多了第 5 个镜像——标准知识库，不从源码构建，见 3.5）。**不想自己构建**的，直接拉已发布的镜像（两种架构）：
-> `ghcr.io/sqlrush/gaussdb-agent-{runtime,kb-import,gateway,frontend,kbstd}:agent-v1.6.0-oc1.18.27`，从第 4 章开始。
-> 部署前还要让**中间件团队导入诊断脚本白名单**（本版 155 条，见 1.3 与 5.0）。
+> `ghcr.io/sqlrush/gaussdb-agent-{runtime,kb-import,gateway,frontend,kbstd}:agent-v1.6.1-oc1.18.27`，从第 4 章开始。
+> 部署前还要让**中间件团队导入诊断脚本白名单**（本版 159 条，见 1.3 与 5.0）。
 
 | 你要做的 | 章节 | 大约用时 |
 |---|---|---|
@@ -33,7 +33,7 @@ flowchart LR
     subgraph BUILD["构建机 (docker buildx)"]
         B1["scripts/build-images.sh<br/>runtime · kb-import · gateway · frontend"]
     end
-    BUILD -->|docker push| REG["镜像仓库<br/>(贵方内网仓库 / Harbor 等)"]
+    BUILD -->|docker push| REG["镜像仓库<br/>(本行内网仓库 / Harbor 等)"]
     REG -->|节点拉镜像| K8S["Kubernetes 集群<br/>命名空间 gaussdb-agent"]
     KUBECTL["跳板机 kubectl<br/>k8s/ 清单"] -->|kubectl apply| K8S
 ```
@@ -123,7 +123,7 @@ flowchart TB
 | 中间件（GRMP）的 IP 与端口 | 中间件团队 | 5.5、5.6 |
 | 中间件要求签名时：Appkey 与 SM2 私钥 | 中间件团队 | 5.4、5.5 |
 | 第一个要开通的工号，及该工号的中间件令牌 | 中间件团队 | 5.9 |
-| **诊断脚本白名单已导入**（本版 155 条；从 v1.5.5 ~ v1.5.9 那 135 条升级的导增量 `scripts-delta-20261204.sql`，新增 20、更新 2；拿不准版本的直接用 `scripts-align.sql` 一步对齐） | 中间件团队 | 5.0 |
+| **诊断脚本白名单已导入**（本版 159 条；从 v1.6.0 那 155 条升级的导增量 `scripts-delta-20261208.sql`，新增 4、更新 3；拿不准版本的直接用 `scripts-align.sql` 一步对齐） | 中间件团队 | 5.0 |
 
 ---
 
@@ -141,7 +141,7 @@ git log --oneline -1
 > ```
 
 要构建某个发布版本，再执行 `git checkout <版本标签>`（`git tag` 列出全部标签）。不切就是最新的 `main`。
-交付给客户的版本请切到发布标签：
+交付给本行的版本请切到发布标签：
 
 ```bash
 git checkout agent-v1.4.3
@@ -167,7 +167,7 @@ TAG=$(git describe --tags --always)-oc1.18.27
 echo $TAG
 ```
 
-> 切在发布标签上时就是 `agent-v1.6.0-oc1.18.27`；不在标签上时形如 `agent-v1.4.3-2-g1a2b3c4-oc1.18.27`
+> 切在发布标签上时就是 `agent-v1.6.1-oc1.18.27`；不在标签上时形如 `agent-v1.4.3-2-g1a2b3c4-oc1.18.27`
 > （最近的发布标签 + 之后的提交数 + 提交号）。`oc1.18.27` 是镜像里的 opencode 版本。
 > 也可以自己定，例如 `TAG=v20261015-oc1.18.27`，只要后面一直用同一个值。
 
@@ -184,7 +184,7 @@ bash scripts/build-images.sh "$TAG"
 最后一行：
 
 ```
-built: gaussdb-agent-{runtime,kb-import,gateway,frontend}:agent-v1.6.0-oc1.18.27
+built: gaussdb-agent-{runtime,kb-import,gateway,frontend}:agent-v1.6.1-oc1.18.27
 ```
 
 验证时从零构建（不带缓存）用了 96 秒；网络慢时 5–10 分钟，主要花在下载上。
@@ -195,10 +195,10 @@ docker images | grep "gaussdb-agent.*$TAG"
 
 > 4 行：
 > ```
-> gaussdb-agent-frontend    agent-v1.6.0-oc1.18.27   78.4MB
-> gaussdb-agent-gateway     agent-v1.6.0-oc1.18.27   227MB
-> gaussdb-agent-kb-import   agent-v1.6.0-oc1.18.27   674MB
-> gaussdb-agent-runtime     agent-v1.6.0-oc1.18.27   674MB
+> gaussdb-agent-frontend    agent-v1.6.1-oc1.18.27   78.4MB
+> gaussdb-agent-gateway     agent-v1.6.1-oc1.18.27   227MB
+> gaussdb-agent-kb-import   agent-v1.6.1-oc1.18.27   674MB
+> gaussdb-agent-runtime     agent-v1.6.1-oc1.18.27   674MB
 > ```
 
 ### 3.2 这条命令做了什么
@@ -316,10 +316,11 @@ flowchart TD
 
 | 情况 | 用哪份 | 条数 |
 |---|---|---|
-| 第一次部署 | `scripts.sql`（全量） | 155 |
-| 已导入过 v1.5.5 ~ v1.5.9 那 135 条 | `scripts-delta-20261204.sql`（新增 20 条：16 条 `postgres` + 4 条 `appbusiness`；更新 5 条：`explain.plan_from_history`、`topsql.snap_statement`、`topsql.top_sql`、`wdr.plan_in_window`、`wdr.top_sql`）；也可直接用 `scripts-align.sql` 一步对齐 | 新增 20、更新 2 |
-| 已导入过 v1.5.4 那 133 条 | 先 `scripts-delta-20261201.sql`（新增 5、更新 2；第四部分列出本版不再使用的 `lockwait.asp_pairs` / `asp_sessions` / `asp_status`，停用语句默认注释掉，没登记过就不用管），再导 `scripts-delta-20261204.sql` | 对齐到 155 |
-| 拿不准导到了哪一份 | `scripts-align.sql`（第一部分整段执行，第二部分只补部署自检报缺的那几条） | 对齐到 155 |
+| 第一次部署 | `scripts.sql`（全量） | 159 |
+| 已导入过 v1.6.0 那 155 条 | `scripts-delta-20261208.sql`（新增 4 条：`health.standby_replay`、`diag.asp_app_series`、`config.db_role_settings`、`vacuum.table_freeze_age`；更新 3 条：`health.replication`、`env.app_connections`、`env.top_tables`）；也可直接用 `scripts-align.sql` 一步对齐 | 新增 4、更新 3 |
+| 已导入过 v1.5.5 ~ v1.5.9 那 135 条 | `scripts-delta-20261204.sql`（新增 20 条：16 条 `postgres` + 4 条 `appbusiness`；更新 5 条：`explain.plan_from_history`、`topsql.snap_statement`、`topsql.top_sql`、`wdr.plan_in_window`、`wdr.top_sql`），再导 `scripts-delta-20261208.sql`；也可直接用 `scripts-align.sql` 一步对齐 | 新增 20、更新 5，再按上一行 |
+| 已导入过 v1.5.4 那 133 条 | 先 `scripts-delta-20261201.sql`（新增 5、更新 2；第四部分列出本版不再使用的 `lockwait.asp_pairs` / `asp_sessions` / `asp_status`，停用语句默认注释掉，没登记过就不用管），再导 `scripts-delta-20261204.sql` 与 `scripts-delta-20261208.sql` | 对齐到 159 |
+| 拿不准导到了哪一份 | `scripts-align.sql`（第一部分整段执行，第二部分只补部署自检报缺的那几条） | 对齐到 159 |
 | 已导入过 128 条（v1.4.3 ~ v1.4.6） | `scripts-delta-20261105.sql`（带每条说明与导入后自检） | 新增 9、更新 2 |
 | 已导入过 126 条（v1.4.0 ~ v1.4.2） | 先 `scripts-delta-20261030.sql`，再 `scripts-delta-20261105.sql` | 新增 2，再按上一行 |
 | 已导入过 123 条（v1.3.1 / v1.3.2） | 先 `scripts-delta-20261024.sql`，再 `scripts-delta-20261026.sql`，再按上一行的两份 | 更新 12，新增 3，再按上一行 |
@@ -327,7 +328,7 @@ flowchart TD
 | 已导入过更早的 105 条 | 最先 `scripts-delta-20261018.sql`，再依次导上面五份 | 新增 13、更新 9，再按上两行 |
 
 文件在本仓库的 `docs/delivery/`（交付给行内的诊断技能包里在 `whitelist/`），逐条的用途、参数与 SQL 全文见同目录
-`白名单脚本清单.md`。导完用增量文件末尾的自检 SQL 核对：总数应为 155。
+`白名单脚本清单.md`。导完用增量文件末尾的自检 SQL 核对：总数应为 159。
 
 ### 5.1 清单指向镜像仓库
 
@@ -347,12 +348,12 @@ grep -rn "image:\|USER_IMAGE_REGISTRY:\|USER_IMAGE_TAG:" k8s/base/ | grep -v ":\
 
 > 6 行，地址都以你的 `REG` 开头、版本都是你的 `TAG`：
 > ```
-> k8s/base/configmap-gateway.yaml:12:  USER_IMAGE_TAG: "agent-v1.6.0-oc1.18.27"
+> k8s/base/configmap-gateway.yaml:12:  USER_IMAGE_TAG: "agent-v1.6.1-oc1.18.27"
 > k8s/base/configmap-gateway.yaml:16:  USER_IMAGE_REGISTRY: "<REG>"
-> k8s/base/frontend.yaml:25:          image: <REG>/gaussdb-agent-frontend:agent-v1.6.0-oc1.18.27
-> k8s/base/gateway.yaml:91:          image: <REG>/gaussdb-agent-gateway:agent-v1.6.0-oc1.18.27
-> k8s/base/kbstd-install.yaml:29:          image: <REG>/gaussdb-agent-kbstd:agent-v1.6.0-oc1.18.27
-> k8s/base/kbstd-install.yaml:41:          image: <REG>/gaussdb-agent-kb-import:agent-v1.6.0-oc1.18.27
+> k8s/base/frontend.yaml:25:          image: <REG>/gaussdb-agent-frontend:agent-v1.6.1-oc1.18.27
+> k8s/base/gateway.yaml:91:          image: <REG>/gaussdb-agent-gateway:agent-v1.6.1-oc1.18.27
+> k8s/base/kbstd-install.yaml:29:          image: <REG>/gaussdb-agent-kbstd:agent-v1.6.1-oc1.18.27
+> k8s/base/kbstd-install.yaml:41:          image: <REG>/gaussdb-agent-kb-import:agent-v1.6.1-oc1.18.27
 > ```
 > 后两行是标准知识库安装 Job（第 5.7 节知识库）：部署后它把官方文档集装进 NAS，用到标准知识库镜像与导入镜像。
 
@@ -574,7 +575,7 @@ kubectl -n gaussdb-agent exec deploy/kb-import-<管理员工号> -- sh -c '. /da
 > 导入容器要在运行（管理员登录进导入容器一次即可）。embedding 服务另行配置，见《部署手册》阶段 5；不配不影响诊断功能。
 
 **官方文档集随部署自动装上。** 5.3 的 `apply -k` 建了一次性 Job `kbstd-install-v1-4-7`：它从标准知识库镜像里取出包，
-用导入镜像里的 `kb.py docset install` 装进 NAS 的 `kb/docsets/`（逐个文件核对 sha256，同版本跳过，不碰客户自己的知识），装完重建 L0 / L1。核对：
+用导入镜像里的 `kb.py docset install` 装进 NAS 的 `kb/docsets/`（逐个文件核对 sha256，同版本跳过，不碰本行自己的知识），装完重建 L0 / L1。核对：
 
 ```bash
 kubectl -n gaussdb-agent logs job/kbstd-install-v1-4-7
@@ -596,7 +597,7 @@ kubectl -n gaussdb-agent logs -l app=agent-gateway --tail=2
 
 > 最后出现：
 > ```
-> 网关就绪:0.0.0.0:8080 · 命名空间 gaussdb-agent · 用户镜像标签 agent-v1.6.0-oc1.18.27 · 回收 scale(闲置 1800 秒)· 信任来源 共享密钥 · 控制 API 已启用
+> 网关就绪:0.0.0.0:8080 · 命名空间 gaussdb-agent · 用户镜像标签 agent-v1.6.1-oc1.18.27 · 回收 scale(闲置 1800 秒)· 信任来源 共享密钥 · 控制 API 已启用
 > ```
 
 ```bash
@@ -678,7 +679,7 @@ kubectl -n gaussdb-agent get deploy runtime-$STAFF -o wide
 > 403
 > 200
 > NAME            READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES
-> runtime-u0002   1/1     1            1           8s    opencode     <REG>/gaussdb-agent-runtime:agent-v1.6.0-oc1.18.27
+> runtime-u0002   1/1     1            1           8s    opencode     <REG>/gaussdb-agent-runtime:agent-v1.6.1-oc1.18.27
 > ```
 > - `403`：不带信任凭据的请求被拒，**必须是 403**；
 > - `200`：首次登录网关为这个工号新建容器，实测 8 秒；
@@ -689,7 +690,7 @@ kubectl -n gaussdb-agent get deploy runtime-$STAFF -o wide
 
 ### 5.11 浏览器里用起来
 
-生产环境由贵方 SSO 在认完人之后把工号头和信任凭据注入请求（见《接入手册》）。SSO 还没接时，
+生产环境由本行 SSO 在认完人之后把工号头和信任凭据注入请求（见《接入手册》）。SSO 还没接时，
 用仓库里的「模拟 SSO」在本机站在 SSO 的位置上（需要 Python 3.8+，只用标准库）。保持 5.10 的 port-forward 窗口开着，再开一个终端：
 
 ```bash

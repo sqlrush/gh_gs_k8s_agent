@@ -3,7 +3,8 @@
 用户 2026-10-18 定的原则:**覆盖住用户说的时间段即可,并告诉用户实际评估的是哪一段、为什么。**
 端点怎么选在 test_timewin_units.py 里测;这里钉的是取数与相减这一层会悄悄算错的地方:
   ① 同一条语句按执行用户拆成多行(og5 实测 217 行里 29 行重复),覆盖而不是求和会算出凭空的增量;
-  ② 快照端点要按 START_WIDTH 取宽,否则终点上的语句在起点里被截掉,被当成「新出现」整条计入;
+  ② 快照端点要按 START_WIDTH 取宽;起点取数截断了(返回满 START_WIDTH 行)时,终点上的语句在起点里查不到
+     不能当成「新出现」整条计入,只能列为增量未知;没截断时查不到 = 那一刻调用为零,按新出现整条计入;
   ③ 回看过去时只读快照,不碰此刻的累计值;结果存成时段榜,不顶掉大盘上的累计榜,链接带 run=。
 时间轴取自 og5:故障快照 2981(10:46:29)/ 2986(11:06:55),之后 21:13:48 重启。
 """
@@ -152,14 +153,28 @@ def test_a_past_window_is_the_difference_of_the_two_snapshots_around_it(rdir, mo
     rep = json.loads((d / files[0]).read_text(encoding="utf-8"))
     by_id = {x["sql_id"]: x for x in rep["rows"]}
     assert by_id["100"]["calls"] == 25 and by_id["100"]["total_sec"] == pytest.approx(3.0), "两个用户的行先求和再相减"
-    assert "300" not in by_id and "末端累计" in out
-    obs, = rep["endpoint_observations"]
-    assert (obs["sql_id"], obs["window_status"], obs["end_calls"], obs["end_total_sec"]) == ("300", "end_only", 2, 6.0)
+    # 起点取回 3 行、不到 START_WIDTH:没截断,起点里查不到 300 = 那一刻它调用为零 → 窗口内新出现,整条计入
+    assert by_id["300"]["is_new"] is True and (by_id["300"]["calls"], by_id["300"]["total_sec"]) == (2, 6.0)
+    assert rep["endpoint_observations"] == [] and "末端累计" not in out
     assert rep["mode"] == "span" and rep["complete"] is True
     assert rep["window"] == {"begin_ts": "2026-10-17 10:46:29", "end_ts": "2026-10-17 11:06:55"}
     idx = json.loads((d / "index.json").read_text(encoding="utf-8"))
     assert idx[-1]["mode"] == "span" and idx[-1]["window"]["begin_ts"] == "2026-10-17 10:46:29"
     assert "已存入报告存档" in err and "/dash/" not in err, "回答里不给报告链接"
+
+
+def test_a_statement_missing_from_a_truncated_start_snapshot_is_not_counted_as_new(rdir, monkeypatch, capsys):
+    """起点取满了宽度:300 可能只是排在截断线之后,不能把它的整个累计值当成窗口内的增量。"""
+    stmts = {2981: [stmt("100", 15, 1.5), stmt("200", 3, 9.0)],
+             2986: [stmt("100", 40, 4.5), stmt("200", 3, 9.0), stmt("300", 2, 6.0, query="UPDATE fl.acct")]}
+    monkeypatch.setattr(SP, "START_WIDTH", 2)
+    assert _main(monkeypatch, FakeRunner(stmts=stmts), ["--from", "2026-10-17 10:46:29", "--to", "2026-10-17 11:06:30"]) == 0
+    out, _ = capsys.readouterr()
+    rep = json.loads(next((rdir / "topsql" / "og").glob("*.time.span.json")).read_text(encoding="utf-8"))
+    assert [x["sql_id"] for x in rep["rows"]] == ["100"] and "末端累计" in out
+    obs, = rep["endpoint_observations"]
+    assert (obs["sql_id"], obs["window_status"], obs["end_calls"], obs["end_total_sec"]) == ("300", "end_only", 2, 6.0)
+    assert "有 1 条语句增量未知" in out
 
 
 def test_from_without_snapshots_or_clock_is_an_error_not_a_silent_fallback(rdir, monkeypatch, capsys):

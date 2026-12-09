@@ -425,7 +425,7 @@
     "text"
    ]
   ],
-  "sql_sha256": "8c813e5a8706bfc7ddcbcfeba89bca869ee1ddf53084ea1caea28393e1a6ac2f"
+  "sql_sha256": "fae99278b7dc139a36a1d056a747b5848b563da25e167dcb12236fb19eb077b0"
  },
  "explain.kernel_funcs": {
   "columns_a": [
@@ -2344,5 +2344,108 @@
    ]
   ],
   "sql_sha256": "cefa6d7a9230acbe0116f697433a72d36a3f22969c21da4d185462939822dc58"
+ },
+ "vacuum.table_freeze_age": {
+  "columns_a": [
+   [
+    "db",
+    "text"
+   ],
+   [
+    "schema_name",
+    "text"
+   ],
+   [
+    "table_name",
+    "text"
+   ],
+   [
+    "partition_name",
+    "text"
+   ],
+   [
+    "part_level",
+    "int4"
+   ],
+   [
+    "is_partitioned",
+    "int4"
+   ],
+   [
+    "freeze_age",
+    "int8"
+   ],
+   [
+    "max_age",
+    "int8"
+   ],
+   [
+    "table_bytes",
+    "int8"
+   ],
+   [
+    "last_vacuum_age_s",
+    "float8"
+   ],
+   [
+    "last_autovacuum_age_s",
+    "float8"
+   ],
+   [
+    "reloptions",
+    "text"
+   ]
+  ],
+  "columns_b": [
+   [
+    "db",
+    "text"
+   ],
+   [
+    "schema_name",
+    "text"
+   ],
+   [
+    "table_name",
+    "text"
+   ],
+   [
+    "partition_name",
+    "text"
+   ],
+   [
+    "part_level",
+    "int4"
+   ],
+   [
+    "is_partitioned",
+    "int4"
+   ],
+   [
+    "freeze_age",
+    "int8"
+   ],
+   [
+    "max_age",
+    "int8"
+   ],
+   [
+    "table_bytes",
+    "int8"
+   ],
+   [
+    "last_vacuum_age_s",
+    "float8"
+   ],
+   [
+    "last_autovacuum_age_s",
+    "float8"
+   ],
+   [
+    "reloptions",
+    "text"
+   ]
+  ],
+  "sql_sha256": "a9ada9eb6fc4c5ff11de0797d17660eab0282499e0436975f22a9d7437056dce"
  }
 }

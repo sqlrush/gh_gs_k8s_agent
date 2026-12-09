@@ -7,10 +7,10 @@
 # 原 SQL 用 COALESCE(connection_info,'') <> '' 排除内核后台线程（WLM 的 workload 线程
 # 一直 active、带 xact_start，不排除就是一条 35 小时的「长事务」）。但 connection_info
 # 只有 openGauss 自带的 libpq（gsql、gs 系驱动）会填；psycopg2 这类社区 libpq 系驱动、
-# 不少中间件不填 —— og5 实测 psycopg2 会话这一列是空串。故障演练里 V2 的 1118 秒长事务、
+# 不少中间件不填 —— openGauss 5.0.3 实测 psycopg2 会话这一列是空串。故障演练里 V2 的 1118 秒长事务、
 # K1 的 16 分钟空闲事务因此整类看不见，报告写「无活动客户端事务」。
 # client_port：后台线程（workload、WDRSnapshot、Asp、JobScheduler 等）全是 NULL；
-# 客户端会话 TCP 是端口号、本地 Unix socket 是 -1，都非空（og5 逐个核对过）。
+# 客户端会话 TCP 是端口号、本地 Unix socket 是 -1，都非空（openGauss 5.0.3 逐个核对过）。
 #
 # pid <> pg_backend_pid()：按 client_port 认之后，执行这条 SELECT 的会话自己也是客户端、
 # 也 active、也带 xact_start，会被列成一条 0 秒的「客户端事务」。与 vacuum.oldest_xmin 同一句。

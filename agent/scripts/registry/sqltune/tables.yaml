@@ -22,7 +22,7 @@
 #     density = reltuples / relpages
 #     规划器用的行数 = rint(density × curpages)
 #
-# og5 上实测 snapshot.snap_summary_statement：冻结 49596 页 / 535865 行，
+# openGauss 5.0.3 上实测 snapshot.snap_summary_statement：冻结 49596 页 / 535865 行，
 # 实时 51359 页 → 换算 554914 行，**正是 EXPLAIN 报的 Plan Rows**。
 # 拿冻结值复算的话，这张表的 Seq Scan 代价会差 3.5%，校准闸会判模型不适用
 # —— 而真正的原因是取错了页数来源。

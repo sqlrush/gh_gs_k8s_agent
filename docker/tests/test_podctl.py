@@ -107,6 +107,14 @@ def test_compaction_prompt_is_opencode_builtin_verbatim_plus_chinese():
     assert [zh.index(h) for h in heads] == sorted(zh.index(h) for h in heads), "顺序要和英文模板一致"
 
 
+def test_compaction_prompt_keeps_the_diagnosis_submission_handles():
+    """压缩后模型可能忘了 render 写法,去试 --help、重读 SKILL.md,白白耗掉截止前的时间。"""
+    zh = podctl.COMPACTION_PROMPT[len(podctl._COMPACTION_PROMPT_BUILTIN):]
+    for must in ("台账路径", "会话句柄", "调度计划", "提交命令"):
+        assert must in zh, must
+    assert "禁止抄录 SKILL.md" in zh, "照旧不抄技能规则全文"
+
+
 def test_rendered_config_agent_section_by_role():
     kb_cfg = podctl.render_opencode_config(dict(_ENV, AGENT_ROLE="kb-import"))
     assert kb_cfg["agent"] == {

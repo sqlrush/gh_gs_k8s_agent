@@ -20,9 +20,16 @@ from . import assessment, budget as tbudget, history
 from .candidates import action_candidates, candidate_causes, case_action_material, fact_question, historical_question, kb_action_conditions, runbook_action_material
 from .dispatch import _CHANGE_CORROBORATION_RE, _SYS_OBJ_PREFIXES, _extract_sql_objects, _has_lock_conflict_signals
 from . import changes as tchanges
+from . import compound as tcompound
 from . import dispatch as tdispatch
+from . import replication as trepl
+from . import running_sql as trunning
+from . import runtime_plan as truntime
+from . import cpu_rank as tcpu
 from . import sql_delta as tsql
 from . import time_model as tmodel
+from . import winprobe as twin
+from . import winsnap as twinsnap
 from .lock_chain import LockChainSummary, analyze_lock_chain, lock_evidence_fields
 
 ENV_TRIAGE_CONCURRENCY = "GSDB_TRIAGE_CONCURRENCY"
@@ -30,6 +37,11 @@ DEFAULT_CONCURRENCY = 3
 MAX_CONCURRENCY = 6
 DEFAULT_ITEM_TIMEOUT_S = 10.0
 MAX_DETAIL_FILES = 20
+# 首诊会话采样(emergency.snapshot_capture)取的行数上限;采满上限时不知道漏了多少,等锁占比放弃计数。
+# 中间件单次结果集上限 10000;会话多的库(200 出头就很常见)取 1000 行才能数全。running_sql 跟采同用此值。
+SNAPSHOT_LIMIT = 1000
+WINDOW_CUMULATIVE_NOTE = "（这是自统计重置以来的累计值，不对应所问时段，只作背景）"
+NOW_CUMULATIVE_NOTE = "（这是自统计重置以来的累计值，不对应此刻，只作背景）"
 
 
 @dataclass(frozen=True)
@@ -92,6 +104,7 @@ class TriagePack:
     stale_findings: Tuple[Dict[str, Any], ...] = ()
     detail_file: str = ""
     query_text: str = ""
+    compound: tcompound.CompoundAssessment = field(default_factory=tcompound.CompoundAssessment)
 
     @property
     def candidate_causes(self) -> List[Dict[str, Any]]:
@@ -117,6 +130,7 @@ class TriagePack:
             "timeline": [e.to_dict() for e in self.timeline],
             "stop_decision": self.stop_decision.to_dict(),
             "dispatch_plan": self.dispatch_plan.to_dict() if self.dispatch_plan else None,
+            "compound": self.compound.to_dict(),
             "skipped_items": list(self.skipped_items),
             "stale_findings": list(self.stale_findings),
             "detail_file": self.detail_file,
@@ -170,7 +184,32 @@ def _persist_detail(instance_key: str, pack_id: str, payload: Dict[str, Any], de
         return ""
 
 
-def _add_sql_and_change_evidence(add, tm: tmodel.TimeModelSummary, sqls: Sequence[tsql.SqlDeltaItem], chg: Optional[tchanges.ChangesReport]) -> None:
+def _add_cumulative_top(add, top: tsql.SqlDeltaItem, window: bool) -> None:
+    """没有对比窗口时的累计榜第一(问 CPU 时按 CPU 时间排,其余按总耗时排)。
+    累计榜是自统计重置以来的总量,与所问时段、与此刻都对不上,只留作背景,不作已证实的实测。"""
+    note = WINDOW_CUMULATIVE_NOTE if window else NOW_CUMULATIVE_NOTE
+    if top.cpu_ms is not None:
+        summary = ("语句 %s 在榜内累计 CPU 时间 %.1f 秒，占榜内 CPU 时间 %.1f%%；累计耗时 %.1f 秒（其中数据 IO %.1f 秒），"
+                   "执行 %d 次；没有对比窗口%s" % (top.sql_id, top.cpu_ms / 1000, top.delta_share_pct, top.cur_db_ms / 1000,
+                                             (top.io_ms or 0.0) / 1000, top.cur_calls, note))
+        metric, value = "sql_total_cpu_ms", top.cpu_ms
+    else:
+        summary = "语句 %s 在榜内累计耗时 %.1f ms，执行 %d 次，平均 %.1f ms；没有对比窗口%s" % (
+            top.sql_id, top.cur_db_ms, top.cur_calls, top.cur_avg_ms, note)
+        metric, value = "sql_total_ms", top.cur_db_ms
+    add("triage.top_sql", "sql", summary, metric=metric, value=value, objects=(top.sql_id,), confirmed=False)
+
+
+def _window_cpu_text(item: tsql.SqlDeltaItem) -> str:
+    """问 CPU 时窗口对比按窗口内 CPU 排,摘要写出窗口内 CPU 与数据 IO。"""
+    if item.cpu_ms is None:
+        return ""
+    io = "（数据 IO %.1f ms）" % item.io_ms if item.io_ms is not None else ""
+    return "；故障窗口内 CPU %.1f ms%s" % (item.cpu_ms, io)
+
+
+def _add_sql_and_change_evidence(add, tm: tmodel.TimeModelSummary, sqls: Sequence[tsql.SqlDeltaItem],
+                                 chg: Optional[tchanges.ChangesReport], window: bool = False) -> None:
     biz_sqls = [s for s in sqls if not s.is_maintenance]
     for top in biz_sqls[:3]:
         if top.driver == "baseline_unobserved":
@@ -181,15 +220,15 @@ def _add_sql_and_change_evidence(add, tm: tmodel.TimeModelSummary, sqls: Sequenc
                 objects=(top.sql_id, *_extract_sql_objects(top.query_sample)))
             continue
         if top.delta_db_ms is None:
-            add("triage.top_sql", "sql", "语句 %s 在榜内累计耗时 %.1f ms，执行 %d 次，平均 %.1f ms；没有对比窗口" %
-                (top.sql_id, top.cur_db_ms, top.cur_calls, top.cur_avg_ms), metric="sql_total_ms", value=top.cur_db_ms, objects=(top.sql_id,))
+            _add_cumulative_top(add, top, window)
             break
         if top.delta_db_ms > 0:
             metric = {"calls_surge": "sql_calls_surge", "both": "sql_calls_surge",
                       "new_sql": "sql_new_load"}.get(top.driver) if tdispatch.sql_needs_check(top) else None
-            add("triage.sql_delta", "sql", "语句 %s：故障窗口与基线的累计耗时 %.1f / %.1f ms，调用 %d / %d 次，单次 %.1f ms / %s；累计增加 %.1f ms，占榜内正增量 %.1f%%" %
+            add("triage.sql_delta", "sql", "语句 %s：故障窗口与基线的累计耗时 %.1f / %.1f ms，调用 %d / %d 次，单次 %.1f ms / %s；累计增加 %.1f ms，占榜内正增量 %.1f%%%s" %
                 (top.sql_id, top.cur_db_ms, top.base_db_ms, top.cur_calls, top.base_calls, top.cur_avg_ms,
-                 ("%.1f ms" % top.base_avg_ms) if top.base_calls else "无调用", top.delta_db_ms, top.delta_share_pct),
+                 ("%.1f ms" % top.base_avg_ms) if top.base_calls else "无调用", top.delta_db_ms, top.delta_share_pct,
+                 _window_cpu_text(top)),
                 metric=metric or "sql_window_total_ms", value=top.cur_db_ms, baseline=top.base_db_ms,
                 contribution_pct=top.delta_share_pct, objects=(top.sql_id, *_extract_sql_objects(top.query_sample)))
     if chg and (chg.has_changes or any(src.startswith("change.") for src in chg.measured_sources)
@@ -204,6 +243,9 @@ def _add_sql_and_change_evidence(add, tm: tmodel.TimeModelSummary, sqls: Sequenc
 def _build_evidence(
     tm: tmodel.TimeModelSummary, locks: LockChainSummary, sqls: Sequence[tsql.SqlDeltaItem],
     chg: Optional[tchanges.ChangesReport], sampled_at: str = "", env_profile=None,
+    running: Sequence[Mapping[str, Any]] = (), replication: Sequence[Mapping[str, Any]] = (),
+    running_plans: Sequence[Mapping[str, Any]] = (), cpu_sessions: Sequence[Mapping[str, Any]] = (),
+    cpu_contrast: Sequence[Mapping[str, Any]] = (), window: bool = False,
 ) -> Tuple[TriageEvidence, ...]:
     items: List[TriageEvidence] = []
     add = lambda source, category, summary, **kw: items.append(
@@ -219,7 +261,12 @@ def _build_evidence(
         tmodel.add_lock_timeout(add, env_profile, include_statement_timeout=True)
     elif any(not s.is_maintenance for s in sqls):
         tmodel.add_statement_timeout(add, env_profile)
-    _add_sql_and_change_evidence(add, tm, sqls, chg)
+    _add_sql_and_change_evidence(add, tm, sqls, chg, window=window)
+    # 排在已有证据之后:没有长语句的现场,原有证据编号不变。
+    for fields in running:
+        add(trunning.SOURCE, "sql", **fields)
+    for fields in (*running_plans, *replication, *cpu_sessions, *cpu_contrast):
+        add(**fields)
     return tuple(items)
 
 
@@ -228,7 +275,7 @@ def _sample_sessions(runner, deadline, skipped):
     if remaining <= 0:
         return None
     sample, errors = _run_triage_tasks(
-        {"snapshot": lambda: safe_run(runner, "emergency.snapshot_capture", {"limit": 200})},
+        {"snapshot": lambda: safe_run(runner, "emergency.snapshot_capture", {"limit": SNAPSHOT_LIMIT})},
         workers=1, timeout_s=remaining)
     skipped.extend(errors)
     result = sample.get("snapshot")
@@ -240,12 +287,12 @@ def _sample_sessions(runner, deadline, skipped):
 
 
 def _realtime_lock_model(locks, tm, sessions):
-    active, waiting = tmodel.snapshot_lock_counts(sessions, 200)
+    active, waiting = tmodel.snapshot_lock_counts(sessions, SNAPSHOT_LIMIT)
     share = None
     matched_root = ""
     if active and len(locks.root_sessions) == 1:
         root_id = str(locks.root_sessions[0]["sessionid"])
-        _, matching = tmodel.snapshot_lock_counts(sessions, 200, root=root_id)
+        _, matching = tmodel.snapshot_lock_counts(sessions, SNAPSHOT_LIMIT, root=root_id)
         share = 100 * matching / active if matching is not None else None
         if matching and matching == waiting:
             matched_root = root_id
@@ -410,6 +457,7 @@ def _build_triage_tasks(
     base_end_snap: Optional[int],
     begin_time: str,
     end_time: str,
+    memory: bool = False,
 ) -> Tuple[Dict[str, Callable[[], Any]], bool]:
     has_snap = begin_snap is not None and end_snap is not None and int(begin_snap) < int(end_snap)
     tasks: Dict[str, Callable[[], Any]] = {
@@ -421,6 +469,8 @@ def _build_triage_tasks(
         "change.recent_ddl": lambda: safe_run(runner, "change.recent_ddl", {"hours": 24, "limit": 30}),
         "change.recent_stats": lambda: safe_run(runner, "change.recent_stats", {"hours": 24, "limit": 30}),
     }
+    if tcpu.relevant(query_text):
+        tasks[tcpu.TASK] = tcpu.task(runner)
     if has_snap:
         tasks["change.config_diff"] = lambda: safe_run(
             runner, "change.config_diff", {"begin_snap": int(begin_snap), "end_snap": int(end_snap)},
@@ -442,6 +492,7 @@ def _build_triage_tasks(
         tasks["diag.sql_plan_drift"] = lambda: safe_run(
             runner, "diag.sql_plan_drift", {"begin_time": begin_time, "end_time": end_time, "limit": 15},
         )
+        tasks.update(twin.tasks(runner, begin_time, end_time, memory=memory))
     return tasks, has_snap
 
 
@@ -502,10 +553,26 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
         window_seconds=window_seconds, baseline_db_ms_per_s=_baseline_db_rate(env_profile),
     )
     root_share = None
+    running = ()
+    series = ()
     if sessions is not None:
         model, root_share = _realtime_lock_model(locks, model, sessions)
+        # 只在问此刻现象、且没点名别的资源时跟采,其余问题不多调中间件。
+        question = request.query_text
+        current = not historical_question(question) and not fact_question(question)
+        io_question = trunning.relevant(question) and current
+        resample = lambda: _sample_sessions(runner, deadline, skipped)  # noqa: E731
+        if io_question:
+            running = trunning.observe(sessions, resample, deadline=deadline)
+        if tcpu.relevant(question) and current:   # 问 CPU:此刻在 CPU 上的会话归属(cpu_rank)
+            series = [sessions] if io_question else tcpu.sample_series(sessions, resample, deadline=deadline)
+    cpu_sessions = tcpu.session_evidence(series)
+    plans = truntime.runtime_plans(runner, running, deadline=deadline, skipped=skipped) if running else ()
+    replication = trepl.observe(runner, raw, deadline=deadline, skipped=skipped)
+    cpu_rows = tcpu.complete(rows(tcpu.TASK))      # 问 CPU 时按 CPU 时间排的累计榜
     sqls = tsql.analyze_sql_deltas(
-        rows("diag.sql_baseline_compare"), rows("diag.sql_plan_drift"), rows("topsql.top_sql"),
+        rows("diag.sql_baseline_compare"), rows("diag.sql_plan_drift"), cpu_rows or rows("topsql.top_sql"),
+        by_cpu=tcpu.relevant(request.query_text),    # 有窗口对比时按窗口内 CPU 排,否则按 CPU 时间排的累计榜
     )
     features = _extract_triage_kb_features(model, locks, sqls, changes)
     kb_hits = _enrich_kb(raw.get("_kb_initial"), features, request.query_text, env_profile, kb_dir, deadline, skipped)
@@ -516,6 +583,12 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
         history_gap=assessment.history_gap(raw, request) if not rows("diag.sql_plan_drift") else "",
         lock_history_gap=assessment.lock_history_gap(raw, request),
         historical_locks=tuple(history.evidence(raw.get("historical_locks"))),
+        running_sql=running,
+        running_plans=plans,
+        replication=replication,
+        cpu_sessions=cpu_sessions,
+        cpu_contrast=tcpu.contrast(rows("topsql.top_sql"), tcpu.leader(cpu_sessions, cpu_rows), series),
+        window_facts=twin.facts_of(raw),
         live_queries_ok=all(isinstance(raw.get(key), SafeResult) and raw[key].ok
                             for key in ("lockwait.chain", "topsql.top_sql")),
     )
@@ -524,7 +597,10 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
 def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profile, detail_dir,
                    started_wall, started_mono, timeout_s, env):
     observed_at = "" if request.has_snap or request.begin_time else tl.format_ts(_dt.datetime.now(tl.TZ_SHANGHAI))
-    evidence = _build_evidence(obs.time_model, obs.locks, obs.sqls, obs.changes, observed_at, env_profile)
+    evidence = _build_evidence(obs.time_model, obs.locks, obs.sqls, obs.changes, observed_at, env_profile,
+                               running=obs.running_sql, replication=obs.replication, running_plans=obs.running_plans,
+                               cpu_sessions=obs.cpu_sessions, cpu_contrast=obs.cpu_contrast,
+                               window=request.eval_window()["mode"] == "window")
     if obs.historical_locks:
         evidence = (*evidence, *(TriageEvidence(f"E{i}", history.SOURCE, "lock", **fields)
                                  for i, fields in enumerate(obs.historical_locks, len(evidence) + 1)))
@@ -535,7 +611,10 @@ def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profi
         coverage = TriageEvidence("E%d" % (len(evidence) + 1), "triage.lock_history_coverage",
                                   "environment", obs.lock_history_gap)
         evidence = (coverage, *evidence)
-    events = assessment.timeline_events(obs)
+    # 所问时段那几分钟留下的实测(活跃会话、快照对计数、峰值),排在已有证据之后,原有编号不变
+    evidence = (*evidence, *(TriageEvidence("E%d" % i, fact.source, fact.category, **fact.fields())
+                             for i, fact in enumerate(obs.window_facts, len(evidence) + 1)))
+    events = assessment.timeline_events(obs, evidence)
     eval_window = request.eval_window()
     elapsed_s = time.monotonic() - started_mono
     past = historical_question(request.query_text)
@@ -549,14 +628,17 @@ def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profi
             deadline = started_mono + min(timeout_s, tbudget.TRIAGE_BUDGET_S, stop.budget.render_deadline_s)
             evidence += _collect_lock_risk(runner, root, deadline, "E%d" % (len(evidence) + 1), obs.skipped)
             elapsed_s = time.monotonic() - started_mono
+    # 分析类首轮发现不止一条独立线索时自动延长到复合档(300s / 260s 截止),调度计划的截止线同步改
+    compound = tcompound.assess_compound(query_text=request.query_text, candidates=roots, evidence=evidence,
+                                         plan=plan, stop=stop)
     pack_id = _dt.datetime.now(tl.TZ_SHANGHAI).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:12]
     pack = TriagePack(
         pack_id=pack_id, instance_key=instance_key, env_summary=env_summary, eval_window=eval_window,
         started_at=started_wall, elapsed_s=elapsed_s, reliability=obs.reliability, time_model=obs.time_model,
         sql_deltas=obs.sqls, lock_summary=obs.locks, changes=obs.changes, kb_hits=obs.kb_hits, evidence=evidence,
-        timeline=tl.build_timeline(events), stop_decision=stop, dispatch_plan=plan,
+        timeline=tl.build_timeline(events), stop_decision=stop, dispatch_plan=tcompound.extend_plan(plan, compound),
         skipped_items=tuple(dict.fromkeys(obs.skipped)), stale_findings=obs.stale_findings,
-        query_text=request.query_text,
+        query_text=request.query_text, compound=compound,
     )
     detail_file = _persist_detail(instance_key, pack_id, pack.to_dict(), detail_dir)
     return replace(pack, detail_file=detail_file)
@@ -593,20 +675,36 @@ def collect_triage(
     if not env_summary and getattr(getattr(env_profile, "version_layer", None), "patch", ""):
         env_summary = build_summary_line(env_profile.version_layer, env_profile.config_layer, env_profile.monitor_layer)
     env_summary = str(env_summary or "未建档实例")
+    begin_time, end_time = twinsnap.full_time(begin_time), twinsnap.full_time(end_time)   # 只到分钟的补成带秒
+    snap_plan = None
+    if begin_time and end_time and begin_snap is None and end_snap is None:
+        # 只给时间段:换成包住它的快照对,原有的 WDR 任务照常跑;宽窗口不拿摊薄的速率判正常(winsnap)
+        snap_plan = twinsnap.resolve(runner, begin_time, end_time)
+        if snap_plan is not None and snap_plan.has_pair:
+            begin_snap, end_snap, window_seconds = snap_plan.begin_snap, snap_plan.end_snap, snap_plan.window_seconds
+            if base_begin_snap is None and base_end_snap is None:
+                base_begin_snap, base_end_snap = snap_plan.base_begin_snap, snap_plan.base_end_snap
     tasks, has_snap = _build_triage_tasks(
         runner, query_text=query_text, begin_snap=begin_snap, end_snap=end_snap, base_begin_snap=base_begin_snap,
         base_end_snap=base_end_snap, begin_time=begin_time, end_time=end_time,
+        memory=memory_pressure or twin.memory_question(query_text),
     )
     request = assessment.TriageRequest(
         query_text=query_text, intent=intent, tier=tier, session_handle=session_handle,
         wdr_requested=wdr_requested, memory_pressure=memory_pressure, begin_snap=begin_snap, end_snap=end_snap,
         begin_time=begin_time, end_time=end_time, has_snap=has_snap,
     )
+    if request.eval_window()["mode"] == "now" and not historical_question(query_text):
+        tasks.update(trepl.tasks(runner, query_text, env_profile))
     raw, skipped = _initial_queries(tasks, workers, timeout_s, query_text, env_profile, kb_dir)
     obs = _collect_observations(
         runner, request, raw, skipped, env_profile, kb_dir, deadline=started_mono + timeout_s,
         window_seconds=window_seconds,
     )
+    if snap_plan is not None:   # 实际评估的快照区间排在时段实测最前,已有证据编号不变
+        obs = replace(obs, window_facts=(*twinsnap.facts(snap_plan), *obs.window_facts))
+    # 整点快照判不出拐点时,用分钟级活跃会话补(winsnap.refine_onset;判得出时原样返回)
+    obs = replace(obs, time_model=twinsnap.refine_onset(obs.time_model, obs.window_facts))
     return _finish_triage(
         runner, request, obs, instance_key=inst_key, env_summary=env_summary, env_profile=env_profile,
         detail_dir=detail_dir, started_wall=started_wall, started_mono=started_mono, timeout_s=timeout_s, env=env,

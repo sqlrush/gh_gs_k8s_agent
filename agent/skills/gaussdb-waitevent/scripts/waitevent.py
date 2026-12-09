@@ -180,7 +180,9 @@ def _events_block(events: list) -> str:
 # 实例级指标 → 追到 SQL / 会话的下一步(安全红线「站在应用 DBA / 运维 DBA 的角度」:不能停在指标)
 _NEXT = {
     "DBTIME_IO_HEAVY": "数据 IO 耗时高:看这段时间读得最多、自身耗时最长的 SQL —— `gaussdb-topsql --from '{b}' --to '{e}' --by self`",
-    "DBTIME_CPU_HEAVY": "CPU 耗时高:看这段时间 CPU 花在哪些 SQL 上 —— `gaussdb-topsql --from '{b}' --to '{e}' --by self`",
+    # 按纯 CPU 时间排(`--by cpu`),不用 `--by self`:自身耗时含数据 IO,读盘多的大报表会排上来盖住真正吃 CPU 的语句
+    # (1.6.1)
+    "DBTIME_CPU_HEAVY": "CPU 耗时高:看这段时间 CPU 花在哪些 SQL 上 —— `gaussdb-topsql --from '{b}' --to '{e}' --by cpu`",
     "DBTIME_NET_HEAVY": "发送耗时高:多是 SQL 返回结果集过大或客户端取数慢 —— `gaussdb-topsql --from '{b}' --to '{e}' --by rows` 看返回行数最多的 SQL",
     # 2026-12-01 v1.5.5:gaussdb-lockwait 的时段回看改为只读落表的活跃会话采样(gs_asp;生产环境禁止查询 ASP 内存视图),
     # 最近还没落表的那段看不到 —— 这一句写明;那段时间主要在等的 SQL 另看同一时段 Top SQL 的「等待占比」(topsql 的 waits.py)

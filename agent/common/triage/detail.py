@@ -5,6 +5,7 @@ import sys
 from .. import cli, config, session
 from ..env_profile.store import instance_key_for
 from ..evidence.ledger import load_triage_detail
+from . import waiter_digest
 
 
 def add_parser(sub):
@@ -27,5 +28,6 @@ def show(args) -> int:
     except (config.ConfigError, OSError, ValueError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
-    print(json.dumps({args.section: detail[args.section]}, ensure_ascii=False, indent=2))
+    shown = waiter_digest.compact_section(args.section, detail[args.section])
+    print(json.dumps({args.section: shown}, ensure_ascii=False, indent=2))
     return 0

@@ -5,9 +5,11 @@ import { DiagnosisTurns } from "./diagnosis-turn.js"
 
 const GUARD = "/opt/agent/toolscope.py"
 const PYTHON = "/usr/local/bin/python3"
-const BRANCH_MS = 25_000
+const BRANCH_MS = 60_000  // 分支时限(v1.6.1 分析类问题上限 180 秒后由 25 秒放宽;与 common/triage/budget.py BRANCH_BUDGET_S 一致)
+const SHELL_MS = 120_000  // opencode 1.18.27 bash 工具的默认超时
 const DEFAULT_MAX_STEPS = 3
 const EXPIRED = "该分支已到查证截止时间"
+const LEDGER_BOUND = new Set(["diagnose-render", "diagnose-record"])  // 绑定本轮首诊台账的命令(toolscope.py 分类)
 const READ = new Set(["read", "glob", "grep", "list", "ls"])
 const WRITE = new Set(["write", "edit", "multiedit"])
 
@@ -103,6 +105,26 @@ export const GsdbToolScope = async ({ client, directory }) => {
   const { timers, clear, start, resume } = workerSessions(client, directory, limit)
   const turns = new DiagnosisTurns(client, directory)
 
+  async function checkCommand(input, args, branch, until) {
+    let [kind, detail] = checkShell(directory, args, branch, limit).split("\n")
+    if (kind === "diagnose-emergency") {
+      const command = await turns.emergency(input, detail)
+      if (!command) return
+      args.command = command
+      kind = checkShell(directory, args, branch, limit)
+    }
+    // 诊断轮的查证命令到本轮收尾时刻为止(提交命令 render 自己按截止线收口,不截断)。记账命令 record 也截:
+    // 它自己按台账截止线收口,插件收尾时刻更早时(以提问时刻封顶)不能跑过收尾时刻,两者取较早的。
+    // render、record 都只能用本轮首诊的台账;截止之后同样由 gate 拒绝。
+    if (until && kind !== "diagnose-render") args.timeout = Math.max(1, Math.min(args.timeout || SHELL_MS, until - Date.now()))
+    // record 记下的条目在台账里,截止收尾从台账取,它自己的输出不再进脚本输出摘录
+    if (kind !== "diagnose-record") turns.track(input, "bash", args)
+    if (kind === "diagnose-triage") await turns.required(input)
+    if (LEDGER_BOUND.has(kind)) await turns.checkLedger(input, detail, kind)
+    if (kind === "changes-environment") return turns.changes(input)
+    if (kind && kind !== "diagnose-record") turns.render(input, kind)
+  }
+
   return {
     config: async config => turns.transport(config),
     "chat.headers": async (input, output) => turns.headers(input, output),
@@ -125,31 +147,24 @@ export const GsdbToolScope = async ({ client, directory }) => {
       if (input.agent === "gsdb-worker") await resume(input.sessionID)
     },
     "shell.env": async (input, output) => turns.shell(input, output),
-    "tool.execute.after": async (input, output) => turns.completed(input, output),
+    "tool.execute.after": async (input, output) => {
+      if (input.tool === "skill") return turns.skillLoaded(input, output)
+      await turns.completed(input, output)
+      await turns.note(input, output)
+    },
     "experimental.text.complete": async (input, output) => {
       const answer = await turns.answer(input)
       if (answer) output.text = answer
     },
     "tool.execute.before": async (input, { args }) => {
       const { tool, sessionID } = input
-      if (await turns.final(input)) throw new Error("本轮采证已结束。请根据本次诊断回包直接向用户作答。")
+      const gate = await turns.gate(input)
+      if (gate.error) throw new Error(gate.error)
       const branch = timers.get(sessionID)
       checkWorkerStep(branch, tool, maxSteps)
       if (tool === "skill" && args.name === "gaussdb-diagnose") await turns.required(input)
-      if (tool === "bash" || tool === "shell") {
-        let [kind, detail] = checkShell(directory, args, branch, limit).split("\n")
-        if (kind === "diagnose-emergency") {
-          const command = await turns.emergency(input, detail)
-          if (!command) return
-          args.command = command
-          kind = checkShell(directory, args, branch, limit)
-        }
-        if (kind === "diagnose-triage") await turns.required(input)
-        if (kind === "diagnose-render") await turns.checkLedger(input, detail)
-        if (kind === "changes-environment") return turns.changes(input)
-        if (kind) turns.render(input, kind)
-        return
-      }
+      if (tool === "bash" || tool === "shell") return checkCommand(input, args, branch, gate.until)
+      if (tool === "task") turns.track(input, tool, args)
       if (tool === "apply_patch") throw new Error("请使用受目录权限约束的编辑工具")
       checkFile(tool, directory, args)
     },

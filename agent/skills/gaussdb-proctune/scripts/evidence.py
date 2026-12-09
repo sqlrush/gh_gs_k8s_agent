@@ -16,6 +16,10 @@ analysis in one pass: version → plan → findings → tables/indexes/stats →
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -42,7 +46,7 @@ from common import compat  # noqa: E402
 
 # SQL 已迁到 scripts/registry/proctune/ —— 两条路径共用同一份定义
 DB_VERSION_SCRIPT = "proctune.db_version"
-# 带 schema 时:v1.4.13 起不再用两语句模板(行方中间件拦截两段 SQL),表名按 schema 补全后走单语句模板,
+# 带 schema 时:v1.4.13 起不再用两语句模板(本行中间件拦截两段 SQL),表名按 schema 补全后走单语句模板,
 #   见 common/search_path.py
 TABLES_SCRIPT = "proctune.tables"
 INDEXES_SCRIPT = "proctune.indexes"
@@ -72,7 +76,7 @@ def explain_plan_via_script(runner, sql_text: str, analyze: bool, schema: str = 
     """走已注册的 EXPLAIN 模板 —— 没有原始会话时用这条。返回 (计划, 实际切到的 schema, 说明)。
 
     游标 SELECT 的表名多半不带 schema——它们本来就在过程所在的 schema 下解析。有 schema 就把不带 schema 的
-    表名按它补全后走单语句模板(v1.4.13 起不发两段 SQL,行方中间件会拦截;common/search_path.py)。
+    表名按它补全后走单语句模板(v1.4.13 起不发两段 SQL,本行中间件会拦截;common/search_path.py)。
     调用前必须先过 ensure_explainable()：模板是文本替换，参数位就是注入面。
     """
     script = "proctune.plan_text_analyze" if analyze else "proctune.plan_text"
@@ -302,7 +306,7 @@ def evidence_report(ev: Evidence) -> str:
         "# Tuning Evidence Bundle\n\n## Environment\n\n- Version: " + ev.version +
         "\n- Analyzed: " + str(ev.analyzed).lower() + "\n" +
         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
-        # 计划性质写成一句人话(2026-12-01 v1.5.6,Harbor E04):这是现在做的 EXPLAIN,不是当时实际执行的计划
+        # 计划性质写成一句人话(2026-12-01 v1.5.6,评测试跑发现):这是现在做的 EXPLAIN,不是当时实际执行的计划
         "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
         render.code_block("", ev.plan)
     )

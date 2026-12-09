@@ -179,7 +179,7 @@ docker exec agent-demo2 cat /data/state/workspace/demo.txt
 ## 5. 演示异常终止会发生什么
 
 这一段演示的是**我方承认的那个代价**：正常停机零丢失，被强杀会丢最后一个同步周期
-（默认 60 秒）。演示它，是因为客户迟早会遇到，提前看过比事后解释好。
+（默认 60 秒）。演示它，是因为本行迟早会遇到，提前看过比事后解释好。
 
 ```bash
 docker exec agent-demo2 sh -c 'echo 强杀前写的 > /data/state/workspace/killed.txt'

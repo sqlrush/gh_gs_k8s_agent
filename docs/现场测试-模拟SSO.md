@@ -1,6 +1,6 @@
 # 现场测试：SSO 接好之前，用「模拟 SSO」在浏览器里登录
 
-适用：网关形态。贵方 SSO 还没对接，但想先在现场用浏览器把大盘和对话页走一遍。
+适用：网关形态。本行 SSO 还没对接，但想先在现场用浏览器把大盘和对话页走一遍。
 全程约 5 分钟，不改集群里的任何配置。**只用于测试，不能用于生产。**
 
 ---
@@ -8,7 +8,7 @@
 ## 0. 原理
 
 网关只认请求头里的工号（默认 `X-Agent-User`），而且要求同时带上与它约定的信任凭据（`X-Agent-Trust`），
-否则一律回 403「无法确认身份」。生产环境里这两个头由贵方 SSO / 反向代理在认完人之后注入；
+否则一律回 403「无法确认身份」。生产环境里这两个头由本行 SSO / 反向代理在认完人之后注入；
 浏览器自己加不了，所以 SSO 接好之前，由一个本机小程序 `sso-sim.py` 站在 SSO 的位置上：
 
 ```
@@ -36,7 +36,7 @@
 | 有 `sso-sim.py` | 离线包解开后在 `k8s/tools/sso-sim.py`；或从公开仓库下载：`curl -fsSLO https://raw.githubusercontent.com/sqlrush/gh_gs_k8s_agent/main/k8s/tools/sso-sim.py` |
 
 **网关只配了信任网段（`TRUST_CIDRS`）、没配信任凭据时，这个办法不通。** 经 port-forward 进来的请求，
-网关看到的来源地址是 `127.0.0.1`（已实测），不在贵方 SSO 的网段里，会被拒成 403。
+网关看到的来源地址是 `127.0.0.1`（已实测），不在本行 SSO 的网段里，会被拒成 403。
 处理办法是给 `gateway-auth` 加一个 `TRUST_SECRET`（至少 16 个字符），然后重启网关
 （部署手册阶段 3.2）。网关的两道门**满足一道即可**，加了凭据不影响原来按网段放行的 SSO。
 不要为此把 `127.0.0.1` 加进信任网段。
@@ -117,7 +117,7 @@ python3 k8s/tools/sso-sim.py 18092 18089 u0003 ~/.agent-trust kb-admin
 网关会为这个工号另建一个知识库导入容器 `kb-import-u0003`（`kubectl -n gaussdb-agent get deploy` 能看到）。
 对话页默认进诊断容器；浏览器打开 `http://127.0.0.1:18092/kb-import/` 切到导入容器，`/runtime/` 切回（接入手册 §2.5）。
 
-**贵方改过工号头 / 角色头的名字**（`gateway-config` 的 `USER_HEADER` / `ROLES_HEADER`）：模拟 SSO 要用同样的名字，否则 403：
+**本行改过工号头 / 角色头的名字**（`gateway-config` 的 `USER_HEADER` / `ROLES_HEADER`）：模拟 SSO 要用同样的名字，否则 403：
 
 ```bash
 SSO_USER_HEADER='X-Employee-Id' SSO_ROLES_HEADER='X-Groups' python3 k8s/tools/sso-sim.py 18090 18089 u0001 ~/.agent-trust
@@ -158,4 +158,4 @@ kubectl -n gaussdb-agent delete deploy,svc kb-import-u0003 --ignore-not-found
   Windows 上 `chmod` 不一定生效，请放在只有本人能访问的目录。
 - **模拟 SSO 只监听 `127.0.0.1`，但这台机器上任何能连上监听端口的人或程序，都会以这个工号的身份使用系统**，
   包括这个工号能诊断的数据库。测完立刻停掉，不要长期挂着。
-- **不能用于生产。** 生产环境必须由贵方 SSO 认人之后注入工号头（接入手册 §2）。
+- **不能用于生产。** 生产环境必须由本行 SSO 认人之后注入工号头（接入手册 §2）。

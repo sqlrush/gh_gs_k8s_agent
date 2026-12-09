@@ -1,7 +1,7 @@
 ---
 name: gaussdb-kb-import
 version: 4.3.1
-description: "知识库导入(管理员用,原 kbimport;查询与引用核对在 gaussdb-kb):把 GaussDB 官方产品文档(CHM,导成标准知识库的官方文档集)、行方的 GaussDB/OpenGauss 规范文档(txt/md/docx/doc/pdf/pptx;扫描件 PDF 渲染成页面由你看图转录)与故障工单/问题分析报告(md/docx/csv/xlsx)导入知识库、需要登录的内网网页(Wiki / Confluence / 门户:管理员在浏览器里点书签「导入知识库」剪藏进来,第一次由你一步一步引导装书签)、手册 / Wiki / 产品文档 / 环境画像导入知识库——每条知识打上八类类型之一(规范、案例、画像、基线、缺陷、手册、产品文档、Wiki),规范条款化进 rules/errata,工单结构化成案例并抽成图谱关系,其余六类按模板写成类型化条目(index 同时生成 L0 总索引与 L1 专题导航),关键数据写入前一律生成编号选择列表交用户确认;向量进知识库目录里的 SQLite 索引(sqlite-vec,不用配)、关系写进图文件 graph/*.yaml(配了 Neo4j 再同步进图库,可选;没有图库时路径直接走图文件),各诊断 skill 按发现检索并优先引用本行先例。脚本负责转换、快照、校验、索引、检索、契约注入;你负责条款分类、案例抽取、呈现选择列表与收集确认。用户说「导入规范 / 导入工单 / 建知识库 / 把 xxx 加进知识库 / 导入这个网页 / 把这个链接加进知识库 / 剪藏 / 更新规范库 / 知识库里有没有类似案例 / 让 skill 按我们的经验来」即用。"
+description: "知识库导入(管理员用,原 kbimport;查询与引用核对在 gaussdb-kb):把 GaussDB 官方产品文档(CHM,导成标准知识库的官方文档集)、本行的 GaussDB/OpenGauss 规范文档(txt/md/docx/doc/pdf/pptx;扫描件 PDF 渲染成页面由你看图转录)与故障工单/问题分析报告(md/docx/csv/xlsx)导入知识库、需要登录的内网网页(Wiki / Confluence / 门户:管理员在浏览器里点书签「导入知识库」剪藏进来,第一次由你一步一步引导装书签)、手册 / Wiki / 产品文档 / 环境画像导入知识库——每条知识打上八类类型之一(规范、案例、画像、基线、缺陷、手册、产品文档、Wiki),规范条款化进 rules/errata,工单结构化成案例并抽成图谱关系,其余六类按模板写成类型化条目(index 同时生成 L0 总索引与 L1 专题导航),关键数据写入前一律生成编号选择列表交用户确认;向量进知识库目录里的 SQLite 索引(sqlite-vec,不用配)、关系写进图文件 graph/*.yaml(配了 Neo4j 再同步进图库,可选;没有图库时路径直接走图文件),各诊断 skill 按发现检索并优先引用本行先例。脚本负责转换、快照、校验、索引、检索、契约注入;你负责条款分类、案例抽取、呈现选择列表与收集确认。用户说「导入规范 / 导入工单 / 建知识库 / 把 xxx 加进知识库 / 导入这个网页 / 把这个链接加进知识库 / 剪藏 / 更新规范库 / 知识库里有没有类似案例 / 让 skill 按我们的经验来」即用。"
 allowed-tools: ["exec", "read", "write"]
 compatibility: opencode
 metadata:
@@ -19,6 +19,8 @@ metadata:
 
 命中以下请求时,必须使用本 skill 并实际执行脚本,不要只做概念解释:导入规范 / 导入工单(问题分析报告、ITSM 导出)/
 建知识库 / 更新规范库 / 知识库里有没有类似案例 / 让 skill 按我们的经验来。
+
+`scripts/` 里只有 `kb.py` 是入口，其余（如 `kb_read.py`）是它调用的内部模块，直接运行只会报错退出。
 
 ## 0. 预检
 
@@ -60,10 +62,10 @@ python3 {baseDir}/../gaussdb-kb/scripts/kb.py health
 1. **导入**:`python3 {baseDir}/scripts/kb.py ingest 行内规范.docx`
    产出 `<kb>/sources/` 原文快照、`<kb>/inbox/<slug>/source.md` + `outline.md`。
    `.doc` / `.pdf` 转换失败时脚本会**拒绝导入并说明原因**——如实转告用户,停下,不要自己猜内容;
-   行方若同时有 `.docx` 和 `.pdf`,永远优先要 `.docx`。
+   本行若同时有 `.docx` 和 `.pdf`,永远优先要 `.docx`。
    **扫描件 / 乱码 PDF**:脚本把每页渲染成图片放进 `inbox/<slug>/pages/`,`source.md` 里先写着转录要求,退出码 2。
    逐页用 read 工具看图,按原样转录进 `source.md`(保留章节编号、条款编号与表格);看不清的字写「[看不清]」、最后集中问用户,
-   **不要猜**——猜出来的内容进了知识库,会被当成贵方的规范。转录完删掉那段说明再条款化,条款的 `source` 写明「扫描件转录」。
+   **不要猜**——猜出来的内容进了知识库,会被当成本行的规范。转录完删掉那段说明再条款化,条款的 `source` 写明「扫描件转录」。
    read 返回「this model does not support image input」时如实说明是平台没给模型开图片输入(`MODEL_INPUT_MODALITIES`),请用户 OCR 后再来。
    **PPT(.pptx)**:每页的标题、要点、表格、演讲者备注抽成文字;幻灯片里的图片取到 `inbox/<slug>/media/`(`slideNN-*`),
    截图、架构图、监控曲线需要时用 read 看图,把要点补进对应页。老格式 `.ppt` 请用户另存为 `.pptx`。
@@ -90,7 +92,7 @@ python3 {baseDir}/../gaussdb-kb/scripts/kb.py health
    `effective`(生效版本 / 日期);
    分配 ID 前 `kb.py search GS-<域>- --include-archived` 查最大号,**ID 永不复用**。
 3. **确认后再写**:条款超过 10 条时,先给用户一张「ID + 类型 + 专题 + 一句话 + 去向文件 + 新增/沿用/修改/废止」清单,确认后再写入;
-   原文模糊、前后矛盾的条款单独列出问用户,**不要替行方定规范**。
+   原文模糊、前后矛盾的条款单独列出问用户,**不要替本行定规范**。
    `ingest` 打印「⚠ 换版导入」时,必须先读 `INDEX.md` 逐条比对,废止的**整条移进 `archive/<域>.yaml`** 并标
    `status: deprecated`(各 skill 用 grep 检索 rules/,留在原处只打标记照样会被命中——物理隔离才拦得住),最后递增 `VERSION`。
 4. **写入 → 索引 → 校验**:用 write 工具写 `<kb>/rules|guides|errata|archive/`,用 `kb.py inbox-clean <slug>` 删掉处理完的 `inbox/<slug>/`(容器里命令行不放行 rm),然后
@@ -166,7 +168,7 @@ python3 {baseDir}/../gaussdb-kb/scripts/kb.py health
 
 1. **骨架**:`python3 {baseDir}/scripts/kb.py template <runbook|defect|baseline|product|wiki|profile>` 打印必填项、建议项、**可选取值**和 frontmatter + 小节——字段要求以它为准,命令用法看 `kb.py <命令> --help`,**不要去读脚本源码**;
    照它在 `<kb>/inbox/drafts/` 下写草稿(一条一个 md,`id: auto`)。`## 摘要` 必填,≤200 字、结论在前——L1 专题导航只显示它。
-   画像用 `kb.py profile --system DEMOA --alias og5 --version-string "<登录输出里的版本串>"` 起草,**只写连接别名,不写 IP / 主机名 / 口令**
+   画像用 `kb.py profile --system DEMOA --alias db01 --version-string "<登录输出里的版本串>"` 起草,**只写连接别名,不写 IP / 主机名 / 口令**
    (校验会拦);连接池、批量窗口、关键业务依赖要管理员补。
 2. **确认**:把草稿清单(类型 · 标题 · 专题 · 适用产品与版本)给用户确认,不确认不入库。
 3. **入库**:`kb.py add <kb>/inbox/drafts --move`——脚本校验、分配 ID(WK / PD / KD / RB-域 / EP-系统 / BL-系统-指标)、放进类型目录;
@@ -232,7 +234,7 @@ python3 {baseDir}/scripts/kb.py contract --apply    # 用户确认后执行
 
 契约块(`{baseDir}/references/kb-contract.md`)幂等注入 9 个做规范/阈值/诊断判断的 skill 的 `KB-CONTRACT` 标记区,
 标记区外一字不动;标记区损坏时跳过该文件并报错。纯取数的 skill(slowsql / topsql / sqlfetch / explain / topproc / procinfo)不注入。
-**治理边界(向用户讲清)**:skill 自身 SKILL.md 与脚本的确定性判定 > 知识库 > 模型自带知识。知识库管「行方怎么说、以前怎么处置」,
+**治理边界(向用户讲清)**:skill 自身 SKILL.md 与脚本的确定性判定 > 知识库 > 模型自带知识。知识库管「本行怎么说、以前怎么处置」,
 管不着「skill 怎么工作」,**不改 severity**;不一致时并列呈现交用户裁决。安装目录副本会被下次 install 覆盖,源码仓也要 apply。
 容器部署下 skills 目录只读:`contract --apply` 在构建镜像前于源码仓执行一次,结果随镜像发布,运行时不再执行。
 
@@ -242,9 +244,9 @@ python3 {baseDir}/scripts/kb.py contract --apply    # 用户确认后执行
   ——这是纯词法检索(文件模式 / 未配 embedding)下「路径:无」的头号原因,按提示在 `graph/canonical.yaml` 里归一;
   以及类型化条目缺的要点、没归专题的条目、**同现象不同根因却没写区分证据的案例**、没写审批 / 生效版本的条款、未迁移的旧指南;
 - `kb.py health`:状态行、覆盖率、八类知识各多少与**下一步该补什么**、待处理、**缺口清单**(近期查不到条款/案例的发现);
-- `kb.py eval`:跑 `<kb>/eval/queries.yaml` 的黄金查询与金丝雀案例(与通用做法**故意相反**的行方处置),recall 不达标退出 2;
+- `kb.py eval`:跑 `<kb>/eval/queries.yaml` 的黄金查询与金丝雀案例(与通用做法**故意相反**的本行处置),recall 不达标退出 2;
 - 引用核对 `cite-check` 与 `health` 大盘在查询 skill `gaussdb-kb` 里;
-- 挑 1–2 条新入库案例,用 `{baseDir}/../gaussdb-kb/scripts/kb.py query --q` 演示能命中;建议行方埋 2–3 个金丝雀案例定期抽查各 skill 是否真按知识库作答。
+- 挑 1–2 条新入库案例,用 `{baseDir}/../gaussdb-kb/scripts/kb.py query --q` 演示能命中;建议本行埋 2–3 个金丝雀案例定期抽查各 skill 是否真按知识库作答。
 
 ## 退出码语义
 

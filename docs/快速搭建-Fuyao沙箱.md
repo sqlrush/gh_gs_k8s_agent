@@ -1,6 +1,6 @@
 # 快速搭建（鲲鹏 + openFuyao 沙箱，测试环境）
 
-> 适用版本：`agent-v1.6.0`。本文是《Fuyao沙箱部署手册》的**简易版**：只走一条最短的路，按顺序复制命令即可，每条命令下面写着**应该看到的结果**。
+> 适用版本：`agent-v1.6.1`。本文是《Fuyao沙箱部署手册》的**简易版**：只走一条最短的路，按顺序复制命令即可，每条命令下面写着**应该看到的结果**。
 > 容量规划、升级、扩容、卸载与完整的排障说明，仍以《Fuyao沙箱部署手册》为准。
 >
 > **只用于测试环境。** Fuyao 沙箱模式是预览功能：只接测试数据库、测试账号、测试环境的中间件，不接生产，不填生产令牌。
@@ -146,23 +146,23 @@ timedatectl | grep synchronized
 
 ## 第 1 步：下载安装包并校验
 
-在能上外网的电脑上，打开发布页 <https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.6.0>，下载这 7 个文件（共约 1.4 GB）：
+在能上外网的电脑上，打开发布页 <https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.6.1>，下载这 7 个文件（共约 1.4 GB）：
 
 | 文件 | 大小 | 内容 |
 |---|---|---|
-| `gaussdb-agent-v1.6.0-oc1.18.27-arm64.tar.gz` | 461 MB | 5 个 K8s 镜像 |
-| `gaussdb-agent-v1.6.0-oc1.18.27-e2b-arm64.oci.tar` | 935 MB | 2 个沙箱模板镜像（已预装平台建模板要的系统包，平台不通外网也能建） |
-| `gaussdb-agent-v1.6.0-oc1.18.27-k8s.tar.gz` | 1 MB | 部署清单、小工具和全部手册 |
+| `gaussdb-agent-v1.6.1-oc1.18.27-arm64.tar.gz` | 461 MB | 5 个 K8s 镜像 |
+| `gaussdb-agent-v1.6.1-oc1.18.27-e2b-arm64.oci.tar` | 935 MB | 2 个沙箱模板镜像（已预装平台建模板要的系统包，平台不通外网也能建） |
+| `gaussdb-agent-v1.6.1-oc1.18.27-k8s.tar.gz` | 1 MB | 部署清单、小工具和全部手册 |
 | 以上三个文件各自的 `.sha256` | 很小 | 校验值 |
-| `e2b-agent-v1.6.0.tar.gz` | 很小 | 模板注册脚本 |
+| `e2b-agent-v1.6.1.tar.gz` | 很小 | 模板注册脚本 |
 
 用命令下载也可以：
 
 ```bash
-B=https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.6.0
-P=gaussdb-agent-v1.6.0-oc1.18.27
+B=https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.6.1
+P=gaussdb-agent-v1.6.1-oc1.18.27
 for f in $P-arm64.tar.gz $P-e2b-arm64.oci.tar $P-k8s.tar.gz; do curl -fLO $B/$f; curl -fLO $B/$f.sha256; done
-curl -fLO $B/e2b-agent-v1.6.0.tar.gz
+curl -fLO $B/e2b-agent-v1.6.1.tar.gz
 ```
 
 把 7 个文件拷到部署机的同一个目录（本文用 `/root/gsdb`），**拷完先校验**：
@@ -183,14 +183,14 @@ sha256sum -c *.sha256
 
 ```bash
 cd /root/gsdb
-gunzip -c gaussdb-agent-v1.6.0-oc1.18.27-arm64.tar.gz | ctr -n k8s.io images import -
+gunzip -c gaussdb-agent-v1.6.1-oc1.18.27-arm64.tar.gz | ctr -n k8s.io images import -
 ```
 > 若干行 `unpacking … done`，没有 `error`。
 
 ```bash
 ctr -n k8s.io images ls -q | grep gaussdb-agent
 ```
-> 5 行：`runtime`、`kb-import`、`gateway`、`frontend`、`kbstd`，标签都是 `agent-v1.6.0-oc1.18.27`。
+> 5 行：`runtime`、`kb-import`、`gateway`、`frontend`、`kbstd`，标签都是 `agent-v1.6.1-oc1.18.27`。
 
 `-n k8s.io` 不能省：Kubernetes 只认这个命名空间里的镜像，省了会导到别处，Pod 会报找不到镜像。
 
@@ -200,29 +200,29 @@ ctr -n k8s.io images ls -q | grep gaussdb-agent
 
 ## 第 3 步：注册 2 个沙箱模板（模板构建主机，root）
 
-模板构建主机不是部署机时，先把 `gaussdb-agent-v1.6.0-oc1.18.27-e2b-arm64.oci.tar`、它的 `.sha256` 和 `e2b-agent-v1.6.0.tar.gz` 拷到那台主机的 `/root/gsdb`，并再校验一次。
+模板构建主机不是部署机时，先把 `gaussdb-agent-v1.6.1-oc1.18.27-e2b-arm64.oci.tar`、它的 `.sha256` 和 `e2b-agent-v1.6.1.tar.gz` 拷到那台主机的 `/root/gsdb`，并再校验一次。
 
 ```bash
 cd /root/gsdb
-tar xzf e2b-agent-v1.6.0.tar.gz
+tar xzf e2b-agent-v1.6.1.tar.gz
 ls -l /root/.e2b/config.json
 ```
 > 列出这个文件。提示不存在就找平台管理员。**不用打开它**，注册脚本自己会读。
 
 ```bash
-python3 e2b/scripts/build-e2b-template.py --tag agent-v1.6.0-oc1.18.27 --arch arm64 \
-    --from-oci gaussdb-agent-v1.6.0-oc1.18.27-e2b-arm64.oci.tar --cpu 2 --memory 4096
+python3 e2b/scripts/build-e2b-template.py --tag agent-v1.6.1-oc1.18.27 --arch arm64 \
+    --from-oci gaussdb-agent-v1.6.1-oc1.18.27-e2b-arm64.oci.tar --cpu 2 --memory 4096
 ```
 > 先后出现下面四行，中间各隔几分钟：
 
 ```text
-模板构建:注册模板 gsdb-runtime-v1-6-0(…,2 vCPU / 4096 MB)…
-模板构建:模板 gsdb-runtime-v1-6-0 就绪(…秒,templateID …)
-模板构建:注册模板 gsdb-import-v1-6-0(…)…
-模板构建:模板 gsdb-import-v1-6-0 就绪(…秒,templateID …)
+模板构建:注册模板 gsdb-runtime-v1-6-1(…,2 vCPU / 4096 MB)…
+模板构建:模板 gsdb-runtime-v1-6-1 就绪(…秒,templateID …)
+模板构建:注册模板 gsdb-import-v1-6-1(…)…
+模板构建:模板 gsdb-import-v1-6-1 就绪(…秒,templateID …)
 ```
 
-每个模板实测 1 到 6 分钟。得到两个模板名：**`gsdb-runtime-v1-6-0`**（诊断）、**`gsdb-import-v1-6-0`**（导入），第 6 步的配置里已经写好，不用再填。
+每个模板实测 1 到 6 分钟。得到两个模板名：**`gsdb-runtime-v1-6-1`**（诊断）、**`gsdb-import-v1-6-1`**（导入），第 6 步的配置里已经写好，不用再填。
 
 注册期间这台主机的负载会明显升高，**避开别人正在用平台的时段**。脚本可以重复执行。
 
@@ -317,7 +317,7 @@ chmod -R 775 /srv/gaussdb-agent/nas
 ### 6.1 解开清单包
 
 ```bash
-cd /root/gsdb && mkdir -p deploy && tar xzf gaussdb-agent-v1.6.0-oc1.18.27-k8s.tar.gz -C deploy && cd deploy
+cd /root/gsdb && mkdir -p deploy && tar xzf gaussdb-agent-v1.6.1-oc1.18.27-k8s.tar.gz -C deploy && cd deploy
 ls
 ```
 > `docs  k8s`。
@@ -437,8 +437,8 @@ data:
   FUYAO_API: "$FUYAO_API"
   FUYAO_RUNTIME_GROUP: "sg-gsdb-runtime"
   FUYAO_IMPORT_GROUP: "sg-gsdb-import"
-  FUYAO_RUNTIME_TEMPLATE: "gsdb-runtime-v1-6-0"
-  FUYAO_IMPORT_TEMPLATE: "gsdb-import-v1-6-0"
+  FUYAO_RUNTIME_TEMPLATE: "gsdb-runtime-v1-6-1"
+  FUYAO_IMPORT_TEMPLATE: "gsdb-import-v1-6-1"
   PRODUCT_NAME: "$PRODUCT_NAME"
 EOF
 ```
@@ -683,8 +683,8 @@ pkill -f 'port-forward svc/gateway 18089:80'; pkill -f 'k8s/tools/sso-sim.py'
 | 「您的环境尚未开通」 | 这个工号没有令牌 Secret | 做第 7.1 步 |
 | 网关日志里有 `连不上 k8s API`，后面是 `timed out` 或 `Connection refused`；登录后报环境未开通或一直准备 | 网络策略没放行 API Server 的真实地址（Calico 等按真实地址判断，丢包表现为超时） | 按第 0.2 步查出地址和端口，填进 `site.env` 的 `API_SERVER_IPS`、`API_SERVER_PORT`，重做 6.4、6.5 |
 | 沙箱已经建好（`Running`），但一直「正在为您准备环境」；网关日志有 `启动失败:在沙箱(…)里执行命令失败:timed out` | 网关连不上沙箱：网络策略只放行 `POD_CIDR`，沙箱地址不在里面（沙箱用单独网段的平台；Calico 等会执行网络策略） | 问平台管理员沙箱网段，先执行 `C=<沙箱网段>`，再把三条网络策略改成它：`for n in gateway-to-sandboxes:/spec/egress/0/to/0/ipBlock/cidr statesvc-policy:/spec/ingress/0/from/0/ipBlock/cidr credproxy-policy:/spec/ingress/0/from/0/ipBlock/cidr; do kubectl -n gaussdb-agent patch networkpolicy ${n%%:*} --type=json -p "[{\"op\":\"replace\",\"path\":\"${n#*:}\",\"value\":\"$C\"}]"; done`；再把 `site.env` 的 `POD_CIDR` 改成同一个值（以后重做 6.4、6.5 才不会改回去）。立即生效，刷新页面即可 |
-| 注册模板报 `模板 gsdb-runtime-v1-6-0 构建失败`，平台的构建日志里有 `Unable to locate package <包名>` | 平台建模板时还检查了一个模板镜像里没预装的系统包，模板构建主机又不通外网 | 把日志里的包名发给我方，我方补进模板镜像、重出模板包；不用开外网、不用搭 Debian 源 |
-| 重新注册时报 `建模板 gsdb-runtime-v1-6-0 失败(HTTP …)`，提示名字已存在 | 之前失败的同名模板还在 | 换个名字只注册诊断模板：第 3 步的命令末尾加 `--kind runtime --template-name gsdb-runtime-v1-6-0b`（导入模板还没注册上的，再加 `--kind kb-import` 单独注册一次）；把 `k8s/overlays/site/configmap-gateway-site.yaml` 里的 `FUYAO_RUNTIME_TEMPLATE` 改成 `gsdb-runtime-v1-6-0b`（直接改这个文件，不要重做 6.4，会改回去），重做 6.5，再 `kubectl -n gaussdb-agent rollout restart deploy/gateway` |
+| 注册模板报 `模板 gsdb-runtime-v1-6-1 构建失败`，平台的构建日志里有 `Unable to locate package <包名>` | 平台建模板时还检查了一个模板镜像里没预装的系统包，模板构建主机又不通外网 | 把日志里的包名发给我方，我方补进模板镜像、重出模板包；不用开外网、不用搭 Debian 源 |
+| 重新注册时报 `建模板 gsdb-runtime-v1-6-1 失败(HTTP …)`，提示名字已存在 | 之前失败的同名模板还在 | 换个名字只注册诊断模板：第 3 步的命令末尾加 `--kind runtime --template-name gsdb-runtime-v1-6-1b`（导入模板还没注册上的，再加 `--kind kb-import` 单独注册一次）；把 `k8s/overlays/site/configmap-gateway-site.yaml` 里的 `FUYAO_RUNTIME_TEMPLATE` 改成 `gsdb-runtime-v1-6-1b`（直接改这个文件，不要重做 6.4，会改回去），重做 6.5，再 `kubectl -n gaussdb-agent rollout restart deploy/gateway` |
 | 登录数据库报「调用方不存在」 | 中间件认不出调用方：`GRMP_APPKEY` 没填或填错（与库名、令牌无关） | 照原来能用的那套配置填 `site.env` 的 `GRMP_APPKEY`，重做 6.4、6.5，再 `kubectl -n gaussdb-agent rollout restart deploy/credproxy`；已建好的沙箱要重建（见本表下面那段） |
 | 能对话，但登录数据库失败 | 令牌不对，或中间件地址、路径前缀、签名配置不对 | 核对第 0.1 步的第 2 到 4 项；改了 `site.env` 后重做 6.4、6.5，再 `kubectl -n gaussdb-agent rollout restart deploy/credproxy` |
 | 对话卡住很久后超时 | 模型服务不通 | 做第 6.6 步的自检 |

@@ -9,6 +9,10 @@ markdown 里另有「本行知识库参照」小节(按发现检索本行知识�
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import json
 
 import render
@@ -60,7 +64,7 @@ def _dim_text(d, sql_texts=None, *, compact: bool = False) -> str:
     # 表后几行(排除口径、审计那一句,2026-12-01 v1.5.5):放在表格之后,不占标题,一句一行
     out += wdr_topsql.footer_md(d.footer)
     if d.dimension == DIM_TOPSQL:
-        # 表里截断了的那几条给全文(2026-12-01 v1.5.6,Harbor A12:截断的文本被按列名猜成不存在的表)
+        # 表里截断了的那几条给全文(2026-12-01 v1.5.6,评测试跑发现:截断的文本被按列名猜成不存在的表)
         out += wdr_topsql.fulltext_md(wdr_topsql.cut_texts(d.rows, sql_texts or {}))
     return out
 

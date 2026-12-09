@@ -1,10 +1,10 @@
 # 同步提交会不会把主库卡住 —— 判定所需的四个事实,一次取齐。
 #
-# **为什么要先分辨单机/集群,这是本脚本存在的全部理由。** og5 上实测:
+# **为什么要先分辨单机/集群,这是本脚本存在的全部理由。** openGauss 5.0.3 上实测:
 # `synchronous_commit = on`、`synchronous_standby_names = '*'`、
 # 且 `pg_stat_replication` 一个备库都没有 —— 按 PostgreSQL 的语义这应该让
-# 每次提交无限等待,但 og5 写入完全正常。原因是 openGauss 的同步复制要靠
-# `replconninfo1..N` 定义对端才会生效,而 og5 上这些全是空的(单机部署)。
+# 每次提交无限等待,但 openGauss 5.0.3 写入完全正常。原因是 openGauss 的同步复制要靠
+# `replconninfo1..N` 定义对端才会生效,而 openGauss 5.0.3 上这些全是空的(单机部署)。
 #
 # 所以只看 `synchronous_commit` + `synchronous_standby_names` 就报警,会在
 # **每一个单机库上乱报** —— 而单机库恰恰是现场环境里最多的一类。必须拿

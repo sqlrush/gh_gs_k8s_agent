@@ -253,9 +253,12 @@ def test_slow_query_oracles_use_only_the_current_tool_result(tmp_path, calls, av
 def test_render_deadline_can_be_shortened_but_never_extended():
     from common.evidence import EvidenceLedger, is_past_render_deadline
     ledger = EvidenceLedger(ledger_id="L", instance_key="demo", env_summary="", started_at=100)
-    assert not is_past_render_deadline(ledger, now=144, deadline_s=3600)
-    assert is_past_render_deadline(ledger, now=145, deadline_s=3600)
+    assert not is_past_render_deadline(ledger, now=249, deadline_s=3600)   # 分析类 150 秒截止(v1.6.1)
+    assert is_past_render_deadline(ledger, now=250, deadline_s=3600)
     assert is_past_render_deadline(ledger, now=108, deadline_s=8)
+    search = EvidenceLedger(ledger_id="S", instance_key="demo", env_summary="", started_at=100, query_text="当前版本号是多少")
+    assert not is_past_render_deadline(search, now=144, deadline_s=3600)   # 搜索类仍是 45 秒
+    assert is_past_render_deadline(search, now=145, deadline_s=3600)
 
 
 @pytest.mark.parametrize("flag,expected", [("1", "主键索引"), (0, "非主键索引"), (None, "索引，主键属性未知")])

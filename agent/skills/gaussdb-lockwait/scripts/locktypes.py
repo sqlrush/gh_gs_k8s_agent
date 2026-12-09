@@ -1,7 +1,7 @@
 """按锁类型解释「为什么会被挡」—— 8 级矩阵与「典型语句」只适用于表级锁(locktype=relation)。
 
 **为什么要分开说。** pg_locks 里所有锁类型共用同一组模式名,但「哪些语句会取这个模式」只对表锁成立。
-故障演练 K7(2026-10-24 og5):三个会话插同一个主键,等待者在 transactionid 上等
+故障演练 K7(2026-10-24 openGauss 5.0.3):三个会话插同一个主键,等待者在 transactionid 上等
 (waiter ShareLock ← holder ExclusiveLock),报告照表锁写了「持有者取这把锁的典型语句:
 REFRESH MATERIALIZED VIEW CONCURRENTLY」—— 事务号上的 ExclusiveLock 是每个事务对**自己的事务号**
 持有的锁,与表锁的 ExclusiveLock 同名不同物;读的人会去找一条根本不存在的物化视图刷新。
@@ -10,6 +10,10 @@ K1 链上排队等同一行的 tuple 锁也被这么写过。
 谁挡谁仍按同一张模式冲突表判(lockwait._filter_conflicting),那对所有锁类型都成立;这里只管怎么说。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 from typing import Tuple
 

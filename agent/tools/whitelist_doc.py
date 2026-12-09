@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成《白名单脚本清单》(docs/delivery/白名单脚本清单.md):与 docs/delivery/scripts.sql(行方实际导入的全量)一一对应。
+"""生成《白名单脚本清单》(docs/delivery/白名单脚本清单.md):与 docs/delivery/scripts.sql(本行实际导入的全量)一一对应。
 
     python3 agent/tools/whitelist_doc.py            # 在仓库根运行
 
@@ -24,6 +24,7 @@ ONLY_A = {n: "仅 A 兼容库。M 兼容库没有 ADM_SOURCE 视图（只继承�
 
 # 增量文件:(文件名, 说明),最新的在前
 DELTAS = [
+    ("scripts-delta-20261208.sql", "已导入 155 条（v1.6.0）升级到 v1.6.1：4 条新增（3 条 postgres + 1 条 appbusiness：库级 / 用户级参数覆盖、按分钟按应用的活跃会话走势、备库侧接收与回放位置、冻结水位下钻到表与分区），3 条更新（env.top_tables 的候选集并入按实际总大小取的一批；env.app_connections、health.replication 只加列）。导入后 159 条。更早的版本直接执行 scripts-align.sql 一步对齐"),
     ("scripts-delta-20261204.sql", "已导入 135 条（v1.5.5 ~ v1.5.9）升级到 v1.6.0：20 条新增（16 条 postgres + 4 条 appbusiness，覆盖账号权限、环境深挖、时段对比与计划漂移、锁根线索、变更追溯、风险量化与应急留证），5 条更新（topsql.top_sql、topsql.snap_statement、wdr.top_sql、wdr.plan_in_window、explain.plan_from_history）。导入后 155 条。也可直接执行 scripts-align.sql 一步对齐"),
     ("scripts-delta-20261201.sql", "已导入 133 条（v1.5.2 ~ v1.5.4）升级到 v1.5.5：5 条新增（时段锁回看改读落表 gs_asp 的 3 条 + 内存分析 2 条）+ 2 条更新（复制槽保留位置无效时不算落后量、活跃会话多取 unique_sql_id）；原 3 条读 ASP 内存视图脚本停用；导入后 135 条"),
     ("scripts-delta-20261125.sql", "已导入 132 条（v1.5.1）升级到 v1.5.2：1 条新增（YAML 格式的执行计划，M 兼容业务库上代价推演用）+ 21 条更新（输出列改成 M 兼容库能原样取回的类型：布尔列输出 1/0、名字类与 \"char\" 列转成文字；M 兼容业务库上原先取回 [B@…、原值丢失）；导入后 133 条。更早的版本先按顺序导到 20261123"),
@@ -33,7 +34,7 @@ DELTAS = [
     ("scripts-delta-20261119.sql", "已导入 132 条（v1.4.14）升级到 v1.5.0：4 条更新（锁堵塞成对明细、统计信息过期、未使用的索引、内核函数探测的拼接改用 concat，修 M 兼容业务库上 || 不是拼接、整条报错）；导入后仍是 132 条。更早的版本先按顺序导到 20261116"),
     ("scripts-delta-20261116.sql", "已导入 132 条（v1.4.13）的升级：2 条更新（死元组清单、锁堵塞成对明细的时间差改用 date_part('epoch', clock_timestamp() - 列)，修 M 兼容业务库上报 un support type）；导入后仍是 132 条。"
                                    "还在 138 条的先导 20261112"),
-    ("scripts-delta-20261112.sql", "已导入 138 条（v1.4.11 / v1.4.12）的升级：2 条新增（SQL 级内存改从执行历史取、WDR 写入来源改读实时累计，都是视图没数据时的退路）。另有 8 条两段 SQL 的脚本不再使用（行方中间件拦截），可保留不删"),
+    ("scripts-delta-20261112.sql", "已导入 138 条（v1.4.11 / v1.4.12）的升级：2 条新增（SQL 级内存改从执行历史取、WDR 写入来源改读实时累计，都是视图没数据时的退路）。另有 8 条两段 SQL 的脚本不再使用（本行中间件拦截），可保留不删"),
     ("scripts-delta-20261111.sql", "已导入 137 条（v1.4.7 ~ v1.4.10）的升级：1 条新增（登录核实是否已切到业务库）+ 71 条更新执行库"
                                    "（database_type 与 parameter_config 里的 dbName，中间件按 dbName 切到业务库）；导入后 138 条。"
                                    "还在 133 条的先导 20261105、再导 20261108"),

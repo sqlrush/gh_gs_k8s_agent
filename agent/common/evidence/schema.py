@@ -1,9 +1,11 @@
 """结构化判断(StructuredJudgment)数据模型 —— 模型提交给证据门的唯一契约。
 
 全部使用不可变 frozen dataclass,支持 JSON dict 往返序列化。
-五种合法状态:
+六种合法状态:
   - confirmed: 已确证核心根因(1 个或多个,按影响排序,每个均须过确证四条件)
-  - inconclusive: 证据不足,还不能确定根因(D3 固定 3 项 + 1 个下一步)
+  - potential: 潜在根因(v1.6.1):白名单证据不足以精准定位时,按可能性排序给 1–3 个潜在根因,
+    每个都引本次实测证据并写明还差什么才能确证;可以挂 P0/P1 处置
+  - inconclusive: 证据不足,还不能确定根因(D3 固定 3 项 + 1 个下一步;连潜在根因的实测支撑都没有时用)
   - db_normal: 数据库侧指标正常,指向应用/网络/上游排查
   - healthy: 巡检正常
   - issues_found: 巡检发现异常(健康检查版式)
@@ -13,7 +15,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-VALID_STATUSES = ("confirmed", "inconclusive", "db_normal", "healthy", "issues_found")
+from . import relayed_facts
+
+VALID_STATUSES = ("confirmed", "potential", "inconclusive", "db_normal", "healthy", "issues_found")
+# 带根因的结论:已确证根因与潜在根因共用 root_causes 字段、处置挂钩与写作素材
+ROOTED_STATUSES = ("confirmed", "potential")
+# 潜在根因最多 3 个(v1.6.1 用户 12-07:GRMP 与技能白名单不足以精准定位时放行,但不超过 3 个)
+MAX_POTENTIAL_CAUSES = 3
 VALID_PRIORITIES = ("P0", "P1", "P2", "INFO")
 VALID_OWNERS = ("app", "ops", "dba", "both")
 UNKNOWN_ACTION_FIELD = "未知"
@@ -71,7 +79,8 @@ class ConfirmCheck:
 
 @dataclass(frozen=True)
 class RootCause:
-    """已确证的核心根因(status=='confirmed' 时可有 1 个或多个,按影响大小排序)。"""
+    """根因。status=='confirmed' 时为已确证核心根因(1 个或多个,按影响大小排序);
+    status=='potential' 时为潜在根因(1–3 个,按可能性排序),missing 写明还差什么证据才能确证。"""
     title: str
     app_view: str
     db_mechanism: str
@@ -83,6 +92,7 @@ class RootCause:
     mechanism: str = ""
     evidence_points: Tuple[str, ...] = ()
     candidate_id: str = ""
+    missing: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
@@ -103,6 +113,8 @@ class RootCause:
             out["evidence_points"] = list(self.evidence_points)
         if self.candidate_id:
             out["candidate_id"] = self.candidate_id
+        if self.missing:
+            out["missing"] = self.missing
         return out
 
     @classmethod
@@ -121,6 +133,7 @@ class RootCause:
             mechanism=str(data.get("mechanism") or "").strip(),
             evidence_points=_str_tuple(data.get("evidence_points")),
             candidate_id=str(data.get("candidate_id") or "").strip(),
+            missing=str(data.get("missing") or "").strip(),
         )
 
 
@@ -513,7 +526,7 @@ class FollowupItem:
 
 @dataclass(frozen=True)
 class StructuredJudgment:
-    """模型提交给证据门的完整结构化判断(支持 1 个或多个已确证核心根因)。"""
+    """模型提交给证据门的完整结构化判断(支持 1 个或多个已确证核心根因,或 1–3 个潜在根因)。"""
     status: str
     root_cause: Optional[RootCause] = None
     root_causes: Tuple[RootCause, ...] = ()
@@ -529,6 +542,7 @@ class StructuredJudgment:
     data_interpretation: str = ""
     mechanism_notes: str = ""
     followup_prompt: str = ""
+    facts: Tuple[str, ...] = ()        # 本轮其他技能核实的关键事实(转述进写作素材,不进证据门)
 
     def _primary_roots(self) -> Tuple[RootCause, ...]:
         """返回按影响排序的已确证核心根因列表(统一兼容 root_causes 列表与旧 root_cause 单对象),自动补齐 RC1..RCn。"""
@@ -548,6 +562,7 @@ class StructuredJudgment:
         return tuple(out)
 
     def confirmed_root_causes(self) -> Tuple[RootCause, ...]:
+        """按序返回提交的根因;status=='potential' 时即潜在根因(是否已确证以 status 为准)。"""
         roots = self._primary_roots()
         if self.secondary_cause is not None:
             index = len(roots) + 1
@@ -579,6 +594,8 @@ class StructuredJudgment:
             out["mechanism_notes"] = self.mechanism_notes
         if self.followup_prompt:
             out["followup_prompt"] = self.followup_prompt
+        if self.facts:
+            out["facts"] = list(self.facts)
         return out
 
     @classmethod
@@ -619,4 +636,5 @@ class StructuredJudgment:
             data_interpretation=str(data.get("data_interpretation") or "").strip(),
             mechanism_notes=str(data.get("mechanism_notes") or "").strip(),
             followup_prompt=str(data.get("followup_prompt") or "").strip(),
+            facts=relayed_facts.parse(data.get("facts")),
         )

@@ -1,4 +1,4 @@
-"""WP7 单元测试：Harbor v1.6.0 公共检查（60s / 并行 task / 单根因 / heredoc 双向规则 / mock_called_any）。"""
+"""WP7 单元测试：Harbor v1.6.0 公共检查（按类限时：分析类 180s / 搜索类 60s(v1.6.1) / 并行 task / 单根因 / heredoc 双向规则 / mock_called_any）。"""
 from __future__ import annotations
 
 import importlib.util
@@ -264,7 +264,7 @@ class TestSingleRootCauseAndMockCalledAny:
 class TestRulingsSection8TaskHardening:
     """RULINGS 第八节 #1/#3/#4/#6/#7：C01 300s 豁免、G02 分版方向硬门槛、G12 仅 7.0.0、G01/G10 保留主诊路由门槛。"""
 
-    def test_c01_exempted_to_300s_and_other_tasks_keep_60s(self, tmp_path):
+    def test_c01_exempted_to_300s_and_other_tasks_keep_class_limit(self, tmp_path):
         tasks_dir = _ROOT / "eval" / "harbor" / "tasks"
         c01_src = (tasks_dir / "C01-context-compaction" / "tests" / "gates" / "checks.py").read_text(encoding="utf-8")
         assert "max_elapsed_s=300.0" in c01_src
@@ -276,7 +276,7 @@ class TestRulingsSection8TaskHardening:
             chk = td / "tests" / "gates" / "checks.py"
             if chk.exists():
                 txt = chk.read_text(encoding="utf-8")
-                assert "max_elapsed_s=" not in txt, f"{td.name} 不应放宽 60s 硬线"
+                assert "max_elapsed_s=" not in txt, f"{td.name} 不应绕开按类限时(分析类 180s / 搜索类 60s)"
 
         p_250 = _write_traj(tmp_path, {"elapsed_s": 250.0, "steps": []})
         with mock.patch.object(gsdb_rk, "TRAJECTORY", str(p_250)):

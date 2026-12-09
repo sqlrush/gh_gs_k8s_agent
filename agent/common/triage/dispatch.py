@@ -5,7 +5,7 @@
   · 基本信息、追问、知识问答、短问题、首诊包已说清根因(STOP_EXPLAINED)或数据库无责(STOP_DB_NORMAL)一律 single;
   · 仅当存在 >=2 个互相独立、各自需要「跑技能加解读」的分支且预计串行耗时 >40s 时输出 fanout;
   · 并行上限读取 GSDB_FANOUT_MAX(默认 3, 0 表示关闭强制退回 single);
-  · 附带 60s 时间纪律(started_at / render_deadline_s=45 / branch_timeout_s=25)与单支退路 fallback_branch。
+  · 附带响应纪律(started_at / render_deadline_s=150 / hard_limit_s=180 / branch_timeout_s=60,v1.6.1 分析类问题)与单支退路 fallback_branch。
 """
 from __future__ import annotations
 

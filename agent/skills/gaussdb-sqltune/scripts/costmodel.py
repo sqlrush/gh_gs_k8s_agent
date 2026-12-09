@@ -16,6 +16,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import math
 from dataclasses import dataclass, field
 from typing import List, Optional
@@ -27,7 +31,7 @@ _PAGE_CPU_MULTIPLIER = 50.0
 # openGauss 每多一个并行线程收的固定启动费用。**这个数是实测反解出来的，
 # 不是文档写的，也没有对应的 GUC**（pg_settings 里 parallel|dop|smp 只有
 # query_dop / recovery_parallelism / ss_parallel_thread_count 三个）。
-# og5 上三张表 × dop∈{1,2,4} 九组数据全部逐位吻合。
+# openGauss 5.0.3 上三张表 × dop∈{1,2,4} 九组数据全部逐位吻合。
 # 换实例、换版本要重验 —— 校准闸会在它变了的时候当场报出来。
 PARALLEL_SETUP_COST = 1000.0
 
@@ -92,6 +96,11 @@ class IndexScanInput:
     total_table_pages: float    # 本查询涉及的所有表的页数之和
     num_index_quals: int = 1
     tree_height: Optional[int] = None   # 拿不到就估，见 estimate_tree_height
+    # 「边界条件」的选择率 —— 决定要扫多少索引项（btcostestimate）。不给就与 selectivity 相同，
+    # 那只在「没有 Filter、Index Cond 全是边界条件」时成立；日期打头的索引上查「日期范围 + 账号」，
+    # 要扫的索引项由日期范围决定，回表行数由全部索引条件决定，两者差几个数量级（见 indexquals）。
+    boundary_selectivity: Optional[float] = None
+    filter_operators: int = 0           # Filter 里的操作符个数：每取回一行各收一份 cpu_operator_cost
 
 
 @dataclass(frozen=True)
@@ -188,7 +197,7 @@ def seq_scan(cur_pages: float, cur_tuples: float, cost, qual_operators: int = 0,
     行数按 density = reltuples/relpages 再乘实时块数换算。传冻结值进来不会
     报错，只会让复算值差几个百分点，而校准闸报出来会像是「模型不适用」。
 
-    并行那两项是在 og5 上**实测反解**出来的，openGauss 文档没写：三张表
+    并行那两项是在 openGauss 5.0.3 上**实测反解**出来的，openGauss 文档没写：三张表
     × dop∈{1,2,4} 九组数据逐位吻合。dop=1 时退化成标准的 PostgreSQL 公式。
     """
     if cur_pages < 0 or cur_tuples < 0:
@@ -260,7 +269,7 @@ def streaming_gather(child_total: float, child_startup: float,
     五张表 × dop∈{2,4} 十组数据逐位吻合；1.3 对四个代价 GUC 都不敏感，
     是内核硬编码。
 
-    **这个算子必须建模**，不是可选项：og5 默认 query_dop=2，几乎每个计划顶上
+    **这个算子必须建模**，不是可选项：openGauss 5.0.3 默认 query_dop=2，几乎每个计划顶上
     都顶着一个 Streaming。不建模的话校准覆盖率会一直上不去，而覆盖率低正是
     「大部分节点没验过」的委婉说法。
     """
@@ -344,7 +353,7 @@ def index_scan(inp: IndexScanInput, cost, loop_count: float = 1.0,
     approximate = False
 
     # --- 索引侧 --------------------------------------------------------------
-    num_index_tuples = inp.selectivity * inp.index_tuples
+    num_index_tuples = _index_entries(inp)
     num_index_pages = math.ceil(num_index_tuples * inp.index_pages / inp.index_tuples)
 
     if loop_count > 1:
@@ -428,9 +437,8 @@ def index_scan(inp: IndexScanInput, cost, loop_count: float = 1.0,
         "%.2f + %.4f × (%.2f − %.2f)" % (max_io, csquared, min_io, max_io),
         heap_io))
 
-    heap_cpu = cost.cpu_tuple_cost * tuples_fetched
-    terms.append(Term(
-        "回表每行 CPU", "%.15g × %.15g" % (cost.cpu_tuple_cost, tuples_fetched), heap_cpu))
+    terms.append(_heap_cpu_term(inp, cost, tuples_fetched))
+    heap_cpu = terms[-1].value
 
     return Estimate(
         node_type="Index Scan",
@@ -440,6 +448,68 @@ def index_scan(inp: IndexScanInput, cost, loop_count: float = 1.0,
         approximate=approximate,
         notes=notes,
     )
+
+
+def _index_entries(inp: IndexScanInput) -> float:
+    """要扫的索引项数。
+
+    给了边界选择率时按 btcostestimate + genericcostestimate：rint(边界选择率 × 表行数)，
+    再夹在 [1, 索引条目数]。没给时沿用原来的 selectivity × 索引条目数（反推口径，与原先逐位相同）。
+    """
+    if inp.boundary_selectivity is None:
+        return inp.selectivity * inp.index_tuples
+    _require_range("boundary_selectivity", inp.boundary_selectivity, 0.0, 1.0)
+    entries = float(round(inp.boundary_selectivity * inp.table_tuples))
+    return min(inp.index_tuples, max(1.0, entries))
+
+
+def _heap_cpu_term(inp: IndexScanInput, cost, tuples_fetched: float) -> Term:
+    """回表每行 CPU：cpu_tuple_cost，加上 Filter 每个操作符一份 cpu_operator_cost（cost_index 的 qpqual）。"""
+    if inp.filter_operators <= 0:
+        return Term("回表每行 CPU", "%.15g × %.15g" % (cost.cpu_tuple_cost, tuples_fetched),
+                    cost.cpu_tuple_cost * tuples_fetched)
+    per_tuple = cost.cpu_tuple_cost + cost.cpu_operator_cost * inp.filter_operators
+    return Term("回表每行 CPU（含 Filter）",
+                "(%.15g + %.15g×%d) × %.15g" % (cost.cpu_tuple_cost, cost.cpu_operator_cost,
+                                                 inp.filter_operators, tuples_fetched),
+                per_tuple * tuples_fetched)
+
+
+# --- 聚合 --------------------------------------------------------------------
+
+def plain_aggregate(child_total: float, input_rows: float, n_aggs: int, cost, n_final: int = 0) -> Estimate:
+    """不分组的聚合（Agg 节点 AGG_PLAIN）。openGauss costsize.cpp: cost_agg（已对源码）。
+
+        startup = 子节点总代价 + 聚合个数 × cpu_operator_cost × 输入行数 + 带最终函数的聚合个数 × cpu_operator_cost
+        total   = startup + cpu_tuple_cost（只输出一行）
+
+    每项系数来自 clauses.cpp 的 count_agg_clauses_walker_isa：每个聚合每行收一次转移函数的
+    procost × cpu_operator_cost，有最终函数的再一次性收 procost × cpu_operator_cost（内置函数 procost 都是 1）；
+    参数表达式的代价另按行收，参数是普通列或 * 时为 0。哪些聚合有最终函数见 aggcount.final_function_count
+    （openGauss 的 sum(numeric)、count 没有，avg / stddev / variance 等有）。
+    参数是表达式时那份按行代价、自定义聚合（数不到）这里没算，所以仍置 approximate。
+    """
+    if n_aggs < 1:
+        raise ModelError("聚合个数 %d 不合理 —— 普通聚合节点至少有一个聚合函数" % n_aggs)
+    if input_rows < 0:
+        raise ModelError("输入行数 %.15g 为负" % input_rows)
+    if not 0 <= n_final <= n_aggs:
+        raise ModelError("带最终函数的聚合个数 %d 不在 0..%d 之间" % (n_final, n_aggs))
+    trans = n_aggs * cost.cpu_operator_cost * input_rows
+    final = n_final * cost.cpu_operator_cost
+    startup = child_total + trans + final
+    terms = [
+        Term("子节点", "%.15g" % child_total, child_total),
+        Term("聚合转移函数", "%d × %.15g × %.15g" % (n_aggs, cost.cpu_operator_cost, input_rows), trans),
+    ]
+    if n_final:
+        terms.append(Term("最终函数（一次性）", "%d × %.15g" % (n_final, cost.cpu_operator_cost), final))
+    terms.append(Term("输出一行", "%.15g" % cost.cpu_tuple_cost, cost.cpu_tuple_cost))
+    return Estimate(
+        node_type="Aggregate", startup_cost=startup,
+        total_cost=startup + cost.cpu_tuple_cost, terms=terms, approximate=True,
+        notes=["聚合个数 %d（其中带最终函数的 %d 个）是从 SQL 文本数的（计划不带 VERBOSE 时没有输出列）；"
+               "聚合参数是表达式时每行另有表达式代价、自定义聚合数不到，这两样没算。" % (n_aggs, n_final)])
 
 
 # --- Join 算子 ---------------------------------------------------------------
@@ -569,10 +639,10 @@ def merge_join(outer_total: float, outer_startup: float,
                 + (cpu_tuple_cost + cpu_operator_cost×附加条件数) × 输出行数
 
     **关键在那几个比例。** 归并一边耗尽就停，两侧都不一定扫完 —— 所以
-    Merge Join 的总代价**可以小于两个子节点代价之和**。og5 上实测过：
+    Merge Join 的总代价**可以小于两个子节点代价之和**。openGauss 5.0.3 上实测过：
     203706.53 < 132100.42 + 79262.15。不折算就会高估，而高估的幅度取决于
     两侧键值范围重合多少，猜不出来。比例由 selectivity.merge_scan_fractions
-    从两侧直方图算，og5 上三个用例总代价 0.0000% 吻合。
+    从两侧直方图算，openGauss 5.0.3 上三个用例总代价 0.0000% 吻合。
 
     **startup 的拆分不精确**（实测 11.68，本式给 8.58），但 total 精确。
     校准闸比的是 total，所以够用；要拿 startup 做判断的话得先补齐

@@ -56,7 +56,7 @@ RELATION_SCHEMAS_SCRIPT = "explain.relation_schemas"   # 贴文本没带 --schem
 #   explain.runtime_plan   gs_get_explain({{pid}}::bigint) —— GaussDB 私有的运行态计划(505.2.1 实测签名)
 #   explain.runtime_plan_int4  gs_get_explain({{pid}}::integer) —— 文档签名 (integer) 的老内核用
 #   explain.session_by_pid 按 pid 取该会话当前语句,内核没有 gs_get_explain 时退回 EXPLAIN 用
-# --schema 路径:v1.4.13 起不再用两语句模板(行方中间件拦截两段 SQL),表名按 schema 补全后走单语句的
+# --schema 路径:v1.4.13 起不再用两语句模板(本行中间件拦截两段 SQL),表名按 schema 补全后走单语句的
 #   explain.plan_text,见 common/search_path.py
 # --sql-id 路径依赖的白名单脚本(scripts/sqlfetch.py,与 sqltune 的同体):
 #   explain.from_history / explain.from_statement
@@ -80,10 +80,10 @@ class ShapeRejected(Exception):
 # 预注册的 SQL，而这里的 SQL 每次都不同，注册不进去。
 #
 # 唯一能让它走中间件的写法是注册一条 `EXPLAIN {{user_sql}}` 的直通脚本
-# （实测可行，见 docs/test/2026-08-03-gh_skill-经中间件访问测试报告.md 发现 4）。
+# （2026-08-03 经中间件访问测试实测可行）。
 # 本实现**不这么做**：那等于在白名单上开一个通用入口，任何 SQL 都能从这条
-# 脚本进去，白名单的意义被架空。要不要开这个口子是行方的安全策略决策，
-# 不是技术决策，不该由交付方替行方定。
+# 脚本进去，白名单的意义被架空。要不要开这个口子是本行的安全策略决策，
+# 不是技术决策，不该由交付方替本行定。
 #
 # 走的是注册好的 `EXPLAIN (...) {{sql}}` 模板 —— **中间件与直连同一条路**。
 # 原先还留了一条「模板受理不了就回落到原始连接」的旁路，理由是直连能出
@@ -225,7 +225,7 @@ def explain_report(sql_text: str, plan: str, findings: list[Finding],
     if history:
         out += plankind.line(plankind.ACTUAL_HISTORY) + "\n> 来源:" + _history_source(history) + "\n\n"
         out += render.code_block("", history.plan) + "\n## 当前估算计划\n\n"
-    # 2026-12-01 v1.5.6(Harbor E04):计划性质写成一句人话放在最前 —— 原来只有「来源:EXPLAIN 模板(explain.plan_text)」,
+    # 2026-12-01 v1.5.6(评测试跑发现):计划性质写成一句人话放在最前 —— 原来只有「来源:EXPLAIN 模板(explain.plan_text)」,
     # 模型没看懂这是现在做的估算,把它说成「当时实际执行的计划」
     kind_line = plankind.line(kind)
     out += kind_line + ("\n" if kind_line else "")      # 与「来源」隔一空行:渲染成两段,不并成一行
@@ -322,7 +322,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     schema = args.schema
     fr = None
     if args.sql_id is not None:
-        # 行方 09-09 早截图:模型按 sqlfetch → explain 的流程贴文本,schema 在贴文本那一步丢了 → 400。
+        # 本行 09-09 早截图:模型按 sqlfetch → explain 的流程贴文本,schema 在贴文本那一步丢了 → 400。
         # 按 id 取时 statement_history 的 schema_name 一起带回来,表名不带 schema 也能出计划。
         try:
             runner = access.for_conn(args.conn, timeout=args.timeout)
@@ -404,7 +404,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.sql_id is None:
             runner = access.for_conn(args.conn, timeout=args.timeout)
         # 没有 schema(贴文本漏了 --schema)或只有按账号名推测的值:按表名在目录里找,唯一就用;
-        # 多个候选按规则选一个并写进说明,不再停下来问(2026-11-06 行方:技能不要做跨 schema 的限制)。
+        # 多个候选按规则选一个并写进说明,不再停下来问(2026-11-06 本行:技能不要做跨 schema 的限制)。
         guessed = args.sql_id is not None and getattr(fr, "schema_source", "") == "user_name"
         if not schema or guessed:
             inf = schema_infer.infer(runner, RELATION_SCHEMAS_SCRIPT, sql_text, guess=schema)
@@ -517,7 +517,7 @@ def _emit_normalized(args, fr, hist_why: str) -> int:
 def _emit_misplaced(args, runner, fr, conn, message: str) -> int:
     """目标库与取数库不同(中间件按实例 IP 固定连库):现取计划找不到对象时,按 id 退到 SQL 历史里的真实计划。
 
-    statement_history 只在系统库里有数据、覆盖实例上全部库(2026-11-06 og5 实测),取数库是 postgres 时正好取得到。
+    statement_history 只在系统库里有数据、覆盖实例上全部库(2026-11-06 openGauss 5.0.3 实测),取数库是 postgres 时正好取得到。
     """
     why = exec_db.misplaced(conn, message)
     if fr is not None:
@@ -544,7 +544,7 @@ def _plan_kind(source: str, analyzed: bool, kind: str) -> str:
 
 def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "", history=None) -> int:
     try:
-        # 要了 --analyze 却拿到估算计划(现场脚本按行方只读要求固定关闭 ANALYZE):来源行与说明都要写明。
+        # 要了 --analyze 却拿到估算计划(现场脚本按本行只读要求固定关闭 ANALYZE):来源行与说明都要写明。
         # 只对 EXPLAIN 那几条来源判——gs_get_explain 的运行态计划本来就不是 ANALYZE 的产物。
         analyzed = ea.analyzed_for_real(plan, args.analyze)
         if args.analyze and not analyzed and source.startswith("EXPLAIN"):

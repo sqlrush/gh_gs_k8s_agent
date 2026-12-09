@@ -1,15 +1,31 @@
 # 增量导入包里每条脚本的说明 —— agent/tools/delivery_delta.py 读这份。
 #
 # **为什么说明要单独维护、而增量清单不要手写。** 2026-10-18 第一次出增量包时,新增 / 变更清单是手写的 ——
-# 漏了 4 条正文变更。清单现在由工具对比行方在用的那一版**自动算**;这份文件只负责「为什么」。
+# 漏了 4 条正文变更。清单现在由工具对比本行在用的那一版**自动算**;这份文件只负责「为什么」。
 # 工具发现某条新增 / 变更在这里没有说明,会直接报错退出 —— 不许静默地出一个缺条目的包。
-# (2026-11-05 起在本仓库维护,gh_skill 那份停在 skills-v12.25。)
+# (2026-11-05 起在本仓库维护,单机版技能源码仓库那份停在 skills-v12.25。)
 #
 # added: 新增脚本 → [标题, 读取什么, 用途]
 # changed: 已有脚本的正文变更 → 一段说明(给中间件团队的变更评审看)
 # removed: 本版不再使用的脚本 → 一句原因(增量里只写注释与注释掉的停用语句,不生成 DELETE)
 
 added:
+  health.standby_replay:
+    - 备库侧的已接收、已回放位置，最后回放事务的时间与接收线程状态
+    - pg_is_in_recovery()、pg_last_xlog_receive_location()、pg_last_xlog_replay_location()、pg_last_xact_replay_timestamp()、pg_stat_get_wal_receiver()（接收线程数与明细）、pg_settings（max_standby_streaming_delay、recovery_min_apply_delay、enable_dcf）
+    - 连到备库时回答「卡在接收、落盘还是回放」：备库已接收与已回放位置、未回放字节，最后回放事务在主库的提交时间与距今秒数，接收线程在不在及其状态。主库上照常执行、不报错，is_standby 为 0、其余位置列为空，技能据此判「不是备库」。在 postgres 库执行。只读
+  diag.asp_app_series:
+    - 时段内按分钟、按应用的活跃会话走势
+    - gs_asp（sampleid、sample_time、databaseid、client_port、application_name；只读落表样本，不读 ASP 内存视图）、pg_database
+    - 回看历史上活跃会话怎么走、连接风暴是哪个应用从哪一分钟起来的：每分钟每个应用的样本行数、采样时刻数与平均活跃会话数，内核后台线程不计入应用行。ASP 只采活跃会话，空闲连接（state = idle）不在内，回答不了连接总数的走势；最近还没落表的一段看不到。必须在 postgres 库执行。只读
+  vacuum.table_freeze_age:
+    - 业务库事务号年龄最高的表与分区（冻结水位下钻到表）
+    - pg_class（relfrozenxid64、reltoastrelid、reloptions）、pg_partition（一级、二级分区的 relfrozenxid64）、pg_namespace、pg_settings（autovacuum_freeze_max_age）、pg_stat_all_tables（最近清理时间）、txid_current_snapshot()、pg_relation_size()、pg_partition_size()
+    - 库级冻结水位偏高时找出拖着水位的表：按表、按一级与二级分区排事务号年龄（TOAST 并到所属表、取较老者），给出 autovacuum_freeze_max_age、表大小与最近清理时间，便于只对这几张表在低峰期手工 VACUUM FREEZE。先只用系统表排序截断，只对前 limit 行取大小。切到业务库执行（appbusiness，带 dbName），兼容 A 与 M/B 模式。只读
+  config.db_role_settings:
+    - 库级、用户级参数覆盖（ALTER DATABASE / ROLE … SET 落下的默认值），每个参数一行
+    - pg_db_role_setting（setdatabase、setrole、setconfig）、pg_database、pg_get_userbyid()
+    - 参数体检补上 pg_settings 看不到的库级、用户级覆盖（例如对某个库关掉 nestloop、对某个应用账号调大 work_mem），并标出作用于哪个库、哪个用户；这类默认值在新建连接时生效。pg_db_role_setting 是共享系统表，在 postgres 库执行即可。只读
   login.account_privs:
     - 当前登录执行账号的权限标志、所属角色组与核心系统 schema 访问权
     - pg_roles（rolname、rolsuper、rolsystemadmin、rolmonitoradmin、roloperatoradmin、rolauditadmin、rolreplication）、pg_auth_members、pg_namespace（判断 dbe_perf 与 snapshot 访问权）
@@ -164,6 +180,16 @@ added:
     - 两个 WDR 快照之差：redo 物理写次数与写入块数，对应官方 WDR 报告的 Redo size。只读
 
 changed:
+  health.replication: >-
+    **在原有五列后加列**:主库当前写入位置(备库上为空),各备库已发送、已写入、已落盘、已回放与已接收位置,以及分段字节差 —— 发送段(主库当前 − 已发送)、写入段(已发送 − 已写入)、落盘段(已写入 − 已落盘)、回放段(已落盘 − 已回放)、网络段(已发送 − 已接收)。
+    原有五列的名字与语义不变(lag_bytes 仍是已发送 − 已回放);详细位置只有 sysadmin / monadmin 看得到,其余账号为空。在 postgres 库执行。只读。
+  env.app_connections: >-
+    **在原有列后加三列**:每组里最早、最晚建立的连接已连秒数(oldest_conn_sec、newest_conn_sec),以及空闲会话自进入空闲以来的最长秒数(max_idle_sec,只有 state = idle 那一组有值,其余为 0),用来区分长连接 / 连接池与连接风暴。
+    原有列、分组、排序不变。在 postgres 库执行。只读。
+  env.top_tables: >-
+    **候选集多并一批按实际总大小取的表**:原先候选只按本体页数、估算行数粗筛前 GREATEST(limit×3, 50) 张,大字段(TOAST)或索引占大头、本体很小的表进不了候选,「最大的表」里列不出来(relpages 是统计估值,只插入的表 TOAST 子表可能从没 VACUUM、relpages 一直是 0)。
+    现在再按 pg_total_relation_size(含 TOAST 与索引,分区表汇总各分区)取前 GREATEST(limit×3, 50) 张并入候选,与最终排序同一口径。
+    输出列、列序、类型与最终排序不变;业务库每张用户表各取一次文件大小。切到业务库执行(appbusiness,带 dbName),兼容 A 与 M/B 模式。只读。
   topsql.snap_statement: >-
     保留每个 SQL 的快照累计榜，在 participant_counters 中追加各节点、执行账号及其累计计数。窗口排行用此列核对参与方与计数的连续性。
   wdr.top_sql: >-
@@ -215,10 +241,10 @@ changed:
   health.storage: >-
     **只量执行账号有权限的库与表空间**:库大小加 has_database_privilege(CONNECT)、表空间大小加 has_tablespace_privilege(CREATE)
     或「本库默认表空间」的判断,没权限的那行返回 NULL(报告写「无权限查看」)。原先对每个库、每个表空间都量,受限账号碰到
-    一个没权限的就整条报错(行方 11-08 测试报告:健康检查 Storage 维度 HTTP 400)。只读。
+    一个没权限的就整条报错(本行 11-08 测试报告:健康检查 Storage 维度 HTTP 400)。只读。
   health.slow_sql: >-
     **多取一列 user_name**(执行账号):云平台运维账号(rdsAdmin 等)跑的监控采样 SQL 按账号排除出业务慢 SQL
-    (行方 11-08 测试报告:榜首是 rdsAdmin 的 ASP 采样 SQL)。筛选、排序不变。只读。
+    (本行 11-08 测试报告:榜首是 rdsAdmin 的 ASP 采样 SQL)。筛选、排序不变。只读。
   slowsql.slow_sql: >-
     **多取一列 user_name**(执行账号),用途同 health.slow_sql。筛选、排序不变。只读。
   topsql.top_sql: >-

@@ -34,6 +34,8 @@ class SqlDeltaItem:
     distinct_plans: Optional[int] = None
     is_maintenance: bool = False
     first_seen: str = ""
+    cpu_ms: Optional[float] = None       # 只在问 CPU 时有:窗口对比里是窗口内 CPU,累计榜里是累计 CPU(cpu_rank)
+    io_ms: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -57,6 +59,7 @@ class SqlDeltaItem:
             "distinct_plans": self.distinct_plans,
             "is_maintenance": self.is_maintenance,
             "first_seen": self.first_seen,
+            **({"cpu_ms": self.cpu_ms, "io_ms": self.io_ms} if self.cpu_ms is not None else {}),
         }
 
 
@@ -65,6 +68,13 @@ def _f(val: Any) -> float:
         return float(str(val).strip())
     except (TypeError, ValueError):
         return 0.0
+
+
+def _opt_ms(val: Any) -> Optional[float]:
+    try:
+        return round(float(str(val).strip()), 2) if val not in ("", None) else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _i(val: Any) -> int:
@@ -132,7 +142,8 @@ def _window_rows(sources: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     return rows
 
 
-def _compared_items(rows, drift_by_id) -> List[SqlDeltaItem]:
+def _compared_items(rows, drift_by_id, by_cpu=False) -> List[SqlDeltaItem]:
+    """窗口对比。by_cpu 时带上窗口内 CPU 与数据 IO(cur_cpu_ms / cur_io_ms),排序按窗口内 CPU。"""
     items = []
     total = sum(max(0, r["delta_db_ms"]) for r in rows if r["delta_db_ms"] is not None
                 and not is_maintenance_sql(str(r.get("query_sample") or "")))
@@ -153,6 +164,7 @@ def _compared_items(rows, drift_by_id) -> List[SqlDeltaItem]:
             share = round(100 * max(0, delta) / total, 1) if total and not maint else 0.0
         drift = drift_by_id.get(sid, {})
         n_plans = _i(drift["distinct_plans"]) if drift.get("distinct_plans") else None
+        cpu = _opt_ms(r.get("cur_cpu_ms")) if by_cpu else None
         items.append(SqlDeltaItem(
             sql_id=sid, query_sample=sample[:120], user_name=str(r.get("user_name") or "").strip(),
             cur_calls=cur_calls, base_calls=base_calls, cur_db_ms=round(float(r["cur_db_ms"]), 2),
@@ -160,14 +172,17 @@ def _compared_items(rows, drift_by_id) -> List[SqlDeltaItem]:
             calls_ratio=c_ratio, avg_time_ratio=a_ratio, driver=driver, delta_share_pct=share,
             is_new_sql=new, plan_drifted=(n_plans is not None and n_plans > 1), distinct_plans=n_plans,
             is_maintenance=maint, first_seen=str(drift.get("first_seen") or ""),
+            cpu_ms=cpu, io_ms=_opt_ms(r.get("cur_io_ms")) if cpu is not None else None,
         ))
     return items
 
 
-def _cumulative_items(top_sql_rows, drift_by_id) -> List[SqlDeltaItem]:
+def _cumulative_items(top_sql_rows, drift_by_id, by_cpu=False) -> List[SqlDeltaItem]:
+    """累计榜。by_cpu 时按 CPU 时间排,占比也按榜内 CPU 时间算。"""
     items = []
+    measure = "cpu_sec" if by_cpu else "total_sec"
     total_ms = sum(
-        max(0.0, _f(r.get("total_sec")) * 1000.0)
+        max(0.0, _f(r.get(measure)) * 1000.0)
         for r in top_sql_rows
         if not is_maintenance_sql(str(r.get("query") or ""))
     ) or 1.0
@@ -179,7 +194,8 @@ def _cumulative_items(top_sql_rows, drift_by_id) -> List[SqlDeltaItem]:
         drift = drift_by_id.get(sid)
         d_plans = _i(drift["distinct_plans"]) if drift and drift.get("distinct_plans") else None
         maint = is_maintenance_sql(sample)
-        share = 0.0 if maint else round(min(100.0, (cur_ms / total_ms) * 100.0), 1)
+        cpu_ms = round(_f(r.get("cpu_sec")) * 1000.0, 2) if by_cpu else None
+        share = 0.0 if maint else round(min(100.0, ((cpu_ms if by_cpu else cur_ms) / total_ms) * 100.0), 1)
         items.append(SqlDeltaItem(
             sql_id=sid,
             query_sample=sample[:120],
@@ -200,6 +216,8 @@ def _cumulative_items(top_sql_rows, drift_by_id) -> List[SqlDeltaItem]:
             distinct_plans=d_plans,
             is_maintenance=maint,
             first_seen=str(drift.get("first_seen") or "") if drift else "",
+            cpu_ms=cpu_ms,
+            io_ms=round(_f(r.get("io_sec")) * 1000.0, 2) if by_cpu else None,
         ))
     return items
 
@@ -210,16 +228,28 @@ def analyze_sql_deltas(
     top_sql_rows: Sequence[Mapping[str, Any]] = (),
     *,
     limit: int = 8,
+    by_cpu: bool = False,
 ) -> Tuple[SqlDeltaItem, ...]:
     """融合基线对比、计划跳变与实时 Top SQL,输出按业务增量贡献排序的 SQL 变化清单。"""
     drift_by_id = _drift_index(plan_drift_rows)
     observed = _window_rows(compare_rows)
     if observed:
-        items = _compared_items(observed, drift_by_id)
+        items = _compared_items(observed, drift_by_id, by_cpu=by_cpu)
     else:
         complete = [row for row in top_sql_rows if (row.get("unique_sql_id") or row.get("sql_id")) and
                     all(row.get(key) not in ("", None) for key in ("calls", "avg_ms", "total_sec"))]
-        items = _cumulative_items(complete, drift_by_id)
-    items.sort(key=lambda x: (x.is_maintenance, x.delta_db_ms is None,
-                              -(x.cur_db_ms if x.delta_db_ms is None else x.delta_db_ms), x.sql_id))
+        by_cpu = by_cpu and bool(complete) and all(row.get("cpu_sec") not in ("", None) for row in complete)
+        items = _cumulative_items(complete, drift_by_id, by_cpu=by_cpu)
+    items.sort(key=lambda x: (x.is_maintenance, _unranked(x, by_cpu), -_rank(x), x.sql_id))
     return tuple(items[:max(0, int(limit))])
+
+
+def _rank(item: SqlDeltaItem) -> float:
+    """问 CPU 时按 CPU 时间(窗口内或累计);否则按窗口增量,没有对比窗口时按累计耗时。"""
+    if item.cpu_ms is not None:
+        return item.cpu_ms
+    return item.delta_db_ms if item.delta_db_ms is not None else item.cur_db_ms
+
+
+def _unranked(item: SqlDeltaItem, by_cpu: bool) -> bool:
+    return item.cpu_ms is None if by_cpu else item.delta_db_ms is None

@@ -18,7 +18,7 @@ pg_terminate_backend(pid)。原因不是「两参数版本更精确」这么简�
 
 实测记录：
 
-  Step 1（查 pg_proc.pronargs，og5 / openGauss-lite 5.0.3）：
+  Step 1（查 pg_proc.pronargs，openGauss 5.0.3 / openGauss-lite 5.0.3）：
     pg_cancel_backend(pid)                pronargs=1
     pg_terminate_backend(pid)             pronargs=1
     pg_terminate_session(pid, sessionid)  pronargs=2
@@ -39,6 +39,10 @@ pg_terminate_backend(pid)。原因不是「两参数版本更精确」这么简�
   说的 fail-closed 性质，不是猜测。
 """
 from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
 
 from dataclasses import dataclass
 

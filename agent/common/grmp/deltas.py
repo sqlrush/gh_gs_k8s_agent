@@ -199,6 +199,18 @@ DELTAS: Tuple[Delta, ...] = (
               "wdr.plan_in_window", "wdr.top_sql",
           ),
           routing=()),
+    # v1.6.1:新增 4 条只读白名单(库级 / 用户级参数覆盖、按分钟按应用的活跃会话走势、备库侧接收与回放位置、
+    # 冻结水位下钻到表与分区);env.top_tables 的候选集并入按实际总大小取的一批,env.app_connections 加连接时长
+    # 与空闲时长,health.replication 加主库当前位置与发送 / 写入 / 落盘 / 回放 / 网络分段(后两条只加列)
+    Delta("scripts-delta-20261208.sql",
+          added=(
+              "config.db_role_settings", "diag.asp_app_series", "health.standby_replay",
+              "vacuum.table_freeze_age",
+          ),
+          changed=(
+              "env.app_connections", "env.top_tables", "health.replication",
+          ),
+          routing=()),
 )
 
 

@@ -12,6 +12,10 @@
 """
 from __future__ import annotations
 
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
 import datetime as _dt
 import re
 import statistics
@@ -137,18 +141,43 @@ def hourly(rows: Sequence[dict]) -> Tuple[Tuple[HourPoint, ...], Tuple[str, ...]
     return points, tuple(resets)
 
 
-def find_jump(points: Sequence[HourPoint]) -> Optional[Jump]:
-    """最早一个「平均耗时 ≥ 此前 24 小时中位数 JUMP_RATIO 倍、且 ≥ JUMP_MIN_MS」的小时。"""
+def _with_baseline(points: Sequence[HourPoint]) -> List[Tuple[HourPoint, List[float]]]:
+    """每个小时配上它此前 BASELINE_HOURS 小时内各点的平均耗时(判突然变慢的基线)。"""
     stamps = [_dt.datetime.strptime(p.hour, HOUR_FMT) for p in points]
+    out = []
     for i, p in enumerate(points):
         lo = stamps[i] - _dt.timedelta(hours=BASELINE_HOURS)
-        base = [q.avg_ms for q, t in zip(points[:i], stamps[:i]) if t >= lo]
+        out.append((p, [q.avg_ms for q, t in zip(points[:i], stamps[:i]) if t >= lo]))
+    return out
+
+
+def find_jump(points: Sequence[HourPoint]) -> Optional[Jump]:
+    """最早一个「平均耗时 ≥ 此前 24 小时中位数 JUMP_RATIO 倍、且 ≥ JUMP_MIN_MS」的小时。"""
+    for p, base in _with_baseline(points):
         if len(base) < MIN_BASELINE_POINTS:
             continue
         median = statistics.median(base)
         if median > 0 and p.avg_ms >= JUMP_RATIO * median and p.avg_ms >= JUMP_MIN_MS:
             return Jump(p.hour, p.avg_ms, median)
     return None
+
+
+def judged_any(points: Sequence[HourPoint]) -> bool:
+    """有没有哪个小时的基线够数(此前 24 小时至少 MIN_BASELINE_POINTS 个点)。一个都没有 = 执行太稀或刚开始执行,判不了突然变慢
+    (如一天只跑一次的批量语句),不能说「没有突然变慢」。"""
+    return any(len(base) >= MIN_BASELINE_POINTS for _p, base in _with_baseline(points))
+
+
+def unjudged_hours(points: Sequence[HourPoint]) -> Tuple[str, ...]:
+    """能判的小时出现以后,又因此前 24 小时点数不够而判不了的那些小时(窗口开头还没攒够基线的不算)。"""
+    out: List[str] = []
+    seen = False
+    for p, base in _with_baseline(points):
+        enough = len(base) >= MIN_BASELINE_POINTS
+        seen = seen or enough
+        if seen and not enough:
+            out.append(p.hour)
+    return tuple(out)
 
 
 def plan_shape(plan: str) -> Tuple[str, ...]:
@@ -187,6 +216,12 @@ def plan_changes(hist: Sequence[HistHour]) -> Tuple[PlanChange, ...]:
         elif prev is None:
             prev = h
     return tuple(out)
+
+
+def no_record_before_jump(r: "TrendReport") -> bool:
+    """突然变慢了,可变慢之前一次执行都没记下(单次没到记录门槛,或早于执行历史的保留期):
+    记下的计划全是变慢之后的,比不了变慢前后的计划,不能据此说「计划没变」。"""
+    return r.jump is not None and bool(r.history) and all(h.hour >= r.jump.hour for h in r.history)
 
 
 # ---------------------------------------------------------------- 取数

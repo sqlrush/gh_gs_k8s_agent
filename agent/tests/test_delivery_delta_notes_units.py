@@ -58,6 +58,19 @@ def test_the_notes_in_the_repo_have_no_duplicates_and_cover_this_round():
     for name in v160_added:
         title, reads, purpose = notes["added"][name]
         assert title and reads and "只读" in purpose, name
+    # v1.6.1 这一轮(scripts-delta-20261208):新增 4 条说明完整;env.top_tables 候选集并入按实际总大小取的一批,
+    # env.app_connections、health.replication 只加列
+    for name in ("health.standby_replay", "diag.asp_app_series", "vacuum.table_freeze_age", "config.db_role_settings"):
+        title, reads, purpose = notes["added"][name]
+        assert title and reads and "只读" in purpose, name
+    assert "gs_asp" in notes["added"]["diag.asp_app_series"][1]
+    assert "local_active_session" not in notes["added"]["diag.asp_app_series"][1], "生产禁查 ASP 内存视图"
+    assert "pg_db_role_setting" in notes["added"]["config.db_role_settings"][1]
+    assert "appbusiness" in notes["added"]["vacuum.table_freeze_age"][2]
+    why = notes["changed"]["env.top_tables"]
+    assert "pg_total_relation_size" in why and "TOAST" in why and "只读" in why
+    assert "max_idle_sec" in notes["changed"]["env.app_connections"]
+    assert "lag_bytes" in notes["changed"]["health.replication"] and "网络段" in notes["changed"]["health.replication"]
 
 
 # ---- 文件头按实际改了哪些字段写(2026-11-19):本版 4 条只改脚本正文,模板却写「UPDATE 会同时写 database_type 与

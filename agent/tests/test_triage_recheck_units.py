@@ -125,7 +125,7 @@ def test_quiet_now_and_missing_incident_window_do_not_fan_out(tmp_path, query, e
     result = _triage(tmp_path, query)
     assert result.stop_decision.code == expected and not result.candidate_causes
     assert result.dispatch_plan.mode == "single" and not result.dispatch_plan.branches
-    assert json.loads(summary.render_triage_stdout(result).splitlines()[-1]) == {"status": status}
+    assert json.loads(summary.render_triage_stdout(result).splitlines()[-2]) == {"status": status}
 
 
 @pytest.mark.parametrize("retained", ["未取到语句资料", "故障窗语句", "可用快照"])
@@ -170,7 +170,7 @@ def test_recent_blocker_is_collected_once_and_rendered_from_the_historical_chain
                 {"sessionid": 42, "application_name": "holder-demo", "state": "idle in transaction"}]}
     result = _triage(tmp_path, query, rows, begin_time=begin, end_time=end)
     assert result.stop_decision.code == "STOP_EXPLAINED" and not result.dispatch_plan.branches
-    compact = json.loads(summary.render_triage_stdout(result).splitlines()[-1])
+    compact = json.loads(summary.render_triage_stdout(result).splitlines()[-2])
     ledger = from_triage_pack(result, query_text=query)
     validated = prepare_submission(ledger, compact)
     assert validated.result.ok, validated.result.violations
@@ -220,7 +220,7 @@ def _selected_action(p, selection):
 def test_action_templates_select_measured_target_without_granting_authority(tmp_path):
     p = _triage(tmp_path, "更新卡住，请检查锁阻塞", _live_blocker())
     full_action, = summary.build_judgment_template(p)["actions"]
-    compact_action, = json.loads(summary.render_triage_stdout(p).splitlines()[-1])["actions"]
+    compact_action, = json.loads(summary.render_triage_stdout(p).splitlines()[-2])["actions"]
     assert full_action["candidate_id"] == compact_action["candidate_id"]
     for selection in (full_action, compact_action):
         action = _selected_action(p, selection)
@@ -235,7 +235,7 @@ def test_closed_lock_triage_keeps_approval_pending_out_of_executable_actions(tmp
     assert "下一步直接 render" in output
     assert "应用负责人" in output and "确认业务结果后" in output
     assert "--judgment=-" in output
-    selection, = json.loads(output.splitlines()[-1])["actions"]
+    selection, = json.loads(output.splitlines()[-2])["actions"]
     action = _selected_action(pack, selection)
     assert action["target"] == "pid=7" and action["approval"] == "需要且待审批"
     assert action["kind"] == "应用侧处理" and action["manual"]
@@ -274,7 +274,7 @@ def test_compact_template_keeps_applicable_rule_when_many_causes_use_space(tmp_p
     p = _triage(tmp_path, "多个更新请求发生阻塞", {"lockwait.chain": blocked})
     p = replace(p, kb_hits={"rules": [{"id": "GS-DEMO", "rule": "先由应用侧处理持锁事务"}]})
     out = summary.render_triage_stdout(p)
-    tpl = json.loads(out.splitlines()[-1])
+    tpl = json.loads(out.splitlines()[-2])
     assert len(out.encode()) <= 2048
     assert tpl["kb_adoption"]["adopted_rule_ids"] == ["GS-DEMO"]
     action = _selected_action(p, tpl["actions"][0])
@@ -285,7 +285,7 @@ def test_parallel_lock_plan_gives_same_approval_scope_before_submission(tmp_path
     pack = _triage(tmp_path, "上线后更新卡住，请查锁阻塞和近期变更", _live_blocker(), session_handle="demo")
     output = summary.render_triage_stdout(pack, "/tmp/ledger.json")
     assert "mode=fanout" in output
-    selection, = json.loads(output.splitlines()[-1])["actions"]
+    selection, = json.loads(output.splitlines()[-2])["actions"]
     action = _selected_action(pack, selection)
     assert action["kind"] == "应用侧处理" and action["approval"] == "需要且待审批"
     assert selection["candidate_id"] in output.split("判断模板")[0] and "确认业务结果后" in output
@@ -362,7 +362,7 @@ def test_compact_stdout_keeps_lock_measurements_and_both_runnable_branches(tmp_p
         line = next(s for s in out.splitlines() if s.startswith(branch.id + " "))
         assert branch.command in line and "--session demo-session" in line and "--branch-deadline " in line
     assert "已核实证据组" in out and "1/1" in out and "100" in out and "CASE-DEMO" in out
-    assert "/tmp/current_ledger.json" in out and json.loads(out.splitlines()[-1])["status"] == "confirmed"
+    assert "/tmp/current_ledger.json" in out and json.loads(out.splitlines()[-2])["status"] == "confirmed"
 
 
 def _case_and_rule(tmp_path):
@@ -421,7 +421,7 @@ def test_triage_matches_rule_to_measured_state_and_version(tmp_path, state, vers
     assert [r["id"] for r in p.kb_hits["rules"]] == (["GS-HOLD-7"] if rule else [])
     stdout = summary.render_triage_stdout(p, "/data/gdaa/evidence/sample/ledger.json")
     assert len(stdout.encode()) <= 2048 and "subagent_type=" not in stdout
-    template = json.loads(stdout.splitlines()[-1])
+    template = json.loads(stdout.splitlines()[-2])
     if precedent:
         assert template["kb_adoption"]["precedent_matched"] is (False if state == "active" else None)
         if state == "active":
@@ -460,7 +460,7 @@ def test_many_lock_roots_keep_valid_template_and_leading_measurement_under_2kb(t
     out = summary.render_triage_stdout(p, "/tmp/current_ledger.json")
     assert len(out.encode()) <= 2048 and len(p.candidate_causes) == 25
     assert "挡住 1 个等待会话" in out and "明细" in out
-    assert json.loads(out.splitlines()[-1])["root_causes"][0]["candidate_id"] == p.candidate_causes[0]["candidate_id"]
+    assert json.loads(out.splitlines()[-2])["root_causes"][0]["candidate_id"] == p.candidate_causes[0]["candidate_id"]
 
 
 def _risk_row():
@@ -544,7 +544,7 @@ def test_second_sql_root_keeps_observed_lock_mechanism_and_unobserved_lock_modes
     query = "更新 app.invoice 卡住，另一边查询变慢：" + sql
     p = _triage(tmp_path, query, _live_blocker())
     out = summary.render_triage_stdout(p, "/tmp/demo.json")
-    short = json.loads(out.splitlines()[-1])
+    short = json.loads(out.splitlines()[-2])
     lock_root, = short["root_causes"]
     assert lock_root["db_mechanism"] == "空闲事务持锁阻塞后续请求" and len(out.encode()) <= 2048
     plan = EvidenceItem(id="E9", source="sqltune.plan", metric="observed_plan", ts="09:00", objects=("app.receipt",),
@@ -600,7 +600,7 @@ def test_lock_submission_hint_leaves_extra_application_changes_unselected(tmp_pa
     output = summary.render_triage_stdout(live)
     assert "选择根因与处置编号" in output
     assert len(output.encode()) <= 2048
-    selection, = json.loads(output.splitlines()[-1])["actions"]
+    selection, = json.loads(output.splitlines()[-2])["actions"]
     action = _selected_action(live, selection)
     assert action["approval"] == "需要且待审批" and action["evidence_ids"] == [live.candidate_causes[0]["candidate_id"]]
     assert all(s not in action["text"] for s in ("结束会话", "重启连接池", "外部接口"))

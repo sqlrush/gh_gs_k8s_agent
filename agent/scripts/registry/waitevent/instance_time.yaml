@@ -3,7 +3,7 @@
 # wdr 没有这条 —— 它的 registry 里没有任何 instance_time 查询。等待事件那部分
 # 复用 wdr.waits，时间模型这部分是新增的。
 #
-# 实测（og5，实时视图 gs_instance_time）十项：
+# 实测（openGauss 5.0.3，实时视图 gs_instance_time）十项：
 #   DB_TIME EXECUTION_TIME CPU_TIME PL_EXECUTION_TIME NET_SEND_TIME
 #   PLAN_TIME PARSE_TIME DATA_IO_TIME PL_COMPILATION_TIME REWRITE_TIME
 #

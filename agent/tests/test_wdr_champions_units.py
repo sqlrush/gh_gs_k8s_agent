@@ -32,6 +32,8 @@ class Runner:
         self.rows, self.params = rows, []
 
     def run(self, name, params=None):
+        if name == "diag.sql_baseline_compare":     # 榜首 CPU 极低时按数据 IO 分流;og5 那条是锁受害者,读盘几乎为零
+            return [{"sql_id": "3167133288", "cur_io_ms": "120.00"}]
         assert name == "wdr.top_sql"
         self.params.append(dict(params))
         return self.rows[: int(params["top"])]
