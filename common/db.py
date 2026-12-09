@@ -34,7 +34,7 @@ def _load_backend(driver: str):
     """惰性导入指定后端类（gsql-only 环境无需装 psycopg2，反之亦然）。
 
     驱动模块装不上时给一句中文(装哪个包 / 或改走 grmp),不把 ModuleNotFoundError 的整条栈甩给用户——
-    模型级验收里模型看到栈后会自己去 pip install,行方机器上这不是它该做的事。
+    模型级验收里模型看到栈后会自己去 pip install,本行机器上这不是它该做的事。
     """
     try:
         if driver == "psycopg2":

@@ -69,7 +69,7 @@ def _decode(raw: bytes) -> str:
 def fit_rows(headers: Sequence[str], rows: Sequence[Sequence[str]], name: str = "") -> List[List[str]]:
     """把每行对齐到表头宽度:短了补空,**长了把多出的格并进最后一列**——绝不静默丢内容。
 
-    没加引号的导出里字段内的逗号会把一行拆成十几格,丢掉就是丢行方的处置过程。
+    没加引号的导出里字段内的逗号会把一行拆成十几格,丢掉就是丢本行的处置过程。
     """
     width = len(headers)
     out: List[List[str]] = []

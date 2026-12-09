@@ -208,7 +208,7 @@ def unique_path(target: pathlib.Path) -> pathlib.Path:
 
 SCAN_STUB = """<!-- 扫描件转录稿(extracted_by: model)。原件 {snapshot},页面图片在 {pages}/(page-01.jpg 起,{note})。
      逐页用 read 工具看图,把正文按原样转录到这段说明下面:保留章节编号、条款编号与表格(写成 markdown 表格);
-     看不清的字写「[看不清]」并在最后集中问用户,**不要猜** —— 猜出来的内容进了知识库,会被当成贵方的规范。
+     看不清的字写「[看不清]」并在最后集中问用户,**不要猜** —— 猜出来的内容进了知识库,会被当成本行的规范。
      全部转录完删掉这段说明,再按常规条款化。 -->
 """
 
@@ -314,7 +314,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
               "新增 / 沿用 / 修改 / 废止。")
         print("  废止的条款移进 archive/ 并标 status: deprecated —— **不要直接删除**"
               "(ID 需永远可追溯,且永不复用)。")
-        print("  漏掉这一步,各 skill 会继续按已废止的规范判行方违规,而 validate 查不出来。")
+        print("  漏掉这一步,各 skill 会继续按已废止的规范判本行违规,而 validate 查不出来。")
         print()
 
     print("Next: 按 SKILL.md 工作流分段阅读 source.md,把条款分类写入 rules/ guides/ errata/,"
@@ -673,7 +673,7 @@ def validate_rules_listing(kb: pathlib.Path, findings: list) -> None:
     所以校验双向卡死:
       - 现行条款缺席清单 → 模型永远看不见它;
       - 清单里的 ID 在 rules/ 已无对应现行条款 → 幽灵条款(多半是废止/删除后忘了重跑 index),
-        会让模型据一条并不存在的规范去判行方违规。
+        会让模型据一条并不存在的规范去判本行违规。
     """
     listing = kb / "RULES.md"
     if not listing.is_file():
