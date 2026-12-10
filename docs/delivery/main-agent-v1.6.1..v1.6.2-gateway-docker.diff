@@ -1,0 +1,1231 @@
+diff --git a/docker/fuyao.py b/docker/fuyao.py
+index 496637a..64b718f 100644
+--- a/docker/fuyao.py
++++ b/docker/fuyao.py
+@@ -6,3 +6,5 @@
+   3. 沙箱令牌写进只有 root 可读的文件;跑 opencode 的 agent 用户读不到它;
+-  4. 向状态服务取得本人目录的独占(上一台沙箱的标记要过期才能接管,最多等 60 秒)→ 载入状态 → 拉知识库;
++  4. 向状态服务取得本人目录的独占(上一台沙箱的标记要过期才能接管,最多等 60 秒)→ 载入状态 → 知识库:
++     导入环境照旧在这里拉(重启时是合并,要有完整可写的副本);诊断环境**不等**(v1.6.1),交给后台同步首轮去拉
++     (新沙箱取状态服务按版本缓存的全量包),拉完之前知识库技能说「知识库同步中」—— 启动耗时与知识库大小无关;
+   5. 用虚拟机里的 systemd 起三个服务(envd 会等子进程结束,后台服务不能用 &):
+@@ -247,3 +249,3 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+         # 导入环境重启时这一步是「合并」:不盖掉、不吞掉本地还没发布出去的改动(remotesync.kb_pull → kbsync)
+-        kb = rs.kb_pull(client, KB, KB_STATE, writable_by=(uid, gid) if kind == "kb-import" else None)
++        kb = rs.kb_pull(client, KB, KB_STATE, writable_by=(uid, gid)) if kind == "kb-import" else None
+     except rs.StateError as exc:
+@@ -251,3 +253,6 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+         return 4
+-    _note_start_pull(kind, kb)
++    if kb is None:
++        _note_kb_deferred(kind)
++    else:
++        _note_start_pull(kind, kb)
+     for name in ("home", "config", "cache", "oc"):
+@@ -276,2 +281,15 @@ def start(env: Mapping[str, str] = os.environ) -> int:
+ 
++def _note_kb_deferred(kind: str) -> None:
++    """诊断环境:知识库不在启动时拉(v1.6.1)。这台虚拟机还没拉成过(没有同步记录)就在状态文件里记下「首轮同步中」,
++    知识库技能据此如实说「知识库同步中」;启动器重跑(已经拉过)时不改状态。后台同步起来后第一拍就拉。"""
++    status = syncstatus.Status(kind, log=log)
++    status.resume()
++    if "server" in rs._read_json(KB_STATE):
++        log("知识库:本机已有副本,照常由后台同步增量更新")
++    else:
++        status.kb_waiting()
++        log("知识库交给后台同步首轮拉取,不等它(拉完之前知识库技能说「知识库同步中」)")
++    status.write()
++
++
+ def _note_start_pull(kind: str, kb: Mapping[str, object]) -> None:
+@@ -401,8 +419,15 @@ class _Loop:
+         if self.kind != "kb-import":
++            t0 = time.monotonic()
+             out = rs.kb_pull(self.client, KB, KB_STATE)
+             self.status.kb_done("pull", out)
+-            if out.get("fetched") or out.get("removed") or out.get("failed"):
++            failed = (";%d 个文件没写成,下一轮再试:%s" % (out["failed"], "; ".join(out.get("errors") or []))
++                      if out.get("failed") else "")
++            if out.get("full_error"):
++                log("知识库全量包没取成(%s),这一轮已按清单拉取" % out["full_error"])
++            if out.get("full"):                      # 首轮:取全量包(cache = 状态服务缓存的,live = 现压的)再补齐
++                log("知识库首轮同步完成:v%s,%d 个文件(全量包 %s),用时 %.1f 秒%s" % (
++                    out.get("version"), out.get("fetched", 0), out["full"], time.monotonic() - t0, failed))
++            elif out.get("fetched") or out.get("removed") or out.get("failed"):
+                 log("知识库已同步到 v%s(新取 %d、删除 %d%s)" % (out.get("version"), out.get("fetched", 0), out.get("removed", 0),
+-                                                       ";%d 个文件没写成,下一轮再试:%s" % (out["failed"], "; ".join(out.get("errors") or []))
+-                                                       if out.get("failed") else ""))
++                                                       failed))
+             return
+diff --git a/docker/modelbroker.py b/docker/modelbroker.py
+index 06e4a83..8ba3093 100644
+--- a/docker/modelbroker.py
++++ b/docker/modelbroker.py
+@@ -48,3 +48,3 @@ def launch(argv, *, harbor_job=False):
+                     env["MODEL_PROVIDER_NAME"] = "deepseek"
+-            # 评测框架的子进程运行在宿主机，使用代理的智能体运行在 Docker 容器。
++            # 作业框架的子进程运行在宿主机，使用代理的智能体运行在 Docker 容器。
+             host = "host.docker.internal" if harbor_job else "127.0.0.1"
+diff --git a/docker/opencode-plugins/tool-scope.js b/docker/opencode-plugins/tool-scope.js
+index 958c845..3d35ef9 100644
+--- a/docker/opencode-plugins/tool-scope.js
++++ b/docker/opencode-plugins/tool-scope.js
+@@ -15,2 +15,13 @@ const WRITE = new Set(["write", "edit", "multiedit"])
+ 
++const SHELL_DENIED = "工具权限拒绝：请使用已授权目录和只读技能入口。"
++const PATH_DENIED = "工具权限拒绝：路径超出已授权目录。"
++const REFUSAL_MAX = 600
++
++// toolscope 拒绝时 stderr 是两行「工具权限拒绝：<原因>。」「改写示例：…」,原样转给模型(它据此改写,而不是以为路径错了)。
++// 只透传这种形状;取不到、超长或是别的输出(意外报错)时仍给原来那句,不把内部报错带给模型。
++function refusal(error, fallback) {
++  const text = String(error?.stderr || "").trim()
++  return text.startsWith("工具权限拒绝：") && text.length <= REFUSAL_MAX ? text : fallback
++}
++
+ function checkedPath(directory, value, mode) {
+@@ -18,5 +29,5 @@ function checkedPath(directory, value, mode) {
+     return execFileSync(PYTHON, ["-I", GUARD, "path", directory, mode, value],
+-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 }).trimEnd()
+-  } catch {
+-    throw new Error("工具权限拒绝：路径超出已授权目录。")
++      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000 }).trimEnd()
++  } catch (error) {
++    throw new Error(refusal(error, PATH_DENIED))
+   }
+@@ -34,5 +45,5 @@ function checkShell(directory, args, branch, limit) {
+     kind = execFileSync(PYTHON, ["-I", GUARD, "classify", workdir],
+-      { input: args.command, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], timeout: 3000 }).trim()
+-  } catch {
+-    throw new Error("工具权限拒绝：请使用已授权目录和只读技能入口。")
++      { input: args.command, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 3000 }).trim()
++  } catch (error) {
++    throw new Error(refusal(error, SHELL_DENIED))
+   }
+diff --git a/docker/podctl.py b/docker/podctl.py
+index fc1f454..cde6955 100644
+--- a/docker/podctl.py
++++ b/docker/podctl.py
+@@ -104,3 +104,3 @@ OUTPUT_LIMIT_DEFAULT = 8192
+ # 下限(2026-12-01):opencode 在「本步用掉的 token ≥ 上下文上限 − 输出上限」时压缩历史(1.18.27 源码,输出上限按
+-# min(输出上限, 32000) 算)。智能体每步光系统提示加工具定义就约 21k;评测把上下文设成 24k、输出 8k 时可用的只剩 16k,
++# min(输出上限, 32000) 算)。智能体每步光系统提示加工具定义就约 21k;把上下文设成 24k、输出 8k 时可用的只剩 16k,
+ # 每步都超,压缩了 81 次直到超时。所以「上下文 − 输出」至少留 24k(固定开销 21k 再加一点对话),上下文至少 32k。
+diff --git a/docker/remotesync.py b/docker/remotesync.py
+index d2fd4ab..d16c133 100644
+--- a/docker/remotesync.py
++++ b/docker/remotesync.py
+@@ -349,5 +349,21 @@ def finish(client: Client, local_root: str, release: bool = False) -> dict:
+ # -- 知识库:实现在 kbsync.py(2026-12-02 拆出);这里留同名入口,启动器与旧调用方不用改 -------------------------
++# 诊断环境新沙箱的首轮(v1.6.1):启动器不再等它,交给后台同步;一个请求取整份(状态服务按知识库版本缓存的全量包,
++# 200 台同时进来也只压一遍),再按清单补齐打包之后的变化(缓存旧了也拿到最新的)。导入环境不走这条路,照旧。
++
++KB_FULL_PATH, KB_FULL_META, HDR_KB_FULL = "/v1/kb/full", "kb-full.json", "X-Gsdb-Kb-Full"   # 与 statesvc 一致
++
+ 
+ def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[Tuple[int, int]] = None) -> dict:
++    """诊断环境(writable_by 不给):还没有同步记录 → 先取全量包再补齐(结果带 full:cache / live);之后增量。
++    全量包没取成(中途断了、包坏了)→ 这一轮照旧按清单拉(结果带 full_error),不让一个坏掉的缓存包卡住首轮。
++    导入环境:照旧(kbsync.kb_pull,第一次整份按清单拉,之后合并)。"""
+     import kbsync
++    if writable_by is None and "server" not in _read_json(state_path):
++        try:
++            first = kb_pull_full(client, kb_dir, state_path)
++        except StateError as exc:
++            out = kbsync.kb_pull(client, kb_dir, state_path)
++            return dict(out, full_error=exc.brief or str(exc))
++        if first is not None:
++            return _kb_catch_up(client, kb_dir, state_path, first)
+     return kbsync.kb_pull(client, kb_dir, state_path, writable_by=writable_by)
+@@ -355,2 +371,47 @@ def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[
+ 
++def kb_pull_full(client: Client, kb_dir: str, state_path: str) -> Optional[dict]:
++    """一个请求取整份知识库(只读副本),同步记录按包里的清单写(只记真写成了的文件)。
++    状态服务还是老版本(没有这个接口,404)→ None,调用方照旧按清单拉。"""
++    os.makedirs(kb_dir, mode=0o755, exist_ok=True)
++    errors: List[str] = []
++    conn, resp = client._open("GET", KB_FULL_PATH)
++    try:
++        if resp.status == 404:
++            return None
++        if resp.status != 200:
++            raise StateError("状态服务取知识库全量包回了 %d" % resp.status, brief="状态服务返回 %d" % resp.status)
++        how = resp.getheader(HDR_KB_FULL) or "live"
++        kfd = fdtree.open_root(kb_dir)
++        try:
++            res = treetar.unpack(resp, kfd, allowed_top=lambda t: t != KB_DOCSETS, max_file=MAX_FILE, max_total=1 << 40,
++                                 file_mode=0o644, dir_mode=0o755,
++                                 on_error=lambda name, exc: errors.append("%s:%s" % (name, exc.strerror or exc)))
++        except (tarfile.TarError, treetar.TarRejected, EOFError, OSError, http.client.HTTPException) as exc:
++            raise StateError("知识库全量包没收全:%s" % exc, brief="从状态服务取文件时中断") from exc
++        finally:
++            os.close(kfd)
++    finally:
++        conn.close()
++    meta = res.meta.get(KB_FULL_META)
++    files = meta.get("files") if isinstance(meta, dict) else None
++    if not isinstance(files, dict):
++        raise StateError("知识库全量包里没有清单", brief="状态服务给的知识库包不完整")
++    record = {rel: m for rel, m in files.items() if rel in res.written}      # 没写成的不记:补齐那一步、下一轮再取
++    version, published_at = meta.get("version", 0), meta.get("published_at")
++    _write_json(state_path, {"version": version, "server": record, "published_at": published_at})
++    return {"version": version, "fetched": len(res.written), "removed": 0, "failed": len(files) - len(record),
++            "errors": errors[:5], "published_at": published_at, "full": how}
++
++
++def _kb_catch_up(client: Client, kb_dir: str, state_path: str, first: dict) -> dict:
++    """全量包之后按清单补一次(打包之后又发布了、没写成的文件)。补齐出错不算这一轮失败:整份已经到了,下一轮再补。"""
++    import kbsync
++    try:
++        rest = kbsync.kb_pull(client, kb_dir, state_path)
++    except StateError as exc:
++        return dict(first, errors=(first["errors"] + ["打包之后的变化没补上,下一轮再补:%s" % (exc.brief or exc)])[:5])
++    return dict(rest, fetched=first["fetched"] + int(rest.get("fetched") or 0), full=first["full"],
++                errors=(first["errors"] + list(rest.get("errors") or []))[:5])
++
++
+ def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None,
+diff --git a/docker/statesvc.py b/docker/statesvc.py
+index 3923dc7..66376d0 100644
+--- a/docker/statesvc.py
++++ b/docker/statesvc.py
+@@ -22,2 +22,4 @@
+   POST /v1/kb/files           {"paths": [...]} → 这些文件(tar.gz)
++  GET  /v1/kb/full            只给诊断环境:整份知识库一个 tar.gz(新沙箱首轮同步;.gsdb-meta/kb-full.json 带版本与包里
++                              每个文件的 [大小, 修改时间纳秒];v1.6.1)。按版本缓存打好的包,见 KbFullCache
+   POST /v1/kb/publish         导入环境发布(请求头 X-Gsdb-Kb-Base 带手上那份的版本;tar 含 .gsdb-meta/publish.json:keep)
+@@ -39,2 +41,3 @@ import os
+ import secrets
++import shutil
+ import sys
+@@ -44,3 +47,3 @@ import time
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+-from typing import Callable, Dict, Optional, Tuple
++from typing import BinaryIO, Callable, Dict, Optional, Tuple
+ 
+@@ -67,2 +70,9 @@ KB_EXCLUDE_IMPORT = (KB_DOCSETS,)       # 导入环境首次启动不必拉一
+ HDR_KB_BASE = "X-Gsdb-Kb-Base"
++# 诊断环境知识库全量包(v1.6.1):缓存放 NAS 根下自己的目录(不在 kb/ 里,不进清单、不下发;Pod 的 /tmp 只有 1Gi,
++# 放不下大知识库,超了 Pod 会被驱逐)。KB_FULL_ENV=0 关掉缓存(全量请求一律现压)
++KB_FULL_DIR, KB_FULL_META, KB_FULL_ENV = ".kb-full-cache", "kb-full.json", "GSDB_KB_FULL_CACHE"
++KB_FULL_NAME = "kb-full-v%d-%d.tar.gz"  # 版本号、版本号文件的修改时间纳秒
++HDR_KB_FULL = "X-Gsdb-Kb-Full"          # 应答头:cache(缓存下发)/ live(现压)
++KB_FULL_WAIT_S = 90.0                   # 同一版本的包正在打:最多等这么久(沙箱读超时 120 秒),再久照旧现压
++KB_FULL_RETRY_S = 60.0                  # 打包出错后这么久之内不再打同一版本(照旧现压),免得每个请求都重打一遍
+ 
+@@ -112,5 +122,123 @@ def _jsonload(raw: Optional[bytes]) -> dict:
+ 
++KbKey = Tuple[int, int]                 # (版本号, 版本号文件的修改时间纳秒):只有发布会改它
++
++
++class KbFullCache:
++    """诊断环境的知识库全量包缓存(v1.6.1;以前每台新沙箱现压一遍,200 台同时进来同一份压 200 遍)。同一版本只打一次
++    (后台线程;期间的请求等它最多 wait_s,等不到或打包出错就现压);先写临时名,打完且期间没有发布、版本没变才改成正式名,
++    请求只打开正式名 —— 拿不到半个包;发布期间不新打(旧版本那份是一致的快照,照旧下发),发布完马上打新版本的、删旧的。
++    缓存只影响快慢不影响对错:沙箱拿到包之后还会按清单补齐一次(remotesync.kb_pull)。"""
++
++    def __init__(self, nas_fd: int, key: Callable[[], KbKey], pack: Callable[[BinaryIO, KbKey], int],
++                 log: Callable[[str], None], enabled: bool = True, wait_s: float = KB_FULL_WAIT_S,
++                 retry_s: float = KB_FULL_RETRY_S):
++        self.nas_fd, self.key, self.pack, self.log = nas_fd, key, pack, log
++        self.enabled, self.wait_s, self.retry_s = enabled, wait_s, retry_s
++        self._cond = threading.Condition()
++        self._building = False
++        self._failed: Optional[Tuple[KbKey, float]] = None
++        self._publishing = 0
++        self._epoch = 0                     # 每次发布开始、结束各加一:打包期间变了 = 期间有发布,这个包不要
++
++    def publish_started(self) -> None:
++        with self._cond:
++            self._publishing += 1
++            self._epoch += 1
++
++    def publish_finished(self, ok: bool) -> None:
++        with self._cond:
++            self._publishing -= 1
++            self._epoch += 1
++            self._cond.notify_all()
++            if ok and self.enabled and not self._building and not self._publishing:
++                self._start(None)                    # 发布成了:后台先把新版本的包打好,下一台新沙箱直接拿
++
++    def open(self, key: KbKey) -> Optional[Tuple[BinaryIO, int]]:
++        """key 这一版的包:(打开的文件, 字节数)。返回 None = 这次现压(缓存关掉、正在发布、打包出错、等太久)。"""
++        if not self.enabled:
++            return None
++        deadline = time.monotonic() + self.wait_s
++        with self._cond:
++            while True:
++                got = self._open_file(key)
++                if got is not None:
++                    return got
++                if self._publishing or (self._failed and self._failed[0] == key
++                                        and time.monotonic() - self._failed[1] < self.retry_s):
++                    return None
++                if not self._building:
++                    self._start(key)
++                left = deadline - time.monotonic()
++                if left <= 0:
++                    return None
++                self._cond.wait(left)
++
++    def _dir(self) -> int:
++        return fdtree.open_path(self.nas_fd, KB_FULL_DIR, create=True, mode=0o700)
++
++    def _open_file(self, key: KbKey) -> Optional[Tuple[BinaryIO, int]]:
++        try:
++            dfd = self._dir()
++            try:
++                fd = os.open(KB_FULL_NAME % key, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=dfd)
++            finally:
++                os.close(dfd)
++        except OSError:
++            return None
++        return os.fdopen(fd, "rb"), os.fstat(fd).st_size
++
++    def _start(self, key: Optional[KbKey]) -> None:
++        self._building = True
++        threading.Thread(target=self._build, args=(key, self._epoch), name="kb-full-pack", daemon=True).start()
++
++    def _build(self, key: Optional[KbKey], epoch0: int) -> None:
++        t0, ok, err, n, size = time.monotonic(), False, None, 0, 0
++        try:
++            key = key or self.key()                  # 发布后预先打包时在这里读新版本
++            name = KB_FULL_NAME % key
++            tmp = "%s.tmp-%s" % (name, secrets.token_hex(4))
++            dfd = self._dir()
++            try:
++                if name in fdtree.listdir(dfd):
++                    return                           # 已经有了(重启前打的、或别的请求先打好了)
++                try:
++                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
++                                 0o600, dir_fd=dfd)
++                    with os.fdopen(fd, "wb") as f:
++                        n, size = self.pack(f, key), f.tell()
++                    with self._cond:
++                        fresh = self._epoch == epoch0 and not self._publishing
++                    if fresh and self.key() == key:
++                        os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
++                        ok = True
++                finally:                             # 没打完的临时文件、别的版本的包(只有一个打包线程,删不到正在写的)
++                    for other in fdtree.listdir(dfd):
++                        if other.startswith("kb-full-") and other != name:
++                            _unlink_quiet(dfd, other)
++            finally:
++                os.close(dfd)
++        except Exception as exc:                     # noqa: BLE001 —— 打包出任何问题都只是退回现压
++            err = exc
++        finally:
++            with self._cond:
++                self._building = False
++                if err is not None and key:
++                    self._failed = (key, time.monotonic())
++                self._cond.notify_all()
++        msg = ("没打成(%d 秒内照旧现压):%s: %s" % (self.retry_s, type(err).__name__, err) if err is not None else
++               "已打好(%d 个文件,%.1f MB,用时 %.1f 秒)" % (n, size / 1048576.0, time.monotonic() - t0) if ok else
++               "打包期间有发布,作废(下一个请求按新版本重打)")
++        self.log("状态服务:知识库全量包 v%s %s" % (key[0] if key else "?", msg))
++
++
++def _unlink_quiet(dfd: int, name: str) -> None:
++    try:
++        os.unlink(name, dir_fd=dfd)
++    except OSError:
++        pass
++
++
+ class Service:
+     def __init__(self, nas: str, key: bytes, log: Callable[[str], None] = print,
+-                 clock: Callable[[], float] = time.time, stale_s: int = LEASE_STALE_S):
++                 clock: Callable[[], float] = time.time, stale_s: int = LEASE_STALE_S, kb_full_cache: bool = True):
+         if len(key) < 16:
+@@ -122,2 +250,3 @@ class Service:
+         self._kb_lock = threading.Lock()
++        self.kb_cache = KbFullCache(self.nas_fd, self.kb_key, self.kb_full_write, log, enabled=kb_full_cache)
+         self._where: Dict[str, Tuple[str, str, float]] = {}  # 沙箱 → (最近一次请求的来源地址, 自报地址, 时刻)
+@@ -380,2 +509,26 @@ class Service:
+ 
++    def kb_key(self) -> KbKey:
++        kfd = self.kb_fd()
++        try:
++            try:
++                mtime = os.stat(KB_VERSION, dir_fd=kfd, follow_symlinks=False).st_mtime_ns
++            except FileNotFoundError:
++                mtime = 0
++            return self.kb_version(kfd), mtime
++        finally:
++            os.close(kfd)
++
++    def kb_full_write(self, out: BinaryIO, key: KbKey) -> int:
++        """诊断环境看到的整份知识库(不含官方文档集与收件目录)写成 tar.gz;最后附上清单(版本 + 包里每个文件的
++        [大小, 修改时间纳秒],取自打开的那个文件,与包里的内容一致)。返回文件数。"""
++        kfd = self.kb_fd()
++        try:
++            with tarfile.open(fileobj=out, mode="w|gz", compresslevel=1) as tar:
++                files = treetar.pack(tar, kfd, "", skip=self._kb_skip, skip_dir=self._kb_skip_dir("runtime"))
++                treetar.add_meta(tar, KB_FULL_META, {"version": key[0], "published_at": key[1] / 1e9 if key[1] else 0.0,
++                                                     "files": files})
++        finally:
++            os.close(kfd)
++        return len(files)
++
+     def kb_publish(self, c: sbxtoken.Claims, base: int, body) -> Tuple[int, dict]:
+@@ -388,34 +541,42 @@ class Service:
+         with self._kb_lock:
+-            t_lock = time.monotonic()
+-            kfd = self.kb_fd()
++            self.kb_cache.publish_started()       # 发布期间不新打全量包;发布成了马上打新版本的(旧的随之作废)
++            got: Tuple[int, dict] = (500, {})
+             try:
+-                cur = self.kb_version(kfd)
+-                if base != cur:
+-                    self.log("状态服务:%s 发布知识库被拒(手上 v%d,已是 v%d;等锁 %.1f 秒)" % (c.user_id, base, cur, t_lock - t0))
+-                    return 409, {"reason": "stale", "version": cur}
+-                try:
+-                    res = treetar.unpack(body, kfd, allowed_top=lambda t: t != KB_DOCSETS and t not in (KB_LOCK, KB_VERSION,
+-                                                                                                         KB_PUBLOG),
+-                                         max_file=MAX_FILE, max_total=MAX_UPLOAD, file_mode=0o644, dir_mode=0o755)
+-                except treetar.TarRejected as exc:
+-                    return 400, {"error": str(exc)}
+-                t_unpack = time.monotonic()
+-                meta = res.meta.get("publish.json") or {}
+-                keep = set(meta.get("keep") or [])
+-                st = fdtree.Stats()
+-                fdtree.prune(kfd, keep | set(res.written), stats=st,
+-                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG),
+-                             skip_dir=lambda rel: rel == KB_DOCSETS)
+-                new = cur + 1
+-                fdtree.write_small(kfd, KB_VERSION, str(new).encode(), mode=0o644)
+-                self._note_publish(kfd, c, new, len(res.written), st.deleted)
+-                t_end = time.monotonic()
+-                took = {"lock_s": round(t_lock - t0, 1), "write_s": round(t_unpack - t_lock, 1),
+-                        "prune_s": round(t_end - t_unpack, 1), "total_s": round(t_end - t0, 1)}
+-                self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d;等锁 %.1f 秒、收包写入 %.1f 秒、清理 %.1f 秒,共 %.1f 秒)"
+-                         % (c.user_id, new, len(res.written), st.deleted, took["lock_s"], took["write_s"], took["prune_s"],
+-                            took["total_s"]))
+-                return 200, {"version": new, "written": len(res.written), "deleted": st.deleted, "took": took}
++                got = self._kb_publish_locked(c, base, body, t0)
+             finally:
+-                os.close(kfd)
++                self.kb_cache.publish_finished(got[0] == 200)
++            return got
++
++    def _kb_publish_locked(self, c: sbxtoken.Claims, base: int, body, t0: float) -> Tuple[int, dict]:
++        t_lock = time.monotonic()
++        kfd = self.kb_fd()
++        try:
++            cur = self.kb_version(kfd)
++            if base != cur:
++                self.log("状态服务:%s 发布知识库被拒(手上 v%d,已是 v%d;等锁 %.1f 秒)" % (c.user_id, base, cur, t_lock - t0))
++                return 409, {"reason": "stale", "version": cur}
++            try:
++                res = treetar.unpack(body, kfd, allowed_top=lambda t: t not in (KB_DOCSETS, KB_LOCK, KB_VERSION, KB_PUBLOG),
++                                     max_file=MAX_FILE, max_total=MAX_UPLOAD, file_mode=0o644, dir_mode=0o755)
++            except treetar.TarRejected as exc:
++                return 400, {"error": str(exc)}
++            t_unpack = time.monotonic()
++            meta = res.meta.get("publish.json") or {}
++            keep = set(meta.get("keep") or [])
++            st = fdtree.Stats()
++            fdtree.prune(kfd, keep | set(res.written), stats=st,
++                         protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG),
++                         skip_dir=lambda rel: rel == KB_DOCSETS)
++            new = cur + 1
++            fdtree.write_small(kfd, KB_VERSION, str(new).encode(), mode=0o644)
++            self._note_publish(kfd, c, new, len(res.written), st.deleted)
++            t_end = time.monotonic()
++            took = {"lock_s": round(t_lock - t0, 1), "write_s": round(t_unpack - t_lock, 1),
++                    "prune_s": round(t_end - t_unpack, 1), "total_s": round(t_end - t0, 1)}
++            self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d;等锁 %.1f 秒、收包写入 %.1f 秒、清理 %.1f 秒,共 %.1f 秒)"
++                     % (c.user_id, new, len(res.written), st.deleted, took["lock_s"], took["write_s"], took["prune_s"],
++                        took["total_s"]))
++            return 200, {"version": new, "written": len(res.written), "deleted": st.deleted, "took": took}
++        finally:
++            os.close(kfd)
+ 
+@@ -489,7 +650,23 @@ def handler(svc: Service):
+ 
+-        def _stream(self, ctype: str) -> None:
++        def _stream(self, ctype: str, extra: Optional[Dict[str, str]] = None) -> None:
+             self.send_response(200)
+             self.send_header("Content-Type", ctype)
++            for k, v in (extra or {}).items():
++                self.send_header(k, v)
+             self.end_headers()
+ 
++        def _kb_full(self, c: sbxtoken.Claims) -> None:
++            """新沙箱首轮同步:整份知识库一个包。有这一版的缓存就带长度直接下发,没有(或等不到)就现压。"""
++            if c.kind != "runtime":
++                return self._json(403, {"error": "全量包只给诊断环境(导入环境按清单拉)"})
++            key = svc.kb_key()
++            got = svc.kb_cache.open(key)
++            if got is None:
++                self._stream("application/gzip", {HDR_KB_FULL: "live"})
++                svc.kb_full_write(self.wfile, key)
++                return
++            with got[0] as f:
++                self._stream("application/gzip", {HDR_KB_FULL: "cache", "Content-Length": str(got[1])})
++                shutil.copyfileobj(f, self.wfile, 1 << 20)
++
+         def do_GET(self):
+@@ -516,2 +693,4 @@ def handler(svc: Service):
+                     return self._json(200, svc.kb_manifest(c))
++                if self.path == "/v1/kb/full":
++                    return self._kb_full(c)
+                 self._json(404, {"error": "没有这个接口"})
+@@ -597,3 +776,3 @@ def main(argv=None) -> int:
+         return 2
+-    svc = Service(a.nas, key, log=lambda m: print(m, flush=True))
++    svc = Service(a.nas, key, log=lambda m: print(m, flush=True), kb_full_cache=os.environ.get(KB_FULL_ENV) != "0")
+     svc.ops.start()
+diff --git a/docker/syncstatus.py b/docker/syncstatus.py
+index 99328ec..3558034 100644
+--- a/docker/syncstatus.py
++++ b/docker/syncstatus.py
+@@ -25,2 +25,4 @@ result:published / merged(合并后发布)/ unchanged / refreshed(没有要发
+ reindex_since:合并进来别人内容的时刻;本地检索索引(index/state.json)比它旧就提示重建。
++initial / initial_since(诊断环境,v1.6.1):启动器不再等知识库拉完,写下 initial=true 就起 opencode,后台同步首轮拉完
++       (kb_done("pull"))改成 false;为真时知识库技能说「知识库同步中」、按已到的部分作答(agent/common/kb/syncstatus.py)。
+ origin:self(合并进来的那几版全是本人发布的 = 本环境上次发布其实成功了、只是没收到回执;2026-12-03 现场
+@@ -165,2 +167,4 @@ class Status:
+                   merged_from=dict(mf, origin=origin(mf, self.me)) if mf else None)   # 每一轮重写,不沿用上一轮的
++        if op == "pull":
++            kb["initial"] = False                       # 首轮拉完了(个别文件没写成的照常报 file_errors,下一轮再取)
+         if out.get("version") is not None:
+@@ -197,2 +201,9 @@ class Status:
+ 
++    def kb_waiting(self) -> None:
++        """诊断环境启动时:知识库交给后台同步首轮去拉,启动器不等(v1.6.1)。拉完之前知识库技能说「知识库同步中」。"""
++        with self._lock:
++            prev = self.data["kb"]
++            since = prev.get("initial_since") if prev.get("initial") else None     # 启动器重跑:接着原来的起点算
++            self._with(kb=dict(prev, op="pull", initial=True, initial_since=since or self.clock()))
++
+     def server_seen(self, summary: Mapping[str, object]) -> None:
+diff --git a/docker/tests/test_fuyao_launcher_units.py b/docker/tests/test_fuyao_launcher_units.py
+index ee9d930..0b77a1b 100644
+--- a/docker/tests/test_fuyao_launcher_units.py
++++ b/docker/tests/test_fuyao_launcher_units.py
+@@ -9,2 +9,3 @@
+ """
++import json
+ import os
+@@ -77,3 +78,6 @@ def test_start_loads_state_and_kb_writes_secrets_root_only_and_starts_the_three_
+     assert not os.path.exists(fuyao.RESERVE), "占位文件删掉,空间留给用户状态"
+-    assert (data / "me" / "workspace" / "a.txt").read_text() == "A" and (data / "kb" / "cases" / "c1.md").exists()
++    assert (data / "me" / "workspace" / "a.txt").read_text() == "A"
++    assert not (data / "kb" / "cases" / "c1.md").exists(), "诊断环境的知识库不在启动时拉(v1.6.1),交给后台同步首轮"
++    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
++    assert (data / "kb" / "cases" / "c1.md").exists(), "后台同步第一拍就拉"
+     assert (nas / "users" / "u1001" / ".owner").exists() and (nas / "users" / "u1001" / statesync.MARK_DIRTY).exists()
+@@ -210 +214,66 @@ def test_syncloop_says_hello_on_the_ticks_between_lease_refreshes(box, monkeypat
+     assert calls == ["hello"], "恢复后网关要尽快拿到新地址:每一拍都报到"
++
++
++# -- 知识库不挡启动(v1.6.1) -------------------------------------------------------------------------
++# 诊断环境:启动器不拉知识库,状态文件记「首轮同步中」就起服务;后台同步第一拍取全量包、拉完改成同步完。
++# 导入环境照旧在启动时拉齐(要有完整可写的副本,发布前合并靠它)。
++
++def _status():
++    import syncstatus
++    return json.loads(pathlib.Path(syncstatus.path()).read_text(encoding="utf-8"))
++
++
++def _reader():
++    sys.path.insert(0, str(_ROOT / "agent"))
++    from common.kb import syncstatus as reader
++    return reader
++
++
++def test_runtime_start_does_not_wait_for_the_kb_and_says_it_is_syncing(box, monkeypatch, capsys):
++    env, _nas, data, units, _s = box
++
++    def boom(*a, **k):
++        raise AssertionError("诊断环境的启动器不该拉知识库")
++    monkeypatch.setattr(fuyao.rs, "kb_pull", boom)
++    monkeypatch.setattr(fuyao.rs, "kb_pull_full", boom)
++    assert fuyao.start(env) == 0 and [u[0] for u in units] == [fuyao.UNIT_RELAY, fuyao.UNIT_SYNC, fuyao.UNIT_AGENT]
++    st = _status()
++    assert st["kind"] == "runtime" and st["kb"]["initial"] is True and st["kb"]["initial_since"] > 0
++    assert "知识库交给后台同步首轮拉取" in capsys.readouterr().out
++    note = _reader().syncing_note(st)
++    assert note.startswith("知识库同步中") and "已经同步到的部分" in note
++
++
++def test_the_first_round_of_the_sync_loop_pulls_the_whole_kb_and_clears_syncing(box, capsys):
++    env, _nas, data, _units, state = box
++    assert fuyao.start(env) == 0
++    capsys.readouterr()
++    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
++    assert (data / "kb" / "cases" / "c1.md").read_text() == "案例"
++    st = _status()
++    assert st["kb"]["initial"] is False and st["kb"]["result"] == "pulled" and st["kb"]["ok"] is True
++    assert _reader().syncing_note(st) == ""
++    assert "知识库首轮同步完成:v0,1 个文件(全量包 cache)" in capsys.readouterr().out
++    state["up"] = False                                    # 启动器重跑(网关重试):已经拉过,不再说同步中
++    assert fuyao.start(env) == 0 and _status()["kb"]["initial"] is False
++
++
++def test_a_first_round_that_fails_keeps_saying_syncing_with_the_reason(box, monkeypatch):
++    env, _nas, _data, _units, _s = box
++    assert fuyao.start(env) == 0
++    monkeypatch.setattr(fuyao.rs, "kb_pull", lambda *a, **k: (_ for _ in ()).throw(
++        rs.StateError("连不上 10.0.0.1:8090", brief="连不上状态服务")))
++    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
++    st = _status()
++    assert st["kb"]["initial"] is True and st["kb"]["result"] == "failed"
++    note = _reader().syncing_note(st)
++    assert "最近一次没同步上(连不上状态服务)" in note and "8090" not in note
++
++
++def test_the_import_environment_still_pulls_at_start_and_is_not_syncing(box):
++    env, _nas, data, _units, _s = box
++    env = dict(env, GSDB_KIND="kb-import", GSDB_SANDBOX_TOKEN=sbxtoken.issue(KEY, "sbx-1", "u1001", "kb-import"))
++    assert fuyao.start(env) == 0
++    assert (data / "kb" / "cases" / "c1.md").exists(), "导入环境启动时照旧拉齐(完整可写的副本)"
++    st = _status()
++    assert st["kind"] == "kb-import" and not st["kb"].get("initial") and st["kb"]["result"] == "pulled"
+diff --git a/docker/tests/test_kb_full_units.py b/docker/tests/test_kb_full_units.py
+new file mode 100644
+index 0000000..4af135b
+--- /dev/null
++++ b/docker/tests/test_kb_full_units.py
+@@ -0,0 +1,247 @@
++"""诊断环境知识库全量包(v1.6.1,「知识库不挡启动」):状态服务按知识库版本缓存打好的全量包,新沙箱首轮直接拿。
++
++真起一个状态服务(临时目录当 NAS),沙箱侧客户端对着它跑。要点:
++- 新沙箱(还没有同步记录)一个请求取整份(不含官方文档集与收件目录),再按清单补齐;之后照旧增量;
++- 同一版本只打一次包:很多台同时进来,打包期间的请求等它,拿到的都是同一份完整的包;
++- 拿不到半个包:打包期间有发布的包作废重打;等太久 / 打包出错照旧现压(内容一样完整),出错后一段时间内不反复重打;
++- 发布新版本后旧包作废、马上打新版本的;不经发布改了知识库(版本没变)时,补齐那一步照样拿到最新的;
++- 导入环境不走这条路(要 403,照旧按清单拉);老的状态服务没有这个接口(404)时沙箱照旧按清单拉。
++"""
++import json
++import os
++import pathlib
++import sys
++import threading
++import time
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++
++import remotesync as rs  # noqa: E402
++import sbxtoken  # noqa: E402
++import statesvc  # noqa: E402
++
++KEY = b"c" * 32
++
++
++class _Server(statesvc.ThreadingHTTPServer):
++    request_queue_size = 64          # 测试里一下子连好几个:默认 5 的监听队列在 macOS 上满了直接 RST(那是另一项待办)
++
++
++@pytest.fixture()
++def svc(tmp_path):
++    nas = tmp_path / "nas"
++    kb = nas / "kb"
++    for rel, text in (("cases/c1.md", "案例一"), ("rules/r1.yaml", "id: R1"), ("index/store.bin", "x" * 5000),
++                      ("inbox/clips/x.md", "收件"), ("docsets/G1/a.md", "官方")):
++        (kb / rel).parent.mkdir(parents=True, exist_ok=True)
++        (kb / rel).write_text(text)
++    logs = []
++    s = statesvc.Service(str(nas), KEY, log=logs.append)
++    srv = _Server(("127.0.0.1", 0), statesvc.handler(s))
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    yield "http://127.0.0.1:%d" % srv.server_address[1], nas, s, logs, tmp_path
++    srv.shutdown()
++    srv.server_close()
++
++
++def client(base, sid="sbx-1", user="u1001", kind="runtime"):
++    return rs.Client(base, sbxtoken.issue(KEY, sid, user, kind))
++
++
++def _cache_files(nas):
++    d = nas / statesvc.KB_FULL_DIR
++    return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
++
++
++def _counting(s, delay=0.0, fail=None, before=None):
++    """把打包换成数次数的替身(照样调真的打包)。fail(第几次) 为真时那一次抛错;before(第几次) 在打包前调。"""
++    real, calls = s.kb_cache.pack, []
++
++    def pack(out, key):
++        calls.append(key)
++        if before is not None:
++            before(len(calls))
++        if fail is not None and fail(len(calls)):
++            raise OSError(28, "No space left on device")
++        time.sleep(delay)
++        return real(out, key)
++    s.kb_cache.pack = pack
++    return calls
++
++
++def _full_get(base, sid):
++    """直接调一次 /v1/kb/full:(状态码, 下发方式)。"""
++    conn, resp = client(base, sid)._open("GET", rs.KB_FULL_PATH)
++    try:
++        resp.read()
++        return resp.status, resp.getheader(rs.HDR_KB_FULL)
++    finally:
++        conn.close()
++
++
++def test_a_new_sandbox_gets_the_whole_kb_in_one_cached_package_then_pulls_incrementally(svc):
++    base, nas, _s, _logs, tmp = svc
++    c = client(base)
++    local, state = tmp / "kb", str(tmp / "kb-state.json")
++    out = rs.kb_pull(c, str(local), state)
++    assert out["full"] == "cache" and out["fetched"] == 3 and out["failed"] == 0 and out["version"] == 0
++    assert (local / "cases" / "c1.md").read_text() == "案例一" and (local / "index" / "store.bin").stat().st_size == 5000
++    assert not (local / "docsets").exists() and not (local / "inbox").exists(), "不含官方文档集与收件目录"
++    assert oct((local / "cases" / "c1.md").stat().st_mode & 0o777) == "0o644", "诊断环境拿到的是只读副本"
++    code, man = c.get_json("/v1/kb/manifest")
++    assert code == 200 and json.loads(pathlib.Path(state).read_text())["server"] == man["files"], \
++        "同步记录按包里的清单写,与服务端清单一致:下一轮不重取"
++    again = rs.kb_pull(c, str(local), state)
++    assert again["fetched"] == 0 and "full" not in again, "之后照旧增量"
++    (nas / "kb" / "cases" / "c2.md").write_text("案例二")
++    assert rs.kb_pull(c, str(local), state)["fetched"] == 1
++    assert _cache_files(nas) == [statesvc.KB_FULL_NAME % (0, 0)], "只留正式名的一份,没有临时文件"
++
++
++def test_many_new_sandboxes_at_once_share_one_build_and_all_get_the_full_package(svc):
++    base, _nas, s, _logs, tmp = svc
++    calls = _counting(s, delay=0.3)
++    outs, errs = {}, []
++
++    def one(i):
++        try:
++            outs[i] = rs.kb_pull(client(base, "sbx-%d" % i), str(tmp / ("kb%d" % i)), str(tmp / ("st%d.json" % i)))
++        except Exception as exc:   # noqa: BLE001
++            errs.append(exc)
++    ts = [threading.Thread(target=one, args=(i,)) for i in range(8)]
++    for t in ts:
++        t.start()
++    for t in ts:
++        t.join(30)
++    assert not errs and len(outs) == 8
++    assert len(calls) == 1, "同一版本只打一次包"
++    assert {o["full"] for o in outs.values()} == {"cache"} and {o["fetched"] for o in outs.values()} == {3}
++    texts = {(tmp / ("kb%d" % i) / "rules" / "r1.yaml").read_text() for i in range(8)}
++    assert texts == {"id: R1"}
++
++
++def test_a_publish_retires_the_old_package_and_the_new_version_is_packed_right_away(svc):
++    base, nas, _s, _logs, tmp = svc
++    assert rs.kb_pull(client(base), str(tmp / "a"), str(tmp / "a.json"))["full"] == "cache"
++    imp = client(base, "sbx-i", "u2001", "kb-import")
++    ilocal, istate = tmp / "ikb", str(tmp / "ikb.json")
++    rs.kb_pull(imp, str(ilocal), istate, writable_by=(os.getuid(), os.getgid()))
++    (ilocal / "cases" / "c1.md").write_text("案例一(修订)")
++    assert rs.kb_publish(imp, str(ilocal), istate)["version"] == 1
++    v1 = statesvc.KB_FULL_NAME % (1, os.stat(nas / "kb" / statesvc.KB_VERSION).st_mtime_ns)
++    deadline = time.time() + 10
++    while _cache_files(nas) != [v1] and time.time() < deadline:
++        time.sleep(0.05)
++    assert _cache_files(nas) == [v1], "发布完马上打新版本的包,旧版本的删掉"
++    out = rs.kb_pull(client(base, "sbx-2"), str(tmp / "b"), str(tmp / "b.json"))
++    assert out["full"] == "cache" and out["version"] == 1
++    assert (tmp / "b" / "cases" / "c1.md").read_text() == "案例一(修订)"
++
++
++def test_a_package_built_while_a_publish_ran_is_thrown_away_and_rebuilt(svc):
++    base, nas, s, logs, tmp = svc
++
++    def publish_during_first_pack(n):
++        if n == 1:                                   # 第一次打包的过程中来了一次发布(开始、结束)
++            s.kb_cache.publish_started()
++            s.kb_cache.publish_finished(False)
++    calls = _counting(s, before=publish_during_first_pack)
++    out = rs.kb_pull(client(base), str(tmp / "a"), str(tmp / "a.json"))
++    assert len(calls) == 2 and out["full"] == "cache", "期间有发布的包作废,等着的请求拿到的是重打的那份"
++    assert any("打包期间有发布,作废" in m for m in logs)
++    assert _cache_files(nas) == [statesvc.KB_FULL_NAME % (0, 0)], "作废的那份连临时文件一起清掉"
++
++
++def test_waiting_too_long_falls_back_to_live_packing_with_the_same_content(svc):
++    base, _nas, s, _logs, tmp = svc
++    s.kb_cache.wait_s = 0.2
++    _counting(s, delay=1.5)
++    out = rs.kb_pull(client(base), str(tmp / "a"), str(tmp / "a.json"))
++    assert out["full"] == "live" and out["fetched"] == 3 and (tmp / "a" / "cases" / "c1.md").read_text() == "案例一"
++
++
++def test_a_failed_build_falls_back_to_live_leaves_nothing_behind_and_is_not_retried_at_once(svc):
++    base, nas, s, logs, tmp = svc
++    calls = _counting(s, fail=lambda n: True)
++    out = rs.kb_pull(client(base), str(tmp / "a"), str(tmp / "a.json"))
++    assert out["full"] == "live" and out["fetched"] == 3, "打包出错只影响快慢:照旧现压,内容完整"
++    assert _full_get(base, "sbx-2") == (200, "live") and len(calls) == 1, "出错后一段时间内不再重打同一版本"
++    assert _cache_files(nas) == [], "没打完的临时文件不留在 NAS 上"
++    assert any("没打成" in m and "OSError" in m for m in logs)
++
++
++def test_content_changed_without_a_version_bump_is_caught_up_in_the_same_pull(svc):
++    base, nas, _s, _logs, tmp = svc
++    assert rs.kb_pull(client(base), str(tmp / "a"), str(tmp / "a.json"))["full"] == "cache"
++    (nas / "kb" / "cases" / "c9.md").write_text("不经发布写进来的")        # 版本没变:缓存的包里没有它
++    (nas / "kb" / "rules" / "r1.yaml").unlink()
++    out = rs.kb_pull(client(base, "sbx-2"), str(tmp / "b"), str(tmp / "b.json"))
++    assert out["full"] == "cache" and out["removed"] == 1
++    assert (tmp / "b" / "cases" / "c9.md").read_text() == "不经发布写进来的" and not (tmp / "b" / "rules" / "r1.yaml").exists(), \
++        "拿到包之后按清单补齐:缓存旧了也拿到最新的"
++
++
++def test_the_import_environment_is_refused_and_keeps_pulling_by_manifest(svc):
++    base, _nas, s, _logs, tmp = svc
++    calls = _counting(s)
++    imp = client(base, "sbx-i", "u2001", "kb-import")
++    conn, resp = imp._open("GET", rs.KB_FULL_PATH)
++    try:
++        assert resp.status == 403
++    finally:
++        conn.close()
++    out = rs.kb_pull(imp, str(tmp / "ikb"), str(tmp / "ikb.json"), writable_by=(os.getuid(), os.getgid()))
++    assert "full" not in out and (tmp / "ikb" / "inbox" / "clips" / "x.md").exists() and not calls, "导入环境的行为不变"
++
++
++def test_an_older_state_service_without_the_endpoint_means_pulling_by_manifest(svc, monkeypatch):
++    base, _nas, _s, _logs, tmp = svc
++    monkeypatch.setattr(rs, "KB_FULL_PATH", "/v1/kb/no-such-endpoint")        # 老版本状态服务:404
++    out = rs.kb_pull(client(base), str(tmp / "a"), str(tmp / "a.json"))
++    assert "full" not in out and out["fetched"] == 3 and (tmp / "a" / "cases" / "c1.md").exists()
++
++
++def test_the_cache_can_be_switched_off(tmp_path):
++    nas = tmp_path / "nas"
++    (nas / "kb" / "cases").mkdir(parents=True)
++    (nas / "kb" / "cases" / "c1.md").write_text("案例一")
++    s = statesvc.Service(str(nas), KEY, log=lambda m: None, kb_full_cache=False)
++    srv = _Server(("127.0.0.1", 0), statesvc.handler(s))
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    try:
++        base = "http://127.0.0.1:%d" % srv.server_address[1]
++        out = rs.kb_pull(client(base), str(tmp_path / "a"), str(tmp_path / "a.json"))
++        assert out["full"] == "live" and (tmp_path / "a" / "cases" / "c1.md").exists()
++        assert not (nas / statesvc.KB_FULL_DIR).exists()
++    finally:
++        srv.shutdown()
++        srv.server_close()
++
++
++def test_a_broken_package_does_not_block_the_first_round_it_is_pulled_by_manifest(svc, monkeypatch):
++    """全量包中途断了 / 缓存的包坏了:同步记录不按半个包写,这一轮照旧按清单拉齐(不让一个坏包把首轮卡住)。"""
++    base, _nas, s, _logs, tmp = svc
++
++    def cut(out, key):                               # 现压到一半断了
++        out.write(b"\x1f\x8b\x08\x00" + b"\x00" * 64)
++        raise BrokenPipeError()
++    s.kb_cache.enabled = False
++    monkeypatch.setattr(s, "kb_full_write", cut)
++    state = tmp / "a.json"
++    seen = []
++    real_full = rs.kb_pull_full
++
++    def spy(*a, **k):
++        try:
++            return real_full(*a, **k)
++        finally:
++            seen.append(state.exists())
++    monkeypatch.setattr(rs, "kb_pull_full", spy)
++    out = rs.kb_pull(client(base), str(tmp / "a"), str(state))
++    assert seen == [False], "全量包没收全:不写同步记录"
++    assert out["full_error"] == "从状态服务取文件时中断" and "full" not in out
++    assert out["fetched"] == 3 and (tmp / "a" / "cases" / "c1.md").read_text() == "案例一"
++    assert rs.kb_pull(client(base), str(tmp / "a"), str(state))["fetched"] == 0
+diff --git a/docker/tests/test_toolscope_pipe_units.py b/docker/tests/test_toolscope_pipe_units.py
+new file mode 100644
+index 0000000..df671fd
+--- /dev/null
++++ b/docker/tests/test_toolscope_pipe_units.py
+@@ -0,0 +1,134 @@
++"""toolscope:管道每一段末尾的 2>&1 / 2>/dev/null 放行;拒绝时说清原因并给改写示例。
++
++盲测里模型写 `技能入口 2>&1 | head` 被拦了两次,提示只有「请使用已授权目录」,模型以为是路径错了。钉住:
++  1. 管道 / 分号 / && 分隔的每一段末尾都可以带 2>&1 或 2>/dev/null(原先只放行整条命令末尾的);
++     执行的是逐段校验后重新拼出的形式,重定向写法统一成不带空格;
++  2. 只读限制不放松:写文件、读文件、>&2、1>&2、|&、段中间的重定向、同一段两个重定向、后台执行、子 shell、
++     后一段不是只读命令,一律拒;引号里同样的文字原样当参数,不当重定向;
++  3. main() 照原样输出 ScopeError 的原因,再附一行按原因挑的改写示例;非 ScopeError 的异常仍只给笼统说法。
++"""
++from __future__ import annotations
++
++import io
++import pathlib
++import sys
++
++import pytest
++
++_ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(_ROOT / "docker"))
++
++import toolscope  # noqa: E402
++
++SKILL = "python3 $GSDB_SKILLS_DIR/gaussdb-health/scripts/health.py --session s1"
++ENTRY = str(toolscope.IMAGE_SKILLS / "gaussdb-health/scripts/health.py")
++DOC = "$GSDB_SKILLS_DIR/gaussdb-health/SKILL.md"
++
++
++def _shell(cmd):
++    return toolscope.Scope({}).shell(cmd)
++
++
++# ---------------------------------------------------------------- 放行
++
++@pytest.mark.parametrize("cmd, want", [
++    (SKILL + " 2>&1 | head -n 50", "2>&1 | head -n 50"),
++    (SKILL + " 2>&1|head", "2>&1 | head"),
++    (SKILL + " 2>/dev/null | wc -l", "2>/dev/null | wc -l"),
++    (SKILL + " 2> /dev/null | wc -l", "2>/dev/null | wc -l"),
++    (SKILL + " 2>&1 ; ls", "2>&1 ; ls"),
++    (SKILL + " 2>&1 && pwd", "2>&1 && pwd"),
++])
++def test_redirect_at_end_of_a_piped_segment_is_allowed(cmd, want):
++    out = _shell(cmd)
++    assert out.startswith("/usr/local/bin/python3 -E -s " + ENTRY) and out.endswith(want)
++
++
++def test_every_segment_may_end_with_a_redirect():
++    out = _shell("cat %s 2>&1 | grep -n session 2>&1 | head -n 5 2>&1" % DOC)
++    assert out.count("2>&1") == 3 and out.endswith("head -n 5 2>&1")
++    assert " | grep -n -e session 2>&1 | " in out
++
++
++def test_whole_command_trailing_redirect_still_works():
++    assert _shell(SKILL + " 2>&1").endswith("--session s1 2>&1")
++
++
++def test_same_text_inside_quotes_stays_an_argument():
++    out = _shell("grep -n ' 2>&1 |' %s | head" % DOC)
++    assert "-e ' 2>&1 |'" in out and out.endswith("| head")
++
++
++def test_classify_of_piped_skill_command_is_plain():
++    assert toolscope.Scope({}).shell(SKILL + " 2>&1 | head -n 50", classify=True) == ""
++
++
++# ---------------------------------------------------------------- 仍然拒绝
++
++@pytest.mark.parametrize("cmd, why", [
++    ("cat %s > /tmp/out | head" % DOC, "重定向只允许"),
++    ("cat %s 2>/tmp/err | head" % DOC, "重定向只允许"),
++    ("cat %s >&2 | head" % DOC, "重定向只允许"),
++    ("cat %s 1>&2 | head" % DOC, "重定向只允许"),
++    ("cat %s < /etc/hostname | head" % DOC, "重定向只允许"),
++    ("cat %s 2>&1 x | head" % DOC, "重定向只允许"),
++    ("cat %s 2>&1 2>&1 | head" % DOC, "重定向只允许"),
++    ("cat %s |& head" % DOC, "|&"),
++    ("cat %s &" % DOC, "后台"),
++    ("(cat %s) | head" % DOC, "子 shell"),
++    ("2>&1 | head", "重定向只允许"),
++    ("cat %s 2>&1 | | head" % DOC, "命令不完整"),
++    ("cat %s 2>&1 | rm -rf /tmp/x" % DOC, "命令未授权"),
++    ("cat %s 2>&1 | sort -o /tmp/x" % DOC, "只读选项"),
++    ("cat /etc/shadow 2>&1 | head", "路径超出授权目录"),
++    ("cat %s 2>&1 |\x00 head" % DOC, "不可见字符"),
++])
++def test_read_only_limits_are_not_relaxed(cmd, why):
++    with pytest.raises(toolscope.ScopeError) as err:
++        _shell(cmd)
++    assert why in str(err.value)
++
++
++# ---------------------------------------------------------------- 拒绝时的说明
++
++def _run_main(monkeypatch, capsys, cmd):
++    for var in toolscope.VARS + ("STATE_LOCAL", "NAS_ME", "NAS_KB", "XDG_CONFIG_HOME"):
++        monkeypatch.delenv(var, raising=False)
++    workdir = str(toolscope.directories({})["WORKSPACE"])
++    monkeypatch.setattr(sys, "argv", ["toolscope.py", "check", workdir])
++    monkeypatch.setattr(sys, "stdin", io.StringIO(cmd))
++    code = toolscope.main()
++    return code, capsys.readouterr().err
++
++
++def test_main_prints_the_reason_and_a_rewrite_example(monkeypatch, capsys):
++    code, err = _run_main(monkeypatch, capsys, "cat %s > /tmp/out | head" % DOC)
++    lines = err.strip().splitlines()
++    assert code == 2 and len(lines) == 2
++    assert lines[0] == "工具权限拒绝：重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件。"
++    assert lines[1].startswith("改写示例：") and "2>&1 | head -n 50" in lines[1]
++
++
++def test_main_accepts_piped_redirect(monkeypatch, capsys):
++    code, err = _run_main(monkeypatch, capsys, SKILL + " 2>&1 | head -n 50")
++    assert code == 0 and err == ""
++
++
++@pytest.mark.parametrize("reason, key", [
++    ("路径超出授权目录", "SKILL.md"),
++    ("只允许预置技能入口", "--session <句柄>"),
++    ("命令未授权", "只读命令"),
++    ("输入块须以独立标记结束", "<<'SQL'"),
++    ("从没见过的原因", "2>&1 | head -n 50"),
++])
++def test_rewrite_hint_matches_the_reason(reason, key):
++    text = toolscope.refusal(reason)
++    assert text.startswith("工具权限拒绝：%s。\n改写示例：" % reason) and key in text
++
++
++def test_other_errors_keep_the_generic_message(monkeypatch, capsys):
++    def boom(self, env, workdir=None):
++        raise OSError("disk")
++    monkeypatch.setattr(toolscope.Scope, "__init__", boom)
++    code, err = _run_main(monkeypatch, capsys, "ls")
++    assert code == 2 and err.strip() == "工具权限拒绝：请使用已授权目录和只读技能入口。"
+diff --git a/docker/tests/test_toolscope_plugin_refusal_units.py b/docker/tests/test_toolscope_plugin_refusal_units.py
+new file mode 100644
+index 0000000..e0c1e3a
+--- /dev/null
++++ b/docker/tests/test_toolscope_plugin_refusal_units.py
+@@ -0,0 +1,100 @@
++"""插件 tool-scope.js 把 toolscope 的具体拒绝原因透传给模型(node 直接调插件钩子,guard 用本机同版 toolscope.py)。
++
++盲测里模型写 `技能入口 2>&1 | head` 被拦,插件丢掉了 toolscope 的 stderr,只给一句「请使用已授权目录」,
++模型以为是路径错了。钉住:
++  1. shell 命令被拒时,模型看到的是「工具权限拒绝：<原因>。」+「改写示例：…」两行;
++  2. 文件工具的路径被拒时同样透传原因;
++  3. 段尾带 2>&1 的只读管道照常放行;
++  4. guard 没给出这种形状的说明(意外报错、没有 stderr)时,仍给原来那句,不把内部报错带给模型。
++"""
++import json
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++SCOPE = ROOT / "docker/toolscope.py"
++PLUGIN = ROOT / "docker/opencode-plugins/tool-scope.js"
++
++HOOKS = r"""
++import assert from "node:assert/strict"
++import cp from "node:child_process"
++import fs from "node:fs"
++import {syncBuiltinESMExports} from "node:module"
++const [python, scopeFile, moduleUrl] = process.argv.slice(2)
++const params = JSON.parse(fs.readFileSync(0, "utf8"))
++const real = cp.execFileSync
++cp.execFileSync = (file, args, options) => {
++  assert.equal(file, "/usr/local/bin/python3")
++  assert.deepEqual(args.slice(0, 2), ["-I", "/opt/agent/toolscope.py"])
++  if (params.broken !== undefined && args[2] === params.brokenOn)
++    throw Object.assign(new Error("spawn failed"), {stderr: params.broken})
++  return real(python, ["-I", scopeFile, ...args.slice(2)], options)
++}
++syncBuiltinESMExports()
++const {GsdbToolScope} = await import(moduleUrl)
++const hooks = await GsdbToolScope({directory: process.env.WORKSPACE,
++  client: {session: {messages: async () => ({data: []})}}})
++const user = {id: "user", role: "user", agent: "build"}
++await hooks["chat.message"]({sessionID: "s", agent: "build"}, {message: user, parts: [{type: "text", text: "看看"}]})
++const input = {sessionID: "s", callID: "c1", messageID: "m1", tool: params.tool}
++const args = params.tool === "bash" ? {command: params.command, workdir: process.env.WORKSPACE}
++                                    : {filePath: params.path}
++try {
++  await hooks["tool.execute.before"](input, {args})
++  console.log(JSON.stringify({ok: true, workdir: args.workdir || ""}))
++} catch (error) {
++  console.log(JSON.stringify({ok: false, message: error.message}))
++}
++"""
++
++pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="本机没有 node")
++
++
++def _call(tmp_path, **params):
++    script = tmp_path / "refusal.mjs"
++    script.write_text(HOOKS, encoding="utf-8")
++    env = {k: v for k, v in os.environ.items() if not k.startswith("GSDB_")}
++    env.update(WORKSPACE=str(tmp_path), GSDB_HOME=str(tmp_path / "state"))
++    result = subprocess.run(["node", str(script), sys.executable, str(SCOPE), PLUGIN.as_uri()],
++                            input=json.dumps(params), capture_output=True, text=True, env=env, timeout=20)
++    assert result.returncode == 0, result.stderr
++    return json.loads(result.stdout.strip().splitlines()[-1])
++
++
++def test_shell_refusal_shows_reason_and_rewrite_example(tmp_path):
++    got = _call(tmp_path, tool="bash", command="cat $GSDB_SKILLS_DIR/gaussdb-health/SKILL.md > /tmp/out | head")
++    lines = got["message"].splitlines()
++    assert got["ok"] is False and len(lines) == 2
++    assert lines[0] == "工具权限拒绝：重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件。"
++    assert lines[1].startswith("改写示例：") and "2>&1 | head -n 50" in lines[1]
++
++
++def test_unauthorised_command_names_the_reason(tmp_path):
++    got = _call(tmp_path, tool="bash", command="cat $GSDB_SKILLS_DIR/gaussdb-health/SKILL.md 2>&1 | rm -rf /tmp/x")
++    assert got["message"].startswith("工具权限拒绝：命令未授权。\n改写示例：")
++
++
++def test_file_tool_path_refusal_shows_reason(tmp_path):
++    got = _call(tmp_path, tool="read", path="/etc/shadow")
++    assert got["ok"] is False
++    assert got["message"].startswith("工具权限拒绝：路径超出授权目录。\n改写示例：")
++
++
++def test_piped_redirect_passes(tmp_path):
++    cmd = "python3 $GSDB_SKILLS_DIR/gaussdb-health/scripts/health.py --session s1 2>&1 | head -n 50"
++    got = _call(tmp_path, tool="bash", command=cmd)
++    assert got == {"ok": True, "workdir": str(Path(tmp_path).resolve())}
++
++
++@pytest.mark.parametrize("stderr", ["", "Traceback (most recent call last):\n  File \"/opt/agent/toolscope.py\"",
++                                    "工具权限拒绝：" + "长" * 700])
++def test_without_a_proper_refusal_the_old_generic_text_stays(tmp_path, stderr):
++    got = _call(tmp_path, tool="bash", command="ls", broken=stderr, brokenOn="classify")
++    assert got["message"] == "工具权限拒绝：请使用已授权目录和只读技能入口。"
++    got = _call(tmp_path, tool="read", path=str(tmp_path / "x"), broken=stderr, brokenOn="path")
++    assert got["message"] == "工具权限拒绝：路径超出已授权目录。"
+diff --git a/docker/toolscope.py b/docker/toolscope.py
+index e716d52..3462b7e 100755
+--- a/docker/toolscope.py
++++ b/docker/toolscope.py
+@@ -24,2 +24,7 @@ LEDGER = re.compile(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\.json\Z")
+ REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)\s*$")
++# 管道里每一段末尾的错误输出重定向(`cmd 2>&1 | head`、`cmd 2>/dev/null | wc -l`):只认这两种、只在段尾
++# (后面紧跟 | ; && 或命令结尾)。命中处先换成占位词再分词 —— 引号里的同样文字分词后原样还回去,不当重定向。
++SEGMENT_REDIRECT = re.compile(r"(?<=\s)2>(?:&1|\s*/dev/null)(?=\s*(?:\||;|&&|$))")
++_SEGMENT_MARK = "\x00R%d\x00"
++_SEGMENT_MARK_RE = re.compile(r"\x00R(\d+)\x00")
+ 
+@@ -366,18 +371,4 @@ class Scope:
+             first = first[:redirect.start()]
+-        lexer = shlex.shlex(first, posix=True, punctuation_chars=";&|<>()")
+-        lexer.whitespace_split = True
+-        lexer.commenters = ""
+-        parts, words = [], []
+-        for item in lexer:
+-            if item in (";", "|", "&&"):
+-                if not words:
+-                    raise ScopeError("命令不完整")
+-                parts.extend((shlex.join(self.command(words)), item))
+-                words = []
+-            elif item and all(c in ";&|<>()" for c in item):
+-                raise ScopeError("仅允许只读管道或技能输入块")
+-            else:
+-                words.append(item)
+-        if not words:
+-            raise ScopeError("命令不完整")
++        parts, words, seg_tail = _segments(first, self.command)
++        tail = seg_tail + tail
+         if heredoc and (parts or len(words) < 2 or words[0] != "python3" or
+@@ -393,2 +384,54 @@ class Scope:
+ 
++def _punctuation_error(item):
++    """分词后落单的控制符:说清是哪种写法不支持(模型据此改写,而不是以为路径错了)。"""
++    if item == "|&":
++        return ScopeError("管道请写成「命令 2>&1 | 下一段」，不支持 |&")
++    if ">" in item or "<" in item:
++        return ScopeError("重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件")
++    if item in ("&", "&&&"):
++        return ScopeError("不支持后台执行")
++    if "(" in item or ")" in item:
++        return ScopeError("不支持子 shell")
++    return ScopeError("仅允许只读管道或技能输入块")
++
++
++def _segments(first, command):
++    """命令行(已去掉整条末尾的重定向与输入块)→ (前面各段与分隔符, 最后一段的词, 最后一段末尾的重定向)。
++
++    每一段末尾可带 2>&1 或 2>/dev/null(SEGMENT_REDIRECT);其余控制符一律拒。各段都经 command() 校验后重新拼出,
++    执行的永远是校验过的形式。
++    """
++    if "\x00" in first:
++        raise ScopeError("命令里有不可见字符")
++    found = []
++
++    def mark(m):
++        found.append(m.group(0))
++        return _SEGMENT_MARK % (len(found) - 1)
++    lexer = shlex.shlex(SEGMENT_REDIRECT.sub(mark, first), posix=True, punctuation_chars=";&|<>()")
++    lexer.whitespace_split = True
++    lexer.commenters = ""
++    parts, words, seg_tail = [], [], ""
++    for item in lexer:
++        whole = _SEGMENT_MARK_RE.fullmatch(item)
++        if item in (";", "|", "&&"):
++            if not words:
++                raise ScopeError("命令不完整")
++            parts.extend((shlex.join(command(words)) + seg_tail, item))
++            words, seg_tail = [], ""
++        elif whole:
++            if not words or seg_tail:
++                raise ScopeError("重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件")
++            seg_tail = " " + re.sub(r"\s+", "", found[int(whole[1])])
++        elif seg_tail:
++            raise ScopeError("重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件")
++        elif item and all(c in ";&|<>()" for c in item):
++            raise _punctuation_error(item)
++        else:
++            words.append(_SEGMENT_MARK_RE.sub(lambda m: found[int(m[1])], item))   # 引号里的同样文字原样还回
++    if not words:
++        raise ScopeError("命令不完整")
++    return parts, words, seg_tail
++
++
+ # diagnose.py record 自己带值的选项;技能名(第一个位置参数)或 `--` 之后全归技能(argparse.REMAINDER)
+@@ -443,2 +486,27 @@ def _shell_result(parts, final, tail, classify):
+ 
++# 拒绝时附的一行改写示例:按原因挑(原因是 ScopeError 的固定文字,不含路径与取值)
++_REWRITE_HINTS = (
++    (("重定向", "管道", "|&", "后台", "子 shell", "不可见字符"),
++     "<只读命令或技能入口> 2>&1 | head -n 50（每段末尾可带 2>&1 或 2>/dev/null；不写文件、不开子 shell、不后台执行）"),
++    (("路径超出授权目录", "目录变量未授权", "诊断角色只读", "预置技能只读"),
++     'cat "$GSDB_SKILLS_DIR/gaussdb-<技能>/SKILL.md" | head -n 50（只读已授权目录里的文件；要落盘的内容交给技能脚本）'),
++    (("只允许预置技能入口", "进程环境"),
++     'python3 "$GSDB_SKILLS_DIR/gaussdb-<技能>/scripts/<入口>.py" --session <句柄> <参数>'),
++    (("输入块",),
++     "python3 \"$GSDB_SKILLS_DIR/gaussdb-<技能>/scripts/<入口>.py\" <参数> <<'SQL'（换行写正文，最后一行单独写 SQL）"),
++    (("命令未授权", "命令选项未授权", "只允许标准输入与只读选项", "行数须为数字", "只读参数", "缺少参数"),
++     "<技能入口> 2>&1 | grep -n <关键字> | head -n 50（只读命令：cat、grep、head、tail、ls、wc、cut、sort、uniq）"),
++)
++_DEFAULT_HINT = "<只读命令或技能入口> 2>&1 | head -n 50"
++
++
++def rewrite_hint(reason: str) -> str:
++    return next((hint for keys, hint in _REWRITE_HINTS if any(k in reason for k in keys)), _DEFAULT_HINT)
++
++
++def refusal(reason: str) -> str:
++    """拒绝时给模型看的两行:具体原因 + 改写示例。"""
++    return "工具权限拒绝：%s。\n改写示例：%s" % (str(reason).rstrip("。"), rewrite_hint(str(reason)))
++
++
+ def main():
+@@ -460,2 +528,5 @@ def main():
+                   dict(os.environ, PATH="/usr/local/bin:/usr/bin:/bin", BASH_ENV="/opt/agent/readonly-env.sh"))
++    except ScopeError as exc:
++        print(refusal(str(exc)), file=sys.stderr)
++        return 2
+     except (ValueError, OSError, KeyError, TypeError, RuntimeError):
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index 4bffadd..dfd99ca 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -14,2 +14,19 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.6.2
++    mixed_with: [agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变
++    required: []                  # 没有新配置项(状态服务的 GSDB_KB_FULL_CACHE 可选,默认开)
++    steps: [rebuild_kb_import]    # 导入镜像里的公共代码(证据门、首诊、时钟换算)随诊断技能包一起更新
++    whitelist: []                 # 白名单不变(159 条)
++    notes:
++      - "白名单不变(159 条),不用导;v1.6.1 的 scripts-delta-20261208.sql 还没导的先导入;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
++      - "诊断技能包更新(时钟对齐、锁与阻塞处置、首诊与写作素材、多项技能输出),换包或升级后新开对话"
++      - "时间一律按数据库的钟点:登录时顺带测一次数据库钟点与本机 UTC 的偏移(不新增白名单脚本、不多调中间件),检查时间、相对时段换算、语句已运行多久都按数据库钟点写;已有的登录缓存下次登录时自动补测,不用手工操作"
++      - "锁与阻塞:阻塞链根部是自动清理时,止血对象改为被挡住的那条语句,不取消清理进程;排他 DDL 排队挡住业务请求时先给「取消这条排队中的 DDL」;事务内空闲的根会话附「由 DBA 人工结束该会话」的条件后备;同一作业被重复拉起时给暂停自动重试与防重入措施"
++      - "首诊补强:统计信息失真时点名仍在读该表的长语句;问 CPU 或变慢时给对照语句的数据 IO 与 CPU 占比;停在提交上等同步备的会话单列候选;问连接数时看按应用的连接构成,应用连接几乎全部空闲、闲置很久却还在新建时，写明疑似连接泄漏（取走的连接没有归还）;按时段首诊对快照端点容忍几秒偏差"
++      - "写作素材:没被根因解释的同一次采样读数列作「待解释的现象」;快照号与按快照窗口算的读数不进正文禁提;根因在库外时列出已排除的库内原因;证据门退回判断时附一份按本次台账现算、可以照抄重交的判断模板"
++      - "diagnose.py record 新放行锁等待、WDR、执行计划、SQL 优化、变更追溯、等待事件、清理、存储过程、慢 SQL;读输入、写文件、真执行语句的参数一律拒绝;技能名写成短名时自动补全"
++      - "SQL 优化取估算计划报错时降级给出现状与趋势(退出码 0);WDR、等待事件、Top SQL / 慢 SQL、健康检查、清理、执行计划、登录、变更追溯、存储过程、内存分析的输出补强(见 v1.6.2 修改说明)"
++      - "命令被拒绝时给出具体原因与一条改写示例;这项在 runtime 镜像的插件里,只在 K8s 容器版和鲲鹏 / Fuyao 沙箱模式生效,技能包里不带"
++      - "Fuyao 模式:诊断沙箱启动时不再先拉知识库,首轮同步没完成时如实说明「知识库同步中」;状态服务与模板可以先后升级;状态服务默认按知识库版本缓存全量包(NAS 根下多一个 .kb-full-cache/,给状态服务设 GSDB_KB_FULL_CACHE=0 可关)"
++      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-6-2 / gsdb-import-v1-6-2"
+   - version: agent-v1.6.1

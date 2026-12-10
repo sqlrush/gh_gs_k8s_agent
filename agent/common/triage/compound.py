@@ -50,12 +50,20 @@ class CompoundAssessment:
         """首诊回执里的一行说明,告诉模型新的截止线;未延长时为空。"""
         if not self.extended:
             return ""
+        # 方向之间用「；」:候选标题里本身可能有「、」「，」,用「、」拼读起来像多出几个方向
         return "时限：发现 %d 个独立方向（%s），本轮时限自动延长到 %.0f 秒，%.0f 秒截止取证，不必征求用户同意。" % (
-            len(self.leads), "、".join(self.leads), self.limit_s, self.render_deadline_s)
+            len(self.leads), "；".join(self.leads), self.limit_s, self.render_deadline_s)
 
     def to_dict(self) -> Dict[str, Any]:
         return {"leads": list(self.leads), "extended": self.extended,
                 "limit_s": self.limit_s, "render_deadline_s": self.render_deadline_s}
+
+
+def _lead_label(kind: str, obj: str) -> str:
+    """方向 + 对象;对象自己已带方向前缀(如 SQL 方向的对象写成「SQL <语句号>」)时不重复。"""
+    if not obj:
+        return kind
+    return obj if obj == kind or obj.startswith(kind + " ") else "%s %s" % (kind, obj)
 
 
 def _candidate_leads(candidates: Sequence[Mapping[str, Any]], sources: Mapping[str, str]) -> List[Tuple[str, str]]:
@@ -64,8 +72,7 @@ def _candidate_leads(candidates: Sequence[Mapping[str, Any]], sources: Mapping[s
     for cand in candidates:
         cid = str(cand.get("candidate_id") or "")
         kind = _SOURCE_LEADS.get(sources.get(cid, ""), str(cand.get("title") or cid))
-        obj = str(cand.get("primary_object") or "").strip()
-        leads.append((kind, "%s %s" % (kind, obj) if obj else kind))
+        leads.append((kind, _lead_label(kind, str(cand.get("primary_object") or "").strip())))
     return leads
 
 

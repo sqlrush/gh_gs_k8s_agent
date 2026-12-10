@@ -24,15 +24,19 @@ NOT_ATTACHED = "> 知识库未接入"
 
 
 def status_line(status: KbStatus) -> str:
+    sync = getattr(status, "sync", "")
     if not status.attached:
+        if sync:                      # 首轮同步还没到能检索的程度:说同步中,不说「未接入」(v1.6.1)
+            return f"> {sync}(目前还没有可检索的内容:{status.reason})" if status.reason else f"> {sync}"
         return f"{NOT_ATTACHED}({status.reason})" if status.reason else NOT_ATTACHED
     c = status.counts
     ver = f" v{status.version}" if status.version else ""
     mode = f" · 模式:{status.mode}" if status.mode else ""
     if status.mode == "文件" and status.reason:          # 为什么退到了文件:不藏,写在状态行里
         mode += f"({status.reason})"
-    return (f"> 知识库{ver}{mode} · 条款 {c.get('docs.rule', 0)} · 案例 {c.get('docs.case', 0)} · "
+    line = (f"> 知识库{ver}{mode} · 条款 {c.get('docs.rule', 0)} · 案例 {c.get('docs.case', 0)} · "
             f"原始工单 {c.get('docs.raw', 0)} · 向量:{status.vector} · 图:{status.graph}")
+    return f"{line}\n> ⚠ {sync}" if sync else line
 
 
 def _clause_line(r: Ref) -> str:

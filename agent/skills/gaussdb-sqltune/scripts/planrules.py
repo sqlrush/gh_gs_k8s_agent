@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+import orderrule
 from evidence import Finding
 
 # ---------------------------------------------------------------- TEXT 计划解析
@@ -197,7 +198,7 @@ def root_causes(ev, original_sql: str = "") -> list:
     not_in = _not_in_subplans(ctx)
     skip = {name for name in _subplan_refs(ctx, r"NOT \((?:hashed )?(SubPlan \d+)\)")} if not_in else set()
     return (not_in + _correlated_subplans(ctx, skip) + _wrapped_index_columns(ctx)
-            + _like_join_patterns(ctx) + _like_leading_wildcards(ctx))
+            + _like_join_patterns(ctx) + _like_leading_wildcards(ctx) + orderrule.findings(ctx))
 
 
 def _all_conds(ctx: _Ctx):

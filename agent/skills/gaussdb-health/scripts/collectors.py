@@ -14,8 +14,12 @@ from model import (
     DIM_CONCURRENCY, DIM_CONN, DIM_LOGS, DIM_OVERVIEW, DIM_REPL, DIM_SCHEMA,
     DIM_SLOWSQL, DIM_STORAGE, DIM_WAL, DIM_XACT, DimResult, Finding, Severity, degraded,
 )
+import concurrency
+import connapps
+import replnext
 import replseg
 import running_sql
+import statsnote
 import wal
 import walslots
 from thresholds import Thresholds, go_duration
@@ -286,6 +290,12 @@ def collect_conn(runner, th: Thresholds, _top: int) -> DimResult:
     return d
 
 
+def collect_conn_and_apps(runner, th: Thresholds, top: int):
+    """连接维度 + 按应用汇总的连接(v1.6.2,connapps.py):--include conn 时两张表一起出。"""
+    apps = connapps.fetch(runner)
+    return connapps.with_top_apps(collect_conn(runner, th, top), apps), connapps.build(runner, apps, th, top)
+
+
 def _thread_pool(runner, th: Thresholds, d: DimResult, active: int) -> None:
     """线程池用量 = **活跃会话数 ÷ 池大小**,不是全部会话数 ÷ 池大小。
 
@@ -416,8 +426,9 @@ def collect_repl(runner, th: Thresholds, _top: int) -> DimResult:
     sync_note, sync_brief = _sync_commit_parts(runner, d, rows)
     standby = replseg.standby_into(runner, th, d)
     lag = replseg.lag_summary(rows, th)
+    nxt = replnext.into(rows, th, d)        # 卡在备机回放时:登录那台备库再体检的命令(v1.6.2)
     if n:
-        head = [f"{n} 个备库", lag, standby]
+        head = [f"{n} 个备库", lag, nxt, standby]
     else:
         head = [standby, "无下游备库"] if standby else [_NO_DOWNSTREAM]
     d.headline = "；".join(p for p in head + [sync_note] if p)
@@ -591,7 +602,7 @@ def collect_schema(runner, th: Thresholds, top: int) -> DimResult:
         frozen_pages = _f(row["frozen_pages"])
         cur_pages = _f(row["cur_pages"])
         stat_columns = as_int(row["stat_columns"])
-        last_analyze = row["last_analyze"]
+        last_analyze = statsnote.analyze_text(row)
         drift = (abs(cur_pages - frozen_pages) / frozen_pages
                  if frozen_pages > 0 else None)
         drift_text = "无法计算" if drift is None else f"{drift * 100:.1f}%"
@@ -603,9 +614,13 @@ def collect_schema(runner, th: Thresholds, top: int) -> DimResult:
         # 判据只用不会被 pg_stat_reset() 清掉的信号。openGauss 5.0.3 实测过：
         # gsbench.fact_sales 报 last_analyze=never、n_live_tup=0，但 pg_stats
         # 里有 8 列统计信息 —— 拿 last_analyze 当判据会把好表判成从未分析。
+        rows_lead = statsnote.rows_undercount(as_int(row["frozen_tuples"]), as_int(row["live_tuples"]), th)
+        sev = statsnote.severity(stat_columns, as_int(row["frozen_tuples"]), as_int(row["live_tuples"]), th)
         if stat_columns == 0:
             reason = ("pg_stats 里一列统计信息都没有 —— 该表确实从未被 ANALYZE "
                       "覆盖（或统计被删过），规划器只能靠默认估算。")
+        elif rows_lead:
+            reason = rows_lead + f"页数作补充：冻结 {frozen_pages:.0f} 页 / 实时 {cur_pages:.0f} 页（偏离 {drift_text}）。"
         elif drift is None:
             reason = "pg_class.relpages 为 0，没有可比对的冻结基准。"
         elif drift > th.stale_page_drift:
@@ -617,13 +632,14 @@ def collect_schema(runner, th: Thresholds, top: int) -> DimResult:
             continue
         n_stale += 1
         d.findings.append(Finding(
-            DIM_SCHEMA, "STALE_STATS", Severity.NOTICE,
+            DIM_SCHEMA, "STALE_STATS", sev,
             f"{name} 的统计信息不足以支撑计划估算", reason,
-            f"页偏离>{th.stale_page_drift * 100:.0f}% 或无统计列",
+            f"统计行数<实际的{th.stale_rows_ratio * 100:.0f}%、页偏离>{th.stale_page_drift * 100:.0f}% "
+            f"或无统计列",
             f"pg_class.relpages={frozen_pages:.0f}，实时页数={cur_pages:.0f}，"
             f"pg_stats 统计列数={stat_columns}，reltuples={as_int(row['frozen_tuples'])}，"
             f"n_live_tup={as_int(row['live_tuples'])}。"
-            f"（last_analyze={last_analyze} 仅供参考：该计数器可被 pg_stat_reset "
+            f"（上次 ANALYZE {last_analyze} 仅供参考：该计数器可被 pg_stat_reset "
             f"清除，而 ANALYZE 的成果存在 pg_statistic 里不受影响，"
             f"所以它不参与本判定。）"))
     # 措辞不写「无用索引」：那是个关于未来的断言，而我们只观测到了一个窗口。
@@ -674,47 +690,8 @@ def _partitions(runner, th: Thresholds, d: DimResult) -> int:
 
 
 # --- transactions / concurrency ----------------------------------------------
-
-# 死锁次数之外数据库不留明细;环上是谁只写在数据库日志里,本工具读不到(pg_read_file 要 initial account)
-_DEADLOCK_EV = ("pg_stat_database.deadlocks（只有次数）。环上是哪几条语句、谁被牺牲，只在数据库日志里："
-                "把含 `deadlock detected` 的那几段（连同后面的 DETAIL 几行）贴给我，"
-                "`gaussdb-lockwait --deadlock-log -` 能逐个解析出环、语句与牺牲者")
-
-
-def collect_concurrency(runner, th: Thresholds, _top: int) -> DimResult:
-    d = DimResult(dimension=DIM_CONCURRENCY, available=True, headers=["指标", "值"])
-    try:
-        rows = runner.run("health.db_concurrency")
-    except access.QueryError as exc:
-        return degraded(DIM_CONCURRENCY, summarize_err(exc))
-    deadlocks, commit, rollback = (as_int(rows[0]["deadlocks"]),
-                                   as_int(rows[0]["xact_commit"]),
-                                   as_int(rows[0]["xact_rollback"]))
-    total = commit + rollback
-    rb_pct = 100.0 * rollback / total if total > 0 else 0.0
-    d.rows.append(["deadlocks", i64(deadlocks)])
-    d.rows.append(["commit/rollback", f"{commit}/{rollback}（当前实例的本库自统计重置以来累计，回滚率 {rb_pct:.1f}%）"])
-    # 原始值带给收尾处理算「距上次新增」(health.py 的 annotate_counters)
-    d.raw.update({"deadlocks": deadlocks, "xact_commit": commit, "xact_rollback": rollback})
-    if deadlocks > 0:
-        d.findings.append(Finding(DIM_CONCURRENCY, "DEADLOCKS", Severity.NOTICE,
-                                  "死锁累计数", i64(deadlocks), ">0", _DEADLOCK_EV))
-    if total > th.rollback_floor and rb_pct > th.rollback_pct:
-        d.findings.append(Finding(DIM_CONCURRENCY, "ROLLBACK_HIGH", Severity.NOTICE,
-                                  "事务回滚率", f"{rb_pct:.1f}%", f">{th.rollback_pct:.0f}%",
-                                  "pg_stat_database commit/rollback"))
-    prepared = 0
-    try:
-        _px = runner.run("health.prepared_xacts")
-        prepared = int(_px[0]["cnt"] if _px else 0)
-        d.rows.append(["prepared 2PC", i64(prepared)])
-        if prepared > 0:
-            d.findings.append(Finding(DIM_CONCURRENCY, "PREPARED_XACT", Severity.WARN,
-                                      "悬挂的两阶段事务", i64(prepared), ">0", "pg_prepared_xacts"))
-    except access.QueryError:
-        pass
-    d.headline = f"死锁 {deadlocks}、回滚率 {rb_pct:.1f}%、2PC {prepared}"
-    return d
+# 在 concurrency.py(v1.6.2 拆出:改取全实例各库的 pg_stat_database,逐库列出);名字留在这里给 registry 与调用方
+collect_concurrency = concurrency.collect_concurrency
 
 
 # --- registry ----------------------------------------------------------------
@@ -785,7 +762,7 @@ def registry():
         ("overview", collect_overview),
         ("slowsql", collect_slowsql),
         ("xact", collect_xact),
-        ("conn", collect_conn),
+        ("conn", collect_conn_and_apps),       # 出两维:Connections 与 Connections by App
         ("logs", collect_logs),
         ("wal", wal.collect_wal),
         ("repl", collect_repl),

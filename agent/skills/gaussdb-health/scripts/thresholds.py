@@ -76,6 +76,13 @@ class Thresholds:
     active_conc_pct: float = 60     # 活跃集中度:top query 占活跃 >%
     active_conc_floor: int = 5      # 活跃总数下限才判集中
     repl_lag_notice: int = 16 << 20  # 复制 replay 延迟字节
+    # 连到备库、本机回放落后时,事务持续多久的会话算「可能挡住回放」(replblock.py)。与回放冲突的查询
+    # 最多让回放等 max_standby_streaming_delay(默认 3 秒;-1 为一直等),OLTP 的短查询挡不了多久;
+    # 30 秒以上还开着的事务(报表、导出、忘了提交的会话)才值得点名。
+    standby_query_notice: int = 30
+    # 主机 CPU 使用率(操作系统口径,hostcpu.py)。持续 80% 以上已没有余量应对高峰,90% 以上排队明显
+    host_cpu_notice: float = 80
+    host_cpu_warn: float = 90
     repl_lag_warn: int = 64 << 20
     # 复制槽落后的 WAL 字节。槽不消费时 WAL 只增不减，直到把盘填满 ——
     # 这和上面的 replay 延迟是两件事：那个是备库追不上，这个是**槽钉住了回收**。
@@ -111,6 +118,9 @@ class Thresholds:
     # 后者会被 pg_stat_reset() 清掉，而 ANALYZE 的成果存在 pg_statistic 里
     # 不受影响 —— 拿它当判据会把统计完好的表判成「从未分析」。
     stale_page_drift: float = 0.10
+    # 冻结行数(reltuples)不到实时行数(n_live_tup)的这个比例、且实时行数过了 stale_min_rows 时,标题先说「统计行数」
+    # (v1.6.2):统计被记成 0 行(或远少于实际)时优化器按约 1 行估,这比「页数偏离」更要紧
+    stale_rows_ratio: float = 0.10
     rollback_pct: float = 10        # 回滚率 >%
     rollback_floor: int = 1000      # 事务总数下限
 

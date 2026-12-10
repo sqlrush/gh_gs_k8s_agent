@@ -41,7 +41,7 @@ def material(ledger, raw, **kwargs):
     result = prepare_submission(ledger, raw, **kwargs)
     assert result.result.ok, result.result.violations
     brief = render_writing_brief(ledger, result)
-    positive, excluded = brief.split("### 正文禁提", 1)
+    positive, _, excluded = brief.partition("### 正文禁提")       # 没有可禁提的条目时整段不出(r2)
     return result, positive, excluded
 
 
@@ -536,7 +536,7 @@ def test_approved_facts_and_public_fallback_have_different_readers(ledger):
     assert "审批通过后" in fallback and "人工" in fallback and "复查" in fallback
     assert all(text not in fallback for text in (facts, "这项建议仍待审批", "由应用侧人工执行。", " ｜ ", "动作要点="))
     assert all(text not in facts for text in (sample.env_summary, coverage.summary, fallback, "已被驳回"))
-    assert coverage.summary not in full.split("### 正文禁提", 1)[1]
+    assert coverage.summary not in full.partition("### 正文禁提")[2]
 
 
 @pytest.mark.parametrize(("asked", "plan_kind", "plan_text", "observed"), [

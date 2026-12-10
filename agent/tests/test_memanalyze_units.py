@@ -564,10 +564,11 @@ def test_negative_session_memory_is_flagged_untrustworthy():
             {"sessid": "1792806394.5380", "init_mem": "0", "used_mem": "24", "peak_mem": "24"}]
     d = collectors.collect_session(_FakeRunner({"memanalyze.session": rows}),
                                    _catalog(session_mem="dbe_perf.session_memory"), TH, 20)
+    used = d.headers.index("已用")
     neg = next(r for r in d.rows if r[0].startswith("1792581802"))
-    assert "不可信" in neg[4] and "-80" in neg[4]
+    assert "不可信" in neg[used] and "-80" in neg[used]
     ok = next(r for r in d.rows if r[0].endswith(".5380"))
-    assert "不可信" not in ok[4]
+    assert "不可信" not in ok[used]
     assert "负" in d.note and "1 个" in d.note and "不可信" in d.note
 
 

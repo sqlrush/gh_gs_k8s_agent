@@ -20,6 +20,8 @@
   GET  /v1/kb/manifest        知识库清单 {version, files: {相对路径: [大小, 修改时间纳秒]}, published_at: 最近一次发布的时刻,
                               recent: 最近几次发布(工号、版本、时刻、写删数;只给导入环境,kb.py sync-check 说清是谁先发布的)}
   POST /v1/kb/files           {"paths": [...]} → 这些文件(tar.gz)
+  GET  /v1/kb/full            只给诊断环境:整份知识库一个 tar.gz(新沙箱首轮同步;.gsdb-meta/kb-full.json 带版本与包里
+                              每个文件的 [大小, 修改时间纳秒];v1.6.1)。按版本缓存打好的包,见 KbFullCache
   POST /v1/kb/publish         导入环境发布(请求头 X-Gsdb-Kb-Base 带手上那份的版本;tar 含 .gsdb-meta/publish.json:keep)
   POST /v1/hello              报到:只记本沙箱的来源地址与自报地址,不碰 NAS(沙箱每 5 秒一次)
   GET  /v1/where              这台沙箱最近一次请求的来源地址、自报地址与距今秒数(网关恢复沙箱后拿它们当候选、核实身份)
@@ -37,12 +39,13 @@ import ipaddress
 import json
 import os
 import secrets
+import shutil
 import sys
 import tarfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable, Dict, Optional, Tuple
+from typing import BinaryIO, Callable, Dict, Optional, Tuple
 
 import fdtree
 import opsstats
@@ -65,6 +68,13 @@ MAX_UPLOAD = 16 << 30
 KB_EXCLUDE_RUNTIME = ("inbox", KB_DOCSETS)
 KB_EXCLUDE_IMPORT = (KB_DOCSETS,)       # 导入环境首次启动不必拉一遍文档集(实测拉一遍要近两分钟)
 HDR_KB_BASE = "X-Gsdb-Kb-Base"
+# 诊断环境知识库全量包(v1.6.1):缓存放 NAS 根下自己的目录(不在 kb/ 里,不进清单、不下发;Pod 的 /tmp 只有 1Gi,
+# 放不下大知识库,超了 Pod 会被驱逐)。KB_FULL_ENV=0 关掉缓存(全量请求一律现压)
+KB_FULL_DIR, KB_FULL_META, KB_FULL_ENV = ".kb-full-cache", "kb-full.json", "GSDB_KB_FULL_CACHE"
+KB_FULL_NAME = "kb-full-v%d-%d.tar.gz"  # 版本号、版本号文件的修改时间纳秒
+HDR_KB_FULL = "X-Gsdb-Kb-Full"          # 应答头:cache(缓存下发)/ live(现压)
+KB_FULL_WAIT_S = 90.0                   # 同一版本的包正在打:最多等这么久(沙箱读超时 120 秒),再久照旧现压
+KB_FULL_RETRY_S = 60.0                  # 打包出错后这么久之内不再打同一版本(照旧现压),免得每个请求都重打一遍
 
 
 def claimed_address(raw: Optional[str]) -> str:
@@ -110,9 +120,127 @@ def _jsonload(raw: Optional[bytes]) -> dict:
     return d if isinstance(d, dict) else {}
 
 
+KbKey = Tuple[int, int]                 # (版本号, 版本号文件的修改时间纳秒):只有发布会改它
+
+
+class KbFullCache:
+    """诊断环境的知识库全量包缓存(v1.6.1;以前每台新沙箱现压一遍,200 台同时进来同一份压 200 遍)。同一版本只打一次
+    (后台线程;期间的请求等它最多 wait_s,等不到或打包出错就现压);先写临时名,打完且期间没有发布、版本没变才改成正式名,
+    请求只打开正式名 —— 拿不到半个包;发布期间不新打(旧版本那份是一致的快照,照旧下发),发布完马上打新版本的、删旧的。
+    缓存只影响快慢不影响对错:沙箱拿到包之后还会按清单补齐一次(remotesync.kb_pull)。"""
+
+    def __init__(self, nas_fd: int, key: Callable[[], KbKey], pack: Callable[[BinaryIO, KbKey], int],
+                 log: Callable[[str], None], enabled: bool = True, wait_s: float = KB_FULL_WAIT_S,
+                 retry_s: float = KB_FULL_RETRY_S):
+        self.nas_fd, self.key, self.pack, self.log = nas_fd, key, pack, log
+        self.enabled, self.wait_s, self.retry_s = enabled, wait_s, retry_s
+        self._cond = threading.Condition()
+        self._building = False
+        self._failed: Optional[Tuple[KbKey, float]] = None
+        self._publishing = 0
+        self._epoch = 0                     # 每次发布开始、结束各加一:打包期间变了 = 期间有发布,这个包不要
+
+    def publish_started(self) -> None:
+        with self._cond:
+            self._publishing += 1
+            self._epoch += 1
+
+    def publish_finished(self, ok: bool) -> None:
+        with self._cond:
+            self._publishing -= 1
+            self._epoch += 1
+            self._cond.notify_all()
+            if ok and self.enabled and not self._building and not self._publishing:
+                self._start(None)                    # 发布成了:后台先把新版本的包打好,下一台新沙箱直接拿
+
+    def open(self, key: KbKey) -> Optional[Tuple[BinaryIO, int]]:
+        """key 这一版的包:(打开的文件, 字节数)。返回 None = 这次现压(缓存关掉、正在发布、打包出错、等太久)。"""
+        if not self.enabled:
+            return None
+        deadline = time.monotonic() + self.wait_s
+        with self._cond:
+            while True:
+                got = self._open_file(key)
+                if got is not None:
+                    return got
+                if self._publishing or (self._failed and self._failed[0] == key
+                                        and time.monotonic() - self._failed[1] < self.retry_s):
+                    return None
+                if not self._building:
+                    self._start(key)
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self._cond.wait(left)
+
+    def _dir(self) -> int:
+        return fdtree.open_path(self.nas_fd, KB_FULL_DIR, create=True, mode=0o700)
+
+    def _open_file(self, key: KbKey) -> Optional[Tuple[BinaryIO, int]]:
+        try:
+            dfd = self._dir()
+            try:
+                fd = os.open(KB_FULL_NAME % key, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=dfd)
+            finally:
+                os.close(dfd)
+        except OSError:
+            return None
+        return os.fdopen(fd, "rb"), os.fstat(fd).st_size
+
+    def _start(self, key: Optional[KbKey]) -> None:
+        self._building = True
+        threading.Thread(target=self._build, args=(key, self._epoch), name="kb-full-pack", daemon=True).start()
+
+    def _build(self, key: Optional[KbKey], epoch0: int) -> None:
+        t0, ok, err, n, size = time.monotonic(), False, None, 0, 0
+        try:
+            key = key or self.key()                  # 发布后预先打包时在这里读新版本
+            name = KB_FULL_NAME % key
+            tmp = "%s.tmp-%s" % (name, secrets.token_hex(4))
+            dfd = self._dir()
+            try:
+                if name in fdtree.listdir(dfd):
+                    return                           # 已经有了(重启前打的、或别的请求先打好了)
+                try:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                                 0o600, dir_fd=dfd)
+                    with os.fdopen(fd, "wb") as f:
+                        n, size = self.pack(f, key), f.tell()
+                    with self._cond:
+                        fresh = self._epoch == epoch0 and not self._publishing
+                    if fresh and self.key() == key:
+                        os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+                        ok = True
+                finally:                             # 没打完的临时文件、别的版本的包(只有一个打包线程,删不到正在写的)
+                    for other in fdtree.listdir(dfd):
+                        if other.startswith("kb-full-") and other != name:
+                            _unlink_quiet(dfd, other)
+            finally:
+                os.close(dfd)
+        except Exception as exc:                     # noqa: BLE001 —— 打包出任何问题都只是退回现压
+            err = exc
+        finally:
+            with self._cond:
+                self._building = False
+                if err is not None and key:
+                    self._failed = (key, time.monotonic())
+                self._cond.notify_all()
+        msg = ("没打成(%d 秒内照旧现压):%s: %s" % (self.retry_s, type(err).__name__, err) if err is not None else
+               "已打好(%d 个文件,%.1f MB,用时 %.1f 秒)" % (n, size / 1048576.0, time.monotonic() - t0) if ok else
+               "打包期间有发布,作废(下一个请求按新版本重打)")
+        self.log("状态服务:知识库全量包 v%s %s" % (key[0] if key else "?", msg))
+
+
+def _unlink_quiet(dfd: int, name: str) -> None:
+    try:
+        os.unlink(name, dir_fd=dfd)
+    except OSError:
+        pass
+
+
 class Service:
     def __init__(self, nas: str, key: bytes, log: Callable[[str], None] = print,
-                 clock: Callable[[], float] = time.time, stale_s: int = LEASE_STALE_S):
+                 clock: Callable[[], float] = time.time, stale_s: int = LEASE_STALE_S, kb_full_cache: bool = True):
         if len(key) < 16:
             raise ValueError("控制密钥至少 16 字节")
         self.nas_fd = fdtree.open_root(nas)
@@ -120,6 +248,7 @@ class Service:
         self._locks: Dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
         self._kb_lock = threading.Lock()
+        self.kb_cache = KbFullCache(self.nas_fd, self.kb_key, self.kb_full_write, log, enabled=kb_full_cache)
         self._where: Dict[str, Tuple[str, str, float]] = {}  # 沙箱 → (最近一次请求的来源地址, 自报地址, 时刻)
         self.ops = opsstats.OpsStats(self.nas_fd, log=log, clock=clock)
         self.replay = sbxtoken.OpsReplay()
@@ -378,6 +507,30 @@ class Service:
         finally:
             os.close(kfd)
 
+    def kb_key(self) -> KbKey:
+        kfd = self.kb_fd()
+        try:
+            try:
+                mtime = os.stat(KB_VERSION, dir_fd=kfd, follow_symlinks=False).st_mtime_ns
+            except FileNotFoundError:
+                mtime = 0
+            return self.kb_version(kfd), mtime
+        finally:
+            os.close(kfd)
+
+    def kb_full_write(self, out: BinaryIO, key: KbKey) -> int:
+        """诊断环境看到的整份知识库(不含官方文档集与收件目录)写成 tar.gz;最后附上清单(版本 + 包里每个文件的
+        [大小, 修改时间纳秒],取自打开的那个文件,与包里的内容一致)。返回文件数。"""
+        kfd = self.kb_fd()
+        try:
+            with tarfile.open(fileobj=out, mode="w|gz", compresslevel=1) as tar:
+                files = treetar.pack(tar, kfd, "", skip=self._kb_skip, skip_dir=self._kb_skip_dir("runtime"))
+                treetar.add_meta(tar, KB_FULL_META, {"version": key[0], "published_at": key[1] / 1e9 if key[1] else 0.0,
+                                                     "files": files})
+        finally:
+            os.close(kfd)
+        return len(files)
+
     def kb_publish(self, c: sbxtoken.Claims, base: int, body) -> Tuple[int, dict]:
         """base:发布者手上那份的版本(请求头)。**先核对再写**:别的管理员已经先发布了就一个文件都不写。
         每次发布记一行用时(等锁、收包写入、清理;v1.5.9):2026-12-03 现场客户端等了 120 秒超时,服务端又过了一分钟
@@ -386,38 +539,46 @@ class Service:
             return 403, {"error": "只有知识库导入环境能发布知识库"}
         t0 = time.monotonic()
         with self._kb_lock:
-            t_lock = time.monotonic()
-            kfd = self.kb_fd()
+            self.kb_cache.publish_started()       # 发布期间不新打全量包;发布成了马上打新版本的(旧的随之作废)
+            got: Tuple[int, dict] = (500, {})
             try:
-                cur = self.kb_version(kfd)
-                if base != cur:
-                    self.log("状态服务:%s 发布知识库被拒(手上 v%d,已是 v%d;等锁 %.1f 秒)" % (c.user_id, base, cur, t_lock - t0))
-                    return 409, {"reason": "stale", "version": cur}
-                try:
-                    res = treetar.unpack(body, kfd, allowed_top=lambda t: t != KB_DOCSETS and t not in (KB_LOCK, KB_VERSION,
-                                                                                                         KB_PUBLOG),
-                                         max_file=MAX_FILE, max_total=MAX_UPLOAD, file_mode=0o644, dir_mode=0o755)
-                except treetar.TarRejected as exc:
-                    return 400, {"error": str(exc)}
-                t_unpack = time.monotonic()
-                meta = res.meta.get("publish.json") or {}
-                keep = set(meta.get("keep") or [])
-                st = fdtree.Stats()
-                fdtree.prune(kfd, keep | set(res.written), stats=st,
-                             protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG),
-                             skip_dir=lambda rel: rel == KB_DOCSETS)
-                new = cur + 1
-                fdtree.write_small(kfd, KB_VERSION, str(new).encode(), mode=0o644)
-                self._note_publish(kfd, c, new, len(res.written), st.deleted)
-                t_end = time.monotonic()
-                took = {"lock_s": round(t_lock - t0, 1), "write_s": round(t_unpack - t_lock, 1),
-                        "prune_s": round(t_end - t_unpack, 1), "total_s": round(t_end - t0, 1)}
-                self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d;等锁 %.1f 秒、收包写入 %.1f 秒、清理 %.1f 秒,共 %.1f 秒)"
-                         % (c.user_id, new, len(res.written), st.deleted, took["lock_s"], took["write_s"], took["prune_s"],
-                            took["total_s"]))
-                return 200, {"version": new, "written": len(res.written), "deleted": st.deleted, "took": took}
+                got = self._kb_publish_locked(c, base, body, t0)
             finally:
-                os.close(kfd)
+                self.kb_cache.publish_finished(got[0] == 200)
+            return got
+
+    def _kb_publish_locked(self, c: sbxtoken.Claims, base: int, body, t0: float) -> Tuple[int, dict]:
+        t_lock = time.monotonic()
+        kfd = self.kb_fd()
+        try:
+            cur = self.kb_version(kfd)
+            if base != cur:
+                self.log("状态服务:%s 发布知识库被拒(手上 v%d,已是 v%d;等锁 %.1f 秒)" % (c.user_id, base, cur, t_lock - t0))
+                return 409, {"reason": "stale", "version": cur}
+            try:
+                res = treetar.unpack(body, kfd, allowed_top=lambda t: t not in (KB_DOCSETS, KB_LOCK, KB_VERSION, KB_PUBLOG),
+                                     max_file=MAX_FILE, max_total=MAX_UPLOAD, file_mode=0o644, dir_mode=0o755)
+            except treetar.TarRejected as exc:
+                return 400, {"error": str(exc)}
+            t_unpack = time.monotonic()
+            meta = res.meta.get("publish.json") or {}
+            keep = set(meta.get("keep") or [])
+            st = fdtree.Stats()
+            fdtree.prune(kfd, keep | set(res.written), stats=st,
+                         protect=lambda rel: rel.startswith(KB_DOCSETS + "/") or rel in (KB_LOCK, KB_VERSION, KB_PUBLOG),
+                         skip_dir=lambda rel: rel == KB_DOCSETS)
+            new = cur + 1
+            fdtree.write_small(kfd, KB_VERSION, str(new).encode(), mode=0o644)
+            self._note_publish(kfd, c, new, len(res.written), st.deleted)
+            t_end = time.monotonic()
+            took = {"lock_s": round(t_lock - t0, 1), "write_s": round(t_unpack - t_lock, 1),
+                    "prune_s": round(t_end - t_unpack, 1), "total_s": round(t_end - t0, 1)}
+            self.log("状态服务:%s 发布知识库 v%d(写入 %d、删除 %d;等锁 %.1f 秒、收包写入 %.1f 秒、清理 %.1f 秒,共 %.1f 秒)"
+                     % (c.user_id, new, len(res.written), st.deleted, took["lock_s"], took["write_s"], took["prune_s"],
+                        took["total_s"]))
+            return 200, {"version": new, "written": len(res.written), "deleted": st.deleted, "took": took}
+        finally:
+            os.close(kfd)
 
 
 def handler(svc: Service):
@@ -487,10 +648,26 @@ def handler(svc: Service):
                 return None
             return _jsonload(r.read())
 
-        def _stream(self, ctype: str) -> None:
+        def _stream(self, ctype: str, extra: Optional[Dict[str, str]] = None) -> None:
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
             self.end_headers()
+
+        def _kb_full(self, c: sbxtoken.Claims) -> None:
+            """新沙箱首轮同步:整份知识库一个包。有这一版的缓存就带长度直接下发,没有(或等不到)就现压。"""
+            if c.kind != "runtime":
+                return self._json(403, {"error": "全量包只给诊断环境(导入环境按清单拉)"})
+            key = svc.kb_key()
+            got = svc.kb_cache.open(key)
+            if got is None:
+                self._stream("application/gzip", {HDR_KB_FULL: "live"})
+                svc.kb_full_write(self.wfile, key)
+                return
+            with got[0] as f:
+                self._stream("application/gzip", {HDR_KB_FULL: "cache", "Content-Length": str(got[1])})
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
 
         def do_GET(self):
             if self.path == "/healthz":
@@ -514,6 +691,8 @@ def handler(svc: Service):
                     return
                 if self.path == "/v1/kb/manifest":
                     return self._json(200, svc.kb_manifest(c))
+                if self.path == "/v1/kb/full":
+                    return self._kb_full(c)
                 self._json(404, {"error": "没有这个接口"})
             except (BrokenPipeError, ConnectionResetError):
                 pass
@@ -595,7 +774,7 @@ def main(argv=None) -> int:
     if len(key) < 16:
         print("缺 GSDB_CONTROL_KEY(Secret sandbox-control 的 KEY,与网关同一把),或不足 16 个字符", file=sys.stderr)
         return 2
-    svc = Service(a.nas, key, log=lambda m: print(m, flush=True))
+    svc = Service(a.nas, key, log=lambda m: print(m, flush=True), kb_full_cache=os.environ.get(KB_FULL_ENV) != "0")
     svc.ops.start()
     host, port = a.listen.rsplit(":", 1)
     srv = ThreadingHTTPServer((host, int(port)), handler(svc))

@@ -25,6 +25,8 @@ if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入
 
 from typing import Iterable, Optional
 
+from common import syscommit
+
 # 等待占比到这个数,就说「这一条主要在等」—— 那一轮等锁的语句都是 95%~100%,
 # 自己慢的 S3 / S7 在 openGauss 5.0.3 这台挤满的机器上也有 40% 左右是排队等 CPU,所以门槛不能低。
 WAIT_DOMINANT = 0.8
@@ -69,7 +71,12 @@ def board_note(rows: Iterable, by: str) -> str:
                      % CPU_DEF)
     if by in SELF_KEYS:
         lines.append("按自身耗时排:%s。自身耗时含数据 IO，问「谁最吃 CPU」用 `--by cpu`（只算 CPU）。" % SELF_DEF)
-    heavy = ["#%d" % (i + 1) for i, x in enumerate(ratios) if x is not None and x >= WAIT_DOMINANT]
+    # 事务提交(COMMIT / END)单独说:它等的是写日志落盘 / 同步备确认,不是锁(1.6.2,见 common/syscommit.py)
+    commits = {i for i, r in enumerate(rows) if syscommit.is_commit(getattr(r, "query", ""))}
+    if commits:
+        lines.append(syscommit.HINT % "、".join("#%d" % (i + 1) for i in sorted(commits)))
+    heavy = ["#%d" % (i + 1) for i, x in enumerate(ratios)
+             if x is not None and x >= WAIT_DOMINANT and i not in commits]
     if heavy:
         lines.append(
             "%s 的耗时有 %d%% 以上不是 CPU / 数据 IO,是在等(等锁、等轻量锁、排队等 CPU、睡眠都算在内)"

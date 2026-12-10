@@ -31,9 +31,12 @@ def _slug(raw: str) -> str:
 
 def instance_key_for(conn: Connection) -> str:
     """按「目标实例 + 目标诊断库」生成稳定安全键名,避免同实例不同业务库档案互覆盖。"""
-    target = session.target_of(conn)
-    db = conn.route_db or conn.database or "postgres"
-    return "%s__%s" % (_slug(target), _slug(db))
+    return instance_key_of(session.target_of(conn), conn.route_db or conn.database)
+
+
+def instance_key_of(target: str, database: str) -> str:
+    """不经连接对象算键名(如部署时登记的实例别名:IP + 库名),与 instance_key_for 同一规则。"""
+    return "%s__%s" % (_slug(target), _slug(database or "postgres"))
 
 
 def public_environment(summary: str, instance_key: str, question: str) -> dict:

@@ -9,6 +9,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from ..config import Connection
 from ..grmp.safe_call import SafeResult
 from . import apps as app_conns
+from . import jobs as env_jobs
+from . import standby_map
+from . import tables as env_tables
 from .expectations import connection_setting, parse_memory_mb, sampled_timeouts
 from .schema import (
     VERIFIED_ON_NOTE,
@@ -245,6 +248,8 @@ def parse_top_tables(tables_res: SafeResult) -> Tuple[Dict[str, Any], ...]:
         }
         if "est_rows" in r and r.get("est_rows") not in (None, ""):
             entry["est_rows"] = to_int(r.get("est_rows"))
+        if r.get("table_bytes") not in (None, ""):
+            entry["table_bytes"] = to_int(r.get("table_bytes"))     # 本体大小:登录摘要拆「本体 / 索引与大字段」
         tables_list.append(entry)
     return tuple(tables_list)
 
@@ -413,7 +418,7 @@ def answer_environment(summary: str, instance_key: str, question: str, *, previo
     names = [name for name in identifiers if name != database]
     subject = "实例 " + "、".join(names) if names else "该实例"
     if database in identifiers:
-        subject += " 的 " + database + " 库"
+        subject += (" 的 " if names else "的 ") + database + " 库"   # 「该实例」是中文主语,后面不留空格
     sentence = "本次核对的是" + subject + "（" + profile + "）。"
     return {"sentence": sentence, "identifiers": identifiers, "kernel": kernel}
 
@@ -454,12 +459,63 @@ def _conn_limit_text(params: Mapping[str, Any], threshold: int) -> str:
     return "线程池 %d 个工作线程（限制同时执行的会话数，空闲会话不占线程%s）" % (threshold, tail)
 
 
-def format_login_summary(profile: EnvProfile, *, from_cache: bool = False) -> str:
-    """生成给登录输出用的 3~5 行精简环境档案摘要。"""
+def _client_conn_limit(params: Any) -> Optional[int]:
+    """普通账号可用的连接上限:max_connections − sysadmin_reserved_connections;取不到 max_connections 时 None。
+    (线程池的池大小限制的是同时执行的会话数,不是连接数,这里不用它。)"""
+    def num(name: str) -> int:
+        try:
+            return int(float(str(params.get(name) or "0").strip()))
+        except ValueError:
+            return 0
+    max_conn, reserved = num("max_connections"), max(0, num("sysadmin_reserved_connections"))
+    if max_conn <= 0:
+        return None
+    return max_conn - reserved if 0 < max_conn - reserved else max_conn
+
+
+def _recorded_label(profile: EnvProfile, from_cache: bool) -> str:
+    """定时作业、大表这两行的时刻标签:复用缓存或读落盘档案时是建档时的记录。"""
+    if not from_cache:
+        return ""
+    try:
+        stamp = datetime.datetime.fromisoformat(str(profile.built_at or "")).strftime("%m-%d %H:%M")
+    except ValueError:
+        return "建档时的记录"
+    return "建档时 %s 的记录" % stamp
+
+
+def _jobs_and_tables(profile: EnvProfile, from_cache: bool, database: str) -> List[str]:
+    """定时作业(env.scheduled_jobs)与业务库大表(env.top_tables):建档时采了、原先只进档案文件的两项。"""
+    label = _recorded_label(profile, from_cache)
+    lines: List[str] = []
+    if not any(s.startswith(env_jobs.SCRIPT + ":") for s in profile.monitor_layer.skipped_items):
+        lines.append(env_jobs.summary_line(profile.config_layer.scheduled_jobs, label=label))
+    tables_line = env_tables.summary_line(profile.config_layer.top_tables, database=database, label=label)
+    return lines + ([tables_line] if tables_line else [])
+
+
+def _standby_aliases(profile: EnvProfile, from_cache: bool, data_ip: str, aliases: Sequence[Any],
+                     node_names: Optional[Mapping[str, str]]) -> List[str]:
+    """有备库时的「备节点 ↔ 实例别名」(standby_map,复制视图是建档时采的);备机上改出「本机节点名」。"""
+    if profile.version_layer.role == "standby":
+        line = standby_map.self_line(profile)
+    else:
+        line = standby_map.summary_line(profile.config_layer.replication, aliases, self_ip=data_ip,
+                                        node_names=node_names, label=_recorded_label(profile, from_cache))
+    return [line] if line else []
+
+
+def format_login_summary(profile: EnvProfile, *, from_cache: bool = False, database: str = "",
+                         data_ip: str = "", aliases: Sequence[Any] = (),
+                         node_names: Optional[Mapping[str, str]] = None) -> str:
+    """生成给登录输出用的精简环境档案摘要。database 是取数实际所在的业务库(未切到业务库时留空:大表一行不出);
+    data_ip / aliases / node_names 是本次登录的实例 IP、部署时登记的实例别名、各别名档案里记下的节点名
+    (api 模式,standby_map.alias_context 给;不给就不出「备节点 ↔ 实例别名」)。"""
     source_tag = "复用缓存（指纹未变）" if from_cache else "实时建档"
     lines = ["\n## 环境档案摘要（%s）\n" % source_tag]
     if profile.summary_line:
         lines.append(_instance_summary(profile))
+    lines.extend(_standby_aliases(profile, from_cache, data_ip, aliases, node_names))
     privs = profile.version_layer.privs
     if privs.rolname:
         lines.append("- **账号权限**：%s" % privs.brief_label())
@@ -493,9 +549,11 @@ def format_login_summary(profile: EnvProfile, *, from_cache: bool = False) -> st
     # 复用缓存时登录会重采(collector._refresh_app_connections);重采失败的原因在跳过项里
     refresh_failed = any(s.startswith(app_conns.SCRIPT + ":") for s in profile.monitor_layer.skipped_items)
     apps_line = app_conns.summary_line(profile.config_layer.apps, built_at=profile.built_at, from_cache=from_cache,
-                                       live=profile.config_layer.apps_live, refresh_failed=refresh_failed)
+                                       live=profile.config_layer.apps_live, refresh_failed=refresh_failed,
+                                       conn_limit=_client_conn_limit(profile.param_layer))
     if apps_line:
         lines.append(apps_line)
+    lines.extend(_jobs_and_tables(profile, from_cache, database))
     if profile.monitor_layer.skipped_items:
         skipped = "、".join(profile.monitor_layer.skipped_items[:4])
         extra = "等 %d 项" % len(profile.monitor_layer.skipped_items) if len(profile.monitor_layer.skipped_items) > 4 else ""

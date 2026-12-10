@@ -86,7 +86,7 @@ def test_exclusion_line_moves_from_the_headline_to_the_footer():
             stmt("1", 200), stmt("2", 100, "SELECT * FROM fl.orders")]
     d = C.collect_topsql(Runner(rows), _opt())
     assert d.headline.startswith("各维度元凶") and "已排除" not in d.headline and "9、" not in d.headline
-    assert d.footer == "另有 1 条系统 SQL 未列入(合计 300 秒)"
+    assert d.footer == "取到的前 3 条里另有 1 条系统 SQL 未列入(合计 300 秒)"
     assert d.notes["excluded"] == ["9"] and "lookups" in d.notes
 
 
@@ -252,19 +252,23 @@ def test_text_that_cannot_be_found_says_so_instead_of_a_blank_cell():
 
 # ---------------------------------------------------------------- N8 ③ 入榜门槛
 
-def test_both_footer_parts_share_one_line():
+def test_exclusion_and_entry_cut_are_separate_lines():
+    """排除口径(不转述)一行;门槛截掉的逐条给 sql_id 与耗时,另起一行(2026-12-09,评测试跑发现:原来只给条数)。"""
     rows = [stmt("9", 300, "select ?, ?, t.* from dbe_perf.summary_statio_all_indexes t"), stmt("1", 600),
             stmt("3", 0.03)]
     d = C.collect_topsql(Runner(rows), _opt())
-    assert d.footer == "另有 1 条系统 SQL 未列入(合计 300 秒);占 DB time 不足 0.5% 的 1 条未列入"
+    assert d.footer.splitlines() == [
+        "取到的前 3 条里另有 1 条系统 SQL 未列入(合计 300 秒)",
+        "按耗时排在前 10 名内、但占 DB time 不足 0.5% 的 1 条业务 SQL 未列入上表（不是没有）：3（0.03 秒，占 <0.01%）"]
 
 
 def test_statements_under_half_a_percent_of_db_time_are_not_listed():
     rows = [stmt("1", 600), stmt("2", 6), stmt("3", 0.03)]          # 窗口 DB time 1000 秒:60%、0.6%、0.003%
     d = C.collect_topsql(Runner(rows), _opt())
     assert [r[0] for r in d.rows] == ["1", "2"]
-    assert d.footer == "占 DB time 不足 0.5% 的 1 条未列入"
+    assert d.footer == "按耗时排在前 10 名内、但占 DB time 不足 0.5% 的 1 条业务 SQL 未列入上表（不是没有）：3（0.03 秒，占 <0.01%）"
     assert d.notes["below_entry"] == 1 and d.notes["entry_min_dbtime_pct"] == 0.5
+    assert d.notes["below_entry_ids"] == [{"sql_id": "3", "elapsed_s": 0.03}]
     assert thresholds.default_thresholds().top_sql_min_dbtime_pct == 0.5
 
 
@@ -286,7 +290,8 @@ def test_a_window_where_nothing_reaches_the_cut_says_so():
     d = C.collect_topsql(Runner([stmt("1", 3), stmt("2", 1)]), _opt())
     assert d.rows == [] and d.findings == []
     assert d.headline == "窗口内没有单条占 DB time ≥0.5% 的业务 SQL(最高的 1 占 0.30%)"
-    assert d.footer == "占 DB time 不足 0.5% 的 2 条未列入"
+    assert d.footer == ("按耗时排在前 10 名内、但占 DB time 不足 0.5% 的 2 条业务 SQL 未列入上表（不是没有）："
+                        "1（3.00 秒，占 0.30%）、2（1.00 秒，占 0.10%）")
 
 
 # ---------------------------------------------------------------- N2 采集器兜底 / N1 无法查询的部分同因合并
@@ -399,7 +404,7 @@ def test_wdr_top_sql_drops_audit_and_copy_and_adds_the_audit_line_with_db_time_a
     d = C.collect_topsql(Runner(rows), _opt())                      # 窗口 DB time 1000 秒
     assert [r[0] for r in d.rows] == ["1"]
     first, second = d.footer.splitlines()
-    assert first == "另有 2 条系统 SQL 未列入(合计 419 秒)"
+    assert first == "取到的前 3 条里另有 2 条系统 SQL 未列入(合计 419 秒)"
     assert second.startswith("其中审计日志查询(pg_query_audit)1 条、合计 299 秒,占窗口 DB time 30%")
     assert d.notes["kinds"] == {"审计日志查询": 1, "数据同步与导入导出(COPY)": 1}
     assert d.notes["audit"]["basis"] == "窗口 DB time" and d.notes["audit"]["note"] == second

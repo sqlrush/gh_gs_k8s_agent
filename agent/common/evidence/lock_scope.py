@@ -84,6 +84,66 @@ def _read_only_review(action, holder_apps):
     return bool(re.search(r"复查|核对|检查|查看|观察|确认", step)) and not _RECHECK_WRITE.search(prose)
 
 
+def _withdraw_blocked(action, locks, selected):
+    """根会话是自动清理时(v1.6.2):它不能取消或断开,止血只能落在直接被它挡住、还没拿到锁的等待会话上 ——
+    取消该会话正在等锁的语句或请发起方撤回。只放行这一种:不是结束会话、不带别的操作,等待边直接指向该根会话。
+    并列的另一种(v1.6.2):根会话是普通业务会话、所选等待方是排队中的排他 DDL(queued_ddl_waiter),其余条件相同。"""
+    from ..triage import vacuum_root
+
+    if action.kind == "结束会话" or action_policy.advice_operations(action) or not re.search(r"取消|撤回", action.text):
+        return False
+    if not locks or not (all(vacuum_root.kind(row) for row in locks) or _queued_ddl_selected(locks, selected)):
+        return False
+    roots = {v for row in locks for v in (row.objects[0], row.objects[-1]) if v.isdecimal()}
+    return all(roots.intersection({str(p.get("holder_sessionid") or ""), str(p.get("holder_pid") or "")})
+               for p in selected)
+
+
+# 根会话是普通业务会话时(v1.6.2):直接等它的只有一条还没拿到锁的排他 DDL、后面还有会话排在 DDL 后面 —— DDL 还没改动
+# 任何数据,先取消(或撤回)它就能放行排在它后面的请求。只认请求排他锁、采到的语句是改结构的 DDL(下列动词开头);
+# 等锁的普通读写、显式 LOCK TABLE、TRUNCATE / VACUUM FULL 这类不放行,语句没采到也不认。
+EXCLUSIVE_DDL_MODE = "AccessExclusiveLock"
+_DDL_STATEMENT = re.compile(r"^[\s(]*(ALTER|CREATE|DROP|REINDEX)\b", re.IGNORECASE)
+
+
+def _number(raw):
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def queued_ddl_waiter(row) -> dict:
+    """锁链根会话记录里那条「排队中的排他 DDL」等待边;不是这种情形时返回空 dict。
+    条件全按锁链实测:直接等根会话的只有一个会话、它请求的是排他锁、等待方语句里采到的它的语句是 DDL,且后面还有会话
+    在排队(锁链记录的等待会话数多于 1,或等待方语句里有会话正等着它)。"""
+    if getattr(row, "source", "") != "triage.lock_chain" or getattr(row, "metric", "") != "root_waiters":
+        return {}
+    objects = tuple(str(o) for o in (getattr(row, "objects", ()) or ()))
+    roots = {v for v in (objects[:1] + objects[-1:]) if v.isdecimal()}
+    pairs = [p for p in getattr(row, "waiter_pairs", ()) or () if isinstance(p, Mapping)
+             and roots.intersection({str(p.get("holder_sessionid") or ""), str(p.get("holder_pid") or "")})]
+    sids = {str(p.get("waiter_sessionid") or "").strip() for p in pairs}
+    if not roots or len(sids) != 1 or not next(iter(sids)).isdecimal():
+        return {}
+    if any(str(p.get("waiter_mode") or "").strip() != EXCLUSIVE_DDL_MODE for p in pairs):
+        return {}
+    waiter = sids | {str(p.get("waiter_pid") or "").strip() for p in pairs} - {""}
+    samples = [s for s in getattr(row, "waiter_statements", ()) or () if isinstance(s, Mapping)]
+    if not any(str(s.get("sessionid") or "").strip() in sids and _DDL_STATEMENT.match(str(s.get("query") or ""))
+               for s in samples):
+        return {}
+    behind = any(str(s.get("holder_sessionid") or "").strip() in waiter for s in samples)
+    count = _number(getattr(row, "value", None))
+    return dict(pairs[0]) if behind or (count is not None and count > 1) else {}
+
+
+def _queued_ddl_selected(locks, selected):
+    """所选等待边都是某条锁链记录里「排队中的排他 DDL」那一条。"""
+    queued = {str(queued_ddl_waiter(row).get("waiter_sessionid") or "") for row in locks} - {""}
+    return bool(selected) and all(str(p.get("waiter_sessionid") or "") in queued for p in selected)
+
+
 def waiter_review_rows(action, root, rows, ledger):
     """仅为本根只读复查投影父首诊的直接等待端。投影不写回台账或处置目标。"""
     by_id = ledger.by_id()
@@ -108,7 +168,8 @@ def waiter_review_rows(action, root, rows, ledger):
     key = "waiter_sessionid" if re.match(r"\s*(?:session_?id|会话)", action.target, re.I) else "waiter_pid"
     selected = [p for p in pairs if p.get(key) == target]
     seen = {p.get("waiter_sessionid") for r in ledger.items for p in r.waiter_pairs if p.get(key) == target}
-    if not selected or len(seen) != 1 or not _read_only_review(action, holder_apps):
+    if not selected or len(seen) != 1 or not (_read_only_review(action, holder_apps)
+                                              or _withdraw_blocked(action, locks, selected)):
         return rows, "该会话缺少与本根对应的等待端实测，或所列操作超出只读复查"
     allowed = owners | {p[k] for p in selected for k in ("waiter_pid", "waiter_sessionid") if p.get(k)}
     named_ids = {v for kind, v in identities_from_text(action.text) if kind == "pid"}
@@ -181,7 +242,7 @@ def _waiter_lines(row, holder, sample, measured_wait):
 def _sample_lines(row, shown, merged, measured_wait):
     holder = _update_target(row.summary.partition("，持锁方语句 ")[2])
     samples = row.waiter_statements
-    lines = [waiter_digest.waiter_total_line(len(samples), len(shown))] if merged else []
+    lines = [waiter_digest.waiter_total_line(samples, shown, set(row.objects))] if merged else []
     for sample in shown:
         lines.extend(_waiter_lines(row, holder, sample, measured_wait))
     waiting = None if measured_wait else (lambda sample: estimated_lock_seconds(row, sample) is not None)

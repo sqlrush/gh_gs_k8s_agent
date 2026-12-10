@@ -179,9 +179,10 @@ def _evidence_with_source(f) -> str:
 def _title(ev: HealthEvidence) -> str:
     out = (f"# Health Evidence — {ev.conn} ({ev.target})\n\n" if ev.target
            else f"# Health Evidence — {ev.conn}\n\n")
-    # 检查时间(2026-12-01 v1.5.5):健康的库简短作答时要说清「什么时候查的」(评测试跑发现)
+    # 检查时间(2026-12-01 v1.5.5):健康的库简短作答时要说清「什么时候查的」(试跑发现)
     if ev.checked_at:
-        out = out.rstrip("\n") + f"\n检查时间：{ev.checked_at}\n\n"
+        clock = f"（{ev.checked_clock}）" if getattr(ev, "checked_clock", "") else ""
+        out = out.rstrip("\n") + f"\n检查时间：{ev.checked_at}{clock}\n\n"
     # 容器里每个 Pod 一个人(GSDB_USER_ID 由平台注入):报告抬头写明执行人,审计落到人。
     # 单机沙箱没有这个变量,这一行不出现,报告形状不变。
     from common.audit import actor_id

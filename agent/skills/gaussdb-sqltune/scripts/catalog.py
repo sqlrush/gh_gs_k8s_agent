@@ -24,6 +24,8 @@ if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
 
+from common import statsrows
+
 
 class CatalogError(Exception):
     """目录不足以支撑推演。调用方必须停止，不能退化成「尽量算」。"""
@@ -127,6 +129,13 @@ class Catalog:
                 last_analyze=getattr(row, "last_analyze", "") or "",
                 last_autoanalyze=getattr(row, "last_autoanalyze", "") or "")
 
+        # 统计行数少估先于页数判(1.6.2):reltuples 记成 0 时页数偏离照样大,但「之后长大了」的说法是错的;
+        # ANALYZE 时表是空的,pg_stats 里也可能一列都没有,不能说成「从未被 ANALYZE 覆盖」。判定与说法见 common/statsrows.py
+        rows_note = statsrows.text(table.tuples, getattr(row, "live_tuples", 0))
+        if rows_note:
+            return verdict(False, rows_note + "n_distinct 与 correlation 也取自那次 ANALYZE,同样不可信。" + _aged(row),
+                           _drift(table))
+
         if stat_columns == 0:
             return verdict(False,
                            "pg_stats 里这张表一列统计信息都没有 —— 它确实从未被 "
@@ -139,10 +148,8 @@ class Catalog:
                            "pg_class.relpages 为 0 —— 没有冻结基准可比，"
                            "无法判断快照有多旧。")
 
-        drift = abs(float(table.cur_pages) - frozen_pages) / frozen_pages
-        aged = ("（统计收集器记录的上次 ANALYZE：%s；该计数器可被 pg_stat_reset "
-                "清除，仅供参考，不参与判定）"
-                % (getattr(row, "last_analyze", "") or "无记录"))
+        drift = _drift(table)
+        aged = _aged(row)
 
         if drift > STALE_DRIFT_THRESHOLD:
             return verdict(False,
@@ -171,6 +178,16 @@ def from_evidence(ev) -> Catalog:
 
 
 # --- 内部 --------------------------------------------------------------------
+
+def _drift(table) -> Optional[float]:
+    frozen_pages = float(table.pages)
+    return abs(float(table.cur_pages) - frozen_pages) / frozen_pages if frozen_pages > 0 else None
+
+
+def _aged(row) -> str:
+    return ("（统计收集器记录的上次 ANALYZE：%s；该计数器可被 pg_stat_reset "
+            "清除，仅供参考，不参与判定）" % (getattr(row, "last_analyze", "") or "无记录"))
+
 
 def _norm(name: str) -> str:
     return str(name or "").strip().lower()

@@ -19,7 +19,7 @@ import pytest
 
 from common.evidence import action_policy
 from common.evidence.schema import ActionItem
-from common.triage import cpu_rank, pack, running_sql, summary
+from common.triage import cpu_rank, pack, running_sql, session_mix, summary
 from common.triage.candidates import action_candidates, candidate_causes
 
 AGENT = pathlib.Path(__file__).resolve().parents[1]
@@ -232,7 +232,8 @@ def test_triage_lists_the_export_as_a_candidate_with_a_check_action(tmp_path):
     runner, result = _triage(tmp_path, [[*NOISE, _export(622)], [_export(623)], [_export(624, event="BufFileWrite")]])
     assert runner.calls.count("emergency.snapshot_capture") == running_sql.SAMPLES
     item = next(ev for ev in result.evidence if ev.source == running_sql.SOURCE)
-    assert [ev.id for ev in result.evidence][-1] == item.id                    # 排在原有证据之后,原编号不变
+    # 排在原有证据之后,原编号不变(r2 的会话构成证据再排在它后面)
+    assert [ev.id for ev in result.evidence if ev.source not in session_mix.SOURCES][-1] == item.id
     (cause,) = result.candidate_causes
     assert (cause["candidate_id"], cause["title"], cause["primary_object"]) == (
         item.id, running_sql.CANDIDATE_TITLE, "pid=" + PID)

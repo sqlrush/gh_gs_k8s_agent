@@ -46,6 +46,7 @@ if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入
 
 from dataclasses import dataclass
 
+from common import lockholder
 from common.grmp.values import as_int, is_null
 
 DBA_FALLBACK = ("只有应用侧无法处理、复核同一阻塞仍在持续、已评估回滚影响并取得针对该会话的明确授权后，"
@@ -68,7 +69,14 @@ def kill_for(holder: dict) -> KillStatement:
     pid = as_int(holder.get("holder_pid"))
     sid = as_int(holder.get("holder_sessionid"))
 
-    if state == "active":
+    kind = lockholder.autovacuum_kind(holder.get("holder_app"), holder.get("holder_query"))
+    if kind == lockholder.WRAPAROUND:
+        fn = ""                           # 防回卷清理不给取消 / 断开的后备做法(见 common/lockholder.py)
+        why = lockholder.WRAPAROUND_ADVICE
+    elif kind == lockholder.AUTOVACUUM:
+        fn = "pg_cancel_session"
+        why = lockholder.AUTOVACUUM_ADVICE
+    elif state == "active":
         fn = "pg_cancel_session"
         why = "持锁方正在执行语句。先请应用负责人核对事务归属、进度和业务影响。语句结束后，能安全提交或回滚时由原连接处理。"
     elif state == "idle in transaction":
@@ -105,6 +113,16 @@ def kill_for(holder: dict) -> KillStatement:
 ACTIONS = {"pg_cancel_session": "取消该会话正在执行的语句", "pg_terminate_session": "断开该会话"}
 
 
+WAITERS_SHOWN = 5   # 列会话号时最多列几个,其余只给个数(等待者上百时整行会有几 KB,没有信息量)
+
+
+def ids_text(ids, n: int = WAITERS_SHOWN) -> str:
+    """'a、b、c' 或 'a、b、c、d、e 等 N 个'。"""
+    ids = list(ids)
+    shown = "、".join(str(x) for x in ids[:n])
+    return shown + ("等 %d 个" % len(ids) if len(ids) > n else "")
+
+
 def render_kills(kills: list) -> str:
     """先呈现根事务的归属和应用处置，再给已知状态对应的人工后备条件。"""
     if not kills:
@@ -133,8 +151,8 @@ def _root_recovery(kills, kill_failures, waiters_by_holder) -> str:
             waiters = waiters_by_holder.get(k.target_sessionid, [])
             if waiters:
                 notes.append(
-                    "> 采样时会话 %s 挡住的等待会话为 %s。根事务结束后，复查这些等待边及其他持有者。"
-                    % (k.target_sessionid, "、".join(str(w) for w in waiters)))
+                    "> 采样时会话 %s 直接挡住的等待会话为 %s。根事务结束后，复查这些等待边及其他持有者。"
+                    % (k.target_sessionid, ids_text(waiters)))
         if notes:
             section += "\n" + "\n".join(notes)
     else:

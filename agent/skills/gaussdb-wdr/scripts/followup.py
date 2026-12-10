@@ -31,6 +31,9 @@ import json
 import shlex
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from wdr_culprit import BROAD_CODE
+from wdr_timemodel import prev_pair
+
 # 窗口结束多久之后，「只反映当前」的检查就不再有参考价值。
 # 15 分钟：足够覆盖「刚跑完一次压测马上来分析」，又不至于把半小时前的现场当成当时。
 STALE_AFTER_S = 15 * 60
@@ -141,6 +144,56 @@ _SKEW_OTHER_NOTE = ("等待集中在 %s 类：本工具没有对应的下钻命�
 _WAIT_HEAVY_CODE = "WDR_DBTIME_WAIT_HEAVY"
 _WAIT_HEAVY_HEAD = "时间主要花在等待上，不是 CPU 不够；"
 
+# DB time 判定为「全体一起变慢、单次全变长」(wdr_culprit.BROAD_CODE)时的第一步(2026-12-09,试跑发现):
+# 原来磁盘 IO 等待集中就引导「元凶请求在 Top SQL 里按耗时和物理读找」、直接给物理读冠军的 sqltune 命令,
+# 可报告自己已经判了全体一起变慢 —— 问题多半在实例外(存储响应变慢),那条命令会把模型带去调单条 SQL。
+# 这时先对比上一窗口与本窗口各等待事件的次数和单次耗时(gaussdb-waitevent 跨两个窗口时逐窗口列出),
+# 磁盘 IO 那一类(等待类倾斜 / 时间主要花在等待上且倾斜的是 IO)不再先给 sqltune。锁类、轻量锁类照旧。
+_BROAD_WHY = ("DB time 判定为全体一起变慢、单次全变长：先对比上一窗口与本窗口各等待事件的次数和单次耗时（命令逐窗口列出）。"
+              "次数持平、单次暴涨的（读盘类事件最常见）→ 问题多半在实例外的存储侧：存储响应变慢、IO 队列堆积、"
+              "同一存储上的其他负载；这不是哪条 SQL 的执行计划问题，不要先去调单条 SQL 或建索引。"
+              "只有次数明显增加的事件，才回到本报告 Top SQL 找是哪些语句多了（物理读冠军见各维度元凶那一行）")
+_BROAD_CMD = "python3 $GSDB_SKILLS_DIR/gaussdb-waitevent/scripts/waitevent.py --begin {begin} --end {end}"
+
+
+def _is_broad(findings) -> bool:
+    return any(getattr(f, "code", "") == BROAD_CODE for f in findings or [])
+
+
+def _broad_step(findings, begin: str, end: str) -> Optional["Step"]:
+    """有「全体一起变慢」那条发现、且算得出上一窗口时的第一步;否则 None(其余判定的下一步不变)。"""
+    if not _is_broad(findings):
+        return None
+    try:
+        pair = prev_pair(int(begin), int(end))
+    except ValueError:
+        return None
+    if pair is None:
+        return None
+    return Step(code=BROAD_CODE, why=_BROAD_WHY, cmd=_BROAD_CMD.format(begin=pair[0], end=end), now_only=False)
+
+
+def ordered(fetch_steps: List["Step"], steps: List["Step"]) -> List["Step"]:
+    """区块里的顺序:「全体一起变慢」那一步排第一(先于补取全文),其余照原顺序。"""
+    lead = [s for s in steps if s.code == BROAD_CODE]
+    return lead + list(fetch_steps) + [s for s in steps if s.code != BROAD_CODE]
+
+
+_SESSION_FLAG = "--session"
+
+
+def with_session(steps: List["Step"], session_handle: str) -> List["Step"]:
+    """把本次 collect 用的登录句柄直接填进每条命令(返回新列表,不改原 Step)。
+
+    模型多半整条照抄区块里的命令;api 模式下不带句柄会按未登录被拒,所以不靠段首那句提醒。
+    没有句柄(直连模式)或命令里已经带了 --session 的,原样返回。
+    """
+    handle = (session_handle or "").strip()
+    if not handle:
+        return list(steps)
+    flag = " %s %s" % (_SESSION_FLAG, shlex.quote(handle))
+    return [s if _SESSION_FLAG in s.cmd else s._replace(cmd=s.cmd + flag) for s in steps]
+
 
 def _skew_words(f) -> List[str]:
     return str(getattr(f, "value", "") or "").split()
@@ -191,7 +244,11 @@ _ALWAYS: List[Tuple[str, str, bool]] = [
 
 
 def staleness_s(end_ts: str, now: Optional[_dt.datetime] = None) -> Optional[float]:
-    """窗口结束到现在过了多少秒。解析不出来返回 None（= 不知道，按不新鲜处理）。"""
+    """窗口结束到现在过了多少秒。解析不出来返回 None（= 不知道，按不新鲜处理）。
+
+    快照时刻是库的钟点。now 应当也是库的钟点:wdr.py 按登录时记下的偏移(common/dbclock)给;
+    没有偏移时不给(None),退回本机时钟 —— 容器与库不在同一时区时会差出整几个小时,只是没有更好的依据。
+    """
     text = (end_ts or "").strip()
     if not text:
         return None
@@ -205,8 +262,8 @@ def staleness_s(end_ts: str, now: Optional[_dt.datetime] = None) -> Optional[flo
     if at is None:
         return None
     gap = ((now or _dt.datetime.now()) - at).total_seconds()
-    # 负数 = 快照时间比本机时间还晚（容器与库的时钟不一致）。当作「刚结束」，
-    # 不要返回负数：负数会一路当成「很新鲜」而不被任何阈值拦住。
+    # 负数 = 快照时间比「此刻」还晚（退回本机时钟时容器与库不在同一时区，或偏移取整的几分钟误差）。
+    # 当作「刚结束」，不要返回负数：负数会一路当成「很新鲜」而不被任何阈值拦住。
     return max(0.0, gap)
 
 
@@ -242,15 +299,18 @@ def _phys_sql_id(headers: List[str], rows: List[list]) -> str:
     return _column_champion(headers, rows, "物理读")
 
 
-def _hit_for(f, spill: str, phys: str, waits: Optional[str] = None) -> Optional[Tuple[str, List[str], bool, str]]:
+def _hit_for(f, spill: str, phys: str, waits: Optional[str] = None,
+             broad: bool = False) -> Optional[Tuple[str, List[str], bool, str]]:
     """一条发现 → (为什么要查, 命令模板, 是否只反映当前, 填进 {sql_id} 的语句);不发命令返回 None。
-    waits 是同一份报告里等待类倾斜的类别(wait_kind),「时间主要花在等待上」按它分流。"""
+    waits 是同一份报告里等待类倾斜的类别(wait_kind),「时间主要花在等待上」按它分流。
+    broad:有「全体一起变慢」那条发现,磁盘 IO 类不再先给物理读冠军的 sqltune(算不出两窗口对比那一步也不退回去给)。"""
     code = getattr(f, "code", "")
     sid = getattr(f, "sql_id", "") or ""
     if code == _SKEW_CODE:
-        return _skew_hit(skew_kind(f), phys)
+        kind = skew_kind(f)
+        return None if broad and kind == "io" else _skew_hit(kind, phys)
     if code == _WAIT_HEAVY_CODE and waits is not None:
-        return _skew_hit(waits, phys, _WAIT_HEAVY_HEAD)
+        return None if broad and waits == "io" else _skew_hit(waits, phys, _WAIT_HEAVY_HEAD)
     hit = _PLAN.get(code)
     if not hit:
         return None
@@ -281,8 +341,12 @@ def plan(findings, window, top_sql_headers=(), top_sql_rows=(),
         steps.append(Step(code=code, why=why, cmd=cmd, now_only=now_only))
 
     waits = wait_kind(findings)
+    broad = _broad_step(findings, begin, end)
+    if broad is not None:
+        add(broad.code, broad.why, broad.cmd, broad.now_only)
+    is_broad = _is_broad(findings)
     for f in findings or []:
-        hit = _hit_for(f, spill, phys, waits)
+        hit = _hit_for(f, spill, phys, waits, is_broad)
         if not hit:
             continue
         why, cmds, now_only, sid = hit
@@ -373,7 +437,7 @@ def _stale_note(stale_s: Optional[float]) -> str:
     return _STALE_NOTE % int(stale_s // 60) if stale_s > STALE_AFTER_S else ""
 
 
-# Top SQL 表里文本被截断的(2026-12-01 v1.5.6,评测试跑发现:截断的文本被按列名猜成不存在的表)。
+# Top SQL 表里文本被截断的(2026-12-01 v1.5.6,试跑发现:截断的文本被按列名猜成不存在的表)。
 # 证据包里已给全文的,只提醒照全文说;证据包里也放不全的,先用 gaussdb-sqlfetch 按 sql_id 取全文。
 _FETCH_CMD = "python3 $GSDB_SKILLS_DIR/gaussdb-sqlfetch/scripts/sqlfetch.py {sql_id}"
 _FETCH_WHY = ("Top SQL 表里这条的文本被截断、证据包里也放不全：先用 gaussdb-sqlfetch 取全文，再解释它做什么"
@@ -391,7 +455,7 @@ def fulltext_items(cuts) -> Tuple[List[Step], List[str]]:
 
 
 def render_step(script: str, evidence_path: str, save_error: str = "", *, findings=(), overview=False) -> str:
-    """区块最后一项:渲染报告的确切命令(2026-12-01 v1.5.5,评测试跑发现)。
+    """区块最后一项:渲染报告的确切命令(2026-12-01 v1.5.5,试跑发现)。
 
     生产容器禁止 shell 重定向写文件、禁止 write 工具:证据包 collect 已经存好(wdr_store),判断从标准输入给,
     用加引号的 heredoc(`<<'JSON'`,正文里的 $、反引号都不展开)。命令行顶格写 —— heredoc 的收尾 JSON 必须单独顶格一行,
@@ -454,7 +518,7 @@ def build_wdr_dispatch_plan(
         seen_cmds.add(cmd)
         skill = "gaussdb-diagnose"
         for cand in ("gaussdb-sqltune", "gaussdb-explain", "gaussdb-lockwait", "gaussdb-vacuum", "gaussdb-health",
-                     "gaussdb-sqlfetch", "gaussdb-topsql"):
+                     "gaussdb-sqlfetch", "gaussdb-topsql", "gaussdb-waitevent"):
             if cand in cmd:
                 skill = cand
                 break

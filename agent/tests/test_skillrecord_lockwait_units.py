@@ -101,8 +101,9 @@ def test_span_roots_pairs_chains_gaps():
     gap = _by(items, "没有落表样本")
     assert gap["value"] == "2026-03-01 10:42:32 – 2026-03-01 10:42:36" and gap["ts"] == "2026-03-01 10:42:36"
     assert _by(items, "样本数")["value"] == 13792 and _by(items, "采样间隔(s)")["value"] == 10.0
-    assert _by(items, "限制说明")["value"].startswith("## 限制说明")
-    assert _by(items, "最长锁等待（时段回看）")["objects"] == ["会话 7101", "会话 7002"]
+    assert _by(items, "限制说明")["value"] == "回看 10:42 – 10:42 这一段做不到"     # 去掉 Markdown 标题与列表符号
+    # 被等的一方(阻塞对里的持锁方)排前面:record 拿第一个对象作潜在根因落点
+    assert _by(items, "最长锁等待（时段回看）")["objects"] == ["会话 7002", "会话 7101"]
 
 
 def test_span_unavailable_is_recorded():

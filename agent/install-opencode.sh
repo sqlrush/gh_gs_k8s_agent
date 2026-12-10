@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
     --agents-md) shift; AGENTS_DEST="${1:?--agents-md needs a path}" ;;
     # 2026-12-01 v1.5.5:镜像构建时装进 /opt/agent/config/opencode/skills,启动时整目录拷到 /data/config/opencode/skills
     # (entrypoint.sh / slotrun.py)。SKILL.md 里写的应是运行时那份的路径 —— 命令白名单(podctl)只放行它,
-    # 照抄构建期路径会被拦一次、界面显示「shell 失败」(Harbor 评测试跑发现)。
+    # 照抄构建期路径会被拦一次、界面显示「shell 失败」(试跑发现)。
     --path-as) shift; PATH_AS="${1:?--path-as needs a dir}" ;;
     --dry-run) DRY=1 ;;
     --versions|--list-versions) SHOW_VERSIONS=1 ;;

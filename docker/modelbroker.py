@@ -46,7 +46,7 @@ def launch(argv, *, harbor_job=False):
                 upstream = urlsplit(env["MODEL_BASE_URL"])
                 if upstream.scheme == "https" and upstream.netloc.lower() in ("api.deepseek.com", "api.deepseek.com:443"):
                     env["MODEL_PROVIDER_NAME"] = "deepseek"
-            # 评测框架的子进程运行在宿主机，使用代理的智能体运行在 Docker 容器。
+            # 作业框架的子进程运行在宿主机，使用代理的智能体运行在 Docker 容器。
             host = "host.docker.internal" if harbor_job else "127.0.0.1"
             env["MODEL_PROXY_URL"] = "http://%s:%d/model" % (host, server.server_port)
         env.pop("MODEL_BASE_URL", None)

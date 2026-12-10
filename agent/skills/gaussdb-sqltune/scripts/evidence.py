@@ -43,6 +43,9 @@ from common import rewrite_cost  # noqa: E402
 from common import plankind  # noqa: E402
 from common import catalog_scope as cs  # noqa: E402
 from common import compat  # noqa: E402
+from common import sqlqualify  # noqa: E402
+from common import statsrows  # noqa: E402
+import selectivity  # noqa: E402
 
 # SQL 已迁到 scripts/registry/sqltune/ —— 两条路径共用同一份定义
 VERSION_SCRIPT = "sqltune.version"
@@ -274,6 +277,23 @@ class StatsFreshness:
     autoanalyze_count: int
 
 
+def _freshness_section(ev) -> str:
+    """RELTUPLES(统计行数)与 LIVE_TUP(实时行数)并排(1.6.2);少估的表在表下按 common/statsrows.py 的说法点明。"""
+    tuples = {t.name: t.tuples for t in ev.tables}
+    rows, notes = [], []
+    for fr in ev.freshness:
+        rel = tuples.get(fr.table)
+        rows.append([fr.schema, fr.table, "" if rel is None else str(rel), str(fr.live_tuples), str(fr.dead_tuples),
+                     fr.last_analyze, fr.last_autoanalyze, str(fr.analyze_count + fr.autoanalyze_count)])
+        note = statsrows.text(rel, fr.live_tuples) if rel is not None else ""
+        if note:
+            notes.append("> %s.%s:%s\n" % (fr.schema, fr.table, note))
+    out = "\n## Statistics Freshness\n\n" + render.table(
+        ["SCHEMA", "TABLE", "RELTUPLES", "LIVE_TUP", "DEAD_TUP", "LAST_ANALYZE",
+         "LAST_AUTOANALYZE", "ANALYZE_CNT"], rows)
+    return out + ("\n" + "".join(notes) if notes else "")
+
+
 def _quoted_list(names: list[str]) -> str:
     """['a', "b'c"] -> "'a','b''c'"。**不带外层括号** —— 括号写在脚本的
     `IN ({{names}})` 里。值和 SQL 各出一半括号是最容易踩的坑（会得到
@@ -388,6 +408,7 @@ def collect(runner, db, sql_text: str, do_analyze: bool, schema: str = "") -> Ev
         except ValueError as exc:
             sp_note = str(exc)
         plan = explain(db, sql_text, do_analyze)
+    sp_note = _path_note(sql_text, sp_note, runner)
     fold = compat.folds_unquoted(runner)          # M 兼容库表名区分大小写时不折小写(v1.5.1)
     names = extract_tables(sql_text, fold)
     # 目录行按 schema 过滤:SQL 里显式写的 schema.表 优先,其次本次解析出的 schema;都没有就不过滤。
@@ -412,6 +433,17 @@ def collect(runner, db, sql_text: str, do_analyze: bool, schema: str = "") -> Ev
     )
 
 
+def _path_note(sql_text: str, note: str, runner) -> str:
+    """SQL 里的表名都已写全 schema 时,search_path 切没切、表名补没补全都不影响 EXPLAIN 解析:说明不出。
+    试跑发现:表名全带 schema,报告仍提示「表名不带 schema 时 EXPLAIN 可能报对象不存在」,让人怀疑计划不可靠。"""
+    if not note:
+        return note
+    refs = extract_table_refs(sql_text)
+    if any("." in r for r in refs) and not sqlqualify.unqualified_tables(sql_text, mysql=compat.is_mysql_like(runner)):
+        return ""
+    return note
+
+
 # --- evidence renderer (port of cli/collect.go evidenceReport) ---------------
 
 def evidence_report(ev: Evidence) -> str:
@@ -419,7 +451,7 @@ def evidence_report(ev: Evidence) -> str:
         "# Tuning Evidence Bundle\n\n## Environment\n\n- Version: " + ev.version +
         "\n- EXPLAIN Analyzed: " + str(ev.analyzed).lower() + "（仅指是否执行了 SQL；表统计见 Statistics Freshness）\n" +
         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
-        # 计划性质写成一句人话(2026-12-01 v1.5.6,评测试跑发现):这是现在做的 EXPLAIN,不是当时实际执行的计划
+        # 计划性质写成一句人话(2026-12-01 v1.5.6,试跑发现):这是现在做的 EXPLAIN,不是当时实际执行的计划
         "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
         render.code_block("", ev.plan)
     )
@@ -437,21 +469,11 @@ def evidence_report(ev: Evidence) -> str:
 
     # PAGES/TUPLES 是冻结值，CUR_PAGES/PLANNER_TUPLES 是规划器实际用的那一份。
     # 两组并排，才看得出「统计有多旧」和「旧到什么程度影响了估算」。
-    t_rows = [[t.schema, t.name, str(t.pages), str(t.tuples), str(t.cur_pages),
-               "%.0f" % t.planner_tuples, t.kind, f"{t.size_mb:.1f}"]
-              for t in ev.tables]
-    out += "\n## Tables\n\n" + render.table(
-        ["SCHEMA", "TABLE", "PAGES", "TUPLES", "CUR_PAGES", "PLANNER_TUPLES",
-         "KIND", "SIZE_MB"], t_rows)
+    out += _tables_section(ev)
 
     # 紧跟在 Tables 后面：上面那张表里的 PAGES/TUPLES 是上次 ANALYZE 的快照，
     # 这一节给的是「那是多久以前」。分开看容易把冻结值当现值。
-    f_rows = [[fr.schema, fr.table, str(fr.live_tuples), str(fr.dead_tuples),
-               fr.last_analyze, fr.last_autoanalyze,
-               str(fr.analyze_count + fr.autoanalyze_count)] for fr in ev.freshness]
-    out += "\n## Statistics Freshness\n\n" + render.table(
-        ["SCHEMA", "TABLE", "LIVE_TUP", "DEAD_TUP", "LAST_ANALYZE",
-         "LAST_AUTOANALYZE", "ANALYZE_CNT"], f_rows)
+    out += _freshness_section(ev)
 
     i_rows = [[ix.table, ix.name, str(ix.is_unique).lower(), str(ix.is_primary).lower(),
                str(ix.pages), str(ix.tuples),
@@ -461,15 +483,70 @@ def evidence_report(ev: Evidence) -> str:
     if i_rows:
         out += "\n> 对照计划各别名的扫描节点；Index Scan using 后点名的索引已用于该路径。\n"
 
-    c_rows = []
-    for c in ev.columns:
-        corr = "n/a" if c.correlation is None else f"{c.correlation:.2f}"
-        c_rows.append([c.table, c.column, f"{c.n_distinct:.2f}",
-                       f"{c.null_frac:.3f}", str(c.avg_width), corr])
-    out += "\n## Column Statistics\n\n" + render.table(
-        ["TABLE", "COLUMN", "N_DISTINCT", "NULL_FRAC", "AVG_WIDTH (bytes)", "CORRELATION"], c_rows)
+    out += _column_stats_section(ev.columns)
 
     g_rows = [[g.name, g.setting, g.unit] for g in ev.gucs]
     out += "\n## Key Parameters (GUC)\n\n" + render.table(
         ["NAME", "SETTING", "UNIT"], g_rows)
+    return out
+
+
+MB = 1024.0 * 1024.0
+
+
+def _block_size(gucs) -> int:
+    """GUC block_size(字节);没取到返回 0。"""
+    for g in gucs or ():
+        if getattr(g, "name", "") == "block_size":
+            try:
+                return int(float(g.setting))
+            except (TypeError, ValueError):
+                return 0
+    return 0
+
+
+def _tables_section(ev) -> str:
+    """表本体与「含索引与 TOAST 的合计」分两列:合计(pg_total_relation_size)常被当成表的大小,
+    和 页数 × 块大小 对不上。本体按实时块数(CUR_PAGES)× block_size 算,block_size 没取到时写 n/a。"""
+    block = _block_size(getattr(ev, "gucs", ()))
+    rows = [[t.schema, t.name, str(t.pages), str(t.tuples), str(t.cur_pages), "%.0f" % t.planner_tuples, t.kind,
+             "%.1f" % (t.cur_pages * block / MB) if block else "n/a", "%.1f" % t.size_mb]
+            for t in ev.tables]
+    out = "\n## Tables\n\n" + render.table(
+        ["SCHEMA", "TABLE", "PAGES", "TUPLES", "CUR_PAGES", "PLANNER_TUPLES", "KIND",
+         "TABLE_MB(表本体)", "TOTAL_MB(含索引与TOAST)"], rows)
+    if rows:
+        out += ("\n> TABLE_MB 是表本体(CUR_PAGES × block_size);TOTAL_MB 是 pg_total_relation_size,"
+                "含这张表的全部索引与 TOAST,说「表多大」时用 TABLE_MB。\n")
+    return out
+
+
+MCV_SHOWN = 3          # Column Statistics 里每列列几个最高频值
+MCV_VALUE_WIDTH = 24   # 单个值最多显示几个字
+
+
+def mcv_text(c) -> str:
+    """最高频的几个值与占比:`值 占比%`,按 pg_stats 的顺序(频率从高到低)。没有 MCV 或解析不了时空串。"""
+    try:
+        vals = selectivity.parse_pg_array(getattr(c, "most_common_vals", "") or "")
+        freqs = selectivity.parse_freqs(getattr(c, "most_common_freqs", "") or "")
+    except selectivity.SelectivityError:
+        return ""
+    pairs = list(zip(vals, freqs))[:MCV_SHOWN]
+    return "; ".join("%s %.1f%%" % (render.truncate(v, MCV_VALUE_WIDTH), f * 100) for v, f in pairs)
+
+
+def _column_stats_section(columns) -> str:
+    rows = []
+    for c in columns:
+        corr = "n/a" if c.correlation is None else f"{c.correlation:.2f}"
+        rows.append([c.table, c.column, f"{c.n_distinct:.2f}", f"{c.null_frac:.3f}", str(c.avg_width), corr,
+                     mcv_text(c) or "—"])
+    out = "\n## Column Statistics\n\n" + render.table(
+        ["TABLE", "COLUMN", "N_DISTINCT", "NULL_FRAC", "AVG_WIDTH (bytes)", "CORRELATION",
+         "MOST_COMMON(值 占比,前 %d 个)" % MCV_SHOWN], rows)
+    if any(row[-1] != "—" for row in rows):
+        out += ("\n> MOST_COMMON 取自 pg_stats 的 most_common_vals / most_common_freqs(上次 ANALYZE 的抽样)。"
+                "某个值占比很高时,按这一列等值过滤的行数随取值相差很大;按它做哈希连接或分组时,"
+                "同一个值的行落在同一个桶里、分批也分不开,实际内存可能远超 work_mem。\n")
     return out

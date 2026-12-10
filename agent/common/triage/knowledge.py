@@ -176,7 +176,8 @@ def _absolute_ban(row, body):
 
 def fallback_options(item, rows):
     """即使应用回收和授权尚未发生，也可交代规范的条件路径，不创建可执行的结束会话动作。"""
-    if not root_state(item) or any(_absolute_ban(row, body) for _, row, body in rows):
+    from . import vacuum_root   # 根会话是自动清理时不给「断开」类后备(v1.6.2,口径同 common/lockholder.py)
+    if not root_state(item) or vacuum_root.kind(item) or any(_absolute_ban(row, body) for _, row, body in rows):
         return []
     options = []
     for _, row, _ in rows:
@@ -226,3 +227,112 @@ def knowledge_guidance(judgment, ledger, catalog=None):
                 options = fallback_options(item, _kb_rows(ledger, item, catalog))
                 fallbacks.extend(option for option in options if option["source_id"] in adopted)
     return {"comparisons": comparisons, "fallbacks": fallbacks}
+
+
+# 事务内空闲的根会话(v1.6.2):止血只有「负责人核对后提交或回滚」,负责人联系不上时没有下一步;知识库有条目时才有
+# 「由 DBA 结束该会话」的后备。这里内置一条同样只作说明的条件后备(不生成「结束会话」处置,执行仍须另批、人工做)。
+# 只给事务内空闲的根:正在执行的会话(含同一过程重复拉起)、自动清理、停在提交上的会话,结束它们的代价与做法不同,不给;
+# 知识库条文禁止断开会话、本次已采用知识库给的后备、或判断里已有结束该会话的处置时也不给。
+MANUAL_CONDITION = "联系不上负责人，或确认这笔事务可以回滚"
+MANUAL_OPERATION = "人工结束该会话"
+MANUAL_CONSEQUENCE = "未提交的改动会回滚"
+MANUAL_APPROVAL = "须取得针对此会话的审批"
+MANUAL_HINT = "（另有条件后备：DBA 人工结束该会话，提交后自动交代，不单列）"   # 首诊摘要里跟在止血处置后面
+
+
+def manual_fallback(item, rows):
+    """事务内空闲的根会话的内置后备(只作说明);不适用时返回 None。rows 同 fallback_options。"""
+    from .. import syscommit
+    from . import lock_dup, vacuum_root
+
+    if (root_state(item) != "idle in transaction" or vacuum_root.kind(item) or lock_dup.duplicate_statement(item)
+            or syscommit.is_commit(lock_dup.holder_statement(item))
+            or any(_absolute_ban(row, body) for _, row, body in rows)):
+        return None
+    return dict(evidence_id=item.id, target="pid=" + item.objects[0], condition=MANUAL_CONDITION, executor="DBA",
+                operation=MANUAL_OPERATION, consequence=MANUAL_CONSEQUENCE, approval=MANUAL_APPROVAL, priority="P0")
+
+
+def manual_text(option):
+    return "%s时，由 %s %s（%s）" % (option["condition"], option["executor"], option["operation"], option["consequence"])
+
+
+def manual_fallbacks(judgment, ledger, catalog=None):
+    """已确证、带应用侧处置的根因里,事务内空闲的根会话的内置后备(口径同 knowledge_guidance 的知识库后备)。"""
+    from ..evidence.action_policy import session_id
+    from .candidates import _current_record, _kb_rows
+
+    if judgment.status != "confirmed":
+        return []
+    by_id = ledger.by_id()
+    covered = {row["evidence_id"] for row in knowledge_guidance(judgment, ledger, catalog)["fallbacks"]}
+    ended = {session_id(a.target) for a in judgment.actions if a.kind == "结束会话"}
+    options = []
+    for root in judgment.confirmed_root_causes():
+        if not any(a.root_cause_id == root.id and a.kind == "应用侧处理" for a in judgment.actions):
+            continue
+        for eid in root.confirm_check.chain_closed_ids:
+            item = by_id.get(eid)
+            if not item or eid in covered or not _current_record(item, ledger):
+                continue
+            option = manual_fallback(item, _kb_rows(ledger, item, catalog))
+            if option and item.objects[0] not in ended and all(o["evidence_id"] != eid for o in options):
+                options.append(dict(option, cause=root.title or root.primary_object))
+    return options
+
+
+def manual_split(act, options, evidence_ids=()):
+    """(紧跟这条止血处置交代的内置后备, 其余)。同一根会话的止血后面接着写,免得和别的根因的处置混在一起。"""
+    ids = set(evidence_ids or act.evidence_ids)
+    here = [o for o in options if act.role == "止血" and act.kind == "应用侧处理" and o["evidence_id"] in ids]
+    return here, [o for o in options if o not in here]
+
+
+def manual_brief(options):
+    """写作素材「建议要素」里的条目(紧跟已通过的处置)。"""
+    lines = []
+    for o in options:
+        lines.append("- P0 止血的条件后备（随止血一并交代；条件满足时才做，不是已批准的操作）")
+        lines.extend("  " + part for part in (
+            "动作要点=" + manual_text(o), "针对根因=" + o["cause"] if o.get("cause") else "", "执行人=" + o["executor"],
+            "目标对象=" + o["target"], "前置要求=" + o["approval"], "实施方式=需人工执行", "所据记录=" + o["evidence_id"]) if part)
+    return lines
+
+
+def manual_paragraphs(options):
+    """写作服务没出正文时的交付正文里的段落。"""
+    return ["**止血（P0）的后备**\n\n%s，需人工执行，目标为持锁会话 %s。采取这一步前，%s。"
+            % (manual_text(o), o["target"], o["approval"]) for o in options]
+
+
+# 根会话的直接等待方是排队中的排他 DDL(v1.6.2):DDL 还没拿到锁、后面的读写都排在它后面。先由 DBA 取消(或发起方撤回)这条
+# DDL 就能放行后面的请求,再处理根会话。判定在 evidence/lock_scope.queued_ddl_waiter(证据门放行用同一个函数);
+# 措辞、执行人与自动清理根会话那条「DBA 取消被挡的 DDL」对齐(vacuum_root.NO_SIDE_EFFECT);自动清理根会话走它自己的处置。
+QUEUED_DDL_CODE = "DDL"
+QUEUED_DDL_STEP = ("排在持锁会话 %s 后面、还没拿到锁的排他 DDL（%s），由 DBA 取消（或由发起方撤回）这条排队中的 DDL，"
+                   "%s；之后改到低峰、带短的锁等待超时重做。")
+QUEUED_DDL_BASIS = "锁链上直接等持锁会话的只有这条还没拿到锁的排他 DDL，其余等待会话排在它后面。"
+QUEUED_DDL_VERIFY = "这条 DDL 取消或撤回后，排在它后面的业务请求能拿到锁，等锁会话数回落；持锁会话的事务结束前，重做的 DDL 仍会排队。"
+QUEUED_DDL_RISK = "取消的 DDL 要改到低峰重做；持锁会话的事务不结束，重做时照样会排队，所以重做前先按根会话的处置处理持锁会话。"
+
+
+def queued_ddl_action(item):
+    """(止血 P0)锁链根是普通业务会话、直接等它的是排队中的排他 DDL 时,先取消这条 DDL;不是这种情形时返回 None。"""
+    from ..evidence.lock_scope import queued_ddl_waiter
+    from ..evidence.schema import UNKNOWN_ACTION_FIELD, ActionItem
+    from . import lock_dup, vacuum_root
+
+    objects = tuple(str(o) for o in (getattr(item, "objects", ()) or ()))
+    if not objects or not objects[0].isdecimal() or vacuum_root.kind(item) or lock_dup.duplicate_statement(item):
+        return None
+    pair = queued_ddl_waiter(item)
+    if not pair:
+        return None
+    waiter = "会话 " + str(pair["waiter_sessionid"]).strip()
+    app = str(pair.get("waiter_app") or "").strip()
+    named = app + " 发起的" + waiter if app else waiter      # 括号里不用逗号:写作素材按逗号拆要点
+    text = QUEUED_DDL_STEP % ("pid=" + objects[0], named, vacuum_root.NO_SIDE_EFFECT)
+    # 类别清单里没有「取消语句」,填未知(与自动清理根会话那条一致,不冒充应用侧处理)
+    return ActionItem(priority="P0", owner="dba", kind=UNKNOWN_ACTION_FIELD, executor="DBA", approval="需要且待审批",
+                      text=text, target=waiter, evidence_ids=(item.id,), manual=True, why=QUEUED_DDL_BASIS,
+                      verify=QUEUED_DDL_VERIFY, risk_reason=QUEUED_DDL_RISK, role="止血")

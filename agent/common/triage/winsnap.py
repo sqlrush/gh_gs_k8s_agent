@@ -120,7 +120,9 @@ def resolve(runner, begin_time: str, end_time: str) -> Optional[SnapPlan]:
     now = clock.db_now if clock else max([p.at for p in points] + [want[1]])
     reset = clock.reset_at if clock else None
     started = clock.postmaster_start if clock else None
-    cov = timewin.cover(want[0], want[1], points, now, reset_at=reset, started_at=started)
+    # 端点容忍与 Top SQL 时段榜同一套(timewin.endpoint_slack):终点只比快照晚几秒时不再往后多取一个快照、评估成两倍长
+    cov = timewin.cover(want[0], want[1], points, now, reset_at=reset, started_at=started,
+                        slack=timewin.endpoint_slack(want[0], want[1]))
     if not (cov.start and cov.end and cov.start.kind == cov.end.kind == "snapshot"):
         return SnapPlan(want[0], want[1], _no_pair_note(cov, points))
     base = _base_pair(points, cov.start, cov.end, reset)

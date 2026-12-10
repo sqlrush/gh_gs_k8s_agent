@@ -48,7 +48,7 @@ def _stub_tune_by_id(monkeypatch, history_text, session):
                                   evidence=types.SimpleNamespace())
     monkeypatch.setattr(sqltune, "_tune", fake_tune)
     monkeypatch.setattr(sqltune, "_runtime_plan_for", lambda runner, sql_id: ("", 0, ""))
-    monkeypatch.setattr(sqltune.sqltrend, "collect", lambda runner, sql_id: None)
+    monkeypatch.setattr(sqltune.sqltrend, "collect", lambda runner, sql_id, **_kw: None)
     sqltune.tune_by_id(object(), None, SQL_ID, [], False)
     return seen
 

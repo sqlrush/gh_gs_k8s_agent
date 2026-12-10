@@ -13,12 +13,23 @@ const LEDGER_BOUND = new Set(["diagnose-render", "diagnose-record"])  // 绑定�
 const READ = new Set(["read", "glob", "grep", "list", "ls"])
 const WRITE = new Set(["write", "edit", "multiedit"])
 
+const SHELL_DENIED = "工具权限拒绝：请使用已授权目录和只读技能入口。"
+const PATH_DENIED = "工具权限拒绝：路径超出已授权目录。"
+const REFUSAL_MAX = 600
+
+// toolscope 拒绝时 stderr 是两行「工具权限拒绝：<原因>。」「改写示例：…」,原样转给模型(它据此改写,而不是以为路径错了)。
+// 只透传这种形状;取不到、超长或是别的输出(意外报错)时仍给原来那句,不把内部报错带给模型。
+function refusal(error, fallback) {
+  const text = String(error?.stderr || "").trim()
+  return text.startsWith("工具权限拒绝：") && text.length <= REFUSAL_MAX ? text : fallback
+}
+
 function checkedPath(directory, value, mode) {
   try {
     return execFileSync(PYTHON, ["-I", GUARD, "path", directory, mode, value],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 }).trimEnd()
-  } catch {
-    throw new Error("工具权限拒绝：路径超出已授权目录。")
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3000 }).trimEnd()
+  } catch (error) {
+    throw new Error(refusal(error, PATH_DENIED))
   }
 }
 
@@ -32,9 +43,9 @@ function checkShell(directory, args, branch, limit) {
   let kind
   try {
     kind = execFileSync(PYTHON, ["-I", GUARD, "classify", workdir],
-      { input: args.command, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], timeout: 3000 }).trim()
-  } catch {
-    throw new Error("工具权限拒绝：请使用已授权目录和只读技能入口。")
+      { input: args.command, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 3000 }).trim()
+  } catch (error) {
+    throw new Error(refusal(error, SHELL_DENIED))
   }
   args.workdir = workdir
   if (branch) args.timeout = Math.max(1, Math.min(args.timeout || limit, branch.until - Date.now()))

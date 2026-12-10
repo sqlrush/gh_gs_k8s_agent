@@ -102,7 +102,7 @@ def input_modalities(env: Mapping[str, str]) -> Optional[list]:
 CONTEXT_LIMIT_DEFAULT = 65536
 OUTPUT_LIMIT_DEFAULT = 8192
 # 下限(2026-12-01):opencode 在「本步用掉的 token ≥ 上下文上限 − 输出上限」时压缩历史(1.18.27 源码,输出上限按
-# min(输出上限, 32000) 算)。智能体每步光系统提示加工具定义就约 21k;评测把上下文设成 24k、输出 8k 时可用的只剩 16k,
+# min(输出上限, 32000) 算)。智能体每步光系统提示加工具定义就约 21k;把上下文设成 24k、输出 8k 时可用的只剩 16k,
 # 每步都超,压缩了 81 次直到超时。所以「上下文 − 输出」至少留 24k(固定开销 21k 再加一点对话),上下文至少 32k。
 _LIMIT_MIN = {"MODEL_CONTEXT_LIMIT": 32768, "MODEL_OUTPUT_LIMIT": 512}
 _INPUT_ROOM_MIN = 24576

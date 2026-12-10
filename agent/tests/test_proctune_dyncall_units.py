@@ -100,4 +100,6 @@ def test_dispatcher_summary_keeps_the_actual_question_and_full_source_separately
     assert "`route` 平时传哪些值、哪一个最慢？" in out and "'refresh'、'archive'" in out
     assert len(out.encode()) <= 2048 and "长源码" not in out
     detail = json.loads(next(tmp_path.rglob("*.json")).read_text())
-    assert body in detail["markdown"] and detail["dispatch_plan"]["mode"] == "single"
+    # 落盘的全文里源码完整(源码清单逐行带行号,见 common/proc_runtime_md.numbered_source)
+    full = proctune.proc_runtime_md.numbered_source(body)
+    assert full in detail["markdown"] and detail["dispatch_plan"]["mode"] == "single"

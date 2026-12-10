@@ -78,7 +78,7 @@ def test_tune_by_id_on_insert_select_gives_trend_and_exits_zero(monkeypatch, cap
     assert GUARD_TEXT in out                                                  # 与 --sql-stdin 那条路同一段原因
     assert "写语句不取估算计划" in out and "--sql-stdin" in out and "SELECT" in out
     assert out.index("## Current Stats") < out.index("## Trend") < out.index("## Plan Changes")
-    assert "**突然变慢**:2026-12-08 09:00" in out
+    assert "**突然变慢**:变慢始于快照 " in out and "到快照 2026-12-08 09:00 之间" in out
     assert "## Execution Plan" not in out                                    # 不取估算计划
     assert set(runner.calls) == {sqltrend.STAT_SCRIPT, sqltrend.TREND_SCRIPT, sqltrend.HISTORY_SCRIPT}
 

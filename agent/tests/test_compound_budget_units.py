@@ -87,7 +87,7 @@ def test_compound_tier_is_300_260_for_analysis_only_and_other_tiers_unchanged():
     ([], ("B_MEM", "B_SQL"), ("内存", "SQL"), True),
     # WDR 负载画像与窗口元凶 SQL 是同一方向的两步
     ([], ("B_WDR_LOAD", "B_WDR_SQL", "B_KB_NORM"), ("SQL",), False),
-    ([("E4", "triage.sql_delta", "SQL 555")], ("B_SQL",), ("SQL SQL 555",), False),
+    ([("E4", "triage.sql_delta", "SQL 555")], ("B_SQL",), ("SQL 555",), False),        # 对象已带方向前缀,不重复
     ([("E5", HISTORICAL_LOCK, "会话 42")], ("B_SQL",), ("锁阻塞 会话 42", "SQL"), True),
 ])
 def test_leads_reuse_candidates_and_anomaly_branches_without_double_counting(cands, plan_ids, leads, extended):
@@ -108,9 +108,19 @@ def test_no_extension_when_converged_or_not_standard_analysis(query, stop):
     assert len(result.leads) == 3 and not result.extended and result.notice() == ""
 
 
+def test_notice_separates_directions_whose_titles_have_their_own_commas():
+    """来源未登记的候选按标题算方向,标题里的「、」不能读成多出来的方向:方向之间用「；」。"""
+    groups = [{"candidate_id": "E2", "title": "甲、乙两类会话堆积", "primary_object": "应用 x"},
+              {"candidate_id": "E3", "title": "SQL", "primary_object": "SQL 9"}]
+    evidence = [SimpleNamespace(id="E2", source="triage.other"), SimpleNamespace(id="E3", source="triage.sql_delta")]
+    result = compound.assess_compound(query_text=QUERY, candidates=groups, evidence=evidence, plan=_plan(), stop=CONTINUE)
+    assert result.leads == ("甲、乙两类会话堆积 应用 x", "SQL 9")
+    assert "（甲、乙两类会话堆积 应用 x；SQL 9）" in result.notice() and "SQL SQL" not in result.notice()
+
+
 def test_notice_names_the_directions_and_plan_deadlines_follow_the_extension():
     result = _assess([("E2", "triage.lock_chain", "pid=7")], ("B_SQL",))
-    assert result.notice() == ("时限：发现 2 个独立方向（锁阻塞 pid=7、SQL），本轮时限自动延长到 300 秒，"
+    assert result.notice() == ("时限：发现 2 个独立方向（锁阻塞 pid=7；SQL），本轮时限自动延长到 300 秒，"
                                "260 秒截止取证，不必征求用户同意。")
     assert result.to_dict() == {"leads": ["锁阻塞 pid=7", "SQL"], "extended": True,
                                 "limit_s": 300.0, "render_deadline_s": 260.0}
@@ -157,7 +167,7 @@ def test_diagnose_triage_receipt_and_remaining_budget_follow_the_extension(tmp_p
     monkeypatch.setattr(cli, "_resolve_runner_and_key", lambda *_a, **_kw: (Runner(LOCK_AND_QUERY), "inst", None))
     assert cli.main(["triage", "--query", QUERY]) == 0
     out = capsys.readouterr().out
-    assert "发现 2 个独立方向（锁阻塞 pid=7、SQL），本轮时限自动延长到 300 秒" in out
+    assert "发现 2 个独立方向（锁阻塞 pid=7；SQL），本轮时限自动延长到 300 秒" in out
     clock = json.loads(next(line for line in out.splitlines() if line.startswith("GSDB_TRIAGE_CLOCK "))
                        .split(" ", 1)[1])
     ledger = load_ledger(clock["ledger_file"])

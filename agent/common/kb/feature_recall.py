@@ -77,6 +77,7 @@ class KbStatus:
     graph: str = "未配置"
     mode: str = ""
     l0: Tuple[str, ...] = ()
+    sync: str = ""          # 知识库同步中(诊断环境首轮还没拉完,v1.6.1):给人看的一句,见 syncstatus.syncing_note
 
 
 @dataclass(frozen=True)

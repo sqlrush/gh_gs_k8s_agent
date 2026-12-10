@@ -6,6 +6,9 @@ import sys
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "skills" / "gaussdb-waitevent" / "scripts"))
+# 别的技能有同名模块(baseline / render 等);整套一起跑时先清掉,保证导入的是 waitevent 自己的
+for _m in ("baseline", "render", "waitevent", "dbtime", "eventstats", "parseplan", "rangesum", "readio", "snaplist"):
+    sys.modules.pop(_m, None)
 
 import waitevent  # noqa: E402
 

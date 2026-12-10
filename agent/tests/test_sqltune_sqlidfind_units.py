@@ -202,7 +202,7 @@ def _stub_tune(monkeypatch, sqltune, trend_ids):
     monkeypatch.setattr(sqltune, "resolve_schema", lambda runner, sql, schema, source: (schema, source))
     monkeypatch.setattr(sqltune, "_runtime_plan_for", lambda runner, sql_id: ("", 0, "该 SQL 当前没有正在执行的会话"))
 
-    def fake_collect(runner, sql_id):
+    def fake_collect(runner, sql_id, **_kw):
         trend_ids.append(sql_id)
         return sqltune.sqltrend.TrendReport(stats_note="统计视图里有这条")
     monkeypatch.setattr(sqltune.sqltrend, "collect", fake_collect)

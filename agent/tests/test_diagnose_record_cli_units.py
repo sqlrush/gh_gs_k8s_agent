@@ -1,8 +1,9 @@
 """diagnose.py record 的挂接与证据门把关。
 
 record 用子进程执行白名单只读技能，把技能输出转成台账条目(数字一律来自技能输出)。守这几条：
-  · 这一版只放行 health、memanalyze(snapshot / history)、topsql：lockwait 的 --deadlock-log 读调用方给的文件或标准输入、
-    wdr collect 的 --save-html / --save-evidence 往任意路径写文件，逐个禁用前不放行；技能子进程不读标准输入；
+  · 放行 health、memanalyze(snapshot / history)、topsql，r2 起另放行 lockwait、wdr collect 等只读技能；
+    lockwait 的 --deadlock-log 读调用方给的文件或标准输入、wdr collect 的 --save-html / --save-evidence 往任意路径写文件，
+    这些参数(连缩写)一律不放行；技能子进程不读标准输入；
   · 技能连的必须是台账所属的实例：所选会话属于别的实例时不执行、台账不变(否则台账会混进别的实例的实测)；
   · 分支自报的证据冒充不了 record 的来源：source 以「record:」开头的自报条目改记为该分支的推断、未证实。
 """
@@ -56,7 +57,7 @@ def test_a_branch_cannot_claim_a_record_source():
     assert (honest.source, honest.kind, honest.confirmed) == ("gaussdb-lockwait", "measured", True)
 
 
-# ---------------------------------------------------------------- 这一版 record 只放行三个技能,技能不读标准输入
+# ---------------------------------------------------------------- record 的白名单与禁用参数,技能不读标准输入
 
 ALL_FIVE = ["gaussdb-health", "gaussdb-lockwait", "gaussdb-memanalyze", "gaussdb-topsql", "gaussdb-wdr"]
 ROW = {"source": "gaussdb-health", "category": "conn", "metric": "连接数", "value": "120/1000",
@@ -88,14 +89,23 @@ def _record(monkeypatch, argv):
     return rc, state["ledger"], ran, "\n".join(err)
 
 
-@pytest.mark.parametrize("argv", [["--", "gaussdb-lockwait"], ["--", "gaussdb-lockwait", "--deadlock-log", "-"],
-                                  ["--", "gaussdb-wdr", "collect"],
-                                  ["--", "gaussdb-wdr", "collect", "--save-evidence=/tmp/l.json"]])
-def test_lockwait_and_wdr_are_not_recordable_in_this_release(monkeypatch, argv):
+@pytest.mark.parametrize("argv", [["--", "gaussdb-lockwait"], ["--", "gaussdb-wdr", "collect", "--begin", "1", "--end", "2"]])
+def test_lockwait_and_wdr_collect_are_recordable(monkeypatch, argv):
+    rc, ledger, ran, _ = _record(monkeypatch, argv)
+    assert rc == 0 and len(ran) == 1 and len(ledger.items) == 2
+    assert {"gaussdb-lockwait", "gaussdb-wdr"} <= set(skillrec.SKILLS)
+
+
+@pytest.mark.parametrize("argv,why", [
+    (["--", "gaussdb-lockwait", "--deadlock-log", "-"], "读调用方"),
+    (["--", "gaussdb-lockwait", "--deadlock=-"], "读调用方"),
+    (["--", "gaussdb-wdr", "collect", "--save-evidence=/tmp/l.json"], "往文件"),
+    (["--", "gaussdb-wdr", "collect", "--save-html", "/tmp/x.html"], "往文件"),
+    (["--", "gaussdb-wdr", "snaps"], "只放行子命令")])
+def test_lockwait_and_wdr_file_flags_are_refused_before_running(monkeypatch, argv, why):
     rc, ledger, ran, err = _record(monkeypatch, argv)
-    assert rc == 2 and not ran and "不能用 record" in err
+    assert rc == 2 and not ran and why in err
     assert [it.id for it in ledger.items] == ["E1"]
-    assert sorted(skillrec.SKILLS) == ["gaussdb-health", "gaussdb-memanalyze", "gaussdb-topsql"]
 
 
 @pytest.mark.parametrize("argv", [["--", "gaussdb-health", "--include", "conn"],

@@ -23,6 +23,8 @@ merged_from(这一轮合并进来的是谁发布的:base、to、users、complete
 result:published / merged(合并后发布)/ unchanged / refreshed(没有要发的,取到了别人发布的)/
        locked(正在导入,暂缓)/ busy(收尾正在发)/ stale(合并了几轮仍晚一步)/ pulled / failed。
 reindex_since:合并进来别人内容的时刻;本地检索索引(index/state.json)比它旧就提示重建。
+initial / initial_since(诊断环境,v1.6.1):启动器不再等知识库拉完,写下 initial=true 就起 opencode,后台同步首轮拉完
+       (kb_done("pull"))改成 false;为真时知识库技能说「知识库同步中」、按已到的部分作答(agent/common/kb/syncstatus.py)。
 origin:self(合并进来的那几版全是本人发布的 = 本环境上次发布其实成功了、只是没收到回执;2026-12-03 现场
        发布超时之后被说成「别的管理员先发布了」)/ others / ""(发布记录不全,说不清)。
 """
@@ -163,6 +165,8 @@ class Status:
                   skipped_names=int(out.get("skipped_names") or 0),
                   file_errors=int(out.get("failed") or 0) if op == "pull" else 0,
                   merged_from=dict(mf, origin=origin(mf, self.me)) if mf else None)   # 每一轮重写,不沿用上一轮的
+        if op == "pull":
+            kb["initial"] = False                       # 首轮拉完了(个别文件没写成的照常报 file_errors,下一轮再取)
         if out.get("version") is not None:
             kb["version"] = out["version"]
         elif out.get("at_version") is not None:
@@ -194,6 +198,13 @@ class Status:
             if pending is not None:
                 kb.update(pending=pending[0], pending_files=list(pending[1]))
             self._with(kb=kb, history=self._event(kb))
+
+    def kb_waiting(self) -> None:
+        """诊断环境启动时:知识库交给后台同步首轮去拉,启动器不等(v1.6.1)。拉完之前知识库技能说「知识库同步中」。"""
+        with self._lock:
+            prev = self.data["kb"]
+            since = prev.get("initial_since") if prev.get("initial") else None     # 启动器重跑:接着原来的起点算
+            self._with(kb=dict(prev, op="pull", initial=True, initial_since=since or self.clock()))
 
     def server_seen(self, summary: Mapping[str, object]) -> None:
         """没有发布 / 合并、只看了一眼服务端清单(导入环境本地没改动时):记下已发布那份的样子,不进历史。"""

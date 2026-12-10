@@ -80,6 +80,8 @@ class _Runner:
         # 冻结水位下钻到表(vacuum.table_freeze_age,1.6.1)。默认空 —— 既有用例与它无关;
         # 传一个异常实例 = 这条脚本取不到(白名单没导增量等)。
         self._table_freeze = table_freeze if table_freeze is not None else []
+        # 锁等待的阻塞边(lockwait.chain,1.6.1 r2:持有者自己在等锁时注明被挡方)。默认没有人在等。
+        self._chain = []
 
     def run(self, script, values=None):
         if script == vacuum.DEAD_SCRIPT:
@@ -105,6 +107,8 @@ class _Runner:
             if isinstance(self._table_freeze, Exception):
                 raise self._table_freeze
             return self._table_freeze
+        if script == "lockwait.chain":
+            return self._chain
         raise AssertionError("没料到的脚本 %s" % script)
 
 

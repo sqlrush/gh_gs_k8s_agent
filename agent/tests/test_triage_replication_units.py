@@ -1,13 +1,15 @@
 """首诊的复制延迟一路。
 
 备库上首诊原来只看锁链、Top SQL 和会话采样,备库一个活跃会话都没有就回 STOP_DB_NORMAL;现在备库上查本机回放位置,
-落后超过阈值给潜在根因并引导到主库首诊。主库上问复制延迟时查各备库的落后分段,有备库超阈值再测日志生成速度、
+落后超过阈值、隔几秒再取一次回放仍在推进时给潜在根因并引导到主库首诊(回放停住的两种情况、主库卡在备机回放
+见 test_triage_replay_conflict_units)。主库上问复制延迟时查各备库的落后分段,有备库超阈值再测日志生成速度、
 找当前事务日志用量遥遥领先的会话,给出候选与「暂停 / 限速 / 改到低峰(需人工执行)」的处置。
 """
 import json
 
 import pytest
 
+from common.env_profile import standby_probe
 from common.env_profile.schema import EnvProfile, VersionLayer
 from common.evidence import action_policy
 from common.evidence.ledger import from_triage_pack
@@ -80,6 +82,8 @@ class Runner:
 @pytest.fixture(autouse=True)
 def _no_wait(monkeypatch):
     monkeypatch.setattr(replication, "_sleep", lambda _s: None)
+    # 卡在备机回放时会现查备节点别名:单测里没有本次会话,不读会话目录、不连库
+    monkeypatch.setattr(standby_probe, "_current_conn", lambda: None)
 
 
 def _profile(role):
@@ -106,8 +110,11 @@ def _primary_rows(**over):
 # ---------------------------------------------------------------- 备库
 
 def test_standby_with_replay_lag_is_not_db_normal_and_points_to_the_primary(tmp_path):
-    runner, result = _triage(tmp_path, {replication.STANDBY_SCRIPT: [STANDBY_ROW]}, role="standby")
+    # 隔几秒再取一次:回放推进了(在持续回放、只是追不上),才是「回主库首诊查写入大户」
+    later = {**STANDBY_ROW, "replay_lsn": _lsn(BASE + 300 * MB), "replay_gap_bytes": str(1900 * MB)}
+    runner, result = _triage(tmp_path, {replication.STANDBY_SCRIPT: [[STANDBY_ROW], [later]]}, role="standby")
     assert replication.STANDBY_SCRIPT in runner.calls and replication.PRIMARY_SCRIPT not in runner.calls
+    assert runner.calls.count(replication.STANDBY_SCRIPT) == 2
     item = next(ev for ev in result.evidence if ev.source == replication.STANDBY_SOURCE)
     assert item.value == 2200 * MB and "未回放 2.1G" in item.summary and "最后回放的事务距今 84 秒" in item.summary
     assert "主库已落盘 − 本机已接收 545.0K" in item.summary
@@ -205,8 +212,10 @@ def test_not_enough_time_left_skips_the_log_sampling():
     runner = Runner(_primary_rows())
     skipped = []
     found = replication.observe(runner, {replication.PRIMARY_SCRIPT: pack.safe_run(runner, replication.PRIMARY_SCRIPT)},
-                                deadline=1.0, skipped=skipped, clock=lambda: 0.0)
-    assert [f["source"] for f in found] == [replication.LAG_SOURCE]
+                                deadline=0.4, skipped=skipped, clock=lambda: 0.0)
+    # 速度没测、写入大户也没来得及查:落后主要在回放段时照样记「卡在备机回放」,写明两样都没查
+    assert [f["source"] for f in found] == [replication.LAG_SOURCE, replication.STUCK_SOURCE]
+    assert replication.WRITER_UNCHECKED in found[1]["summary"]
     assert replication.POSITION_SCRIPT not in runner.calls and "日志生成速度没测" in skipped[0]
 
 

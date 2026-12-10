@@ -148,7 +148,7 @@ def _finding(m, f) -> str:
 
 
 def cut_fulltext(m, t) -> List[str]:
-    """Top SQL 表里被截断的前几条的全文(2026-12-01 v1.5.6,评测试跑发现:读的人别按截断的片段去猜语句)。"""
+    """Top SQL 表里被截断的前几条的全文(2026-12-01 v1.5.6,试跑发现:读的人别按截断的片段去猜语句)。"""
     return wdr_topsql.report_fulltext(t.rows, m.sql_texts or {}) if t.title == DIM_TOPSQL else []
 
 

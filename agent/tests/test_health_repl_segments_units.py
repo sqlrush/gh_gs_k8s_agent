@@ -25,7 +25,7 @@ _SCRIPTS = _ROOT / "skills" / "gaussdb-health" / "scripts"
 _REG = _ROOT / "scripts" / "registry"
 
 for _m in ("model", "thresholds", "util", "collectors", "report", "aggregate", "render", "wal", "walslots",
-           "replseg", "running_sql"):
+           "replseg", "running_sql", "replblock", "concurrency"):
     sys.modules.pop(_m, None)
 sys.path.insert(0, str(_SCRIPTS))
 sys.path.insert(0, str(_ROOT))
@@ -345,7 +345,9 @@ def test_standby_side_names_replay_as_the_stuck_segment():
     d = _repl([], sb=[_sb(gap=REP3, streaming="-1")], in_recovery="true")
     f = next(f for f in d.findings if f.code == "STANDBY_REPLAY_LAG")
     assert f.severity == model.Severity.WARN and f.value == "5.3G"
-    assert "max_standby_streaming_delay（本机 -1，即一直等）" in f.evidence and "报表类" in f.evidence
+    assert "max_standby_streaming_delay（本机 -1，即一直等）" in f.evidence
+    # 本机会话取不到(假 runner 没登记 health.long_xact):说未核实,不再一律指向报表查询(replblock.py)
+    assert "未核实" in f.evidence and "报表类" not in f.evidence
     assert d.headline.startswith("本节点为备库：已接收落盘到 5/10000000、已回放到 4/00000000，未回放 5.3G，卡在本机回放")
     assert "max_standby_streaming_delay=-1" in d.headline and "无下游备库" in d.headline
     assert d.rows == [], "备库侧不进「每行一个下游备库」的表(大盘按行数数备机)"

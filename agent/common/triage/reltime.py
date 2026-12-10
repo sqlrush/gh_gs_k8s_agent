@@ -3,7 +3,20 @@
 「大约 N 小时 M 分钟前」「N 分钟前」「半小时前」「一个多小时前」:以那一刻为中心前后各取 10 分钟
 (只说到「多少个多小时」的前后各 30 分钟),终点不晚于此刻。说的是还在持续的现象(「现在还慢」「N 分钟前开始变慢」
 且没说已恢复)时不取时段 —— 那是问此刻,时段模式会跳过此刻的会话采样。同一句里有两处相对说法时不猜。
-命令行的 --begin-time/--end-time 也可写 85m-ago 这类相对写法(和 health --from 同一套,common.timewin.parse_time)。
+命令行的 --begin-time/--end-time 也可写 <N>m-ago 这类相对写法,单位可从大到小组合(1h30m-ago;和 health --from 同一套,
+common.timewin.parse_time);写错时报错列出可用写法,并提示这两个参数可以不填、由问题原文换算(OMIT_HINT)。
+
+v1.6.2:「N 个半小时前」按 N 小时 30 分钟算(原先只认出后半截的「半小时」);「大约 A 前到 B 前」这种两头都是相对说法的
+时段直接取 [此刻 − 较远的一头, 此刻 − 较近的一头],不再因为一句里有两处相对说法而放弃。相对说法落在「上线 / 发布 /
+变更」这类变更事件的同一分句里、又没说已恢复时,它说的是变更时刻而不是故障时段(故障在此刻),不取时段。
+
+「昨天 / 今天 / 前天 HH:MM 到 HH:MM」(day_ranges / day_window):日期词和钟点之间可以夹「上午 / 下午 / 晚上 / 凌晨」这类
+时段词,「下午 3:08」这类 12 小时制按时段词换到 24 小时制(止点没写时段词时沿用起点的);一句里有几个日期词时,
+取紧挨着钟点区间的那个(「昨晚上线……今天 08:00 到 09:20 变慢」取「今天」),别的日期词不参与判断。
+
+「此刻」取库的钟点(local_now):容器本机钟按 common/dbclock 登录建档时测得的库钟偏移校正。容器钟与库钟对不齐时
+(容器时区不同、两边的钟有偏差或整体错开),「N 小时前」「<N>m-ago」才落在库的时间线上;
+两边一致时校正量为 0,结果与只用本机钟完全相同;档案里没有偏移时退回本机钟。
 """
 from __future__ import annotations
 
@@ -11,40 +24,90 @@ import datetime as dt
 import re
 from typing import Optional, Tuple
 
+from .. import dbclock
 from .. import timeline as tl
 from .. import timewin
 
 HALF = dt.timedelta(minutes=10)
 WIDE_HALF = dt.timedelta(minutes=30)
 FMT = "%Y-%m-%d %H:%M:%S"
+# --begin-time/--end-time 写错时接在报错后面:两个参数都不填时,首诊自己从问题原文换算所问时段(relative_window)
+OMIT_HINT = ("首诊的 --begin-time / --end-time 也可以都不填：问题原文里有「N 小时 M 分钟前」「昨天 HH:MM 到 HH:MM」"
+             "这类说法时，首诊自己换算成所问时段")
 _CN = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-_AGO = re.compile(
-    r"(?:(\d+|[一二两三四五六七八九十])\s*个?\s*(多)?\s*小时\s*(?:(\d+)\s*分(?:钟)?)?"
-    r"|(半)\s*个?\s*小时|(\d+)\s*分钟)\s*(?:之|以)?前"
-)
+_DUR = (r"(?:(\d+|[一二两三四五六七八九十])\s*个?\s*(多|半)?\s*小时\s*(?:(\d+)\s*分(?:钟)?)?"
+        r"|(半)\s*个?\s*小时|(\d+)\s*分钟)")
+_AGO = re.compile(_DUR + r"\s*(?:之|以)?前")
+_DUR_ONLY = re.compile(_DUR)
+_RANGE = re.compile(re.sub(r"\((?!\?)", "(?:", _DUR) + r"(?:\s*(?:之|以)?前)?\s*(?:到|至|[-~～—]+)\s*"
+                    + re.sub(r"\((?!\?)", "(?:", _DUR) + r"\s*(?:之|以)?前")
+_CHANGE_EVENT = re.compile(r"上线|发布|发版|变更|升级|部署|割接|回滚|改了|调整了")
+_CLAUSE_END = re.compile(r"[，。,；;！？!?\n]")
 _ONGOING = re.compile(r"一直到现在|至今仍|目前仍|现在(?:仍|还|依然)|直到现在|此刻仍|仍在")
 _STARTED = re.compile(r"^\s*(?:就)?开始")
 _RECOVERED = re.compile(r"好了|恢复|消失|结束|过去了|停了")
+DAY_WORDS = r"(昨晚|昨夜|昨天|昨日|前天|今天|今日)"
+_PERIOD = r"(凌晨|清晨|早上|早晨|上午|中午|下午|傍晚|晚上|晚间|夜里|夜间|半夜)?"
+_CLOCK = r"([01]?\d|2[0-3])[:：]([0-5]\d)(?:[:：]([0-5]\d))?"
+_DAY_RANGE = re.compile(DAY_WORDS + r"\s*" + _PERIOD + r"\s*" + _CLOCK + r"\s*(?:到|至|[-~～—])\s*" + _PERIOD
+                        + r"\s*" + _CLOCK + r"(?![\d:：])")
+_AFTERNOON = ("下午", "傍晚", "晚上", "晚间")      # 12 小时制写法在这些时段词后面要加 12
+_NOON_PM_MAX = 5                                   # 「中午 1:30」= 13:30;中午 6 点以后不这么写
+_DAYS_BACK = {"前天": 2}
 
 
 def _minutes(m: "re.Match[str]") -> Tuple[int, bool]:
-    hours, more, mins, half, only_mins = m.groups()
+    hours, extra, mins, half, only_mins = m.groups()[:5]
     if half:
         return 30, False
     if only_mins:
         return int(only_mins), False
     h = int(hours) if hours.isdigit() else _CN[hours]
-    return h * 60 + int(mins or 0), bool(more and not mins)
+    if extra == "半":
+        return h * 60 + 30, False
+    return h * 60 + int(mins or 0), bool(extra == "多" and not mins)
+
+
+def _span_minutes(text: str) -> int:
+    m = _DUR_ONLY.search(text)
+    return _minutes(m)[0] if m else 0
+
+
+def range_window(query: str, now: dt.datetime) -> Tuple[str, str]:
+    """「大约 A 前到 B 前」(两头都是相对此刻的说法)→ [此刻 − 较远的一头, 此刻 − 较近的一头];恰好一处才取。"""
+    found = list(_RANGE.finditer(query or ""))
+    if len(found) != 1:
+        return "", ""
+    head, _, tail = re.split(r"(到|至|[-~～—]+)", found[0].group(0), maxsplit=1)
+    far, near = sorted((_span_minutes(head), _span_minutes(tail)), reverse=True)
+    if near <= 0 and far <= 0:
+        return "", ""
+    begin, end = now - dt.timedelta(minutes=far), min(now - dt.timedelta(minutes=near), now)
+    return (begin.strftime(FMT), end.strftime(FMT)) if begin < end else ("", "")
+
+
+def _clause(text: str, start: int, end: int) -> str:
+    left = max((m.end() for m in _CLAUSE_END.finditer(text, 0, start)), default=0)
+    right = _CLAUSE_END.search(text, end)
+    return text[left:right.start() if right else len(text)]
+
+
+def _change_moment(text: str, m: "re.Match[str]") -> bool:
+    """相对说法说的是变更时刻(同一分句里有上线 / 发布 / 变更),且没说故障已恢复:故障在此刻,不取过去的时段。"""
+    return bool(_CHANGE_EVENT.search(_clause(text, m.start(), m.end()))) and not _RECOVERED.search(text)
 
 
 def ago_window(query: str, now: dt.datetime) -> Tuple[str, str]:
     """now 是数据库所在时区的此刻(不带时区)。认不出、说不准就返回 ("", "")。"""
     text = query or ""
+    ranged = range_window(text, now)
+    if ranged[0]:
+        return ranged
     found = list(_AGO.finditer(text))
     if len(found) != 1 or _ONGOING.search(text):
         return "", ""
     m = found[0]
-    if _STARTED.match(text[m.end():]) and not _RECOVERED.search(text):
+    if (_STARTED.match(text[m.end():]) and not _RECOVERED.search(text)) or _change_moment(text, m):
         return "", ""
     minutes, wide = _minutes(m)
     if minutes <= 0:
@@ -55,19 +118,65 @@ def ago_window(query: str, now: dt.datetime) -> Tuple[str, str]:
     return (begin.strftime(FMT), end.strftime(FMT)) if begin < end else ("", "")
 
 
+def day_ranges(query: str) -> list:
+    """题述里「日期词 [时段词] 钟点 到 [时段词] 钟点」的全部匹配(re.Match)。"""
+    return list(_DAY_RANGE.finditer(query or ""))
+
+
+def _hour24(period: Optional[str], hour: int) -> int:
+    if period in _AFTERNOON and hour < 12:
+        return hour + 12
+    if period == "中午" and 1 <= hour <= _NOON_PM_MAX:
+        return hour + 12
+    return hour
+
+
+def day_window(match: "re.Match[str]", now: dt.datetime) -> Tuple[str, str]:
+    """一处「日期词 钟点 到 钟点」→ 库所在日期上的 [起, 止];now 是库此刻(不带时区)。起不早于止时给 ("", "")。"""
+    label, p1, h1, m1, s1, p2, h2, m2, s2 = match.groups()
+    begin = dt.time(_hour24(p1, int(h1)), int(m1), int(s1 or 0))
+    end = dt.time(_hour24(p2 or p1, int(h2)), int(m2), int(s2 or 0))
+    if begin >= end:
+        return "", ""
+    date = now.date() - dt.timedelta(days=_DAYS_BACK.get(label, int(label.startswith("昨"))))
+    return str(dt.datetime.combine(date, begin)), str(dt.datetime.combine(date, end))
+
+
+def _container_now(zone: dt.tzinfo) -> dt.datetime:
+    return dt.datetime.now(zone)
+
+
+def _db_skew(here: dt.datetime) -> dt.timedelta:
+    """库钟比本机钟快多少:本次会话那台档案里的库钟偏移(库钟点 − 本机 UTC,含时区)减去库时区此刻的 UTC 偏移。
+    没有偏移时为 0(退回本机钟);库钟与本机钟一致时偏移正好等于时区偏移,同样为 0。"""
+    offset = dbclock.offset_for()
+    if offset is None:
+        return dt.timedelta(0)
+    return offset - (here.utcoffset() or dt.timedelta(0))
+
+
 def local_now(db_timezone: str, now: Optional[dt.datetime] = None) -> dt.datetime:
+    """数据库所在时区的此刻(不带时区)。给了 now 就按它算(调用方自带时钟,不再校正);
+    不给时取本机钟,再加上库钟与本机钟的差(_db_skew),即库此刻的钟点。"""
     zone = tl.resolve_tz(db_timezone)
-    return (now or dt.datetime.now(zone)).astimezone(zone).replace(tzinfo=None, microsecond=0)
+    if now is not None:
+        return now.astimezone(zone).replace(tzinfo=None, microsecond=0)
+    here = _container_now(zone)
+    return (here + _db_skew(here)).astimezone(zone).replace(tzinfo=None, microsecond=0)
 
 
 def absolute_times(begin: str, end: str, db_timezone: str,
                    now: Optional[dt.datetime] = None) -> Tuple[str, str]:
-    """--begin-time/--end-time 里的 85m-ago、now 换成数据库所在时区的绝对时间;其余写法原样返回。写错抛 ValueError。"""
+    """--begin-time/--end-time 里的 <N>m-ago、1h30m-ago、now 换成数据库所在时区的绝对时间;其余写法原样返回。
+    写错抛 ValueError:列出可用写法(timewin.parse_time),再提示可以都不填(OMIT_HINT)。"""
     def one(text: str, what: str) -> str:
         raw = (text or "").strip()
         if raw.lower() == "now":
             return local_now(db_timezone, now).strftime(FMT)
         if not raw.lower().endswith("-ago"):
             return text or ""
-        return timewin.parse_time(raw, what, local_now(db_timezone, now)).strftime(FMT)
+        try:
+            return timewin.parse_time(raw, what, local_now(db_timezone, now)).strftime(FMT)
+        except ValueError as exc:
+            raise ValueError("%s。%s" % (exc, OMIT_HINT)) from exc
     return one(begin, "--begin-time"), one(end, "--end-time")

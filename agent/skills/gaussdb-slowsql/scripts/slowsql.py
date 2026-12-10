@@ -6,7 +6,8 @@ dbe_perf.statement aggregates; slowest first. cpu_sec is captured (JSON) to
 expose the DB-time trap (slow-but-low-CPU = contention, not CPU-bound work).
 
 Usage:
-    slowsql.py -c <conn> [--threshold 1000] [--limit 20] [--format json]
+    slowsql.py -c <conn> [--threshold 1000] [--limit 20] [--from 'YYYY-MM-DD HH:MM'] [--to 'YYYY-MM-DD HH:MM']
+               [--format json]
 """
 from __future__ import annotations
 
@@ -36,7 +37,9 @@ for parent in _HERE.parents:
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import dbclock  # noqa: E402  —— 默认起点按库钟点往前推(登录时记下的偏移,不新增调用)
 from common import syssql  # noqa: E402
+from common import timewin  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、int("3704.0") 会抛异常。
 # 类型还原一律走这里，不用裸 int()/float()/bool()。
 from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
@@ -214,6 +217,51 @@ def rows_json(rows: list[StmtRow]) -> list[dict]:
     return [dict(r.__dict__, **syssql.plan_hint_fields(r.query)) for r in rows]
 
 
+# ---- 时段参数:与 gaussdb-lockwait / gaussdb-topsql 同名同格式(--from / --to)------------------------------------
+# --begin_time 是原来的名字,保留为 --from 的别名(老命令照跑)。白名单脚本 slowsql.slow_sql 只有起点参数(按语句的
+# last_updated 筛),取回的行是统计重置以来的累计值、没有逐次执行时间 —— --to 筛不了行:照常出榜,如实说明没用上。
+SPAN_FMT = "%Y-%m-%d %H:%M:%S"            # 白名单 DateTime 参数只认这一种
+SPAN_METAVAR = "'YYYY-MM-DD HH:MM'"
+DEFAULT_LOOKBACK_DAYS = 7
+TO_UNUSED_NOTE = ("慢 SQL 取自累计视图 dbe_perf.statement:只能筛出最近一次执行不早于 %s 的语句,每条的次数与耗时是"
+                  "统计重置以来的累计值,没有逐次执行时间,结束时间 %s 用不上(榜上的数可能含这之后的执行)。"
+                  "要看这段时间内的增量,用 gaussdb-topsql --from '%s' --to '%s'。")
+
+
+def resolve_span(from_text: str, to_text: str, now: Optional[datetime] = None) -> tuple[str, str]:
+    """(--from, --to) → (起点, 终点或空串),都是 SPAN_FMT。--from 不给 = DEFAULT_LOOKBACK_DAYS 天前。
+    格式不对、起点晚于终点抛 ValueError(调用方报错、退出码 2)。"""
+    if from_text:
+        begin = timewin.parse_time(from_text, "--from")
+    else:
+        begin = (now or datetime.now()) - timedelta(days=DEFAULT_LOOKBACK_DAYS)
+    end = timewin.parse_time(to_text, "--to") if to_text else None
+    if end is not None and begin > end:
+        if not from_text:
+            raise ValueError("--to %s 早于默认起点(%d 天前,%s);要看更早的时段,同时给 --from"
+                             % (end.strftime(SPAN_FMT), DEFAULT_LOOKBACK_DAYS, begin.strftime(SPAN_FMT)))
+        raise ValueError("开始时间 --from %s 晚于结束时间 --to %s" % (begin.strftime(SPAN_FMT), end.strftime(SPAN_FMT)))
+    return begin.strftime(SPAN_FMT), end.strftime(SPAN_FMT) if end is not None else ""
+
+
+def default_now(conn_name: str = "") -> datetime:
+    """不给 --from 时默认起点的「此刻」:按登录时记下的库钟点偏移推算数据库的钟点(common/dbclock,不新增调用)。
+    容器与数据库常不在同一时区,拿容器时钟往前推 N 天,起点会差出时区那几个小时。档案里没有偏移时退回本机时间。"""
+    instance = None
+    if conn_name:
+        try:
+            from common import config  # noqa: PLC0415
+            instance = config.resolve(conn_name)
+        except Exception:  # noqa: BLE001 —— 解析不了就按本次会话那台找档案,再不行退回本机时间
+            instance = None
+    return dbclock.db_now(instance)[0]
+
+
+def span_note(begin: str, end: str) -> str:
+    """给了 --to 时要说的一句(没给就空串)。"""
+    return TO_UNUSED_NOTE % (begin, end, begin, end) if end else ""
+
+
 def build_parser() -> argparse.ArgumentParser:
     """参数解析器单独拆出来，好让测试能直接检验它。
 
@@ -226,11 +274,14 @@ def build_parser() -> argparse.ArgumentParser:
                                  description="List statements slower than --threshold (avg ms)")
     ap.add_argument("-c", "--conn", default="", help="连接名（省略则用 gaussdb-login 建立的会话）")
     cli.add_session_arg(ap)
-    seven_days_ago = datetime.now() - timedelta(days=7)
-    begin_time_str = seven_days_ago.strftime('%Y-%m-%d %H:%M:%S')
     ap.add_argument("--threshold", type=int, default=1000, help="avg elapsed threshold (ms)")
     ap.add_argument("--limit", type=int, default=20, help="max rows")
-    ap.add_argument("--begin_time", type=str, default=begin_time_str, help="execution begin time")
+    ap.add_argument("--from", "--begin_time", dest="from_", default="", metavar=SPAN_METAVAR,
+                    help="起点(数据库所在时区,可带秒):只列最近一次执行不早于它的语句;不给 = %d 天前。"
+                         "--begin_time 是旧名字,同一个参数" % DEFAULT_LOOKBACK_DAYS)
+    ap.add_argument("--to", default="", metavar=SPAN_METAVAR,
+                    help="终点(与 gaussdb-topsql 同名);累计视图没有逐次执行时间,筛不了,输出里会写明。"
+                         "要某段时间内的增量用 gaussdb-topsql --from/--to")
     # 不用 type=bool：那就是 bool(str)，非空字符串一律为真，于是
     # `--export false` 反而打开了导出。与 bool("f") 是同一个坑。
     ap.add_argument("--export", action="store_true",
@@ -243,39 +294,50 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _emit(args, rows: list[StmtRow], screening: "syssql.Screening", fallback: str, span: str) -> None:
+    """出榜与榜后的说明。span = --to 没用上的那一句(没给 --to 是空串),单独一行,要转告用户。"""
+    note = ";".join(n for n in (fallback, screening.note()) if n)
+    # 2026-12-01 v1.5.5(现场反馈第 2 项):被排除的审计日志查询合计耗时大时,末尾那行之外单独一句(要转告用户)
+    audit = screening.audit_note()
+    if args.format == "json":
+        print(json.dumps(rows_json(rows), ensure_ascii=False, indent=2))   # stdout 仍是行列表,每行只加字段
+        tail = [n for n in (note, span, audit) if n]
+        if tail:
+            # 2026-12-01 v1.5.5(N5):说明要排在榜单之后。stdout 接到管道时有缓冲、stderr 没有,
+            # 不先冲掉 stdout,合并输出里这句会跑到 JSON 前面去(现场看到的「放在榜首」就是这样来的)。
+            sys.stdout.flush()
+            print("\n".join(tail), file=sys.stderr)
+    elif screening.all_excluded():
+        print("## Slow SQL\n\n%s。\n" % screening.all_excluded_text(
+            args.limit + syssql.SCREEN_MARGIN, "平均耗时超过 %d ms 的" % args.threshold))
+        # 榜是空的,「另有 N 条系统 SQL 未列入」那句不再重复;走了退路的说明、时段那句、审计那一句照样要有
+        for line in (fallback, span, audit):
+            if line:
+                print("> %s\n" % line)
+    else:
+        print(stmt_table("Slow SQL", rows), end="")
+        tail = [line for line in (note, span, audit) if line]
+        if tail:                  # 一句一个引用块:排除口径(不转述)与时段、审计那几句(要转述)分开
+            print("\n" + "\n".join("> %s\n" % line for line in tail))
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    cli.apply_session_arg(args)
+    cli.apply_session_arg(args)                             # 先选中会话:默认起点要按那台实例的库钟点推
+    try:                                                    # 时间写错不连库,退出码 2(与连接配置错同一档)
+        begin, end = resolve_span(args.from_, args.to, None if args.from_ else default_now(args.conn))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     try:
         runner = access.for_conn(args.conn, timeout=args.timeout)
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
-        rows, screening, fallback = slow_sql_report(runner, args.threshold, args.limit, args.begin_time,
+        rows, screening, fallback = slow_sql_report(runner, args.threshold, args.limit, begin,
                                                      args.export, args.include_system)
-        note = ";".join(n for n in (fallback, screening.note()) if n)
-        # 2026-12-01 v1.5.5(现场反馈第 2 项):被排除的审计日志查询合计耗时大时,末尾那行之外单独一句(要转告用户)
-        audit = screening.audit_note()
-        if args.format == "json":
-            print(json.dumps(rows_json(rows), ensure_ascii=False, indent=2))   # stdout 仍是行列表,每行只加字段
-            if note or audit:
-                # 2026-12-01 v1.5.5(N5):说明要排在榜单之后。stdout 接到管道时有缓冲、stderr 没有,
-                # 不先冲掉 stdout,合并输出里这句会跑到 JSON 前面去(现场看到的「放在榜首」就是这样来的)。
-                sys.stdout.flush()
-                print("\n".join(n for n in (note, audit) if n), file=sys.stderr)
-        elif screening.all_excluded():
-            print("## Slow SQL\n\n%s。\n" % screening.all_excluded_text(
-                args.limit + syssql.SCREEN_MARGIN, "平均耗时超过 %d ms 的" % args.threshold))
-            # 榜是空的,「另有 N 条系统 SQL 未列入」那句不再重复;走了退路的说明、审计那一句照样要有
-            for line in (fallback, audit):
-                if line:
-                    print("> %s\n" % line)
-        else:
-            print(stmt_table("Slow SQL", rows), end="")
-            tail = [line for line in (note, audit) if line]
-            if tail:                  # 一句一个引用块:排除口径(不转述)与审计那一句(要转述)分开
-                print("\n" + "\n".join("> %s\n" % line for line in tail))
+        _emit(args, rows, screening, fallback, span_note(begin, end))
         return 0
     except (ValueError, KeyError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)

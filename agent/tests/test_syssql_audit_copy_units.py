@@ -229,8 +229,9 @@ def test_topsql_tail_and_archive_carry_the_audit_sentence(monkeypatch, capsys, t
     monkeypatch.setattr(topsql.common.config, "resolved_name", lambda c: "x")
     assert topsql.main(["-c", "x", "--limit", "2"]) == 0
     out = capsys.readouterr().out
-    # 按耗时取前 2 条:走过 UPDATE(300)、审计(299,排除)、SELECT(100)就够了,COPY 没走到
-    assert out.index("> 另有 1 条系统 SQL 未列入(合计 299 秒)") < out.index("> 其中审计日志查询(pg_query_audit)")
+    # 按耗时取前 2 条:UPDATE(300)、SELECT(100)上榜;Top SQL 榜满后把取到的其余行也数完(1.6.1 r2 count_all),
+    # 审计(299)与排在后面的 COPY(50)都算进「另有 N 条」,条数不随 --limit 变
+    assert out.index("> 取到的前 4 条里另有 2 条系统 SQL 未列入(合计 349 秒)") < out.index("> 其中审计日志查询(pg_query_audit)")
     saved = [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.rglob("*.json")]
     audits = [d["system_sql"]["audit"] for d in saved if isinstance(d, dict) and d.get("system_sql")]
     assert audits and audits[0]["note"].startswith("其中审计日志查询") and audits[0]["count"] == 1

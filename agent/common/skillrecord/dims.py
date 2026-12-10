@@ -12,7 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
-from .base import RowScope, Scope, TableSpec, finding_item, footer_item, headline_item, is_blank, rows_of, table_items
+from .base import (RowScope, Scope, TableSpec, finding_item, footer_item, headline_item, is_blank, is_rollup, rows_of,
+                   table_items)
 
 FALLBACK_ROW_LIMIT = 10
 
@@ -45,10 +46,10 @@ def _dim_items(dim: Mapping[str, Any], rules: DimsRules) -> List[Dict[str, Any]]
 
 
 def _candidates(dim: Mapping[str, Any], rules: DimsRules) -> List[str]:
-    """发现里可能点到的对象:同一维度表对象列的值。"""
+    """发现里可能点到的对象:同一维度表对象列的值(表尾「其余 N 个…」合计行不是对象,不算)。"""
     spec = rules.spec_of(dim)
     keys = spec.keys or ((spec.kv_object,) if spec.kv_object else ())
-    return [str(r.get(k)) for r in rows_of(dim) for k in keys if not is_blank(r.get(k))]
+    return [str(r.get(k)) for r in rows_of(dim) if not is_rollup(r, keys) for k in keys if not is_blank(r.get(k))]
 
 
 def _finding_items(payload: Mapping[str, Any], rules: DimsRules) -> List[Dict[str, Any]]:

@@ -50,10 +50,10 @@ def test_only_whitelisted_read_only_commands_are_accepted():
     cmd = skillrec.parse_command(["gaussdb-memanalyze", "history", "--around", "60m-ago"], SUPPORTED)
     assert cmd.skill == "gaussdb-memanalyze" and cmd.label == "gaussdb-memanalyze history"
     assert skillrec.parse_command(["gaussdb-health", "--include", "conn"], SUPPORTED).label == "gaussdb-health"
-    for bad, why in [(["gaussdb-sqltune", "x"], "不能用 record"), (["gaussdb-memanalyze", "watch"], "只放行子命令"),
+    for bad, why in [(["gaussdb-sqltune", "x"], "暂不支持 record"), (["gaussdb-memanalyze", "watch"], "只放行子命令"),
                      (["gaussdb-health", "-c", "other"], "自己补"), (["gaussdb-health", "--format=markdown"], "自己补"),
                      (["gaussdb-topsql", "--live-sample", "60s"], "不放行"), ([], "要跟"),
-                     (["gaussdb-wdr", "collect"], "不能用 record")]:          # 白名单里有、但还没有转换规则
+                     (["gaussdb-wdr", "collect"], "暂不支持 record")]:        # 白名单里有、但还没有转换规则
         with pytest.raises(skillrec.RecordUsageError, match=why):
             skillrec.parse_command(bad, SUPPORTED)
 

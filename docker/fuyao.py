@@ -4,7 +4,9 @@
   1. 已在运行且口令探活通过 → 直接返回(幂等,网关可以重试);
   2. 删掉模板里撑磁盘用的占位文件(平台按镜像大小定磁盘,见设计文档 §2);
   3. 沙箱令牌写进只有 root 可读的文件;跑 opencode 的 agent 用户读不到它;
-  4. 向状态服务取得本人目录的独占(上一台沙箱的标记要过期才能接管,最多等 60 秒)→ 载入状态 → 拉知识库;
+  4. 向状态服务取得本人目录的独占(上一台沙箱的标记要过期才能接管,最多等 60 秒)→ 载入状态 → 知识库:
+     导入环境照旧在这里拉(重启时是合并,要有完整可写的副本);诊断环境**不等**(v1.6.1),交给后台同步首轮去拉
+     (新沙箱取状态服务按版本缓存的全量包),拉完之前知识库技能说「知识库同步中」—— 启动耗时与知识库大小无关;
   5. 用虚拟机里的 systemd 起三个服务(envd 会等子进程结束,后台服务不能用 &):
      gsdb-credrelay(root)  credproxy.sock + 模型端口,加令牌转给集群凭据代理服务;
      gsdb-statesync(root)  每 30 秒续独占、每 60 秒回写、诊断环境拉知识库 / 导入环境发布知识库
@@ -245,11 +247,14 @@ def start(env: Mapping[str, str] = os.environ) -> int:
             n = rs.load(client, ME, owner=(uid, gid))
             log("已载入本人状态(%d 个文件)" % n)
         # 导入环境重启时这一步是「合并」:不盖掉、不吞掉本地还没发布出去的改动(remotesync.kb_pull → kbsync)
-        kb = rs.kb_pull(client, KB, KB_STATE, writable_by=(uid, gid) if kind == "kb-import" else None)
+        kb = rs.kb_pull(client, KB, KB_STATE, writable_by=(uid, gid)) if kind == "kb-import" else None
     except rs.StateError as exc:
         log("载入失败:%s" % exc)
         return 4
-    _note_start_pull(kind, kb)
+    if kb is None:
+        _note_kb_deferred(kind)
+    else:
+        _note_start_pull(kind, kb)
     for name in ("home", "config", "cache", "oc"):
         d = os.path.join(DATA, name)
         os.makedirs(d, exist_ok=True)
@@ -273,6 +278,19 @@ def start(env: Mapping[str, str] = os.environ) -> int:
 
 
 # -- 后台同步 -----------------------------------------------------------------------------------------
+
+def _note_kb_deferred(kind: str) -> None:
+    """诊断环境:知识库不在启动时拉(v1.6.1)。这台虚拟机还没拉成过(没有同步记录)就在状态文件里记下「首轮同步中」,
+    知识库技能据此如实说「知识库同步中」;启动器重跑(已经拉过)时不改状态。后台同步起来后第一拍就拉。"""
+    status = syncstatus.Status(kind, log=log)
+    status.resume()
+    if "server" in rs._read_json(KB_STATE):
+        log("知识库:本机已有副本,照常由后台同步增量更新")
+    else:
+        status.kb_waiting()
+        log("知识库交给后台同步首轮拉取,不等它(拉完之前知识库技能说「知识库同步中」)")
+    status.write()
+
 
 def _note_start_pull(kind: str, kb: Mapping[str, object]) -> None:
     """启动时那次拉取(导入环境重启时是合并)的结果:记日志、写状态文件(后台同步接着往里写)。"""
@@ -399,12 +417,19 @@ class _Loop:
 
     def _kb(self) -> None:
         if self.kind != "kb-import":
+            t0 = time.monotonic()
             out = rs.kb_pull(self.client, KB, KB_STATE)
             self.status.kb_done("pull", out)
-            if out.get("fetched") or out.get("removed") or out.get("failed"):
+            failed = (";%d 个文件没写成,下一轮再试:%s" % (out["failed"], "; ".join(out.get("errors") or []))
+                      if out.get("failed") else "")
+            if out.get("full_error"):
+                log("知识库全量包没取成(%s),这一轮已按清单拉取" % out["full_error"])
+            if out.get("full"):                      # 首轮:取全量包(cache = 状态服务缓存的,live = 现压的)再补齐
+                log("知识库首轮同步完成:v%s,%d 个文件(全量包 %s),用时 %.1f 秒%s" % (
+                    out.get("version"), out.get("fetched", 0), out["full"], time.monotonic() - t0, failed))
+            elif out.get("fetched") or out.get("removed") or out.get("failed"):
                 log("知识库已同步到 v%s(新取 %d、删除 %d%s)" % (out.get("version"), out.get("fetched", 0), out.get("removed", 0),
-                                                       ";%d 个文件没写成,下一轮再试:%s" % (out["failed"], "; ".join(out.get("errors") or []))
-                                                       if out.get("failed") else ""))
+                                                       failed))
             return
         out = rs.kb_publish(self.client, KB, KB_STATE, owner=self.owner)
         self.status.kb_done("publish", out)

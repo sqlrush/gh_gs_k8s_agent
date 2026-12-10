@@ -108,9 +108,11 @@ def test_the_elapsed_leader_spent_on_io_is_recorded_for_contrast(tmp_path):
     _, result = _triage(tmp_path)
     (item,) = [ev for ev in result.evidence if ev.source == cpu_rank.CONTRAST_SOURCE]
     assert item.objects == () and item.value == 93.0
-    assert item.summary == ("按累计耗时排第一的语句 3082736410 累计耗时 115418.0 秒，其中数据 IO 107338.7 秒（占 93.0%）、"
-                            "CPU 8079.3 秒（占 7.0%）；此刻 3 次会话采样里它有 21 个次在执行，其中 18 个次在等磁盘读写；"
-                            "CPU 头号语句是 1137702461")
+    assert item.summary == ("按累计耗时排第一的语句 3082736410 累计耗时 115418.0 秒，其中数据 IO 107338.7 秒、"
+                            "CPU 8079.3 秒（分别占它自身累计耗时的 93.0% / 7.0%）；"
+                            "此刻 3 次会话采样里它有 21 个次在执行，其中 18 个次在等磁盘读写；"
+                            "在 CPU 上运行的前台会话共 27 个次，它占 3 个次（11.1%）：停掉它，此刻的 CPU 最多省下约这一份"
+                            "（按会话采样计）；CPU 头号语句是 1137702461")
     (cause,) = result.candidate_causes
     assert item.id in cause["evidence_ids"]              # 对照随候选进写作素材,回答「停掉它行不行」要用
 
@@ -135,7 +137,7 @@ def test_the_cpu_candidate_offers_throttling_and_passes_the_gate(tmp_path):
     checked = prepare_submission(ledger, sample)
     assert checked.result.ok, checked.result.violations
     brief = render_writing_brief(ledger, checked)
-    assert "其中数据 IO 107338.7 秒（占 93.0%）" in brief and "实施方式=需人工执行" in brief
+    assert "分别占它自身累计耗时的 93.0% / 7.0%" in brief and "实施方式=需人工执行" in brief
 
 
 def test_too_few_sessions_on_cpu_give_no_attribution(tmp_path):
@@ -150,7 +152,9 @@ def test_other_questions_keep_the_elapsed_ranking(tmp_path):
     assert all(values.get("order") != cpu_rank.CPU_ORDER for _, values in runner.calls)
     top = next(ev for ev in result.evidence if ev.source == "triage.top_sql")
     assert top.objects == (REPORT["unique_sql_id"],) and top.metric == "sql_total_ms"
-    assert not any(ev.source in (cpu_rank.CONTRAST_SOURCE, cpu_rank.SESSION_SOURCE) for ev in result.evidence)
+    assert not any(ev.source == cpu_rank.CONTRAST_SOURCE for ev in result.evidence)
+    # r2:「变慢」类问法也做会话归属,但只用首轮那一次采样(test_triage_slow_sessions_units.py)
+    assert all("此刻 1 次会话采样里" in ev.summary for ev in result.evidence if ev.source == cpu_rank.SESSION_SOURCE)
 
 
 def test_an_old_whitelist_without_cpu_time_falls_back_to_elapsed(tmp_path):
@@ -182,7 +186,7 @@ def test_cpu_ranking_shares_are_cpu_shares():
 
 def test_the_cpu_candidate_and_its_plan_branch_are_one_direction(tmp_path):
     _, result = _triage(tmp_path)
-    assert result.compound.leads == ("SQL SQL " + FRESH_ID,) and not result.compound.extended
+    assert result.compound.leads == ("SQL " + FRESH_ID,) and not result.compound.extended   # 对象已带方向前缀,不重复
 
 
 def test_the_contrasted_statement_is_not_also_listed_as_off_limits(tmp_path):
@@ -215,3 +219,15 @@ def test_with_a_window_comparison_a_cpu_question_ranks_by_cpu_inside_the_window(
     assert [i.sql_id for i in elapsed][:2] == ["4100000001", "4100000002"] and elapsed[0].cpu_ms is None
     assert pack._window_cpu_text(by_cpu[0]) == "；故障窗口内 CPU 380000.0 ms（数据 IO 5000.0 ms）"
     assert pack._window_cpu_text(elapsed[0]) == ""
+
+
+def test_contrast_gives_the_statements_share_of_sessions_on_cpu():
+    """被排除的头号语句:给出它在「在 CPU 上的前台会话个次」里的份额,停掉它最多省下约这一份(r2)。"""
+    series = [SNAPSHOT, SNAPSHOT]
+    (fields,) = cpu_rank.contrast(ROWS, HOT["unique_sql_id"], series)
+    on_cpu = [r for rows in series for r in cpu_rank._on_cpu(rows)]
+    mine = sum(cpu_rank._sid(r) == REPORT["unique_sql_id"] for r in on_cpu)
+    assert mine == 2 and len(on_cpu) > mine
+    assert ("在 CPU 上运行的前台会话共 %d 个次，它占 2 个次（%.1f%%）：停掉它，此刻的 CPU 最多省下约这一份"
+            % (len(on_cpu), 200.0 / len(on_cpu))) in fields["summary"]
+    assert "在 CPU 上运行的前台会话" not in cpu_rank.contrast(ROWS, HOT["unique_sql_id"], [[]])[0]["summary"]

@@ -30,7 +30,7 @@ def _minutes(start: dt.datetime, n: int, spike=None):
 
 class _Runner:
     def __init__(self, spike="09:05"):
-        snaps = [(101 + k, "2026-03-01 %02d:01:00" % (6 + k)) for k in range(5)]
+        snaps = [(101 + k, "2026-03-01 %02d:03:00" % (6 + k)) for k in range(5)]
         self.data = {
             "topsql.top_sql": [dict(unique_sql_id="42", calls=900, avg_ms=2, total_sec=1.8, query="select 1 from app.t")],
             "health.live_counters": [{"item": "now", "value": "2026-03-01 10:30:00"},
@@ -65,7 +65,9 @@ def test_window_mode_records_what_the_window_left_behind(tmp_path):
     assert by_source[winprobe.TASK_MEMORY].metric == winprobe.METRIC_PEAK_NEAR       # 题述是内存类
     top = by_source["triage.top_sql"]
     assert not top.confirmed and "不对应所问时段" in top.summary                       # P6
-    assert result.stop_decision.reason == assessment.WINDOW_FACTS_GAP
+    # 有带对象的实测异常:停止原因写明只能给潜在根因(与模板一致),不再是笼统的 WINDOW_FACTS_GAP(r2)
+    assert result.stop_decision.reason == potential.gap_reason(result.evidence)
+    assert "只能指向潜在根因" in result.stop_decision.reason and "app-a" in result.stop_decision.reason
     assert [ev.id for ev in result.evidence] == ["E%d" % i for i in range(1, len(result.evidence) + 1)]
 
 
@@ -85,6 +87,7 @@ def test_window_without_an_anomaly_stays_inconclusive(tmp_path):
     result = _triage(tmp_path, _Runner(spike=None), begin_time=BEGIN, end_time=END)
     active = next(ev for ev in result.evidence if ev.source == winprobe.TASK_ACTIVE)
     assert active.metric == winprobe.METRIC_ACTIVE_PEAK
+    assert result.stop_decision.reason == assessment.WINDOW_FACTS_GAP                 # 没有落点:原写法
     assert summary.build_judgment_template(result)["status"] == "inconclusive"
 
 
@@ -137,3 +140,18 @@ def test_compact_template_in_triage_output_is_submittable(tmp_path):
     ids = {ev.source: ev.id for ev in result.evidence}
     for source in winprobe.SOURCES:                                   # 模板引用的实测在首诊输出里看得到原文
         assert "[%s]" % ids[source] in stdout
+    assert "只能指向潜在根因" in stdout and "不足以将报告的现象" not in stdout     # 停止原因与模板一致(r2)
+    assert summary.stdout_budget(result) > summary.MAX_SUMMARY_BYTES     # 引用的支撑实测各加一段预算
+    facts = [line for line in stdout.splitlines() if line.startswith("- [")]
+    assert facts[0].startswith("- [%s]" % ids[winprobe.TASK_ACTIVE])     # 模板引用的实测排最前,裁剪时不先丢
+
+
+def test_cited_facts_survive_trimming_with_real_length_paths(tmp_path):
+    """真实部署的技能路径、台账路径都很长:模板引用的实测原文照样都在首诊输出里(r2)。"""
+    result = _triage(tmp_path, _Runner(), begin_time=BEGIN, end_time=END)
+    ledger = "/home/u/" + "x" * 60 + "/gsdb_home/evidence/10.0.0.1__db/20260301-090000-0123456789ab.json"
+    script = "/data/config/opencode/skills/gaussdb-diagnose/scripts/diagnose.py"
+    stdout = summary.render_triage_stdout(result, ledger, session_handle="s" * 12, script_path=script)
+    assert len(stdout.encode("utf-8")) <= summary.stdout_budget(result)
+    for eid in potential.cited(result.evidence):
+        assert "- [%s]" % eid in stdout

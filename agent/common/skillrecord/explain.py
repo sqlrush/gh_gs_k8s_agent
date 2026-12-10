@@ -1,0 +1,233 @@
+"""gaussdb-explain 的 --format json → 台账条目(sqltune 复用这里的计划解析与风险提示转换)。
+
+一条语句的执行计划记这几样:
+- 计划性质(common/plankind 的那句话,原样)与根节点的估算总代价、估算行数;计划带 actual 时再记根节点实际耗时与行数;
+- 计划风险提示逐条(技能的 warn / info 按 common.finding 的级别记 2 / 1,不改级);
+- --pid 时该会话当前语句的 query_start 与已运行秒数(技能按数据库钟点算的);
+- SQL 历史里的那份计划(history 段)单独一组,口径是那次执行的开始时刻,耗时 / 返回行数取自来源原文;
+- 附注(技能的 notes,最多 NOTE_LIMIT 条;带地址的不记)。
+时间口径按计划性质写:现做的 EXPLAIN 写「此刻」(--pid 时 ts 取技能给的数据库此刻),SQL 历史里的写那次执行的时刻。
+数字都是计划文本 / JSON 里的原值,不换算、不推断。对象:计划节点上的表(「on <表>」)优先,其次 sql_id(从来源认出)、
+「会话 N」(--pid),都没有写「实例」;语句文本只进摘要。逐行明细:计划节点(--dims 计划节点)。
+归一化文本取不到计划时记一条「未取到计划」(技能的指路原文),不当成没问题。
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from .. import plankind
+from .base import (INSTANCE, RecordError, Scope, TableSpec, full_ts, is_blank, item, looks_like_address, mentioned,
+                   object_metric, table_items, truncate)
+
+SKILL = "gaussdb-explain"
+CATEGORY_PLAN = "执行计划"
+CATEGORY_HISTORY = "执行计划（SQL 历史）"
+CATEGORY_RISK = "计划风险"
+CATEGORY_NODES = "计划节点"
+CATEGORY_SESSION = "会话运行"
+KIND_METRIC = "计划性质"
+NOTE_METRIC = "附注"
+NO_PLAN_METRIC = "未取到计划"
+NOTE_LIMIT = 3
+NODE_LIMIT = 10
+SEVERITY = {"info": 1, "notice": 1, "warn": 2, "warning": 2, "crit": 3, "critical": 3}
+NOW_LABELS = {
+    plankind.ESTIMATE_NOW: "此刻（现做的 EXPLAIN 估算，未执行）",
+    plankind.ACTUAL_NOW: "此刻（现做的 EXPLAIN ANALYZE，实际执行了一次）",
+    plankind.RUNTIME_NOW: "此刻（会话的运行态计划）",
+}
+NO_PLAN_SCOPE = Scope("此刻（没有做 EXPLAIN）")
+
+_COST_RE = re.compile(r"\(cost=(?P<startup>[\d.]+)\.\.(?P<total>[\d.]+) rows=(?P<rows>\d+) width=(?P<width>\d+)\)")
+_ACTUAL_RE = re.compile(r"\(actual time=(?P<first>[\d.]+)\.\.(?P<last>[\d.]+) rows=(?P<rows>\d+) loops=(?P<loops>\d+)\)")
+_REL_RE = re.compile(r"\bon\s+((?:\"?[\w$]+\"?\.)?\"?[\w$]+\"?)")
+_OP_SPLIT = re.compile(r"\s+(?:on|using)\s+")
+_SQL_ID_RE = re.compile(r"sql_id=(-?\d+)")
+_HISTORY_AT_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)\S*\s*那次执行")
+_SOURCE_METRICS = ((re.compile(r"(?<!累计)耗时 ([\d.]+) ms"), "耗时(ms)"),
+                   (re.compile(r"数据库累计耗时 ([\d.]+) ms"), "数据库累计耗时(ms)"),
+                   (re.compile(r"返回 (\d+) 行"), "返回行数"),
+                   (re.compile(r"语句级顺序扫描 (\d+) 行"), "语句级顺序扫描行数"),
+                   (re.compile(r"语句级随机扫描 (\d+) 行"), "语句级随机扫描行数"))
+
+
+def note(category: str, metric: str, value: Any, objects: Sequence[str], scope: Scope, source: str = SKILL,
+         extra: str = "", severity: int = 0) -> Dict[str, Any]:
+    named = [str(o) for o in objects if str(o).strip() and str(o) != INSTANCE]      # 点名了具体对象就不再写「实例」
+    objs = list(dict.fromkeys(named)) or [INSTANCE]
+    summary = "%s，%s：%s = %s%s" % (scope.label, category, object_metric(objs, metric), value, extra)
+    return item(source, category, metric, value, objs, scope, summary, severity=severity)
+
+
+def table_named(text: str, tables: Sequence[str]) -> str:
+    """文字里点到的表:先认全名(schema.table),再认表名;对应唯一一张已知表时写全名。"""
+    for name in tables:
+        if mentioned(text, [name]) or mentioned(text, [name.split(".")[-1]]):
+            return name
+    return ""
+
+
+def relation(line: str, tables: Sequence[str] = ()) -> str:
+    """计划节点「on <表>」里的表;表名不带 schema、已知表里恰有一张同名时补成全名。"""
+    m = _REL_RE.search(str(line or ""))
+    if not m:
+        return ""
+    name = m.group(1).replace('"', "")
+    full = [t for t in tables if "." not in name and t.split(".")[-1] == name]
+    return full[0] if len(full) == 1 else name
+
+
+def plan_nodes(plan: Any, tables: Sequence[str] = ()) -> List[Dict[str, Any]]:
+    """带 (cost=…) 的计划节点:算子、表、估算与实际(有 actual 时)。认不出格式的行跳过,不猜。"""
+    out = []
+    for raw in str(plan or "").splitlines():
+        cost = _COST_RE.search(raw)
+        if not cost:
+            continue
+        head = raw[:cost.start()].strip()
+        head = head[2:].strip() if head.startswith("->") else head
+        actual = _ACTUAL_RE.search(raw)
+        out.append({"op": _OP_SPLIT.split(head)[0].strip(), "rel": relation(head, tables),
+                    "cost": cost.groupdict(), "actual": actual.groupdict() if actual else {}})
+    return out
+
+
+def plan_items(plan: Any, objects: Sequence[str], scope: Scope, source: str = SKILL,
+               category: str = CATEGORY_PLAN) -> List[Dict[str, Any]]:
+    nodes = plan_nodes(plan)
+    if not nodes:
+        return []
+    root = nodes[0]
+    pairs = (("根节点估算总代价", root["cost"]["total"]), ("根节点估算行数", root["cost"]["rows"]),
+             ("根节点实际耗时(ms)", root["actual"].get("last")), ("根节点实际行数", root["actual"].get("rows")))
+    extra = "（根节点 %s）" % truncate(root["op"], 40)
+    return [note(category, m, v, objects, scope, source, extra) for m, v in pairs if not is_blank(v)]
+
+
+def node_items(plan: Any, scope: Scope, source: str = SKILL, tables: Sequence[str] = (),
+               category: str = CATEGORY_NODES) -> List[Dict[str, Any]]:
+    """计划节点逐行明细(--dims 计划节点):对象是节点上的表,没有表的写算子名。"""
+    headers = ["对象", "算子", "估算行数", "实际行数", "loops", "实际耗时(ms)"]
+    rows = [[n["rel"] or n["op"], n["op"], n["cost"]["rows"], n["actual"].get("rows"), n["actual"].get("loops"),
+             n["actual"].get("last")] for n in plan_nodes(plan, tables)]
+    dim = {"dimension": category, "headers": headers, "rows": rows}
+    return table_items(dim, TableSpec(keys=("对象",), qualifiers=("算子",), limit=NODE_LIMIT), scope, source)
+
+
+def severity_of(raw: Any) -> int:
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return raw
+    return SEVERITY.get(str(raw or "").strip().lower(), 0)
+
+
+def risk_items(findings: Any, objects: Sequence[str], scope: Scope, source: str = SKILL,
+               tables: Sequence[str] = ()) -> List[Dict[str, Any]]:
+    """计划风险提示(kind / severity / detail / advice)逐条;对象先取提示里的表,再带上语句的对象。"""
+    out = []
+    for f in findings if isinstance(findings, list) else []:
+        metric = str(f.get("kind") or f.get("code") or "").strip() if isinstance(f, Mapping) else ""
+        if not metric:
+            continue
+        detail = str(f.get("detail") or "").strip()
+        rel = relation(detail, tables) or table_named(detail, tables)
+        objs = ([rel] if rel else []) + [o for o in objects if o not in (INSTANCE, rel)]
+        extra = "（建议：%s）" % truncate(f["advice"]) if not is_blank(f.get("advice")) else ""
+        out.append(note(CATEGORY_RISK, metric, truncate(detail) or metric, objs, scope, source, extra,
+                        severity_of(f.get("severity"))))
+    return out
+
+
+def history_scope(source: Any) -> Scope:
+    m = _HISTORY_AT_RE.search(str(source or ""))
+    if not m:
+        return Scope("SQL 历史里记下的那次执行（当时的实际计划，时刻未给出）")
+    return Scope("SQL 历史里 %s 那次执行（当时的实际计划）" % m.group(1), ts=full_ts(m.group(1)))
+
+
+def source_items(source: Any, objects: Sequence[str], scope: Scope, category: str,
+                 skill: str = SKILL) -> List[Dict[str, Any]]:
+    """SQL 历史来源原文里写的那次执行的耗时 / 返回行数 / 扫描行数(原值)。"""
+    text = str(source or "")
+    return [note(category, metric, m.group(1), objects, scope, skill)
+            for pattern, metric in _SOURCE_METRICS for m in [pattern.search(text)] if m]
+
+
+def plan_block(plan: Any, kind_text: str, source: Any, objects: Sequence[str], scope: Scope, category: str,
+               sql: Any = "", skill: str = SKILL) -> List[Dict[str, Any]]:
+    src = "" if looks_like_address(source) else truncate(source)
+    bits = (["来源：%s" % src] if src else []) + (["语句：%s" % truncate(sql, 60)] if not is_blank(sql) else [])
+    extra = "（%s）" % "；".join(bits) if bits else ""
+    head = [note(category, KIND_METRIC, kind_text, objects, scope, skill, extra)] if kind_text else []
+    return head + plan_items(plan, objects, scope, skill, category) + source_items(source, objects, scope, category, skill)
+
+
+def subject(source: Any, session: Optional[Mapping[str, Any]] = None) -> List[str]:
+    m = _SQL_ID_RE.search(str(source or ""))
+    out = [m.group(1)] if m else []
+    if session and not is_blank(session.get("pid")):
+        out.append("会话 %s" % session["pid"])
+    return out or [INSTANCE]
+
+
+def _scope(kind: str, source: Any, session: Mapping[str, Any]) -> Scope:
+    if kind == plankind.ACTUAL_HISTORY:
+        return history_scope(source)
+    at = full_ts(str(session.get("db_now") or "")[:19])
+    label = NOW_LABELS.get(kind, "此刻（EXPLAIN）")
+    return Scope(label[:-1] + "，数据库时间 %s）" % at, ts=at) if at else Scope(label)
+
+
+def _session_items(session: Mapping[str, Any], scope: Scope) -> List[Dict[str, Any]]:
+    if is_blank(session.get("pid")):
+        return []
+    who = ["会话 %s" % session["pid"]]
+    out = []
+    if not is_blank(session.get("query_start")):
+        out.append(note(CATEGORY_SESSION, "当前语句开始时刻(query_start)", session["query_start"], who, scope))
+    if session.get("running_seconds") is not None:
+        why = "；".join(str(session[k]) for k in ("running_text", "running_note") if not is_blank(session.get(k)))
+        out.append(note(CATEGORY_SESSION, "当前语句已运行秒数", session["running_seconds"], who, scope,
+                        extra="（%s）" % why if why else ""))
+    return out
+
+
+def _history_items(hist: Any) -> List[Dict[str, Any]]:
+    if not isinstance(hist, Mapping) or not str(hist.get("plan") or "").strip():
+        return []
+    scope, objects = history_scope(hist.get("source")), subject(hist.get("source"))
+    kind_text = hist.get("plan_kind_text") or plankind.TEXT[plankind.ACTUAL_HISTORY]
+    return (plan_block(hist["plan"], kind_text, hist.get("source"), objects, scope, CATEGORY_HISTORY, hist.get("sql"))
+            + node_items(hist["plan"], scope, category=CATEGORY_NODES + "（SQL 历史）"))
+
+
+def note_items(notes: Any, objects: Sequence[str], scope: Scope, category: str = CATEGORY_PLAN,
+               skill: str = SKILL) -> List[Dict[str, Any]]:
+    kept = [n for n in (notes if isinstance(notes, (list, tuple)) else [])
+            if not is_blank(n) and not looks_like_address(n)][:NOTE_LIMIT]
+    # 技能的附注(口径交代、做不到什么)不是读数:只作背景
+    return [dict(note(category, NOTE_METRIC, truncate(n, 120), objects, scope, skill), confirmed=False) for n in kept]
+
+
+def _no_plan_items(payload: Mapping[str, Any], objects: Sequence[str]) -> List[Dict[str, Any]]:
+    hint = payload.get("hint") or (("改用 %s" % payload["next_skill"]) if payload.get("next_skill") else "计划为空")
+    return [note(CATEGORY_PLAN, NO_PLAN_METRIC, truncate(hint, 120), objects, NO_PLAN_SCOPE)]
+
+
+def convert(payload: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    if not isinstance(payload, Mapping) or "plan" not in payload or "source" not in payload:
+        raise RecordError("gaussdb-explain 的输出缺 plan / source,不是 --format json 的形状")
+    session = payload["session"] if isinstance(payload.get("session"), Mapping) else {}
+    objects = subject(payload.get("source"), session)
+    plan = str(payload.get("plan") or "")
+    if not plan.strip():
+        return _no_plan_items(payload, objects) + note_items(payload.get("notes"), objects, NO_PLAN_SCOPE)
+    kind = str(payload.get("plan_kind") or plankind.of_explain(bool(payload.get("analyzed"))))
+    scope = _scope(kind, payload.get("source"), session)
+    kind_text = payload.get("plan_kind_text") or plankind.TEXT.get(kind, "")
+    return (plan_block(plan, kind_text, payload.get("source"), objects, scope, CATEGORY_PLAN, payload.get("sql"))
+            + risk_items(payload.get("findings"), objects, scope)
+            + _session_items(session, scope) + _history_items(payload.get("history"))
+            + note_items(payload.get("notes"), objects, scope) + node_items(plan, scope))

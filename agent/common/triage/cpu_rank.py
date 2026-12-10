@@ -25,7 +25,7 @@ from .. import syssql
 from ..grmp.safe_call import safe_run
 from . import running_sql
 from .dispatch import _extract_sql_objects
-from .sql_delta import is_maintenance_sql
+from .sql_delta import is_maintenance_sql, is_txn_control
 
 TOP_SQL_SCRIPT = "topsql.top_sql"
 TASK = "topsql.top_sql_cpu"
@@ -52,8 +52,18 @@ _NEGATED = re.compile(r"(?:不是|并非)\s*(?:cpu|处理器)|(?:与|跟|和)\s*
                       r"|(?:cpu|处理器)\s*(?:使用率|利用率|占用率?)?\s*(?:并?不高|不忙|正常|很低|偏低|没满|没有?打满|不算高)", re.I)
 
 
+# 「变慢」类问法(v1.6.2):不点名 CPU 时也看此刻在 CPU 上的会话是否集中在一条语句,但只用首轮那一次采样、不补采,
+# 不多调中间件、不加耗时。只认整体变慢的说法;「卡住」「超时」多半是在等(锁、提交),不在此列。
+_SLOW = re.compile(r"变慢|越来越慢|慢了|很慢|明显慢|都慢|特别慢|慢得", re.I)
+
+
 def relevant(question: str) -> bool:
     return bool(_QUESTION.search(_NEGATED.sub("", question or "")))
+
+
+def slow_question(question: str) -> bool:
+    """问的是整体变慢、没点名 CPU 的问法(只用首轮会话采样做归属)。"""
+    return bool(_SLOW.search(question or "")) and not relevant(question)
 
 
 def task(runner: Any) -> Callable[[], Any]:
@@ -78,7 +88,9 @@ def complete(rows: Sequence[Mapping[str, Any]]) -> Tuple[Mapping[str, Any], ...]
 
 
 def _business(rows: Sequence[Mapping[str, Any]]):
-    return [r for r in rows if not is_maintenance_sql(str(r.get("query") or ""))]
+    """去掉运维语句与事务控制(COMMIT 等,慢提交除外)。"""
+    return [r for r in rows if not is_maintenance_sql(str(r.get("query") or ""))
+            and not is_txn_control(str(r.get("query") or ""), _sec(r, "avg_ms"), _sec(r, "calls"))]
 
 
 # ---------------------------------------------------------------- 此刻的 CPU 归属(会话采样)
@@ -111,9 +123,14 @@ def _brief(query: str) -> str:
     return query[:QUERY_BRIEF_CHARS] + "…" if len(query) > QUERY_BRIEF_CHARS else query
 
 
-def session_evidence(series: Sequence[Sequence[Mapping[str, Any]]]) -> Tuple[Dict[str, Any], ...]:
-    """在 CPU 上的会话集中在一条语句时,返回它的证据字段(objects 首项是语句号)。"""
-    on_cpu = [row for rows in series for row in _on_cpu(rows)]
+def session_evidence(series: Sequence[Sequence[Mapping[str, Any]]],
+                     exclude: Optional[Callable[[Mapping[str, Any]], bool]] = None) -> Tuple[Dict[str, Any], ...]:
+    """在 CPU 上的会话集中在一条语句时,返回它的证据字段(objects 首项是语句号)。
+    exclude(v1.6.2):拼常量那一拨(session_mix.cohort_filter)每个会话一条语句,不计入分母 —— 它已单列候选,
+    算进来会把真正集中的那条语句的占比摊薄到门槛以下。"""
+    every = [row for rows in series for row in _on_cpu(rows)]
+    on_cpu = [row for row in every if not (exclude and exclude(row))]
+    skipped = len(every) - len(on_cpu)
     counts = Counter(_sid(r) for r in on_cpu)
     if len(on_cpu) < MIN_ON_CPU or not counts:
         return ()
@@ -123,9 +140,10 @@ def session_evidence(series: Sequence[Sequence[Mapping[str, Any]]]) -> Tuple[Dic
         return ()
     row = next(r for r in on_cpu if _sid(r) == sid)
     who = " / ".join(str(row.get(k)) for k in ("app_name", "usename") if str(row.get(k) or "").strip())
-    summary = ("此刻 %d 次会话采样里，在 CPU 上运行（没有等待事件）的前台会话共 %d 个次，其中 %d 个次（%.1f%%）在执行语句 %s%s，"
-               "CPU 耗时集中在这条语句；语句 %s") % (len(series), len(on_cpu), hits, share, sid,
-                                              "（%s）" % who if who else "", _brief(row.get("query_sample")))
+    summary = ("此刻 %d 次会话采样里，在 CPU 上运行（没有等待事件）的前台会话共 %d 个次%s，其中 %d 个次（%.1f%%）在执行语句 %s%s，"
+               "CPU 耗时集中在这条语句；语句 %s") % (
+        len(series), len(on_cpu), "（另有 %d 个次是拼常量的那一拨，已单列，不计入）" % skipped if skipped else "",
+        hits, share, sid, "（%s）" % who if who else "", _brief(row.get("query_sample")))
     apps = tuple(dict.fromkeys(str(row.get(k)) for k in ("app_name", "usename") if str(row.get(k) or "").strip()))
     return ({"source": SESSION_SOURCE, "category": "sql", "metric": SESSION_METRIC, "value": share,
              "contribution_pct": share, "summary": summary,
@@ -133,9 +151,17 @@ def session_evidence(series: Sequence[Sequence[Mapping[str, Any]]]) -> Tuple[Dic
 
 
 def _sampled_io(series: Sequence[Sequence[Mapping[str, Any]]], sid: str) -> str:
+    """它在同一批会话采样里的执行与等待;再给它在「在 CPU 上的前台会话个次」里的份额 —— 停掉它此刻最多省下的 CPU
+    (按采样计),排除它时写成「占比小、不是主要来源」而不是「完全不占」。"""
     rows = [r for rows in series for r in rows if _sid(r) == sid and r.get("state") == "active"]
     io = sum(running_sql.wait_class(r) == "io" for r in rows)
-    return "；此刻 %d 次会话采样里它有 %d 个次在执行，其中 %d 个次在等磁盘读写" % (len(series), len(rows), io) if rows else ""
+    text = "；此刻 %d 次会话采样里它有 %d 个次在执行，其中 %d 个次在等磁盘读写" % (len(series), len(rows), io) if rows else ""
+    on_cpu = [r for rows in series for r in _on_cpu(rows)]
+    if not on_cpu:
+        return text
+    mine = sum(_sid(r) == sid for r in on_cpu)
+    return text + ("；在 CPU 上运行的前台会话共 %d 个次，它占 %d 个次（%.1f%%）：停掉它，此刻的 CPU 最多省下约这一份"
+                   "（按会话采样计）" % (len(on_cpu), mine, mine * 100.0 / len(on_cpu)))
 
 
 def contrast(elapsed_rows: Sequence[Mapping[str, Any]], leader: str,
@@ -152,8 +178,10 @@ def contrast(elapsed_rows: Sequence[Mapping[str, Any]], leader: str,
     io_pct, cpu_pct = round(io / total * 100, 1), round(cpu / total * 100, 1)
     if io_pct < IO_DOMINANT_PCT:
         return ()
-    summary = ("按累计耗时排第一的语句 %s 累计耗时 %.1f 秒，其中数据 IO %.1f 秒（占 %.1f%%）、CPU %.1f 秒（占 %.1f%%）%s；"
-               "CPU 头号语句是 %s") % (sid, total, io, io_pct, cpu, cpu_pct, _sampled_io(series, sid), leader)
+    # 两个百分比是它自身累计耗时里 IO / CPU 的比例,不是实例 CPU 的份额(那个在 _sampled_io 里按采样另给)
+    summary = ("按累计耗时排第一的语句 %s 累计耗时 %.1f 秒，其中数据 IO %.1f 秒、CPU %.1f 秒"
+               "（分别占它自身累计耗时的 %.1f%% / %.1f%%）%s；CPU 头号语句是 %s") % (
+        sid, total, io, cpu, io_pct, cpu_pct, _sampled_io(series, sid), leader)
     # 不挂对象:对照只作 CPU 候选的背景随它进写作素材,不能当任何候选(包括它自己那条语句)的确证条件。
     return ({"source": CONTRAST_SOURCE, "category": "sql", "metric": CONTRAST_METRIC, "value": io_pct,
              "summary": summary},)

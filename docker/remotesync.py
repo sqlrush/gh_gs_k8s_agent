@@ -347,10 +347,71 @@ def finish(client: Client, local_root: str, release: bool = False) -> dict:
 
 
 # -- 知识库:实现在 kbsync.py(2026-12-02 拆出);这里留同名入口,启动器与旧调用方不用改 -------------------------
+# 诊断环境新沙箱的首轮(v1.6.1):启动器不再等它,交给后台同步;一个请求取整份(状态服务按知识库版本缓存的全量包,
+# 200 台同时进来也只压一遍),再按清单补齐打包之后的变化(缓存旧了也拿到最新的)。导入环境不走这条路,照旧。
+
+KB_FULL_PATH, KB_FULL_META, HDR_KB_FULL = "/v1/kb/full", "kb-full.json", "X-Gsdb-Kb-Full"   # 与 statesvc 一致
+
 
 def kb_pull(client: Client, kb_dir: str, state_path: str, writable_by: Optional[Tuple[int, int]] = None) -> dict:
+    """诊断环境(writable_by 不给):还没有同步记录 → 先取全量包再补齐(结果带 full:cache / live);之后增量。
+    全量包没取成(中途断了、包坏了)→ 这一轮照旧按清单拉(结果带 full_error),不让一个坏掉的缓存包卡住首轮。
+    导入环境:照旧(kbsync.kb_pull,第一次整份按清单拉,之后合并)。"""
     import kbsync
+    if writable_by is None and "server" not in _read_json(state_path):
+        try:
+            first = kb_pull_full(client, kb_dir, state_path)
+        except StateError as exc:
+            out = kbsync.kb_pull(client, kb_dir, state_path)
+            return dict(out, full_error=exc.brief or str(exc))
+        if first is not None:
+            return _kb_catch_up(client, kb_dir, state_path, first)
     return kbsync.kb_pull(client, kb_dir, state_path, writable_by=writable_by)
+
+
+def kb_pull_full(client: Client, kb_dir: str, state_path: str) -> Optional[dict]:
+    """一个请求取整份知识库(只读副本),同步记录按包里的清单写(只记真写成了的文件)。
+    状态服务还是老版本(没有这个接口,404)→ None,调用方照旧按清单拉。"""
+    os.makedirs(kb_dir, mode=0o755, exist_ok=True)
+    errors: List[str] = []
+    conn, resp = client._open("GET", KB_FULL_PATH)
+    try:
+        if resp.status == 404:
+            return None
+        if resp.status != 200:
+            raise StateError("状态服务取知识库全量包回了 %d" % resp.status, brief="状态服务返回 %d" % resp.status)
+        how = resp.getheader(HDR_KB_FULL) or "live"
+        kfd = fdtree.open_root(kb_dir)
+        try:
+            res = treetar.unpack(resp, kfd, allowed_top=lambda t: t != KB_DOCSETS, max_file=MAX_FILE, max_total=1 << 40,
+                                 file_mode=0o644, dir_mode=0o755,
+                                 on_error=lambda name, exc: errors.append("%s:%s" % (name, exc.strerror or exc)))
+        except (tarfile.TarError, treetar.TarRejected, EOFError, OSError, http.client.HTTPException) as exc:
+            raise StateError("知识库全量包没收全:%s" % exc, brief="从状态服务取文件时中断") from exc
+        finally:
+            os.close(kfd)
+    finally:
+        conn.close()
+    meta = res.meta.get(KB_FULL_META)
+    files = meta.get("files") if isinstance(meta, dict) else None
+    if not isinstance(files, dict):
+        raise StateError("知识库全量包里没有清单", brief="状态服务给的知识库包不完整")
+    record = {rel: m for rel, m in files.items() if rel in res.written}      # 没写成的不记:补齐那一步、下一轮再取
+    version, published_at = meta.get("version", 0), meta.get("published_at")
+    _write_json(state_path, {"version": version, "server": record, "published_at": published_at})
+    return {"version": version, "fetched": len(res.written), "removed": 0, "failed": len(files) - len(record),
+            "errors": errors[:5], "published_at": published_at, "full": how}
+
+
+def _kb_catch_up(client: Client, kb_dir: str, state_path: str, first: dict) -> dict:
+    """全量包之后按清单补一次(打包之后又发布了、没写成的文件)。补齐出错不算这一轮失败:整份已经到了,下一轮再补。"""
+    import kbsync
+    try:
+        rest = kbsync.kb_pull(client, kb_dir, state_path)
+    except StateError as exc:
+        return dict(first, errors=(first["errors"] + ["打包之后的变化没补上,下一轮再补:%s" % (exc.brief or exc)])[:5])
+    return dict(rest, fetched=first["fetched"] + int(rest.get("fetched") or 0), full=first["full"],
+                errors=(first["errors"] + list(rest.get("errors") or []))[:5])
 
 
 def kb_publish(client: Client, kb_dir: str, state_path: str, owner: Optional[Tuple[int, int]] = None,

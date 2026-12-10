@@ -33,7 +33,14 @@ class _Runner:
             {"unique_sql_id": "777", "query": "INSERT INTO app.docs VALUES (?, ?)", "calls": "2000",
              "rows_written": "2000", "total_sec": "3.1"}]
 
+    overview = [{"in_recovery": "f"}]      # 主库;备库的用例改成 "t",判不出角色的用例改成异常
+
     def run(self, script, values=None):
+        self.calls = getattr(self, "calls", []) + [script]
+        if script == "health.overview":
+            if isinstance(self.overview, Exception):
+                raise self.overview
+            return self.overview
         if script == "health.xlog_position":
             return [self.pos.pop(0)]
         if script == "health.table_writes":
@@ -95,13 +102,35 @@ def test_unlocated_source_is_said_plainly():
 
 
 def test_standby_is_not_an_error():
+    """判不出角色(概览取不到)时照旧调用,按报错文本兜底。"""
     class _Standby(_Runner):
+        overview = QueryError("超时")
+
         def run(self, script, values=None):
             if script == "health.xlog_position":
                 raise QueryError("ERROR: recovery is in progress")
             return super().run(script, values)
     d = wal.collect_wal(_Standby(), TH, 10)
     assert not d.available and "备机" in d.note
+
+
+def test_a_known_standby_is_not_asked_for_xlog_at_all():
+    """v1.6.1 r2:事先按 in_recovery 判断 —— 备库上不调必然报错的 xlog_position / table_writes,照实写「备库不适用」,
+    不是降级的维度(回放冒烟原来每次记一条中间件调用失败)。"""
+    r = _Runner()
+    r.overview = [{"in_recovery": "t", "cache_hit_pct": "99"}]
+    d = wal.collect_wal(r, TH, 10)
+    assert r.calls == ["health.overview"]
+    assert d.available and d.findings == [] and d.headline.startswith("备库不适用")
+    assert "在主库上看" in d.headline and d.raw == {"not_applicable": "standby"}
+
+
+def test_unknown_or_unreadable_role_still_measures_on_a_primary():
+    for overview in ([], [{"in_recovery": None}], [{"in_recovery": "maybe"}]):
+        r = _Runner()
+        r.overview = overview
+        d = wal.collect_wal(r, TH, 10)
+        assert d.available and d.rows[0][0] == "xlog" and "health.xlog_position" in r.calls, overview
 
 
 def test_long_running_writer_is_named_when_table_counters_lag():

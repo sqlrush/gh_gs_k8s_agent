@@ -6,6 +6,7 @@
 和执行历史里真实计划的前后对比(## Plan Changes)。下一步的正文只有 common/proc_next_steps.py 一份,两个技能共用。
 """
 import contextlib
+import dataclasses
 import importlib
 import json
 import os
@@ -19,6 +20,7 @@ import pytest
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 
+from common import change_hints as ch  # noqa: E402
 from common import output_split  # noqa: E402
 from common import proc_next_steps as nxt  # noqa: E402
 from tools import inject_notentry as ie  # noqa: E402
@@ -87,9 +89,23 @@ def test_steps_find_the_statements_then_read_their_trend_and_plan_changes():
 def test_markdown_says_why_and_reminds_the_session_only_when_unknown():
     md = nxt.markdown("abc123")
     assert md.startswith("\n**" + nxt.TITLE)
-    assert "不要只凭源码结构或此刻的估算计划下结论" in md and "api 模式" not in md
+    assert "不要只凭源码结构或估算计划下结论" in md and "api 模式" not in md
+    # 计划变化对上新建索引时:先改语句,删索引只是退路,要写谁在用、会退回多少、需业务方同意并人工执行
+    assert nxt.INDEX_RULE in md
+    assert all(k in nxt.INDEX_RULE for k in ("先改这条语句", "退路", "谁在用", "会退回多少", "人工执行"))
     assert all(s.cmd in md for s in nxt.steps("abc123"))
     assert "api 模式每条命令加 `--session <句柄>`" in nxt.markdown("")
+
+
+
+def test_index_rule_marks_the_main_fix_manual_and_says_how_to_find_who_uses_the_index():
+    """主处置(先改语句)也要标需人工执行;谁在用、会退回多少给可核实的查法,没查到写待核实,不写「多半是别的业务」。"""
+    for rule in (nxt.INDEX_RULE, nxt.INDEX_RULE_BRIEF):
+        main = rule[:rule.index("退路")]
+        assert "先改这条语句" in main and "需人工执行(开发 / DBA 走变更)" in main, rule
+        assert "多半" not in rule and "待核实" in rule and "首列" in rule and "## Trend" in rule
+    assert ch.WHO_USES in nxt.INDEX_RULE and ch.UNVERIFIED in nxt.INDEX_RULE
+    assert "Index Scan using" in nxt.INDEX_RULE and "## Execution Plan" in nxt.INDEX_RULE
 
 
 @pytest.mark.parametrize("step", nxt.steps(""), ids=lambda s: _CMD.match(s.cmd).group(2))
@@ -116,12 +132,41 @@ def test_report_puts_the_next_step_inside_runtime_attribution(skill):
     assert nxt.TITLE in report(_evidence(m)), "不传 session 的老调用照样带下一步"
 
 
+
+def test_report_lists_the_source_with_line_numbers(skill):
+    """源码清单带行号(与结构发现、语句统计的源码行同一口径),模型引用行号时不用自己数。"""
+    m, report, _ = skill
+    out = report(_evidence(m, "BEGIN\n  UPDATE app.t SET v = 1;\nEND"))
+    src = out[out.index("## Procedure Source"):out.index("## Structural Findings")]
+    assert m.proc_runtime_md.LINE_NO_NOTE in src
+    assert "1 | BEGIN\n2 |   UPDATE app.t SET v = 1;\n3 | END" in src
+
+
 def test_json_carries_the_commands(skill):
     m, _, to_json = skill
     data = to_json(_evidence(m), session="abc123")
     data = json.loads(data) if isinstance(data, str) else data
     assert [s["cmd"] for s in data["runtime_next_steps"]] == [s.cmd for s in nxt.steps("abc123")]
     assert data["runtime_note"] == m._RUNTIME_NOTE
+
+
+def test_reports_show_the_runtime_clues_before_the_next_step(skill):
+    """两个技能都把此刻在执行这个过程的会话、过程里语句的累计耗时放进 ## Runtime Attribution(common/proc_runtime.py),
+    不再说「需运维开启嵌套语句统计;当前按纯静态分析」。"""
+    from common import proc_runtime as pr
+    m, report, to_json = skill
+    call = pr.RunningCall(pid="11", sessionid="901", user="u", app="a", state="active", call_sec=600, xact_sec=1,
+                          wait="", blocked_by="", args="(1)")
+    stmt = pr.StmtStat(line=2, sql_id="200", calls="5", total_sec="9.5", avg_ms="1900", query="UPDATE app.t SET a = $1")
+    rt = pr.Runtime(calls=(call,), sessions_ok=True, stmts=(stmt,), statements_ok=True, statements_scanned=300)
+    pe = dataclasses.replace(_evidence(m), runtime=rt)
+    out = report(pe, session="abc123")
+    section = out[out.index("## Runtime Attribution"):out.index("## Key Parameters")]
+    assert section.index("### 此刻在执行这个过程的会话(1 个)") < section.index(nxt.TITLE)
+    assert "| 2 | 200 |" in section and "track_stmt_stat_level" not in out and "纯静态分析" not in out
+    data = to_json(pe, session="abc123")
+    data = json.loads(data) if isinstance(data, str) else data
+    assert data["runtime"]["running_calls"][0]["pid"] == "11" and data["runtime"]["statements"][0]["sql_id"] == "200"
 
 
 def test_procinfo_keeps_the_proctune_handoff(procinfo):
@@ -154,6 +199,8 @@ def test_proctune_summary_keeps_the_next_step_even_when_the_source_is_long(proct
     assert "已按摘要上限精简" in out, "这份源码要足够长,才测得到截断"
     assert all(s.cmd in out for s in nxt.steps(""))
     assert out.count(nxt.TITLE) == 1
+    assert nxt.INDEX_RULE_BRIEF in out, "删新索引只当退路的规则也在摘要里"
+    assert "## Structural Findings" in out or "## Procedure Source" in out, "下一步之后还留得下报告正文的开头"
 
 
 @pytest.mark.parametrize("name", sorted(_SKILLS))
@@ -163,3 +210,6 @@ def test_skill_md_gives_the_same_commands(name):
     for s in nxt.steps(""):
         assert s.cmd.replace("$GSDB_SKILLS_DIR", "{baseDir}/..") in text, s.cmd
     assert "## Plan Changes" in text and "## Trend" in text
+    # 运行时线索与输出同口径;删新索引只当退路(PRC-1 回放:模型把删新索引当首选、没写退回代价)
+    assert "此刻在执行这个过程的会话" in text and "算在一起" in text and "track_stmt_stat_level" not in text
+    assert "先改这条语句" in text and "只能当退路" in text and "会退回多少" in text and "人工执行" in text

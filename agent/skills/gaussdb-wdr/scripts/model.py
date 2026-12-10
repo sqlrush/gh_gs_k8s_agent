@@ -153,6 +153,9 @@ class Options:
     cpu_time_us: int = 0
     wait_total_us: int = 0
     window_s: int = 0           # 窗口墙钟秒数,算平均并发活跃会话用
+    #   time_model —— Load Profile 取的时间模型(wdr_timemodel.TimeModel,含上一窗口);
+    #   Top SQL 拿它判断 DB time 的上升来自谁(wdr_culprit)。None = 没取到
+    time_model: object = None
     #   temp_bytes / stmt_spill_kb / spill_champ —— 库级溢出与语句级落盘,收尾时把溢出那条发现
     #   归到语句上(见 collectors._attribute_spill)。spill_champ = (sql_id, spill_kb, 是否在显示的前 N 名里)
     temp_bytes: int = 0

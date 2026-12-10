@@ -45,6 +45,9 @@ class Thresholds:
     trend_flat_pct: float = 10.0        # peak growth below this -> flat, no verdict
     trend_fallback_pct: float = 30.0    # drop from peak above this -> spike
     trend_leak_critical_pct: float = 100.0   # doubled over the window -> CRITICAL
+    # 百分比不大但绝对增速不小(1.6.2):平均每分钟涨这么多 MB,且这么大比例的采样间隔在涨 -> rising
+    trend_rise_mb_per_min: float = 100.0
+    trend_rise_steady_ratio: float = 0.8
 
 
 def default_thresholds() -> Thresholds:

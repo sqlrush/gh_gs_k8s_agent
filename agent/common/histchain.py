@@ -24,12 +24,16 @@ gs_asp 一个样本都没有，直到 11:25 内存写满才落表）。时段碰
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cached_property
 from math import isfinite
 from typing import Dict, List, Optional, Tuple
 
+from common import histpattern as hp
 from common.finding import Finding, Severity
+from common.reentry_guard import STOP_HEAD, stop_steps
 from common.grmp.values import as_int, is_null
 
 PAIRS_SCRIPT = "lockwait.hist_pairs"
@@ -42,7 +46,10 @@ TS_FMT = "%Y-%m-%d %H:%M:%S"
 MAX_CHAINS = 50                # 链的条数上限(防止病态数据把输出撑爆)
 # 阻塞对要**取全**再连链:只取前 20 对时,被截掉的那一对会把链从中间断开,断点被当成「根」——
 # 2026-10-22 实测第二轮:5560(fl:K1/wait0,自己也在等)被报成根。展示条数另由 --limit 控制。
-FETCH_LIMIT = 500
+# v1.6.2:500 → 2000。等待者轮换排队(应用超时重试)时阻塞对远多于会话数,只取 500 对会把链从中间截断,
+# 截断处还在等锁的会话被当成根(中间件结果集上限 10000 行)。
+FETCH_LIMIT = 2000
+BFS_BUDGET = 20000             # 每个链头往上找根时最多展开的阻塞对数(防病态数据拖慢)
 IDLE_XACT = "idle in transaction"
 # 根会话在时段内一次也没被采到:ASP 只采活跃会话(含 idle in transaction),纯空闲的不采。
 # 实测 openGauss 5.0.3:advisory 锁链的根 5185 拿着会话级 advisory 锁、事务已结束,采样里没有它
@@ -124,20 +131,59 @@ class HistReport:
     chains: Tuple[Chain, ...] = ()
     truncated: bool = False     # 阻塞对取满了 FETCH_LIMIT,链可能不全
 
+    @cached_property
+    def _by_sid(self) -> Dict[int, Session]:
+        out: Dict[int, Session] = {}
+        for s in self.sessions:
+            out.setdefault(s.sessionid, s)
+        return out
+
     def session(self, sid: int) -> Optional[Session]:
-        return next((s for s in self.sessions if s.sessionid == sid), None)
+        return self._by_sid.get(sid)
+
+    @cached_property
+    def _blocked(self) -> Dict[int, int]:
+        return blocked_by_root(self.chains, self.pairs)
 
     def blocked(self) -> Dict[int, int]:
         """根 → 挡住的会话数,在全部阻塞对上数(不受链条数上限影响)。"""
-        return blocked_by_root(self.chains, self.pairs)
+        return dict(self._blocked)
 
-    @property
+    @cached_property
+    def mutual_keys(self):
+        """轮流互等的会话对集合(histpattern.mutual_keys)。"""
+        return hp.mutual_keys(self.pairs)
+
+    @cached_property
+    def mutual(self) -> tuple:
+        """轮流互等的会话对(histpattern.mutual_groups):(A, B, A 等 B 次数, B 等 A 次数, 首次, 末次)。"""
+        return hp.mutual_groups(self.pairs) if self.mutual_keys else ()
+
+    @cached_property
     def roots(self) -> Tuple[int, ...]:
+        """链的根,按直接或间接挡住的会话数从多到少。阻塞对被截断时,最后一次采到时自己也在等锁的会话不算根
+        (它在等谁的那几对被截掉了),见 waiting_roots。"""
         seen: List[int] = []
         for c in self.chains:
-            if c.path[-1] not in seen:
+            if c.path[-1] not in seen and c.path[-1] not in self.waiting_roots:
                 seen.append(c.path[-1])
-        return tuple(seen)
+        blocked = self.blocked()
+        return tuple(sorted(seen, key=lambda r: -blocked.get(r, 0)))
+
+    @cached_property
+    def waiting_roots(self) -> Tuple[int, ...]:
+        """阻塞对取满上限(truncated)时,走到头的会话最后一次采到时自己也在等锁(等待事件是阻塞对里出现过的锁等待):
+        它在等谁的那几对多半被截掉了,不是真正的根。没截断时为空。"""
+        if not self.truncated:
+            return ()
+        lock_events = {p.event for p in self.pairs if p.event}
+        out: List[int] = []
+        for c in self.chains:
+            r = c.path[-1]
+            s = self.session(r)
+            if s and s.state == "active" and s.last_event in lock_events and r not in out:
+                out.append(r)
+        return tuple(out)
 
     @property
     def gaps(self) -> Tuple[Gap, ...]:
@@ -206,18 +252,28 @@ def _overlap(a: Pair, b: Pair) -> bool:
     return a.first <= b.last and b.first <= a.last
 
 
-def _walk(cur: Pair, by_waiter: Dict[int, List[Pair]], seen: Tuple[int, ...]) -> List[Tuple[Pair, ...]]:
-    """从一对出发顺着「阻塞者也在等别人(且时间重叠)」往上走,返回所有走到头的路径。遇环停下。"""
-    nxt = [p for p in by_waiter.get(cur.holder, ()) if _overlap(cur, p) and p.holder not in seen]
-    if not nxt:
-        return [(cur,)]
-    out: List[Tuple[Pair, ...]] = []
-    for p in nxt:
-        for tail in _walk(p, by_waiter, seen + (p.holder,)):
-            out.append((cur,) + tail)
-            if len(out) >= MAX_CHAINS:
-                return out
-    return out
+def _root_path(head: Pair, by_waiter: Dict[int, List[Pair]]) -> Optional[Tuple[Pair, ...]]:
+    """从链头那一对出发,沿「阻塞者自己也在等别人(且时间重叠)」广度优先往上走,到第一个不再等任何人的阻塞者
+    (根)为止,返回最短的那条路径。
+
+    走不到根返回 None:阻塞对首尾相接成环(等待者轮换排队时相邻的对会接成环)时,环上的会话自己也在等,
+    不是根 —— v1.6.2 之前遇环就停,把停下处那个还在等的会话当成根,于是列出十几个「各挡住 299」的假根,
+    真正不再等任何人的根反倒夹在中间。"""
+    queue = deque([(head,)])
+    seen = {head}
+    while queue and len(seen) <= BFS_BUDGET:
+        path = queue.popleft()
+        cur = path[-1]
+        nxt = [p for p in by_waiter.get(cur.holder, ()) if _overlap(cur, p)]
+        if not nxt:
+            return path
+        on_path = {e.waiter for e in path}
+        for p in nxt:
+            if p in seen or p.holder in on_path:
+                continue
+            seen.add(p)
+            queue.append(path + (p,))
+    return None
 
 
 def _as_chain(edges: Tuple[Pair, ...], step_s: Optional[float]) -> Chain:
@@ -235,16 +291,26 @@ def _contains(big: Tuple[int, ...], small: Tuple[int, ...]) -> bool:
     return any(big[i:i + n] == small for i in range(len(big) - n + 1))
 
 
+def chain_pairs(pairs: Tuple[Pair, ...]) -> Tuple[Pair, ...]:
+    """连链用的阻塞对:去掉轮流互等的会话对(两个方向都采到、时间交错;见 histpattern),它们没有固定的根。"""
+    keys = hp.mutual_keys(pairs)
+    return tuple(p for p in pairs if not hp.is_mutual(p, keys))
+
+
 def build_chains(pairs: Tuple[Pair, ...], step_s: Optional[float]) -> Tuple[Chain, ...]:
-    """链头 = 只在等、不挡别人的会话(时段内);从它往上走到根。去掉被更长的链包含的。"""
+    """链头 = 只在等、不挡别人的会话(时段内);从它往上走到根(不再等任何人的阻塞者)。去掉被更长的链包含的。
+    轮流互等的会话对不连链(另列,见 histpattern);走不到根的链头(全在环里)不出链。"""
+    pairs = chain_pairs(pairs)
     holders = {p.holder for p in pairs}
     by_waiter: Dict[int, List[Pair]] = {}
     for p in pairs:
         by_waiter.setdefault(p.waiter, []).append(p)
-    heads = [p for p in pairs if p.waiter not in holders] or list(pairs)   # 全成环时退回逐对
+    heads = [p for p in pairs if p.waiter not in holders] or list(pairs)   # 没有链头时逐对试
     paths: List[Tuple[Pair, ...]] = []
     for p in heads:
-        paths += _walk(p, by_waiter, (p.waiter, p.holder))
+        found = _root_path(p, by_waiter)
+        if found:
+            paths.append(found)
         if len(paths) >= MAX_CHAINS:
             break
     chains = sorted((_as_chain(e, step_s) for e in paths), key=lambda c: (-len(c.path), -(c.wait_s or 0), c.path))
@@ -256,7 +322,8 @@ def build_chains(pairs: Tuple[Pair, ...], step_s: Optional[float]) -> Tuple[Chai
 
 
 def chain_heads(pairs: Tuple[Pair, ...]) -> int:
-    """链头会话数(只在等、不挡别人的会话)。链只连 MAX_CHAINS 条,链头比这多时链是截断的。"""
+    """链头会话数(只在等、不挡别人的会话;不算轮流互等)。链只连 MAX_CHAINS 条,链头比这多时链是截断的。"""
+    pairs = chain_pairs(pairs)
     holders = {p.holder for p in pairs}
     return len({p.waiter for p in pairs if p.waiter not in holders})
 
@@ -315,18 +382,27 @@ def _retention_floor(st: Status) -> Optional[datetime]:
     return now - timedelta(days=days) if now and days else None
 
 
+def _edge_slack(st: Status) -> timedelta:
+    """落表样本之间本来就隔 step_s 秒;间隔不知道时不留余量。"""
+    return timedelta(seconds=st.step_s) if st.step_s else timedelta(0)
+
+
 def gaps(st: Status, begin: str, end: str) -> Tuple[Gap, ...]:
-    """按 gs_asp 首末落表时间划分覆盖边界。表内记录不能证明空档的成因。"""
+    """按 gs_asp 首末落表时间划分覆盖边界。表内记录不能证明空档的成因。
+    时段跨过了最新样本、终点离它又不到一个落表样本间隔(step_s)时,尾巴不算缺口 —— 例如终点取「此刻」、
+    最新样本是几秒前的,这几秒里本来就还不到下一个样本,报成「回看不了」是误报;起点那头同理。
+    整段都在最新样本之后(或最早样本之前)的照旧算缺口;间隔不知道时照旧都算。"""
     b, e = _dt(begin), _dt(end)
     if b is None or e is None or e <= b:
         return ()
     lo, hi = _dt(st.table_first), _dt(st.table_last)
     if hi is None:
         return (Gap(begin, end, "recent"),)
+    slack = _edge_slack(st)
     out = []
-    if lo is not None and b < lo:
+    if lo is not None and b < lo and not (e > lo and lo - b < slack):
         out.append(Gap(begin, min(e, lo).strftime(TS_FMT), "early"))
-    if e > hi:
+    if e > hi and not (b < hi and e - hi < slack):
         out.append(Gap(max(b, hi).strftime(TS_FMT), end, "recent"))
     return tuple(out)
 
@@ -426,18 +502,70 @@ def _idle_root_finding(rep: HistReport, dim: str) -> List[Finding]:
           "现在还堵着就先跑此刻的锁等待分析，长期处置是改应用的事务边界")]
 
 
+def wait_value(rep: HistReport, p: Pair) -> Tuple[Optional[float], str, str]:
+    """一对的估算时长:(定档用的秒数, 值文本, 证据补充)。采到次数 × 间隔不是一次连续等待时(反复重试、断续出现,
+    见 histpattern)如实写明,不说成「一次等了这么久」。"""
+    step = rep.status.step_s if rep.status else None
+    total = est_seconds(p, step)
+    if total is None:
+        return None, "未测得", ""
+    waiter = rep.session(p.waiter)
+    since = hp.retry_start(p, waiter)
+    if since:
+        last = hp.last_request_s(p, step, waiter)
+        return total, ("约 %.0fs（阻塞持续时长；等待方反复重试，最近一次请求约等了 %.0fs 以内）" % (total, last)), (
+            "。等待方会话最近一次事务从 %s 开始，晚于这对首次采到：这对阻塞跨了等待方的多次请求（如应用超时取消后"
+            "重试），采到次数 × 间隔是阻塞持续的时长，不是哪一次请求等了这么久" % since[11:])
+    if hp.intermittent(p, step):
+        return total, "累计约 %.0fs（断续出现，首末次相隔 %.0fs）" % (total, hp.span_s(p)), (
+            "。这对在首末次之间断断续续被采到，是好几段等待，不是一次连续等待")
+    return total, "约 %.0fs" % total, ""
+
+
+def _mutual_findings(rep: HistReport, dim: str) -> List[Finding]:
+    out = []
+    step = rep.status.step_s if rep.status else None
+    per = "采到次数 × %.0f 秒" % step if step else "采到次数"
+    for a, b, n_ab, n_ba, first, last in rep.mutual[:MAX_IDLE_ROOTS]:
+        stmt = hp.same_statement(rep.pairs, a, b)
+        dup = ("两边等待时执行的是同一条语句（%s）：多半是同一个任务被并发执行了两份、按批轮流拿同一批行。%s：%s"
+               % (_short(stmt), STOP_HEAD, " ".join(stop_steps(dup_who_hist(["%d ⇄ %d" % (a, b)]))))) if stmt else ""
+        out.append(Finding(
+            dim, "LOCK_MUTUAL_WAIT", Severity.WARN, "轮流互等（时段回看）", "会话 %d ⇄ %d" % (a, b), "不应持续出现",
+            "%s – %s 两个方向都采到：%d 等 %d 采到 %d 次，%d 等 %d 采到 %d 次。两边交替持锁、彼此短暂等待，没有固定的根；"
+            "按%s算出的不是一次连续等待，单次等多久这份采样测不出。这不是数据库会报错的死锁（死锁会被检测并中止一方）。%s"
+            "不要按「找根会话、结束它」处理，调大锁等待超时也解决不了交替持锁"
+            % (first[5:16], last[11:16], a, b, n_ab, b, a, n_ba, per, dup)))
+    return out
+
+
+def dup_who_hist(pairs: List[str]) -> str:
+    """时段回看里「几份各是谁」:只有会话号;此刻还在不在跑、pid 与已执行多久(判断进度的依据)要看此刻的会话。"""
+    return ("会话 %s；时段回看看不出它们此刻还在不在跑，还在跑的用 gaussdb-lockwait（不带 --from）或 gaussdb-procinfo "
+            "看 pid 与已执行多久" % "、".join(pairs))
+
+
+def _short(text: str, n: int = 80) -> str:
+    return text[:n] + ("…" if len(text) > n else "")
+
+
 def judge(rep: HistReport, dim: str, warn_s: float, crit_s: float) -> List[Finding]:
-    """阈值与此刻模式同一套(WAIT_WARN_S / WAIT_CRIT_S),值是估算时长。确定性的,LLM 不得更改。"""
+    """阈值与此刻模式同一套(WAIT_WARN_S / WAIT_CRIT_S),值是估算时长。确定性的,LLM 不得更改。
+    轮流互等的会话对单独判(LOCK_MUTUAL_WAIT),不参与「最长锁等待」。"""
     if rep.unavailable or not rep.pairs:
         return []
+    mutual = _mutual_findings(rep, dim)
+    pairs = chain_pairs(rep.pairs)
+    if not pairs:
+        return mutual
     step = rep.status.step_s
-    top = max(rep.pairs, key=lambda p: (p.samples, p.first))
-    longest = est_seconds(top, step)
+    top = max(pairs, key=lambda p: (p.samples, p.first))
+    longest, value, extra = wait_value(rep, top)
     if longest is None:
         seen = Finding(dim, "LOCK_BLOCKED", Severity.NOTICE, "时段内采到锁阻塞", "已采到", "有阻塞记录",
                        "会话 %d 等待会话 %d，采到 %d 次。本次缺少完整采样间隔，无法估算等待时长。"
                        % (top.waiter, top.holder, top.samples))
-        return [seen] + _idle_root_finding(rep, dim)
+        return [seen] + mutual + _idle_root_finding(rep, dim)
     if longest >= crit_s:
         code, sev, thr = "LOCK_WAIT_LONG", Severity.CRITICAL, ">=%.0fs" % crit_s
     elif longest >= warn_s:
@@ -447,8 +575,8 @@ def judge(rep: HistReport, dim: str, warn_s: float, crit_s: float) -> List[Findi
     waiters = {p.waiter for p in rep.pairs}
     where = top.lock_object or ("%s 锁" % top.event)
     return [Finding(
-        dim, code, sev, "最长锁等待（时段回看）", "约 %.0fs" % longest, thr,
+        dim, code, sev, "最长锁等待（时段回看）", value, thr,
         "%s – %s 活跃会话采样（gs_asp）里 %d 个会话被挡；最久的是会话 %d 等会话 %d（%s，%s），采到 %d 次"
-        "（%s – %s，每 %.0f 秒一个样本）"
+        "（%s – %s，每 %.0f 秒一个样本）%s"
         % (rep.begin[5:16], rep.end[5:16], len(waiters), top.waiter, top.holder, where, top.mode or top.event,
-           top.samples, top.first[11:], top.last[11:], step))] + _idle_root_finding(rep, dim)
+           top.samples, top.first[11:], top.last[11:], step, extra))] + mutual + _idle_root_finding(rep, dim)

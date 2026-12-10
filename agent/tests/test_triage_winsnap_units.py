@@ -141,8 +141,10 @@ def _triage(tmp_path, runner, query=MEM_QUERY, **kw):
 def test_triage_given_only_times_runs_the_existing_wdr_tasks_on_the_enclosing_pair(tmp_path):
     runner = Runner()
     tri = _triage(tmp_path, runner, begin_time="2026-12-08 12:03:00", end_time="2026-12-08 12:13:00")
-    assert runner.params("waitevent.instance_time") == [{"b": 20616, "e": 20617}]
-    assert runner.params("waitevent.events")[0]["b"] == 20616
+    # 故障段一次;有基线对时基线段再取一次(主瓶颈按相对基线的增量判,见 wait_event_delta)
+    assert sorted(runner.params("waitevent.instance_time"), key=lambda p: p["b"]) == [
+        {"b": 20615, "e": 20616}, {"b": 20616, "e": 20617}]
+    assert {"b": 20616, "e": 20617, "top": 15} in runner.params("waitevent.events")
     assert {"begin_snap": 20616, "end_snap": 20617} in runner.params("env.wdr_load_series")
     assert runner.params("diag.sql_baseline_compare") == [
         {"cur_b": 20616, "cur_e": 20617, "base_b": 20615, "base_e": 20616, "limit": 15}]

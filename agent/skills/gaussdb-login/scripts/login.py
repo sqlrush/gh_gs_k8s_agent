@@ -29,9 +29,12 @@ for _anc in _HERE.parents:
         break
 
 import render  # noqa: E402
+from wlview import by_skill as _by_skill, whitelist_summary as _whitelist_summary  # noqa: E402
 import sessinfo  # noqa: E402
 from common import access, compat, config, env_profile, session  # noqa: E402
 from common.config import MODE_API, MODE_GSQL, ConfigError, Connection  # noqa: E402
+from common.env_profile.standby_map import alias_context  # noqa: E402
+from common.env_profile.tables import fetched_database  # noqa: E402
 from common.credential import secret_for  # noqa: E402
 from common.db import Database  # noqa: E402
 from common.grmp import proxy as grmp_proxy  # noqa: E402
@@ -178,27 +181,6 @@ def whitelist(conn: Connection) -> List[str]:
     """这个库能跑哪些脚本。api 模式下这是登录要回答的第二个问题。"""
     ops = access.runner_for(conn).client.list_operations()
     return sorted(str(d.get("cmd_name", "")) for d in ops if d.get("cmd_name"))
-
-
-def _by_skill(names: List[str]) -> str:
-    """按 skill 前缀分组呈现 —— 91 条平铺出来没人看得下去，
-    而「哪个 skill 有几条」正好回答「这个库支持哪些诊断能力」。"""
-    groups: dict = {}
-    for n in names:
-        groups.setdefault(n.split(".", 1)[0], []).append(n)
-    return render.table(
-        ["能力域", "脚本数", "脚本名"],
-        [[k, str(len(v)), render.truncate("、".join(v), 88)]
-         for k, v in sorted(groups.items())])
-
-
-def _whitelist_summary(names: List[str]) -> str:
-    """白名单已对齐时的单行分布摘要，避免每次登录输出 2 KB+ 全量脚本表挤占小上下文。"""
-    groups: dict = {}
-    for n in names:
-        groups.setdefault(n.split(".", 1)[0], []).append(n)
-    parts = [f"{k}({len(v)})" for k, v in sorted(groups.items())]
-    return "按能力域分布：" + "、".join(parts) + "。"
 
 
 def _verify_direct(conn: Connection) -> tuple:
@@ -527,7 +509,8 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
         out += ("\n> 中间件模式下 hypopg 虚拟索引验证不可用（白名单模型没有"
                 "跨语句持久会话）。sqltune 会改用代价推演给证据。\n")
     if profile is not None:
-        out += env_profile.format_login_summary(profile, from_cache=profile_cached)
+        out += env_profile.format_login_summary(profile, from_cache=profile_cached, database=fetched_database(conn),
+                                                **alias_context(conn))
     return out + _kb_note()
 
 
@@ -541,7 +524,7 @@ def _kb_note() -> str:
     attached, reason = kb_status()
     if attached:
         return ""
-    # 2026-12-01 v1.5.5(评测试跑发现):原先写「回答里也不用提」,模型仍在调优回答末尾加了「本环境未接入知识库,
+    # 2026-12-01 v1.5.5(试跑发现):原先写「回答里也不用提」,模型仍在调优回答末尾加了「本环境未接入知识库,
     # 以上不含规范 / 历史案例依据」—— 写明是给智能体的背景、点名不要写的话
     return ("\n> 知识库：未接入（%s）。这是给你的背景信息：诊断回答里不要提知识库"
             "（不写「未接入知识库」「不含规范 / 案例依据」「知识库中未找到相关内容」这类话），"
@@ -634,7 +617,8 @@ def _status(handle: str) -> int:
     print(sessinfo.status_table(sessinfo.load(info.handle)), end="")
     cached = env_profile.load_profile(env_profile.instance_key_for(info.conn))
     if cached is not None:
-        print(env_profile.format_login_summary(cached, from_cache=True), end="")
+        print(env_profile.format_login_summary(cached, from_cache=True, database=fetched_database(info.conn),
+                                               **alias_context(info.conn)), end="")
     return 0
 
 

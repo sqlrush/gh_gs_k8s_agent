@@ -173,8 +173,10 @@ def test_material_lists_the_ddl_first_merges_the_rest_and_states_the_total(tmp_p
     assert len(listed) <= waiter_digest.WAITER_SHOWN
     assert listed[0].startswith("等待方会话 %s（ops-tool） 等待阻塞方会话 %s" % (DDL_SID, ROOT))  # 直接被根会话挡住的先列
     assert all(any(sql in line for line in listed) for sql, _mode in STATEMENTS)  # 每种语句至少列一条
-    assert lines[0] == "这条阻塞链共 %d 个等待方，下面逐条列出 %d 个（直接被根会话挡住的优先），其余 %d 个按应用、阻塞方和语句归并。" % (
-        total, len(listed), total - len(listed))
+    # 只有 DDL 直接等根会话,业务会话都等 DDL(同一个阻塞方,不是队列)
+    assert lines[0].startswith("这条阻塞链共 %d 个等待方，其中直接等根会话的 1 个，其余 %d 个经别的等待方间接等待。"
+                               "下面逐条列出 %d 个（直接等根会话的优先" % (total, total - 1, len(listed)))
+    assert lines[0].endswith("），其余 %d 个按应用、阻塞方和语句归并。" % (total - len(listed)))
     merged = [line for line in lines if line.startswith("另有") and "个等待方" in line]
     counts = [int(re.match(r"另有 (\d+) 个等待方", line)[1]) for line in merged]
     assert len(listed) + sum(counts) == total
@@ -209,6 +211,51 @@ def test_many_distinct_statements_fold_into_one_remainder_sentence():
     assert len(lines) == waiter_digest.GROUP_SHOWN + 1
     assert lines[-1] == "其余 %d 个等待方分属 %d 种语句（app0、app1），未逐条列出" % (
         40 - waiter_digest.GROUP_SHOWN, 40 - waiter_digest.GROUP_SHOWN)
+
+
+def _queue(n, root="R", app="order-svc", query="UPDATE s.t SET v = $1 WHERE k = $2"):
+    """n 个等待方排成一条队列:第一个等根会话,其余每个等前一个(阻塞方各不相同,语句相同)。"""
+    return [{"sessionid": "w%d" % i, "holder_sessionid": root if i == 0 else "w%d" % (i - 1), "app": app,
+             "query": query, "query_age_s": "1.0"} for i in range(n)]
+
+
+def test_a_queue_of_waiters_is_counted_by_statement_not_by_group():
+    """排成队列时每个等待方的阻塞方都不同:按(应用、阻塞方、语句)分组的组数等于人数,不能写成「分属 N 种语句」。"""
+    samples = _queue(40)
+    lines = waiter_digest.merged_waiter_lines(samples)
+    assert lines[-1] == "其余 %d 个等待方分属 1 种语句（order-svc），未逐条列出" % (40 - waiter_digest.GROUP_SHOWN)
+    rest = waiter_digest.compact_record({"sessionid": "R", "waiter_statements": samples})["waiter_statements_merged"][-1]
+    assert rest["statements"] == 1 and "no_statement" not in rest
+
+
+def test_the_total_line_names_the_direct_waiters_and_the_queue():
+    samples = _queue(30)
+    shown = samples[:waiter_digest.WAITER_SHOWN]
+    assert waiter_digest.waiter_total_line(samples, shown, {"R"}) == (
+        "这条阻塞链共 30 个等待方，其中直接等根会话的 1 个，其余 29 个排成一条队列，依次等前一个。"
+        "下面逐条列出 %d 个（直接等根会话的优先），其余 %d 个按应用、阻塞方和语句归并。"
+        % (len(shown), 30 - len(shown)))
+    two = _queue(5) + [{**s, "sessionid": "v" + s["sessionid"],
+                        "holder_sessionid": "R" if s["holder_sessionid"] == "R" else "v" + s["holder_sessionid"]}
+                       for s in _queue(5)]
+    assert "直接等根会话的 2 个，其余 8 个排成 2 条队列，依次等前一个" in waiter_digest.waiter_total_line(two, two[:3], {"R"})
+
+
+def test_listed_waiters_without_a_statement_are_counted_in_the_total_line():
+    samples = _queue(12)
+    shown = [{**samples[0], "query": ""}, *samples[1:waiter_digest.WAITER_SHOWN]]
+    line = waiter_digest.waiter_total_line(samples, shown, {"R"})
+    assert "下面逐条列出 %d 个（直接等根会话的优先；其中 1 个没采到语句）" % len(shown) in line
+
+
+def test_a_remainder_without_statements_says_so():
+    samples = [{"sessionid": str(i), "holder_sessionid": str(100 + i), "app": "app-a"} for i in range(10)]
+    lines = waiter_digest.merged_waiter_lines(samples)
+    assert lines[-1] == "其余 %d 个等待方都没采到语句（app-a），未逐条列出" % (10 - waiter_digest.GROUP_SHOWN)
+    mixed = [*samples, {"sessionid": "x", "holder_sessionid": "y", "app": "app-a", "query": "select 1"}]
+    assert waiter_digest.merged_waiter_lines(mixed)[-1] == (
+        "其余 %d 个等待方分属 1 种语句（app-a；其中 %d 个没采到语句），未逐条列出"
+        % (11 - waiter_digest.GROUP_SHOWN, 10 - waiter_digest.GROUP_SHOWN))
 
 
 def test_waiters_without_statements_are_not_called_the_same_statement():

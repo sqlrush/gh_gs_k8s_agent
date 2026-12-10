@@ -306,7 +306,7 @@ def evidence_report(ev: Evidence) -> str:
         "# Tuning Evidence Bundle\n\n## Environment\n\n- Version: " + ev.version +
         "\n- Analyzed: " + str(ev.analyzed).lower() + "\n" +
         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
-        # 计划性质写成一句人话(2026-12-01 v1.5.6,评测试跑发现):这是现在做的 EXPLAIN,不是当时实际执行的计划
+        # 计划性质写成一句人话(2026-12-01 v1.5.6,试跑发现):这是现在做的 EXPLAIN,不是当时实际执行的计划
         "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
         render.code_block("", ev.plan)
     )

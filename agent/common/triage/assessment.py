@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, 
 from .. import histchain, timeline as tl
 from ..grmp.safe_call import SafeResult, safe_run
 from . import budget, dispatch, history, reltime
+from . import replication
+from . import potential as tpotential
 from .candidates import candidate_causes, fact_question
 from .changes import ChangesReport
 from .sql_delta import SqlDeltaItem
@@ -68,6 +70,8 @@ class Observations:
     cpu_sessions: tuple = ()    # 问 CPU 时:此刻在 CPU 上的会话集中在哪条语句(cpu_rank.session_evidence)
     cpu_contrast: tuple = ()    # 问 CPU 时:总耗时榜第一却主要耗在数据 IO 的语句(cpu_rank.contrast)
     window_facts: tuple = ()    # 所问时段那几分钟留下的实测(winprobe.Fact:活跃会话、快照对计数、峰值)
+    session_mix: tuple = ()     # 此刻会话 / 连接的构成(session_mix、conn_mix,v1.6.2):等待分布、提交等同步备、拼常量、空闲连接大户
+    wait_delta: tuple = ()      # 窗口模式有基线时:IO 类等待事件两段的次数与单次耗时(wait_event_delta.evidence)
 
 
 WINDOW_EVIDENCE_GAP = "本次未取得能够解释该时段故障的历史负载记录"
@@ -87,35 +91,57 @@ HISTORY_COVERAGE_SOURCES = ("triage.lock_history_coverage", "triage.history_cove
 
 def relative_window(query, db_timezone, now=None):
     """日期时段按库时区解释；刚恢复的锁等待按最近十分钟搜索，以实际样本时间报告；
-    「大约 N 小时 M 分钟前」「N 分钟前」这类相对说法见 reltime。"""
-    day = r"(昨晚|昨夜|昨天|昨日|前天|今天|今日)"
+    「大约 N 小时 M 分钟前」「N 分钟前」这类相对说法见 reltime;「A 前到 B 前」的相对时段比「昨天下午」这类粗说法准,先认。"""
+    ranged = reltime.range_window(query, reltime.local_now(db_timezone, now))
+    if ranged[0]:
+        return ranged
+    day = reltime.DAY_WORDS
     clock = r"([01]?\d|2[0-3])[:：]([0-5]\d)(?:[:：]([0-5]\d))?"
-    matches = re.findall(day + r"\s*" + clock + r"\s*(?:到|至|[-~～—])\s*" + clock + r"(?![\d:：])", query)
+    matches = reltime.day_ranges(query)   # 日期词与钟点间可夹「下午」这类时段词(12 小时制换 24 小时制)
     if (history.LOCK_QUESTION.search(query) and re.search(r"几分钟前|刚才|刚刚", query)
             and not re.search(day + r"|上周|\d+[年月日]|\d[-:]\d|仍在|一直到现在", query)):
-        zone = tl.resolve_tz(db_timezone)
-        end = (now or dt.datetime.now(zone)).astimezone(zone).replace(tzinfo=None, microsecond=0)
+        end = reltime.local_now(db_timezone, now)
         return str(end - dt.timedelta(minutes=10)), str(end)
     if not matches and not re.search(day, query):
         return reltime.ago_window(query, reltime.local_now(db_timezone, now))
-    if len(matches) != 1 or len(re.findall(day, query)) != 1 or len(re.findall(clock, query)) != 2:
+    # 恰好一处「日期词 钟点 到 钟点」才取;句里别的日期词(如「昨晚上线」说的是变更)不参与判断
+    if len(matches) != 1 or len(re.findall(clock, query)) != 2:
         return "", ""
-    label, h1, m1, s1, h2, m2, s2 = matches[0]
-    begin, end = (dt.time(int(h), int(m), int(s or 0)) for h, m, s in ((h1, m1, s1), (h2, m2, s2)))
-    if begin >= end:
-        return "", ""
-    zone = tl.resolve_tz(db_timezone)
-    date = (now or dt.datetime.now(zone)).astimezone(zone).date()
-    date -= dt.timedelta(days=2 if label == "前天" else int(label.startswith("昨")))
-    return str(dt.datetime.combine(date, begin)), str(dt.datetime.combine(date, end))
+    # 「昨天 / 今天」按库的日期:库钟与本机钟可能跨日
+    return reltime.day_window(matches[0], reltime.local_now(db_timezone, now))
 
 
-def history_tasks(runner):
+# 观测覆盖度要读不记日志的语句历史表,备库上整条报「Temporary or unlogged table cannot be accessed on the standby」
+# (与 env_profile.collector 同一处理):已知是备库时不调;调了才知道是备库(本次指纹 in_recovery)时,这条报错不算降级。
+OBS_COVERAGE = "env.obs_coverage"
+
+
+def known_standby(env_profile) -> bool:
+    """环境档案已表明是备库。"""
+    return getattr(getattr(env_profile, "version_layer", None), "role", "") == "standby"
+
+
+def history_tasks(runner, *, standby=False):
+    coverage = {} if standby else {OBS_COVERAGE: lambda: safe_run(runner, OBS_COVERAGE)}
     return {
-        "env.obs_coverage": lambda: safe_run(runner, "env.obs_coverage"),
+        **coverage,
         "wdr.wdr_enabled": lambda: safe_run(runner, "wdr.wdr_enabled"),
         "wdr.snapshots": lambda: safe_run(runner, "wdr.snapshots", {"limit": 1}),
     }
+
+
+def _fingerprint_standby(result) -> bool:
+    from ..env_profile.parsers import parse_fingerprint
+    fingerprint = parse_fingerprint(result) if isinstance(result, SafeResult) else None
+    return bool(fingerprint and fingerprint.in_recovery)
+
+
+def drop_standby_coverage(raw):
+    """本次指纹表明是备库、观测覆盖度又没取到时，把它从首诊结果里去掉(不算降级;覆盖判定照没取到处理)。返回新字典。"""
+    coverage = raw.get(OBS_COVERAGE)
+    if not isinstance(coverage, SafeResult) or coverage.ok or not _fingerprint_standby(raw.get("env.fingerprint")):
+        return raw
+    return {key: value for key, value in raw.items() if key != OBS_COVERAGE}
 
 
 def _outside_window(row, begin, end):
@@ -241,6 +267,10 @@ def _leading_cause(request, obs, business_sqls, compared, roots):
     if compared_sql:
         share = compared[0].delta_share_pct
         measure = "榜内正增量占比"
+    elif model.source_kind == "measured" and model.baseline_shift is not None:
+        # 窗口模式有基线:主瓶颈按相对基线的增量判,占比也按它占数据库总耗时增量的比例算(不按份额)
+        share = model.baseline_shift.delta_share_pct or 0.0
+        measure = "相对基线的增量占比"
     else:
         share = (obs.root_share if model.source_kind == "derived" else model.dominant_pct) or 0.0
         measure = "活跃会话中等待该源头的占比"
@@ -286,22 +316,24 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
     )
     abnormal = [sql for sql in business_sqls if dispatch.sql_needs_check(sql, sampled_load=sampled_load)]
     roots = candidate_causes(evidence, query_text=request.query_text, eval_window=eval_window)
+    # 主库上落后卡在备机回放、写入大户不成立:不收口(CONTINUE),下一步去那台备库用同一句原话再首诊
+    stuck = replication.stuck_item(evidence)
     share, measure, supported = _leading_cause(request, obs, business_sqls, compared, roots)
     quiet_now = (model.realtime_active_sessions == 0 and model.realtime_waiting_sessions == 0
                  and not obs.locks.edge_count and obs.live_queries_ok)
     branches = _candidate_branches(request, obs, business_sqls, abnormal, roots, past, quiet_now)
-    normal = (model.db_normal_signal or quiet_now) and not abnormal and not roots and not branches
+    normal = (model.db_normal_signal or quiet_now) and not abnormal and not roots and not branches and not stuck
     gap = ""
     if (past or eval_window["mode"] == "window") and not (model.db_time_ms is not None or compared or roots):
         if any(sql.driver == "baseline_unobserved" for sql in business_sqls):
             if not (branches or roots):
                 gap = "已取得故障窗内的语句记录，基线缺少同一对象的完整样本，尚不能判断耗时变化或据此归因"
-        elif obs.window_facts:
-            gap = WINDOW_FACTS_GAP
+        elif obs.window_facts:   # 有带对象的实测异常时写明只能给潜在根因、还缺什么(与下方 potential 模板一致)
+            gap = tpotential.gap_reason(evidence) or WINDOW_FACTS_GAP
         else:
             gap = WINDOW_EVIDENCE_GAP if obs.history_gap else "首诊未取得覆盖所问故障时段的快照或语句记录，当前采样不能用于追溯"
-    elif not (normal or branches or roots):
-        gap = "本次采样不足以将报告的现象与数据库对象建立因果联系"
+    elif not (normal or branches or roots or stuck):
+        gap = tpotential.gap_reason(evidence) or "本次采样不足以将报告的现象与数据库对象建立因果联系"
     stop = budget.evaluate_stop_rules(
         tier=request.tier, mode=request.intent, top_cause_share_pct=share, share_measure=measure,
         historical_lock_confirmed=bool(obs.historical_locks and roots and not branches and
@@ -309,6 +341,10 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
         top_cause_confirmed=supported, db_normal_signal=normal, evidence_gap=gap,
         dominant_wait_class=model.dominant_wait_class, steps_used=1, elapsed_s=elapsed_s, skipped_items=obs.skipped,
     )
+    if stuck is not None and not stop.should_stop:
+        step = replication.stuck_next_step(stuck)
+        stop = replace(stop, reason=step if not (roots or branches) else "%s；%s" % (stop.reason, step),
+                       triggered_rules=(*stop.triggered_rules, budget.RULE_NEXT_STEP_FIRST))
     plan = dispatch.build_dispatch_plan(
         intent="info" if fact_question(request.query_text) else request.intent, stop=stop,
         started_at=started_at, env=env, candidates=branches,

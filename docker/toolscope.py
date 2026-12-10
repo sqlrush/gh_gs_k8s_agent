@@ -22,6 +22,11 @@ RELATIVE = re.compile(r"\$(?:\{([A-Z_]+)\}|([A-Z_]+))(?=/|$)")
 ENTRY = re.compile(r"gaussdb-[a-z0-9-]+/scripts/[a-zA-Z0-9_]+\.py\Z")
 LEDGER = re.compile(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\.json\Z")
 REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)\s*$")
+# 管道里每一段末尾的错误输出重定向(`cmd 2>&1 | head`、`cmd 2>/dev/null | wc -l`):只认这两种、只在段尾
+# (后面紧跟 | ; && 或命令结尾)。命中处先换成占位词再分词 —— 引号里的同样文字分词后原样还回去,不当重定向。
+SEGMENT_REDIRECT = re.compile(r"(?<=\s)2>(?:&1|\s*/dev/null)(?=\s*(?:\||;|&&|$))")
+_SEGMENT_MARK = "\x00R%d\x00"
+_SEGMENT_MARK_RE = re.compile(r"\x00R(\d+)\x00")
 
 
 ROOTSPEC_SEARCH = "/workspace/search_docs.py"     # 镜像里的根规范检索脚本(知识库不可用或查不到时用)
@@ -364,22 +369,8 @@ class Scope:
         if redirect:
             tail = " " + redirect[1] + tail
             first = first[:redirect.start()]
-        lexer = shlex.shlex(first, posix=True, punctuation_chars=";&|<>()")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        parts, words = [], []
-        for item in lexer:
-            if item in (";", "|", "&&"):
-                if not words:
-                    raise ScopeError("命令不完整")
-                parts.extend((shlex.join(self.command(words)), item))
-                words = []
-            elif item and all(c in ";&|<>()" for c in item):
-                raise ScopeError("仅允许只读管道或技能输入块")
-            else:
-                words.append(item)
-        if not words:
-            raise ScopeError("命令不完整")
+        parts, words, seg_tail = _segments(first, self.command)
+        tail = seg_tail + tail
         if heredoc and (parts or len(words) < 2 or words[0] != "python3" or
                         not self.skill(words[1]).is_relative_to(IMAGE_SKILLS)):
             raise ScopeError("输入块只能交给一个技能")
@@ -389,6 +380,58 @@ class Scope:
                     or "triage" not in args[:args.index("--query-stdin")]):
                 raise ScopeError("题面输入块只供主诊 triage --query-stdin 使用")
         return _shell_result(parts, self.command(words), tail, classify)
+
+
+def _punctuation_error(item):
+    """分词后落单的控制符:说清是哪种写法不支持(模型据此改写,而不是以为路径错了)。"""
+    if item == "|&":
+        return ScopeError("管道请写成「命令 2>&1 | 下一段」，不支持 |&")
+    if ">" in item or "<" in item:
+        return ScopeError("重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件")
+    if item in ("&", "&&&"):
+        return ScopeError("不支持后台执行")
+    if "(" in item or ")" in item:
+        return ScopeError("不支持子 shell")
+    return ScopeError("仅允许只读管道或技能输入块")
+
+
+def _segments(first, command):
+    """命令行(已去掉整条末尾的重定向与输入块)→ (前面各段与分隔符, 最后一段的词, 最后一段末尾的重定向)。
+
+    每一段末尾可带 2>&1 或 2>/dev/null(SEGMENT_REDIRECT);其余控制符一律拒。各段都经 command() 校验后重新拼出,
+    执行的永远是校验过的形式。
+    """
+    if "\x00" in first:
+        raise ScopeError("命令里有不可见字符")
+    found = []
+
+    def mark(m):
+        found.append(m.group(0))
+        return _SEGMENT_MARK % (len(found) - 1)
+    lexer = shlex.shlex(SEGMENT_REDIRECT.sub(mark, first), posix=True, punctuation_chars=";&|<>()")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    parts, words, seg_tail = [], [], ""
+    for item in lexer:
+        whole = _SEGMENT_MARK_RE.fullmatch(item)
+        if item in (";", "|", "&&"):
+            if not words:
+                raise ScopeError("命令不完整")
+            parts.extend((shlex.join(command(words)) + seg_tail, item))
+            words, seg_tail = [], ""
+        elif whole:
+            if not words or seg_tail:
+                raise ScopeError("重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件")
+            seg_tail = " " + re.sub(r"\s+", "", found[int(whole[1])])
+        elif seg_tail:
+            raise ScopeError("重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件")
+        elif item and all(c in ";&|<>()" for c in item):
+            raise _punctuation_error(item)
+        else:
+            words.append(_SEGMENT_MARK_RE.sub(lambda m: found[int(m[1])], item))   # 引号里的同样文字原样还回
+    if not words:
+        raise ScopeError("命令不完整")
+    return parts, words, seg_tail
 
 
 # diagnose.py record 自己带值的选项;技能名(第一个位置参数)或 `--` 之后全归技能(argparse.REMAINDER)
@@ -441,6 +484,31 @@ def _shell_result(parts, final, tail, classify):
     return " ".join([*parts, shlex.join(final)]) + tail
 
 
+# 拒绝时附的一行改写示例:按原因挑(原因是 ScopeError 的固定文字,不含路径与取值)
+_REWRITE_HINTS = (
+    (("重定向", "管道", "|&", "后台", "子 shell", "不可见字符"),
+     "<只读命令或技能入口> 2>&1 | head -n 50（每段末尾可带 2>&1 或 2>/dev/null；不写文件、不开子 shell、不后台执行）"),
+    (("路径超出授权目录", "目录变量未授权", "诊断角色只读", "预置技能只读"),
+     'cat "$GSDB_SKILLS_DIR/gaussdb-<技能>/SKILL.md" | head -n 50（只读已授权目录里的文件；要落盘的内容交给技能脚本）'),
+    (("只允许预置技能入口", "进程环境"),
+     'python3 "$GSDB_SKILLS_DIR/gaussdb-<技能>/scripts/<入口>.py" --session <句柄> <参数>'),
+    (("输入块",),
+     "python3 \"$GSDB_SKILLS_DIR/gaussdb-<技能>/scripts/<入口>.py\" <参数> <<'SQL'（换行写正文，最后一行单独写 SQL）"),
+    (("命令未授权", "命令选项未授权", "只允许标准输入与只读选项", "行数须为数字", "只读参数", "缺少参数"),
+     "<技能入口> 2>&1 | grep -n <关键字> | head -n 50（只读命令：cat、grep、head、tail、ls、wc、cut、sort、uniq）"),
+)
+_DEFAULT_HINT = "<只读命令或技能入口> 2>&1 | head -n 50"
+
+
+def rewrite_hint(reason: str) -> str:
+    return next((hint for keys, hint in _REWRITE_HINTS if any(k in reason for k in keys)), _DEFAULT_HINT)
+
+
+def refusal(reason: str) -> str:
+    """拒绝时给模型看的两行:具体原因 + 改写示例。"""
+    return "工具权限拒绝：%s。\n改写示例：%s" % (str(reason).rstrip("。"), rewrite_hint(str(reason)))
+
+
 def main():
     try:
         if sys.argv[1:2] == ["path"] and len(sys.argv) == 5:
@@ -458,6 +526,9 @@ def main():
         safe = Scope(os.environ, os.getcwd()).shell(sys.argv[2])
         os.execve("/bin/bash", ["bash", "--noprofile", "--norc", "-c", safe],
                   dict(os.environ, PATH="/usr/local/bin:/usr/bin:/bin", BASH_ENV="/opt/agent/readonly-env.sh"))
+    except ScopeError as exc:
+        print(refusal(str(exc)), file=sys.stderr)
+        return 2
     except (ValueError, OSError, KeyError, TypeError, RuntimeError):
         print("工具权限拒绝：请使用已授权目录和只读技能入口。", file=sys.stderr)
         return 2

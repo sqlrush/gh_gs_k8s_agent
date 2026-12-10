@@ -13,6 +13,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from .. import io_util
 from ..evidence.ledger import EvidenceItem
 from ..grmp.safe_call import SafeResult, format_unavailable, safe_run
+from . import compare_more as tmore
+from . import wait_event_delta as twed
+from . import parse_time as tparse
 from . import sql_delta as tsql
 
 DEFAULT_COMPARE_TIMEOUT_S = 10.0
@@ -59,6 +62,10 @@ class CompareReport:
     config_diffs: Tuple[Dict[str, Any], ...] = ()
     evidence: Tuple[EvidenceItem, ...] = ()
     skipped_items: Tuple[str, ...] = ()
+    new_sqls: Tuple[Dict[str, Any], ...] = ()                 # 基线窗口里没有的语句(compare_more,v1.6.2)
+    parse_cur: Optional[Tuple[float, float, float]] = None    # 解析 / 计划耗时(秒, DB_TIME 秒, 占比 %)
+    parse_base: Optional[Tuple[float, float, float]] = None
+    io_events: Tuple[twed.EventDelta, ...] = ()               # IO 事件两段的次数与单次耗时(wait_event_delta)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -73,6 +80,10 @@ class CompareReport:
             "config_diffs": list(self.config_diffs),
             "evidence": [e.to_dict() for e in self.evidence],
             "skipped_items": list(self.skipped_items),
+            "new_sqls": [dict(s) for s in self.new_sqls],
+            "io_event_deltas": [d.to_dict() for d in self.io_events],
+            "parse_plan": {"cur": list(self.parse_cur) if self.parse_cur else None,
+                           "base": list(self.parse_base) if self.parse_base else None},
         }
 
 
@@ -211,6 +222,13 @@ def compute_compare(
     sql_compare_rows: Sequence[Mapping[str, Any]],
     config_diff_rows: Sequence[Mapping[str, Any]],
     skipped_items: Sequence[str] = (),
+    new_end_rows: Sequence[Mapping[str, Any]] = (),
+    new_begin_rows: Optional[Sequence[Mapping[str, Any]]] = None,
+    new_base_rows: Optional[Sequence[Mapping[str, Any]]] = None,
+    cur_time_rows: Sequence[Mapping[str, Any]] = (),
+    base_time_rows: Sequence[Mapping[str, Any]] = (),
+    cur_event_rows: Sequence[Mapping[str, Any]] = (),
+    base_event_rows: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> CompareReport:
     """纯函数计算故障窗口与基线窗口的 4 维差值与证据列表。"""
     cur_db = _sum_db_time_ms(cur_load_rows, cur_window)
@@ -233,10 +251,16 @@ def compute_compare(
     sql_deltas = tsql.analyze_sql_deltas(sql_compare_rows, (), ())
     cfg_diffs = tuple(dict(r) for r in config_diff_rows if isinstance(r, Mapping))
     evs = _build_compare_evidence(cur_db, base_db, delta_db, ratio_db, w_deltas, sql_deltas, cfg_diffs)
+    new_sqls = tmore.new_statements(new_end_rows, new_begin_rows, new_base_rows, [s.sql_id for s in sql_deltas], cur_db)
+    parse_cur, parse_base = tparse.shares(cur_time_rows), tparse.shares(base_time_rows)
+    io_events = twed.event_deltas(cur_event_rows, base_event_rows) if base_event_rows is not None else ()
     return CompareReport(
         cur_window=cur_window, base_window=base_window, cur_db_time_ms=cur_db, base_db_time_ms=base_db,
         db_time_delta_ms=delta_db, db_time_ratio=ratio_db, wait_deltas=tuple(w_deltas[:6]),
-        sql_deltas=sql_deltas, config_diffs=cfg_diffs, evidence=evs, skipped_items=tuple(skipped_items),
+        sql_deltas=sql_deltas, config_diffs=cfg_diffs,
+        evidence=(*evs, *tmore.evidence(new_sqls, parse_cur, parse_base),
+                  *twed.compare_evidence(io_events, cur_window, base_window)), skipped_items=tuple(skipped_items),
+        new_sqls=new_sqls, parse_cur=parse_cur, parse_base=parse_base, io_events=io_events,
     )
 
 
@@ -249,7 +273,7 @@ def collect_compare(
     base_end: int,
     timeout_s: float = DEFAULT_COMPARE_TIMEOUT_S,
 ) -> CompareReport:
-    """1 次并发执行时段对比所需的全部 6 条只读查询(单项超时降级)。"""
+    """1 次并发执行时段对比所需的全部只读查询(6 条 + compare_more 的 5 条 + wait_event_delta 的 2 条,单项超时降级)。"""
     jobs = {
         "cur_load": lambda: safe_run(runner, "env.wdr_load_series", {"begin_snap": cur_begin, "end_snap": cur_end}),
         "base_load": lambda: safe_run(runner, "env.wdr_load_series", {"begin_snap": base_begin, "end_snap": base_end}),
@@ -259,6 +283,8 @@ def collect_compare(
             "cur_b": cur_begin, "cur_e": cur_end, "base_b": base_begin, "base_e": base_end, "limit": 15,
         }),
         "cfg_diff": lambda: safe_run(runner, "change.config_diff", {"begin_snap": base_end, "end_snap": cur_end}),
+        **tmore.jobs(runner, cur_begin, cur_end, base_begin, base_end),
+        **twed.compare_jobs(runner, cur_begin, cur_end, base_begin, base_end),
     }
     out, _timed_out = io_util.run_daemon_tasks(
         jobs,
@@ -280,12 +306,23 @@ def collect_compare(
         sql_compare_rows=rows("sql_cmp"),
         config_diff_rows=rows("cfg_diff"),
         skipped_items=skipped,
+        new_end_rows=rows("new_end"),
+        new_begin_rows=out["new_begin"].rows if out["new_begin"].ok else None,
+        new_base_rows=out["new_base"].rows if out["new_base"].ok else None,
+        cur_time_rows=rows("cur_time"),
+        base_time_rows=rows("base_time"),
+        cur_event_rows=rows("cur_events"),
+        base_event_rows=out["base_events"].rows if out["base_events"].ok else None,
     )
 
 
-def _render_sql_windows(sqls: Sequence[tsql.SqlDeltaItem]) -> List[str]:
-    business = [s for s in sqls if not s.is_maintenance][:3]
-    lines = ["- **Top SQL 窗口计时**："] if business else []
+def _render_sql_windows(sqls: Sequence[tsql.SqlDeltaItem], new_sqls: Sequence[Mapping[str, Any]] = ()) -> List[str]:
+    every = [s for s in sqls if not s.is_maintenance]
+    business = every[:3]
+    # 基线里没有的语句排在有增量的后面,按故障窗口耗时补列最大的两条(v1.6.2):不然窗口里最重的新语句可能不在列
+    unobserved = sorted((s for s in every[3:] if s.delta_db_ms is None), key=lambda s: -(s.cur_db_ms or 0))[:2]
+    business = [*business, *unobserved]
+    lines = ["- **Top SQL 窗口计时**："] if business or new_sqls else []
     for item in business:
         if item.delta_db_ms is None:
             lines.append("  - sql_id=%s：故障窗口实测 %d 次、累计 %.1fms，可见基线缺少同对象的完整计数。"
@@ -293,6 +330,7 @@ def _render_sql_windows(sqls: Sequence[tsql.SqlDeltaItem]) -> List[str]:
         else:
             lines.append("  - sql_id=%s：增量占比 %.1f%%，驱动=%s%s" % (item.sql_id, item.delta_share_pct,
                          item.driver, "（计划跳变）" if item.plan_drifted else ""))
+    lines.extend("  - " + tmore.new_sql_text(item) for item in new_sqls)
     return lines
 
 
@@ -317,7 +355,11 @@ def render_compare_markdown(report: CompareReport) -> str:
             cur = "未取得" if w.cur_ms is None else "%.1fms" % w.cur_ms
             base = "未取得" if w.base_ms is None else "%.1fms" % w.base_ms
             lines.append(f"- {w.wait_class} 的故障段计时{cur}，基线段计时{base}。")
-    lines.extend(_render_sql_windows(report.sql_deltas))
+    lines.extend(twed.compare_lines(report.io_events))
+    lines.extend(_render_sql_windows(report.sql_deltas, report.new_sqls))
+    parse = tmore.parse_line(report.parse_cur, report.parse_base)
+    if parse:
+        lines.append("- " + parse)
     if report.config_diffs:
         names = [str(r.get("param_name") or r.get("name") or r.get("param") or "?") for r in report.config_diffs[:5]]
         lines.append("- **快照间参数变更（%d 项）**：%s" % (len(report.config_diffs), "、".join(names)))

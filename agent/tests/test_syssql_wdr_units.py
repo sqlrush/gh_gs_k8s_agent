@@ -59,7 +59,7 @@ def test_system_sql_is_neither_listed_nor_picked_as_a_culprit():
     assert "CPU:2(" in d.headline and "溢出:2(" in d.headline and "调用:1(" in d.headline
     # 2026-12-01 v1.5.5(噪音报告 N5):排除说明从标题(榜首)挪到表后一行,sql_id 清单只进 notes(JSON)
     assert "已排除" not in d.headline and "非业务 SQL" not in d.headline
-    assert d.footer == "另有 2 条系统 SQL 未列入(合计 800 秒)"
+    assert d.footer == "取到的前 4 条里另有 2 条系统 SQL 未列入(合计 800 秒)"
     assert d.notes["excluded"] == ["9", "8"] and d.to_dict()["notes"]["excluded"] == ["9", "8"]
     assert opt.stmt_spill_kb == (50 + 10) * 1024, "落盘总量仍按全部语句算"
     assert all(f.sql_id in ("1", "2") for f in d.findings if f.sql_id)

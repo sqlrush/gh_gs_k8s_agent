@@ -38,7 +38,7 @@ class _Recorder:
 def runner(monkeypatch):
     r = _Recorder()
     monkeypatch.setattr(lockwait.access, "for_conn", lambda *a, **k: r)
-    monkeypatch.setattr(lockwait, "_clock", lambda: CHECKED)
+    monkeypatch.setattr(lockwait, "_clock", lambda instance=None: (CHECKED, lockwait.DB_CLOCK))
     return r
 
 
@@ -62,7 +62,7 @@ def test_current_mode_runs_only_pairs_and_chain(runner, capsys):
 def test_empty_markdown_is_one_sentence_with_the_check_time(runner, capsys):
     assert lockwait.main(["-c", "og"]) == 0
     out = capsys.readouterr().out
-    assert "此刻没有锁等待与阻塞链（检查于 10:21:05）。" in out
+    assert "此刻没有锁等待与阻塞链（检查于 10:21:05，数据库时间）。" in out
     assert lockwait.XACT_HINT in out and "健康检查的事务维" in out
 
 
@@ -70,12 +70,12 @@ def test_empty_json_has_a_summary_and_the_check_time(runner, capsys):
     assert lockwait.main(["-c", "og", "--format", "json"]) == 0
     d = json.loads(capsys.readouterr().out)
     assert d["findings"] == []
-    assert d["summary"] == "此刻没有锁等待与阻塞链（检查于 10:21:05）。" + lockwait.XACT_HINT
+    assert d["summary"] == "此刻没有锁等待与阻塞链（检查于 10:21:05，数据库时间）。" + lockwait.XACT_HINT
     assert d["checked_at"] == CHECKED
 
 
 def test_edges_without_pairs_do_not_claim_there_is_no_chain(monkeypatch):
-    monkeypatch.setattr(lockwait, "_clock", lambda: CHECKED)
+    monkeypatch.setattr(lockwait, "_clock", lambda instance=None: (CHECKED, lockwait.DB_CLOCK))
     rep = lockwait.collect(_Recorder(edges=[{"sessionid": "3", "block_sessionid": "2"}]), limit=20)
     s = lockwait.summary(rep)
     assert "没有锁等待与阻塞链" not in s and "1 条等待边" in s and "10:21:05" in s
@@ -89,10 +89,10 @@ def test_summary_with_blocking_counts_pairs_and_waiters(monkeypatch, capsys):
                 holder_query="LOCK TABLE t IN ACCESS EXCLUSIVE MODE")
     r = _Recorder(pairs=[pair], edges=[{"sessionid": "2260", "block_sessionid": "2259"}])
     monkeypatch.setattr(lockwait.access, "for_conn", lambda *a, **k: r)
-    monkeypatch.setattr(lockwait, "_clock", lambda: CHECKED)
+    monkeypatch.setattr(lockwait, "_clock", lambda instance=None: (CHECKED, lockwait.DB_CLOCK))
     assert lockwait.main(["-c", "og", "--format", "json"]) == 0
     d = json.loads(capsys.readouterr().out)
-    assert d["findings"] and d["summary"] == "此刻有 1 对阻塞关系，涉及 1 个等待会话（检查于 10:21:05）。"
+    assert d["findings"] and d["summary"] == "此刻有 1 对阻塞关系，涉及 1 个等待会话（检查于 10:21:05，数据库时间）。"
 
 
 def test_report_without_check_time_says_so():

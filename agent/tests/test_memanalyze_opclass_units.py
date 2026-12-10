@@ -193,10 +193,11 @@ def test_live_snapshot_names_the_session_the_sql_and_the_operator_class():
     # 哪个会话、哪条 SQL、哪类算子、依据哪个上下文
     assert "1796124742.4122" in d.headline and "unique_sql_id 3490713352" in d.headline
     assert opclass.HASH_AGG in d.headline and "TupleHashTable" in d.headline
+    sql, op = d.headers.index("正在执行的 SQL"), d.headers.index("算子内存（依据的上下文）")
     hj = next(r for r in d.rows if r[0] == "1796124742.4123")
-    assert "unique_sql_id 3045863753" in hj[3] and hj[5].startswith(opclass.HASH_JOIN) and "HashBatchContext" in hj[5]
+    assert "unique_sql_id 3045863753" in hj[sql] and hj[op].startswith(opclass.HASH_JOIN) and "HashBatchContext" in hj[op]
     wdr = next(r for r in d.rows if r[0].endswith("281439297656480"))
-    assert "没有在跑" in wdr[5] and "没有正在执行的语句" in wdr[3]
+    assert "没有在跑" in wdr[op] and "没有正在执行的语句" in wdr[sql]
     # 库内只取 Top 会话 × Top 上下文;参数没开就不去撞 WLM 算子视图
     assert (opsnap.SCRIPT, {"per_session": opsnap.PER_SESSION, "limit": opsnap.SESSIONS * opsnap.PER_SESSION}) \
         in runner.calls

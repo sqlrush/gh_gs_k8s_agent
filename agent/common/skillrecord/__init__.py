@@ -15,8 +15,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from . import health, memanalyze, topsql
-from .base import DETAIL_KEY, RecordError
+from . import changes, explain, findings_env, health, lockwait, memanalyze, procinfo, slowsql, sqltune, topsql, wdr
+from .base import DETAIL_KEY, RecordError, as_background
 
 __all__ = ["ALL_DIMS", "RecordError", "convert", "detail_dims", "supported"]
 
@@ -24,12 +24,20 @@ ALL_DIMS = "*"
 ConvertFn = Callable[[Any], List[Dict[str, Any]]]
 _QUALIFIER = re.compile(r"\s*[（(][^（）()]*[）)]\s*$")
 
-# 技能名 → (转换函数, 期望的顶层类型)。这一版放行 record 的只有这三个技能;
-# 同目录的 wdr.py / lockwait.py 已写好(单测直接测模块),下一版放进 record 白名单时在这里登记。
+# 技能名 → (转换函数, 期望的顶层类型)。放行 record 的技能与参数见 common/evidence/skillrec.SKILLS。
 _CONVERTERS: Dict[str, tuple] = {
     health.SKILL: (health.convert, (dict,)),
     memanalyze.SKILL: (memanalyze.convert, (dict,)),
     topsql.SKILL: (topsql.convert, (dict, list)),
+    lockwait.SKILL: (lockwait.convert, (dict,)),
+    wdr.SKILL: (wdr.convert, (dict,)),
+    explain.SKILL: (explain.convert, (dict,)),
+    sqltune.SKILL: (sqltune.convert, (dict,)),
+    changes.SKILL: (changes.convert, (dict,)),
+    procinfo.SKILL: (procinfo.convert, (dict,)),
+    slowsql.SKILL: (slowsql.convert, (list,)),
+    findings_env.VACUUM_SKILL: (findings_env.convert_vacuum, (dict,)),
+    findings_env.WAITEVENT_SKILL: (findings_env.convert_waitevent, (dict,)),
 }
 
 
@@ -80,7 +88,8 @@ def _selected(items: Sequence[Dict[str, Any]], dims: Sequence[str]) -> set:
 
 
 def _public(item: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in item.items() if k != DETAIL_KEY}
+    """去掉内部标记;说明类条目(不可用、限制说明)只作背景,见 base.NOTE_METRICS。"""
+    return as_background({k: v for k, v in item.items() if k != DETAIL_KEY})
 
 
 def convert(skill: str, payload: Any, *, dims: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:

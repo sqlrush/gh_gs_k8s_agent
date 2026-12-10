@@ -137,7 +137,7 @@ def test_topsql_cumulative_markdown_puts_the_line_after_the_table(monkeypatch, c
     monkeypatch.setattr(topsql.common.config, "resolved_name", lambda c: "x")
     assert topsql.main(["-c", "x", "--limit", "2"]) == 0
     out = capsys.readouterr().out
-    assert out.index("| SQL_ID |") < out.index("> 另有 1 条系统 SQL 未列入(合计 50 秒)。")
+    assert out.index("| SQL_ID |") < out.index("> 取到的前 3 条里另有 1 条系统 SQL 未列入(合计 50 秒)。")   # 1.6.1 r2 count_all
     assert "榜上只列业务 SQL" not in out and "sql_id 1" not in out
 
 

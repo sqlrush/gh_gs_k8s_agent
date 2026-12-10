@@ -451,3 +451,47 @@ def test_a_failed_statement_lookup_does_not_break_the_report():
     ev = collect(FAULT_COV, FakeRunner({2981: BASE, 2986: FAULT_END}, {2981: FAULT_W0, 2986: FAULT_W1}))
     f = next(x for x in ev.findings if x.code == "WIN_TEMP_SPILL")
     assert "归不到具体语句" in f.evidence and f.severity == Severity.WARN
+
+
+# ---------------------------------------------------------------- 主机 CPU(操作系统口径,v1.6.1 r2,hostcpu.py)
+
+class _HostRunner(FakeRunner):
+    """env.os_runtime 依次回两次取数:开头一次、采完时段数据一次。"""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.host = [[{"name": "NUM_CPUS", "value": "8"}, {"name": "BUSY_TIME", "value": "1000"},
+                      {"name": "IDLE_TIME", "value": "9000"}, {"name": "IOWAIT_TIME", "value": "0"},
+                      {"name": "LOAD", "value": "7.60"}],
+                     [{"name": "NUM_CPUS", "value": "8"}, {"name": "BUSY_TIME", "value": "1950"},
+                      {"name": "IDLE_TIME", "value": "9050"}, {"name": "IOWAIT_TIME", "value": "0"},
+                      {"name": "LOAD", "value": "7.80"}]]
+
+    def run(self, script, params):
+        if script == "env.os_runtime":
+            self.calls.append((script, dict(params)))
+            return self.host.pop(0)
+        return super().run(script, params)
+
+
+def test_a_window_ending_now_gives_host_cpu_as_a_current_value(rdir, monkeypatch, capsys):
+    import hostcpu
+    r = _HostRunner({3020: BASE}, {3020: IDLE_W0}, live=IDLE_END, live_waits=IDLE_W1)
+    monkeypatch.setattr(health.access, "for_conn", lambda *a, **k: r)
+    monkeypatch.setattr(health.aggregate, "run_sub_skill",
+                        lambda skill, *a, **k: aggregate.SubSkillResult(skill=skill, ok=True))
+    monkeypatch.setattr(health, "run_health", lambda *a, **k: HealthEvidence(dims=[]))
+    monkeypatch.setattr(hostcpu.time, "sleep", lambda _s: None)
+    assert health.main(["-c", "og", "--window", "10m"]) == 0
+    out = capsys.readouterr().out
+    assert "【当前值，不是时段内的】主机 CPU 使用率 95.0%（操作系统口径）" in out
+    assert "LOAD 7.80（8 个 CPU" in out and "主机 CPU 使用率（此刻）" in out, "超阈值进发现表"
+    assert [c for c, _p in r.calls].count("env.os_runtime") == 2
+
+
+def test_a_past_window_does_not_pass_off_current_host_cpu_as_then(rdir, monkeypatch, capsys):
+    r = _HostRunner({3020: BASE}, {3020: IDLE_W0}, live=IDLE_END, live_waits=IDLE_W1)
+    monkeypatch.setattr(health.access, "for_conn", lambda *a, **kw: r)
+    assert health.main(["-c", "og", "--from", "7m-ago", "--to", "2m-ago"]) == 0
+    assert "主机 CPU 使用率" not in capsys.readouterr().out
+    assert all(c != "env.os_runtime" for c, _p in r.calls)

@@ -151,7 +151,7 @@ def test_every_deadlock_count_points_at_the_parser():
     """WDR、健康检查(此刻 / 时段)报死锁次数时,都要说「把日志段贴给我」并点名解析入口。"""
     import re as _re
     srcs = {"wdr": _ROOT / "skills/gaussdb-wdr/scripts/collectors.py",
-            "health": _ROOT / "skills/gaussdb-health/scripts/collectors.py",
+            "health": _ROOT / "skills/gaussdb-health/scripts/concurrency.py",  # v1.6.1 r2 从 collectors.py 拆出
             "health-window": _ROOT / "skills/gaussdb-health/scripts/window.py"}
     for name, path in srcs.items():
         text = path.read_text(encoding="utf-8")

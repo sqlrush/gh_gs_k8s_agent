@@ -705,7 +705,8 @@ def test_emergency_report_resolves_holder_by_session_and_finishes_after_capture(
     monkeypatch.setattr(cli_mod, "_resolve_runner_and_key", lambda *a, **k: (runner, "demo", None))
     assert cli_mod.main(["emergency"]) == 0
     output = capsys.readouterr().out
-    assert "pid=69，batch，idle in transaction（下游受阻 1 个），sessionid=71" in output
+    # r2:阻塞源头改由 common/emergency.py 给出,应用、状态带上标签
+    assert "pid=69，应用 batch，状态 idle in transaction（下游受阻 1 个），sessionid=71" in output
     assert "需人工执行" in output and "由原连接安全提交或回滚" in output and "取得针对该会话的授权" in output
     assert "评估回滚代价" in output and "复查等待链" in output and "直接答复" in output
     assert len(json.loads(next((tmp_path / "incidents").glob("*.json")).read_text())["snapshot_rows"]) == 2

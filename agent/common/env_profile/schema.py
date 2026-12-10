@@ -274,6 +274,30 @@ class KbContext:
 
 
 @dataclass(frozen=True)
+class DbClock:
+    """数据库本地时间相对 UTC 的偏移(分钟,按 15 分钟取整)与测量时刻(本机 UTC,ISO 格式)。
+
+    登录建档时用 env.version_probe 的 db_now 测(common/dbclock.measure);没测到时 offset_min 为 None、
+    measured_utc 仍记下这次尝试的时刻(复用缓存时不反复重测),读的人(common/dbclock.db_now)退回本机时间并标明口径。
+    """
+    offset_min: Optional[int] = None
+    measured_utc: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"offset_min": self.offset_min, "measured_utc": self.measured_utc}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "DbClock":
+        d = data or {}
+        raw = d.get("offset_min")
+        try:
+            offset = int(raw) if raw is not None and str(raw).strip() != "" else None
+        except (TypeError, ValueError):
+            offset = None
+        return cls(offset_min=offset, measured_utc=str(d.get("measured_utc") or ""))
+
+
+@dataclass(frozen=True)
 class RecentChangesSummary:
     restarted_within_24h: bool = False
     ddl_count_24h: int = 0
@@ -371,6 +395,7 @@ class EnvProfile:
     recent_changes_summary: RecentChangesSummary = field(default_factory=RecentChangesSummary)
     expectations: BehaviorExpectation = field(default_factory=BehaviorExpectation)
     summary_line: str = ""
+    db_clock: DbClock = field(default_factory=DbClock)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -386,6 +411,7 @@ class EnvProfile:
             "recent_changes_summary": self.recent_changes_summary.to_dict(),
             "expectations": self.expectations.to_dict(),
             "summary_line": self.summary_line,
+            "db_clock": self.db_clock.to_dict(),
         }
 
     @classmethod
@@ -404,4 +430,5 @@ class EnvProfile:
             recent_changes_summary=RecentChangesSummary.from_dict(d.get("recent_changes_summary") or {}),
             expectations=BehaviorExpectation.from_dict(d.get("expectations") or {}),
             summary_line=str(d.get("summary_line") or ""),
+            db_clock=DbClock.from_dict(d.get("db_clock") or {}),
         )

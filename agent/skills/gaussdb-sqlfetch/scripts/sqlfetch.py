@@ -34,6 +34,7 @@ for parent in _HERE.parents:
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import sqlnotfound  # noqa: E402
 import render  # noqa: E402
 
 _PLACEHOLDER_RE = re.compile(r"\?|\$\d+|(?:^|[^:])(:[a-zA-Z_]\w*)")
@@ -129,17 +130,12 @@ def sql_fetch(runner, raw_id: str) -> FetchResult:
             # 只报一句 "not found ... check enable_stmt_track" 会把人往配置方向带,
             # 而真正该做的是换一条路:手上已经有 SQL 文本(比如 WDR 报告的 SQL 附录、
             # 大盘的 sql_id 抽屉)时,直接用 --sql-stdin 传进来,不必再按 id 碰运气。
-            raise ValueError(
-                f"sql id {raw_id} 在 dbe_perf.statement_history 与 dbe_perf.statement "
-                f"里都查不到。常见原因按可能性排序:\n"
-                f"  1. **实例重启过** —— dbe_perf.statement 是自上次清零以来的累计视图,"
-                f"重启即清空,重启之前的 sql_id 一律查不到;\n"
-                f"  2. 这条语句已从 statement_history 里**老化**出去(历史是滚动的);\n"
-                f"  3. 统计没开:enable_stmt_track / track_stmt_parameter。\n"
-                f"  已经有 SQL 文本时(WDR 报告的「SQL 附录」、大盘点 sql_id 的抽屉里都有),"
-                f"改用 --sql-stdin 把文本传进来即可,不用按 id 再查一次;"
-                f"参数化语句里的 ? 要先填上真实值才能出计划。"
-                + (f"\n  另:statement_history 本身不可用:{degraded}" if degraded else ""))
+            # 1.6.2:先看它是不是正在执行 —— 语句级统计在执行结束时才计入这两个视图,执行中的语句按 id 一定查不到;
+            # 原因与文本去处由 common/sqlnotfound 统一说明(与 sqltune / explain 同一口径,「统计没开」只作有条件的原因)
+            sess, checked = sqlnotfound.running_session(runner, sid)
+            if sess is not None:
+                raise sqlnotfound.StatementRunning(_running_message(raw_id, sess), sess.pid)
+            raise sqlnotfound.SqlNotFound(sqlnotfound.message(runner, raw_id, degraded, maybe_running=not checked))
         schema, query = "", srows[0]["query"]
         source = "statement"
 
@@ -149,6 +145,22 @@ def sql_fetch(runner, raw_id: str) -> FetchResult:
                        source=source, normalized=n > 0, placeholders=n,
                        truncated=truncated, truncated_reason=reason,
                        degraded_reason=degraded)
+
+
+RUNNING_TEXT_SHOWN = 1500      # 正在执行时给出的活动会话文本最多多少字
+
+
+def _running_message(raw_id: str, sess) -> str:
+    """正在执行时的说明:为什么查不到、下一步看运行态,再附活动会话里的文本(常量是真实值;可能被截断)。"""
+    lines = sqlnotfound.running_head(raw_id, sess)
+    text = (getattr(sess, "query", "") or "").strip()
+    if not text:
+        return "\n".join(lines)
+    cut, why = looks_truncated(text)
+    clip = text if len(text) <= RUNNING_TEXT_SHOWN else text[:RUNNING_TEXT_SHOWN] + " …(截断)"
+    lines.append(("活动会话里的文本不完整(%s,受 track_activity_query_size 限制):\n```sql\n%s\n```" % (why, clip)) if cut
+                 else "活动会话里的文本(常量是真实值):\n```sql\n%s\n```" % clip)
+    return "\n".join(lines)
 
 
 def _history_rows(runner, script: str, sid: int):
@@ -210,6 +222,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(json.dumps(r.__dict__, ensure_ascii=False, indent=2))
         else:
             print(fetch_report(r), end="")
+        return 0
+    except sqlnotfound.StatementRunning as exc:
+        # 查不到是因为还在执行:确定性结论,不是失败 —— exit 0,说明打到标准输出(免得当报错反复重试)
+        print(json.dumps({"sql_id": args.sql_id, "status": "running", "pid": exc.pid, "note": str(exc)},
+                         ensure_ascii=False, indent=2) if args.format == "json" else f"{exc}\n", end="")
         return 0
     except (ValueError, KeyError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)

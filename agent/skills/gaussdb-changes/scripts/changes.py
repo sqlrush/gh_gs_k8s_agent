@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import pathlib
@@ -18,7 +19,7 @@ for _anc in _HERE.parents:
         sys.path.insert(0, str(_anc))
         break
 
-from common import access, cli, config  # noqa: E402
+from common import access, change_hints, cli, config, stats_trace  # noqa: E402
 from common.config import ConfigError  # noqa: E402
 from common.env_profile import instance_key_for, load_profile  # noqa: E402
 from common.env_profile.store import is_expired, public_environment  # noqa: E402
@@ -39,6 +40,15 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _with_table_stats(runner, report):
+    """统计 / 回收更新的表补上统计行数与页数(common/stats_trace.py);取不到写进降级项,原行照旧。"""
+    if not report.stats_items:
+        return report
+    rows, reason = stats_trace.enrich(runner, report.stats_items)
+    skipped = report.skipped_items + (("统计行数与页数没取到(%s)" % reason,) if reason else ())
+    return dataclasses.replace(report, stats_items=rows, skipped_items=skipped)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     cli.apply_session_arg(args)
@@ -57,15 +67,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         end_snap=args.end_snap,
         timeout_s=max(1.0, float(args.timeout if args.timeout is not None else 10.0)),
     )
+    report = _with_table_stats(runner, report)
     key = instance_key_for(conn)
     profile = load_profile(key)
     environment = public_environment(profile.summary_line, key, os.environ.get("GSDB_ENV_QUESTION", "")) if (
         profile and profile.instance_key == key and not is_expired(profile)) else {}
+    usage, why = change_hints.index_usage(runner, report.ddl_items)
     if args.format == "json":
-        print(json.dumps({**({"environment": environment["sentence"]} if environment else {}), **report.to_dict()},
+        print(json.dumps({**({"environment": environment["sentence"]} if environment else {}), **report.to_dict(),
+                          "new_index_scans": usage, **({"new_index_scans_unavailable": why} if why else {}),
+                          "hints": change_hints.as_json(report.ddl_items, usage)},
                          ensure_ascii=False, indent=2))
     else:
         print(render_changes_markdown(report, detail=args.detail, environment=environment.get("sentence", "")), end="")
+        print(("- " + stats_trace.LEGEND + "\n" if report.stats_items else "")
+              + change_hints.markdown(report.ddl_items, usage)
+              + ("- 新建索引的扫描次数没取到(%s)。\n" % why if why else ""), end="")
     call = os.environ.get("GSDB_RENDER_CALL")
     if call and environment:
         print("GSDB_CHANGES_ENV " + json.dumps({"call": call, "environment": environment}, ensure_ascii=False))

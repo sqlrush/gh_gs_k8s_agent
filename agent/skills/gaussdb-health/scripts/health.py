@@ -52,11 +52,15 @@ import aggregate  # noqa: E402
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import dbclock  # noqa: E402
 from common import output_split  # noqa: E402
 from common import reports  # noqa: E402
 from common.grmp import stale  # noqa: E402
 import collectors  # noqa: E402
 import counters as counters_mod  # noqa: E402
+import hostcpu  # noqa: E402
+import replnext  # noqa: E402
+import snaprunner  # noqa: E402
 from model import HealthEvidence, Severity, degraded, worst  # noqa: E402
 from report import health_dict, render_health, render_health_json  # noqa: E402,F401
 from thresholds import Thresholds, default_thresholds  # noqa: E402
@@ -105,25 +109,73 @@ def run_health(runner, include: list[str], exclude: list[str], top: int,
     Per-collector failures degrade (available=False) —— 采集器自己抛了什么异常也一样(见 _collect_one)。
 
     sub_results：已经按 scope 过滤过的 aggregate.SubSkillResult 列表（locks/
-    waits/lwlock/bloat 四个维度现在从这里来，不再是本地 collector）。只并入
-    `r.ok is True` 的 findings —— 判断依据是 ok，不是 findings 是否为空。
+    waits/lwlock/bloat 四个维度现在从这里来，不再是本地 collector）,或返回这个列表的无参函数
+    (本地维度采完后才调用)。只并入 `r.ok is True` 的 findings —— 判断依据是 ok，不是 findings 是否为空。
     """
+    local = collect_local(runner, include, exclude, top, th)
+    # 可以传一个无参函数:本地维度采完才去取子 skill 结果(它们在后台并行跑,见 main 与 aggregate.start_all)
+    return with_sub_results(local, sub_results() if callable(sub_results) else sub_results)
+
+
+def collect_local(runner, include: list[str], exclude: list[str], top: int, th: Thresholds) -> HealthEvidence:
+    """只采本地维度(子 skill 在后台并行跑时先做这一半,见 main 与 aggregate.start_all)。"""
     top = top if top > 0 else 10
     inc, exc = set(include), set(exclude)
     selected = [(key, fn) for key, fn in collectors.registry()
                 if (not inc or key in inc) and key not in exc]
-    checked_at = _clock()
-    dims = [_collect_one(key, fn, runner, th, top) for key, fn in selected]
-    findings = [f for d in dims for f in d.findings]
+    local_at = _clock()
+    # 一个采集器可以出几维(连接:按状态 + 按应用),按顺序摊平
+    dims = [d for key, fn in selected for d in _as_dims(_collect_one(key, fn, runner, th, top))]
+    checked_at, checked_clock = checked_time(dims, local_at)
+    return with_sub_results(HealthEvidence(dims=dims, checked_at=checked_at, checked_clock=checked_clock), ())
+
+
+# 口径文字与 gaussdb-lockwait「检查于」、台账「采集时间」同一来源(common/dbclock.py)
+DB_CLOCK, LOCAL_CLOCK = dbclock.LABEL_DB, dbclock.LABEL_LOCAL
+
+
+def checked_time(dims, local_at: str) -> tuple:
+    """报告头「检查时间」(时刻, 口径)(v1.6.2)。本次已取到库的钟点(事务与并发维取 health.live_counters 时带回的
+    now,不多一次中间件调用)就用它 —— 现场 Pod 的时区可能和数据库不同,本机时间会和库里的时刻对不上。
+    取不到时先记成本机时间;入口(main)再按登录时记下的偏移换成库的钟点(with_db_clock)。"""
+    db_now = next((str(d.raw["db_now"]) for d in dims if getattr(d, "raw", None) and d.raw.get("db_now")), "")
+    return (db_now, DB_CLOCK) if db_now else (local_at, LOCAL_CLOCK)
+
+
+def with_db_clock(ev: HealthEvidence, instance=None) -> HealthEvidence:
+    """检查时间还是本机时间时,用 common/dbclock 推库的钟点(登录建档时测得的偏移,不新增中间件调用);
+    它也没有偏移时保持本机时间与「本机时间」口径。返回新的证据包。"""
+    if not ev.checked_at or ev.checked_clock == DB_CLOCK:
+        return ev
+    at, basis = dbclock.db_now(instance)
+    if basis != DB_CLOCK:
+        return ev
+    return dataclasses.replace(ev, checked_at=at.strftime(dbclock.TEXT_FORMAT), checked_clock=basis)
+
+
+def _clock_instance(conn_name: str):
+    """dbclock 要的实例(本次 -c / --session 那条连接);解析不出时 None(dbclock 退回本次会话那台)。"""
+    try:
+        return common.config.resolve(conn_name)
+    except (common.ConfigError, OSError, ValueError):
+        return None
+
+
+def _as_dims(got) -> list:
+    return list(got) if isinstance(got, (list, tuple)) else [got]
+
+
+def with_sub_results(ev: HealthEvidence, sub_results=()) -> HealthEvidence:
+    """本地维度的发现 + 子 skill 的发现(只并 ok 的)→ 按严重度排好、重算总体状态。返回新的证据包。"""
+    findings = [f for d in ev.dims for f in d.findings]
     findings += [f for r in sub_results if r.ok for f in r.findings]
     # Stable sort by severity desc (matches Go sort.SliceStable).
     findings = sorted(findings, key=lambda f: int(f.severity), reverse=True)
-    return HealthEvidence(dims=dims, findings=findings,
-                          overall=worst([f.severity for f in findings]), checked_at=checked_at)
+    return dataclasses.replace(ev, findings=findings, overall=worst([f.severity for f in findings]))
 
 
 def _clock() -> str:
-    """检查时刻(本机时间)。与 gaussdb-lockwait 的「检查于」同一口径;单列一个函数,单测可以换掉。"""
+    """本机时刻(取不到库的钟点时才用,见 checked_time)。单列一个函数,单测可以换掉。"""
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -192,10 +244,12 @@ def annotate_counters(ev: HealthEvidence, conn: str, full_run: bool) -> str:
     if dim is None:
         return ""
     now = {k: int(dim.raw.get(k, 0) or 0) for k in counters_mod.TRACKED}
+    # 口径(全实例合计 / 当前连接的那一个库)不同的基线不能相减,见 counters.py
+    scope = dim.raw.get("scope") or counters_mod.SCOPE_DATABASE
     path = counters_mod.baseline_path(reports.reports_dir(), reports.instance_key(conn))
-    before, since, why = counters_mod.load_baseline(path)
+    before, since, why = counters_mod.load_baseline(path, scope)
     res = counters_mod.compute(now, before, since)
-    saved = full_run and counters_mod.save(path, reports.utc_stamp(), now)
+    saved = full_run and counters_mod.save(path, reports.utc_stamp(), now, scope)
     note = res.note if before else why + _baseline_outcome(path, full_run, saved)
 
     dl = res.items.get("deadlocks")
@@ -347,6 +401,9 @@ def _run_window(runner, args) -> int:
         return 0
     timeout = (args.timeout if args.timeout is not None
                else access.DEFAULT_SKILL_TIMEOUT_SECONDS)
+    past = cov.want_to < clock.db_now
+    # 终点是此刻:主机 CPU 开头取一次、采完时段数据再取一次相减(见 hostcpu.py);终点在过去不取
+    host = None if past else hostcpu.take(runner)
     ev = window_mod.collect(runner, cov)
     ev.dims.append(window_mod.topsql_dim(cov, args.top, aggregate.script_path("gaussdb-topsql"),
                                          timeout, args.conn))
@@ -354,7 +411,6 @@ def _run_window(runner, args) -> int:
     # 采样不必对齐快照,按用户要的起止取(与锁阻塞回看同一口径)。旧白名单没有这条脚本时只这一维不可用
     ev.dims.append(asp_series.series_dim(runner, cov.want_from, cov.want_to))
     subs = []
-    past = cov.want_to < clock.db_now
     if not past:
         # 终点是此刻:瞬时维度给当前值,标明是当前值 —— 它们回答「现在怎么样」,
         # 不回答「那段时间里怎么样」
@@ -364,6 +420,7 @@ def _run_window(runner, args) -> int:
         cur = run_health(runner, ["conn", "xact", "repl", "storage"], [], args.top,
                          default_thresholds(), sub_results=subs)
         ev.dims += [_as_current_value(d) for d in cur.dims]
+        ev.dims.append(_as_current_value(hostcpu.finish(runner, host, default_thresholds())))
         sub_findings = [f for r in subs if r.ok for f in r.findings]
     else:
         # 终点在过去:锁阻塞交给 gaussdb-lockwait --from/--to 读落表的活跃会话采样(gs_asp;2026-12-01 v1.5.5
@@ -435,10 +492,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     try:
         # Guard:认出没登记 / 还是旧版本的脚本(v1.5.9,白名单没对齐要一眼看到,见 common/grmp/stale.py)
-        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
+        # SnapshotRunner:同一次巡检里同一条会话快照只取一次(见 snaprunner.py)
+        runner = snaprunner.SnapshotRunner(stale.Guard(access.for_conn(args.conn, timeout=args.timeout)))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    # 主库卡在备机回放时,下一步要给出那台备库的登记别名(按本次连接对别名,见 replnext.py)
+    replnext.configure(replnext.lookup_for(args.conn))
     if args.from_ or args.to or args.window:
         if args.include or args.exclude:
             print("error: 时段体检不支持 --include/--exclude", file=sys.stderr)
@@ -454,16 +514,19 @@ def main(argv: Optional[list[str]] = None) -> int:
         # （比如 --include overview）时不必白跑三个子进程。
         # 超时只传用户给的(没给是 None):原先总拼 --timeout 30,经中间件时子 skill 每次都打
         # 「--timeout 不会生效」(2026-12-01 v1.5.5 N4,见 aggregate.sub_skill_argv)。
+        # 子 skill 在后台并行跑,本地维度同时采,最后一起汇总(v1.6.2,见 aggregate.start_all)。
         if any(_sub_skill_in_scope(s, inc_set, exc_set) for s in aggregate.SUB_SKILLS):
-            all_sub_results = aggregate.collect_all(args.conn, args.timeout)
+            pending = aggregate.start_all(args.conn, args.timeout)
         else:
-            all_sub_results = []
-        sub_results = [r for r in all_sub_results
-                       if _sub_skill_in_scope(r.skill, inc_set, exc_set)]
+            pending = aggregate.Pending()
 
-        ev = run_health(runner, inc_list, exc_list, args.top, default_thresholds(),
-                        sub_results=sub_results)
+        def in_scope_subs() -> list:
+            return [r for r in pending.results() if _sub_skill_in_scope(r.skill, inc_set, exc_set)]
+
+        ev = run_health(runner, inc_list, exc_list, args.top, default_thresholds(), sub_results=in_scope_subs)
+        sub_results = in_scope_subs()
         ev = _with_whitelist(ev, runner, args.conn, sub_results)
+        ev = with_db_clock(ev, _clock_instance(args.conn))
         ev.conn = common.config.resolved_name(args.conn)
         # 累计计数器换算成「距上次新增」。必须在生成 d / 渲染**之前**做 ——
         # 它会改动判定(零新增时撤掉 DEADLOCKS 那条发现)。

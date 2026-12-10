@@ -93,6 +93,7 @@ def _standalone(**over):
         "health.overview": [{"cache_hit_pct": "99.5", "numbackends": "10", "max_conn": "1000",
                              "in_recovery": "0", "oldest_xact_s": "0"}],
         "health.conn_states": [{"state": "active", "cnt": "3"}, {"state": "idle", "cnt": "5"}],
+        "env.app_connections": [],          # 按应用汇总的连接(v1.6.1 r2,connapps.py)
         "health.bgwriter": [{"checkpoints_timed": "100", "checkpoints_req": "0"}],
         "health.archive_mode": [{"setting": "off"}],
         "health.wal_slots": [],
@@ -391,7 +392,8 @@ def test_the_report_says_when_it_was_checked(monkeypatch):
     monkeypatch.setattr(health, "_clock", lambda: "2026-12-01 14:32:05")
     ev = _run(_standalone(), include=_LOCAL)
     out = report.render_health(ev)
-    assert out.startswith("# Health Evidence — og\n检查时间：2026-12-01 14:32:05\n")
+    # 这个假库没有 health.live_counters(取不到库的钟点):退回本机时间并注明(v1.6.1 r2)
+    assert out.startswith("# Health Evidence — og\n检查时间：2026-12-01 14:32:05（本机时间）\n")
     assert report.health_dict(ev)["checked_at"] == "2026-12-01 14:32:05"
     subs = _subs_failed()
     assert "检查时间：2026-12-01 14:32:05" in report.render_health(_run(_AllFail(), subs=subs), sub_results=subs)

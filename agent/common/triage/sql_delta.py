@@ -5,11 +5,16 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .. import syscommit
+
 _MAINT_SQL_RE = re.compile(
     r"^\s*(?:vacuum|analyze|create\s+(?:unique\s+)?index|reindex|cluster|copy\b|truncate\b|checkpoint\b)",
     re.I,
 )
 _RATIO_THRESHOLD = 2.0
+# 会话设置与事务控制(v1.6.2):连接池与驱动每次都发,调用次数极大,累计榜第一常是 COMMIT —— 不作业务元凶。
+# 例外是慢提交(平均耗时与调用次数都过 syscommit 的门槛):同步提交变慢时慢的恰恰是 COMMIT,照常参与排行。
+_TXN_CONTROL_RE = re.compile(r"(?is)^\s*(?:begin|start\s+transaction|rollback|abort|savepoint|release\b|set\s)")
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,18 @@ def is_maintenance_sql(query_text: str) -> bool:
     return bool(_MAINT_SQL_RE.match(str(query_text or "")))
 
 
+def is_txn_control(query_text: str, avg_ms: Optional[float] = None, calls: Optional[float] = None) -> bool:
+    """事务控制与会话设置(COMMIT / BEGIN / ROLLBACK / SET …)。COMMIT 慢到过门槛时不算(要照常入榜)。"""
+    text = str(query_text or "")
+    if syscommit.is_commit(text):
+        return not syscommit.is_slow(avg_ms, calls)
+    return bool(_TXN_CONTROL_RE.match(text))
+
+
+def _excluded(query_text: str, avg_ms: Optional[float] = None, calls: Optional[float] = None) -> bool:
+    return is_maintenance_sql(query_text) or is_txn_control(query_text, avg_ms, calls)
+
+
 def classify_sql_driver(
     cur_calls: int,
     base_calls: int,
@@ -146,13 +163,13 @@ def _compared_items(rows, drift_by_id, by_cpu=False) -> List[SqlDeltaItem]:
     """窗口对比。by_cpu 时带上窗口内 CPU 与数据 IO(cur_cpu_ms / cur_io_ms),排序按窗口内 CPU。"""
     items = []
     total = sum(max(0, r["delta_db_ms"]) for r in rows if r["delta_db_ms"] is not None
-                and not is_maintenance_sql(str(r.get("query_sample") or "")))
+                and not _excluded(str(r.get("query_sample") or ""), r["cur_avg_ms"], r["cur_calls"]))
     for r in rows:
         sid = str(r["sql_id"]).strip()
         sample = str(r.get("query_sample") or "").strip()
         cur_calls, cur_avg = int(r["cur_calls"]), round(r["cur_avg_ms"], 2)
         delta = r["delta_db_ms"]
-        maint = is_maintenance_sql(sample)
+        maint = _excluded(sample, cur_avg, cur_calls)
         base_calls = base_ms = base_avg = share = new = c_ratio = a_ratio = None
         driver = "baseline_unobserved"
         if delta is not None:
@@ -184,7 +201,7 @@ def _cumulative_items(top_sql_rows, drift_by_id, by_cpu=False) -> List[SqlDeltaI
     total_ms = sum(
         max(0.0, _f(r.get(measure)) * 1000.0)
         for r in top_sql_rows
-        if not is_maintenance_sql(str(r.get("query") or ""))
+        if not _excluded(str(r.get("query") or ""), _opt_ms(r.get("avg_ms")), _f(r.get("calls")))
     ) or 1.0
     for r in top_sql_rows:
         sid = str(r.get("unique_sql_id") or r.get("sql_id") or "").strip()
@@ -193,7 +210,7 @@ def _cumulative_items(top_sql_rows, drift_by_id, by_cpu=False) -> List[SqlDeltaI
         cur_avg = round(_f(r.get("avg_ms")), 2)
         drift = drift_by_id.get(sid)
         d_plans = _i(drift["distinct_plans"]) if drift and drift.get("distinct_plans") else None
-        maint = is_maintenance_sql(sample)
+        maint = _excluded(sample, _opt_ms(r.get("avg_ms")), _f(r.get("calls")))
         cpu_ms = round(_f(r.get("cpu_sec")) * 1000.0, 2) if by_cpu else None
         share = 0.0 if maint else round(min(100.0, ((cpu_ms if by_cpu else cur_ms) / total_ms) * 100.0), 1)
         items.append(SqlDeltaItem(

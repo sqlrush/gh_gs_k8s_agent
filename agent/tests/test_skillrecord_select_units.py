@@ -104,7 +104,13 @@ def test_topsql_keeps_the_top_five_and_dims_give_at_most_ten():
     assert len({i["objects"][0] for i in every}) == 10
 
 
-def test_only_the_released_skills_are_registered():
-    assert skillrecord.supported() == ["gaussdb-health", "gaussdb-memanalyze", "gaussdb-topsql"]
+def test_registered_converters_match_the_record_allowlist():
+    """放行 record 的技能与有转换规则的技能一一对应:放行了却转不了、能转却没放行,都是漏登记。"""
+    from common.evidence import skillrec
+    assert skillrecord.supported() == sorted(skillrec.SKILLS)
+    assert {"gaussdb-lockwait", "gaussdb-wdr", "gaussdb-explain", "gaussdb-sqltune", "gaussdb-changes",
+            "gaussdb-waitevent", "gaussdb-vacuum", "gaussdb-procinfo", "gaussdb-slowsql"} <= set(skillrecord.supported())
     with pytest.raises(skillrecord.RecordError):
-        skillrecord.convert("gaussdb-wdr", {"window": {}, "dims": []})
+        skillrecord.convert("gaussdb-login", {})
+    with pytest.raises(skillrecord.RecordError):                # 顶层类型不对不猜
+        skillrecord.convert("gaussdb-slowsql", {"rows": []})

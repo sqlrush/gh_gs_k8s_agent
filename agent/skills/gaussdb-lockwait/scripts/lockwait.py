@@ -55,6 +55,7 @@ for _anc in _HERE.parents:                      # locate common/
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import dbclock  # noqa: E402
 from common import kbsection  # noqa: E402
 from common.finding import Finding, Severity, findings_to_json  # noqa: E402
 from common.grmp import stale  # noqa: E402
@@ -66,6 +67,7 @@ import deadlockreport  # noqa: E402
 from common import histchain  # noqa: E402
 import histrender  # noqa: E402
 import locktypes  # noqa: E402
+import nowsummary  # noqa: E402
 import recovery  # noqa: E402
 import render  # noqa: E402
 
@@ -91,9 +93,26 @@ NO_WAIT = "此刻没有锁等待与阻塞链（检查于 %s）。"
 XACT_HINT = "长事务与空闲事务看健康检查的事务维。"
 
 
-def _clock() -> str:
-    """本机此刻(检查时间)。单列一个函数,单测可以换掉。"""
-    return datetime.now().strftime(TS_FMT)
+LOCAL_CLOCK = dbclock.LABEL_LOCAL      # 「本机时间」
+DB_CLOCK = dbclock.LABEL_DB            # 「数据库时间」
+
+
+def _instance(conn_name: str):
+    """取数的那台:给了连接名就解析成 Connection(common/dbclock 按它找环境档案);没给 = 本次会话那台(None)。"""
+    if not conn_name:
+        return None
+    try:
+        return common.config.resolve(conn_name)
+    except (common.ConfigError, OSError, ValueError):
+        return None
+
+
+def _clock(instance=None) -> tuple:
+    """检查时刻与口径 (YYYY-MM-DD HH:MM:SS, 口径)(v1.6.2):按登录建档时测得的库钟点偏移(common/dbclock),
+    口径「数据库时间」;没测到时退回本机时间,口径「本机时间」。容器与库常不在同一时区,原先一律取本机时间,
+    模型拿「检查于」去对库里的会话、快照时刻会对错时段。单列一个函数,单测可以换掉。"""
+    at, basis = dbclock.db_now(instance)
+    return at.strftime(TS_FMT), basis
 
 
 @dataclass(frozen=True)
@@ -103,7 +122,8 @@ class LockReport:
     roots: dict = field(default_factory=dict)
     deadlocks: list = field(default_factory=list)
     findings: list = field(default_factory=list)
-    checked_at: str = ""          # 取数时刻 'YYYY-MM-DD HH:MM:SS'(本机时间,2026-12-01 v1.5.5 N9)
+    checked_at: str = ""          # 取数时刻 'YYYY-MM-DD HH:MM:SS'(2026-12-01 v1.5.5 N9)
+    clock: str = ""               # checked_at 的口径:「数据库时间」或「本机时间」(v1.6.2,见 _clock)
     all_pairs: list = field(default_factory=list)   # 截断前的全部阻塞对(计数用);pairs 是按 --limit 截断后的明细
     capped: bool = False          # 原始行取满了 FETCH_CAP,计数可能偏少
 
@@ -219,10 +239,10 @@ def _ddl_findings(pairs: list) -> list:
     return out
 
 
-def collect(runner, limit: int) -> LockReport:
+def collect(runner, limit: int, instance=None) -> LockReport:
     # lockwait.pairs 的 LIMIT 在 SQL 里先于这里的冲突过滤与锁队列补回生效,所以按 FETCH_CAP 取全:
     # 计数(排在等锁 DDL 后面的会话数、被阻塞会话数)与判定都在全量上做,只有阻塞明细按 --limit 截断(v1.6.1)。
-    checked_at = _clock()
+    checked_at, clock = _clock(instance)
     fetch = max(int(limit), FETCH_CAP)
     raw_pairs = runner.run(PAIRS_SCRIPT, {"limit": fetch})
     all_pairs = _filter_conflicting(raw_pairs)
@@ -234,7 +254,7 @@ def collect(runner, limit: int) -> LockReport:
     deadlocks = chain.cycles(edges)
     findings = _judge(all_pairs, deadlocks) + _ddl_findings(all_pairs)
     return LockReport(pairs=all_pairs[:max(int(limit), 1)], edges=edges, roots=roots,
-                      deadlocks=deadlocks, findings=findings, checked_at=checked_at,
+                      deadlocks=deadlocks, findings=findings, checked_at=checked_at, clock=clock,
                       all_pairs=all_pairs, capped=len(raw_pairs) >= fetch)
 
 
@@ -306,8 +326,23 @@ def _judge(pairs: list, deadlocks: list) -> list:
 
 
 def _wait_display(p: dict) -> str:
+    """等待方语句已运行的秒数。它比持有方当前事务还长时,这一次锁等待最多只有持有方事务那么久(事务级的锁在事务里
+    才拿到;会话级的咨询锁除外),在格子里注明上限 —— 否则读的人会把整条语句(如存储过程调用)已跑的时长当成锁等了多久。"""
     raw = p.get("waiter_wait_s")
-    return "未知" if is_null(raw) else str(raw)
+    if is_null(raw):
+        return "未知"
+    held = p.get("holder_xact_age_s")
+    if (not is_null(held) and str(p.get("locktype") or "") != "advisory"
+            and _num(held) is not None and _num(raw) is not None and _num(raw) > _num(held)):
+        return "%s（本次锁等待≤%s）" % (raw, held)
+    return str(raw)
+
+
+def _num(value):
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
 
 
 def kb_section(findings) -> str:
@@ -325,12 +360,19 @@ def _hms(ts: str) -> str:
     return ts[11:19] if len(ts or "") >= 19 else "时间未记录"
 
 
+def _at(rep: LockReport) -> str:
+    """「检查于」后面那一截:钟点 + 口径(数据库时间 / 本机时间);没记下时间时不加口径。
+    这一截都写在一对括号里(「……（检查于 10:21:05，数据库时间）」),口径用逗号接,不再套一层括号。"""
+    hms = _hms(rep.checked_at)
+    return "%s，%s" % (hms, rep.clock) if rep.clock and len(rep.checked_at or "") >= 19 else hms
+
+
 def empty_sentence(rep: LockReport) -> str:
     """没有阻塞对、也没有死锁环时的一句话结论(2026-12-01 v1.5.5 N9)。
 
     阻塞链视图里还有等待边、只是没配出成对明细时(两条查询之间状态变了),不说「没有阻塞链」——
     那与链数据矛盾;如实说有几条边、请稍后再查一次。"""
-    at = _hms(rep.checked_at)
+    at = _at(rep)
     if rep.edges:
         return ("此刻没有配出成对的锁等待明细（检查于 %s），但阻塞链视图里还有 %d 条等待边 —— "
                 "两条查询之间状态可能已经变化，请稍后再查一次。" % (at, len(rep.edges)))
@@ -341,7 +383,7 @@ def summary(rep: LockReport) -> str:
     """JSON 的 summary:一句话结论,有没有发现都给(2026-12-01 v1.5.5 N9,空结果时不再只有空 findings)。"""
     if not rep.pairs and not rep.deadlocks:
         return empty_sentence(rep)
-    at = _hms(rep.checked_at)
+    at = _at(rep)
     if not rep.pairs:
         return "检测到 %d 个死锁环，但未能取得对应的持有者/等待者明细（检查于 %s）。" % (len(rep.deadlocks), at)
     waiters = {as_int(p.get("waiter_sessionid")) for p in rep.counted}
@@ -352,7 +394,8 @@ def summary(rep: LockReport) -> str:
 def to_json(rep: LockReport) -> str:
     """此刻模式的 --format json:统一信封 + summary + checked_at(只增不减,health 汇总照旧只读 findings)。"""
     d = json.loads(findings_to_json(rep.findings, skill=SKILL))
-    return json.dumps(dict(d, summary=summary(rep), checked_at=rep.checked_at), ensure_ascii=False, indent=2)
+    return json.dumps(dict(d, summary=summary(rep), checked_at=rep.checked_at, checked_clock=rep.clock),
+                      ensure_ascii=False, indent=2)
 
 
 def render_markdown(rep: LockReport) -> str:
@@ -377,9 +420,11 @@ def render_markdown(rep: LockReport) -> str:
     root_groups = chain.blocked_by_root(rep.edges)
 
     out = ["# 锁堵塞分析\n",
-           "共 %d 条阻塞链、%d 对阻塞关系，涉及 %d 个等待会话，阻塞链最深 %d 层。\n"
-           % (len(root_groups), len(rep.counted), len(waiter_ids), deepest)]
+           "共 %d 条阻塞链、%d 对阻塞关系，涉及 %d 个等待会话，阻塞链最深 %d 层（检查于 %s）。\n"
+           % (len(root_groups), len(rep.counted), len(waiter_ids), deepest, _at(rep))]
     out.extend(_truncation_notes(rep))
+    # 结论在最前面(v1.6.2):根阻塞者的应用、账号、状态、事务时长,轮流互等 —— 不埋在明细后面
+    out.extend(nowsummary.conclusion(rep, root_groups))
     if unknown_mode_count:
         out.append("> %d 对的锁模式不在已知的 8 级矩阵里，互斥关系无法判定，"
                    "已保留在明细中并单独标注，未按「不冲突」丢弃。\n"
@@ -427,7 +472,7 @@ def _pair_details(rep: LockReport) -> list:
     out.append("## 阻塞明细\n")
     out.append(render.table(
         ["等待会话", "持有会话", "模式对(waiter←holder)", "锁对象",
-         "等待方语句运行秒数", "根阻塞会话", "持有方最后可见语句"], body))
+         "等待方语句已运行(秒)", "根阻塞会话", "持有方最后可见语句"], body))
 
     out.append("\n## 互斥关系\n")
     for p in rep.pairs[:5]:
@@ -451,10 +496,9 @@ def _root_sections(rep: LockReport, root_groups: dict) -> list:
         out.append("没有可归纳的阻塞链（`lockwait.chain` 未给出可用的边，"
                    "「根阻塞会话」栏留空）。\n")
     else:
+        mutual = nowsummary.flip_sessions(rep)
         for root, blocked in root_groups.items():
-            out.append("- 根会话 %s 最终挡住 %d 个会话：%s"
-                       % (root, len(blocked),
-                          ", ".join(str(s) for s in blocked)))
+            out.append(nowsummary.root_entry(root, blocked, mutual))
     out.append("")
 
     ddl = [f for f in rep.findings if f.code in ("LOCK_QUEUE_BEHIND_DDL", "LOCK_DDL_HOLDER")]
@@ -502,10 +546,14 @@ def _classify_pairs(rep: LockReport) -> dict:
     blockers = _direct_blockers(rep.edges)
 
     buckets: dict = {"root": [], "data_gap": [], "coblocker": [],
-                     "intermediate": [], "orphan_root": []}
+                     "intermediate": [], "orphan_root": [], "mutual": []}
+    flips = {(as_int(p.get("waiter_sessionid")), as_int(p.get("holder_sessionid"))) for p in nowsummary.taking_turns(rep)}
     for p in rep.pairs:
         waiter_sid = as_int(p.get("waiter_sessionid"))
         holder_sid = as_int(p.get("holder_sessionid"))
+        if (waiter_sid, holder_sid) in flips:
+            buckets["mutual"].append(p)      # 轮流互等 / 同一作业两份互等:没有固定的根(nowsummary.py)
+            continue
         if holder_sid in root_ids:
             buckets["root"].append(p)
             continue
@@ -587,7 +635,7 @@ def _render_recovery_section(rep: LockReport) -> str:
     waiters = _waiters_by_holder(buckets["root"])
     kills, failures = _kill_statements(_dedup_by_holder(buckets["root"]))
     pairs = {name: _dedup_by_waiter_and_holder(rows) for name, rows in buckets.items()}
-    return recovery.render_roots(kills, failures, waiters, rep.roots, pairs)
+    return recovery.render_roots(kills, failures, waiters, rep.roots, pairs) + nowsummary.mutual_recovery(pairs["mutual"])
 
 
 def _read_log(path: str) -> str:
@@ -625,12 +673,12 @@ def _span_ts(text: str, what: str) -> str:
 
 
 def _span_window(runner, args):
-    """(起, 止)。终点不给 = 到数据库此刻(先取一次 hist_status 拿数据库时钟)。"""
+    """(起, 止)。终点不给 = 到数据库此刻(先取一次 hist_status 拿数据库时钟;没带回时按 common/dbclock 兜底)。"""
     begin = _span_ts(args.from_, "--from")
     end = _span_ts(args.to, "--to") if args.to else ""
     if not end:
         st = histchain.parse_status(runner.run(histchain.STATUS_SCRIPT, {"begin_time": begin, "end_time": begin}))
-        end = st.db_now or datetime.now().strftime(TS_FMT)
+        end = st.db_now or _clock(_instance(args.conn))[0]
     if end <= begin:
         raise ValueError("终点 %s 不晚于起点 %s" % (end, begin))
     return begin, end
@@ -703,7 +751,7 @@ def main(argv: Optional[list] = None) -> int:
         stale.record(runner, args.conn)
         return rc
     try:
-        rep = collect(runner, args.limit)
+        rep = collect(runner, args.limit, _instance(args.conn))
     except (common.DBError, access.QueryError) as exc:
         stale.record(runner, args.conn)
         print(stale.error_line(runner, exc), file=sys.stderr)

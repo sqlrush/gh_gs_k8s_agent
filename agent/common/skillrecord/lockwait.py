@@ -7,15 +7,17 @@
   没有落表样本的时段、样本数、采样间隔、限制说明各记一条;asp 不可用记「不可用」。
 等待时长是技能写明的估算(采到次数 × 采样间隔),指标名里写「估算」;客户端地址不进台账。
 会话对象写成「会话 N」(和 sql_id 区分开);发现里点名的会话从文字里认出(先看指标 / 数值,再看依据)。
+一条发现点名了等待方和被等的一方时,被等的一方(根、阻塞对里的持锁方)排在前面:record 拿第一个对象作潜在根因
+落点,落到被挡的等待方上就指反了。限制说明去掉 Markdown 标题和给模型的引导语,只留正文。
 死锁日志解析(--deadlock-log)的输出不是对库的实测,不转。
 """
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, Dict, List, Mapping, Sequence, Set, Tuple
 
-from .base import (INSTANCE, RecordError, Scope, as_detail, finding_item, full_ts, is_blank, item, now_scope,
-                   truncate, window_scope)
+from .base import (INSTANCE, RecordError, Scope, as_detail, finding_item, full_ts, is_blank, item, limit_lines,
+                   now_scope, object_metric, truncate, window_scope)
 
 SKILL = "gaussdb-lockwait"
 ROW_LIMIT = 10
@@ -40,14 +42,36 @@ def _named_sessions(text: str) -> List[str]:
     return out
 
 
-def _finding(f: Mapping[str, Any], scope: Scope) -> Dict[str, Any]:
+def _blockers(asp: Any) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+    """时段回看里的根(「会话 N」)与阻塞对(等待方, 持锁方);此刻模式没有 asp,两样都空。"""
+    if not isinstance(asp, Mapping):
+        return set(), set()
+    roots = {_session(r["sessionid"]) for r in asp.get("roots") or []
+             if isinstance(r, Mapping) and not is_blank(r.get("sessionid"))}
+    pairs = {(_session(p["waiter"]), _session(p["holder"])) for p in asp.get("pairs") or []
+             if isinstance(p, Mapping) and not is_blank(p.get("waiter")) and not is_blank(p.get("holder"))}
+    return roots, pairs
+
+
+def _holders_first(named: Sequence[str], asp: Any) -> List[str]:
+    """根排最前,其次是挡着同一条发现里别的会话的持锁方,其余(只是在等的)最后;同一档保持原来的先后。"""
+    roots, pairs = _blockers(asp)
+
+    def rank(name: str) -> int:
+        if name in roots:
+            return 0
+        return 1 if any((other, name) in pairs for other in named if other != name) else 2
+    return sorted(named, key=rank)
+
+
+def _finding(f: Mapping[str, Any], scope: Scope, asp: Any = None) -> Dict[str, Any]:
     head = _named_sessions("%s %s" % (f.get("metric") or "", f.get("value") or ""))
     named = head or _named_sessions(str(f.get("evidence") or ""))
-    return finding_item(f, scope, SKILL, named=named)
+    return finding_item(f, scope, SKILL, named=_holders_first(named, asp))
 
 
 def _note(category: str, metric: str, value: Any, objects: Sequence[str], scope: Scope, extra: str = "") -> Dict[str, Any]:
-    summary = "%s，%s：%s 的 %s = %s%s" % (scope.label, category, "、".join(objects), metric, value, extra)
+    summary = "%s，%s：%s = %s%s" % (scope.label, category, object_metric(objects, metric), value, extra)
     return item(SKILL, category, metric, value, objects, scope, summary)
 
 
@@ -119,6 +143,8 @@ def _text_items(payload: Mapping[str, Any], category: str, scope: Scope) -> List
     out = []
     for key, metric in (("summary", "概况"), ("limits", "限制说明")):
         text = str(payload.get(key) or "").strip()
+        if key == "limits":
+            text = " ".join(limit_lines(text)) or text
         if text:
             out.append(item(SKILL, category, metric, text, [INSTANCE], scope,
                             "%s，%s %s：%s" % (scope.label, category, metric, text)))
@@ -135,5 +161,5 @@ def convert(payload: Mapping[str, Any]) -> List[Dict[str, Any]]:
         body = _asp_items(asp, scope)
     else:
         scope, category, body = now_scope(str(payload.get("checked_at") or "")), CATEGORY_NOW, []
-    findings = [_finding(f, scope) for f in payload["findings"] if isinstance(f, Mapping)]
+    findings = [_finding(f, scope, asp) for f in payload["findings"] if isinstance(f, Mapping)]
     return _text_items(payload, category, scope) + body + findings

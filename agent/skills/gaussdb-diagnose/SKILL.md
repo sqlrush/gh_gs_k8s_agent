@@ -15,7 +15,7 @@ metadata:
 
 ## 工作流
 
-1. 用户给了实例和现象，就先用 `gaussdb-login` 登录，已有会话复用当前句柄。即使用户点名要结合知识库，也要先采实例数据，再把证据与先例、规范对照。明确问 WAL 写入压力时，用 `gaussdb-health` 的 `health.py --session <句柄> --include concurrency,wal` 采 WAL 速率、语句写入行数和调用次数、数据库累计提交次数。语句调用和数据库提交各有统计范围。窗口提交数须由同一窗口首尾读数求差；是否每次调用各自提交，须查应用事务边界。只问版本、角色等短问题可直接依据登录返回的事实回答。
+1. 用户给了实例和现象，就先用 `gaussdb-login` 登录，已有会话复用当前句柄。即使用户点名要结合知识库，也要先采实例数据，再把证据与先例、规范对照。问备库落后或复制延迟时用 `gaussdb-health` 的 `health.py --session <句柄> --include repl,concurrency,wal`，只问写入压力、不涉及备库时才用 `--include concurrency,wal`，采 WAL 速率、语句写入行数和调用次数、数据库累计提交次数。语句调用和数据库提交各有统计范围。窗口提交数须由同一窗口首尾读数求差；是否每次调用各自提交，须查应用事务边界。只问版本、角色等短问题可直接依据登录返回的事实回答。
 2. 用户要定位原因并给出处置时，直接用原话做一次首诊。仅当用户明确要求先留证、先止血或应急快查时，登录后只调用一次下方 `emergency`，随即按快报给出留证位置、阻塞源头、人工止血条件与复查。快报已保全证据，完整诊断留给后续请求。原话包含 SQL 或多行文本时，用单引号 heredoc 保留语句和绑定值。
 
    ```bash
@@ -30,7 +30,7 @@ metadata:
 
    更新阻塞、独立查询也变慢时，锁链候选可直接选用，查询用计划列出的 `plan-branch` 对原 SQL 取一次计划和对应的处置候选。把返回的计划证据编号作为另一个 `candidate_id`，两条原因和各自处置在同一次提交。按计划实际显示的扫描、过滤、排序与索引说明查询侧因果；耗时与行数以对应采样口径为准。应用侧提交、回滚或回收连接可凭已确证锁链提出。候选组已给出同一根会话的回滚风险采样时，收齐分支就直接提交该候选。建议 DBA 强制结束会话而仍缺风险采样，或准备正式实施表级 DDL 时，用 `confirm --session <句柄> --ledger <台账路径> --pid <pid>` 或 `--table <表名>` 核对风险。要看仍在执行的会话此刻的计划，用 `plan-branch --session <句柄> --ledger <台账路径> --pid <pid>`：运行态计划和涉及表的索引目录记进台账，可当证据引用（explain.py 的输出不进台账）。
 
-3. 首诊显示“下一步直接 render”时，立即提交原模板中的 `candidate_id`，数字与证据编号由脚本带入。模板中的 db_mechanism 已按该候选的实测写好，能解释所问现象就原样采用；补选另一条查询的计划时，保留已选锁链的机制。锁模式取自对应的锁记录，等锁多久按该等待方的计时素材解释。把各自处置绑到 `RC1`、`RC2`，保留适用规范的 ID，命中先例时用区分证据说明采用或排除理由。数据库侧正常可提交 `{"status":"db_normal"}`，故障时段缺证可提交 `{"status":"inconclusive"}`。只有本次采样覆盖的时段才能用于诊断。
+3. 首诊显示“下一步直接 render”时，立即提交原模板中的 `candidate_id`，数字与证据编号由脚本带入；回包写明还派了其他分支、或给出补采的 `record` 命令时，先照做、收齐后再 render。模板中的 db_mechanism 已按该候选的实测写好，能解释所问现象就原样采用；补选另一条查询的计划时，保留已选锁链的机制。锁模式取自对应的锁记录，等锁多久按该等待方的计时素材解释。把各自处置绑到 `RC1`、`RC2`，保留适用规范的 ID，命中先例时用区分证据说明采用或排除理由。数据库侧正常可提交 `{"status":"db_normal"}`，故障时段缺证可提交 `{"status":"inconclusive"}`。只有本次采样覆盖的时段才能用于诊断。
 
    每条已确证根因从对应的处置列表选择编号，优先选适用的知识库做法。将编号填入 `actions[].candidate_id`，脚本带入做法、对象、执行人、审批、依据、复查和风险。可用 `note` 补充一句说明。分支新增的根因可在同次提交选用。脚本按同一根因补齐有依据的止血与根治候选，缺少可落地的建议时提示需要人工判断。也可沿用旧字段提交自拟处置。结束会话和生产变更仍须符合本次授权、适用规定与安全要求。
 
@@ -49,7 +49,7 @@ metadata:
    仅根因未确证（且不按潜在根因提交）、编号伪造、违反适用的知识库强制规定或触及安全红线会退回。按退回提示列出的本次候选编号更正。只有实际收到高风险检查单、完成反证自检后，下一次提交才加 `--peer-reviewed`。收到“本次采证已收口”后立即结束工具调用，用该回包的结论、缺口和下一步回答。
 
 4. **深挖对比 / 应急 / 复查 / 回放**：
-   - 把技能实测记进台账：`python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py record --session <句柄> --ledger <台账路径> -- <技能名> <参数…>`。可用 gaussdb-health（此刻，或 `--from/--to` 时段体检）、gaussdb-memanalyze（`snapshot` / `history`）、gaussdb-topsql（`--from/--to` 时段增量）。record 自己执行技能，把读数记成带编号的实测，数字一律取自技能输出；`--` 之后不写 `-c`、`--conn`、`--format`、`--session`（由 record 自己补，写了会被拒），也不要另跑同一技能再转述数字。会话与台账不属于同一实例时不执行。输出给出潜在根因提交块时，确证不了就照抄提交，可补 app_view / db_mechanism。
+   - 把技能实测记进台账：`python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py record --session <句柄> --ledger <台账路径> -- <技能名> <参数…>`。可用 gaussdb-health（此刻，或 `--from/--to` 时段体检）、gaussdb-memanalyze（`snapshot` / `history`）、gaussdb-topsql（`--from/--to` 时段增量），以及 gaussdb-lockwait、gaussdb-wdr（`collect`）、gaussdb-waitevent、gaussdb-explain（`--sql-id` / `--pid`）、gaussdb-sqltune、gaussdb-changes、gaussdb-vacuum、gaussdb-procinfo、gaussdb-slowsql；读文件或标准输入、写文件、真执行语句的参数（`--sql-stdin`、`--analyze`、`--deadlock-log`、`--save-*`、`--export`、`--ledger`）不放行。record 自己执行技能，把读数记成带编号的实测，数字一律取自技能输出；`--` 之后不写 `-c`、`--conn`、`--format`、`--session`（由 record 自己补，写了会被拒），也不要另跑同一技能再转述数字。会话与台账不属于同一实例时不执行。输出给出潜在根因提交块时，确证不了就照抄提交，可补 app_view / db_mechanism。
    - 时段对比（深挖档，约 30–60s）：`python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py compare --session <句柄> --cur-begin <B1> --cur-end <E1> --base-begin <B0> --base-end <E0>`
    - 应急先留证并止血快查：`python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py emergency --session <句柄>`
    - 处置后定向复查：`python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py recheck --session <句柄>`

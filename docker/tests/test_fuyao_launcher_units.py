@@ -7,6 +7,7 @@
 - 收尾:完整回写、清 dirty、--release 时放开独占;
 - entrypoint.sh 在 FUYAO=1 时跳过独占、载入、回写、收尾(这些在 root 侧),只跑服务与 WAL 合并。
 """
+import json
 import os
 import pathlib
 import re
@@ -75,7 +76,10 @@ def test_start_loads_state_and_kb_writes_secrets_root_only_and_starts_the_three_
     env, nas, data, units, _state = box
     assert fuyao.start(env) == 0
     assert not os.path.exists(fuyao.RESERVE), "占位文件删掉,空间留给用户状态"
-    assert (data / "me" / "workspace" / "a.txt").read_text() == "A" and (data / "kb" / "cases" / "c1.md").exists()
+    assert (data / "me" / "workspace" / "a.txt").read_text() == "A"
+    assert not (data / "kb" / "cases" / "c1.md").exists(), "诊断环境的知识库不在启动时拉(v1.6.1),交给后台同步首轮"
+    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
+    assert (data / "kb" / "cases" / "c1.md").exists(), "后台同步第一拍就拉"
     assert (nas / "users" / "u1001" / ".owner").exists() and (nas / "users" / "u1001" / statesync.MARK_DIRTY).exists()
     assert stat.S_IMODE(os.stat(fuyao.TOKEN_FILE).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(fuyao.ROOT_ENV).st_mode) == 0o600
@@ -208,3 +212,68 @@ def test_syncloop_says_hello_on_the_ticks_between_lease_refreshes(box, monkeypat
     monkeypatch.setattr(fuyao, "LEASE_S", 10 ** 12)                  # 这一拍不到续独占的时候
     assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
     assert calls == ["hello"], "恢复后网关要尽快拿到新地址:每一拍都报到"
+
+
+# -- 知识库不挡启动(v1.6.1) -------------------------------------------------------------------------
+# 诊断环境:启动器不拉知识库,状态文件记「首轮同步中」就起服务;后台同步第一拍取全量包、拉完改成同步完。
+# 导入环境照旧在启动时拉齐(要有完整可写的副本,发布前合并靠它)。
+
+def _status():
+    import syncstatus
+    return json.loads(pathlib.Path(syncstatus.path()).read_text(encoding="utf-8"))
+
+
+def _reader():
+    sys.path.insert(0, str(_ROOT / "agent"))
+    from common.kb import syncstatus as reader
+    return reader
+
+
+def test_runtime_start_does_not_wait_for_the_kb_and_says_it_is_syncing(box, monkeypatch, capsys):
+    env, _nas, data, units, _s = box
+
+    def boom(*a, **k):
+        raise AssertionError("诊断环境的启动器不该拉知识库")
+    monkeypatch.setattr(fuyao.rs, "kb_pull", boom)
+    monkeypatch.setattr(fuyao.rs, "kb_pull_full", boom)
+    assert fuyao.start(env) == 0 and [u[0] for u in units] == [fuyao.UNIT_RELAY, fuyao.UNIT_SYNC, fuyao.UNIT_AGENT]
+    st = _status()
+    assert st["kind"] == "runtime" and st["kb"]["initial"] is True and st["kb"]["initial_since"] > 0
+    assert "知识库交给后台同步首轮拉取" in capsys.readouterr().out
+    note = _reader().syncing_note(st)
+    assert note.startswith("知识库同步中") and "已经同步到的部分" in note
+
+
+def test_the_first_round_of_the_sync_loop_pulls_the_whole_kb_and_clears_syncing(box, capsys):
+    env, _nas, data, _units, state = box
+    assert fuyao.start(env) == 0
+    capsys.readouterr()
+    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
+    assert (data / "kb" / "cases" / "c1.md").read_text() == "案例"
+    st = _status()
+    assert st["kb"]["initial"] is False and st["kb"]["result"] == "pulled" and st["kb"]["ok"] is True
+    assert _reader().syncing_note(st) == ""
+    assert "知识库首轮同步完成:v0,1 个文件(全量包 cache)" in capsys.readouterr().out
+    state["up"] = False                                    # 启动器重跑(网关重试):已经拉过,不再说同步中
+    assert fuyao.start(env) == 0 and _status()["kb"]["initial"] is False
+
+
+def test_a_first_round_that_fails_keeps_saying_syncing_with_the_reason(box, monkeypatch):
+    env, _nas, _data, _units, _s = box
+    assert fuyao.start(env) == 0
+    monkeypatch.setattr(fuyao.rs, "kb_pull", lambda *a, **k: (_ for _ in ()).throw(
+        rs.StateError("连不上 10.0.0.1:8090", brief="连不上状态服务")))
+    assert fuyao.syncloop(fuyao.read_env_file(fuyao.ROOT_ENV), once=True) == 0
+    st = _status()
+    assert st["kb"]["initial"] is True and st["kb"]["result"] == "failed"
+    note = _reader().syncing_note(st)
+    assert "最近一次没同步上(连不上状态服务)" in note and "8090" not in note
+
+
+def test_the_import_environment_still_pulls_at_start_and_is_not_syncing(box):
+    env, _nas, data, _units, _s = box
+    env = dict(env, GSDB_KIND="kb-import", GSDB_SANDBOX_TOKEN=sbxtoken.issue(KEY, "sbx-1", "u1001", "kb-import"))
+    assert fuyao.start(env) == 0
+    assert (data / "kb" / "cases" / "c1.md").exists(), "导入环境启动时照旧拉齐(完整可写的副本)"
+    st = _status()
+    assert st["kind"] == "kb-import" and not st["kb"].get("initial") and st["kb"]["result"] == "pulled"

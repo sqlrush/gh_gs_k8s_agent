@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .. import io_util, role_settings, timeline as tl
+from .. import change_hints, io_util, role_settings, stats_trace, timeline as tl
 from ..grmp.values import as_bool, is_null
 from ..grmp.safe_call import SafeResult, collect_stale_findings, format_unavailable, safe_run
 
@@ -110,6 +110,17 @@ def _recent_restart(start_time: str, hours: int) -> bool:
     return 0.0 <= (now - st_dt).total_seconds() <= max(1, hours) * 3600.0
 
 
+DDL_OBJECTS_MAX = 10    # 首诊变更证据里最多点名几个 DDL 对象(写作素材做变更归因核对用)
+
+
+def ddl_objects(report: Optional["ChangesReport"], limit: int = DDL_OBJECTS_MAX) -> Tuple[str, ...]:
+    """窗口内 DDL 目录里的对象(模式.对象名),按出现先后去重;首诊变更证据把它们记作对象。"""
+    if report is None:
+        return ()
+    names = (".".join(p for p in (row.get("schema_name"), row.get("object_name")) if p) for row in report.ddl_items)
+    return tuple(dict.fromkeys(n for n in names if n))[:limit]
+
+
 def _ddl_kind(row: Mapping[str, Any]) -> str:
     kind = row.get("object_type") or "-"
     if kind != "i":
@@ -182,7 +193,8 @@ def build_changes_report(
     st_dt = tl.parse_ts(start_time, default_tz=tl.resolve_tz(db_timezone)) if start_time else None
     restarted = False
     if st_dt is not None:
-        now = tl.parse_ts(tl.format_ts(st_dt.now(tl.TZ_SHANGHAI)))
+        from . import reltime   # 「此刻」取库的钟点(库钟与本机钟一致时与本机钟相同),与库里的启动时刻同一参照系
+        now = tl.parse_ts(reltime.local_now(db_timezone), default_tz=tl.resolve_tz(db_timezone))
         restarted = bool(now is not None and 0.0 <= (now - st_dt).total_seconds() <= max(1, int(hours)) * 3600.0)
 
     return ChangesReport(
@@ -286,6 +298,7 @@ def render_changes_markdown(report: ChangesReport, *, detail: bool = False, envi
             report.stats_reset or "未知",
         ),
         "- 采集结果：" + report.count_summary(),
+        change_hints.SCOPE_NOTE,
     ]
     if report.ddl_items or report.stats_items:
         chronology = _catalog_chronology(report.timeline)
@@ -308,14 +321,7 @@ def render_changes_markdown(report: ChangesReport, *, detail: bool = False, envi
     stat_cap = len(report.stats_items) if detail else 5
     if report.stats_items:
         lines.append("### 统计信息与回收更新")
-        for r in report.stats_items[:stat_cap]:
-            obj = ".".join(p for p in (r.get("schema_name"), r.get("table_name")) if p)
-            ts = max((r.get(k) or "" for k in ("last_analyze", "last_autoanalyze", "last_vacuum", "last_autovacuum")),
-                     default="")
-            live, dead = (r.get(k) for k in ("n_live_tup", "n_dead_tup"))
-            lines.append("- `%s` live=%s dead=%s @ %s" % (
-                obj, "未知" if live in (None, "") else live, "未知" if dead in (None, "") else dead, ts,
-            ))
+        lines.extend(stats_trace.stats_line(r, detail=detail) for r in report.stats_items[:stat_cap])
     diff_cap = len(report.config_diffs) if detail else 5
     if report.config_diffs:
         lines.append("### GUC 参数变化")

@@ -272,7 +272,8 @@ def test_a_window_that_fits_gets_no_warning(rdir, monkeypatch, capsys):
 
 
 def test_a_past_span_suggests_a_later_from_instead_of_a_window(rdir, monkeypatch, capsys):
-    argv = ["--from", "2026-12-09 00:33", "--to", "2026-12-09 00:40", "--by", "time"]
+    # 收到 00:37 后仍覆盖所问 5 分钟里的 3 分钟(过半);不过半时不给重跑,见 test_topsql_rerun_units
+    argv = ["--from", "2026-12-09 00:35", "--to", "2026-12-09 00:40", "--by", "time"]
     assert _main(monkeypatch, SpanRunner(snaps={**HOURLY, 9223: "2026-12-09 00:41:00"}), argv) == 0
     out, _ = capsys.readouterr()
     head = out[:_first_table_row(out)]

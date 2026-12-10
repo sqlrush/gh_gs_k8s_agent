@@ -13,6 +13,8 @@ if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入
 import re
 from dataclasses import dataclass, field, replace
 
+import funcargs
+
 _TO_CHAR_FORMAT_RE = re.compile(r"(?i)to_char\s*\(\s*[a-z_][a-z0-9_.]*\s*,\s*$")
 _NUMERIC_LITERAL_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")
 _SINGLE_QUOTED_LITERAL_RE = re.compile(r"^'(?:''|[^'])*'$", re.S)
@@ -85,9 +87,13 @@ def substitute(sql_text: str, binds: list[str] | None = None,
         typed = value_for_type(types[i]) if i < len(types) else None
         hint = hints[i] if i < len(hints) else None
         how = ""
+        # 函数的字符串参数(date_trunc 的精度、to_char 的格式):签名定死了类型,优先于列统计与列类型的推断
+        func_arg = funcargs.value_for(sql_text, start, end)
         if i < len(binds) and binds[i] != "":
             type_name = types[i] if i < len(types) else None
             value, source = _format_bind_value(binds[i], type_name, left_ctx), "bind"
+        elif func_arg is not None:
+            (value, how), source = func_arg, "rule"
         elif hint is not None:
             value, source, how = hint.value, getattr(hint, "source", "stats"), hint.how
         elif typed is not None:

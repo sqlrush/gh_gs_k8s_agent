@@ -171,11 +171,26 @@ def _follow(first: Mapping[str, Any], series: Sequence[Sequence[Mapping[str, Any
     return {"row": seen[-1], "samples": len(seen), "io": io, "waits": counts}
 
 
+# 等待事件名的白话:摘要里照写事件名(机制要引用原名),后面补一句各是在读写什么。
+_WAIT_MEANING = (("读写临时文件（排序 / 哈希落盘）", ("BufFileRead", "BufFileWrite")),
+                 ("读数据文件", ("DataFileRead",)), ("写数据文件", ("DataFileWrite",)))
+
+
+def _wait_gloss(names: Sequence[str]) -> str:
+    parts = []
+    for meaning, events in _WAIT_MEANING:
+        hit = [event for event in events if event in names]
+        if hit:
+            parts.append("%s 是%s" % ("、".join(hit), meaning))
+    return "；" + "，".join(parts) if parts else ""
+
+
 def _summary(head: Dict[str, Any], others: int) -> str:
     row = head["row"]
     who = "，".join(str(row.get(k)) for k in ("app_name", "usename") if str(row.get(k) or "").strip())
     sid = _sql_id(row)
     waits = "、".join("%s %d 次" % (name, n) for name, n in sorted(head["waits"].items(), key=lambda kv: (-kv[1], kv[0])))
+    waits += _wait_gloss(tuple(head["waits"]))
     query = " ".join(str(row.get("query_sample") or "").split())
     if len(query) > QUERY_BRIEF_CHARS:
         query = query[:QUERY_BRIEF_CHARS] + "…"
@@ -240,10 +255,16 @@ _OWNER = re.compile(r"会话 pid=\d+（([a-z][a-z0-9_-]*)", re.I | re.ASCII)
 _READ_ONLY = re.compile(r"^\s*(?:select|with)\b(?![^;]*\bfor\s+(?:update|share)\b)(?![^;]*\binto\b)", re.I)
 
 
+def app_name(item: Any) -> str:
+    """证据摘要里「会话 pid=…（应用名」的应用名;没有就空。"""
+    match = _OWNER.search(item.summary)
+    return match[1] if match else ""
+
+
 def owner(item: Any) -> str:
     """证据摘要里「会话 pid=…（应用名」的应用名对应的负责人;没有应用名就笼统写「应用负责人」。"""
-    match = _OWNER.search(item.summary)
-    return "%s 的负责人" % match[1] if match else "应用负责人"
+    app = app_name(item)
+    return "%s 的负责人" % app if app else "应用负责人"
 
 
 def read_only(item: Any) -> bool:
@@ -251,13 +272,18 @@ def read_only(item: Any) -> bool:
     return bool(_READ_ONLY.match(query))
 
 
-def cancel_text(item: Any) -> str:
+def cancel_text(item: Any, skewed_table: str = "") -> str:
+    """skewed_table:该语句读的表统计信息严重失真(stats_skew),取消理由按统计失真写。"""
     sid = item.objects[1] if len(item.objects) > 1 and item.objects[1].isdigit() else ""
-    return "请%s确认这次执行可以中断后，由应用侧取消会话 pid=%s 正在执行的%s。" % (
-        owner(item), item.objects[0], "语句 " + sid if sid else "这条语句")
+    reason = "：它读的 %s 统计信息与实际严重不符，这次执行按失真的计划在跑" % skewed_table if skewed_table else ""
+    return "请%s确认这次执行可以中断后，由应用侧取消会话 pid=%s 正在执行的%s%s。" % (
+        owner(item), item.objects[0], "语句 " + sid if sid else "这条语句", reason)
 
 
-def cancel_risk(item: Any) -> str:
+def cancel_risk(item: Any, skewed_table: str = "") -> str:
+    if skewed_table:   # 统计失真:重跑条件是统计收集完成,不是改成分批
+        head = "该语句只读，取消不改数据；这次执行的结果作废" if read_only(item) else "取消后该语句已做的修改随之撤销"
+        return "%s，等 %s 的统计信息收集完成后再重跑，重跑的执行才会用新计划。" % (head, skewed_table)
     if read_only(item):
         return "该语句只读，取消不改数据；这次执行的结果作废，需要时改成分批后在低峰重跑。"
     return "取消后该语句已做的修改随之撤销，需要时在低峰重跑。"
@@ -266,10 +292,19 @@ def cancel_risk(item: Any) -> str:
 CANCEL_VERIFY = "该会话的语句已结束，磁盘读写随之回落，其他业务语句的耗时恢复。"
 
 
+def cancel_verify(item: Any) -> str:
+    """只读语句补一句:它写的临时文件(排序 / 哈希落盘)随语句结束释放。"""
+    if read_only(item):
+        return "该会话的语句已结束（语句结束后它的临时文件随即释放），磁盘读写随之回落，其他业务语句的耗时恢复。"
+    return CANCEL_VERIFY
+
+
 def rewrite_text(item: Any) -> str:
     return ("请%s改写这条语句的执行方式：按时间段或账号段分批执行，让每批的排序能在内存里完成，或把排序交给下游，"
             "并安排在业务低峰。" % owner(item))
 
 
 REWRITE_VERIFY = "分批后单批的执行计划不再有大排序写临时文件，执行期间磁盘读写不再打满。"
-REWRITE_RISK = "分批会拉长整体执行时间，需要应用侧调整调度与结果合并。"
+# 会话级 work_mem 写在风险里(正文写调参会与「改语句」类别冲突),只动这条语句的会话,不改实例级参数。
+REWRITE_RISK = ("分批会拉长整体执行时间，需要应用侧调整调度与结果合并；单批仍需较大排序时，只在该会话上调大 work_mem，"
+                "不改实例级参数。")

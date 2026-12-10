@@ -63,7 +63,7 @@ def test_triage_with_a_candidate_ends_with_a_block_that_can_be_copied(tmp_path):
     candidate = result.candidate_causes[0]["candidate_id"]
     assert sample["status"] == "confirmed" and sample["root_causes"][0]["candidate_id"] == candidate
     assert sample["actions"] == [{"root_cause_id": "RC1", "candidate_id": "A-%s-APP" % candidate}]
-    assert summary.NO_CANDIDATE_HINT not in out
+    assert summary.no_candidate_hint(LEDGER, "qmxfmexw4xu6") not in out and "本次还没有可选的根因" not in out
 
 
 @pytest.mark.parametrize("query", ["监控告警 CPU 使用率持续偏高，耗时最长的那条查询要不要先停掉？", IO_QUERY])
@@ -74,9 +74,24 @@ def test_triage_without_candidates_says_how_to_submit(tmp_path, query):
     assert len(out.encode("utf-8")) <= summary.MAX_SUMMARY_BYTES
     before, sample = _block(out)
     assert sample == {"status": "inconclusive"}
-    assert summary.NO_CANDIDATE_HINT in before
+    hint = next(line for line in before if line.startswith("本次还没有可选的根因"))
+    assert hint in (summary.no_candidate_hint(LEDGER, "qmxfmexw4xu6"),
+                    summary.no_candidate_hint(LEDGER, "qmxfmexw4xu6", sql=False))
     for word in ("confirmed", "potential", "evidence_ids", "missing", "actions 可为 []", "inconclusive"):
-        assert word in summary.NO_CANDIDATE_HINT
+        assert word in hint
+
+
+def test_the_no_candidate_hint_gives_a_plan_branch_command_only_when_there_is_a_statement():
+    """有语句实测时给一条照抄可执行的 plan-branch 命令(句柄、台账已填好,只留语句号);没有时不提 plan-branch。"""
+    command = summary.plan_branch_command(LEDGER, "h1")
+    assert command == ("python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py plan-branch --session h1 "
+                       "--ledger %s <sql_id>" % LEDGER)
+    assert command in summary.no_candidate_hint(LEDGER, "h1")
+    script = "/data/config/opencode/skills/gaussdb-diagnose/scripts/diagnose.py"
+    assert "python3 %s plan-branch --session h1 --ledger %s <sql_id>" % (script, LEDGER) in summary.no_candidate_hint(
+        LEDGER, "h1", script)
+    plain = summary.no_candidate_hint(LEDGER, "h1", sql=False)
+    assert "plan-branch" not in plain and "confirmed" in plain and "inconclusive" in plain
 
 
 def test_the_block_survives_when_the_summary_has_to_be_cut(tmp_path):
@@ -87,10 +102,10 @@ def test_the_block_survives_when_the_summary_has_to_be_cut(tmp_path):
     _block(out, ledger=long, session="h")
 
 
-def _plan_branch(tmp_path, monkeypatch, capsys, plan, query):
+def _plan_branch(tmp_path, monkeypatch, capsys, plan, query, **fields):
     monkeypatch.setenv("GSDB_HOME", str(tmp_path))
     cli = _load_diagnose_module()
-    ledger = replace(_make_ledger(), items=(plan,), eval_window={}, query_text=query)
+    ledger = replace(_make_ledger(), items=(plan,), eval_window={}, query_text=query, **fields)
     path = str(save_ledger(ledger))
     monkeypatch.setattr(cli.subprocess, "run", lambda command: cli.subprocess.CompletedProcess(command, 0))
     assert cli.main(["plan-branch", "--session", "h9", "--sql-stdin", "--ledger", path]) == 0
@@ -131,7 +146,9 @@ def test_plan_branch_without_any_candidate_says_how_to_submit(tmp_path, monkeypa
                         summary="本次语句 select id from app.orders where id = 1。估算执行计划：Index Scan using pk on orders。")
     path, choices, rest = _plan_branch(tmp_path, monkeypatch, capsys, plan, "这条查询为什么慢")
     before, sample = _block(rest, ledger=path, session="h9")
-    assert choices == [] and sample == {"status": "inconclusive"} and summary.NO_CANDIDATE_HINT in before
+    assert choices == [] and sample == {"status": "inconclusive"}
+    assert any(line.startswith("本次还没有可选的根因") and " plan-branch --session h9 --ledger %s <sql_id>" % path in line
+               for line in before)
 
 
 def test_a_sample_the_gate_accepts_stays_confirmed(tmp_path):
@@ -184,3 +201,62 @@ def test_the_triage_receipt_carries_the_same_submission_block_for_the_plugin(tmp
 def test_a_malformed_relative_time_is_rejected_before_collecting(tmp_path, monkeypatch, capsys):
     _, code, captured = _triage_cli(tmp_path, monkeypatch, capsys, "--begin-time", "85x-ago")
     assert code == 2 and "--begin-time" in captured.err and "GSDB_TRIAGE_CLOCK" not in captured.out
+
+
+# ---------------------------------------------------------------- 还有待跑的分支时不让照抄首诊模板
+
+def test_a_pending_plan_branch_keeps_the_triage_template_from_saying_submit_as_is(tmp_path):
+    """调度计划写着 B_SQL plan-branch、停止评估是 CONTINUE:首诊模板只含首诊候选,照抄就跳过了分支。
+    标题改为先执行分支、用分支回包里的模板提交。"""
+    from test_compound_budget_units import LOCK_AND_QUERY, QUERY, Runner
+    from common.triage import pack as tpack
+
+    result = tpack.collect_triage(Runner(LOCK_AND_QUERY), query_text=QUERY, kb_dir=tmp_path / "missing",
+                                  detail_dir=tmp_path / "details")
+    assert not result.stop_decision.should_stop and "B_SQL" in [b.id for b in result.dispatch_plan.branches]
+    out = summary.render_triage_stdout(result, LEDGER, session_handle="h")
+    assert "整段照抄执行即提交" not in out and "下一步直接 render" not in out
+    assert summary.PLAN_PENDING_TITLE + "：" in out.split("\n")
+    _block(out, session="h")                                   # 时限不够时仍可照抄的提交块照旧
+
+
+def _detail_with(ledger_id, tmp_path, *branches):
+    path = tmp_path / ("%s-inst.json" % ledger_id)
+    path.write_text(json.dumps({"pack_id": ledger_id, "dispatch_plan": {"branches": [
+        {"id": bid, "skill": skill} for bid, skill in branches]}}), encoding="utf-8")
+    return str(path)
+
+
+def test_plan_branch_says_to_collect_the_other_branches_first(tmp_path, monkeypatch, capsys):
+    """首诊还派了变更追溯分支:plan-branch 回包的模板标题写先收齐它,不写「整段照抄执行即提交」。"""
+    from common.evidence.ledger import BranchResult
+    from common.triage import pending
+
+    plan = EvidenceItem(id="E7", source="sqltune.plan", metric="observed_plan", objects=("app.orders",),
+                        summary="本次语句 select id from app.orders。估算执行计划：Seq Scan on orders。已核对索引目录。")
+    base = _make_ledger()
+    detail = _detail_with(base.ledger_id, tmp_path, ("B_SQL", "gaussdb-sqltune"), ("B_CHANGE", "gaussdb-changes"))
+    path, _choices, rest = _plan_branch(tmp_path, monkeypatch, capsys, plan, "查询变慢：select id from app.orders",
+                                        pack_detail_file=detail)
+    before, _sample = _block(rest, ledger=path, session="h9")
+    assert "B_CHANGE" in before[-1] and "B_SQL" not in before[-1] and "整段照抄执行即提交" not in before[-1]
+    merged = replace(load_ledger(path), branches=(BranchResult(branch_id="B_CHANGE", skill="gaussdb-changes"),))
+    assert pending.other_branches(merged) == ()                # 回包已合入台账:不再要求收齐
+    assert pending.other_branches(replace(merged, pack_detail_file=str(tmp_path / "other.json"))) == ()
+
+
+def test_the_plan_brief_waits_for_the_other_branches():
+    import importlib.util
+    from types import SimpleNamespace
+
+    path = pathlib.Path(__file__).resolve().parents[1] / "skills/gaussdb-sqltune/scripts/ledger_evidence.py"
+    spec = importlib.util.spec_from_file_location("pending_plan_brief", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    evidence = SimpleNamespace(tables=[], sql="select id from app.orders", plan="Seq Scan on orders", analyzed=False,
+                               indexes=[])
+    tr = SimpleNamespace(evidence=evidence, verified_indexes=[], index_verify_note="")
+    waiting = module.diagnostic_brief(tr, "E9", ("B_CHANGE",))
+    assert "下一步直接 render" not in waiting and "B_CHANGE" in waiting and "收齐后再 render" in waiting
+    assert "本次计划 [E9]" in waiting
+    assert "下一步直接 render" in module.diagnostic_brief(tr, "E9")

@@ -89,6 +89,18 @@ class GateResult:
         }
 
 
+MECHANISM_ONLY_HINT = "本次只退回了根因的机制表述：处置未被退回，可原样保留，只改机制表述（db_mechanism）。"
+_MECHANISM_FIELDS = ("db_mechanism", "mechanism")
+
+
+def mechanism_only_hint(violations) -> str:
+    """证据门只退回根因的机制表述(因果 / 机制类)时给退回提示加这一句。
+
+    退回提示随后只列模板处置编号,模型容易以为处置也被退回,把自己写对的处置一起丢掉(v1.6.2 盲测)。"""
+    fields = [str(getattr(v, "field", "")).rsplit(".", 1)[-1] for v in violations]
+    return MECHANISM_ONLY_HINT if fields and all(f in _MECHANISM_FIELDS for f in fields) else ""
+
+
 def _today_str(today: str = "") -> str:
     return today.strip() or _dt.date.today().isoformat()
 

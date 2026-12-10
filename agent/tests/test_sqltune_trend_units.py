@@ -128,7 +128,7 @@ def test_collect_uses_the_three_scripts_and_degrades_per_section():
     assert r.plan_note.startswith("暂不可得") and "未注册脚本" in r.plan_note
     out = TM.report(r)
     assert out.index("## Current Stats") < out.index("## Trend") < out.index("## Plan Changes")
-    assert "2641" in out and "**突然变慢**:2026-10-25 10:00" in out and "执行计划历史暂不可得" in out
+    assert "2641" in out and "**突然变慢**:变慢始于快照 " in out and "到快照 2026-10-25 10:00 之间" in out and "执行计划历史暂不可得" in out
 
 
 def test_collect_without_sql_id_does_not_touch_the_database():
@@ -167,7 +167,7 @@ def test_no_record_before_the_jump_does_not_claim_the_plan_is_unchanged():
     assert T.no_record_before_jump(r)
     out = TM.plan_section(r)
     assert "没有变过" not in out and "计划没有变," not in out and "原因多半在计划之外" not in out
-    assert "突然变慢(2026-10-25 10:00)之前没有记下的执行" in out and "无法比对变慢前后的计划" in out
+    assert "突然变慢(始于快照 " in out and "到快照 2026-10-25 10:00 之间)之前没有记下的执行" in out and "无法比对变慢前后的计划" in out
     assert "Trend 里每小时快照的平均耗时" in out and "估算计划" in out
     later = _hist("2026-10-25 10:00", "2026-10-25 11:00")            # 变慢之后记了两个小时,也一样比不了
     r2 = T.TrendReport(points=points, jump=T.find_jump(points), history=later, changes=T.plan_changes(later))
@@ -181,7 +181,7 @@ def test_records_before_and_after_the_jump_with_the_same_plan_keep_the_old_wordi
     assert not T.no_record_before_jump(r)
     out = TM.plan_section(r)
     assert "近 7 天记下的 2 个小时里,执行计划没有变过(节点结构一致)" in out
-    assert "突然变慢那一小时执行计划没有变,原因多半在计划之外" in out and "无法比对" not in out
+    assert "突然变慢的那一段(" in out and "执行计划没有变,原因多半在计划之外" in out and "无法比对" not in out
 
 
 def test_a_single_recorded_hour_without_a_jump_is_not_called_unchanged():
@@ -203,6 +203,8 @@ def test_sql_diff_and_comparison_section():
 
 
 def test_verify_report_carries_the_comparison():
+    # gaussdb-proctune 也有 verify.py:和别的技能的测试同进程合跑时,先把本技能的目录放回最前,再导入
+    sys.path.insert(0, str(_ROOT / "skills" / "gaussdb-sqltune" / "scripts"))
     sys.modules.pop("verify", None)
     import verify
     v = verify.RewriteVerdict(100.0, 10.0, 10.0, True, True, "", "", "-a\n+b", "Seq Scan", "Index Scan")

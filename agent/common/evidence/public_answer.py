@@ -3,7 +3,7 @@ import re
 
 from ..kb import citestyle
 from ..reports import metric_text
-from ..triage.knowledge import knowledge_guidance
+from ..triage.knowledge import knowledge_guidance, manual_fallbacks, manual_paragraphs, manual_split
 from ..triage.history import SOURCE as HISTORICAL_LOCK
 from .grounding import entries
 from .lock_scope import session_lock_total
@@ -178,7 +178,11 @@ def render_public_answer(submission):
     else:
         lines.extend(_sentence(" ".join((issue.severity, issue.title))) + _sentence(issue.impact) +
                      _sentence(issue.action) for issue in judgment.health_issues)
-    lines.extend(_action_paragraph(action, ledger, submission.catalog) for action in judgment.actions)
+    manual = manual_fallbacks(judgment, ledger, submission.catalog)   # 事务内空闲的根会话:紧跟同一根会话的止血
+    for action in judgment.actions:
+        here, manual = manual_split(action, manual)
+        lines.extend([_action_paragraph(action, ledger, submission.catalog), *manual_paragraphs(here)])
+    lines.extend(manual_paragraphs(manual))
     if judgment.status == "confirmed":
         lines.extend(_knowledge_paragraphs(submission))
     return metric_text("\n\n".join(filter(None, (_setting(ledger), *lines))))

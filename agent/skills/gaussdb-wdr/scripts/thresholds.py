@@ -57,6 +57,23 @@ class Thresholds:
     wait_skew_warn: float = 60
     ckpt_req_notice: float = 30         # checkpoint_req 占比 %
     ckpt_req_warn: float = 50
+    # 解析 + 生成计划占 DB time 的 %(2026-12-09,试跑发现:collect 取了实例时间模型却只用 DB time、CPU 两项,
+    # 硬解析暴涨在报告里一个字都没有;见 wdr_timemodel.py)。走计划缓存的 OLTP 负载这两项通常只占几个百分点。
+    # 占比不低于 notice、且较上一窗口涨到 rise_factor 倍以上 → 提示;不低于 warn 且同样上涨 → 警告;
+    # 没有上一窗口可比时,只在占比不低于 warn 时提示(并写明没比较)。上一窗口占比稳定在高位不报:那是负载本来的样子。
+    parse_plan_share_notice: float = 5
+    parse_plan_share_warn: float = 15
+    parse_plan_rise_factor: float = 3.0
+    # 「DB time 元凶」要和上一窗口比(2026-12-09,试跑发现:窗口里耗时第一的语句被直接标成 DB time 元凶,
+    # 而它的调用次数、物理读与上一窗口都一样,DB time 上升是全体一起变慢;见 wdr_culprit.py)。
+    # 每秒 DB time 较上一窗口涨了不少于 dbtime_rise_pct % 才判断「上升来自谁」;
+    # 单条语句的耗时增量占 DB time 增量不少于 dbtime_culprit_delta_share 才点名(大头 = 过半);
+    # 榜首调用次数、物理读与上一窗口相差都在 culprit_flat_tolerance_pct % 以内算持平,单次耗时涨过这个幅度算变慢;
+    # 两个窗口都在的语句里,单次耗时变慢的不少于 broad_slow_fraction 才说「全体一起变慢」。
+    dbtime_rise_pct: float = 20
+    dbtime_culprit_delta_share: float = 0.5
+    culprit_flat_tolerance_pct: float = 20
+    broad_slow_fraction: float = 0.5
 
 
 def default_thresholds() -> Thresholds:
