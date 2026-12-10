@@ -17,10 +17,14 @@ SKILL = "gaussdb-health"
 ROW_LIMIT = dims.FALLBACK_ROW_LIMIT   # 长清单(长事务、写入来源、对象检查、时段 Top SQL)最多取前几行
 CURRENT_MARK = "【当前值"            # 时段体检里不是时段内的维度,抬头以它开头
 ASP_DIM = "Window Active Sessions by App"
+APPS_DIM = "Connections by App"
 
 SPECS: Dict[str, TableSpec] = {
     "Overview": TableSpec(),
     "Connections": TableSpec(qualifiers=("state",), metrics=("会话数",)),
+    # 按应用的连接:应用名是对象(连接类问题的落点);两列「多久」只进摘要
+    APPS_DIM: TableSpec(keys=("应用",), metrics=("连接数", "其中空闲", "客户端地址数"),
+                        texts=("最早一条已连多久", "最晚一条多久前建立"), limit=ROW_LIMIT),
     "Long & Idle Transactions": TableSpec(keys=("pid",), metrics=("时长(s)",), texts=("user", "state", "query"),
                                           limit=ROW_LIMIT),
     "Slow SQL": TableSpec(keys=("sql_id",), metrics=("calls", "avg_ms", "total_s", "cpu_s"), texts=("query",)),
@@ -33,6 +37,7 @@ SPECS: Dict[str, TableSpec] = {
     "Schema / Objects": TableSpec(kv=True, kv_object="对象", limit=ROW_LIMIT),
     "Evaluation Window": TableSpec(kv=True),
     "Window Load": TableSpec(kv=True),
+    "Host CPU": TableSpec(kv=True),
     "Window Transactions": TableSpec(kv=True),
     "Window IO / Temp / Checkpoint": TableSpec(kv=True),
     "Window Waits": TableSpec(keys=("等待类",), metrics=("等待次数", "等待时长(秒)", "占总等待"), texts=("主要事件",)),

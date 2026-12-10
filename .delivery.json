@@ -1,22 +1,22 @@
 {
   "format": 1,
   "package": "diag",
-  "version": "diag-v1.6.1",
+  "version": "diag-v1.6.2",
   "source": {
     "repo": "gh_agent_k8s",
-    "ref": "agent-v1.6.1",
-    "commit": "b9d6c262260953267aaebffaab7931e2d9f6072b",
-    "date": "2026-12-09T16:40:48+08:00"
+    "ref": "agent-v1.6.2",
+    "commit": "0cf07974d429e9fc72d8f71278c6230c36905b1e",
+    "date": "2026-12-10T13:25:24+08:00"
   },
   "base": {
-    "version": "diag-v1.6.0",
+    "version": "diag-v1.6.1",
     "source": {
       "repo": "gh_agent_k8s",
-      "ref": "agent-v1.6.0",
-      "commit": "4f6e5710c6a5da7bbd6625139170e6f51b087e93",
-      "date": "2026-12-07T04:26:21+08:00"
+      "ref": "agent-v1.6.1",
+      "commit": "b9d6c262260953267aaebffaab7931e2d9f6072b",
+      "date": "2026-12-09T16:40:48+08:00"
     }
   },
-  "files": 609,
-  "digest": "77bf6d351072cd3aa2b46f8331d3949b0d58ea16011617146e01424e02d1ddd3"
+  "files": 684,
+  "digest": "4dfae5cce70df16152cc901f293c8f822dbdd7c52f6a404ce43cda26dbec5f89"
 }

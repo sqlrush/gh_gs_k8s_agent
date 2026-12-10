@@ -53,7 +53,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
-from common import sqlrefs, sysdict, sysobjects
+from common import sqlrefs, syscommit, sysdict, sysobjects
 from common.grmp import statement as _stmt
 
 SYSTEM, USER, UNSURE = "system", "user", "unsure"
@@ -72,6 +72,9 @@ _AUDIT_PREFIXES = ("pg_", "gs_", "pgxc_")
 AUDIT_NOTE_SHARE = 0.10
 # 下限:近乎空闲的窗口里 2 秒也能占到 10%,那不值得请审计平台改什么。10 秒 ≈ 现场那条审计查询的 6 次执行。
 AUDIT_NOTE_MIN_SECONDS = 10.0
+# 时段榜另一条路(调用方给了窗口长度才生效):占比不到 10%,但窗口内平均有这么多个会话一直在查审计日志(合计秒数 ÷
+# 窗口秒数)时也说 —— 窗口 DB time 很大时占 1% 也相当于一个会话整段都在查,已值得请审计平台缩小范围。
+AUDIT_NOTE_BUSY_SESSIONS = 0.5
 AUDIT_BASIS = "本榜涵盖总耗时"     # 那一句里占比的分母怎么叫;WDR 换成「窗口 DB time」
 # 「全是非业务 SQL(…)」括号里的类别举例(2026-12-01 v1.5.5 加审计日志查询与 COPY)
 _ALL_KINDS_SHORT = "内核、数据字典、会话设置、运维管理、审计日志查询、COPY 等"
@@ -138,6 +141,8 @@ SCREEN_MARGIN = 500
 # 2026-12-01 v1.5.5(N5):原先补到第 10 次时往 stderr 打一句「第一次会慢一些」—— 那句经常排在榜单前面
 # (stdout 有缓冲、stderr 没有),现场当噪音报。删掉,补了几次记进 Screening.lookups(JSON 里有)。
 MAX_LOOKUPS = 200
+# count_all 时榜满之后的行也补全文(共用 MAX_LOOKUPS,另限这么多次;判过进缓存):不补,截断的系统 SQL 会随 --limit 漏数
+TAIL_MAX_LOOKUPS = 20
 # 脚本没带 user_name 时按 sql_id 补查执行账号的上限:只为排在前面的行查(榜单本身就这么长),不为 WDR 的 200 行宽榜逐条查
 MAX_ACCOUNT_LOOKUPS = 40
 # 判定缓存:sql_id → system / user(只存靠全文判出来的)。sql_id 是归一化语句的哈希,同一个 id 就是同一条
@@ -347,6 +352,13 @@ class Screening:
     covered_seconds: float = 0.0
     unresolved_ids: tuple = ()
     unresolved_rows: tuple = ()
+    # 1.6.2(只增,默认 = 原行为):scanned 见 screen 的 count_all;promoted_ids / commit_* 见 syscommit;span_seconds 窗口长度
+    scanned: int = 0
+    promoted_ids: tuple = ()
+    commit_count: int = 0
+    commit_seconds: float = 0.0
+    commit_calls: int = 0
+    span_seconds: float = 0.0
 
     def _candidate_note(self) -> str:
         ids = "、".join(self.unresolved_ids)
@@ -361,11 +373,21 @@ class Screening:
         """
         parts = []
         if self.excluded_ids:
-            cost = "(合计 %s 秒)" % _seconds(self.excluded_seconds) if self.excluded_seconds > 0 else ""
-            parts.append("另有 %d 条系统 SQL 未列入%s" % (len(self.excluded_ids), cost))
+            bits = ["合计 %s 秒" % _seconds(self.excluded_seconds)] if self.excluded_seconds > 0 else []
+            bits += [x for x in (syscommit.footer_text(self.commit_count, self.commit_seconds,
+                                                       self.commit_calls, _seconds),) if x]
+            cost = "(%s)" % ";".join(bits) if bits else ""
+            lead = "取到的前 %d 条里" % self.scanned if self.scanned else ""
+            parts.append("%s另有 %d 条系统 SQL 未列入%s" % (lead, len(self.excluded_ids), cost))
         if self.unresolved:
             parts.append(self._candidate_note())
         return ";".join(parts)
+
+    def promoted_note(self, labels: str = "") -> str:
+        """慢提交照常入榜时要转告用户的一句(见 syscommit)。labels 是榜上的位次(#2、#5),不给就按 sql_id 说。"""
+        if not self.promoted_ids:
+            return ""
+        return syscommit.promoted_note(labels or "sql_id " + "、".join(self.promoted_ids))
 
     def note(self) -> str:
         """给报告用的一句话 = footer 加句号。只说条数与合计秒数,不列正文、不列 sql_id。
@@ -411,14 +433,18 @@ class Screening:
         不够就空串,不加噪音。basis_seconds / basis:占比的分母与它的叫法(WDR 用窗口 DB time)。
         """
         share = self.audit_share(basis_seconds)
-        if self.audit_seconds < AUDIT_NOTE_MIN_SECONDS or share < AUDIT_NOTE_SHARE:
+        busy = self.audit_seconds / self.span_seconds if self.span_seconds > 0 else 0.0
+        if self.audit_seconds < AUDIT_NOTE_MIN_SECONDS or (share < AUDIT_NOTE_SHARE
+                                                           and busy < AUDIT_NOTE_BUSY_SESSIONS):
             return ""
         funcs = "、".join(self.audit_funcs) or "审计函数"
         querying = any("query" in f for f in self.audit_funcs) or not self.audit_funcs
         doing = "在查审计日志" if querying else "在清理审计日志"
-        return ("其中审计日志查询(%s)%d 条、合计 %s 秒,占%s %d%%:这是审计平台%s,占用资源较多,"
+        load = ",相当于窗口内平均 %.1f 个会话一直%s" % (busy, doing) if busy >= AUDIT_NOTE_BUSY_SESSIONS else ""
+        return ("其中审计日志查询(%s)%d 条、合计 %s 秒,占%s %d%%%s:这是审计平台%s,占用资源较多,"
                 "可请审计平台缩小查询时间范围、降低频率。"
-                % (funcs, self.audit_count, _seconds(self.audit_seconds), basis, int(share * 100 + 0.5), doing))
+                % (funcs, self.audit_count, _seconds(self.audit_seconds), basis, int(share * 100 + 0.5),
+                   load, doing))
 
     def audit_dict(self, basis_seconds: Optional[float] = None, basis: str = AUDIT_BASIS) -> dict:
         """JSON 里的审计明细(只增)。note 非空 = 文字输出里出了那一句。"""
@@ -436,7 +462,10 @@ class Screening:
         return {"excluded": list(self.excluded_ids), "excluded_seconds": round(self.excluded_seconds, 3),
                 "unresolved": self.unresolved, "guessed": self.guessed, "kinds": dict(self.kinds),
                 "note": self.note(), "brief": self.brief(), "footer": self.footer(), "lookups": self.lookups,
-                "audit": self.audit_dict()}
+                "audit": self.audit_dict(), "scanned": self.scanned,
+                "commit": {"promoted": list(self.promoted_ids), "count": self.commit_count,
+                           "seconds": round(self.commit_seconds, 3), "calls": self.commit_calls,
+                           "note": self.promoted_note()}}
 
 
 def _seconds(value: float) -> str:
@@ -456,14 +485,16 @@ def _resolve(body, sid, shown_chars, cache, full_text):
     if verdict == UNSURE and cache is not None:
         cached = cache.get(sid)
         if cached:
-            return cached, (kind or KIND_KERNEL) if cached == SYSTEM else "", body, 0
+            known = (cache.kind(sid) or (KIND_KERNEL,))[0]
+            return cached, (kind or known) if cached == SYSTEM else "", body, 0
     if verdict != UNSURE or full_text is None:
         return verdict, kind, body, 0
     whole = full_text(sid)
     if whole:
         verdict, kind = judge(whole, not looks_cut(whole))
         if verdict != UNSURE and cache is not None:
-            cache.put(sid, verdict)
+            funcs = tuple(audit_functions(whole)) if kind == KIND_AUDIT else ()
+            cache.put(sid, verdict, (kind,) + funcs if kind else ())      # 类别只随 system 记(见 VerdictCache)
         body = whole
     return verdict, kind, body, 1
 
@@ -471,53 +502,95 @@ def _resolve(body, sid, shown_chars, cache, full_text):
 def screen(rows: Iterable, *, sql_id: Callable, text: Callable, want: Optional[int] = None,
            shown_chars: Optional[int] = None, full_text: Optional[Callable[[str], Optional[str]]] = None,
            seconds: Optional[Callable] = None, max_lookups: int = MAX_LOOKUPS,
-           cache: Optional["VerdictCache"] = None, user: Optional[Callable] = None) -> Screening:
-    """按原序返回可确认的业务，分别记下系统 SQL 和归属待核的候选。"""
-    kept, excluded, ids = [], [], []
-    cost, lookups, guessed = 0.0, 0, 0
-    pending, pending_ids = [], []
-    kinds: Dict[str, int] = {}
-    audit = _AuditTally()
-    platform = platform_accounts()
+           cache: Optional["VerdictCache"] = None, user: Optional[Callable] = None,
+           count_all: bool = False, commit: Optional[syscommit.CommitCheck] = None,
+           span_seconds: float = 0.0) -> Screening:
+    """按原序返回可确认的业务，分别记下系统 SQL 和归属待核的候选。
+
+    1.6.2 加的三个参数,默认值都是原行为:count_all 榜满后把其余行也过一遍、只数系统 SQL(补全文另限
+    TAIL_MAX_LOOKUPS 次),「另有 N 条」不随 --limit 变,footer 写明「取到的前 M 条里」;commit 见 common/syscommit.py
+    (慢提交照常入榜,其余排除并单独计数);span_seconds 时段榜窗口长度(见 AUDIT_NOTE_BUSY_SESSIONS)。
+    """
+    walk = _Walk(sql_id, text, shown_chars, full_text, seconds, max_lookups, cache, user, commit)
+    scanned = 0
     for n, row in enumerate(rows):
-        if want is not None and len(kept) >= want:
+        full = want is not None and len(walk.kept) >= want
+        if full and not count_all:
             break
-        sec = float(seconds(row) or 0) if seconds else 0.0
-        audit.covered += sec                    # 本榜涵盖的总耗时:走过的每一行(留下的、排除的)都算
-        who = _account(row, sql_id, user, full_text if n < MAX_ACCOUNT_LOOKUPS else None)
-        if who and who.lower() in platform:
-            excluded.append(row)
-            ids.append(str(sql_id(row)))
-            kinds[KIND_PLATFORM] = kinds.get(KIND_PLATFORM, 0) + 1
-            cost += sec
-            continue
-        sid = str(sql_id(row))
-        verdict, kind, body, fetched = _resolve(str(text(row) or ""), sid, shown_chars, cache,
-                                                full_text if lookups < max_lookups else None)
-        lookups += fetched
-        if verdict == UNSURE and kind:          # 补不到全文,看得到的只有系统 / 中间件对象:宁可不列
-            verdict = SYSTEM
-            guessed += 1
-        if verdict == SYSTEM:
-            excluded.append(row)
-            ids.append(sid)
-            kinds[kind or KIND_KERNEL] = kinds.get(kind or KIND_KERNEL, 0) + 1
-            cost += sec
-            if kind == KIND_AUDIT:
-                audit.add(sec, audit_functions(body))
-            continue
-        if verdict == UNSURE:
-            pending.append(row)
-            pending_ids.append(sid)
-        else:
-            kept.append(row)
+        walk.step(n, row, tail=full)
+        scanned += 1
     if cache is not None:
         cache.save()
-    return Screening(kept=kept, excluded=excluded, excluded_ids=ids, excluded_seconds=cost,
-                     unresolved=len(pending), unresolved_ids=tuple(pending_ids), unresolved_rows=tuple(pending),
-                     kinds=kinds, guessed=guessed, lookups=lookups,
-                     audit_count=audit.count, audit_seconds=audit.seconds, audit_funcs=tuple(audit.funcs),
-                     covered_seconds=audit.covered)
+    return walk.result(scanned if count_all else 0, span_seconds)
+
+
+class _Walk:
+    """screen 走一遍时的累计状态(只在 screen 内部用)。tail = 榜已经满了,只数系统 SQL。"""
+
+    def __init__(self, sql_id, text, shown_chars, full_text, seconds, max_lookups, cache, user, commit):
+        self.sql_id, self.text, self.shown_chars, self.full_text = sql_id, text, shown_chars, full_text
+        self.seconds, self.max_lookups, self.cache, self.user, self.commit = seconds, max_lookups, cache, user, commit
+        self.kept, self.excluded, self.ids, self.pending, self.pending_ids, self.promoted = [], [], [], [], [], []
+        self.cost, self.lookups, self.guessed, self.tail_lookups = 0.0, 0, 0, 0
+        self.kinds: Dict[str, int] = {}
+        self.audit, self.commits = _AuditTally(), [0, 0.0, 0]
+        self.platform = platform_accounts()
+
+    def step(self, n: int, row, tail: bool) -> None:
+        sec = float(self.seconds(row) or 0) if self.seconds else 0.0
+        self.audit.covered += sec               # 本榜涵盖的总耗时:走过的每一行(留下的、排除的)都算
+        who = _account(row, self.sql_id, self.user,
+                       self.full_text if n < MAX_ACCOUNT_LOOKUPS and not tail else None)
+        sid = str(self.sql_id(row))
+        if who and who.lower() in self.platform:
+            self._exclude(row, sid, KIND_PLATFORM, sec)
+            return
+        budget = self.lookups < self.max_lookups and (not tail or self.tail_lookups < TAIL_MAX_LOOKUPS)
+        verdict, kind, body, fetched = _resolve(str(self.text(row) or ""), sid, self.shown_chars, self.cache,
+                                                self.full_text if budget else None)
+        self.lookups += fetched
+        self.tail_lookups += fetched if tail else 0
+        if verdict == UNSURE and kind:          # 补不到全文,看得到的只有系统 / 中间件对象:宁可不列
+            verdict = SYSTEM
+            self.guessed += 1
+        if verdict == SYSTEM:
+            self._system(row, sid, kind, body, sec, tail)
+        elif tail:
+            return
+        elif verdict == UNSURE:
+            self.pending.append(row)
+            self.pending_ids.append(sid)
+        else:
+            self.kept.append(row)
+
+    def _system(self, row, sid: str, kind: str, body: str, sec: float, tail: bool) -> None:
+        if self.commit is not None and kind == KIND_SESSION and syscommit.is_commit(body):
+            if not tail and self.commit.slow(row):
+                self.kept.append(row)
+                self.promoted.append(sid)
+                return
+            self.commits = [self.commits[0] + 1, self.commits[1] + sec, self.commits[2] + self.commit.calls_of(row)]
+        self._exclude(row, sid, kind or KIND_KERNEL, sec)
+        if kind == KIND_AUDIT:               # 缓存命中时正文是截断的,函数名取缓存里记下的
+            cached = self.cache.kind(sid)[1:] if self.cache is not None else ()
+            self.audit.add(sec, audit_functions(body) or list(cached))
+
+    def _exclude(self, row, sid: str, kind: str, sec: float) -> None:
+        self.excluded.append(row)
+        self.ids.append(sid)
+        self.kinds[kind] = self.kinds.get(kind, 0) + 1
+        self.cost += sec
+
+    def result(self, scanned: int, span_seconds: float) -> Screening:
+        audit = self.audit
+        return Screening(kept=self.kept, excluded=self.excluded, excluded_ids=self.ids, excluded_seconds=self.cost,
+                         unresolved=len(self.pending), unresolved_ids=tuple(self.pending_ids),
+                         unresolved_rows=tuple(self.pending), kinds=self.kinds, guessed=self.guessed,
+                         lookups=self.lookups, audit_count=audit.count, audit_seconds=audit.seconds,
+                         audit_funcs=tuple(audit.funcs), covered_seconds=audit.covered, scanned=scanned,
+                         promoted_ids=tuple(self.promoted), commit_count=self.commits[0],
+                         commit_seconds=self.commits[1], commit_calls=self.commits[2],
+                         span_seconds=float(span_seconds or 0.0))
 
 
 class _AuditTally:
@@ -599,22 +672,33 @@ class VerdictCache:
     def __init__(self, path: Optional[pathlib.Path]):
         self.path = path
         self._data: Dict[str, str] = {}
+        self._kinds: Dict[str, tuple] = {}      # 系统 SQL 的类别(+ 审计函数名):缓存命中时还认得出审计查询
         self._dirty = False
         if path is not None:
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict) and raw.get("version") == 2 and isinstance(raw.get("verdicts"), dict):
                     self._data = {str(k): v for k, v in raw["verdicts"].items() if v in (SYSTEM, USER)}
+                    kinds = raw.get("kinds") if isinstance(raw.get("kinds"), dict) else {}
+                    self._kinds = {str(k): tuple(str(x) for x in v) for k, v in kinds.items()
+                                   if isinstance(v, list) and v and v[0] in KINDS}
             except (OSError, ValueError):
                 pass                     # 没有 / 读不了 / 坏了:从空的开始,下次 save 时覆盖
 
     def get(self, sid: str) -> Optional[str]:
         return self._data.get(sid)
 
-    def put(self, sid: str, verdict: str) -> None:
+    def kind(self, sid: str) -> tuple:
+        """(类别, 审计函数名…);没记过是空元组(老缓存文件、业务 SQL)。"""
+        return self._kinds.get(sid, ())
+
+    def put(self, sid: str, verdict: str, kind: tuple = ()) -> None:
         if verdict in (SYSTEM, USER) and self._data.get(sid) != verdict:
             self._data.pop(sid, None)
             self._data[sid] = verdict
+            self._dirty = True
+        if verdict == SYSTEM and kind and self._kinds.get(sid) != tuple(kind):
+            self._kinds[sid] = tuple(kind)
             self._dirty = True
 
     def save(self) -> None:
@@ -624,7 +708,8 @@ class VerdictCache:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_name(self.path.name + ".tmp")
-            tmp.write_text(json.dumps({"version": 2, "verdicts": dict(items)}), encoding="utf-8")
+            kinds = {k: list(self._kinds[k]) for k, _ in items if k in self._kinds}
+            tmp.write_text(json.dumps({"version": 2, "verdicts": dict(items), "kinds": kinds}), encoding="utf-8")
             os.replace(tmp, self.path)
             self._dirty = False
         except OSError:

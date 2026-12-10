@@ -28,6 +28,7 @@ from . import store_graph as sg
 from . import store as spg
 from . import supersede as kbsup
 from . import store_sqlite as ssq
+from . import syncstatus as kbsyncstatus
 from . import text as kbtext
 from .embed import Embedder, EmbedError
 from .env_weight import EnvQueryContext
@@ -290,8 +291,10 @@ class KbSession:
         return MODE_PG_FILEGRAPH if isinstance(self.graph, sf.FileGraph) else MODE_FULL
 
     def status(self) -> KbStatus:
+        # 诊断环境首轮同步还没完成(v1.6.1):如实说「知识库同步中」,按已经到的部分作答 —— 不说「未接入」、不悄悄给空结果
+        sync = kbsyncstatus.syncing_note()
         if not self.attached or self.cfg is None or self.pg is None:
-            return KbStatus(attached=False, reason=self.reason or "未接入")
+            return KbStatus(attached=False, reason=self.reason or "未接入", sync=sync)
         counts = self.pg.counts()
         state = read_state(self.cfg.kb_dir) or {}
         version = ""
@@ -310,7 +313,7 @@ class KbSession:
         mode = self.mode
         return KbStatus(attached=True, reason=self.reason if mode == MODE_FILES else "",
                         version=version or str(state.get("kb_version", "")),
-                        counts=counts, vector=vector, graph=self._graph_label(), mode=mode, l0=self.l0_lines())
+                        counts=counts, vector=vector, graph=self._graph_label(), mode=mode, l0=self.l0_lines(), sync=sync)
 
     def _graph_label(self) -> str:
         if self.graph is None:

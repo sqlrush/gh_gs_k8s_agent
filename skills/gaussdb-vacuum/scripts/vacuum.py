@@ -61,8 +61,11 @@ from common.grmp import stale  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、NULL 渲染成空串而不是 None。
 # 类型/空值还原一律走这里，不用裸 int()/float()/`is None`/`or 默认值`。
 from common.grmp.values import as_float, is_null  # noqa: E402
+import autovac  # noqa: E402
 import bloat as bloat_mod  # noqa: E402
 import freeze as freeze_mod  # noqa: E402
+import holdwait  # noqa: E402
+import inflight  # noqa: E402
 import render  # noqa: E402
 import rules  # noqa: E402
 import table_freeze as table_freeze_mod  # noqa: E402
@@ -79,6 +82,7 @@ HOLDER_SCRIPT = "vacuum.xmin_holder"     # 精确定位持有最老 xmin 的事�
 # 持有者取数上限(v1.6.1):原先按 --limit(默认 20)取,「阻塞回收的事务/复制槽数」在截断后的行上数 ——
 # 持有者多于 20 个时会严重少算。现在按这个上限取全,个数与 R4 判定按全部算,「回收阻塞源」一节仍按 --limit 只列最老的几个。
 HOLDER_FETCH_CAP = 2000
+BLOCKERS_NAMED = 3          # 「只是在做 lazy VACUUM」那句最多点名几个会话
 XID_LAG_SCRIPT = "vacuum.xid_lag"
 FREEZE_SCRIPT = "vacuum.freeze_age"
 # 冻结水位下钻到表(1.6.1):业务库里事务号年龄最高的表与分区。读按库各存一份的目录,要切到业务库执行。
@@ -101,6 +105,8 @@ class VacuumReport:
     settings: dict = field(default_factory=dict)
     workers: list = field(default_factory=list)
     oldest_xmin: list = field(default_factory=list)   # 卡住回收的来源(rules.blockers 的结果)
+    lazy_vacuum: list = field(default_factory=list)   # 持有事务号但只是在做 lazy VACUUM 的会话(不算阻塞源)
+    waiting_holders: list = field(default_factory=list)  # 持有事务号但排在锁队列里的被挡方(不算阻塞源,holdwait.py)
     findings: list = field(default_factory=list)
     holder_note: str = ""                               # 持有者取不到时的原因(白名单还没导入新脚本等)
     xmin_shown: int = 0         # 「回收阻塞源」一节里事务类阻塞源最多列几个(= --limit);0 = 全列
@@ -193,14 +199,22 @@ def _routed_db(runner, dead_unrouted: str, bloat_unrouted: str) -> str:
     return getattr(client, "target_db", "") or ""
 
 
+def _split_waiting(runner, xmin: list, workers, holders) -> tuple:
+    """持有者里排在锁队列后面的被挡方从阻塞源里拿掉(holdwait.py);只有事务类阻塞源时才去取阻塞边。"""
+    if not any(x.get("source") == "xmin_holder" for x in xmin):
+        return xmin, []
+    return holdwait.split(xmin, holdwait.edges(runner), workers, holders)
+
+
 def collect(runner, limit: int, th) -> VacuumReport:
     settings = {r["name"]: r["setting"]
                 for r in runner.run(SETTINGS_SCRIPT, {})}
-    raw = runner.run(DEAD_SCRIPT, {"limit": int(limit)})
     workers = runner.run(WORKERS_SCRIPT, {})
+    running = inflight.vacuuming(workers)
+    raw = [inflight.mark(row, running) for row in runner.run(DEAD_SCRIPT, {"limit": int(limit)})]
     holders, holder_note = _holders(runner, limit)
     capped = holders is not None and len(holders) >= max(int(limit), HOLDER_FETCH_CAP)
-    xmin = rules.blockers(holders, runner.run(XMIN_SCRIPT, {}), th)
+    xmin, waiting = _split_waiting(runner, rules.blockers(holders, runner.run(XMIN_SCRIPT, {}), th), workers, holders)
     freeze_rows, freeze_note = _freeze(runner)
     tf_rows, tf_note = _table_freeze(runner, limit)
     bloat_rows, bloat_note = _bloat(runner, limit)
@@ -217,7 +231,8 @@ def collect(runner, limit: int, th) -> VacuumReport:
     if not tf_unrouted:
         freeze_findings = table_freeze_mod.enrich(freeze_findings, tf_rows, freeze_mod.metric_of)
     return VacuumReport(tables=tables, settings=settings, workers=workers,
-                        oldest_xmin=xmin,
+                        oldest_xmin=xmin, lazy_vacuum=rules.lazy_vacuum_holders(holders, th),
+                        waiting_holders=waiting,
                         findings=(rules.judge_tables(raw, settings, xmin, th)
                                   + freeze_findings
                                   + bloat_mod.judge(bloat_rows)),
@@ -283,9 +298,27 @@ def _last_autovac_display(row: dict) -> str:
     return "%.0f 秒前" % as_float(age)
 
 
+def _running_display(t: dict) -> str:
+    secs = t.get(inflight.RUNNING_KEY)
+    return "" if secs is None else "（autovacuum 清理中，已运行 %.0f 秒）" % as_float(secs)
+
+
+def _cleaning_over_line(t: dict) -> bool:
+    """超了触发线、但 autovacuum 正在清它(R1 因此不报)、别的规则也没命中:不能归进「未超触发线观察表」。"""
+    return (not t["hits"] and t.get(inflight.RUNNING_KEY) is not None
+            and as_float(t.get("n_dead_tup")) > as_float(t.get("trigger_line")))
+
+
+def _hits_cell(t: dict) -> str:
+    if t["hits"]:
+        return "、".join(t["hits"]) + _running_display(t)
+    return "无（已超触发线，" + _running_display(t)[1:]
+
+
 def _risk_table_section(rep: VacuumReport) -> str:
-    risk = [t for t in rep.tables if t["hits"]]
-    obs = [t for t in rep.tables if not t["hits"] and as_float(t.get("n_dead_tup")) > 0]
+    risk = [t for t in rep.tables if t["hits"] or _cleaning_over_line(t)]
+    obs = [t for t in rep.tables if not t["hits"] and not _cleaning_over_line(t)
+           and as_float(t.get("n_dead_tup")) > 0]
     parts: list[str] = []
     if rep.dead_unrouted:
         parts.append("## 风险表\n\n> " + POSTGRES_NOTE + rep.dead_unrouted + "。\n"
@@ -306,7 +339,7 @@ def _risk_table_section(rep: VacuumReport) -> str:
                 name, "%d" % int(live), "%d" % int(dead),
                 "%.1f%%" % _dead_ratio_pct(t), "%.0f MB" % size_mb,
                 "%.0f" % t["trigger_line"], _last_autovac_display(t),
-                "、".join(t["hits"]),
+                _hits_cell(t),
             ])
         parts.append(("" if rep.dead_unrouted else "## 风险表\n\n") + render.table(
             ["表", "活元组", "死元组", "死元组比例", "表大小", "触发线",
@@ -338,7 +371,9 @@ def _guc_section(rep: VacuumReport) -> str:
             continue
         val = rep.settings[key]
         rows.append([label, "（空值）" if is_null(val) else str(val)])
-    return "### 关键 GUC\n\n" + render.table(["GUC", "当前值"], rows)
+    rows += autovac.cost_rows(rep.settings)
+    note = autovac.throttle_note(rep.settings, rep.workers)
+    return "### 关键 GUC\n\n" + render.table(["GUC", "当前值"], rows) + ("\n" + note if note else "")
 
 
 def _workers_section(rep: VacuumReport) -> str:
@@ -350,9 +385,9 @@ def _workers_section(rep: VacuumReport) -> str:
         age = w.get("xact_age_s")
         age_display = "未知" if is_null(age) else "%.0f 秒" % as_float(age)
         rows.append([str(w.get("pid")), str(w.get("sessionid")), age_display,
-                    render.truncate(w.get("query") or "", 80)])
+                    render.truncate(w.get("query") or "", 80), autovac.reason(w, rep.tables, [] if rep.table_freeze_unrouted else rep.table_freeze)])
     return "### 当前正在运行的 autovacuum worker\n\n" + render.table(
-        ["pid", "sessionid", "已运行", "query"], rows)
+        ["pid", "sessionid", "已运行", "query", "触发原因"], rows)
 
 
 def _xmin_age_display(row: dict) -> str:
@@ -379,16 +414,34 @@ def _blocker_cut_notes(rep: VacuumReport, shown: list) -> list:
     return out
 
 
+def _lazy_vacuum_line(rep: VacuumReport) -> str:
+    if not rep.lazy_vacuum:
+        return ""
+    return ("\n另有 %d 个会话持有事务号、但只是在做 lazy VACUUM（含 autovacuum worker：%s）—— lazy VACUUM 不挡别的 VACUUM "
+            "回收死元组，没有算进上面的阻塞源，也不要去取消它们。\n\n"
+            % (len(rep.lazy_vacuum), "；".join(rep.lazy_vacuum[:BLOCKERS_NAMED])))
+
+
+def _waiting_line(rep: VacuumReport) -> str:
+    if not rep.waiting_holders:
+        return ""
+    return ("\n另有 %d 个会话持有事务号、但自己正排在锁队列里（还没拿到锁）：%s。—— 它们是被挡方：快照从它开始执行时算，"
+            "只挡它开始以来这一段产生的死元组，不是更早那批死元组回收不掉的原因；挡住它的会话结束、它拿到锁做完，这一段就能回收。"
+            "没有算进上面的阻塞源，也不要把它们当成问题源头 —— 要看的是挡住它们的会话（锁等待用 gaussdb-lockwait 看）。\n\n"
+            % (len(rep.waiting_holders), "；".join(rep.waiting_holders[:BLOCKERS_NAMED])))
+
+
 def _xmin_blockers_section(rep: VacuumReport) -> str:
     """独立于任何一张表是否命中 R4——只看 `vacuum.oldest_xmin` 有没有返回
     行。见本文件头部注释与
     test_xmin_blocker_is_reported_even_when_no_table_hits_r4。"""
-    lag = _xid_lag_line(rep)
+    lag = _waiting_line(rep) + _lazy_vacuum_line(rep) + _xid_lag_line(rep)
     note = ("> %s\n\n" % rep.holder_note) if rep.holder_note else ""
     if not rep.oldest_xmin:
         return ("### 回收阻塞源（长事务 / 两阶段事务 / 复制槽）\n\n" + note +
                 "当前没有发现阻塞死元组回收的长事务、两阶段事务或复制槽"
-                "（持有 xmin 的事务都在正常并发范围内）。\n" + lag)
+                + ("（持有 xmin 够久的事务都是下面排在锁队列里的被挡方）" if rep.waiting_holders
+                   else "（持有 xmin 的事务都在正常并发范围内）") + "。\n" + lag)
     shown = rules.shown_blockers(rep.oldest_xmin, rep.xmin_shown)
     lines = [
         "### 回收阻塞源（长事务 / 两阶段事务 / 复制槽）\n",
@@ -528,6 +581,28 @@ def _autovac_status_section(rep: VacuumReport) -> str:
 
 
 
+def _freeze_due(rep: VacuumReport) -> float:
+    """冻结水位到了该主动手工冻结的程度时返回最高占比:库级到告警线(freeze.FREEZE_PCT_WARN),
+    或业务库下钻里有表到了强制冻结阈值;都没到返回 -1。"""
+    worst = freeze_mod.worst_pct(rep.freeze) if not rep.freeze_note else -1.0
+    tables = [] if (rep.table_freeze_note or rep.table_freeze_unrouted) else rep.table_freeze
+    top = max([table_freeze_mod.pct(r) for r in tables or []] + [-1.0])
+    if worst >= freeze_mod.FREEZE_PCT_WARN or top >= 100.0:
+        return max(worst, top)
+    return -1.0
+
+
+def _freeze_pointer(rep: VacuumReport) -> str:
+    """死元组规则之外,冻结水位要手工处置时接的一句(1.6.2):免得结语写成「没有需要手工介入的表」,
+    和上一节「事务号冻结水位」的手工 VACUUM FREEZE 处置自相矛盾。"""
+    due = _freeze_due(rep)
+    if due < 0:
+        return ""
+    return ("**但冻结水位已到 %.1f%%（到 %.0f%% 就该在低峰期主动冻结）—— 见上文「事务号冻结水位」"
+            "的手工 `VACUUM FREEZE` 处置（需人工执行），不能说没有需要手工介入的地方。**\n"
+            % (due, freeze_mod.FREEZE_PCT_WARN))
+
+
 def _manual_cleanup_section(rep: VacuumReport) -> str:
     """逐表列出命中了哪几条规则及各自含义。
 
@@ -542,8 +617,8 @@ def _manual_cleanup_section(rep: VacuumReport) -> str:
                      "**不能据此说业务库没有需要手工介入的表**。\n")
         return "".join(lines)
     if not risk:
-        lines.append("未发现命中任何清理规则的表 —— 当前没有需要手工介入"
-                     "的表。\n")
+        lines.append("没有表命中死元组规则（R1–R4）—— 不需要为死元组手工 VACUUM。")
+        lines.append(_freeze_pointer(rep) or "当前没有需要手工介入的表。\n")
         return "".join(lines)
     if any("R4" in t["hits"] for t in risk):
         lines.append(
@@ -556,7 +631,8 @@ def _manual_cleanup_section(rep: VacuumReport) -> str:
                            for c in codes)
         lines.append("- **%s** 命中 %s —— %s\n" % (name, "、".join(codes),
                                                     detail))
-    return "".join(lines)
+    pointer = _freeze_pointer(rep)
+    return "".join(lines) + ("\n" + pointer if pointer else "")
 
 
 def render_markdown(rep: VacuumReport) -> str:

@@ -33,6 +33,8 @@ from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import proc_locate  # noqa: E402
 from common import proc_next_steps  # noqa: E402
+from common import proc_runtime  # noqa: E402
+from common import proc_runtime_md  # noqa: E402
 from common import proc_source  # noqa: E402
 from common import procname  # noqa: E402
 import procanalyze as pa  # noqa: E402
@@ -52,8 +54,8 @@ for parent in _HERE.parents:
 # Key planner/memory GUCs (same whitelist as the proctune evidence collector).
 
 
-_RUNTIME_NOTE = ("运行时归因（embedded SQL 的真实 calls/avg/total）需运维开启 "
-                 "track_stmt_stat_level 捕获嵌套语句后才能取到；当前按纯静态分析。"
+_RUNTIME_NOTE = ("运行时线索：此刻在执行这个过程的会话、过程里各条语句在语句统计里的累计耗时（取不到时写明原因）。"
+                 "出问题那一次各条语句的耗时与执行计划，按下面的下一步查。"
                  "要拿到经验证（cost + 等价 + hypopg 索引）的优化，对同一过程运行 gaussdb-proctune。")
 
 
@@ -78,6 +80,7 @@ class ProcEvidence:
     embedded: list
     runtime_note: str
     gucs: list
+    runtime: Optional[proc_runtime.Runtime] = None   # 此刻的会话与语句统计(common/proc_runtime.py)
 
 
 KEY_GUCS_SCRIPT = "procinfo.key_gucs"
@@ -115,6 +118,7 @@ def proc_collect(runner, qualified: str) -> ProcEvidence:
         embedded=embedded,
         runtime_note=_RUNTIME_NOTE,
         gucs=collect_gucs(runner),
+        runtime=proc_runtime.collect(runner, proc.schema, getattr(proc, "package", ""), proc.name, proc.body),
     )
 
 
@@ -148,7 +152,8 @@ def proc_info_report(pe: ProcEvidence, session: str = "") -> str:
          "- Args: `" + _arg_string(d.args) + "`",
          *_source_lines(d),
          f"- Rollback-safe: {str(d.rollback_safe).lower()}\n"]
-    out = "\n".join(b) + "\n" + render.code_block("", d.body) + _context_block(d)
+    out = ("\n".join(b) + "\n" + (proc_runtime_md.LINE_NO_NOTE + "\n" if d.body.strip() else "")
+           + render.code_block("", proc_runtime_md.numbered_source(d.body)) + _context_block(d))
     out += proc_source.empty_body_limits(d.body, getattr(d, "origin_note", ""),
                                          procname.qualified(d.schema, getattr(d, "package", ""), d.name), SOURCE_ADM_SCRIPT)
 
@@ -168,7 +173,9 @@ def proc_info_report(pe: ProcEvidence, session: str = "") -> str:
         out += render.table(["Line", "Kind", "SQL"], rows)
 
     out += "\n## Runtime Attribution\n\n> " + pe.runtime_note + "\n"
-    out += proc_next_steps.markdown(session)
+    if pe.runtime is not None:
+        out += "\n" + proc_runtime_md.markdown(pe.runtime)
+    out += proc_next_steps.markdown(session, lock_first=proc_runtime_md.lock_check_due(pe.runtime))
 
     out += "\n## Key Parameters (GUC)\n\n"
     out += render.table(["NAME", "SETTING", "UNIT"],
@@ -186,7 +193,8 @@ def _to_jsonable(pe: ProcEvidence, session: str = "") -> dict:
         "structure": [f.__dict__ for f in pe.structure],
         "embedded": [e.__dict__ for e in pe.embedded],
         "runtime_note": pe.runtime_note,
-        "runtime_next_steps": proc_next_steps.as_json(session),
+        "runtime": proc_runtime_md.as_json(pe.runtime) if pe.runtime is not None else None,
+        "runtime_next_steps": proc_next_steps.as_json(session, lock_first=proc_runtime_md.lock_check_due(pe.runtime)),
         "gucs": [g.__dict__ for g in pe.gucs],
     }
 

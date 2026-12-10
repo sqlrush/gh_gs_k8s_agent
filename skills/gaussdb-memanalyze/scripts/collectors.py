@@ -9,7 +9,7 @@ if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入
     import notentry
     raise SystemExit(notentry.refuse(__file__))
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import common
 from common import access  # noqa: E402
@@ -18,6 +18,7 @@ from common import access  # noqa: E402
 from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
 import opclass
 import probe
+import sessrun
 from model import (
     DIM_CONFIG, DIM_CONTEXT, DIM_INSTANCE, DIM_SESSION,
     Capability, Catalog, DimResult, Finding, Severity, degraded,
@@ -43,15 +44,17 @@ def instance_memory(runner, cat: Catalog) -> dict:
             for r in rows if r.get("memorytype")}
 
 
-def collect_instance(runner, cat: Catalog, th: Thresholds, _top: int) -> DimResult:
+def collect_instance(runner, cat: Catalog, th: Thresholds, _top: int, mem: dict | None = None) -> DimResult:
+    """mem:本次 snapshot 已读到的 L1(非空时直接用,不再读一次),L1 表与 L3「占动态内存已用」用同一份读数。"""
     vi = cat.get("instance")
     if not vi.available:
         return degraded(DIM_INSTANCE, vi.reason)
 
-    try:
-        mem = instance_memory(runner, cat)
-    except access.QueryError as exc:
-        return degraded(DIM_INSTANCE, summarize_err(exc))
+    if not mem:
+        try:
+            mem = instance_memory(runner, cat)
+        except access.QueryError as exc:
+            return degraded(DIM_INSTANCE, summarize_err(exc))
 
     d = DimResult(dimension=DIM_INSTANCE, available=True, source=vi.name,
                   headers=["内存类型", "大小"])
@@ -187,6 +190,7 @@ class SessionRow:
     application_name: str = ""
     state: str = ""
     query: str = ""
+    info: dict = field(default_factory=dict)   # pg_stat_activity 那一行(含 pid / sessionid / 已运行,见 sessrun.py)
 
 
 _UNMATCHED = "（未关联到活动会话，可能已结束）"
@@ -234,6 +238,7 @@ def correlate_sessions(mem_rows, activity: dict) -> list:
             application_name=str(info.get("application_name", "")),
             state=str(info.get("state", "")),
             query=str(info.get("query") or _UNMATCHED),
+            info=dict(info),
         ))
     return out
 
@@ -255,7 +260,8 @@ def activity_map(runner, cat: Catalog) -> dict:
     for r in rows:
         info = {"usename": r.get("usename") or "", "application_name": r.get("application_name") or "",
                 "state": r.get("state") or "", "query": r.get("query") or "",
-                "unique_sql_id": r.get("unique_sql_id") or ""}
+                "unique_sql_id": r.get("unique_sql_id") or "",
+                "pid": _id_text(r.get("pid")), "sessionid": _id_text(r.get("sessionid"))}
         for key in (r.get("sessionid"), r.get("pid")):   # sessionid and pid both index it
             if key not in (None, ""):
                 out[str(i64(key))] = info
@@ -265,37 +271,76 @@ def activity_map(runner, cat: Catalog) -> dict:
 _activity_map = activity_map        # 旧名字,外部调用照旧可用
 
 
-def collect_session(runner, cat: Catalog, th: Thresholds, top: int,
-                    activity: dict | None = None) -> DimResult:
+def _id_text(x) -> str:
+    return "" if x in (None, "") else str(i64(x))
+
+
+def fetch_session_rows(runner, cat: Catalog, top: int) -> tuple:
+    """(会话内存行, None);取不到时 (None, degraded)。snapshot 先拿这些行挑要查已运行时长的会话(sessrun.py)。"""
     vi = cat.get("session_mem")
     if not vi.available:
-        return degraded(DIM_SESSION, vi.reason)
-
+        return None, degraded(DIM_SESSION, vi.reason)
     try:
-        rows = runner.run("memanalyze.session", {"limit": int(top)})
+        return runner.run("memanalyze.session", {"limit": int(top)}) or [], None
     except access.QueryError as exc:
-        return degraded(DIM_SESSION, summarize_err(exc))
+        return None, degraded(DIM_SESSION, summarize_err(exc))
+
+
+def _session_cells(s: SessionRow) -> tuple:
+    """(表格一行, 已用是否为负)。"""
+    used = human_mb(s.used_mb)
+    if s.used_mb < 0:
+        used = "⚠ %s（不可信）" % used
+    return ([s.sessid, s.info.get("pid") or "—", s.usename, s.application_name, s.state,
+             sessrun.running_cell(s.info), used, human_mb(s.peak_mb), trunc(s.query, 60)], s.used_mb < 0)
+
+
+def dyn_share(used_mb, dyn_used_mb) -> str:
+    """「，该会话此刻已用 A，占动态内存已用 B 的 P%」。L2 只有「占采到的上下文总和」的比例,分母不是动态内存已用,
+    模型拿它估会话占动态内存的比例会估错,这里直接算好。L1 没取到动态内存已用、此刻已用不可信(≤0)
+    或比动态内存已用还大(两次读数不同时刻)时为空串,不给比例。"""
+    used, dyn = f(used_mb), f(dyn_used_mb)
+    if dyn <= 0 or used <= 0 or used > dyn:
+        return ""
+    return "，该会话此刻已用 %s，占动态内存已用 %s 的 %.1f%%" % (human_mb(used), human_mb(dyn), pct(used, dyn))
+
+
+def _hog_finding(s: SessionRow, th: Thresholds, dyn_used_mb=None) -> Finding:
+    """单会话峰值内存过阈值。会话 active、此刻已用也过阈值时,带上下一步与处置(sessrun.py)。
+    dyn_used_mb:同一次 snapshot 里 L1 读到的动态内存已用(MB);该会话此刻仍占着大内存(已用过阈值)时写出它占的比例,
+    峰值高、此刻已释放的会话不写(比例近于 0,只会分散注意)。"""
+    ids = sessrun.ids_text(s.info)
+    tail, share = "", ""
+    if s.used_mb >= th.session_hog_mb:
+        tail = "".join("。" + x.rstrip("。") for x in (sessrun.next_step(s.info), sessrun.disposal(s.info)) if x)
+        share = dyn_share(s.used_mb, dyn_used_mb)
+    return Finding(
+        DIM_SESSION, "MEM_SESSION_HOG", Severity.WARN, "单会话峰值内存",
+        human_mb(s.peak_mb), f">={human_mb(th.session_hog_mb)}",
+        f"会话 {s.sessid}（{ids + '，' if ids else ''}{s.usename or '?'}@{s.application_name or '?'}，"
+        f"{s.state or '?'}）峰值 {human_mb(s.peak_mb)}{share}，SQL：{trunc(s.query, 80)}"
+        f"{sessrun.run_clause(s.info)}{tail}")
+
+
+def collect_session(runner, cat: Catalog, th: Thresholds, top: int,
+                    activity: dict | None = None, fetched: tuple | None = None,
+                    dyn_used_mb: float | None = None) -> DimResult:
+    rows, bad = fetched if fetched is not None else fetch_session_rows(runner, cat, top)
+    if bad is not None:
+        return bad
 
     sessions = correlate_sessions(rows, activity if activity is not None else activity_map(runner, cat))
 
-    d = DimResult(dimension=DIM_SESSION, available=True, source=vi.name,
-                  headers=["会话", "用户", "应用", "状态", "已用", "峰值", "SQL"])
+    d = DimResult(dimension=DIM_SESSION, available=True, source=cat.get("session_mem").name,
+                  headers=["会话", "pid", "用户", "应用", "状态", "已运行", "已用", "峰值", "SQL"])
     negative = 0
     for s in sessions:
-        used = human_mb(s.used_mb)
-        if s.used_mb < 0:
-            negative += 1
-            used = "⚠ %s（不可信）" % used
-        d.rows.append([s.sessid, s.usename, s.application_name, s.state,
-                       used, human_mb(s.peak_mb),
-                       trunc(s.query, 60)])
+        cells, is_negative = _session_cells(s)
+        negative += int(is_negative)
+        d.rows.append(cells)
 
         if s.peak_mb >= th.session_hog_mb:
-            d.findings.append(Finding(
-                DIM_SESSION, "MEM_SESSION_HOG", Severity.WARN, "单会话峰值内存",
-                human_mb(s.peak_mb), f">={human_mb(th.session_hog_mb)}",
-                f"会话 {s.sessid}（{s.usename or '?'}@{s.application_name or '?'}，"
-                f"{s.state or '?'}）峰值 {human_mb(s.peak_mb)}，SQL：{trunc(s.query, 80)}"))
+            d.findings.append(_hog_finding(s, th, dyn_used_mb))
 
         if s.state.strip().lower().startswith("idle in transaction") \
                 and s.used_mb >= th.idle_xact_mem_mb:

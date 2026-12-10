@@ -53,8 +53,11 @@ from common import limits  # noqa: E402
 from common import proc_locate  # noqa: E402
 from common import proc_source  # noqa: E402
 from common import proc_next_steps  # noqa: E402
+from common import proc_runtime  # noqa: E402
+from common import proc_runtime_md  # noqa: E402
 from common import procname  # noqa: E402
 from common import output_split  # noqa: E402
+from common import config as gconfig  # noqa: E402
 from common.triage import dispatch as tdispatch  # noqa: E402
 from common.grmp.hints import ensure_hint  # noqa: E402
 from common.sqlrefs import extract_table_refs  # noqa: E402
@@ -101,8 +104,8 @@ _SESSION_REQUIRED = (
 )
 
 
-_RUNTIME_NOTE = ("运行时归因（embedded SQL 的真实 calls/avg/total）需运维开启 "
-                 "track_stmt_stat_level 捕获嵌套语句后才能取到；当前按纯静态分析。见 references/proc-setup.md。")
+_RUNTIME_NOTE = ("运行时线索：此刻在执行这个过程的会话、过程里各条语句在语句统计里的累计耗时（取不到时写明原因）。"
+                 "出问题那一次各条语句的耗时与执行计划，按下一步查。")
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,7 @@ class ProcEvidence:
     runtime_note: str
     gucs: list
     dynamic: tuple = ()      # 执行内容由入参决定的动态 SQL(dyncall.sites):报告里请用户提供是哪一个
+    runtime: Optional[proc_runtime.Runtime] = None   # 此刻的会话与语句统计(common/proc_runtime.py)
 
 
 @dataclass(frozen=True)
@@ -171,6 +175,7 @@ def proc_collect(runner, qualified: str) -> ProcEvidence:
         runtime_note=_RUNTIME_NOTE,
         gucs=collect_gucs(runner),
         dynamic=dyncall.sites(proc.body, proc.args),
+        runtime=proc_runtime.collect(runner, proc.schema, getattr(proc, "package", ""), proc.name, proc.body),
     )
 
 
@@ -354,7 +359,8 @@ def proc_collect_report(pe: ProcEvidence, session: str = "", steps_inline: bool 
          "- Args: `" + _arg_string(d.args) + "`",
          *_source_lines(d),
          f"- Rollback-safe: {str(d.rollback_safe).lower()}\n"]
-    out = "\n".join(b) + "\n" + render.code_block("", d.body) + _context_block(d)
+    out = ("\n".join(b) + "\n" + (proc_runtime_md.LINE_NO_NOTE + "\n" if d.body.strip() else "")
+           + render.code_block("", proc_runtime_md.numbered_source(d.body)) + _context_block(d))
     out += proc_source.empty_body_limits(d.body, getattr(d, "origin_note", ""), _proc_name(d), SOURCE_ADM_SCRIPT)
 
     out += "\n## Structural Findings\n\n"
@@ -373,7 +379,10 @@ def proc_collect_report(pe: ProcEvidence, session: str = "", steps_inline: bool 
         out += render.table(["Line", "Kind", "SQL"], rows)
 
     out += "\n## Runtime Attribution\n\n> " + pe.runtime_note + "\n"
-    out += proc_next_steps.markdown(session) if steps_inline else ""
+    if getattr(pe, "runtime", None) is not None:
+        out += "\n" + proc_runtime_md.markdown(pe.runtime)
+    lock_first = proc_runtime_md.lock_check_due(getattr(pe, "runtime", None))
+    out += proc_next_steps.markdown(session, lock_first=lock_first) if steps_inline else ""
     out += dyncall.ask_section(getattr(pe, "dynamic", ()))
 
     out += "\n## Key Parameters (GUC)\n\n"
@@ -456,7 +465,9 @@ def _collect_json(pe: ProcEvidence, session: str = "") -> str:
         "structure": [f.__dict__ for f in pe.structure],
         "embedded": [e.__dict__ for e in pe.embedded],
         "runtime_note": pe.runtime_note,
-        "runtime_next_steps": proc_next_steps.as_json(session),
+        "runtime": proc_runtime_md.as_json(pe.runtime) if getattr(pe, "runtime", None) is not None else None,
+        "runtime_next_steps": proc_next_steps.as_json(
+            session, lock_first=proc_runtime_md.lock_check_due(getattr(pe, "runtime", None))),
         "gucs": [g.__dict__ for g in pe.gucs],
         "dynamic": [dict(s.__dict__) for s in getattr(pe, "dynamic", ())],
         "ask_user": dyncall.ask_section(getattr(pe, "dynamic", ())),
@@ -512,10 +523,36 @@ def build_proctune_dispatch_plan(
     return tdispatch.build_dispatch_plan(intent="proctune", candidates=branches, env=env)
 
 
+KEEP_STEPS = 3   # 摘要里无论如何要保住的下一步命令条数
+
+
+def _detail_hint() -> str:
+    """与落盘明细同长的占位路径(persist_detail 命名:19 位时间戳-4 位-实例键.json),预估摘要末尾那行的字节。"""
+    root = gconfig.state_dir() / output_split.DETAILS_DIR / "gaussdb-proctune"
+    return str(root / ("0" * 19 + "-0000-default.json"))
+
+
+def fit_summary(rt, prefix: str, session: str, rest: str, detail_hint: str) -> str:
+    """摘要按优先级降级:超上限时先把下一步的标题与说明压短(命令不变),再去掉「含语句里调用的 …」半句(全文里保留),
+    最后交给 output_split 从尾部裁;运行时线索(含「花在等待上」)与下一步前 KEEP_STEPS 条命令
+    (此刻有会话在执行、语句多在等待时另加编号 0 的查锁等待)排在前面,要保住。"""
+    lock_first = proc_runtime_md.lock_check_due(rt)
+    text = ""
+    for inner_tail, compact in ((True, False), (True, True), (False, True)):   # 先压短下一步说明(命令不变),再丢半句
+        steps_md = proc_next_steps.brief_markdown(session, lock_first=lock_first, compact=compact)
+        must = steps_md.splitlines()[1:1 + KEEP_STEPS + int(lock_first)]     # 编号 0(查锁等待)也要保住
+        brief = proc_runtime_md.brief(rt, inner_tail=inner_tail) + "\n" if rt is not None else ""
+        text = prefix + brief + steps_md + "\n" + rest
+        out, _ = output_split.trim_markdown_summary(text, detail_hint)
+        if all(m in out for m in must):
+            break
+    return text
+
+
 def _collect_markdown(runner, pe: ProcEvidence, args) -> str:
     """collect 的 markdown 输出;--summary 时全文落盘,stdout 只出 ≤2 KB 摘要。
 
-    摘要从头截取,长源码会把末尾的 ## Runtime Attribution 挤掉,所以摘要里「拿不到运行时归因时的下一步」放在最前面。
+    摘要从头截取,长源码会把末尾的 ## Runtime Attribution 挤掉,所以摘要里运行时线索与下一步(短写法)放在最前面。
     """
     head = compat.report_line(runner)
     full_md = head + proc_collect_report(pe, args.session)
@@ -526,8 +563,8 @@ def _collect_markdown(runner, pe: ProcEvidence, args) -> str:
     if plan.mode == "fanout":
         prefix = "调度计划：mode=fanout\n" + "\n".join(tdispatch.branch_command(br, plan) for br in plan.branches) + "\n"
     detail = {"proc": args.proc, "markdown": prefix + full_md, "dispatch_plan": plan.to_dict()}
-    summary = (prefix + proc_next_steps.markdown(args.session).lstrip("\n") + "\n" + head
-               + proc_collect_report(pe, args.session, steps_inline=False))
+    summary = fit_summary(getattr(pe, "runtime", None), prefix, args.session,
+                          head + proc_collect_report(pe, args.session, steps_inline=False), _detail_hint())
     if pe.dynamic and not pe.embedded and all(f.kind == "dynamic_sql" for f in pe.structure):
         summary = (f"# 过程 {_proc_name(pe.proc)}\n"
                    + dyncall.ask_section(pe.dynamic)

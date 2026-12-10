@@ -63,9 +63,12 @@ def is_attached(d: Dict[str, Any]) -> bool:
 
 def report_text(text: str, d: Dict[str, Any]) -> str:
     """诊断报告里该出的那段:未接入 → 空串(整节不出),接入了 → 原样。
+    知识库同步中(诊断环境首轮还没拉完,v1.6.1)即使还没接上也出这一节,写明「知识库同步中」—— 不悄悄省掉。
 
     直接调 common.kb.query.section_for 的脚本(health / lockwait / sqltune)用它套一层,与本模块同一口径。"""
-    return text if is_attached(d) else ""
+    status = d.get("status") if isinstance(d, dict) else None
+    syncing = isinstance(status, dict) and bool(status.get("sync"))
+    return text if is_attached(d) or syncing else ""
 
 
 def section(findings: Sequence[Any], env_ctx: Any = None) -> Tuple[str, Dict[str, Any]]:

@@ -45,6 +45,7 @@ from common.finding import Finding, Severity  # noqa: E402
 from common.grmp.values import as_bool, as_float, is_null  # noqa: E402
 
 from thresholds import Thresholds, default_thresholds  # noqa: E402
+import inflight  # noqa: E402
 
 __all__ = [
     "Thresholds", "default_thresholds", "trigger_line", "evaluate",
@@ -199,6 +200,9 @@ def _holder_label(h: dict) -> str:
     return "会话 %s%s的事务" % (sid, ("（%s）" % "，".join(bits)) if bits else " ")
 
 
+holder_label = _holder_label        # holdwait.py 用:称呼挡住持有者的那个会话
+
+
 def _holder_detail(h: dict) -> str:
     q = str(h.get("query") or "").strip()
     parts = ["state=%s" % (h.get("state") or "")]
@@ -226,9 +230,22 @@ def blockers(holders, oldest_xmin: list, th: Thresholds) -> list:
         age = h.get("xact_age_s")
         if is_null(age) or as_float(age) < th.xmin_hold_s:
             continue                     # 正常并发里的短事务,不算卡住
+        if inflight.is_lazy_vacuum(h.get("query")):
+            continue                     # lazy VACUUM(含 autovacuum worker)不挡别的 VACUUM 回收,见 inflight.py
         out.append({"source": "xmin_holder", "identifier": _holder_label(h), "xmin_age_s": age,
-                    "detail": _holder_detail(h), "is_oldest": as_bool(h.get("is_oldest"))})
+                    "detail": _holder_detail(h), "is_oldest": as_bool(h.get("is_oldest")),
+                    "sessionid": str(h.get("sessionid") or h.get("pid") or "")})
     return out + [x for x in oldest_xmin if x.get("source") != "long_xact"]
+
+
+def lazy_vacuum_holders(holders, th: Thresholds) -> list:
+    """持有事务号够久、但只是在做 lazy VACUUM 的会话(没算进阻塞源),给报告交代一句用。"""
+    out = []
+    for h in holders or ():
+        age = h.get("xact_age_s")
+        if not is_null(age) and as_float(age) >= th.xmin_hold_s and inflight.is_lazy_vacuum(h.get("query")):
+            out.append(_holder_label(h))
+    return out
 
 
 def _writes_text(table: dict) -> str:
@@ -277,7 +294,8 @@ def evaluate(table: dict, settings: dict, oldest_xmin: list,
     last_autovac_age = table.get("last_autovacuum_age_s")
     overdue = (is_null(last_autovac_age)
                or as_float(last_autovac_age) > th.autovac_overdue_s)
-    if over_line and overdue:
+    # 正被 autovacuum worker 清理的表不算「没跟上」—— 它正在追(inflight.py)
+    if over_line and overdue and inflight.RUNNING_KEY not in table:
         hits.append("R1")
 
     # R2：表级把 autovacuum 整个关掉了 —— 不管死元组堆多少、不看触发线，单独判
@@ -292,9 +310,10 @@ def evaluate(table: dict, settings: dict, oldest_xmin: list,
 
     # R4：有更老的事务/复制槽挡着回收 —— 只看 oldest_xmin 里有没有条目，
     #     绝不看 xmin_age_s 是不是个可用的数字（复制槽那一路恒为空）。
-    #     n_dead > 0 是这张表本身有没有东西可回收的门槛：没有死元组，
-    #     「回收被挡住」对这张表就无从谈起。
-    if oldest_xmin and n_dead > 0:
+    #     只标在死元组已过触发线、或比例到了 R3 门槛的表上(1.6.2,试跑发现):阻塞源是全实例的,
+    #     死元组比例 0.x%、远低于触发线的表也挂 R4,整张风险表都是 R4、失去区分度,还把人引向不相干的表。
+    #     阻塞源本身不受影响:照样在「回收阻塞源」一节列出,合并的那条 R4 发现在没有表够格时也照出(_with_r4)。
+    if oldest_xmin and n_dead > 0 and (over_line or ratio >= th.dead_ratio_warn):
         hits.append("R4")
 
     return hits
@@ -368,8 +387,7 @@ def _r4_finding(oldest_xmin: list, tables: tuple = ()) -> Finding:
     """R4 一条就够(v1.6.1):阻塞源是全库的,与哪张表无关。原先每张命中的表各出一条、文字一模一样,
     健康检查的结论表里重复十几行;现在合并成一条,写明影响了几张表、点名前几张。"""
     shown = shown_blockers(oldest_xmin, BLOCKERS_SHOWN)
-    parts = ["%s：%s" % (_blocker_label(x), _blocker_age_text(x))
-             for x in shown]
+    parts = ["%s：%s" % (_blocker_label(x), _blocker_age_text(x)) for x in shown]
     detail = "；".join(parts)
     if len(shown) < len(oldest_xmin):
         detail += "；共 %d 个（事务只列 xmin 最老的 %d 个，完整清单见 gaussdb-vacuum 的「回收阻塞源」一节）" % (
@@ -381,7 +399,8 @@ def _r4_finding(oldest_xmin: list, tables: tuple = ()) -> Finding:
         names = "、".join(tables[:R4_TABLES_SHOWN])
         evidence += "受影响的表 %d 张：%s%s。" % (
             len(tables), names, " 等" if len(tables) > R4_TABLES_SHOWN else "")
-    if any(x.get("source") == "xmin_holder" for x in oldest_xmin):
+    holders = [x for x in oldest_xmin if x.get("source") == "xmin_holder"]
+    if holders:
         evidence += ("处置在应用侧:让应用方结束或拆短这个事务(批量分段提交、循环里的 EXCEPTION 挪出循环、"
                      "ORM 关掉自动 savepoint);要先放行回收的,由 DBA 断开该会话(写明会话号)。")
     return Finding(
@@ -389,6 +408,14 @@ def _r4_finding(oldest_xmin: list, tables: tuple = ()) -> Finding:
         metric="阻塞回收的事务/复制槽数", value=str(len(oldest_xmin)),
         threshold="0（存在即命中）", evidence=evidence,
     )
+
+
+def oldest_blocker_age(oldest_xmin: list):
+    """最老阻塞源已持续的秒数;有一个说不清(复制槽没有时间戳)就返回 None —— 按「可能很老」保守处理。"""
+    ages = [x.get("xmin_age_s") for x in oldest_xmin]
+    if not ages or any(is_null(a) for a in ages):
+        return None
+    return max(as_float(a) for a in ages)
 
 
 def _table_label(table: dict) -> str:
@@ -399,7 +426,8 @@ def _per_table_findings(table: dict, hits: list, settings: dict, oldest_xmin: li
     """一张表的 R1/R2/R3(R4 不在这里出,由调用方合并成一条)。"""
     reltuples = table.get("reltuples", table.get("n_live_tup", 0))
     trigger = trigger_line(reltuples, settings, table.get("reloptions", ""))
-    note = _block_note(oldest_xmin) if "R4" in hits else ""
+    note = (_block_note(oldest_xmin) if "R4" in hits else "") + inflight.running_note(
+        table, blocked="R4" in hits, blocker_age_s=oldest_blocker_age(oldest_xmin))
     out = []
     for code in hits:
         if code == "R1":
@@ -412,9 +440,10 @@ def _per_table_findings(table: dict, hits: list, settings: dict, oldest_xmin: li
 
 
 def _with_r4(findings: list, first_at, r4_tables: list, oldest_xmin: list) -> list:
-    """把合并后的那一条 R4 放回第一张命中表原先的位置(保持原有的先后顺序)。"""
+    """把合并后的那一条 R4 放回第一张命中表原先的位置(保持原有的先后顺序)。没有表够格挂 R4 时,
+    只要有阻塞源也照出一条(放在最后):阻塞源是实例级的事实,不能因为暂时没有表过触发线就从发现里消失。"""
     if first_at is None:
-        return findings
+        return findings + [_r4_finding(oldest_xmin, ())] if oldest_xmin else findings
     merged = _r4_finding(oldest_xmin, tuple(r4_tables))
     return findings[:first_at] + [merged] + findings[first_at:]
 

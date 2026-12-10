@@ -161,7 +161,8 @@ def _pairs(begin, end, runner):
     points = sorted(windata.snapshot_points(runner), key=lambda p: p.at)
     if ck is None or not points:
         return None
-    cov = timewin.cover(begin, end, points, ck.db_now, reset_at=ck.reset_at, started_at=ck.postmaster_start)
+    cov = timewin.cover(begin, end, points, ck.db_now, reset_at=ck.reset_at, started_at=ck.postmaster_start,
+                        slack=timewin.endpoint_slack(begin, end))     # 与 winsnap 同一端点容忍,两处选出同一对
     if not (cov.complete and cov.start and cov.end and cov.start.kind == cov.end.kind == "snapshot"):
         return None
     i, j = points.index(cov.start), points.index(cov.end)
@@ -228,5 +229,6 @@ def peak_memory(runner) -> Tuple[Fact, ...]:
     ratio = peak / limit
     text = ("动态内存峰值 dynamic_peak_memory %.0f MB，是上限 max_dynamic_memory %.0f MB 的 %.1f%%；"
             "这是实例启动以来的最大值，没有时间，单凭它不能确定就出在所问时段" % (peak, limit, ratio * 100))
+    # 实测值是峰值占上限的百分比;上限已写在摘要里,不当「基线」填,免得被读成「与基线持平」
     return (Fact(TASK_MEMORY, text, METRIC_PEAK_NEAR if ratio >= PEAK_NEAR else METRIC_PEAK,
-                 round(ratio * 100, 1), 100.0, category="memory"),)
+                 round(ratio * 100, 1), None, category="memory"),)

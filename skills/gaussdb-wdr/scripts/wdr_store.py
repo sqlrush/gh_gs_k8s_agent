@@ -1,8 +1,8 @@
-"""WDR 证据包存盘:collect 自己存,render 按路径读(2026-12-01 v1.5.5,评测试跑发现)。
+"""WDR 证据包存盘:collect 自己存,render 按路径读(2026-12-01 v1.5.5,试跑发现)。
 
 **为什么脚本自己存。** 原来的流程是模型 `collect --format json > /tmp/wdr_ev.json`,再自己写 /tmp/wdr_interp.json,
 最后 render 读这两个文件。生产环境的诊断容器禁止 shell 重定向写文件(命令白名单的 `*>*` 规则),也禁止 edit / write
-工具 —— 评测里每次都要撞墙 3–5 次、去翻脚本源码找绕法,单次 3–6 分钟、输入超过 100 万 token。
+工具 —— 试跑里每次都要撞墙 3–5 次、去翻脚本源码找绕法,单次 3–6 分钟、输入超过 100 万 token。
 现在 collect 跑完就把证据包(与 `--format json` 同一份 JSON)存到固定目录,并在「给智能体的下一步」区块里给出
 render 的确切命令;判断(interp)由 render 从标准输入读(`--interp - <<'JSON'`)。模型全程不写文件、不重定向。
 

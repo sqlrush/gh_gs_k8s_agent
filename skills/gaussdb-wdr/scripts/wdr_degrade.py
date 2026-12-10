@@ -78,7 +78,7 @@ def crashed_dim(dim: str, exc: Exception, degrade: Callable):
     return degrade(dim, crash_note("维度 %s 采集" % dim, exc))
 
 
-# 中间件只回「agent诊断脚本执行失败」这一句的情形:换成一句人话、详情编号照带。2026-12-01 评测试跑发现:原样转出去的是
+# 中间件只回「agent诊断脚本执行失败」这一句的情形:换成一句人话、详情编号照带。2026-12-01 试跑发现:原样转出去的是
 # 「HTTP 400 Bad Request;中间件返回:agent诊断脚本执行失败」加单项口吻的提示,模型三次里三次复述「执行失败」。
 # 实现在 common/grmp/hints.plain_reason(健康检查等走 limits.unavailable_section 的技能共用,limits 合并时也会换),
 # 这里只接上 WDR 自己的单项口吻处理(merged_reason)。

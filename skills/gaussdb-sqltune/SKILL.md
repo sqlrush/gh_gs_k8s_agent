@@ -60,6 +60,8 @@ SQL
    **不要说成实测**；做不到的原因与开放条件在报告末尾「## 限制说明」，原样转告用户。
    **不要单独取 SQL/采集，也不要向用户索要占位符的值。** `scripts/` 里只有 `sqltune.py`（调优）和 `verify.py`（改写 / 索引验证）是入口，其余（如 `sqltrend.py`）是它们调用的内部模块，直接运行只会报错退出；现状与趋势已在 `sqltune.py <sql_id>` 的输出里。
    **按文本调优也会自动找 sql_id。** `--sql-stdin` 时脚本先按归一化文本（常量、绑定参数、大小写、空白、注释不计）在语句统计里找这条 SQL 的 unique_sql_id：唯一对上时报告头有「SQL_ID 来源」一行，`Current Stats / Trend / Plan Changes`（正在执行时还有运行态计划）和按 id 调优一样给出，照常转述；对不上或对上多条时报告里有 `## 取 SQL_ID` 一节，写明原因、候选和可以直接执行的命令——**照着命令把 id 找出来，再用 `sqltune.py <sql_id>` 重跑**，不要停在「现状与趋势暂不可得」。
+   **Trend 给了变慢起点就顺着起点查。** 「突然变慢」或「持续变慢」（从某小时起一直维持在几倍的水平，单小时不到 100 ms 也算）都写明起点；起点附近执行计划没有变化时，Trend 里有一条「下一步」，给出起点前后两段窗口的 topsql / wdr 对比命令——照着对比，找起点后才上榜或明显变重的语句和表，不要只拿最近几个窗口的整体负载下结论。
+   **Trend 里有「此刻还有一次执行没结束」时**：Current Stats / Trend / Plan Changes 只算已结束的执行，这一次不在里面——它已运行的时长是平时的几倍、Plan Changes 里它的运行态计划与记下的计划节点结构是否相同，都要转述；不要只凭「是之前的 1.0 倍」「计划没变过」说这条语句没变慢。
    **脚本输出「# SQL Tune — 这条 SQL 是在调用存储过程 / 表函数」时**（正常退出，不是报错）：这条 SQL 只是调用一个过程 / 表函数，
    耗时在里面的语句上——改用 gaussdb-proctune 对报告里的对象做 collect，需要调用参数时直接问用户；不要再对这条 SQL 做 SQL 调优。
    选项：`--bind <value>`（可重复，按占位符顺序）传真实值；日期和字符串可直接传原始值，脚本会按已识别类型或 `TIMESTAMP ?` 等上下文自动转义并添加 SQL 单引号。`--analyze` 仅用于只读 SQL 或用户明确同意时。中间件路径上现场脚本按本行只读要求固定关闭 ANALYZE：报告 `Analyzed: false` 且计划下方附「估算计划」说明时，行数与耗时都是规划器估算，**不要当实测引用**。
@@ -75,9 +77,10 @@ SQL
    **登录时目标库与取数库不同**（登录表格有「取数库」一行）、按 sql_id 调优时：脚本在取数库里找不到表，会自动改为
    「SQL 调优（按执行历史）」——用 SQL 历史里记下的当时真实执行的计划和计划规则出分析。照常解读，并说明这份分析没有现场取计划、
    索引建议没经过假设索引验证；不要让用户去改 search_path、授权或改数据库。
-   报告头部的 `Search path` 行：「已切到」= 直连会话上切换生效；「未切换,已改为补全表名取计划」= **脚本已自己把不带 schema 的
-   表名按该 schema 补全**（不发两段 SQL，本行中间件会拦截），计划与原 SQL 等价，照常分析；「未切换 ——」且没有补全说明，
-   把原因原样转给用户。你自己**不要改写 SQL 里的表名**。
+   `## Execution Plan` 后面的 `search_path` 说明（只出一次）：「已切到」= 直连会话上切换生效；「未切换:已把 SQL 里不带 schema 的表名……
+   补全后取计划」= **脚本已自己把不带 schema 的表名按该 schema 补全**（不发两段 SQL，本行中间件会拦截），计划与原 SQL 等价，
+   照常分析；其余「未切换」说明把原因原样转给用户。SQL 里的表名都写全了 schema 时不出这行（解析不受 search_path 影响）。
+   你自己**不要改写 SQL 里的表名**。
    表、索引、列统计、统计新鲜度这些目录证据也按同一个 schema 过滤：同名表存在于多个 schema 时只留这条 SQL 所在的那份，
    SQL 里显式写了 `schema.表` 的按显式的。所以 `## Tables` 里出现别的 schema 的表时，先怀疑 schema 传错，不是「数据库里有两份」。
 
@@ -92,8 +95,10 @@ SQL
    不是估算。它与 `## Execution Plan`（EXPLAIN 估算）不一致时，**计划走查以运行态为准**，并把差异本身当作一条发现
    （多半是绑定值、统计信息过期或计划跳变）。没有这一节是常态（openGauss 没有该函数；或 SQL 早跑完了）；
    若这一节只有一句说明（会话不在跑 / 函数返回为空 / GaussDB 该有而没有 / pid 超出 integer 范围），如实转达，不要自己补一个「运行态计划」。
+   按 sql_id 查不到、而这条语句**正在执行**时，脚本直接说明（语句级统计在执行结束时才计入）并给出 pid 与活动会话里的文本（正常退出，不是报错，不要重试）：照它改用 gaussdb-explain 的 `--pid` 看运行态计划、gaussdb-memanalyze 看内存，不要建议开语句跟踪。
 
 4. **加载方法论。** 阅读 `{baseDir}/references/tuning-methodology.md`，对照证据各节按其检查清单分析（`## Execution Plan`、`## Tables`、`## Indexes`、`## Column Statistics`、`## Key Parameters (GUC)`、`## Deterministic Findings`）。
+   `## Tables` 的 `TABLE_MB` 是表本体、`TOTAL_MB` 含全部索引与 TOAST，说表多大用前者；`## Column Statistics` 的 `MOST_COMMON` 列是最高频的几个值与占比，数据倾斜、哈希连接或分组同一键值分不开批时引用它。
    `## Deterministic Findings` 里排在前面的 `correlated_subplan`（相关子查询逐行执行）、`not_in_subplan`（NOT IN 退化成子计划 / NULL 语义）、`cast_on_indexed_column` / `func_on_indexed_column`（索引列上套了类型转换 / 函数，索引用不上）、`like_join_pattern`（LIKE 模式取自另一侧的列）、`like_leading_wildcard`（左模糊）是**根因线索**：脚本只在计划节点与 SQL 正文、索引 / 统计证据同时成立时才报，「根因」一节以它们为准、改写方向照它给的写；其后的 `seq_scan` / `sort` 等是通用警告，不能替代根因。根因线索里的索引与改写同样**未经验证**，照第 5–7 步验证后才能进「推荐方案」。深度判断按需查 GaussDB 专项知识：CBO 与诊断边界 → `{baseDir}/references/gaussdb-cbo-and-diagnosis.md`；改写候选 → `{baseDir}/references/gaussdb-rewrite-patterns.md`；A 兼容库（`sql_compatibility='A'`）→ `{baseDir}/references/gaussdb-a-compat-gotchas.md`；M 兼容库（登录输出「兼容模式 M」）→ `{baseDir}/references/gaussdb-m-compat-gotchas.md`，改写 SQL 与 `--index` 语句照它写；分区表/分布式 → `{baseDir}/references/gaussdb-partition-distribution.md`。
 
 5. **索引建议——只用已验证的那一节。**
@@ -212,6 +217,8 @@ JSON
 6. **展开提议与写法规矩**：
    - 每条结论须有实测数字支撑；无实测支撑不进结论与 P0/P1；不写推演与自我纠正过程。
    - SQL 被截断时不要猜表名，先取全文（证据包或 `gaussdb-sqlfetch`），取不到注明「文本不全」。
+   - 数字照抄素材原值（可加千分位）；不自行换算成「万 / 亿」、不截断小数，确需约数时写成「约 N 万（原值）」，不把换算后的数当原值写；比值、百分比照抄素材里算好的值，不自己重算。
+   - 把某条语句点名为根因或处置对象时写上它的 sql_id（素材里有的话），不只写「一条报表查询」这类描述。
    - 保留脚本标注的「推断 / 估算 / 实际执行计划」口径：凡由执行计划 `rows × width` 或目录统计推算出的算子归因与数据量，引用该数值或结论的句子里必须保留「推断」或「估算」二字，绝不写成实测；过去时段回看不了的直说「回看不了」，不拿此刻顶替。
    - 同因「无法查询的部分」合并说一次（哪几部分、原因、找谁）；未接入知识库时不提知识库。
    - 建议给最该做的做法，把做法、理由、做完看什么、有什么代价及「需人工执行」自然写进段落（不摆一堆方案让用户自己试；确有取舍时写清什么情况下选哪个）。

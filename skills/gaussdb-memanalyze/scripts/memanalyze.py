@@ -8,7 +8,7 @@ is the configuration itself the problem (L6).
     memanalyze.py snapshot -c <conn>              # spike is happening now
     memanalyze.py history  -c <conn> [--top 20]   # spike is over (needs history tables)
     memanalyze.py history  -c <conn> --from "YYYY-MM-DD HH:MM" --to "YYYY-MM-DD HH:MM"   # look back at a span
-    memanalyze.py history  -c <conn> --around 60m-ago [--span 10m]
+    memanalyze.py history  -c <conn> --around <N>m-ago [--span 10m]
     memanalyze.py watch    -c <conn> --interval 5 --count 12   # leak or spike?
 
 Exit codes: 0 = script ran (memory problems or not), 1 = runtime error,
@@ -49,6 +49,7 @@ import histwin  # noqa: E402
 import oplayer  # noqa: E402
 import probe  # noqa: E402
 import report  # noqa: E402
+import sessrun  # noqa: E402
 import trend  # noqa: E402
 import wlm  # noqa: E402
 from model import DIM_CONTEXT, DIM_INSTANCE, DIM_SESSION, MemEvidence  # noqa: E402
@@ -78,15 +79,31 @@ def _instance_mem(runner, cat) -> dict:
         return {}
 
 
+def _with_runs(runner, activity: dict, mem_rows) -> dict:
+    """内存最高的几个 active 会话补上 query_start 与已运行时长(sessrun.py);L3 与 L5 都从这份 activity 取。"""
+    infos = [collectors.activity_of(str(r.get("sessid") or ""), activity) for r in mem_rows or []]
+    queries = {str(i.get("pid") or ""): str(i.get("query") or "") for i in infos}
+    return sessrun.attach(activity, sessrun.lookup(runner, sessrun.pick_pids(infos), queries))
+
+
+def _l3_with_runs(runner, cat, th, top: int, dyn_used_mb=None) -> tuple:
+    """(L3, activity)。只扫一次 pg_stat_activity,L5 接着用这份 activity;按 L3 的内存排序挑 active 会话查已运行时长。
+    dyn_used_mb:L1 已读到的动态内存已用,L3 的单会话峰值证据据此写出该会话占它的比例。"""
+    fetched = collectors.fetch_session_rows(runner, cat, top)
+    activity = _with_runs(runner, collectors.activity_map(runner, cat), fetched[0])
+    return collectors.collect_session(runner, cat, th, top, activity=activity, fetched=fetched,
+                                      dyn_used_mb=dyn_used_mb), activity
+
+
 def run_snapshot(runner, conn: str, top: int) -> MemEvidence:
     th = default_thresholds()
     cat, cap = _setup(runner)
     mem = _instance_mem(runner, cat)
-    activity = collectors.activity_map(runner, cat)     # L3 与 L5 共用,只扫一次 pg_stat_activity
+    l3, activity = _l3_with_runs(runner, cat, th, top, mem.get("dynamic_used_memory"))
     dims = [
-        collectors.collect_instance(runner, cat, th, top),
+        collectors.collect_instance(runner, cat, th, top, mem=mem),      # 与 L3 的「占动态内存已用」同一份读数
         collectors.collect_context(runner, cat, th, top),
-        collectors.collect_session(runner, cat, th, top, activity=activity),
+        l3,
         wlm.collect_sql(runner, cat, cap, th, top),
         # L5:WLM 算子级 → 按会话拆内存上下文 → SQL 的排序 / 哈希连接统计 + 执行计划推断(2026-12-01 v1.5.5)
         oplayer.live(runner, cat, cap, th, top, activity),
@@ -156,21 +173,25 @@ def run_watch(runner, conn: str, top: int, interval: int, count: int) -> MemEvid
 
     samples: list[float] = []
     notes: list[str] = []
+    limit_mb = 0.0
     for i in range(count):
         if i:
             time.sleep(interval)
         try:
             mem = collectors.instance_memory(runner, cat)
             samples.append(mem.get("dynamic_used_memory", 0.0))
+            limit_mb = mem.get("max_dynamic_memory", 0.0) or limit_mb
         except common.DBError as exc:
             notes.append(f"第 {i + 1} 次采样失败（已跳过）：{exc}")
 
-    verdict, detail = trend.analyze(samples, th)
-    tf = trend.finding(samples, th)
+    # 有采样失败时间隔不再均匀,不按间隔算绝对增速(只按百分比判)
+    step = interval if len(samples) == count else 0
+    verdict, detail = trend.analyze(samples, th, step, limit_mb)
+    tf = trend.finding(samples, th, step, limit_mb)
 
     dims = [
         collectors.collect_instance(runner, cat, th, top),
-        collectors.collect_session(runner, cat, th, top),
+        _l3_with_runs(runner, cat, th, top)[0],
         collectors.collect_config(runner, cap, th, top, mem=_instance_mem(runner, cat)),
     ]
     findings = [f for d in dims for f in d.findings]
@@ -226,7 +247,7 @@ def _parse_args(argv):
     sub.add_parser("snapshot", parents=[shared], help="现场：内存正在高位（默认）")
     h = sub.add_parser("history", parents=[shared], help="事后：冲高已过去，读 WLM 历史表")
     h.add_argument("--from", dest="from_text", default="",
-                   help="所问时段起点：YYYY-MM-DD HH:MM[:SS]（数据库所在时区）或 85m-ago")
+                   help="所问时段起点：YYYY-MM-DD HH:MM[:SS]（数据库所在时区）或 <N>m-ago / <N>h-ago（相对数据库此刻）")
     h.add_argument("--to", dest="to_text", default="", help="所问时段终点（同上；不给就到此刻）")
     h.add_argument("--around", default="", help="以这个时刻为中心回看（写法同 --from），与 --from/--to 二选一")
     h.add_argument("--span", default="", help="配 --around：时段总长（默认 %s，前后各一半）" % histwin.DEFAULT_SPAN)

@@ -13,9 +13,10 @@ import time
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-from .. import io_util
+from .. import dbclock, io_util
 from ..config import Connection
 from ..grmp.safe_call import SafeResult, safe_run
+from . import node_name
 from . import apps as app_conns
 from . import parsers, store
 from .expectations import derive_expectations
@@ -31,7 +32,9 @@ from .schema import (
 DEFAULT_ITEM_TIMEOUT_S = 10.0
 DEFAULT_MAX_WORKERS = 4
 APP_CONNECTIONS = app_conns.SCRIPT
-APP_CONN_LIMIT = 50
+VERSION_PROBE = "env.version_probe"
+APP_CONN_LIMIT = app_conns.ROW_LIMIT
+OBS_COVERAGE = "env.obs_coverage"
 
 
 def _fetch_app_connections(runner: Any) -> SafeResult:
@@ -137,9 +140,19 @@ def _run_concurrent(
     return results, sorted(skipped)
 
 
+# 备库不采观测覆盖度:这条要读语句历史(不记日志的表),备库上整条报「Temporary or unlogged table cannot be accessed
+# on the standby」。指纹已表明是备库时不调用;指纹事先取不到、调用后才知道是备库时,这条的报错不算降级。
+# 备库上没有语句历史这件事由角色判定(expectations: statement_history_on_standby),登录输出的「主备」行另有说明。
+STANDBY_NO_OBS = "备库上不采（语句历史是不记日志的表，备库读不到）"
+
+
+def _standby_skipped(skipped: List[str]) -> List[str]:
+    return [item for item in skipped if not item.startswith(OBS_COVERAGE + ":")]
+
+
 def _build_tasks(runner: Any, top_limit: int) -> Dict[str, Callable[[], SafeResult]]:
     return {
-        "env.version_probe": lambda: safe_run(runner, "env.version_probe"),
+        VERSION_PROBE: lambda: safe_run(runner, VERSION_PROBE),
         "login.account_privs": lambda: safe_run(runner, "login.account_privs"),
         "config.settings": lambda: safe_run(runner, "config.settings"),
         "env.os_runtime": lambda: safe_run(runner, "env.os_runtime"),
@@ -149,10 +162,11 @@ def _build_tasks(runner: Any, top_limit: int) -> Dict[str, Callable[[], SafeResu
         "env.top_tables": lambda: safe_run(runner, "env.top_tables", {"limit": top_limit}),
         APP_CONNECTIONS: lambda: _fetch_app_connections(runner),
         "env.scheduled_jobs": lambda: safe_run(runner, "env.scheduled_jobs", {"limit": 50}),
-        "env.obs_coverage": lambda: safe_run(runner, "env.obs_coverage"),
+        OBS_COVERAGE: lambda: safe_run(runner, OBS_COVERAGE),
         "env.wdr_coverage": lambda: safe_run(runner, "env.wdr_coverage"),
         "change.recent_ddl": lambda: safe_run(runner, "change.recent_ddl", {"hours": 24, "limit": 50}),
         "change.recent_stats": lambda: safe_run(runner, "change.recent_stats", {"hours": 24, "limit": 50}),
+        node_name.SCRIPT: lambda: safe_run(runner, node_name.SCRIPT),
     }
 
 
@@ -178,9 +192,12 @@ def collect_env_profile(
     """并发采集四层环境档案 + 本地知识库前置上下文 + 行为预期推导。"""
     deadline = time.monotonic() + max(0.0, timeout_s)
     tasks = _build_tasks(runner, top_limit)
+    if fingerprint is not None and fingerprint.in_recovery:
+        tasks = {name: task for name, task in tasks.items() if name != OBS_COVERAGE}
     if fingerprint is None and fp_res is None:
         tasks = {"env.fingerprint": lambda: safe_run(runner, "env.fingerprint"), **tasks}
     res_map, skipped = _run_concurrent(tasks, max_workers=max_workers, timeout_s=deadline - time.monotonic())
+    batch_utc = dbclock.utc_now()   # 整批结束时的本机 UTC;与 db_now 差几秒,15 分钟取整吸收
     if "env.fingerprint" in res_map:
         fp_res = res_map["env.fingerprint"]
     elif fp_res is not None and not fp_res.ok:
@@ -217,7 +234,12 @@ def collect_env_profile(
         res_map["health.storage"], res_map["env.top_tables"], res_map["env.app_connections"],
         res_map["env.scheduled_jobs"],
     )
-    monitor_layer = parsers.parse_monitor_layer(res_map["env.obs_coverage"], wdr_cov, wdr_series_res, skipped)
+    config_layer = node_name.attach(config_layer, res_map.get(node_name.SCRIPT), param_layer)
+    skipped = node_name.settle_skipped(skipped, config_layer)
+    if version_layer.role == "standby":
+        skipped = _standby_skipped(skipped)
+    obs_res = res_map.get(OBS_COVERAGE) or SafeResult(script=OBS_COVERAGE, ok=False, skipped_reason=STANDBY_NO_OBS)
+    monitor_layer = parsers.parse_monitor_layer(obs_res, wdr_cov, wdr_series_res, skipped)
     db_now = _probe_db_now(res_map["env.version_probe"])
     recent_changes = RecentChangesSummary(
         restarted_within_24h=_restarted_within_24h(fingerprint.start_time if fingerprint else "", db_now=db_now),
@@ -240,7 +262,18 @@ def collect_env_profile(
         recent_changes_summary=recent_changes,
         expectations=expectations,
         summary_line=summary,
+        db_clock=dbclock.measure(db_now, batch_utc),
     )
+
+
+def _refresh_clock(profile: EnvProfile, probe_res: Optional[SafeResult], utc) -> EnvProfile:
+    """复用缓存时重测的库钟点偏移。没重测时原样返回;重测没测到而原先有偏移时保留原偏移(下次登录再试)。"""
+    if probe_res is None:
+        return profile
+    clock = dbclock.measure(_probe_db_now(probe_res), utc)
+    if clock.offset_min is None and profile.db_clock.offset_min is not None:
+        return profile
+    return replace(profile, db_clock=clock)
 
 
 def _refresh_business_tables(cached: EnvProfile, tables: SafeResult) -> EnvProfile:
@@ -273,14 +306,24 @@ def build_or_reuse_profile(
     if cached is not None:
         # v1.6.1:连接分布变化快,复用缓存时与指纹一起重采(见 _refresh_app_connections)
         tasks[APP_CONNECTIONS] = lambda: _fetch_app_connections(runner)
+    if cached is not None and not node_name.recorded(cached):
+        # 本字段之前建的旧档案没有本机节点名(standby_map 用它对应备节点与实例别名),顺带补采一次
+        tasks[node_name.SCRIPT] = lambda: safe_run(runner, node_name.SCRIPT)
+    if cached is not None and dbclock.needs_refresh(cached.db_clock):
+        # 库钟点偏移(common/dbclock)没测过或超过 MAX_AGE:随指纹重测一次,平时复用缓存不多调
+        tasks[VERSION_PROBE] = lambda: safe_run(runner, VERSION_PROBE)
     probe, _ = _run_concurrent(tasks, max_workers=max_workers, timeout_s=deadline - time.monotonic())
+    probe_utc = dbclock.utc_now()
     fp_res = probe["env.fingerprint"]
     live_fp = parsers.parse_fingerprint(fp_res)
     if cached is not None and (not fp_res.ok or store.fingerprint_matches(cached, live_fp)):
         updated = _refresh_business_tables(cached, probe["env.top_tables"]) if "env.top_tables" in probe else cached
+        reused = updated == cached
+        # 补上的节点名、重测的库钟点不改变「复用缓存」的判定(指纹未变,只是给档案添项 / 刷新)
+        updated = node_name.backfill(updated, probe.get(node_name.SCRIPT)) if node_name.SCRIPT in probe else updated
+        updated = _refresh_clock(updated, probe.get(VERSION_PROBE), probe_utc)
         if updated != cached:
             store.save_profile(updated)
-        reused = updated == cached
         # 重采的连接分布只叠在这次返回的档案上(已落盘的保持建档时快照),不影响「复用缓存」的判定
         updated = _refresh_app_connections(updated, probe.get(APP_CONNECTIONS))
         if not fp_res.ok:

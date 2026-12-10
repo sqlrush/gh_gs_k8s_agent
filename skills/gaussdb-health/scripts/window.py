@@ -199,7 +199,8 @@ def dim_load(dl: Delta, span_s: float, th: WinThresholds) -> Tuple[DimResult, bo
                       % (aas, IDLE_SESSIONS))
         return d, True
     d.headline = "DB time %.1f 秒、平均活跃会话 %.2f%s" % (
-        db, aas, "" if share is None else "、CPU 占 %.0f%%" % share)
+        # 写全「CPU 占 DB time」并点明不是使用率(v1.6.2):只写「CPU 占 67%」会被读成主机 CPU 使用率 67%
+        db, aas, "" if share is None else "、CPU 占 DB time %.0f%%（不是主机 CPU 使用率）" % share)
     if share is not None and share < th.cpu_share_notice:
         d.findings.append(Finding(
             DIM_WIN_LOAD, "WIN_WAIT_HEAVY", Severity.NOTICE, "CPU 占 DB time", "%.1f%%" % share,
@@ -575,5 +576,5 @@ def plan(runner, from_text: str, to_text: str, window_text: str):
         raise ValueError("取不到任何 WDR 快照（enable_wdr_snapshot 未开启，或快照已全部过期），"
                          "累计计数器没有历史，回看不了这段时间；不带时间参数的普通巡检照常可用")
     # started_at:实例启动时刻,把「少了开头一段」的原因说准 —— 实例那时才启动 / 统计那时重置 / 过了保留期
-    # (2026-12-01 v1.5.5,评测试跑发现:刚起几分钟的实例被说成「更早的快照已按保留期清理」)
+    # (2026-12-01 v1.5.5,试跑发现:刚起几分钟的实例被说成「更早的快照已按保留期清理」)
     return timewin.cover(want_from, want_to, pts, ck.db_now, ck.reset_at, started_at=ck.postmaster_start), ck

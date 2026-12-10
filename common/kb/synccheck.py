@@ -252,6 +252,10 @@ def _diagnose_sync(st: Optional[dict], me: str, kb_dir: pathlib.Path, now: float
         return out
     result, pending = kb.get("result"), int(kb.get("pending") or 0)
     srv = kb.get("server") or {}
+    if ss.initial_sync(st) and result != "failed":    # v1.6.1:启动不等知识库,首轮交给后台同步
+        out.append(Finding(step, "首轮同步还没完成(%s 起;沙箱刚启动,知识库由后台同步拉取,不挡启动)"
+                           % _hm(kb.get("initial_since"), now), "拉完自动可用,一般一两分钟内",
+                           "稍等一两分钟再查;超过 10 分钟还没完成请联系平台"))
     if result == "failed":
         auto, fix = _classify(str(kb.get("error") or ""))
         if can_fix:

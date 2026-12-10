@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, List, Mapping, Sequence, Tuple
 
 # 逐条列出的等待方 / 锁等待记录条数;归并说明最多几组(按人数从多到少),再多的合成一句。
 # 锁等待记录来自 lockwait.pairs(首诊取前 20 行),少量等待方各带一两条锁记录时不到 PAIR_SHOWN,原样列出。
@@ -104,18 +104,63 @@ def merged_waiter_lines(samples: Sequence[Mapping[str, Any]], *, waiting: Callab
         lines.append("，".join(parts))
     rest = [s for _key, members in found[limit:] for s in members]
     if rest:
-        lines.append("其余 %d 个等待方分属 %d 种语句（%s），未逐条列出" % (
-            len(rest), len(found) - limit, _apps(rest)))
+        lines.append(_rest_line(rest))
     return lines
+
+
+def _statements(samples: Sequence[Mapping[str, Any]]) -> Tuple[int, int]:
+    """(语句种数, 没采到语句的个数)。语句种数按语句原文去重,不按(应用、阻塞方、语句)分组数 ——
+    排成队列时每个等待方的阻塞方都不同,分组数等于人数。"""
+    queries = {str(s.get("query")) for s in samples if s.get("query")}
+    return len(queries), sum(1 for s in samples if not s.get("query"))
+
+
+def _rest_line(rest: Sequence[Mapping[str, Any]]) -> str:
+    kinds, missing = _statements(rest)
+    if not kinds:
+        return "其余 %d 个等待方都没采到语句（%s），未逐条列出" % (len(rest), _apps(rest))
+    note = "；其中 %d 个没采到语句" % missing if missing else ""
+    return "其余 %d 个等待方分属 %d 种语句（%s%s），未逐条列出" % (len(rest), kinds, _apps(rest), note)
 
 
 def text_bytes(lines: Iterable[str]) -> int:
     return sum(len(line.encode("utf-8")) + 1 for line in lines)
 
 
-def waiter_total_line(total: int, shown: int) -> str:
-    return "这条阻塞链共 %d 个等待方，下面逐条列出 %d 个（直接被根会话挡住的优先），其余 %d 个按应用、阻塞方和语句归并。" % (
-        total, shown, total - shown)
+def _sid(sample: Mapping[str, Any]) -> str:
+    return str(sample.get("sessionid") or "")
+
+
+def _holder(sample: Mapping[str, Any]) -> str:
+    return str(sample.get("holder_sessionid") or "")
+
+
+def _queues(samples: Sequence[Mapping[str, Any]], roots: Collection[str]) -> int:
+    """不直接等根会话的等待方都在等另一个等待方、且每个等待方身后至多排一个时是队列,返回队列条数;否则 0。"""
+    waiters = {_sid(s) for s in samples}
+    behind = [_holder(s) for s in samples if _holder(s) not in roots]
+    if not behind or len(set(behind)) != len(behind) or any(h not in waiters for h in behind):
+        return 0
+    taken = set(behind)
+    return sum(1 for s in samples if _holder(s) in roots and _sid(s) in taken)
+
+
+def waiter_total_line(samples: Sequence[Mapping[str, Any]], shown: Sequence[Mapping[str, Any]],
+                      roots: Collection[str]) -> str:
+    """阻塞链等待方总数这一行:直接等根会话的几个,其余是排成队列(依次等前一个)还是经别的等待方间接等;
+    逐条列出的里有没采到语句的写明几个。roots 是根会话的会话号(及对象)。"""
+    total = len(samples)
+    direct = sum(1 for s in samples if _holder(s) in roots)
+    head = "这条阻塞链共 %d 个等待方，其中直接等根会话的 %d 个" % (total, direct)
+    if total > direct:
+        queues = _queues(samples, roots)
+        shape = ("一条队列" if queues == 1 else " %d 条队列" % queues) if queues else ""
+        head += ("，其余 %d 个排成%s，依次等前一个" % (total - direct, shape) if shape
+                 else "，其余 %d 个经别的等待方间接等待" % (total - direct))
+    missing = _statements(shown)[1]
+    note = "；其中 %d 个没采到语句" % missing if missing else ""
+    return "%s。下面逐条列出 %d 个（直接等根会话的优先%s），其余 %d 个按应用、阻塞方和语句归并。" % (
+        head, len(shown), note, total - len(shown))
 
 
 def merged_pair_lines(pairs: Sequence[Mapping[str, Any]], *, limit: int = GROUP_SHOWN) -> List[str]:
@@ -146,7 +191,9 @@ def _merged_summary(samples: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]
             for (app, holder, query), members in found[:GROUP_SHOWN]]
     rest = [s for _key, members in found[GROUP_SHOWN:] for s in members]
     if rest:
-        rows.append({"count": len(rest), "statements": len(found) - GROUP_SHOWN, "apps": _apps(rest)})
+        kinds, missing = _statements(rest)
+        rows.append({"count": len(rest), "statements": kinds, "apps": _apps(rest),
+                     **({"no_statement": missing} if missing else {})})
     return rows
 
 

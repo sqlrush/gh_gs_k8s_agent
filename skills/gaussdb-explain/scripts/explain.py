@@ -15,7 +15,7 @@ import json
 import pathlib
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 _HERE = pathlib.Path(__file__).resolve()
@@ -27,6 +27,7 @@ for _anc in _HERE.parents:  # locate common/ (repo root or install dir)
 
 import common  # noqa: E402
 from common import access, compat, sqlrefs  # noqa: E402
+from common import indexorder  # noqa: E402  —— 索引列序与条件不配(与 gaussdb-sqltune 共用,1.6.2)
 from common import cli  # noqa: E402
 from common import exec_db  # noqa: E402
 from common import kernel_funcs as kf  # noqa: E402
@@ -41,6 +42,8 @@ from common.grmp.statement import (  # noqa: E402
     ensure_explainable,
 )
 import render  # noqa: E402
+import joinrows  # noqa: E402  —— 连接估算行数接近两侧乘积:疑似缺关联条件(scan_plan 的通用规则)
+import runsession  # noqa: E402  —— --pid:会话 query_start 与已运行时长
 # --sql-id:按 unique_sql_id 取 SQL 原文与 schema(explain.from_history / explain.from_statement)。
 # 按路径显式加载本目录的 sqlfetch.py:各 skill 都有一份同名 sqlfetch 模块、脚本名不同,同一进程里(单测)按模块名 import 会拿到别家的。
 import importlib.util as _ilu  # noqa: E402
@@ -184,6 +187,25 @@ def _is_system_scan(plan_line: str) -> bool:
 
 
 def scan_plan(plan_text: str) -> list[Finding]:
+    """确定性风险提示。连接估算行数接近两侧输入乘积(疑似缺关联条件 / 笛卡尔积式连接)时它排最前,
+    其余提示一律降为 info 并改成「先排除缺关联条件」—— 那时各节点行数都是被放大的结果,
+    不能把人往加索引上引(规则与阈值见 joinrows.py)。"""
+    found = _order_findings(plan_text) + _pattern_findings(plan_text)
+    cross = [Finding(joinrows.CROSS_JOIN_KIND, "warn", joinrows.describe(s), joinrows.CROSS_JOIN_ADVICE)
+             for s in joinrows.suspects(plan_text)]
+    if not cross:
+        return found
+    return cross + [replace(f, severity="info", advice=joinrows.DEFER_ADVICE) for f in found]
+
+
+def _order_findings(plan_text: str) -> list[Finding]:
+    """复合索引前面的列走范围、后面的列走等值(common/indexorder.py);只有计划文本,列序按 Index Cond 的条件顺序。"""
+    return [Finding(indexorder.KIND, "warn", "%s。Index Cond: %s" % (indexorder.summary(index, found), cond),
+                    indexorder.text_advice(table, found))
+            for index, table, cond, found in indexorder.scan_text_plan(plan_text)]
+
+
+def _pattern_findings(plan_text: str) -> list[Finding]:
     lower = plan_text.lower()
     orig_lines = plan_text.split("\n")
     out: list[Finding] = []
@@ -218,19 +240,22 @@ def scan_plan(plan_text: str) -> list[Finding]:
 
 
 def explain_report(sql_text: str, plan: str, findings: list[Finding],
-                   source: str = "", notes: tuple = (), kind: str = "", history=None) -> str:
+                   source: str = "", notes: tuple = (), kind: str = "", history=None,
+                   session=None) -> str:
     sql_shown = sql_text if sql_text.strip() else "(未取到 SQL 文本)"
     out = ("## SQL\n\n" + render.code_block("sql", render.truncate(sql_shown, 2000)) +
            "\n## Execution Plan\n\n")
     if history:
         out += plankind.line(plankind.ACTUAL_HISTORY) + "\n> 来源:" + _history_source(history) + "\n\n"
         out += render.code_block("", history.plan) + "\n## 当前估算计划\n\n"
-    # 2026-12-01 v1.5.6(评测试跑发现):计划性质写成一句人话放在最前 —— 原来只有「来源:EXPLAIN 模板(explain.plan_text)」,
+    # 2026-12-01 v1.5.6(试跑发现):计划性质写成一句人话放在最前 —— 原来只有「来源:EXPLAIN 模板(explain.plan_text)」,
     # 模型没看懂这是现在做的估算,把它说成「当时实际执行的计划」
     kind_line = plankind.line(kind)
     out += kind_line + ("\n" if kind_line else "")      # 与「来源」隔一空行:渲染成两段,不并成一行
     if source:
         out += f"> 来源:{source}\n\n"
+    if session:                                         # --pid:该会话当前语句的 query_start 与已运行时长
+        out += runsession.markdown_line(session) + "\n\n"
     out += render.code_block("", plan)
     for n in notes:
         out += f"\n> {n}\n"
@@ -242,12 +267,14 @@ def explain_report(sql_text: str, plan: str, findings: list[Finding],
     return out
 
 
-def explain_by_pid(runner, pid: int, analyze: bool, schema: str = ""):
-    """--pid 路径。返回 (sql_text, plan, source, notes)。
+def explain_by_pid(runner, pid: int, analyze: bool, schema: str = "", conn: str = ""):
+    """--pid 路径。返回 (sql_text, plan, source, notes, session)。
 
     内核有 gs_get_explain → 运行态计划(不执行任何 SQL);没有、或函数在但返回为空、或调用失败
     → 取该会话当前语句走 EXPLAIN 模板,并把原因写进 notes。GaussDB 该有而没有时 notes 里带中文说明。
     会话不存在抛 PidNotFound;取到的 SQL 过不了形态白名单抛 ShapeRejected。
+    session 是该会话当前语句的 query_start 与已运行时长(runsession.fields):query_start 取自同一次 session_by_pid,
+    「此刻」取数据库钟点(档案里的库钟点偏移,没有再查已登记的只读脚本,runsession.db_now),不用本机时钟。
     """
     notes: list[str] = []
     probe = kf.probe(runner)
@@ -257,13 +284,16 @@ def explain_by_pid(runner, pid: int, analyze: bool, schema: str = ""):
 
     sess = kf.session_by_pid(runner, pid)
     sql_text = sess.query if sess is not None else ""
+    qs = sess.query_start if sess is not None else ""
+    now = runsession.db_now(runner, runsession.instance_of(conn)) if str(qs or "").strip() else ""
+    session = runsession.fields(pid, qs, now)
 
     if probe.has_explain:
         try:
             plan = kf.runtime_plan(runner, pid, probe.explain_args)
             return (sql_text, plan,
                     f"gs_get_explain 运行态计划(pid={pid}):内核里该会话此刻实际执行的计划,未执行该 SQL",
-                    tuple(notes))
+                    tuple(notes), session)
         except kf.NoRuntimePlan as exc:
             notes.append(f"{exc} 已退回 EXPLAIN 估算计划。")
         except access.QueryError as exc:
@@ -283,7 +313,7 @@ def explain_by_pid(runner, pid: int, analyze: bool, schema: str = ""):
     return (sql_text, plan,
             f"EXPLAIN 估算计划(会话 pid={pid} 的当前语句;内核无 gs_get_explain 或其未返回计划)"
             + (f";search_path={applied}" if applied else ""),
-            tuple(notes))
+            tuple(notes), session)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -360,7 +390,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     elif args.pid is not None:
         try:
             runner = access.for_conn(args.conn, timeout=args.timeout)
-            sql_text, plan, source, notes = explain_by_pid(runner, args.pid, args.analyze, args.schema)
+            sql_text, plan, source, notes, session = explain_by_pid(runner, args.pid, args.analyze, args.schema,
+                                                                    args.conn)
         except ShapeRejected as exc:
             print(str(exc))
             return 1
@@ -371,7 +402,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 access.AccessError, access.QueryError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        return _emit(args, sql_text, plan, source, notes)
+        return _emit(args, sql_text, plan, source, notes, session=session)
 
     if args.sql_id is None:
         sql_text = sys.stdin.read()
@@ -542,7 +573,8 @@ def _plan_kind(source: str, analyzed: bool, kind: str) -> str:
     return plankind.of_explain(analyzed)
 
 
-def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "", history=None) -> int:
+def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "", history=None,
+          session=None) -> int:
     try:
         # 要了 --analyze 却拿到估算计划(现场脚本按本行只读要求固定关闭 ANALYZE):来源行与说明都要写明。
         # 只对 EXPLAIN 那几条来源判——gs_get_explain 的运行态计划本来就不是 ANALYZE 的产物。
@@ -556,13 +588,15 @@ def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str =
             # 2026-12-01 v1.5.6:加 plan_kind / plan_kind_text(只增不减)
             payload = dict(sql=sql_text, plan=plan, source=source, analyzed=analyzed,
                            notes=list(notes), findings=[f.__dict__ for f in findings], **plankind.fields(kind))
+            if session:                                 # 只有 --pid 才有:query_start 与已运行时长
+                payload["session"] = session
             if history:
                 payload["history"] = dict(sql=history.sql, plan=history.plan, source=_history_source(history),
                                           **plankind.fields(plankind.ACTUAL_HISTORY))
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
-            print(explain_report(sql_text, plan, findings, source=source, notes=notes, kind=kind, history=history),
-                  end="", flush=True)
+            print(explain_report(sql_text, plan, findings, source=source, notes=notes, kind=kind, history=history,
+                                 session=session), end="", flush=True)
         return 0
     except (ValueError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)

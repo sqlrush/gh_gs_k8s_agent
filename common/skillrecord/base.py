@@ -24,8 +24,16 @@ DETAIL_KEY = "detail"              # 内部标记:表格逐行明细(不带 --di
 DETAIL_ROW_LIMIT = 10             # 点了 --dims 时每个维度最多记几行
 EXCLUDED_METRIC = "未列入的系统 SQL 合计耗时(s)"
 FOOTER_METRIC = "附注"
+# 说明类条目:技能交代取不到什么、做不到什么(不可用、限制说明、验证说明),不是读数。只作背景(confirmed=False),
+# 不能当确证或潜在根因依据。表格脚注(附注)常带实测数字,不在此列;计划附注在 explain.note_items 里单独标。
+NOTE_METRICS = frozenset({"不可用", "限制说明", "说明"})
+NOTE_CATEGORIES = frozenset({"限制说明"})
 # 不进台账的列:客户端地址(报告与回答里不出现内网地址)
 SENSITIVE_COLUMNS = frozenset({"client", "client_addr", "client_ip", "客户端", "客户端地址", "ip", "host"})
+# 表尾合计行:技能把没逐个列出的对象并成一行(对象列写「其余 N 个…」),行里是这些对象的合计,不是一个对象。
+# 只记成一条说明(对象「实例」、只作背景),不当对象、不进发现的候选对象。
+ROLLUP_KEY = re.compile(r"^\s*(?:其余|其他)\s*\d+\s*(?:个|条|张|项|类)")
+ROLLUP_METRIC = "说明"
 
 
 class RecordError(ValueError):
@@ -154,13 +162,35 @@ def _object_label(objects: Sequence[str]) -> str:
     return "、".join(objects) if objects else INSTANCE
 
 
+def object_metric(objects: Sequence[str], metric: str) -> str:
+    """摘要里的「对象 的 指标」。指标本身已经以对象开头(如「库 X 的冻结水位」)时不再重复对象。"""
+    label, text = _object_label(objects), str(metric)
+    leads = text.startswith(label) and text[len(label):len(label) + 1] in ("", " ", "的", "（", "(")
+    return text if leads else "%s 的 %s" % (label, text)
+
+
+def is_note(item: Mapping[str, Any]) -> bool:
+    return str(item.get("metric") or "") in NOTE_METRICS or str(item.get("category") or "") in NOTE_CATEGORIES
+
+
+def as_background(item: Dict[str, Any]) -> Dict[str, Any]:
+    """说明类条目只作背景(confirmed=False);其余原样。"""
+    return dict(item, confirmed=False) if is_note(item) else item
+
+
+def limit_lines(text: Any) -> List[str]:
+    """技能的限制说明(Markdown)→ 逐条正文:去掉标题行与「以下是……(请原样转告用户……)」这句引导语,去掉列表符号。"""
+    lines = [ln.strip() for ln in str(text or "").splitlines()]
+    return [ln.lstrip("-").strip() for ln in lines if ln and not ln.startswith("#") and not ln.startswith("以下是")]
+
+
 def _extra_text(row: Mapping[str, Any], cols: Iterable[str]) -> str:
     bits = ["%s=%s" % (c, truncate(row.get(c))) for c in cols if c in row and not is_blank(row.get(c))]
     return "（%s）" % "，".join(bits) if bits else ""
 
 
 def _summary(scope: Scope, category: str, objects: Sequence[str], metric: str, value: Any, extra: str = "") -> str:
-    return "%s，%s：%s 的 %s = %s%s" % (scope.label, category, _object_label(objects), metric, value, extra)
+    return "%s，%s：%s = %s%s" % (scope.label, category, object_metric(objects, metric), value, extra)
 
 
 def _kv_items(dim, spec: TableSpec, scope: Scope, source: str) -> List[Dict[str, Any]]:
@@ -221,12 +251,29 @@ def _row_items(row, cat: str, cols: Sequence[str], spec: TableSpec, scope: Scope
     return out
 
 
+def is_rollup(row: Mapping[str, Any], keys: Sequence[str]) -> bool:
+    """表尾合计行:对象列写的是「其余 N 个…」这类并起来的说法(见 ROLLUP_KEY)。"""
+    return any(ROLLUP_KEY.match(str(row.get(k) or "")) for k in keys)
+
+
+def _rollup_item(row, cat: str, cols: Sequence[str], spec: TableSpec, scope: Scope, source: str) -> Dict[str, Any]:
+    """合计行 → 一条说明:各列原值照抄,写明是表尾合计、不是单个对象;对象记「实例」。"""
+    label = "、".join(str(row[k]) for k in spec.keys if not is_blank(row.get(k)))
+    bits = "，".join("%s %s" % (c, row[c]) for c in cols if not is_blank(row.get(c)))
+    value = "%s合计：%s（表尾合计行，不是单个对象）" % (label, bits)
+    summary = "%s，%s %s：%s" % (scope.label, cat, ROLLUP_METRIC, value)
+    return item(source, cat, ROLLUP_METRIC, value, [INSTANCE], scope, summary)
+
+
 def _keyed_items(dim, spec: TableSpec, scope: Scope, source: str, row_scope: Optional[RowScope]) -> List[Dict[str, Any]]:
     headers = [str(h) for h in dim.get("headers") or []]
     cat, cols = str(dim.get("dimension") or ""), _metric_cols(headers, spec)
+    rows = rows_of(dim)
     out: List[Dict[str, Any]] = []
-    for row in _limited(rows_of(dim), spec):
+    for row in _limited([r for r in rows if not is_rollup(r, spec.keys)], spec):
         out += _row_items(row, cat, cols, spec, (row_scope(row) if row_scope else None) or scope, source)
+    for row in (r for r in rows if is_rollup(r, spec.keys)):
+        out.append(_rollup_item(row, cat, cols, spec, (row_scope(row) if row_scope else None) or scope, source))
     return out
 
 

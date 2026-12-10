@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from common import access  # noqa: E402
 import opclass
+import sessrun
 from collectors import activity_of
 from model import DIM_OPERATOR, DimResult, Finding, Severity, degraded
 from thresholds import Thresholds
@@ -114,7 +115,8 @@ def _kind_cell(kind) -> str:
 
 def _row(s: Session, info: dict) -> list:
     other = s.top_other()
-    return [s.sessid, _who(s, info), str(info.get("state") or ""), _sql_cell(info), human_mb(s.total_mb),
+    return [s.sessid, info.get("pid") or "—", _who(s, info), str(info.get("state") or ""), sessrun.running_cell(info),
+            _sql_cell(info), human_mb(s.total_mb),
             _kind_cell(s.top_operator()), "—" if other is None else "%s %s" % (other[0], human_mb(other[1]))]
 
 
@@ -122,11 +124,14 @@ def _finding(s: Session, info: dict, th: Thresholds):
     op = s.top_operator()
     if op is None or op[1] < th.session_hog_mb:
         return None
+    ids = sessrun.ids_text(info)
+    step = sessrun.next_step(info)
     return Finding(
         DIM_OPERATOR, "MEM_SESSION_OPERATOR", Severity.WARN, "会话的算子内存", human_mb(op[1]),
         ">=%s" % human_mb(th.session_hog_mb),
-        "会话 %s（%s）正在执行 %s，内存主要在%s（%s，%s）→ 大内存来自%s" % (
-            s.sessid, _who(s, info), _sql_cell(info), op[0], "、".join(dict.fromkeys(op[2])), human_mb(op[1]), op[0]))
+        "会话 %s（%s%s）正在执行 %s%s，内存主要在%s（%s，%s）→ 大内存来自%s%s" % (
+            s.sessid, ids + "，" if ids else "", _who(s, info), _sql_cell(info), sessrun.run_clause(info),
+            op[0], "、".join(dict.fromkeys(op[2])), human_mb(op[1]), op[0], "。" + step.rstrip("。") if step else ""))
 
 
 def headline(sessions: tuple, activity: dict) -> str:
@@ -162,7 +167,8 @@ def collect(runner, cat, th: Thresholds, activity: dict) -> DimResult:
     hits = (_finding(s, i, th) for s, i in zip(sessions, infos))
     return DimResult(
         dimension=DIM_OPERATOR, available=True, source=SOURCE % vi.name,
-        headers=["会话", "用户@应用", "状态", "正在执行的 SQL", "会话内存", "算子内存（依据的上下文）", "其余内存主要是"],
+        headers=["会话", "pid", "用户@应用", "状态", "已运行", "正在执行的 SQL", "会话内存", "算子内存（依据的上下文）",
+                 "其余内存主要是"],
         rows=[_row(s, i) for s, i in zip(sessions, infos)],
         findings=[h for h in hits if h is not None],
         headline=headline(sessions, activity), note=NOTE % (SESSIONS, PER_SESSION))

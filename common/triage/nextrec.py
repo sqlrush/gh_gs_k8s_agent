@@ -30,7 +30,7 @@ _TOPIC_RE = {
     CONN: re.compile(r"连接|connection|会话|session", re.I),
     LOCK: re.compile(r"锁|lock|阻塞|block|等待|wait", re.I),
 }
-_LOAD_RE = re.compile(r"SQL|DB.?time|负载|load|活跃|active|等待|wait|CPU|\bIO\b|耗时|慢", re.I)
+_LOAD_RE = re.compile(r"SQL|DB.?time|负载|load|活跃|active|等待|wait|CPU|\bIO\b|耗时|慢|统计|估算|计划|ANALYZE", re.I)
 _SKILL_TOPIC = {MEMANALYZE: MEMORY}          # 专题技能:所问正是它的专题时,它的发现都对题
 
 

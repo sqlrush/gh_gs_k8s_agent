@@ -196,6 +196,21 @@ def estimated_lock_seconds(row, sample):
     return age if bound is None or age <= bound else None
 
 
+def _lock_modes(pairs):
+    """直接等待边上的锁对象与双方锁模式(取自锁对数据):机制里写的锁模式要能在实测摘要里对上。最多列两个锁对象。"""
+    groups = {}
+    for pair in pairs:
+        held, wanted = str(pair.get("holder_mode") or ""), str(pair.get("waiter_mode") or "")
+        if not held or not wanted:
+            continue
+        obj, kind = str(pair.get("lock_object") or ""), str(pair.get("locktype") or "")
+        label = "锁对象 " + obj if obj else (kind + " 锁" if kind else "锁")
+        known = groups.get(label, ((), ()))
+        groups = {**groups, label: (tuple(dict.fromkeys((*known[0], held))), tuple(dict.fromkeys((*known[1], wanted))))}
+    return ["%s，持有模式 %s，等待方请求模式 %s" % (label, "/".join(held), "/".join(wanted))
+            for label, (held, wanted) in list(groups.items())[:2]]
+
+
 def lock_evidence_fields(root):
     times = []
     for key, label in (("xact_age_s", "事务已持续"), ("idle_age_s", "持锁方已空闲")):
@@ -210,6 +225,7 @@ def lock_evidence_fields(root):
     details = list(times)
     if related_tables:
         details.append("语句涉及 " + "、".join(related_tables))
+    details.extend(_lock_modes(root.get("waiter_pairs", ())))
     summary = "阻塞根会话 %s(%s, state=%s%s) 挡住 %d 个等待会话" % (
         root["pid"], root["app_name"] or "-", root["state"] or "-",
         "，" + "，".join(details) if details else "", root["waiters"])

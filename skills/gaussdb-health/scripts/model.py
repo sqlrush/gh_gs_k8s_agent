@@ -25,6 +25,8 @@ DIM_BLOAT = "Dead Tuples & Bloat"
 DIM_LWLOCK = "Lightweight Locks (LWLock)"
 DIM_LOCKS = "Transaction Locks & Blocking Chains"
 DIM_CONN = "Connections"
+# 按应用汇总的连接(v1.6.2,connapps.py):跟着 Connections 一起出(--include conn 时也有)
+DIM_CONN_APPS = "Connections by App"
 DIM_LOGS = "Checkpoint / WAL / Archiving"
 DIM_REPL = "Replication / Standby"
 DIM_SCHEMA = "Schema / Objects"
@@ -43,17 +45,20 @@ DIM_WIN_WAITS = "Window Waits"
 DIM_WIN_TOPSQL = "Window Top SQL"
 # 按分钟、按应用的活跃会话走势(v1.6.1,只读落表的 gs_asp,asp_series.py)。空闲连接内核不采,只有活跃会话
 DIM_WIN_ASP = "Window Active Sessions by App"
+# 主机 CPU(操作系统口径,v1.6.2,hostcpu.py):时段体检终点是此刻时给当前值
+DIM_HOST = "Host CPU"
 
 # 维度的中文简称(2026-12-01 v1.5.5):「无法查询的部分」「环境说明」这类合并成一句的地方用它。
 # 各维度自己的小节标题仍是上面的英文名 —— SKILL.md 与大盘按英文名找小节。
 DIM_LABELS = {
     DIM_OVERVIEW: "概览", DIM_SLOWSQL: "慢 SQL", DIM_XACT: "长事务与空闲事务", DIM_CONN: "连接",
+    DIM_CONN_APPS: "按应用的连接",
     DIM_LOGS: "Checkpoint/WAL/归档", DIM_WAL: "WAL 写入来源", DIM_REPL: "复制", DIM_SCHEMA: "对象",
     DIM_STORAGE: "占用量", DIM_CONCURRENCY: "事务与并发", DIM_BLOAT: "死元组与膨胀",
     DIM_LOCKS: "锁与阻塞链", DIM_WAITS: "等待事件", DIM_LWLOCK: "轻量锁",
     DIM_WIN_COVER: "评估时段", DIM_WIN_LOAD: "时段负载", DIM_WIN_TXN: "时段事务",
     DIM_WIN_IO: "时段 IO/临时文件/Checkpoint", DIM_WIN_WAITS: "时段等待", DIM_WIN_TOPSQL: "时段 Top SQL",
-    DIM_WIN_ASP: "时段活跃会话（按应用）",
+    DIM_WIN_ASP: "时段活跃会话（按应用）", DIM_HOST: "主机 CPU",
 }
 
 # 环境类维度(2026-12-01 v1.5.5 N10):单机、归档 off、checkpoint 请求占比低这类环境事实,
@@ -119,6 +124,9 @@ class HealthEvidence:
     # 检查时刻(本机时间 'YYYY-MM-DD HH:MM:SS';2026-12-01 v1.5.5):报告抬头写一行,健康的库简短作答时要说
     # 「什么时候查的」。空 = 不写(时段体检有自己的评估时段)。进 to_dict(有才出,只增)。
     checked_at: str = ""
+    # checked_at 的口径(v1.6.2):「数据库时间」(取到了库的钟点)或「本机时间」;与 gaussdb-lockwait 的「检查于」同一写法。
+    # 进 to_dict 的 checked_clock(有才出,只增)。
+    checked_clock: str = ""
     # 白名单没对齐(v1.5.9):这次取数时认出的没登记 / 还是旧版本的脚本(common/grmp/stale.Finding)。
     # 报告开头一节、大盘一条提醒;进 to_dict 的 whitelist(有才出,只增)。
     whitelist: list = field(default_factory=list)
@@ -133,6 +141,8 @@ class HealthEvidence:
              "overall": int(self.overall)}
         if self.checked_at:
             d["checked_at"] = self.checked_at
+        if self.checked_clock:
+            d["checked_clock"] = self.checked_clock
         if self.whitelist:
             from common.grmp import stale
             d["whitelist"] = {"items": [f.to_dict() for f in self.whitelist], "fix": stale.fix(self.whitelist)}

@@ -14,6 +14,11 @@
 
 **计数器变小 = 统计被重置过**(`pg_stat_reset()` / 实例重启),这时增量无意义,
 必须明说,不能把负数当 0 —— 那会变成一句「距上次没有新增」,而那是错的。
+
+**口径(v1.6.2)。** 原来取的是「当前连接的那一个库」(中间件默认连 postgres 库,业务库的回滚、死锁不在里面),
+现在取全实例各库合计(concurrency.py)。两种口径的累计值不能相减 —— 全实例合计减单库的旧值,
+业务库自统计重置以来的全部回滚、死锁都会被算成「距上次新增」。基线与存档报告都按口径认:
+没写口径的(旧基线、旧报告)一律当单库口径;口径不同就当没有可比的,并在报告里说明。
 """
 from __future__ import annotations
 
@@ -35,6 +40,24 @@ BASELINE_NAME = "_counters.json"
 
 # 要跟踪的累计计数器。键名就是报告里的说法,顺序即呈现顺序。
 TRACKED = ("deadlocks", "xact_commit", "xact_rollback")
+
+# 计数器的统计口径。没写口径的基线 / 报告(本版之前留下的)都是单库口径。
+SCOPE_INSTANCE = "instance"
+SCOPE_DATABASE = "database"
+SCOPE_TEXT = {SCOPE_INSTANCE: "全实例各库合计", SCOPE_DATABASE: "当前连接的那一个库"}
+# 报告里写口径的那一行(concurrency.py 写,load_from_reports 据此认口径)
+SCOPE_ROW = "统计口径"
+_SCOPE_CHANGED = "上一次巡检的死锁 / 提交回滚是按"
+
+
+def scope_changed(before: str, now: str) -> str:
+    """口径变了、给不出增量的原因(进报告)。"""
+    return ("%s「%s」统计的，本次是「%s」，两种口径的累计值不能相减"
+            % (_SCOPE_CHANGED, SCOPE_TEXT.get(before, before), SCOPE_TEXT.get(now, now)))
+
+
+def is_scope_change(why: str) -> bool:
+    return str(why or "").startswith(_SCOPE_CHANGED)
 
 
 class Delta(NamedTuple):
@@ -74,8 +97,8 @@ NO_ARCHIVE = "没有报告存档目录(GSDB_REPORTS_DIR 未设置),没有上一�
 FIRST_RUN = "这是第一次对这个实例做完整巡检,没有上一次可比"
 
 
-def load(path: Optional[pathlib.Path]) -> Tuple[Dict[str, int], str, str]:
-    """读基线。返回 (计数器, 基线时刻, 读不到的原因)。"""
+def load(path: Optional[pathlib.Path], scope: str = SCOPE_DATABASE) -> Tuple[Dict[str, int], str, str]:
+    """读基线。返回 (计数器, 基线时刻, 读不到的原因)。基线口径与 scope 不同 → 当没有可比的。"""
     if path is None:
         return {}, "", NO_ARCHIVE
     if not path.exists():
@@ -84,9 +107,12 @@ def load(path: Optional[pathlib.Path]) -> Tuple[Dict[str, int], str, str]:
         d = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return {}, "", "基线读不出来(%s)" % exc
-    vals = d.get("counters")
+    vals = d.get("counters") if isinstance(d, dict) else None
     if not isinstance(vals, dict):
         return {}, "", "基线里没有计数器"
+    got = str(d.get("scope") or SCOPE_DATABASE)
+    if got != scope:
+        return {}, "", scope_changed(got, scope)
     out: Dict[str, int] = {}
     for k, v in vals.items():
         try:
@@ -98,13 +124,16 @@ def load(path: Optional[pathlib.Path]) -> Tuple[Dict[str, int], str, str]:
     return out, str(d.get("at") or ""), ""
 
 
-def load_baseline(path: Optional[pathlib.Path]) -> Tuple[Dict[str, int], str, str]:
-    """先读基线文件;没有 / 读不出来时退回存档里上一份完整巡检报告(同一目录)。"""
-    vals, at, why = load(path)
+def load_baseline(path: Optional[pathlib.Path], scope: str = SCOPE_DATABASE) -> Tuple[Dict[str, int], str, str]:
+    """先读基线文件;没有 / 读不出来时退回存档里上一份完整巡检报告(同一目录)。两处都按口径认。"""
+    vals, at, why = load(path, scope)
     if vals or path is None:
         return vals, at, why
-    rvals, rat, _ = load_from_reports(path.parent)
-    return (rvals, rat, "") if rvals else (vals, at, why)
+    rvals, rat, rwhy = load_from_reports(path.parent, scope)
+    if rvals:
+        return rvals, rat, ""
+    # 没有基线文件、上一份报告是另一种口径:说口径变了,不说「第一次」
+    return vals, at, (rwhy if why == FIRST_RUN and is_scope_change(rwhy) else why)
 
 
 # 存档报告里这几个计数器所在的维度与行(collectors.collect_concurrency 写的形状)。
@@ -112,7 +141,8 @@ REPORT_DIM = "Transactions / Concurrency"
 _COMMIT_ROLLBACK = re.compile(r"^\s*(\d+)/(\d+)")
 
 
-def load_from_reports(report_dir: Optional[pathlib.Path]) -> Tuple[Dict[str, int], str, str]:
+def load_from_reports(report_dir: Optional[pathlib.Path],
+                      scope: str = SCOPE_DATABASE) -> Tuple[Dict[str, int], str, str]:
     """存档里上一份**完整「此刻」巡检**报告 → (计数器, 报告时刻, 读不到的原因)。
 
     基线文件是 2026-10-17 才有的,在那之前存档的实例第一次升级上来时没有它,
@@ -127,9 +157,11 @@ def load_from_reports(report_dir: Optional[pathlib.Path]) -> Tuple[Dict[str, int
     if not entries:
         return {}, "", FIRST_RUN
     last = max(entries, key=lambda e: str(e.get("at", "")))
-    vals = _counters_in_report(_read_json(report_dir / str(last.get("file"))))
+    vals, got = _counters_in_report(_read_json(report_dir / str(last.get("file"))))
     if not vals:
         return {}, "", "上一份存档报告(%s)里找不到死锁 / 提交回滚计数" % last.get("at", "?")
+    if got != scope:
+        return {}, "", scope_changed(got, scope)
     return vals, str(last.get("at") or ""), ""
 
 
@@ -140,30 +172,35 @@ def _read_json(path: pathlib.Path):
         return None
 
 
-def _counters_in_report(payload) -> Dict[str, int]:
+def _counters_in_report(payload) -> Tuple[Dict[str, int], str]:
+    """(计数器, 口径)。没有「统计口径」那一行的是本版之前的报告:单库口径。"""
     dims = payload.get("dims") if isinstance(payload, dict) else None
     dim = next((d for d in dims or [] if isinstance(d, dict) and d.get("dimension") == REPORT_DIM), {})
     out: Dict[str, int] = {}
+    scope = SCOPE_DATABASE
     for row in dim.get("rows") or []:
         if not isinstance(row, list) or len(row) < 2:
             continue
         label, value = str(row[0]), str(row[1])
+        if label == SCOPE_ROW and value.startswith(SCOPE_TEXT[SCOPE_INSTANCE]):
+            scope = SCOPE_INSTANCE
         if label == "deadlocks" and value.strip().isdigit():
             out["deadlocks"] = int(value)
         m = _COMMIT_ROLLBACK.match(value) if label == "commit/rollback" else None
         if m:
             out["xact_commit"], out["xact_rollback"] = int(m.group(1)), int(m.group(2))
-    return out
+    return out, scope
 
 
-def save(path: Optional[pathlib.Path], at: str, counters: Dict[str, int]) -> bool:
-    """留下基线。失败返回 False —— 存不下基线不该让这次巡检失败。"""
+def save(path: Optional[pathlib.Path], at: str, counters: Dict[str, int],
+         scope: str = SCOPE_DATABASE) -> bool:
+    """留下基线(带口径)。失败返回 False —— 存不下基线不该让这次巡检失败。"""
     if path is None:
         return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps({"at": at, "counters": counters}, ensure_ascii=False),
+        tmp.write_text(json.dumps({"at": at, "scope": scope, "counters": counters}, ensure_ascii=False),
                        encoding="utf-8")
         tmp.replace(path)
         return True

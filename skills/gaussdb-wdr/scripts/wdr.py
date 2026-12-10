@@ -19,7 +19,7 @@ Usage:
     {…判断…}
     JSON
 
-2026-12-01 v1.5.5(评测试跑发现):生产容器禁止 shell 重定向写文件、禁止 write 工具。collect 自己把证据包
+2026-12-01 v1.5.5(试跑发现):生产容器禁止 shell 重定向写文件、禁止 write 工具。collect 自己把证据包
 存盘(wdr_store.py)并在「给智能体的下一步」区块里给出 render 的确切命令;判断从标准输入读(`--interp -`,
 加引号的 heredoc)。老写法 `--evidence ev.json --interp interp.json` 照样能用。
 """
@@ -42,6 +42,7 @@ for _anc in _HERE.parents:                      # locate common/ (repo root or i
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common import dbclock  # noqa: E402
 from common import reports  # noqa: E402
 from collectors import collect_evidence  # noqa: E402
 from interp import load_evidence, load_interp  # noqa: E402
@@ -140,8 +141,22 @@ def _finish_collection(args, ev) -> int:
         return 0
     overview = args.focus == "overview"
     final = followup.render_step(SCRIPT_PATH, evidence_path, save_error, findings=ev.findings, overview=overview)
-    _announce_followup(ev, final, session_handle=args.session, overview=overview)
+    _announce_followup(ev, final, session_handle=args.session, overview=overview, now=db_now(args.conn))
     return 0
+
+
+def db_now(conn_name: str = ""):
+    """判断快照新不新鲜用的「此刻」:库的钟点(登录时记下的偏移,common/dbclock,不新增中间件调用)。
+
+    快照时刻是库的钟点,原先拿容器本机时间去减:库钟比容器慢时把刚打的快照判成旧的、撤掉只反映此刻的检查;
+    库钟比容器快时算出负数被截成 0,隔了几小时的窗口也当成刚结束。没记下偏移时返回 None,退回本机时钟(原做法)。
+    """
+    try:
+        instance = common.config.resolve(conn_name)
+    except (common.ConfigError, OSError, ValueError):
+        instance = None
+    at, basis = dbclock.db_now(instance)
+    return at if basis == dbclock.LABEL_DB else None
 
 
 def _cmd_render(args) -> int:
@@ -208,7 +223,7 @@ def default_native_path(instance: str, now: Optional[str] = None) -> str:
     return str(d / (reports.utc_stamp(now) + ".native.html"))
 
 
-def _announce_followup(ev, final: str = "", session_handle: str = "", *, overview=False) -> None:
+def _announce_followup(ev, final: str = "", session_handle: str = "", *, overview=False, now=None) -> None:
     """在**标准错误**给出「## 给智能体的下一步（不转述给用户）」区块,放在整个输出的最后(2026-12-01 v1.5.5 N7)。
 
     为什么走标准错误、而不是写进报告:见 `followup.py` 的模块说明。一句话是 ——
@@ -217,18 +232,21 @@ def _announce_followup(ev, final: str = "", session_handle: str = "", *, overvie
     这里在 collect 阶段就交代清楚,模型还没写 interp.json,正好拿去跑、把结论写进来。
     `--format json` 时 stdout 是 render 要读回的证据包,区块也不能进 stdout。
     """
-    stale = followup.staleness_s(getattr(ev.window, "end_ts", ""))
+    stale = followup.staleness_s(getattr(ev.window, "end_ts", ""), now)    # now:库的钟点,见 db_now
     fresh = stale is not None and stale <= followup.STALE_AFTER_S
     top = next((d for d in (ev.dims or []) if d.dimension == DIM_TOPSQL), None)
     steps = followup.plan(ev.findings, ev.window,
                           top_sql_headers=getattr(top, "headers", []) if top else [],
                           top_sql_rows=getattr(top, "rows", []) if top else [],
                           fresh=fresh)
-    # Top SQL 表里文本被截断的:先弄清这条 SQL 做什么,再去看计划(2026-12-01 v1.5.6,评测试跑发现)
+    # Top SQL 表里文本被截断的:先弄清这条 SQL 做什么,再去看计划(2026-12-01 v1.5.6,试跑发现)
     cuts = wdr_topsql.cut_texts(getattr(top, "rows", []) if top else [], getattr(ev, "sql_texts", {}) or {})
     fetch_steps, cut_notes = followup.fulltext_items(cuts)
     # 概览依据快照回答整个窗口的负载和风险，当前膨胀或锁链证实不了历史归因。
-    all_steps = fetch_steps if overview else fetch_steps + steps
+    # DB time 判定为全体一起变慢时,两窗口等待事件对比那一步排第一(2026-12-09,见 followup._broad_step)
+    all_steps = fetch_steps if overview else followup.ordered(fetch_steps, steps)
+    # api 模式的句柄直接填进命令,模型照抄也能跑(2026-12-09)
+    all_steps = followup.with_session(all_steps, session_handle)
     plan = followup.build_wdr_dispatch_plan(all_steps, session_handle=session_handle)
     dispatch_hint = ""
     if plan.mode == "fanout" and len(plan.branches) >= 2:

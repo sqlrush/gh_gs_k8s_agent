@@ -15,7 +15,7 @@ OpenGauss 有两种兼容模式，存储过程语言随之不同：
 
 过程体内执行的 SQL 是「嵌套语句」。`dbe_perf.statement` 默认主要记录顶层语句；要把过程内部每条 SQL 的 calls/avg/total 也采下来，需要把 `track_stmt_stat_level` 调到捕获嵌套层级（形如 `'OFF,L1'` 之类，第二段控制完整 SQL 记录级别，具体取值见实例文档）。
 
-`## Runtime Attribution` 就是按 embedded SQL 的 unique_sql_id 关联这些统计。**未开启时，gaussdb-proctune 优雅降级为纯静态分析并在该节标注**——此时「哪条最耗时」只能靠结构推断，建议提示 DBA 开启后复采以获得真实耗时排序。
+`## Runtime Attribution` 按语句正文把语句统计里的行对上过程源码的行号（不依赖 unique_sql_id 的算法），并列出此刻在执行这个过程的会话。**对不上时在该节写明原因**（只统计顶层语句，或不在按总耗时排的前若干条里）——此时「哪条最耗时」按报告的下一步用 slowsql / topsql / sqltune 查，查不到才靠结构推断。
 
 ## 三、子事务 / savepoint 成本（EXCEPTION 块）
 

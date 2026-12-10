@@ -59,6 +59,11 @@ class FetchResult:
     schema_source: str = ""     # schema 从哪来:statement_history(记录值)/ user_name(按 GaussDB 默认 "$user" 推测)
 
 
+SqlNotFound = sqlnotfound.SqlNotFound    # 查不到时抛它(定义在 common/sqlnotfound.py)
+
+RUNNING_TEXT_SHOWN = 1500      # 正在执行时给出的活动会话文本最多多少字
+
+
 def count_placeholders(sql_text: str) -> int:
     n = 0
     for m in _PLACEHOLDER_RE.finditer(sql_text):
@@ -128,7 +133,11 @@ def sql_fetch(runner, raw_id: str) -> FetchResult:
             # 而真正该做的是换一条路:手上已经有 SQL 文本(比如 WDR 报告的 SQL 附录、
             # 大盘的 sql_id 抽屉)时,直接用 --sql-stdin 传进来,不必再按 id 碰运气。
             # 原因与文本去处由 common/sqlnotfound 统一说明(重启时刻、WDR 存档里的全文)
-            raise ValueError(sqlnotfound.message(runner, raw_id, degraded))
+            # 先看它是不是正在执行:语句级统计在执行结束时才计入这两个视图,执行中的语句按 id 一定查不到
+            sess, checked = _running_session(runner, sid)
+            if sess is not None:
+                raise sqlnotfound.StatementRunning(running_message(raw_id, sess), sess.pid)
+            raise SqlNotFound(sqlnotfound.message(runner, raw_id, degraded, maybe_running=not checked))
         # dbe_perf.statement 没有 schema_name 列;GaussDB 默认 search_path 是 "$user", public,
         # 应用的表多半就在与账号同名的 schema 下——拿 user_name 当推测值,来源标明是推测。
         schema = str(srows[0].get("user_name") or "").strip()
@@ -154,3 +163,23 @@ def _history_rows(runner, script: str, sid: int):
         print(f"warning: statement_history 不可用，降级到 dbe_perf.statement（归一化文本）：{exc}",
               file=sys.stderr)
         return [], str(exc)
+
+
+def _running_session(runner, sid: int):
+    """(正在执行该 sql_id 的会话或 None, 查没查成)。见 common/sqlnotfound.running_session。"""
+    return sqlnotfound.running_session(runner, sid)
+
+
+def running_message(raw_id: str, sess) -> str:
+    """按 sql_id 查不到、而它正在执行时的说明:不是统计没开,改看运行态;要估算计划就用活动会话里的文本。"""
+    lines = sqlnotfound.running_head(raw_id, sess)
+    text = (getattr(sess, "query", "") or "").strip()
+    if not text:
+        return "\n".join(lines)
+    cut, why = looks_truncated(text)
+    clip = text if len(text) <= RUNNING_TEXT_SHOWN else text[:RUNNING_TEXT_SHOWN] + " …(截断)"
+    lines.append(("活动会话里的文本不完整(%s,受 track_activity_query_size 限制),要估算计划得先拿到完整文本:\n```sql\n%s\n```"
+                  % (why, clip)) if cut else
+                 "要估算计划与调优建议,可把它的文本(取自活动会话,常量是真实值)用 --sql-stdin 交给本技能:\n```sql\n%s\n```"
+                 % clip)
+    return "\n".join(lines)

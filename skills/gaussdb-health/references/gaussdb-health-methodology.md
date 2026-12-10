@@ -61,17 +61,22 @@
 - `REPL_LAG`：replay 延迟字节超阈值 → 备库落后，故障切换有丢数据风险。证据带分段与「卡在哪」；旧白名单没有分段列时写明拆不出。
 - `REPL_SEND_LAG`：发送段超阈值（与 `REPL_LAG` 同一组阈值）→ 主库写了还没发出去，这一段不在 replay 延迟里。
 - 备库侧（`health.standby_replay`，本节点 `pg_is_in_recovery()` 为真时）：已接收 / 已回放位置、未回放字节、最后回放事务时间、
-  接收线程（`pg_stat_get_wal_receiver()`）。`STANDBY_REPLAY_LAG`：未回放超阈值；`STANDBY_NO_RECEIVER`：没有接收线程（DCF 模式不报）。
+  接收线程（`pg_stat_get_wal_receiver()`）。`STANDBY_REPLAY_LAG`：未回放超阈值，证据按本机此刻的会话说有没有查询可能挡住回放
+  （事务持续超过 30 秒的点名；没有就写明回放慢不是被查询挡住，方向是备机回放与磁盘 IO）；`STANDBY_NO_RECEIVER`：没有接收线程（DCF 模式不报）。
+- 同步备积压在回放段：字节分段量不出每次落盘确认要多久，`synchronous_commit=on` 时备机磁盘慢、提交照样慢，不能因积压在回放段就排除备机磁盘。
 - 单机或本节点是备库且无下游时，主库视角一段降级为"无下游备库"；本节点是备库时另出备库侧一段。备库角色也在 Overview 的 `in_recovery=true` 体现。
 
 ### Schema / Objects（对象 / Schema 健康）
 - `INDEX_UNUSED`：`idx_scan=0` 且体积大的索引——白占空间、拖慢写入；删前**确认不是低频/周期性查询所用**。（已排除主键/唯一约束索引——它们 idx_scan=0 正常但不可删）。
 - `INDEX_INVALID`：`indisvalid=false`——建索引失败遗留，需重建或删除。
-- `STALE_STATS`：`pg_stats` 里没有统计列（从没被 ANALYZE 覆盖）、冻结页数 `relpages` 为 0（没有基准），或冻结页数与实时页数偏离超过 10%（表在上次 ANALYZE 之后长大了）→ 执行计划可能劣化，建议 ANALYZE。判据只用不会被 `pg_stat_reset()` 清掉的信号，`last_analyze` 只作参考。候选表先排「没统计 / 没基准」的，再按偏离比例、体积排，从没 ANALYZE 过的大表不会被截掉。已排除 GaussDB 内部 schema。
+- `STALE_STATS`：`pg_stats` 里没有统计列（从没被 ANALYZE 覆盖）、冻结页数 `relpages` 为 0（没有基准），或冻结页数与实时页数偏离超过 10%（表在上次 ANALYZE 之后长大了）→ 执行计划可能劣化，建议 ANALYZE。统计行数（`reltuples`）为 0 或远少于实时行数（`n_live_tup`）的大表，标题先说「统计行数 0、实际约 N 行（优化器会按约 1 行估）」—— 多是 ANALYZE 时数据尚未可见（装载未提交，或表被清空后重装），页数偏离放在后面作补充。判据只用不会被 `pg_stat_reset()` 清掉的信号，「上次 ANALYZE」同时给手工（`last_analyze`）与自动（`last_autoanalyze`）两个时刻，只作参考。候选表先排「没统计 / 没基准」的，再按偏离比例、体积排，从没 ANALYZE 过的大表不会被截掉。已排除 GaussDB 内部 schema。
 
 ### Transactions / Concurrency（事务 / 并发）
-- `DEADLOCKS`：`pg_stat_database.deadlocks` 累计>0——曾发生死锁，查应用加锁顺序。
-- `ROLLBACK_HIGH`：回滚率 rollback/(commit+rollback) 超阈值——大量事务失败/异常，查错误日志。
+- 死锁、提交 / 回滚取 `pg_stat_database` 各库相加的**全实例合计**（与时段体检同口径），分不出是哪个库。
+  取不到时退回当前连接的那一个库，「统计口径」一行写明不是全实例。
+- `DEADLOCKS`：`pg_stat_database.deadlocks` 累计>0——曾发生死锁，查应用加锁顺序；环上是谁要看数据库日志。
+- `ROLLBACK_HIGH`：回滚率 rollback/(commit+rollback) 超阈值——大量事务失败/异常（含语句报错、超时被取消、死锁牺牲者），
+  查错误日志与锁等待。合计回滚率会被别的库的大量提交摊低，回滚次数多而回滚率低时同样要看。
 - `PREPARED_XACT`：悬挂的两阶段事务（`pg_prepared_xacts`）——未提交/回滚的 2PC 长期持锁卡 vacuum，需处置。
 
 ### 关于 XID 回卷（GaussDB 专属：基本无此风险）

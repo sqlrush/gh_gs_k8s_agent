@@ -37,6 +37,7 @@ if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入
 import pathlib
 import subprocess
 import sys
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, List, Optional
 
@@ -201,7 +202,33 @@ def run_sub_skill(skill: str, conn: str, timeout: Optional[int] = None,
                           whitelist=stale.from_json(proc.stdout))
 
 
+@dataclass(frozen=True)
+class Pending:
+    """后台在跑的子 skill(start_all 的返回)。results() 等它们都结束,按 SUB_SKILLS 的顺序给结果。"""
+    future: Optional[Future] = None
+
+    def results(self) -> list:
+        return self.future.result() if self.future is not None else []
+
+
 def collect_all(conn: str, timeout: Optional[int] = None) -> list:
-    """依次跑完 SUB_SKILLS 里的每一个，一个失败不影响其它的继续跑。
-    timeout 是用户给的 --timeout;None = 没给,不往子 skill 传(见 sub_skill_argv)。"""
-    return [run_sub_skill(skill, conn, timeout) for skill in SUB_SKILLS]
+    """跑完 SUB_SKILLS 里的每一个,一个失败不影响其它的继续跑;结果按 SUB_SKILLS 的顺序。
+    timeout 是用户给的 --timeout;None = 没给,不往子 skill 传(见 sub_skill_argv)。
+
+    **几个子进程同时跑(v1.6.2)。** 原来一个接一个跑完,本地各维度再接着跑;试跑发现备库全量体检
+    (取数次数最多的一种)跑一次就要一分多钟,有答题时限时占掉一大半。子进程彼此独立、各连各的(见模块说明),并行不改变任何一个的结果;
+    run_sub_skill 绝不 raise,一个失败照旧记成 ok=False、不影响其它的。墙钟约等于最慢的那一路。"""
+    if not SUB_SKILLS:
+        return []
+    with ThreadPoolExecutor(max_workers=len(SUB_SKILLS), thread_name_prefix="sub-skill") as pool:
+        futures = [pool.submit(run_sub_skill, skill, conn, timeout) for skill in SUB_SKILLS]
+        return [f.result() for f in futures]
+
+
+def start_all(conn: str, timeout: Optional[int] = None) -> Pending:
+    """在后台跑 collect_all,立即返回(health.py 趁这时采本地维度,最后一起汇总)。
+    调的是本模块当时的 collect_all —— 单测整体替换它时这里跟着换。"""
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sub-skills")
+    future = pool.submit(lambda: collect_all(conn, timeout))
+    pool.shutdown(wait=False)
+    return Pending(future=future)

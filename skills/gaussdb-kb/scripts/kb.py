@@ -26,6 +26,7 @@ from common import reports  # noqa: E402
 from common.kb import catalog as kbcat  # noqa: E402
 from common.kb import config as kbconfig  # noqa: E402
 from common.kb import indexer, query as kbquery, render  # noqa: E402
+from common.kb import syncstatus as kbsyncstatus  # noqa: E402
 from common.kb.rulesfile import SEARCH_HIT_CAP, SEARCHABLE, iter_files, read_text_file  # noqa: E402
 
 
@@ -39,6 +40,8 @@ IMPORT_ONLY = ("ingest", "index", "validate", "propose", "review", "apply", "set
                "add", "attach", "retype", "migrate", "profile", "taxonomy", "inbox-clean", "docset")
 IMPORT_ONLY_MSG = ("本环境不含知识库导入功能(gaussdb-kb-import),请联系知识库管理员在导入环境操作。"
                    "本环境可用:query / health / search / cite-check / overview / topic / doc / show / evidence。")
+# 诊断环境知识库首轮同步还没完成时(v1.6.1):query / search 在结果里说「知识库同步中」,这几个读命令由 main 在输出最前面说
+SYNC_NOTE_CMDS = ("overview", "topic", "show", "evidence", "cite-check")
 
 
 def cmd_import_only(args: argparse.Namespace) -> int:
@@ -63,8 +66,14 @@ def _grep_file(path: pathlib.Path, kb: pathlib.Path, needle: str,
 
 def cmd_search(args: argparse.Namespace) -> int:
     kb = kbconfig.resolve_kb_dir(args.kb)
+    syncing = kbsyncstatus.syncing_note()          # 诊断环境首轮同步还没完成(v1.6.1):如实说,按已到的部分作答
     if not kb.is_dir():
+        if syncing:
+            print(f"{syncing}\n(目前还没有任何内容同步到,本次检索无结果)")
+            return 0
         raise KbError(f"KB 目录不存在:{kb}")
+    if syncing:
+        print(syncing)
     needle = args.keyword.lower()
 
     # Mirrors the skills' grep range exactly — archive/ is not in it.
@@ -92,7 +101,8 @@ def cmd_search(args: argparse.Namespace) -> int:
     # pass your own knowledge off as the customer's spec), so it must land on the
     # right case rather than being sprayed at both.
     miss = (f"未命中:'{args.keyword}'(KB={kb})。"
-            "知识库未覆盖时必须如实说明,不得用自带知识冒充规范。")
+            + ("知识库同步中,相关内容可能还没同步到:如实告诉用户,稍后再查;" if syncing else "")
+            + "知识库未覆盖时必须如实说明,不得用自带知识冒充规范。")
 
     if with_archive and archived:
         print(f"现行条款未命中:'{args.keyword}' —— 上列 {len(archived)} 行均为"
@@ -146,7 +156,7 @@ def cmd_query(args: argparse.Namespace) -> int:
     else:
         print(render.render_section(result), end="")
     _log_queries(result)
-    return 0 if result.status.attached else 2
+    return 0 if result.status.attached or result.status.sync else 2      # 同步中不算出错(v1.6.1)
 
 
 # ---------------------------------------------------------------- health
@@ -410,10 +420,16 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_import_only(argparse.Namespace())
     args = build_parser().parse_args(argv)
     skill_cli.apply_branch_deadline(args)
+    # 诊断环境首轮同步还没完成(v1.6.1):读条目、核对引用之前先说清楚 —— 找不到的可能只是还没同步到
+    syncing = kbsyncstatus.syncing_note() if args.command in SYNC_NOTE_CMDS else ""
+    if syncing:
+        print(syncing)
     try:
         return args.func(args)
     except (KbError, kb_cite.CiteCmdError, kb_read.ReadCmdError, kbconfig.KbConfigError) as exc:
         print(f"错误:{exc}", file=sys.stderr)
+        if syncing and isinstance(exc, (KbError, kb_read.ReadCmdError)):
+            print("(知识库同步中:要找的内容可能还没同步到,稍后再查)", file=sys.stderr)
         return 1
 
 

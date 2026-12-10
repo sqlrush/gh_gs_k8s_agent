@@ -30,6 +30,7 @@ from typing import List, Optional, Tuple
 from model import DIM_REPL, DimResult, Finding, Severity
 from thresholds import Thresholds
 from util import HINT_MARK, human_bytes, summarize_err, trunc
+import replblock
 import wal
 
 from common import access  # noqa: E402
@@ -56,7 +57,13 @@ MEANING = {
 }
 _SYNC_STATES = ("sync", "quorum")
 _SYNC_WAIT = "该备是同步备：主库提交要等它确认（synchronous_commit=on 等它落盘），这一段慢主库提交就慢"
-_SYNC_APPLY = "该备是同步备：只有 synchronous_commit=remote_apply 时主库提交才等回放"
+# 卡在回放段时(v1.6.2 改):原来只说「只有 remote_apply 时主库提交才等回放」,读的人据此排除了这台备机 ——
+# 而备机磁盘慢、每次落盘确认都慢时,字节分段里落盘段可以几乎为 0(同步备每次只差一个提交),积压反倒全在回放。
+# 字节量不出「每次落盘确认要多久」,所以不能因为积压在回放段就排除备机磁盘。
+_SYNC_APPLY = ("该备是同步备：回放段的积压只在 synchronous_commit=remote_apply 时直接拖住主库提交；"
+               "但字节分段量不出每次落盘确认要多久 —— synchronous_commit=on 时主库每次提交都要等它落盘，"
+               "备机磁盘慢时落盘段可以几乎为 0、提交照样变慢，回放跟不上也常是同一块慢盘所致；"
+               "主库提交慢时仍要查这台备机的磁盘 IO（由运维核对），不能因积压在回放段就排除它")
 
 OLD_WHITELIST = ("白名单里 health.replication 还是旧版，延迟只有「已发送 − 已回放」一个总数，"
                  "拆不出卡在网络、备机落盘还是回放（导入本版白名单增量后可拆）")
@@ -348,7 +355,8 @@ def describe_standby(st: StandbyView, th: Thresholds) -> str:
     return "；".join(p for p in (_positions(st, th), _last_replay(st), _receiver(st), _config(st)) if p)
 
 
-def _replay_finding(st: StandbyView, th: Thresholds) -> Finding:
+def _replay_finding(st: StandbyView, th: Thresholds, blockers: str = "") -> Finding:
+    """blockers:本机此刻有没有可能挡住回放的会话(replblock.evidence);配了延迟回放时不查、为空。"""
     parts = ["pg_last_xlog_receive_location − pg_last_xlog_replay_location：本机已接收落盘、还没回放的 xlog"]
     if st.apply_delay > 0:
         parts.append("本机配置了 recovery_min_apply_delay=%dms，有意延迟回放，先确认这个量在预期内" % st.apply_delay)
@@ -357,7 +365,8 @@ def _replay_finding(st: StandbyView, th: Thresholds) -> Finding:
                      "（本机 %s%s）" % (st.streaming_delay or "未知", "，即一直等" if st.streaming_delay == "-1" else ""))
     if st.last_replay_at:
         parts.append(_last_replay(st))
-    parts.append("先看本机上运行时间长的查询（报表类）是否与回放冲突；结束查询或调整参数由 DBA 评估后执行")
+    if blockers:
+        parts.append(blockers)
     sev, thr = _sev(st.gap or 0, th)
     return Finding(DIM_REPL, "STANDBY_REPLAY_LAG", sev, "本节点（备库）未回放", human_bytes(st.gap or 0),
                    ">" + human_bytes(thr), "；".join(parts))
@@ -387,7 +396,9 @@ def standby_into(runner, th: Thresholds, d: DimResult) -> str:
         return ""
     st = parse_standby(row)
     if st.gap is not None and st.gap > th.repl_lag_notice:
-        d.findings.append(_replay_finding(st, th))
+        # 按本机此刻的会话说有没有查询挡住回放(不再一律指向「报表类查询」);延迟回放是配置使然,不查
+        blockers = "" if st.apply_delay > 0 else replblock.evidence(runner, th, st.delay_s, st.streaming_delay)
+        d.findings.append(_replay_finding(st, th, blockers))
     if not st.receiver_running and not st.dcf:
         d.findings.append(_no_receiver_finding(st))
     return describe_standby(st, th)

@@ -27,6 +27,9 @@ STOP_EVIDENCE_INSUFFICIENT = "STOP_EVIDENCE_INSUFFICIENT"
 STOP_BUDGET = "STOP_BUDGET"
 STOP_TIME_BUDGET = "STOP_TIME_BUDGET"
 STOP_HEALTH_NO_DRILLDOWN = "STOP_HEALTH_NO_DRILLDOWN"
+# 停止评估是 CONTINUE、原因里写着必须先做的下一步(登录备库再首诊等)时记进 triggered_rules(v1.6.2):
+# 首诊摘要据此把模板标题换成「先按上方下一步执行」,不再写「照抄即提交」(summary._wait_title)
+RULE_NEXT_STEP_FIRST = "next_step_first"
 
 EXPLAINED_SHARE_THRESHOLD = 70.0
 

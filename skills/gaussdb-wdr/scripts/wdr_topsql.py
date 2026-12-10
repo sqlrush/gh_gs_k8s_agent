@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import List, NamedTuple
 
-from common import access, explain_actual, sqlqualify
+from common import access, explain_actual, sqlqualify, syscommit
 
 from util import f2, i64
 
@@ -34,8 +34,8 @@ NO_TEXT = "文本未采集"
 # 元凶的维度 → 在 item 元组里的下标
 _CHAMP_IDX = (("CPU", 4), ("溢出", 5), ("物理读", 6), ("调用", 2))
 
-# ---- 表里截断的 SQL 文本(2026-12-01 v1.5.6,评测试跑发现)------------------------------------------------
-# 评测试跑发现:Top SQL 表里一条自连接语句的文本被截断,只剩选择列表和第一张表,
+# ---- 表里截断的 SQL 文本(2026-12-01 v1.5.6,试跑发现)------------------------------------------------
+# 试跑发现:Top SQL 表里一条自连接语句的文本被截断,只剩选择列表和第一张表,
 # 模型没取全文,按列名猜成和另一张表关联 —— 库里根本没有那张表。脚本层兜底两件事:
 #   ① 表格里截断的格子带明确的标记(TRUNC_MARK),不再只是一个容易看漏的「…」;
 #   ② collect 的证据包在 Top SQL 表后列出被截断那几条的全文(前 FULLTEXT_ROWS 条、每条最多 FULLTEXT_CHARS 字,
@@ -221,21 +221,67 @@ def _audit_basis(db_time_us: int) -> tuple:
     return (db_time_us / 1e6, _AUDIT_BASIS_DBTIME) if db_time_us > 0 else (None, "本榜涵盖总耗时")
 
 
-def _topsql_footer(screening, cut: int, min_pct: float, db_time_us: int = 0) -> str:
+# 入榜门槛截掉的那几条在表后逐条列出(2026-12-09,试跑发现):原来只写「占 DB time 不足 0.5% 的 2 条未列入」,
+# 不给编号,问「前 10 条」时只靠 WDR 答不全。截掉的只会是按耗时排在前 top 名里的(门槛只截这一段),条数有限。
+ENTRY_CUT_SHOWN = 10
+
+
+def _share_text(part_us: int, whole_us: int) -> str:
+    pct = 100.0 * part_us / whole_us if whole_us > 0 else 0.0
+    return "<0.01%" if pct < 0.01 else "%.2f%%" % pct
+
+
+def _cut_line(cut: list, min_pct: float, db_time_us: int, top: int = 0) -> str:
+    """门槛截掉的 [(sql_id, query, calls, elapsed_us, …)…] → 表后一行;没有截掉的时空串。"""
+    if not cut:
+        return ""
+    shown = "、".join("%s（%s 秒，占 %s）" % (it[0], f2(it[3] / 1e6), _share_text(it[3], db_time_us))
+                     for it in cut[:ENTRY_CUT_SHOWN])
+    more = "等 %d 条" % len(cut) if len(cut) > ENTRY_CUT_SHOWN else ""
+    rank = "按耗时排在前 %d 名内" % top if top > 0 else "按耗时排进前列"
+    return ("%s、但占 DB time 不足 %g%% 的 %d 条业务 SQL 未列入上表（不是没有）：%s%s"
+            % (rank, min_pct, len(cut), shown, more))
+
+
+def _commit_avg_ms(it: tuple):
+    """窗口内单次平均耗时(ms):(sql_id, query, calls, elapsed_us, …)。取不到次数或耗时给 None。"""
+    calls, elapsed_us = it[2], it[3]
+    return elapsed_us / calls / 1000.0 if calls and elapsed_us is not None else None
+
+
+COMMIT_CHECK = syscommit.CommitCheck(avg_ms=_commit_avg_ms, calls=lambda it: it[2])
+
+
+def screen_options(opt) -> dict:
+    """排行过 syssql.screen 时与 Top SQL 技能同一口径(2026-12-09,试跑发现):
+    系统 SQL 按取到的全部行数数(条数不随取多少行变)、慢提交照常入榜、审计查询按窗口长度另判一次。"""
+    return {"count_all": True, "commit": COMMIT_CHECK, "span_seconds": float(getattr(opt, "window_s", 0) or 0)}
+
+
+def _commit_lines(screening) -> tuple:
+    """慢提交入榜时的两句:为什么它在榜上(要转述)、提交慢该往哪里查(不是锁)。"""
+    if not getattr(screening, "promoted_ids", ()):
+        return ()
+    label = "sql_id " + "、".join(screening.promoted_ids)
+    return screening.promoted_note(), syscommit.HINT % label
+
+
+def _topsql_footer(screening, cut: list, min_pct: float, db_time_us: int = 0, top: int = 0) -> str:
     """Top SQL 表之后的几行(一行一句,没有就空串):
-    ① 排除了几条系统 SQL、入榜门槛截掉了几条(2026-12-01 v1.5.5 N5 / N8),不转述;
-    ② 被排除的审计日志查询合计耗时大时单独一句(2026-12-01 v1.5.5 现场反馈第 2 项),要转述。"""
-    parts = [screening.footer()] if screening.footer() else []
-    if cut:
-        parts.append("占 DB time 不足 %g%% 的 %d 条未列入" % (min_pct, cut))
+    ① 排除了几条系统 SQL(2026-12-01 v1.5.5 N5),不转述;
+    ② 被排除的审计日志查询合计耗时大时单独一句(2026-12-01 v1.5.5 现场反馈第 2 项),要转述;
+    ③ 入榜门槛截掉的几条,逐条给 sql_id 与耗时(2026-12-09,试跑发现;原来只在 ① 里带个条数);
+    ④ 慢提交照常入榜时的说明与去向(2026-12-09,试跑发现;见 common/syscommit.py)。"""
     audit = screening.audit_note(*_audit_basis(db_time_us))
-    return "\n".join(x for x in (";".join(parts), audit) if x)
+    lines = (screening.footer(), audit, _cut_line(cut, min_pct, db_time_us, top), *_commit_lines(screening))
+    return "\n".join(x for x in lines if x)
 
 
-def _topsql_notes(screening, cut: int, min_pct: float, db_time_us: int = 0) -> dict:
-    """只进 JSON 的明细:排除的 sql_id 清单与补取次数(syssql.Screening.as_dict)、入榜门槛截掉的条数;
+def _topsql_notes(screening, cut: list, min_pct: float, db_time_us: int = 0) -> dict:
+    """只进 JSON 的明细:排除的 sql_id 清单与补取次数(syssql.Screening.as_dict)、入榜门槛截掉的条数与清单;
     audit 按本窗口的分母重算(与文字里那一句一致)。"""
-    return dict(screening.as_dict(), below_entry=cut, entry_min_dbtime_pct=min_pct,
+    return dict(screening.as_dict(), below_entry=len(cut), entry_min_dbtime_pct=min_pct,
+                below_entry_ids=[{"sql_id": it[0], "elapsed_s": round(it[3] / 1e6, 3)} for it in cut],
                 audit=screening.audit_dict(*_audit_basis(db_time_us)))
 
 
@@ -349,13 +395,16 @@ def _resource_leader(label, index, item):
     return f"{label}:{item[0]}({amount})"
 
 
-def _champion_line(items: list, wide: list, champs: dict, off_list: list, total_elapsed: int, basis="DB time") -> str:
-    """各项只为实测正用量列出语句。所有已测值为零时保留零值，全部缺测时说明缺口。"""
+def _champion_line(items: list, wide: list, champs: dict, off_list: list, total_elapsed: int, basis="DB time",
+                   db_label: str = "") -> str:
+    """各项只为实测正用量列出语句。所有已测值为零时保留零值，全部缺测时说明缺口。
+    db_label:DB time 那一项的整段文字(wdr_culprit.label,和上一窗口比过的);不给时写耗时第一那条。"""
     t_sid, t_elapsed, t_cpu = items[0][0], items[0][3], items[0][4]
     top_pct = 100.0 * t_elapsed / total_elapsed if total_elapsed > 0 else 0.0
     measured = [_resource_leader(label, index, champs[label]) for label, index in _CHAMP_IDX]
     cpu_text = cpu_share_text(t_cpu, t_elapsed) if t_cpu is not None else "CPU 未采到"
-    return (f"各维度元凶 — {basis}:{t_sid}({top_pct:.0f}%,{cpu_text}) ｜ "
+    lead = db_label or f"{basis}:{t_sid}({top_pct:.0f}%,{cpu_text})"
+    return (f"各维度元凶 — {lead} ｜ "
             + " ｜ ".join(measured) + f"；元凶从耗时前 {len(wide)} 条里找，表里显示前 {len(items)} 条"
             + (f"，另列 {len(off_list)} 条榜外元凶" if off_list else ""))
 

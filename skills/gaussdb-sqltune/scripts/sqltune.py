@@ -32,15 +32,17 @@ for _anc in _HERE.parents:                      # locate common/ (repo root or i
 import coltypes  # noqa: E402
 import common  # noqa: E402
 from common import access  # noqa: E402
-from common import compat  # noqa: E402
+from common import compat, sqlqualify  # noqa: E402
 from common import limits  # noqa: E402
 from common import proccall  # noqa: E402
 from common import cli  # noqa: E402
-from common import exec_db  # noqa: E402
+from common import exec_db  # noqa: E402,F401  —— 对象在别的库时的出口已挪到 planskip;测试仍经本模块打桩
 from common import output_split  # noqa: E402
 from common import reports  # noqa: E402
 from common.grmp.hints import ensure_hint  # noqa: E402
+from common.sqlnotfound import SqlNotFound, StatementRunning  # noqa: E402
 from common import kernel_funcs as kf  # noqa: E402
+from common import runclock  # noqa: E402
 from common import search_path as sp  # noqa: E402
 from common import schema_infer  # noqa: E402
 from common.grmp import statement as stmt_mod  # noqa: E402
@@ -48,7 +50,6 @@ from common.grmp.statement import (  # noqa: E402
     ExplainNotAllowed,
     ensure_explainable,
 )
-import render  # noqa: E402
 import systables  # noqa: E402
 from evidence import TABLES_SCRIPT  # noqa: E402  —— 贴文本没带 --schema 时按表名查目录推断 schema
 from evidence import (  # noqa: E402
@@ -63,12 +64,16 @@ import placeholder  # noqa: E402
 import planrules  # noqa: E402
 import samplevals  # noqa: E402
 import sqlidfind  # noqa: E402
+import tunemd  # noqa: E402
 from placeholder import SubstituteResult, substitute  # noqa: E402
 from sqlfetch import sql_fetch  # noqa: E402
-import history_tune  # noqa: E402
+import history_tune  # noqa: E402,F401
 import sqltrend  # noqa: E402
 import sqltrendmd  # noqa: E402
+import sqlinflight  # noqa: E402
+import tuneruntime  # noqa: E402
 import writeskip  # noqa: E402
+import planskip  # noqa: E402
 
 # 代价推演。hypopg 走不通时它是唯一的定量证据来源 —— 见 _derivation_report。
 import calibrate  # noqa: E402
@@ -131,71 +136,26 @@ class TuneResult:
     runtime_plan: str = ""
     runtime_plan_pid: int = 0
     runtime_note: str = ""
+    runtime_query_start: str = ""   # 那个会话当前语句的开始时刻(找会话时一并取回),sqlinflight 算已运行多久用
     # 现状与趋势(回答模板 R4 第 ① 段):按 sql_id 调优时由 sqltrend.collect 取;按 SQL 文本调优时先按文本找 sql_id
     trend: object = None
     # 按 SQL 文本调优时按归一化文本找 sql_id 的结果(sqlidfind.Located);按 id 调优时为 None
     id_lookup: object = None
 
 
-# 运行态计划依赖的白名单脚本(走中间件必须先注册;交付闸按脚本名全串在 skills/ 里检索,故写全):
-#   explain.kernel_funcs / explain.active_pid / explain.runtime_plan
-def _runtime_plan_for(runner, sql_id) -> tuple:
-    """(plan, pid, note)。尽力而为:任何失败都只落到 note,不影响调优主流程。
-
-    gs_get_explain 只能看**正在执行**的语句,所以先按 unique_sql_id 在 pg_stat_activity 找活跃会话;
-    找不到是常态(SQL 早跑完了),说明一句即可。函数在但返回为空按文档前提说明(track_activities /
-    plan_collect_thresh)。openGauss 没有这个函数,不说「该有而没有」。
-    """
-    probe = kf.probe(runner)
-    if not probe.has_explain:
-        return "", 0, kf.missing_note(probe)
-    try:
-        sess = kf.active_session_for_sql(runner, sql_id)
-    except (access.QueryError, common.DBError, ValueError) as exc:
-        return "", 0, f"定位正在执行该 SQL 的会话失败:{exc}"
-    if sess is None:
-        return "", 0, ("该 SQL 当前没有正在执行的会话,未取运行态计划——gs_get_explain 只能看正在执行的语句;"
-                       "上面的 EXPLAIN 估算计划仍然有效。")
-    try:
-        return kf.runtime_plan(runner, sess.pid, probe.explain_args), sess.pid, ""
-    except kf.NoRuntimePlan as exc:
-        return "", sess.pid, str(exc)
-    except (access.QueryError, common.DBError) as exc:
-        return "", sess.pid, f"gs_get_explain 调用失败:{exc}"
+# 运行态计划在 tuneruntime.py(白名单脚本 explain.kernel_funcs / explain.active_pid / explain.runtime_plan);
+# 按原名导回:下面按本模块里的名字调用,单测替换 sqltune._runtime_plan_for 照样生效
+from tuneruntime import runtime_plan_for as _runtime_plan_for  # noqa: E402
 
 
-_NO_HYPOPG_BODY = (
-    "**hypopg 虚拟索引验证在本次连接下不可用。** 虚拟索引必须与随后的 EXPLAIN "
-    "落在同一条连接里，而本次访问路径不提供跨语句的持久会话 —— 跨调用会不报错"
-    "地得出「加这个索引没用」的错误结论。\n"
-    "**替代证据见下面的「代价推演」一节**：它用规划器自己的公式复算当前计划的"
-    "每一个节点并与 EXPLAIN 实测逐节点比对，通过了才说明模型在这个实例上可信。\n"
-    "注意两者的区别，别混为一谈：hypopg 是**实测**加了索引之后的计划；"
-    "代价推演校准的是**基线**，即「当前这个代价是怎么算出来的」。\n"
-    "所以下面的索引建议依然**未经验证** —— 推演没有回答「加了这条索引会变成"
-    "多少」，加索引前请**人工验证**。"
+# hypopg 降级标注的文字在 tunemd.py;按原名导回(tests/test_degrade_contract_units.py 钉着 _NO_HYPOPG_NOTE)
+from tunemd import (  # noqa: E402,F401
+    HYPOPG_HINT_DIRECT as _HYPOPG_HINT_DIRECT,
+    HYPOPG_HINT_WHITELIST as _HYPOPG_HINT_WHITELIST,
+    NO_HYPOPG_BODY as _NO_HYPOPG_BODY,
+    NO_HYPOPG_NOTE as _NO_HYPOPG_NOTE,
+    no_hypopg_note,
 )
-
-# 收尾那句按访问路径分叉。同一件事，两边的下一步不一样：
-#   本机直连  下一步是换一条 driver: psycopg2 的连接重跑，确实能拿到背书
-#   白名单    压根没有直连通道 —— 那句话在现场环境不是建议，是噪音，
-#             还会把人往「绕过白名单」的方向引。这边只能是人工验证。
-_HYPOPG_HINT_DIRECT = "需要 hypopg 背书请改用 driver: psycopg2 的连接重跑。"
-# 白名单这边不再说「没有可切换的选项」:讲清真实原因、要开放什么、开放后能做到什么(2026-11-30 口径,common/limits.py)
-_HYPOPG_HINT_WHITELIST = (
-    "本次走的是白名单访问路径(只执行预注册脚本、每次调用独立连接)。在中间件团队开放之前,"
-    "索引建议的收益以代价推演的估算与人工验证为准;做不到的原因与开放条件见文末「限制说明」。"
-)
-
-# 兼容旧名：降级标注不能丢，tests/test_degrade_contract_units.py 钉着它。
-_NO_HYPOPG_NOTE = _NO_HYPOPG_BODY + _HYPOPG_HINT_DIRECT
-
-
-def no_hypopg_note(runner) -> str:
-    """按访问路径给出降级标注。runner 就是「这条路是什么」的载体。"""
-    if getattr(runner, "whitelist_only", False):
-        return _NO_HYPOPG_BODY + _HYPOPG_HINT_WHITELIST
-    return _NO_HYPOPG_BODY + _HYPOPG_HINT_DIRECT
 
 
 def _derivation_bundle(runner, db, sql_text: str, ev) -> tuple[str, str]:
@@ -477,15 +437,18 @@ def tune_by_id(runner, db, raw_id: str, binds: list[str], do_analyze: bool,
         # DBA 要知道该给执行账号设哪个 search_path,这个名字就是答案。直连原始会话报的是 DBError,同样接。
         # schema 可能是 statement_history 记的搜索路径串(`fl, public`):DBA 命令按路径给、不再叠一个 public,
         # 「表名写全」按第一段给(写成 `fl, public.<表>` 没法照抄)。
-        if "does not exist" in str(exc) and schema and "ALTER ROLE" not in str(exc):   # search_path 层已附过说明就不叠
-            raise _with_note(exc, f"这条 SQL 的执行 schema 是 {schema}({_SCHEMA_SOURCE_LABEL.get(schema_source, schema_source)}),"
+        # 之后不让整条调优失败:现状与趋势不依赖 EXPLAIN,降级照常给出(planskip,与写语句那条路同一做法)。
+        err = exc
+        # SQL 里的表名都已带 schema 时 search_path 不是原因,不附(1.6.2:表名全写了 schema 仍教人 ALTER ROLE,是误导)
+        if ("does not exist" in str(exc) and schema and "ALTER ROLE" not in str(exc)
+                and sqlqualify.unqualified_tables(sql_text, mysql=compat.is_mysql_like(runner))):
+            err = _with_note(exc, f"这条 SQL 的执行 schema 是 {schema}({_SCHEMA_SOURCE_LABEL.get(schema_source, schema_source)}),"
                 f"执行账号当前的 search_path 里多半没有它。可让 DBA 给执行账号在该库上设置 search_path 包含 {schema}"
                 f"(ALTER ROLE <执行账号> IN DATABASE <库> SET search_path = {sp.dba_search_path(schema)}),"
-                f"或把 SQL 里的表名写成 {sp.primary_schema(schema)}.<表> 后用 --sql-stdin 重跑。") from exc
-        raise
-    plan, pid, note = _runtime_plan_for(runner, fr.sql_id)
-    return replace(tr, runtime_plan=plan, runtime_plan_pid=pid, runtime_note=note,
-                   schema_source=schema_source if schema else "", trend=sqltrend.collect(runner, fr.sql_id))
+                f"或把 SQL 里的表名写成 {sp.primary_schema(schema)}.<表> 后用 --sql-stdin 重跑。")
+        raise planskip.unavailable(runner, fr.sql_id, sql_text, err)
+    return replace(tr, schema_source=schema_source if schema else "", trend=_trend_for(runner, tr, fr.sql_id),
+                   **tuneruntime.fields(_runtime_plan_for(runner, fr.sql_id), sql_text))
 
 
 def tune_by_sql(runner, db, sql_text: str, binds: list[str], do_analyze: bool,
@@ -501,9 +464,15 @@ def _with_found_id(runner, tr: TuneResult, sql_text: str, cmd_suffix: str) -> Tu
     found = sqlidfind.locate(runner, sql_text, cmd_suffix)
     if not found.sql_id:
         return replace(tr, id_lookup=found, trend=sqltrend.unavailable(sqlidfind.NO_ID_NOTE))
-    plan, pid, note = _runtime_plan_for(runner, found.sql_id)
-    return replace(tr, sql_id=found.sql_id, id_lookup=found, runtime_plan=plan, runtime_plan_pid=pid,
-                   runtime_note=note, trend=sqltrend.collect(runner, found.sql_id))
+    return replace(tr, sql_id=found.sql_id, id_lookup=found, trend=_trend_for(runner, tr, found.sql_id),
+                   **tuneruntime.fields(_runtime_plan_for(runner, found.sql_id), sql_text))
+
+
+def _trend_for(runner, tr: TuneResult, sql_id: str):
+    """现状与趋势;带上本次计划涉及的表与现在的索引清单,变慢时好对出「历史计划用过、现在没有」的索引。"""
+    ev = tr.evidence
+    return sqltrend.collect(runner, sql_id, tables=tuple(t.name for t in getattr(ev, "tables", ()) or ()),
+                            index_names=tuple(i.name for i in getattr(ev, "indexes", ()) or ()))
 
 
 def resolve_schema(runner, sql_text: str, schema: str, source: str) -> tuple[str, str]:
@@ -519,101 +488,15 @@ def resolve_schema(runner, sql_text: str, schema: str, source: str) -> tuple[str
     return schema, source
 
 
-_SCHEMA_SOURCE_LABEL = {
-    "catalog": "按表名在目录里唯一匹配推断",
-    "catalog_picked": "同名表在多个 schema 下,按名字顺序选取;不对就加 --schema 指定",
-    "statement_history": "statement_history 记录值",
-    "user_name": "按执行账号 user_name 推测",
-    "--schema": "用户指定",
-}
-
-
-def kb_items(tr: TuneResult) -> list:
-    """给知识库检索的「发现」:整条 SQL(涉及的表)一项 + 计划里的每条确定性发现各一项(纯函数)。"""
-    from common.kb.query import SimpleFinding
-
-    ev = tr.evidence
-    tables = ", ".join(f"{t.schema}.{t.name}" if t.schema else t.name for t in ev.tables)
-    sql_text = (tr.original_sql or ev.sql or "").strip().replace("\n", " ")
-    items = [SimpleFinding(code="SQL", dimension="sqltune", metric="涉及对象", value=tables,
-                           evidence=f"{tables} {sql_text[:200]}".strip())]
-    for f in ev.findings:
-        items.append(SimpleFinding(code=f"PLAN_{f.kind.upper()}", dimension="plan", metric=f.kind,
-                                   value="", evidence=f"{f.detail} {tables}".strip(), severity=f.severity))
-    return items
-
-
-def kb_section(tr: TuneResult) -> tuple:
-    """「本行知识库参照」小节 + JSON;知识库任何问题都降级,不影响调优报告。
-
-    未接入时整节不出(2026-12-01 v1.5.5 降噪 N3:每份报告都带一句「知识库未接入」是噪音;
-    未接入改由登录输出与部署自检各说一次),JSON 照旧给 status.attached=false 与原因。"""
-    try:
-        from common.kb import query as kbquery
-        from common.kbsection import current_alias, report_text
-    except ImportError as exc:
-        return "", {"status": {"attached": False, "reason": f"common/kb 未安装:{exc}"}, "items": []}
-    text, d = kbquery.section_for(kb_items(tr), alias=current_alias())
-    return report_text(text, d), d
-
-
-def _substitution_section(sub: SubstituteResult) -> str:
-    """`## Placeholder Substitution` 小节;没有占位符时空串。"""
-    if sub.placeholders <= 0:
-        return ""
-    # 小节名固定以 "## Placeholder Substitution" 开头(SKILL.md 按它取节),
-    # 但**不能无条件自称合成值**:调用方全程用 --bind 传了真实值时,再劝
-    # 一句"re-run with --bind"会让模型给真实结论硬加一条合成值免责,
-    # 把已经可靠的倍数说弱。降级要说出口,没降级也别装。
-    if not _is_synthetic(sub) and any(s.source == "history" for s in sub.substitutions):
-        out = "## Placeholder Substitution (real values from statement history)\n\n"
-        out += ("> 每个占位符都用了真实值：语句历史记下的绑定参数（track_stmt_parameter），或 `--bind` 给的值。"
-                "**行数与选择率按这次执行的真实参数估**，不需要合成值的免责。\n\n")
-    elif _is_synthetic(sub):
-        out = "## Placeholder Substitution (synthetic values)\n\n"
-        out += "> " + samplevals.SYNTHETIC_CAVEAT + "\n>\n"
-        out += ("> Placeholders have been replaced with synthetic values to generate "
-                "an execution plan. **Plan shape is reliable; row counts and "
-                "selectivity estimates are approximate.**\n")
-        out += "> For precise analysis, re-run with `--bind` to supply real values.\n\n"
-    else:
-        out = "## Placeholder Substitution (real values from `--bind`)\n\n"
-        out += ("> Every placeholder was replaced with a real value supplied via "
-                "`--bind`. **Row counts and selectivity reflect these actual "
-                "parameters** — the approximate-value caveat does not apply "
-                "to this report.\n\n")
-    rows = [[str(i + 1), s.token, s.value, s.source, samplevals.how_text(s), render.truncate(s.context, 60)]
-            for i, s in enumerate(sub.substitutions)]
-    out += render.table(["#", "Token", "Value", "Source", "取值依据", "Context"], rows) + "\n"
-    # 换过值(Source = fallback)要说出口:那几个位置的类型是数据库报错告诉我们的,不是推断出来的
-    for note in getattr(sub, "notes", ()) or ():
-        out += "> " + note + "\n\n"
-    return out
-
-
-def _is_synthetic(sub) -> bool:
-    return any(s.source not in samplevals.REAL_SOURCES for s in (getattr(sub, "substitutions", None) or ()))
+# 报告各小节在 tunemd.py;按原名导回 —— sqltune_report / _to_jsonable 按本模块里的名字调用,测试替换这些名字照样生效
+from tunemd import SCHEMA_SOURCE_LABEL as _SCHEMA_SOURCE_LABEL  # noqa: E402
+from tunemd import is_synthetic as _is_synthetic  # noqa: E402
+from tunemd import kb_items, kb_section  # noqa: E402,F401
+from tunemd import substitution_section as _substitution_section  # noqa: E402
 
 
 def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = "") -> str:
-    sb = ["# SQL Tune\n"]
-    if tr.sql_id:
-        sb.append(f"- SQL_ID: `{tr.sql_id}`")
-        if tr.source:
-            sb.append(f"- Source: `dbe_perf.{tr.source}`")
-        sb += sqlidfind.header_lines(getattr(tr, "id_lookup", None))
-    if tr.schema:
-        label = _SCHEMA_SOURCE_LABEL.get(getattr(tr, "schema_source", ""), "")
-        sb.append(f"- Schema: `{tr.schema}`" + (f"（{label}）" if label else ""))
-    ev = tr.evidence
-    if getattr(ev, "search_path", ""):
-        sb.append(f"- Search path: 已切到 `{ev.search_path}`,EXPLAIN 按该 schema 解析不带前缀的表名")
-    elif getattr(ev, "search_path_note", ""):
-        sb.append(("- Search path: 未切换,已改为补全表名取计划 —— " if "补全" in ev.search_path_note
-                   else "- Search path: 未切换 —— ") + ev.search_path_note)
-    if len(sb) > 1:
-        sb.append("")
-    out = "\n".join(sb) + "\n"
+    out = tunemd.header(tr)     # search_path 的说明只在证据包的执行计划后面出一次
     prerequisite = stats_prerequisite(tr)
     if prerequisite:
         out += "## 调优前提\n\n" + prerequisite + "\n\n"
@@ -623,36 +506,12 @@ def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = 
     out += _substitution_section(tr.substitution)
     out += evidence_report(tr.evidence)
 
-    # 运行态计划紧跟估算计划:两者不一致时以运行态为准,这是 gs_get_explain 存在的全部意义。
-    # getattr:别的测试用 SimpleNamespace 造 TuneResult 的替身,没有这三个字段也不能炸。
-    runtime_plan = getattr(tr, "runtime_plan", "")
-    runtime_note = getattr(tr, "runtime_note", "")
-    if runtime_plan:
-        out += (f"\n## Runtime Plan (gs_get_explain, pid={getattr(tr, 'runtime_plan_pid', 0)})\n\n"
-                "> 内核返回的**运行态计划**:该会话此刻实际在走的计划,未执行该 SQL。"
-                "与上面的 EXPLAIN 估算计划不同时,以运行态计划为准分析"
-                "(估算计划受绑定值 / 统计信息 / 计划跳变影响)。\n\n" +
-                render.code_block("", runtime_plan) + "\n")
-    elif runtime_note:
-        out += "\n## Runtime Plan\n\n> " + runtime_note + "\n"
+    out += tunemd.runtime_section(tr)
 
     # 本行知识库对这条 SQL 与计划发现怎么说——放在结论性小节之前,处置建议以它为首选依据。
     out += "\n" + kb_section(tr)[0]
 
-    out += "\n## Verified Index Candidates\n\n"
-    if tr.index_verify_note:
-        out += tr.index_verify_note + "\n"
-    elif not tr.verified_indexes:
-        out += ("No index candidate passed verification (gs_index_advise found none, "
-                "or none reduced cost ≥1.3×).\n")
-    else:
-        rows = []
-        for i, c in enumerate(tr.verified_indexes):
-            rows.append([str(i + 1), c.ddl, f"{c.orig_cost:.2f}", f"{c.hypo_cost:.2f}",
-                         f"{c.speedup:.2f}×", "✓" if c.used else "—"])
-        out += render.table(["#", "Index DDL", "Orig Cost", "Hypo Cost", "Speedup", "Used"], rows)
-        out += ("\n> These indexes were verified with hypothetical (virtual) indexes — "
-                "costs are real EXPLAIN comparisons, no index was actually built.\n")
+    out += tunemd.verified_section(tr)
 
     compact_deriv = getattr(tr, "compact_derivation", "")
     if compact and compact_deriv:
@@ -812,6 +671,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                   f"{tr.substitution.placeholders} placeholder(s) found; extras ignored",
                   file=sys.stderr)
 
+        tr = sqlinflight.attach(tr, runclock.instance_of(args.conn))     # 此刻还没结束的那一次(已运行多久、计划变没变)
         payload = _to_jsonable(tr)
         payload["conn"] = common.config.resolved_name(args.conn)
         report_plan(args, tr, payload)
@@ -838,6 +698,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     except writeskip.WriteStatementSkipped as exc:
         return writeskip.emit(exc, args.format)
+    except planskip.PlanUnavailable as exc:     # 取不到估算计划:对象在别的库时照旧;否则只给现状与趋势,退出码 0
+        rc = planskip.misplaced_exit(runner, args.conn, args.sql_id, exc.reason, args.format)
+        return planskip.emit(exc, args.format) if rc is None else rc
     except ExplainNotAllowed as exc:
         # 与入口处 --sql-stdin 的守卫同一口径:递不进 EXPLAIN 模板(多语句等)就说明原因、退出码 2,不吐异常栈
         print(f"error: {exc}", file=sys.stderr)
@@ -851,27 +714,21 @@ def main(argv: Optional[list[str]] = None) -> int:
         if has_id:
             archive_tune(skip_payload(args.sql_id, common.config.resolved_name(args.conn), exc.objects))
         return 0
+    except StatementRunning as exc:
+        # 按 id 查不到是因为语句还在执行:说明里已给 pid 与下一步,是确定性结论 —— exit 0,打到标准输出
+        print(json.dumps({"sql_id": args.sql_id, "status": "running", "pid": exc.pid, "note": str(exc)},
+                         ensure_ascii=False, indent=2) if args.format == "json" else "%s\n" % exc, end="")
+        return 0
     # access.QueryError 归一了两条路径的取数失败（中间件 GrmpError / 直连
     # DBError），skill 只认这一个类型；common.DBError 仍要留着 —— 会话那条口子
     # 不经过 runner，报的还是原始的 DBError。
     # ColumnError / ParamError 刻意不接：那是脚本定义缺陷，必须响亮失败。
     except (ValueError, KeyError, OSError, common.DBError, access.QueryError) as exc:
-        conn = exec_db.routed(args.conn) if exec_db.object_missing(str(exc)) else None
-        if conn is not None and has_id:
-            # 目标库与取数库不同:按 SQL 历史里的真实执行计划出分析(本行「部分 SQL 无法调优」);取不到再报原因
-            md = history_tune.report(runner, args.sql_id, conn, args.format)
-            if md:
-                print(md, end="")
-                return 0
-        if conn is not None:
-            # 目标库与取数库不同:原因是库不对,tune_by_id 附的 search_path / ALTER ROLE 提示在这里是误导,整段换掉
-            print("error: %s当前版本对其他库的 SQL 还不能现取计划做调优；%s" % (
-                exec_db.misplaced(conn, str(exc)),
-                ("这条 SQL 当时真实执行的计划可以用 gaussdb-explain --sql-id %s 看，执行统计用 gaussdb-slowsql / "
-                 "gaussdb-topsql 看。" % args.sql_id) if has_id else
-                "这条 SQL 的执行统计可以用 gaussdb-slowsql / gaussdb-topsql 看。"), file=sys.stderr)
-            return 1
-        print(f"error: {ensure_hint(str(exc))}", file=sys.stderr)   # 直连路径的 DBError 没经过 runner,这里补中文提示
+        rc = planskip.misplaced_exit(runner, args.conn, args.sql_id, str(exc), args.format)    # 目标库与取数库不同
+        if rc is not None:
+            return rc
+        # 直连路径的 DBError 没经过 runner,这里补中文提示;按 id 查不到不是数据库报错,不叠「请 DBA 开启语句跟踪」
+        print("error: %s" % (exc if isinstance(exc, SqlNotFound) else ensure_hint(str(exc))), file=sys.stderr)
         return 1
     finally:
         if db is not None:

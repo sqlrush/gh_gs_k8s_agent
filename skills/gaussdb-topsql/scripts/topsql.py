@@ -35,6 +35,7 @@ import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import reports  # noqa: E402
+from common import syscommit  # noqa: E402
 from common import syssql  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、int("3704.0") 会抛异常。
 # 类型还原一律走这里，不用裸 int()/float()/bool()。
@@ -42,6 +43,7 @@ from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
 import delta as delta_mod  # noqa: E402
 import render  # noqa: E402
 import span as span_mod  # noqa: E402
+import sqltables  # noqa: E402
 import waits  # noqa: E402
 from common import timewin  # noqa: E402
 
@@ -127,42 +129,55 @@ def top_sql(runner, by: str, limit: int) -> list[StmtRow]:
     ]
 
 
-def _screener(runner, include_system: bool):
+# 事务提交的平均耗时与调用次数:累计榜与窗口增量的行都有 avg_ms / calls,端点观测行没有(取不到 = 不算慢提交)
+_COMMIT_CHECK = syscommit.CommitCheck(avg_ms=lambda r: getattr(r, "avg_ms", None),
+                                      calls=lambda r: getattr(r, "calls", None))
+
+
+def _screener(runner, include_system: bool, span_s: float = 0.0, lookup=None):
     """排行用的筛子:(排好序的行, 要几条) → Screening。include_system 时返回 None(不筛)。
 
     2026-10-22 本行要求:Top SQL 排除 GaussDB 自己的系统 SQL(WDR 快照、监控采集、诊断工具查系统视图),
     报告里写明排除了几条(common/syssql.py)。正文只有 80 字,长语句按 sql_id 补取全文再判。
+    1.6.2:「另有 N 条系统 SQL」按取到的全部行数(count_all,不随 --limit 变);慢提交照常入榜(common/syscommit.py);
+    时段榜带上窗口长度(span_s),审计那一句另按「平均几个会话在查审计」判。
+    lookup:补全文用的 syssql.full_text_lookup;调用方传进来,补过的全文接着给「涉及的表」用(_tables)。
     """
     if include_system:
         return None
-    lookup, cache = syssql.full_text_lookup(runner), syssql.verdict_cache()
+    lookup = syssql.full_text_lookup(runner) if lookup is None else lookup
+    cache = syssql.verdict_cache()
 
     def run(rows, want):
         return syssql.screen(rows, want=want, sql_id=lambda r: r.sql_id, text=lambda r: r.query, user=lambda r: getattr(r, "user", ""),
                              shown_chars=QUERY_CHARS, full_text=lookup, seconds=lambda r: getattr(r, "total_sec", None),
-                             cache=cache)
+                             cache=cache, count_all=True, commit=_COMMIT_CHECK, span_seconds=span_s)
     return run
 
 
-def _tail_lines(system_sql: Optional[dict]) -> list:
+def _tail_lines(system_sql: Optional[dict], rows=()) -> list:
     """榜单末尾的几行(各占一行,空的不出):
     ① 「另有 N 条系统 SQL 未列入(合计 X 秒)」(2026-12-01 v1.5.5 N5,口径见 syssql.Screening.footer,不转述);
-    ② 被排除的审计日志查询合计耗时大时单独一句(2026-12-01 v1.5.5 现场反馈第 2 项,要转述;见 Screening.audit_note)。"""
+    ② 被排除的审计日志查询合计耗时大时单独一句(2026-12-01 v1.5.5 现场反馈第 2 项,要转述;见 Screening.audit_note);
+    ③ 慢提交照常入榜时说明它为什么在榜上(1.6.2,要转述;见 common/syscommit.py)。"""
     sysq = system_sql or {}
-    return [x for x in (sysq.get("note") or "", (sysq.get("audit") or {}).get("note") or "") if x]
+    promoted = set((sysq.get("commit") or {}).get("promoted") or ())
+    labels = "、".join("#%d" % (i + 1) for i, r in enumerate(rows) if str(getattr(r, "sql_id", "")) in promoted)
+    return [x for x in (sysq.get("note") or "", (sysq.get("audit") or {}).get("note") or "",
+                        syscommit.promoted_note(labels)) if x]
 
 
-def _screen_line(system_sql: Optional[dict]) -> str:
-    return "".join("\n> %s\n" % line for line in _tail_lines(system_sql))
+def _screen_line(system_sql: Optional[dict], rows=()) -> str:
+    return "".join("\n> %s\n" % line for line in _tail_lines(system_sql, rows))
 
 
-def _note_after(system_sql: Optional[dict]) -> None:
+def _note_after(system_sql: Optional[dict], rows=()) -> None:
     """--format json 时那几行走 stderr,而且要排在 JSON 之后(2026-12-01 v1.5.5 N5)。
 
     stdout 接到管道时有缓冲、stderr 没有:不先冲掉 stdout,合并输出里这句会跑到 JSON 前面去 ——
     现场看到的「排除说明放在榜首」就是这样来的。sql_id 清单在存档的 system_sql.excluded 里。
     """
-    lines = _tail_lines(system_sql)
+    lines = _tail_lines(system_sql, rows)
     if lines:
         sys.stdout.flush()
         print("\n".join(lines), file=sys.stderr)
@@ -232,13 +247,41 @@ def _hint_cols(hints: list, i: int) -> list:
     return [hints[i]] if any(hints) else []
 
 
-def _query_foot(hints: list) -> str:
-    return _QUERY_FOOT_MARKED if any(hints) else _QUERY_FOOT
+def _query_foot(hints: list, rows=(), tables=None) -> str:
+    foot = _QUERY_FOOT_MARKED if any(hints) else _QUERY_FOOT
+    if any(_table_tail(r, tables) for r in rows):
+        foot += _TABLE_FOOT
+    return foot
 
 
-def row_json(row_dict: dict) -> dict:
-    """JSON / 存档里的一行:原有字段一个不少,追加 plan_hint / plan_hint_text(只增不减)。"""
-    return dict(row_dict, **syssql.plan_hint_fields(row_dict.get("query", "")))
+# 1.6.2:QUERY 截断的行在后面附「〔表：…〕」—— 长 SELECT 常断在 FROM 之后,看不到表名(见 sqltables.py)
+_TABLE_FOOT = "\n> QUERY 截断的行，后面「〔表：…〕」是按 sql_id 取全文解析出的涉及表（取不到全文的不附）。\n"
+
+
+def _tables(runner, rows, lookup=None) -> dict:
+    """榜上每行涉及的表(sql_id → 表名元组;截断的行按全文解析)。lookup 复用排除系统 SQL 时补过的全文。"""
+    if runner is None and lookup is None:
+        return {}
+    return sqltables.for_rows(rows, syssql.full_text_lookup(runner) if lookup is None else lookup, QUERY_CHARS)
+
+
+def _table_tail(row, tables=None) -> str:
+    query = str(getattr(row, "query", "") or "")
+    if len(query) < QUERY_CHARS or not tables:
+        return ""
+    return sqltables.suffix(tables.get(str(getattr(row, "sql_id", "")), ()))
+
+
+def _query_cell(row, tables=None) -> str:
+    """QUERY 格:截到 QUERY_CHARS 字;截断了、又解析得出表时在后面附「〔表：…〕」。"""
+    return render.truncate(str(row.query or ""), QUERY_CHARS) + _table_tail(row, tables)
+
+
+def row_json(row_dict: dict, tables=None) -> dict:
+    """JSON / 存档里的一行:原有字段一个不少,追加 plan_hint / plan_hint_text(只增不减);
+    给了 tables(_tables 的结果)时再加 tables:涉及的表(截断的行按全文解析,取不到全文是空列表)。"""
+    extra = {"tables": list(tables.get(str(row_dict.get("sql_id", "")), ()))} if tables is not None else {}
+    return dict(row_dict, **syssql.plan_hint_fields(row_dict.get("query", "")), **extra)
 
 
 _OBS_STATUS = {"participants_changed": "两端节点或执行用户不同", "participant_scope_unknown": "缺少节点或执行用户的计数",
@@ -258,7 +301,7 @@ def _observation_table(observations) -> str:
             render.table(["SQL_ID", "端点情况", "末端累计调用", "末端累计耗时(s)", "末端累计返回行", "可比参与方的窗口增量", "QUERY"], body) + "\n")
 
 
-def delta_table(title: str, res: "delta_mod.DeltaResult", by: str, banner: str = "") -> str:
+def delta_table(title: str, res: "delta_mod.DeltaResult", by: str, banner: str = "", tables=None) -> str:
     """窗口内实测增量与端点受限的 SQL 分表呈现。banner:表格上方的醒目提示(窗口退回 / 增量未知,见 span.window_warning)。"""
     observations = _observation_table(res.endpoint_observations)
     lead = "## %s\n\n%s" % (title, banner + "\n" if banner else "")
@@ -268,15 +311,16 @@ def delta_table(title: str, res: "delta_mod.DeltaResult", by: str, banner: str =
     hints = _hints(res.rows)
     body = [[str(i + 1), r.sql_id, str(r.calls), "%.2f" % r.avg_ms, "%.2f" % r.total_sec, waits.sec_cell(r.cpu_sec),
              waits.sec_cell(r.self_sec), waits.share_cell(waits.wait_ratio(r.total_sec, r.self_sec)),
-             str(r.rows) if r.rows is not None else "未知", ("新" if r.is_new else "")] + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
-            for i, r in enumerate(res.rows)]
+             str(r.rows) if r.rows is not None else "未知", ("新" if r.is_new else "")] + _hint_cols(hints, i)
+            + [_query_cell(r, tables)] for i, r in enumerate(res.rows)]
     head = (["#", "SQL_ID", "窗口内调用", "窗口内平均(ms)", "窗口内耗时(s)", "窗口内CPU(s)", "窗口内CPU+IO(s)",
              "等待占比", "窗口内返回行", "窗口内新出现"] + ([PLAN_COL] if any(hints) else []) + ["QUERY"])
     return (lead + render.table(head, body) +
-            "\n" + res.note + "\n" + waits.board_note(res.rows, by) + _query_foot(hints) + observations + _screen_line(res.system_sql))
+            "\n" + res.note + "\n" + waits.board_note(res.rows, by) + _query_foot(hints, res.rows, tables) + observations
+            + _screen_line(res.system_sql, res.rows))
 
 
-def stmt_table(title: str, rows: list[StmtRow], by: str = "time") -> str:
+def stmt_table(title: str, rows: list[StmtRow], by: str = "time", tables=None) -> str:
     if not rows:
         return (f"## {title}\n\nNo matching statements. "
                 f"Check `enable_stmt_track` / lower --threshold.\n")
@@ -286,12 +330,12 @@ def stmt_table(title: str, rows: list[StmtRow], by: str = "time") -> str:
     body = [[str(i + 1), r.sql_id, str(r.calls), f"{r.avg_ms:.2f}", f"{r.total_sec:.2f}", waits.sec_cell(r.cpu_sec),
              waits.sec_cell(r.self_sec), waits.share_cell(r.wait_ratio),
              str(r.rows)] + ([("未知" if r.rows_written is None else str(r.rows_written))] if writes else [])
-            + _hint_cols(hints, i) + [render.truncate(r.query, QUERY_CHARS)]
+            + _hint_cols(hints, i) + [_query_cell(r, tables)]
             for i, r in enumerate(rows)]
     head = ["#", "SQL_ID", "CALLS", "AVG_MS", "TOTAL_S", "CPU_S", "CPU+IO_S", "等待占比", "ROWS"] + \
         (["写入行数"] if writes else []) + ([PLAN_COL] if any(hints) else []) + ["QUERY"]
     return ("## " + title + "\n\n" + render.table(head, body) +
-            waits.board_note(rows, by) + _query_foot(hints))
+            waits.board_note(rows, by) + _query_foot(hints, rows, tables))
 
 
 def _leave_baseline(runner, conn_name: str) -> None:
@@ -359,7 +403,9 @@ def _run_span(runner, args, conn_name: str) -> Optional[int]:
               % ("/".join(delta_mod.DELTA_SORT_KEYS), args.by), file=sys.stderr)
         return 2
     hist = delta_mod.load_history(bpath)
-    pl = span_mod.plan(runner, want_from, want_to, hist, ck)
+    relative = span_mod.is_relative(args.from_) or span_mod.is_relative(args.to)
+    slack = span_mod.endpoint_slack(want_from, want_to, explicit=bool(args.from_), relative=relative)
+    pl = span_mod.plan(runner, want_from, want_to, hist, ck, slack=slack, why=span_mod.slack_why(relative))
     if pl is None:
         return None
     cov = pl.coverage
@@ -384,44 +430,47 @@ def _span_endpoints(runner, args, conn_name, bpath, wanted, cov, points=()) -> i
     except access.QueryError as exc:
         print("error: 取窗口端点失败:%s" % exc, file=sys.stderr)
         return 2
+    lookup = syssql.full_text_lookup(runner)
     res = delta_mod.diff(before, after, cov.span_s, by=args.by, limit=args.limit,
-                         screen=_screener(runner, args.include_system))
+                         screen=_screener(runner, args.include_system, cov.span_s, lookup))
     if "s" in live:                       # 此刻的采样留进历史,下次问「最近」能贴得更近
         delta_mod.save_baseline(bpath, live["s"])
     warning = span_mod.window_warning(cov, points, res.unknown_count, res.unknown_at_least,
                                       window_mode=bool(args.window))
-    return _publish_span(args, conn_name, wanted, cov, res, warning)
+    rerun = span_mod.rerun_hint(cov, points, window_mode=bool(args.window))
+    return _publish_span(args, conn_name, wanted, cov, res, warning, rerun, _tables(runner, res.rows, lookup))
 
 
-def _delta_data(res) -> dict:
+def _delta_data(res, tables=None) -> dict:
     return {"system_sql": res.system_sql,
-            "rows": [row_json(r._asdict()) for r in res.rows],
+            "rows": [row_json(r._asdict(), tables) for r in res.rows],
             "endpoint_observations": [row_json(r._asdict()) for r in res.endpoint_observations]}
 
 
-def _publish_span(args, conn_name, wanted, cov, res, warning: str = "") -> int:
+def _publish_span(args, conn_name, wanted, cov, res, warning: str = "", rerun: str = "", tables=None) -> int:
     want_from, want_to = wanted
+    note = cov.note + rerun                 # rerun:口径行末尾的重跑写法(span.rerun_hint),多数时候是空串
     payload = {"conn": conn_name, "by": args.by, "limit": args.limit, "mode": "span",
                "want_from": want_from.strftime("%Y-%m-%d %H:%M:%S"),
                "want_to": want_to.strftime("%Y-%m-%d %H:%M:%S"),
                "eval_from": cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
                "eval_to": cov.end.at.strftime("%Y-%m-%d %H:%M:%S"),
-               "complete": cov.complete, "span_note": cov.note,
+               "complete": cov.complete, "span_note": note,
                "window_warning": warning.strip(),
                # 存档索引按它筛时间段(common/reports._window_summary):报告的存档时间是「现在」,
                # 而它说的是另一段时间,不带这个字段,大盘按时间段筛时会找不到它。
                "window": {"begin_ts": cov.start.at.strftime("%Y-%m-%d %H:%M:%S"),
                           "end_ts": cov.end.at.strftime("%Y-%m-%d %H:%M:%S")},
                "window_s": int(cov.span_s), "reset": res.reset,
-               **_delta_data(res)}
+               **_delta_data(res, tables)}
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         title = "%s：%s" % (span_mod.title(cov, _BY_CN.get(args.by, args.by)), by_meaning(args.by))
-        print(delta_table(title, res, args.by, banner=warning), end="")
+        print(delta_table(title, res, args.by, banner=warning, tables=tables), end="")
         # 口径必须跟着表走:用户问的是 A–B,拿到的是 S–E,不说清楚他会把这张表
         # 当成 A–B 的答案(用户 2026-10-18 定的要求)。
-        print("\n口径：%s\n" % cov.note)
+        print("\n口径：%s\n" % note)
     saved = reports.archive("topsql", payload,
                             name="%s.%s.span" % (reports.utc_stamp(), args.by),
                             instance=conn_name, latest=False)
@@ -456,8 +505,9 @@ def _run_delta(runner, args, conn_name: str) -> int:
                 return 0
             span = max(0.0, _span_seconds(before.at, after.at))
             label, extra = "距上次采样(%s)" % (before.at or "未知时刻"), ""
+        lookup = syssql.full_text_lookup(runner)
         res = delta_mod.diff(before, after, span, by=args.by, limit=args.limit,
-                             screen=_screener(runner, args.include_system))
+                             screen=_screener(runner, args.include_system, span, lookup))
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
@@ -467,7 +517,7 @@ def _run_delta(runner, args, conn_name: str) -> int:
         delta_mod.save_baseline(bpath, before)
     delta_mod.save_baseline(bpath, after)
 
-    return _publish_delta(args, conn_name, before, after, label, extra, res)
+    return _publish_delta(args, conn_name, before, after, label, extra, res, _tables(runner, res.rows, lookup))
 
 
 def _live_window(runner, duration):
@@ -497,18 +547,18 @@ def _recent_window(runner, window, bpath):
     return before, after, span, "现场采样 %s" % delta_mod.human_span(span), extra
 
 
-def _publish_delta(args, conn_name, before, after, label, extra, res) -> int:
+def _publish_delta(args, conn_name, before, after, label, extra, res, tables=None) -> int:
     payload = {"conn": conn_name, "by": args.by, "limit": args.limit,
                "mode": "delta", "window_s": int(res.span_s), "reset": res.reset,
                "sampled_at": after.at, "baseline_at": before.at,
                "span_note": extra,          # 实际口径,大盘上也要看得到
-               **_delta_data(res)}
+               **_delta_data(res, tables)}
     if args.format == "json":
         print(json.dumps(payload["rows"] + payload["endpoint_observations"], ensure_ascii=False, indent=2))
-        _note_after(res.system_sql)
+        _note_after(res.system_sql, res.rows)
     else:
         print(delta_table("Top SQL（%s，按%s）：%s" % (label, _BY_CN.get(args.by, args.by), by_meaning(args.by)),
-                          res, args.by), end="")
+                          res, args.by, tables=tables), end="")
         # 口径说明要跟着表走 —— 用户问的是「最近 10 分钟」,拿到的可能是「最近 55 秒」,
         # 不说清楚他会把这张表当成那 10 分钟的答案。
         if extra:
@@ -556,7 +606,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="某个时间段的起点(数据库所在时区)。窗口取「包住」这个时间段的快照 / 采样 / 此刻,"
                          "并说明实际评估的是哪一段")
     ap.add_argument("--to", default="", metavar="'YYYY-MM-DD HH:MM'",
-                    help="时间段终点;不给 = 到此刻")
+                    help="时间段终点;不给 = 到此刻。两端也可写相对写法 30m-ago / 2h-ago / now(按脚本运行那一刻算)")
     args = ap.parse_args(argv)
     cli.apply_session_arg(args)
     if (args.from_ or args.to) and (args.window or args.since_last or args.live_sample):
@@ -585,19 +635,21 @@ def main(argv: Optional[list[str]] = None) -> int:
                 return 2
         if args.window or args.since_last or args.live_sample:
             return _run_delta(runner, args, conn_name)
-        screen = _screener(runner, args.include_system)
+        lookup = syssql.full_text_lookup(runner)
+        screen = _screener(runner, args.include_system, lookup=lookup)
         fetched = top_sql(runner, args.by, args.limit + (syssql.SCREEN_MARGIN if screen else 0))
         screening = screen(fetched, args.limit) if screen else syssql.keep_all(fetched[:args.limit])
         rows = screening.kept
+        tables = _tables(runner, rows, lookup)
         system_sql = screening.as_dict() if screen else None
         _leave_baseline(runner, conn_name)
         # conn 一定要带:没有它报告没法归到实例目录,大盘也没法显示这是哪个库
         payload = {"conn": conn_name, "by": args.by, "limit": args.limit,
                    "mode": "cumulative", "system_sql": system_sql,
-                   "rows": [row_json(r.__dict__) for r in rows]}
+                   "rows": [row_json(r.__dict__, tables) for r in rows]}
         if args.format == "json":
             print(json.dumps(payload["rows"], ensure_ascii=False, indent=2))   # stdout 仍是行列表,每行只加字段
-            _note_after(system_sql)
+            _note_after(system_sql, rows)
         else:
             # 累计榜必须写明「累计了多久」—— 否则十分钟的冲高被几十天的总量摊平,
             # 而看榜的人完全不知道自己看的是多长时间的总量。
@@ -609,8 +661,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 if screening.audit_note():
                     print("> %s\n" % screening.audit_note())
             else:
-                print(stmt_table(_cumulative_title(args.by), rows, args.by), end="")
-                print(_screen_line(system_sql), end="")
+                print(stmt_table(_cumulative_title(args.by), rows, args.by, tables), end="")
+                print(_screen_line(system_sql, rows), end="")
             if win:
                 print("\n> %s。要看最近一段时间的变化,用 `--window 10m` 或 `--since-last`。\n" % win)
         # 存档带 by:大盘按维度页签找最近一份;失败只 warn,不影响输出与退出码

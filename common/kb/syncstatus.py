@@ -6,6 +6,10 @@
 这里一律返回空。
 
 给人看的文字只说时间、版本、结果与原因,不出现内部端口、接口路径、沙箱里的系统目录。
+
+知识库同步中(诊断环境,v1.6.1):启动器不再等知识库拉完就起 opencode,首轮交给后台同步(状态文件 kb.initial 为真)。
+这期间知识库技能(检索、读取、大盘)不报「未接入 / 目录不存在」、也不悄悄给空结果,而是如实说「知识库同步中」、
+按已经到的部分作答(syncing_note();接入点:query.KbSession.status → render、kb.py、kbsection)。
 """
 from __future__ import annotations
 
@@ -70,6 +74,29 @@ def stale_stuck(kb: dict, now: float) -> bool:
         return False
     since = _num(kb.get("since")) or now
     return int(kb.get("fails") or 0) >= STALE_ROUNDS or now - since >= STALE_ALERT_S
+
+
+def initial_sync(st: Optional[dict]) -> bool:
+    """诊断环境的知识库首轮同步还没完成(导入环境启动时就拉齐了,不算)。"""
+    return bool(st) and st.get("kind") != "kb-import" and bool((st.get("kb") or {}).get("initial"))
+
+
+_UNSET: dict = {}
+
+
+def syncing_note(st: Optional[dict] = _UNSET, now: Optional[float] = None) -> str:
+    """首轮同步还没完成时给检索 / 读取结果加的一句;不在同步中返回空串。st 不给就读状态文件(没有状态文件 = 空串)。"""
+    st = load() if st is _UNSET else st
+    if not initial_sync(st):
+        return ""
+    now = time.time() if now is None else now
+    kb = st.get("kb") or {}
+    head = "知识库同步中:沙箱刚启动,共享知识库正在后台同步(%s 起,首轮还没完成)" % _hm(kb.get("initial_since"), now)
+    if _dead(st, now):
+        head += ";⚠ 后台同步已 %s 没有动静,请联系平台" % _ago(st.get("updated_at"), now)
+    elif kb.get("result") == "failed":
+        head += ";最近一次没同步上(%s),每分钟自动重试" % (kb.get("error") or "原因不明")
+    return head + "。结果只基于已经同步到的部分,可能不全:请如实告诉用户「知识库同步中」,稍后再查;不得用自带知识冒充规范"
 
 
 def load(path: Optional[str] = None) -> Optional[dict]:
@@ -176,6 +203,8 @@ def health_lines(st: Optional[dict], kb_dir: Optional[pathlib.Path] = None, now:
                  % (_ago(st.get("updated_at"), now), "本地的改动发不出去" if importing else "检索与大盘看到的可能不是最新内容")]
     elif not kb:
         lines = [label + "还没同步过(沙箱刚启动,稍等一分钟)"]
+    elif initial_sync(st):
+        lines = [label + syncing_note(st, now).split("。", 1)[0].replace("知识库同步中:", "同步中 —— ", 1)]
     else:
         lines = [label + (_publish_text(kb, now) if importing else _pull_text(kb, now))]
     c = kb.get("conflicts") or {}
@@ -205,8 +234,9 @@ def dashboard(st: Optional[dict], now: Optional[float] = None) -> Optional[dict]
     kb = st.get("kb") or {}
     dead = _dead(st, now)
     last_ok = _num(kb.get("last_ok_at"))
-    stuck = dead or (not kb.get("ok") and (not last_ok or now - last_ok > STALE_S) and bool(kb))
-    hint = ""
+    syncing = initial_sync(st)
+    stuck = dead or (not syncing and not kb.get("ok") and (not last_ok or now - last_ok > STALE_S) and bool(kb))
+    hint = "知识库同步中(沙箱刚启动,首轮还没完成),这里的数字稍后会补全" if syncing and not dead else ""
     if stuck:
         why = "后台同步没在跑" if dead else (kb.get("error") or "原因不明")
         hint = ("本环境的知识库已经 %s 没从共享知识库同步上(%s),看到的可能不是最新内容。"
@@ -216,5 +246,6 @@ def dashboard(st: Optional[dict], now: Optional[float] = None) -> Optional[dict]
             "ok": not stuck, "hint": hint}
 
 
-__all__ = ["ENV", "load", "health_lines", "dashboard", "origin", "others", "merged_note", "source_text", "stale_stuck",
+__all__ = ["ENV", "load", "initial_sync", "syncing_note", "health_lines", "dashboard", "origin", "others", "merged_note",
+           "source_text", "stale_stuck",
            "STALE_ROUNDS", "STALE_ALERT_S"]

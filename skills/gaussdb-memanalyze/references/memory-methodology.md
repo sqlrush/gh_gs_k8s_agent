@@ -61,6 +61,7 @@
 | `MEM_CONFIG_OVERCOMMIT` | work_mem × 并发 > 动态内存上限 | 配置性风险，非当前故障直接原因 |
 | `MEM_TREND_LEAK` | 采样期内单调上升未回落 | 疑似泄漏；结合 L2 的 context 归因 |
 | `MEM_TREND_SPIKE` | 尖峰后回落 | 单次大查询，不是泄漏 |
+| `MEM_TREND_RISING` | 百分比不大，但大部分采样间隔在涨、每分钟绝对涨幅过门槛 | 内存在持续上涨（不能说稳定）；配合 snapshot：落在某个 active 会话的排序 / 哈希执行器内存上就是语句在干活、不是泄漏，否则延长采样再看 |
 
 ## work_mem 调优的克制原则
 

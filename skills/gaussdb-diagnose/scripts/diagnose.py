@@ -10,8 +10,8 @@
 from __future__ import annotations
 
 import argparse
-import datetime as _dt
 import json
+import logging
 import os
 import pathlib
 import re
@@ -55,6 +55,7 @@ from common.evidence import (  # noqa: E402
 )
 from common.grmp.safe_call import SafeResult, format_unavailable, safe_run  # noqa: E402
 from common.evidence.corrections import Correction  # noqa: E402
+from common.evidence.gate import mechanism_only_hint  # noqa: E402
 from common.evidence import renderer  # noqa: E402
 from common.evidence import skillrec  # noqa: E402
 from common.evidence.public_answer import render_public_answer  # noqa: E402
@@ -64,10 +65,15 @@ from common.memory import store as mem_store  # noqa: E402
 from common.triage.candidates import action_candidates, candidate_causes, fact_question  # noqa: E402
 from common.triage.assessment import relative_window  # noqa: E402
 from common.triage.reltime import absolute_times  # noqa: E402
+from common import emergency as gemergency  # noqa: E402
+from common import dbclock  # noqa: E402
 from common.triage import compare as tcompare  # noqa: E402
+from common.triage import emergency_hot  # noqa: E402
+from common.triage import vacuum_root as tvacuum  # noqa: E402
 from common.triage import detail as tdetail  # noqa: E402
 from common.triage import pack as tpack  # noqa: E402
 from common.triage import summary as tsummary  # noqa: E402
+from common.triage import pending as tpending  # noqa: E402
 from common.triage import runtime_plan as truntime  # noqa: E402
 from common.triage import waiter_digest  # noqa: E402
 
@@ -145,7 +151,7 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     if getattr(args, "query_stdin", False):
         args.query = sys.stdin.read().strip()
     db_timezone = getattr(getattr(profile, "version_layer", None), "db_timezone", "")
-    try:   # 85m-ago、now 这类相对此刻的写法换成数据库所在时区的绝对时间
+    try:   # <N>m-ago、now 这类相对此刻的写法换成数据库所在时区的绝对时间
         args.begin_time, args.end_time = absolute_times(args.begin_time or "", args.end_time or "", db_timezone)
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
@@ -217,7 +223,8 @@ def _record_runtime_plan(args) -> int:
     except (OSError, ValueError, ConfigError, access.AccessError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
-    print(truntime.record(runner, args.ledger, ledger, args.pid), flush=True)
+    work_mem = str((getattr(_profile, "param_layer", None) or {}).get("work_mem") or "")
+    print(truntime.record(runner, args.ledger, ledger, args.pid, work_mem=work_mem), flush=True)
     return 0
 
 
@@ -238,7 +245,9 @@ def _cmd_plan_branch(args):
     print(json.dumps({"action_candidates": choices}, ensure_ascii=False))
     # 回包里总带一条照抄即可执行的提交命令和判断样例;没有候选或处置编号时写清怎么交。
     handle = args.session or gsession.current_handle() or ""
-    print(tsummary.ledger_submission(ledger, args.ledger, handle, choices, script_path=os.path.abspath(__file__)), end="")
+    # 首诊还派了计划分支以外的分支(如变更追溯)时,模板标题改为先收齐那几支
+    print(tsummary.ledger_submission(ledger, args.ledger, handle, choices, script_path=os.path.abspath(__file__),
+                                     pending=tpending.other_branches(ledger)), end="")
     return 0
 
 
@@ -324,18 +333,20 @@ def _confirm_jobs(args, runner):
 def _confirm_findings(args, profile, res_map):
     new_items: List[EvidenceItem] = []
     risks: List[Dict[str, Any]] = []
+    cleanup = ""
     if "clues" in res_map and res_map["clues"].ok and res_map["clues"].rows:
         sess_row = res_map["clues"].rows[0]
+        cleanup = tvacuum.clue_kind(sess_row)          # 自动清理:没有业务事务可回滚,不记回滚风险(见 vacuum_root)
         new_items.append(EvidenceItem(
             id="", source="confirm.root_clues", kind="measured", category="lockwait",
             metric="root_session", value=int(args.pid), objects=(f"pid={args.pid}",),
             summary="阻塞根会话 pid=%d %s" % (args.pid, " ".join(
                 f"{label}={sess_row[key]}{unit}" for key, label, unit in
                 (("app_name", "app", ""), ("state", "state", ""), ("dur_sec", "dur", "s"))
-                if sess_row.get(key) not in (None, ""))),
+                if sess_row.get(key) not in (None, ""))) + tvacuum.clue_note(cleanup),
             confirmed=True,
         ))
-    if "risk" in res_map and res_map["risk"].ok and res_map["risk"].rows:
+    if "risk" in res_map and res_map["risk"].ok and res_map["risk"].rows and not cleanup:
         card = action_risk.assess_terminate_session(res_map["risk"].rows[0])
         risks.append(card.to_dict())
         new_items.append(EvidenceItem(
@@ -491,6 +502,25 @@ def _close_out(ledger, violations, reason, fallback, cat):
     return _degrade(ledger, violations, reason)
 
 
+RETRY_TEMPLATE_HINT = "也可以直接照抄下面这份按本次台账现算的判断模板重新提交（编号照抄；有 db_mechanism 的可按实测改写）："
+
+
+def _retry_template(args, ledger, roots, choices) -> List[str]:
+    """退回提示里附一份按本次台账现算、照抄即可提交的判断模板(与 plan-branch 回包同一条生成路径)。
+    分支回包里的模板没传回主诊时,退回提示原先只有编号,只好手写确证条件。有已核实候选和处置编号才附;
+    此时直接提交,不再要求先收齐别的分支(pending 为空)。生成失败就不附,退回本身不变。"""
+    if not (roots and choices):
+        return []
+    try:
+        handle = getattr(args, "session", "") or gsession.current_handle() or ""
+        block = tsummary.ledger_submission(ledger, args.ledger, handle, choices,
+                                           script_path=os.path.abspath(__file__), pending=())
+    except Exception:  # noqa: BLE001  模板只是辅助:任何失败都只记日志、不附模板
+        logging.getLogger(__name__).debug("退回提示的照抄模板生成失败", exc_info=True)
+        return []
+    return [RETRY_TEMPLATE_HINT, *block.rstrip("\n").splitlines()]
+
+
 def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
     if is_past_render_deadline(ledger, deadline_s=float(args.deadline)):
         return _close_out(ledger, violations, "采集时间已到", fallback, catalog)
@@ -503,6 +533,8 @@ def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
         bumped.retry_count, attempts - bumped.retry_count)]
     for v in violations:
         lines.append("- [%s] %s: %s" % (v.rule, v.field, v.message))
+    if mechanism_only_hint(violations):   # 只退回机制表述:写明处置可原样保留,免得把写对的处置一起丢掉
+        lines.append(mechanism_only_hint(violations))
     if any(v.rule.startswith("gate2.") for v in violations):
         lines.append("白名单脚本取不到能确证的证据时，可改交 status=potential：按可能性列 1–3 个潜在根因，"
                      "每个点名对象、引本次实测编号，并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
@@ -512,6 +544,7 @@ def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
     lines.append("可选处置编号：" + ("；".join(
         "%s（%s，%s）" % (c["candidate_id"], c["cause_candidate_id"], c["action"]["kind"])
         for c in choices) or "当前没有可选处置，需要人工判断"))
+    lines.extend(_retry_template(args, bumped, roots, choices))
     lines.append("按退回项核对适用规定和本次证据。再次提交时，可直接选上列编号。台账原文：")
     for item in bumped.items:
         if item.kind == "measured" and item.confirmed:
@@ -596,7 +629,7 @@ def _cmd_recheck(args: argparse.Namespace) -> int:
 
 
 def _persist_incident(inst_key: str, payload: Mapping[str, Any]) -> pathlib.Path:
-    ts = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    ts = dbclock.file_stamp(inst_key)   # 按这台实例的库钟点;档案里没有偏移时退回本机时间
     safe_key = "".join(ch if (ch.isalnum() or ch in "._-") else "-" for ch in inst_key).strip("-") or "default"
     path = gconfig.state_dir() / "incidents" / ("%s-%s.json" % (ts, safe_key))
     return io_util.atomic_write_0600(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
@@ -655,30 +688,6 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
-def _emergency_blocker_lines(chain, snapshot):
-    locks = tpack.analyze_lock_chain(chain.rows)
-    sessions = {str(row.get("sessionid")): row for row in snapshot.rows if row.get("sessionid")}
-    if not locks.root_sessions:
-        finding = "未取得阻塞链" if not chain.ok else ("查到环形等待" if locks.has_cycle else "当前未检测到阻塞链")
-        return ["- **阻塞源头**：" + finding, "- 保留本次快照，请应用负责人核对受影响请求的日志。"]
-    root = locks.root_sessions[0]
-    sid = root["sessionid"]
-    row = sessions.get(sid, {})
-    pid = row.get("pid")
-    who = "pid=%s" % pid if pid else "sessionid=%s（未采到对应 PID）" % sid
-    details = "，".join(str(row[k]) for k in ("app_name", "state") if row.get(k))
-    label = "下游受阻最多的根会话" if len(locks.root_sessions) > 1 else "根会话"
-    lines = ["- **阻塞源头**：%s %s%s（下游受阻 %d 个）%s" %
-             (label, who, "，" + details if details else "", root["waiters"], "，sessionid=%s" % sid if pid else "")]
-    lines.append("- 本次快照证实会话之间的阻塞关系，具体冲突行未采到。")
-    if str(row.get("state", "")).lower() == "idle in transaction":
-        lines.append("- **止血（需人工执行）**：持锁事务空闲。应用负责人先核对业务结果，由原连接安全提交或回滚。")
-    else:
-        lines.append("- **止血（需人工执行）**：应用负责人先核对该根会话的业务、事务状态和影响，决定能否由原连接结束事务。")
-    lines.append("- 应用侧无法处理时，DBA 须复核同一 PID 和 sessionid 仍在阻塞、评估回滚代价并取得针对该会话的授权，才可人工断开。处理后复查等待链是否消退和受影响请求是否恢复。")
-    return lines
-
-
 def _cmd_emergency(args: argparse.Namespace) -> int:
     try:
         runner, inst_key, profile = _resolve_runner_and_key(args.conn, timeout=args.timeout)
@@ -689,9 +698,10 @@ def _cmd_emergency(args: argparse.Namespace) -> int:
     t0 = time.monotonic()
     timeout_s = max(1.0, float(args.timeout if args.timeout is not None else 10.0))
     jobs = {
-        "snapshot": lambda: safe_run(runner, "emergency.snapshot_capture", {"limit": 50}),
+        "snapshot": lambda: safe_run(runner, "emergency.snapshot_capture", {"limit": gemergency.SNAPSHOT_LIMIT}),
         "lockwait": lambda: safe_run(runner, "lockwait.chain"),
-        "topsql": lambda: safe_run(runner, "topsql.top_sql", {"order": "total_elapse_time DESC", "limit": 5}),
+        "topsql": lambda: safe_run(runner, "topsql.top_sql", {"order": "total_elapse_time DESC",
+                                                              "limit": emergency_hot.TOP_LIMIT}),
         "ddl": lambda: safe_run(runner, "change.recent_ddl", {"hours": 4, "limit": 10}),
     }
     results, _timed = io_util.run_daemon_tasks(
@@ -704,7 +714,7 @@ def _cmd_emergency(args: argparse.Namespace) -> int:
 
     snap = results["snapshot"]
     incident_payload = {
-        "captured_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "captured_at": dbclock.now_text(inst_key),
         "instance_key": inst_key,
         "env_summary": getattr(profile, "summary_line", "") if profile else inst_key,
         "snapshot_status": "ok" if snap.ok else (snap.reason or "failed"),
@@ -721,13 +731,10 @@ def _cmd_emergency(args: argparse.Namespace) -> int:
         "## 应急止血快报（耗时 %.1fs）" % elapsed,
         "- **留证文件**：`%s`（%s）" % (inc_path, ("保全活跃/等锁会话 %d 条" % len(snap.rows)) if snap.ok else "会话采样未取到"),
     ]
-    lines.extend(_emergency_blocker_lines(results["lockwait"], snap))
-    if results["topsql"].rows:
-        top0 = results["topsql"].rows[0]
-        total_val = top0.get("total_sec") if top0.get("total_sec") not in (None, "") else top0.get("total_elapse_time", "-")
-        lines.append("- **头号热点 SQL**：sql_id=%s（总耗时=%s）" % (
-            top0.get("unique_sql_id", "-"), total_val,
-        ))
+    lines.extend(gemergency.blocker_lines(results["lockwait"], snap))
+    lines.extend(gemergency.snapshot_lines(snap))
+    # 此刻热点从会话采样里算;累计榜第一去掉事务控制后只作背景(v1.6.2,common/triage/emergency_hot.py)
+    lines.extend(emergency_hot.hot_lines(snap.rows if snap.ok else (), results["topsql"].rows))
     if results["ddl"].rows:
         lines.append("- **近 4h 近期 DDL**：命中 %d 条变更，请核对是否与止血对象重合" % len(results["ddl"].rows))
     if skipped:
@@ -833,9 +840,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_tri.add_argument("--base-begin-snap", type=int, default=None)
     p_tri.add_argument("--base-end-snap", type=int, default=None)
     p_tri.add_argument("--begin-time", default="",
-                       help="所问时段起点（数据库所在时区）；可写 85m-ago 这类相对此刻的写法，或者不给，由首诊从问题原文里换算")
+                       help="所问时段起点（数据库所在时区）；可写 <N>m-ago / <N>h-ago 这类相对此刻的写法，或者不给，由首诊从问题原文里换算")
     p_tri.add_argument("--end-time", default="",
-                       help="所问时段终点（数据库所在时区）；可写 85m-ago、now，或者不给，由首诊从问题原文里换算")
+                       help="所问时段终点（数据库所在时区）；可写 <N>m-ago、now，或者不给，由首诊从问题原文里换算")
     p_tri.add_argument("--window-seconds", type=float, default=0.0, help="观测窗口时长(秒,用于基线速率比对)")
     p_tri.add_argument("--wdr-requested", action="store_true", help="用户显式要求深度 WDR 分析")
     p_tri.add_argument("--memory-pressure", action="store_true", help="用户反馈内存冲高/OOM")

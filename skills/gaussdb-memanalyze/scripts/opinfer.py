@@ -45,7 +45,7 @@ SOURCE_WITH_HISTORY = "SQL 执行历史 + dbe_perf.statement 的排序 / 哈希�
 NOTE_STATS = ("「每次排序 / 哈希连接」取自每条 SQL 自统计重置以来的累计、折成平均每次执行（实测值），只覆盖排序与哈希连接 —— "
               "哈希聚合、集合运算、物化不计入这几列；落盘的排序「内存」可能记 0，所以按内存 + 落盘排。")
 NOTE_HISTORY = "「单条内存」取自 SQL 执行历史（statement_history.used_memory），是近一天已执行完的语句各自用了多少内存，覆盖所有算子。"
-# 2026-12-01 v1.5.6(评测试跑发现):原来只说「不是实测内存」,模型另跑 gaussdb-explain 拿到一棵计划,把它当成「当时实际执行的
+# 2026-12-01 v1.5.6(试跑发现):原来只说「不是实测内存」,模型另跑 gaussdb-explain 拿到一棵计划,把它当成「当时实际执行的
 # 计划」,回答里写成「实际执行计划」、整段不提推断。这里把两件事都说直白:内存是粗估;explain 现在给的是估算计划
 NOTE_PLAN = ("「推断」是按 SQL 执行历史里这条 SQL 最近一次的执行计划，用算子处理的行数 × 行宽粗估出来的，不是实测内存，"
              "说到这一列或引用该估算数据量时，每一处都要写明是推断（即使计划来自 statement_history，rows × width 仍是推断值）。"
@@ -252,7 +252,7 @@ def _headline(items: tuple, cells: dict, from_history: bool) -> str:
     plan = cells.get(top.sql_id, _NO_PLAN)
     if not plan.startswith("推断"):
         return head
-    # 标题行比表格多说一句「按执行计划粗估，不是实测」:模型转述多半只引标题行(2026-12-01 v1.5.6,评测试跑发现)
+    # 标题行比表格多说一句「按执行计划粗估，不是实测」:模型转述多半只引标题行(2026-12-01 v1.5.6,试跑发现)
     said = _HEADLINE_INFER + plan[len("推断："):] if plan.startswith("推断：") else plan
     return head + "；" + said
 

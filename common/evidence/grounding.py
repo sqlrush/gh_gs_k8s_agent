@@ -12,6 +12,7 @@ from ..timeline import parse_ts
 from ..triage.candidates import historical_question, lock_question_text
 from ..triage.lock_chain import estimated_lock_seconds
 from . import action_policy
+from .claim_support import SQL_ID_NAME as _SQL_ID_NAME, pair_modes as _pair_modes, sql_id_named as _sql_id_named
 from .ledger import EvidenceItem, EvidenceLedger
 from .lock_scope import (
     QUALIFIED_TABLE as _TABLE, ROW_LOCK as _ROW_LOCK, TABLE_LOCK as _TABLE_LOCK, TYPED_ID as _TYPED_ID,
@@ -128,10 +129,12 @@ def identifiers(text):
 def names_object(name, facts):
     if mentions(facts, name):
         return True
-    match = re.fullmatch(r"(pid|会话号?|进程号|sql_id)\s*[=:：]?\s*(\d+)", name, re.I)
+    sql = _SQL_ID_NAME.fullmatch(name.strip())
+    if sql:
+        return _sql_id_named(sql[1], facts)
+    match = re.fullmatch(r"(pid|会话号?|进程号)\s*[=:：]?\s*(\d+)", name, re.I)
     if match:
-        kind = r"(?:sql_id|语句)" if match[1].lower() == "sql_id" else r"(?:pid|会话号?|进程号)"
-        return bool(re.search(kind + r"\s*[=:：]?\s*" + match[2] + r"(?!\d)", facts, re.I))
+        return bool(re.search(r"(?:pid|会话号?|进程号)\s*[=:：]?\s*" + match[2] + r"(?!\d)", facts, re.I))
     return False
 
 
@@ -176,7 +179,7 @@ def _bare_table(name, rows):
     return len(matches) == 1
 
 
-_TARGET_WORD = re.compile(r"(?:pid|session_?id|sql_id|进程号|会话号)\s*[=:：#]?\s*\d+|"
+_TARGET_WORD = re.compile(r"(?:pid|session_?id|unique_sql_id|sql_id|语句号|进程号|会话号)\s*[=:：#]?\s*\d+|"
                           r"[a-z0-9_$][a-z0-9_$.-]*|[\u3400-\u9fff]+|\S", re.I)
 _TARGET_CONTEXT = (
     (r"阻塞链|阻塞源|持锁方|等待方|锁等待", r"阻塞|持锁|挡住|等锁|waiter|block"),
@@ -395,10 +398,11 @@ def _timely(item, ledger):
 
 def _missing_mechanism(text, rows):
     observed = " ".join(item_text(it) for it in rows)
+    modes = " ".join((observed, *_pair_modes(rows)))
     # 索引缺失等结论本身带否定，所以只去掉明确排除假设的句子。
     asserted = " ".join(c for c in re.split(r"[。，；,;]", text) if not re.search(r"排除|并非|不是", c))
     for mode in _LOCK_MODE.findall(asserted):
-        if not mentions(observed, mode):
+        if not mentions(modes, mode):
             return mode
     states = (r"idle in transaction|事务内空闲|空闲事务", r"state\s*[=:]\s*active|正在执行|活跃执行")
     measured_states = " ".join(it.summary + " " + it.metric + "=" + str(it.value) for it in rows

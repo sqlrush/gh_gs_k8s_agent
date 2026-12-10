@@ -12,6 +12,11 @@
 
 GaussDB 没有按语句记的 xlog 字节数,表与 SQL 两路用的是写入行数 —— 证据里如实写「按写入行数」。
 采样期间一行都没写的(写入已经停了),写「尚未定位到引起它的业务」并指向时段分析,不编来源。
+
+**备库上事先不取(v1.6.2)。** 备库在恢复中,health.xlog_position 必报错(recovery is in progress)。原来是调用失败后
+按报错文本降级 —— 每次备库体检都多一次失败的中间件调用,报告里还多一个「降级的维度」。现在先看 health.overview 的
+in_recovery(概览维度取过就复用,见 snaprunner.py),是备库就不调,这一维照实写「备库不适用」(不是取数失败);
+判不出角色时照旧调用、按报错文本兜底。
 """
 from __future__ import annotations
 
@@ -32,6 +37,8 @@ from common import syssql  # noqa: E402
 from common.grmp.values import as_bool, as_float, as_int, is_null  # noqa: E402
 
 _sleep = time.sleep            # 单测里换掉,不真等
+ROLE_SCRIPT = "health.overview"    # 取 in_recovery;概览维度取过就复用(snaprunner 缓存),不多一次往返
+STANDBY_NA = "备库不适用：本机在恢复中，没有自己的 xlog 写入；xlog 生成速度与写入来源在主库上看"
 TABLE_LIMIT = 200              # 两次采样都要覆盖到正在写的表:按最近变化时间取前 200 张
 _MB = 1 << 20
 
@@ -157,7 +164,30 @@ def _source_text(tables: List[dict], sqls: list, sessions: list, writers: list =
     return ";".join(parts)
 
 
+def known_standby(runner) -> bool:
+    """事先判断本节点是不是备库(health.overview 的 in_recovery)。取不到、判不出时返回 False(照旧调用、按报错兜底)。"""
+    try:
+        rows = runner.run(ROLE_SCRIPT)
+    except access.QueryError:
+        return False
+    r = next((x for x in rows or [] if isinstance(x, dict)), None)
+    if r is None or is_null(r.get("in_recovery")):
+        return False
+    try:
+        return as_bool(r["in_recovery"])
+    except ValueError:
+        return False
+
+
+def standby_dim() -> DimResult:
+    """备库上这一维不适用:照实写,不算取数失败(不是降级的维度)。"""
+    return DimResult(dimension=DIM_WAL, available=True, headline=STANDBY_NA, brief=STANDBY_NA,
+                     raw={"not_applicable": "standby"})
+
+
 def collect_wal(runner, th: Thresholds, top: int) -> DimResult:
+    if known_standby(runner):
+        return standby_dim()
     try:
         p1 = runner.run("health.xlog_position", {})
         t1 = runner.run("health.table_writes", {"limit": TABLE_LIMIT})
