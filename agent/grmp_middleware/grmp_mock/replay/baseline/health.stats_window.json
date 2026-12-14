@@ -1,0 +1,27 @@
+{
+  "script": "health.stats_window",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "stats_reset",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "window_seconds",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    }
+  ],
+  "sample_rows": [
+    {
+      "stats_reset": "2026-12-08 11:29:32",
+      "window_seconds": "57.892624"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

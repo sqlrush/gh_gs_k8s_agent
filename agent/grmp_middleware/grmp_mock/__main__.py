@@ -15,6 +15,8 @@ from typing import Sequence
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from grmp_middleware.grmp_mock import access_log as alog, instances as inst, mjdbc, signature  # noqa: E402
+from grmp_middleware.grmp_mock import api_invoke, api_platform  # noqa: E402
+from grmp_middleware.grmp_mock.replay.model import platform_ids  # noqa: E402
 from grmp_middleware.grmp_mock.executor import (  # noqa: E402
     DEFAULT_MAX_RESULT_ROWS,
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
@@ -67,12 +69,13 @@ def banner(app_settings: Settings, store: ScriptStore, imap: inst.InstanceMap,
         % (max_rows, timeout),
         "",
         "未实现且会明确报错的：作用域过滤、异步执行、PYTHON 命令。",
+        "管控 API 条目(script_type=API):结果 type=json;连真库时没有管控平台,一律回 HTTP 501(除非给了 --api-fixtures)。",
         "=" * 74,
     ]
     return "\n".join(lines)
 
 
-def main(argv: Sequence[str] = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="启动 grmp-mock")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--db", default=DEFAULT_DB)
@@ -112,19 +115,89 @@ def main(argv: Sequence[str] = None) -> int:
     parser.add_argument("--sign-encoding", default="hex", choices=("hex", "base64"))
     parser.add_argument("--sign-payload", default="{path}+{timestamp}", help="签名原文模板,只认 {path} 与 {timestamp}")
     parser.add_argument("--sign-window", type=int, default=signature.DEFAULT_WINDOW_SECONDS, help="Timestamp 允许偏差(秒)")
-    # 2026-12-01 评测用的测试开关(eval/harbor):现场「中间件对该实例所有 / 部分脚本都回 HTTP 400」
+    # 2026-12-01 评测用的测试开关:现场「中间件对该实例所有 / 部分脚本都回 HTTP 400」
     parser.add_argument("--fail-all", action="store_true",
-                        help="所有脚本都回 HTTP 400「agent诊断脚本执行失败」,不执行(接口一照常,登录能过)")
+                        help="所有 SQL 脚本都回 HTTP 400「agent诊断脚本执行失败」,不执行(接口一照常,登录能过;"
+                             "管控 API 不受影响,用 --fail-api)")
     parser.add_argument("--fail-script", action="append", default=[], metavar="模式",
-                        help="脚本名命中该模式(fnmatch,如 'health.xact*')的回 HTTP 400「agent诊断脚本执行失败」;可重复")
+                        help="脚本名命中该模式(fnmatch,如 'health.xact*')的回 HTTP 400「agent诊断脚本执行失败」;可重复"
+                             "(只管 SQL 脚本)")
     parser.add_argument("--access-log", default="", metavar="文件",
                         help="逐次调用记一行 JSON(接口、dataIp、脚本名、状态、成败),不记参数取值与结果集")
     parser.add_argument("--bind", default=BIND_HOST, metavar="地址",
                         help="监听地址,默认 127.0.0.1。只在隔离的容器网络里当 sidecar 时才改(如 0.0.0.0)")
+    _add_replay_args(parser)
+    _add_api_args(parser)
+    parser.add_argument("--access-log-params", action="store_true",
+                        help="访问日志另记参数取值(只在回放评测里开:那里没有真实业务数据)")
     parser.add_argument(
         "--no-require-signature", action="store_true",
         help="过渡期(2026-09-20,密钥审批未下来):只校验 Appkey 与 Timestamp,不验签。此时不需要 --sm2-public-key")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _add_replay_args(parser: argparse.ArgumentParser) -> None:
+    # 2026-12-07 回放题:不起数据库,按世界剧本回放(见 replay/)
+    parser.add_argument("--backend", choices=("sql", "replay"), default="sql",
+                        help="执行后端:sql 连真库执行(默认);replay 不连库,按世界剧本在场景时刻投影出结果")
+    parser.add_argument("--world", default="", metavar="目录", help="replay:本题世界剧本目录(含 world.yaml)")
+    parser.add_argument("--world-base", default="", metavar="目录", help="replay:统一环境(_base/world.yaml),本题叠在它上面")
+    parser.add_argument("--anchor-file", default="", metavar="文件",
+                        help="replay:提问时刻 T 的锚点写到这里(已存在则沿用,mock 重启不换 T 与显示偏移)")
+    parser.add_argument("--no-latency", action="store_true", help="replay:不模拟调用耗时(单测、一致性检查用)")
+    # 2026-12-09 场景时钟对齐题面钟点:显示钟点 = 真实时刻 + Δ(当天 question_clock − 启动时刻,取整到 15 分钟)
+    parser.add_argument("--scene-clock", choices=("question", "real"), default="question",
+                        help="replay:question(默认)显示钟点对齐到当天的题面钟点 question_clock;real 显示真实钟点")
+
+
+def _add_api_args(parser: argparse.ArgumentParser) -> None:
+    # 2026-12-11 管控 API 条目(v1.7.0 巡检镜像):失败注入与时延,覆盖「平台报错 / 超时」两类诚实测试
+    parser.add_argument("--fail-api", action="append", default=[], metavar="模式",
+                        help="管控 API 名命中该模式(fnmatch,如 'api.tpops.*')的回平台报错「%s:HTTP <状态码> "
+                             "<error_code> <error_msg>」(HTTP 200 + status=failed);可重复。SQL 的 --fail-all / "
+                             "--fail-script 对 API 不生效" % api_platform.PLATFORM_PREFIX)
+    parser.add_argument("--fail-api-status", type=int, default=api_platform.DEFAULT_FAIL_STATUS, metavar="状态码",
+                        help="--fail-api 回的平台状态码(400–599,默认 %(default)s)")
+    parser.add_argument("--fail-api-code", default="", metavar="错误码",
+                        help="--fail-api 回的 error_code;不给按状态码取华为云错误码表里的写法(如 500 → DBS.280005)")
+    parser.add_argument("--fail-api-msg", default="", metavar="文字", help="--fail-api 回的 error_msg;不给按状态码取默认")
+    parser.add_argument("--api-latency", type=float, default=0.0, metavar="秒",
+                        help="给每次管控 API 调用加固定时延(测客户端超时);加上之后到了登记的 limits.timeout_s 就回"
+                             "「%s(<秒>s)」" % api_platform.TIMEOUT_PREFIX)
+    parser.add_argument("--project-id", default="", metavar="ID",
+                        help="GRMP 托管的项目 ID(32 位小写十六进制,拼进平台请求路径)。不给:回放按世界种子生成,"
+                             "连真库用固定种子生成")
+    parser.add_argument("--api-fixtures", default="", metavar="目录",
+                        help="本地联调:管控 API 回 <目录>/<api 名>.json 的静态响应体(照登记的 keep/drop 过滤);"
+                             "目录里没有的接口照常(回放走投影器,连真库回 HTTP 501)")
+
+
+def api_options(args, backend=None) -> api_invoke.ApiOptions:
+    """按命令行开关建管控 API 的选项。开关取值不对抛 ValueError(由 main 打印并退出 2)。"""
+    project = platform_ids.check_project_id(args.project_id) if args.project_id else \
+        api_invoke.default_project_id(backend)
+    fixtures = pathlib.Path(args.api_fixtures).expanduser() if args.api_fixtures else None
+    if fixtures is not None and not fixtures.is_dir():
+        raise ValueError("--api-fixtures 目录不存在:%s" % fixtures)
+    return api_invoke.ApiOptions(project_id=project, fail_patterns=tuple(p for p in args.fail_api if p),
+                                 fail_status=args.fail_api_status, fail_code=args.fail_api_code,
+                                 fail_msg=args.fail_api_msg, latency_s=args.api_latency, fixtures_dir=fixtures)
+
+
+def _announce_api(options: api_invoke.ApiOptions) -> None:
+    if options.fail_patterns:
+        err = options.injected_error()
+        print("测试开关:命中 %s 的管控 API 一律回「%s」" % (", ".join(options.fail_patterns), err.message()),
+              file=sys.stderr, flush=True)
+    if options.latency_s > 0:
+        print("测试开关:管控 API 每次调用加 %.1f 秒时延(到登记的 timeout_s 回超时)" % options.latency_s,
+              file=sys.stderr, flush=True)
+    if options.fixtures_dir is not None:
+        print("管控 API 静态响应:%s" % options.fixtures_dir, file=sys.stderr, flush=True)
+
+
+def main(argv: Sequence[str] = None) -> int:
+    args = build_parser().parse_args(argv)
 
     policy = None
     if args.appkey:
@@ -152,7 +225,19 @@ def main(argv: Sequence[str] = None) -> int:
         string_param_policy=args.string_param_policy,
     )
     store = ScriptStore(pathlib.Path(args.db).expanduser())
-    imap = inst.load(pathlib.Path(args.instances).expanduser())
+    backend = None
+    if args.backend == "replay":
+        backend = _replay_backend(args)
+        if backend is None:
+            return 2
+        imap = inst.InstanceMap(backend.instance_map())
+    else:
+        imap = inst.load(pathlib.Path(args.instances).expanduser())
+    try:
+        api = api_options(args, backend)
+    except ValueError as exc:
+        print("管控 API 开关有问题:%s" % exc, file=sys.stderr)
+        return 2
     app = App(
         store=store,
         instances=imap,
@@ -169,7 +254,11 @@ def main(argv: Sequence[str] = None) -> int:
         open_db=mjdbc.wrap(_default_open_db) if args.m_jdbc else None,
         fail_scripts=("*",) if args.fail_all else tuple(args.fail_script),
         access_log=alog.AccessLog(pathlib.Path(args.access_log).expanduser()) if args.access_log else None,
+        backend=backend,
+        log_params=args.access_log_params,
+        api=api,
     )
+    _announce_api(api)
     if args.fail_all or args.fail_script:
         print("测试开关:%s 的脚本一律回 HTTP 400「%s」" % (
             "全部" if args.fail_all else "命中 %s" % ", ".join(args.fail_script), "agent诊断脚本执行失败"),
@@ -201,6 +290,37 @@ def main(argv: Sequence[str] = None) -> int:
     finally:
         httpd.server_close()
     return 0
+
+
+def _replay_backend(args):
+    """按 --world / --world-base / --anchor-file 建回放后端;世界文件有问题时打印原因、返回 None。"""
+    import time
+
+    from grmp_middleware.grmp_mock.replay import clock as rclock
+    from grmp_middleware.grmp_mock.replay.backend import ReplayBackend
+    from grmp_middleware.grmp_mock.replay.state import WorldModel
+    from grmp_middleware.grmp_mock.replay.world import WorldError, question_clock_of
+
+    if not args.world:
+        print("--backend replay 必须给 --world(本题世界剧本目录)", file=sys.stderr)
+        return None
+    world_dir = pathlib.Path(args.world)
+    base_dir = pathlib.Path(args.world_base) if args.world_base else None
+    anchor_path = pathlib.Path(args.anchor_file) if args.anchor_file else None
+    try:
+        qc = question_clock_of(world_dir, base_dir)
+        clk = rclock.clock_for(rclock.read_anchor(anchor_path) if anchor_path else None, time.time(),
+                               qc if getattr(args, "scene_clock", "question") == "question" else None)
+        model = WorldModel.load(world_dir, base_dir, ref=clk.local(0))
+    except (WorldError, ValueError, KeyError) as exc:
+        print("世界剧本有问题:%s" % exc, file=sys.stderr)
+        return None
+    if anchor_path is not None:
+        rclock.write_anchor(anchor_path, clk, question_clock=model.doc.question_clock)
+    print("回放:世界已载入(实例 %d 个,SQL %d 条),T = %s(题面钟点 %s,显示偏移 %+d 分钟)" % (
+        len(model.doc.instances), len(model.workload.sqls), clk.local(0).strftime("%Y-%m-%d %H:%M:%S"),
+        model.doc.question_clock or "-", round(clk.display_offset / 60)), file=sys.stderr, flush=True)
+    return ReplayBackend(model, clk, latency=not args.no_latency)
 
 
 if __name__ == "__main__":

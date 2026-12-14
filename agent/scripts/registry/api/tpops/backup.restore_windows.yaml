@@ -1,0 +1,21 @@
+# 管控 API:TPOPS 查询可恢复时间段。只读,接口用于查询可恢复时间段,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.2.13「查询可恢复时间段」(GET /gaussdb/v3/instances/{instance_id}/restore-time)
+name: api.tpops.backup.restore_windows
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/restore-time
+readonly: true
+core: true
+category: 备份
+title: 查询可恢复时间段
+purpose: 核对可恢复时间段是否覆盖故障前的目标时刻。
+source: TPOPS-24.7.30.10 API 参考 §4.2.13
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: date, type: STRING, in: query, description: "所需查询的日期,为yyyy-mm-dd字符串格式,时区为UTC"}
+response:
+  keep: [restore_time]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

@@ -1,0 +1,20 @@
+{
+  "script": "wdr.wdr_enabled",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "enable_wdr_snapshot",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "enable_wdr_snapshot": "on"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

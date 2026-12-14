@@ -1,0 +1,23 @@
+# 管控 API:GaussDB 查询参数模板的应用记录。只读,接口用于查询参数模板的应用记录,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.4.13「查询参数模板的应用记录」(GET /gaussdb/v3/{project_id}/configurations/{config_id}/applied-histories)
+name: api.gaussdb.config.applied_history
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/configurations/{config_id}/applied-histories
+readonly: true
+core: false
+category: 参数配置
+title: 查询参数模板的应用记录
+purpose: 按实例、应用时间和结果核对参数模板何时应用以及是否成功。
+source: GaussDB-24.7.30.10 API 参考 §4.4.13
+params:
+  - {key: config_id, type: STRING, in: path, description: "参数模板ID"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [histories, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

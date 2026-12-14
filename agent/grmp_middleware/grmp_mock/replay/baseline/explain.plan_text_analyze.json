@@ -1,0 +1,29 @@
+{
+  "script": "explain.plan_text_analyze",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "sql": "SELECT o.id, o.amount, c.name FROM app.orders o JOIN app.customers c ON c.id = o.customer_id WHERE o.customer_id = 42 ORDER BY o.amount DESC LIMIT 10"
+  },
+  "columns": [
+    {
+      "name": "QUERY PLAN",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "QUERY PLAN": "Limit  (cost=158.35..158.37 rows=10 width=23)"
+    },
+    {
+      "QUERY PLAN": "  ->  Sort  (cost=158.35..158.45 rows=39 width=23)"
+    },
+    {
+      "QUERY PLAN": "        Sort Key: o.amount DESC"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

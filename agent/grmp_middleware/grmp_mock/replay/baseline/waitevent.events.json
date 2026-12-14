@@ -1,0 +1,57 @@
+{
+  "script": "waitevent.events",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5",
+    "top": "10"
+  },
+  "columns": [
+    {
+      "name": "wait_class",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "event",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waits",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "wait_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "wait_class": "IO_EVENT",
+      "event": "BufHashTableSearch",
+      "waits": "271669",
+      "wait_us": "271874"
+    },
+    {
+      "wait_class": "LWLOCK_EVENT",
+      "event": "DoubleWriteLock",
+      "waits": "3",
+      "wait_us": "24874"
+    },
+    {
+      "wait_class": "IO_EVENT",
+      "event": "DoubleWriteFileWrite",
+      "waits": "4",
+      "wait_us": "15574"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

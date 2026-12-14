@@ -1,6 +1,6 @@
 """GRMP 每次调用的耗时记录(v1.4.14):给「交互耗时报告」用,拆出一次工具调用里 GRMP 与数据库占了多少。
 
-只记:开始时间、用时、接口(取命令清单 / 执行脚本)、脚本名、执行库、成败、返回行数与字节数、调用它的技能脚本。
+只记:开始时间、用时、接口(取命令清单 / 执行脚本 / 调管控 API)、脚本名、执行库、成败、返回行数与字节数、调用它的技能脚本。
 **不记**参数值、结果内容、中间件地址、令牌 —— 这份日志可以原样交给我方分析。
 
 写在本机诊断日志目录,规则与 grmp-errors.log 相同(见 client._log_raw):设了 GSDB_HOME / GDAA_HOME,或默认状态目录
@@ -22,6 +22,7 @@ _MAX = 2 << 20
 
 LIST = "list"        # 接口一:取命令清单
 INVOKE = "invoke"    # 接口二:执行登记脚本
+API = "api"          # 接口二:调用登记的管控 API(v1.7.0;script 记 API 登记名,结果是 JSON 不是行)
 
 
 def log_path():
@@ -54,6 +55,7 @@ def _summary(kind: str, body: Any) -> Dict[str, Any]:
                            "status": str(body.get("status") or "")}
     if isinstance(data, list):
         out["rows"] = len(data)
+    if isinstance(data, list) or (kind == API and isinstance(data, dict)):
         out["bytes"] = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
     return out
 

@@ -17,6 +17,7 @@ import pytest  # noqa: E402
 
 import common  # noqa: E402
 from common.grmp import script as sc  # noqa: E402
+from common.grmp.registry import sql_yaml_paths  # noqa: E402
 from grmp_middleware.grmp_mock import instances as inst, store as st  # noqa: E402
 from grmp_middleware.grmp_mock.server import App  # noqa: E402
 from common.grmp.settings import Settings  # noqa: E402
@@ -49,7 +50,7 @@ pytestmark = [pytest.mark.live, pytest.mark.skipif(
 def app(tmp_path):
     """用仓库里真实的脚本定义建库 —— 测的是将要交付的那份，不是测试专用副本。"""
     store = st.ScriptStore(tmp_path / "sc.db")
-    for path in sorted(REGISTRY.rglob("*.yaml")):
+    for path in sql_yaml_paths(REGISTRY):
         store.register(sc.load_script(path))
     return App(
         store=store,

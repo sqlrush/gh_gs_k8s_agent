@@ -4,7 +4,7 @@
 把网络策略的网段改回占位值。这里的规矩:
   - ConfigMap:集群现值保留;新版本新增的键取新清单默认值;资源配置里填了的覆盖;镜像标签与仓库前缀由发版台管。
     agent-roles 整份沿用集群的。集群里有、清单里没有的键(例如 runtime-doctor --proxy 加的 HTTPS_PROXY)保留。
-  - 网络策略:集群里已有的策略,带 ipBlock 的外部规则(中间件、模型、apiserver、上游入口,以及行方加的其他出口)整条沿用,
+  - 网络策略:集群里已有的策略,带 ipBlock 的外部规则(中间件、模型、apiserver、上游入口,以及现场加的其他出口)整条沿用,
     产品内部规则(按标签选 Pod 的)取新清单;资源配置里明确填了网段的,覆盖对应的那一类。
   - 命名空间、PVC 只在首次部署时建;Secret 不在这里(见 steps)。
   - 池子:升级时只改 StatefulSet 模板里的镜像(池子规模、资源限额都保留),首次部署才调 render-pool.py。
@@ -56,14 +56,20 @@ CONFIG_KEYS: Dict[str, Tuple[str, str]] = {
     "gateway.runtime_mode": ("gateway-config", "RUNTIME_MODE"),
     "gateway.pull_policy": ("gateway-config", "PULL_POLICY"),
 }
-# 网络策略里行方要填的四类外部规则:配置字段 → (策略名, 方向, 认法)
+# 网络策略里现场要填的外部规则:配置字段 → (策略名, 方向, 认法)
 NET_FIELDS = {
     "net.grmp": ("runtime-policy", "egress", "grmp"),
     "net.model": ("runtime-policy", "egress", "model"),
     "net.model_kb": ("kb-import-policy", "egress", "model"),
     "net.apiserver": ("gateway-policy", "egress", "apiserver"),
     "net.upstream": ("gateway-policy", "ingress", "upstream"),
+    "net.inspect_trigger": ("inspect-policy", "ingress", "upstream"),     # 巡检(v1.7.0):现场的触发方
 }
+# 与别的策略共用外部地址的策略:巡检(v1.7.0)与 runtime 用同一套中间件与模型服务。集群里还没有它时(升级到 1.7.0 那次),
+# 出站的外部规则照抄来源策略在集群里的现值,不再停在占位网段把发布卡住;资源配置里填的中间件、模型网段两边一起改。
+NET_SHARED = {"inspect-policy": "runtime-policy"}
+# 入口还停在样例网段时只提醒、不阻断(有口令挡着,能用;但等于对整个样例网段开放):策略名 → 资源配置里改它的字段名
+NET_INGRESS_REMIND = {"inspect-policy": "巡检触发方网段与端口"}
 
 
 class RenderError(ValueError):
@@ -91,6 +97,7 @@ class Rendered:
     changes: List[Change] = field(default_factory=list)
     problems: List[str] = field(default_factory=list)
     skipped: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)     # 提醒、不阻断(问题检查里照样列出)
 
     def yaml(self) -> str:
         return yaml.safe_dump_all(self.docs, allow_unicode=True, sort_keys=False)
@@ -187,6 +194,17 @@ def _containers(doc: dict) -> List[dict]:
     return list(pod.get("initContainers") or []) + list(pod.get("containers") or [])
 
 
+def image_repos(docs: List[dict]) -> List[str]:
+    """清单里用到的 gaussdb-agent-* 镜像(去重、排序;不论有没有加仓库前缀、钉没钉 digest)。"""
+    found = set()
+    for d in docs:
+        for c in _containers(d):
+            m = IMAGE.match(str(c.get("image") or "").split("@", 1)[0])
+            if m:
+                found.add(m.group(1))
+    return sorted(found)
+
+
 def image_ref(registry: str, repo: str, tag: str, digest: str = "") -> str:
     """<仓库前缀>/<镜像>:<标签>[@<digest>]。带 digest 时节点按 digest 拉:同一标签换过内容(重新打包、演练包),
     节点上缓存的旧镜像不会被 IfNotPresent 当成「已有」接着用。"""
@@ -257,7 +275,7 @@ def _external(rule: dict, direction: str) -> bool:
 
 def classify(rule: dict, direction: str, policy: str, grmp_port: str) -> str:
     """外部规则是哪一类:upstream(网关入站)/ apiserver(网关出站)/ model(443、80)/ grmp(中间件端口)。
-    认不出的(行方自己加的出口,例如测试环境访问宿主 Ollama 的 11434)返回空 —— 原样保留,资源配置也不覆盖它。"""
+    认不出的(现场自己加的出口,例如测试环境访问宿主 Ollama 的 11434)返回空 —— 原样保留,资源配置也不覆盖它。"""
     if not _external(rule, direction):
         return ""
     if direction == "ingress":
@@ -280,6 +298,16 @@ def _net_rule(spec: Dict[str, Any], direction: str) -> dict:
     return rule
 
 
+def _starting_externals(spec: dict, have: Optional[dict], shared: Optional[dict], direction: str) -> Tuple[List[dict], bool]:
+    """外部规则的起点 → (规则, 是否照抄自来源策略)。集群里有这条策略用集群的;没有而来源策略在集群里有(NET_SHARED)
+    就照抄来源策略的出站规则;都没有用新清单里的(占位网段)。"""
+    if have is not None:
+        return [r for r in have.get(direction) or [] if _external(r, direction)], False
+    if shared is not None and direction == "egress":
+        return [copy.deepcopy(r) for r in shared.get(direction) or [] if _external(r, direction)], True
+    return [r for r in spec.get(direction) or [] if _external(r, direction)], False
+
+
 def merge_netpols(docs: List[dict], cluster: Dict[str, dict], cfg: Dict[str, Any], fresh: bool) -> List[str]:
     """cluster: 策略名 → 集群里现在的 spec。就地改 docs,返回还停在占位网段的问题。"""
     problems = []
@@ -290,19 +318,18 @@ def merge_netpols(docs: List[dict], cluster: Dict[str, dict], cfg: Dict[str, Any
         if d.get("kind") != "NetworkPolicy":
             continue
         name, spec = d["metadata"]["name"], d.setdefault("spec", {})
-        have = cluster.get(name)
+        have, source = cluster.get(name), NET_SHARED.get(name, "")
         for direction in ("ingress", "egress"):
             if direction not in spec:
                 continue
             new_rules = [r for r in spec.get(direction) or [] if not _external(r, direction)]
-            ext = ([r for r in (have or {}).get(direction) or [] if _external(r, direction)] if have is not None
-                   else [r for r in spec.get(direction) or [] if _external(r, direction)])
+            ext, copied = _starting_externals(spec, have, cluster.get(source) if source else None, direction)
             for fld, (pol, dirn, kind) in NET_FIELDS.items():
                 val = cfg.get(fld)
-                if pol == name and dirn == direction and isinstance(val, dict) and val.get("cidrs"):
+                if pol in (name, source) and dirn == direction and isinstance(val, dict) and val.get("cidrs"):
                     ext = [r for r in ext if classify(r, direction, name, grmp_port) != kind] + [_net_rule(val, direction)]
             spec[direction] = new_rules + ext
-            if fresh or have is None:
+            if fresh or (have is None and not copied):      # 照抄来的与来源策略同样处理:升级时不因集群现值报占位
                 for r in ext:
                     kind = classify(r, direction, name, grmp_port)
                     if kind in ("grmp", "model") and any(p.get("ipBlock", {}).get("cidr") == PLACEHOLDER
@@ -310,6 +337,21 @@ def merge_netpols(docs: List[dict], cluster: Dict[str, dict], cfg: Dict[str, Any
                         problems.append("网络策略 %s 的%s网段还是占位值 %s:在资源配置里填实际地址段"
                                         % (name, {"grmp": "中间件", "model": "模型服务"}[kind], PLACEHOLDER))
     return problems
+
+
+def ingress_reminders(docs: List[dict]) -> List[str]:
+    """NET_INGRESS_REMIND 里的策略,最终的入口规则里还有样例网段 PLACEHOLDER 时给一条提醒(不进 problems)。"""
+    out = []
+    for d in docs:
+        name = (d.get("metadata") or {}).get("name")
+        if d.get("kind") != "NetworkPolicy" or name not in NET_INGRESS_REMIND:
+            continue
+        cidrs = {p.get("ipBlock", {}).get("cidr") for r in (d.get("spec") or {}).get("ingress") or []
+                 for p in _peers(r, "ingress")}
+        if PLACEHOLDER in cidrs:
+            out.append("网络策略 %s 的入口网段还是样例值 %s:这样等于只靠口令挡住巡检接口,上线前在资源配置「%s」"
+                       "改成现场触发方的网段" % (name, PLACEHOLDER, NET_INGRESS_REMIND[name]))
+    return out
 
 
 # -- 池子 ------------------------------------------------------------------------------------------
@@ -380,4 +422,5 @@ def render(k8s_root: pathlib.Path, cfg: Dict[str, Any], tag: str, cluster_cms: D
     out.changes = migrate_configmaps(out.docs, cluster_cms, cfg, registry, tag, managed)
     out.problems += ["必填配置没填:%s" % m for m in required_missing(out.docs, required)]
     out.problems += merge_netpols(out.docs, cluster_netpols, cfg, fresh)
+    out.warnings += ingress_reminders(out.docs)
     return out

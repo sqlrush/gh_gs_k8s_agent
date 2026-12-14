@@ -1,0 +1,48 @@
+{
+  "script": "wdr.file_io",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5",
+    "top": "10"
+  },
+  "columns": [
+    {
+      "name": "filename",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "reads",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "writes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "filename": "",
+      "reads": "4",
+      "writes": "2"
+    },
+    {
+      "filename": "",
+      "reads": "4",
+      "writes": "2"
+    },
+    {
+      "filename": "",
+      "reads": "2",
+      "writes": "0"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

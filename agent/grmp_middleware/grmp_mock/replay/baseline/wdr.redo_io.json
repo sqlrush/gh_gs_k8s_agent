@@ -1,0 +1,30 @@
+{
+  "script": "wdr.redo_io",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5"
+  },
+  "columns": [
+    {
+      "name": "writes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "blocks",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "writes": "207",
+      "blocks": "728"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

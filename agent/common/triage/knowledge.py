@@ -241,10 +241,16 @@ MANUAL_HINT = "（另有条件后备：DBA 人工结束该会话，提交后自�
 
 
 def manual_fallback(item, rows):
-    """事务内空闲的根会话的内置后备(只作说明);不适用时返回 None。rows 同 fallback_options。"""
+    """事务内空闲的根会话、占着大量动态内存的长语句的内置后备(只作说明);不适用时返回 None。rows 同 fallback_options。"""
     from .. import syscommit
-    from . import lock_dup, vacuum_root
+    from . import lock_dup, running_mem, vacuum_root
 
+    if item.source == running_mem.SOURCE and item.metric == running_mem.METRIC and item.objects:
+        if any(_absolute_ban(row, body) for _, row, body in rows):
+            return None
+        return dict(evidence_id=item.id, target="pid=" + item.objects[0], condition=running_mem.FALLBACK_CONDITION,
+                    executor="DBA", operation=running_mem.FALLBACK_OPERATION,
+                    consequence=running_mem.FALLBACK_CONSEQUENCE, approval=MANUAL_APPROVAL, priority="P0")
     if (root_state(item) != "idle in transaction" or vacuum_root.kind(item) or lock_dup.duplicate_statement(item)
             or syscommit.is_commit(lock_dup.holder_statement(item))
             or any(_absolute_ban(row, body) for _, row, body in rows)):

@@ -1,0 +1,153 @@
+{
+  "script": "health.standby_replay",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "is_standby",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "receive_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "replay_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "replay_gap_bytes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": null
+    },
+    {
+      "name": "last_replay_at",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "replay_delay_s",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": null
+    },
+    {
+      "name": "receiver_count",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "receiver_pid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "receiver_state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "peer_role",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "peer_state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "primary_flush_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "received_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "write_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "flush_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "sync_percent",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "channel",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "max_standby_streaming_delay",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "recovery_min_apply_delay",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "enable_dcf",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "is_standby": "0",
+      "receive_lsn": "",
+      "replay_lsn": "",
+      "replay_gap_bytes": "",
+      "last_replay_at": "",
+      "replay_delay_s": "",
+      "receiver_count": "0",
+      "receiver_pid": "",
+      "receiver_state": "",
+      "peer_role": "",
+      "peer_state": "",
+      "primary_flush_lsn": "",
+      "received_lsn": "",
+      "write_lsn": "",
+      "flush_lsn": "",
+      "sync_percent": "",
+      "channel": "",
+      "max_standby_streaming_delay": "3000",
+      "recovery_min_apply_delay": "0",
+      "enable_dcf": "off"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

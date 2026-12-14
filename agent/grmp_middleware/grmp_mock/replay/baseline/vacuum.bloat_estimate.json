@@ -1,0 +1,83 @@
+{
+  "script": "vacuum.bloat_estimate",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "schema",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "relpages",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "real_pages",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "reltuples",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "real_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "avg_row_width",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema": "app",
+      "table": "churn",
+      "relpages": "0",
+      "real_pages": "4286",
+      "reltuples": "0",
+      "real_bytes": "35110912",
+      "avg_row_width": ""
+    },
+    {
+      "schema": "app",
+      "table": "orders",
+      "relpages": "3590",
+      "real_pages": "3592",
+      "reltuples": "200000",
+      "real_bytes": "29425664",
+      "avg_row_width": "109"
+    },
+    {
+      "schema": "app",
+      "table": "order_hist",
+      "relpages": "505",
+      "real_pages": "505",
+      "reltuples": "60000",
+      "real_bytes": "4136960",
+      "avg_row_width": "32"
+    }
+  ],
+  "row_count": 4,
+  "error": null
+}

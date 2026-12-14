@@ -1,0 +1,27 @@
+# 管控 API:TPOPS 查询实例 Agent 列表(推荐)。只读,接口用于查询实例Agent列表,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.13.2「查询实例 Agent 列表(推荐)」(GET /v3.2/instances)
+name: api.tpops.agent.list
+kind: api
+product: tpops
+method: GET
+path: /v3.2/instances
+readonly: true
+core: false
+category: 实例与节点
+title: 查询实例 Agent 列表(推荐)
+purpose: 按实例查看 Agent 的部署或版本信息,定位管控能力异常的实例。
+source: TPOPS-24.7.30.10 API 参考 §4.13.2
+params:
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: instance_id, type: STRING, in: query, required: false, description: "实例ID,用于查询实例的筛选条件"}
+  - {key: instance_status, type: STRING, in: query, required: false, description: "实例状态,用于查询实例的筛选条件"}
+  - {key: engine_name, type: STRING, in: query, required: false, description: "引擎名称,用于查询实例的筛选条件"}
+  - {key: engine_version, type: STRING, in: query, required: false, description: "数据库引擎版本,用于查询实例的筛选条件"}
+  - {key: upgrade_status, type: STRING, in: query, required: false, description: "升级状态,用于查询实例的筛选条件,可选值为upgraded(已升级)和unupgraded(未升级)"}
+response:
+  # keep 里的 instance_list 接口目录未列,取自文档响应表
+  keep: [total_count, instances, instance_list]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

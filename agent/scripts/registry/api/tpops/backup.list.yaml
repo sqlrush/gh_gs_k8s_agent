@@ -1,0 +1,26 @@
+# 管控 API:TPOPS 查询备份列表(推荐)。只读,接口用于获取备份列表,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.2.18「查询备份列表(推荐)」(GET /gaussdb/v3.2/backups)
+name: api.tpops.backup.list
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3.2/backups
+readonly: true
+core: true
+category: 备份
+title: 查询备份列表(推荐)
+purpose: 核对备份状态、时间和类型,定位备份窗口内的异常记录。
+source: TPOPS-24.7.30.10 API 参考 §4.2.18
+params:
+  - {key: instance_id, type: STRING, in: query, required: false, description: "实例ID"}
+  - {key: backup_id, type: STRING, in: query, required: false, description: "备份ID"}
+  - {key: backup_type, type: STRING, in: query, required: false, description: "备份类型,取值范围"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: begin_time, type: STRING, in: query, required: false, description: "查询开始时间,格式为“yyyy-mm-ddThh:mm:ssZ”"}
+  - {key: end_time, type: STRING, in: query, required: false, description: "查询结束时间,格式为“yyyy-mm-ddThh:mm:ssZ”,且大于查询开始时间"}
+response:
+  keep: [total_count, backups]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168, window: [begin_time, end_time]}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

@@ -2096,3 +2096,82 @@ FROM pg_stat_replication r
                              ELSE pg_current_xlog_location()::text END AS primary_lsn) p
      LEFT JOIN pg_stat_get_wal_senders() w ON w.pid = r.pid;
 ', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'diag.asp_wait_series', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT to_char(m.minute_ts, ''YYYY-MM-DD HH24:MI:SS'') AS minute_ts,
+       COALESCE(g.wait_event, '''') AS wait_event,
+       COALESCE(g.cnt, 0) AS sample_rows,
+       m.points AS sample_points,
+       round(COALESCE(g.cnt, 0) * 1.0 / m.points, 2) AS avg_active
+  FROM (SELECT date_trunc(''minute'', a.sample_time) AS minute_ts, count(DISTINCT a.sampleid) AS points
+          FROM gs_asp a
+         WHERE a.sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+           AND a.sample_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+         GROUP BY date_trunc(''minute'', a.sample_time)) m
+  LEFT JOIN (SELECT date_trunc(''minute'', a.sample_time) AS minute_ts,
+                    COALESCE(NULLIF(CAST(a.event AS text), ''''), ''none'') AS wait_event,
+                    count(*) AS cnt
+               FROM gs_asp a
+              WHERE a.sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+                AND a.sample_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+                AND a.client_port IS NOT NULL
+              GROUP BY date_trunc(''minute'', a.sample_time), COALESCE(NULLIF(CAST(a.event AS text), ''''), ''none'')) g
+    ON g.minute_ts = m.minute_ts
+ ORDER BY m.minute_ts, COALESCE(g.cnt, 0) DESC, COALESCE(g.wait_event, '''')
+ LIMIT {{limit}};
+', '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'diag.asp_sql_series', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT to_char(m.minute_ts, ''YYYY-MM-DD HH24:MI:SS'') AS minute_ts,
+       COALESCE(g.unique_query_id, 0) AS sql_id,
+       COALESCE(g.cnt, 0) AS sample_rows,
+       m.points AS sample_points,
+       round(COALESCE(g.cnt, 0) * 1.0 / m.points, 2) AS avg_active,
+       COALESCE(g.query_sample, '''') AS query_sample
+  FROM (SELECT date_trunc(''minute'', a.sample_time) AS minute_ts, count(DISTINCT a.sampleid) AS points
+          FROM gs_asp a
+         WHERE a.sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+           AND a.sample_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+         GROUP BY date_trunc(''minute'', a.sample_time)) m
+  LEFT JOIN (SELECT date_trunc(''minute'', a.sample_time) AS minute_ts, a.unique_query_id,
+                    count(*) AS cnt, substr(min(CAST(a.unique_query AS text)), 1, 80) AS query_sample
+               FROM gs_asp a
+               JOIN (SELECT b.unique_query_id
+                       FROM gs_asp b
+                      WHERE b.sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+                        AND b.sample_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+                        AND b.client_port IS NOT NULL
+                        AND b.unique_query_id <> 0
+                      GROUP BY b.unique_query_id
+                      ORDER BY count(*) DESC, b.unique_query_id
+                      LIMIT {{top}}) t ON t.unique_query_id = a.unique_query_id
+              WHERE a.sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+                AND a.sample_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+                AND a.client_port IS NOT NULL
+              GROUP BY date_trunc(''minute'', a.sample_time), a.unique_query_id) g
+    ON g.minute_ts = m.minute_ts
+ ORDER BY m.minute_ts, COALESCE(g.cnt, 0) DESC, COALESCE(g.unique_query_id, 0)
+ LIMIT {{limit}};
+', '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"top","value":"","type":"INTEGER","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'diag.stmt_hist_series', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT to_char(date_trunc(''minute'', h.start_time), ''YYYY-MM-DD HH24:MI:SS'') AS minute_ts,
+       count(*)::bigint AS stmt_cnt,
+       sum(CASE WHEN h.is_slow_sql THEN 1 ELSE 0 END)::bigint AS slow_cnt,
+       round(avg(h.db_time) / 1000.0, 2) AS avg_ms,
+       round(sum(h.db_time) / 1000.0, 2) AS total_ms,
+       round(sum(h.cpu_time) / 1000.0, 2) AS cpu_ms,
+       round(sum(h.data_io_time) / 1000.0, 2) AS io_ms,
+       round(sum(h.lock_wait_time) / 1000.0, 2) AS lock_ms
+  FROM dbe_perf.statement_history h
+ WHERE h.start_time >= ''{{begin_time}}''::timestamptz
+   AND h.start_time <= ''{{end_time}}''::timestamptz
+ GROUP BY date_trunc(''minute'', h.start_time)
+ ORDER BY date_trunc(''minute'', h.start_time)
+ LIMIT {{limit}};
+', '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'health.archive_status', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT s.node_name AS node_name,
+       s.archive_node AS archive_node,
+       s.restart_lsn AS archive_lsn,
+       s.current_xlog_location AS current_lsn,
+       CASE WHEN COALESCE(s.restart_lsn, '''') = '''' OR COALESCE(s.current_xlog_location, '''') = '''' THEN NULL
+            ELSE pg_xlog_location_diff(s.current_xlog_location, s.restart_lsn)::bigint END AS lag_bytes,
+       CASE WHEN gs_pitr_get_warning_for_xlog_force_recycle() THEN 1 ELSE 0 END AS force_recycle_warn,
+       to_char(now(), ''YYYY-MM-DD HH24:MI:SS'') AS now
+  FROM gs_global_archive_status s
+ ORDER BY s.node_name;
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());

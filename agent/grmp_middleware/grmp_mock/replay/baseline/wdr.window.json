@@ -1,0 +1,37 @@
+{
+  "script": "wdr.window",
+  "database_type": "postgres",
+  "params_used": {
+    "begin": "4",
+    "end": "5"
+  },
+  "columns": [
+    {
+      "name": "b_start",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "e_start",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "dur",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "b_start": "2026-12-08 11:29",
+      "e_start": "2026-12-08 11:29",
+      "dur": "0"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

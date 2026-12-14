@@ -1,0 +1,109 @@
+{
+  "script": "explain.plan_from_history",
+  "database_type": "postgres",
+  "params_used": {
+    "sid": "3795808743"
+  },
+  "columns": [
+    {
+      "name": "db_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "schema_name",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "start_time",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "db_time_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "elapsed_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "n_returned_rows",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tuples_returned",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tuples_fetched",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "query_plan",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "db_name": "coredb",
+      "schema_name": "\"$user\",public",
+      "query": "SELECT c.region, count(*) AS cnt, sum(o.amount) AS total FROM app.orders o JOIN app.customers c ON c.id = o.customer_id WHERE o.status = ? AND c.id <= ? * ? GROUP BY c.region",
+      "start_time": "2026-12-08 11:30:23.613784",
+      "db_time_ms": "1.8",
+      "elapsed_ms": "1.843",
+      "n_returned_rows": "8",
+      "n_tuples_returned": "6154",
+      "n_tuples_fetched": "12308",
+      "query_plan": "Datanode Name: gaussdb\nHashAggregate  (cost=1233.39..1233.40 rows=1 width=51) (actual time=1.627..1.628 rows=8 loops=1)\n  Group By Key: c.region\n  ->  Nested Loop  (cost=0.00..1233.12 rows=36 width=11) (actual time=0.016..1.459 rows=1200 loops=1)\n        ->  Index Scan using customers_pkey on customers c  (cost=0.00..11.88 rows=150 width=9) (actual time=0.002..0.092 rows=150 loops=1)\n              Index Cond: (id <= '***')\n        ->  Index Scan using idx_orders_customer on orders o  (cost=0.00..7.74 rows=40 width=10) (actual time=1.035..1.280 rows=1200 loops=150)\n              Index Cond: ((customer_id = c.id) AND (customer_id <= '***'))\n              Filter: ((status)::text = '***'::text)\n\n"
+    },
+    {
+      "db_name": "coredb",
+      "schema_name": "\"$user\",public",
+      "query": "SELECT c.region, count(*) AS cnt, sum(o.amount) AS total FROM app.orders o JOIN app.customers c ON c.id = o.customer_id WHERE o.status = ? AND c.id <= ? * ? GROUP BY c.region",
+      "start_time": "2026-12-08 11:30:23.586279",
+      "db_time_ms": "1.4",
+      "elapsed_ms": "1.351",
+      "n_returned_rows": "8",
+      "n_tuples_returned": "4104",
+      "n_tuples_fetched": "8208",
+      "query_plan": "Datanode Name: gaussdb\nHashAggregate  (cost=841.62..841.63 rows=1 width=51) (actual time=1.117..1.118 rows=8 loops=1)\n  Group By Key: c.region\n  ->  Nested Loop  (cost=0.00..841.50 rows=16 width=11) (actual time=0.023..1.004 rows=800 loops=1)\n        ->  Index Scan using customers_pkey on customers c  (cost=0.00..10.00 rows=100 width=9) (actual time=0.002..0.011 rows=100 loops=1)\n              Index Cond: (id <= '***')\n        ->  Index Scan using idx_orders_customer on orders o  (cost=0.00..7.92 rows=40 width=10) (actual time=0.750..0.920 rows=800 loops=100)\n              Index Cond: ((customer_id = c.id) AND (customer_id <= '***'))\n              Filter: ((status)::text = '***'::text)\n\n"
+    },
+    {
+      "db_name": "coredb",
+      "schema_name": "\"$user\",public",
+      "query": "SELECT c.region, count(*) AS cnt, sum(o.amount) AS total FROM app.orders o JOIN app.customers c ON c.id = o.customer_id WHERE o.status = ? AND c.id <= ? * ? GROUP BY c.region",
+      "start_time": "2026-12-08 11:30:23.554054",
+      "db_time_ms": "1.2",
+      "elapsed_ms": "1.243",
+      "n_returned_rows": "8",
+      "n_tuples_returned": "2147",
+      "n_tuples_fetched": "4294",
+      "query_plan": "Datanode Name: gaussdb\nHashAggregate  (cost=434.90..434.91 rows=1 width=51) (actual time=0.607..0.608 rows=8 loops=1)\n  Group By Key: c.region\n  ->  Nested Loop  (cost=0.00..434.88 rows=4 width=11) (actual time=0.019..0.548 rows=400 loops=1)\n        ->  Index Scan using customers_pkey on customers c  (cost=0.00..9.12 rows=50 width=9) (actual time=0.002..0.006 rows=50 loops=1)\n              Index Cond: (id <= '***')\n        ->  Index Scan using idx_orders_customer on orders o  (cost=0.00..8.12 rows=40 width=10) (actual time=0.417..0.506 rows=400 loops=50)\n              Index Cond: ((customer_id = c.id) AND (customer_id <= '***'))\n              Filter: ((status)::text = '***'::text)\n\n"
+    }
+  ],
+  "row_count": 8,
+  "error": null
+}

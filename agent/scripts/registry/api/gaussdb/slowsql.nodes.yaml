@@ -1,0 +1,23 @@
+# 管控 API:GaussDB 查询慢 SQL 节点信息。只读,接口用于根据实例ID查询慢SQL节点信息,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.9.1「查询慢 SQL 节点信息」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/slow-sql-execute-node)
+name: api.gaussdb.slowsql.nodes
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/slow-sql-execute-node
+readonly: true
+core: false
+category: 性能与慢SQL
+title: 查询慢 SQL 节点信息
+purpose: 先定位可查询慢 SQL 的节点,避免选错 CN 或 DN。
+source: GaussDB-24.7.30.10 API 参考 §4.9.1
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+fixed:
+  # 文档写明只支持 slow;固定后智能体既不用传也改不了
+  action: slow
+response:
+  keep: [nodes]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

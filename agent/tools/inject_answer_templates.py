@@ -42,6 +42,8 @@ SKILL_PARTS: Dict[str, Tuple[str, ...]] = {
     "gaussdb-topsql": ("common", "ranking"),
     "gaussdb-slowsql": ("common", "ranking"),
     "gaussdb-kb": ("common", "qa", "cite"),
+    # 巡检(v1.7.0):写作沿用 runtime 的故障排查与健康检查模板;五处微调写在技能「规则」与写作素材里,冲突时以它们为准
+    "gaussdb-inspect": ("common", "fault", "health"),
 }
 # 刻意不套模板的:登录、取 SQL 文本、导入流程是操作而不是分析;存储过程源码查看与耗时排名是取数;
 # SQL 审查按行方原有的「SQL 审查输出」格式(2026-10-26 定)。gaussdb-kb-import 只在容器线(gh_agent_k8s)有,

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 构建镜像:runtime、kb-import、gateway、frontend 四个从源码构建;第 5 个 kbstd(标准知识库)要给 --kbstd <目录>
+# 构建镜像:scripts/images.sh 里列的(runtime、kb-import、inspect、gateway、frontend)从源码构建,另加发版台 release;
+# kbstd(标准知识库)要给 --kbstd <目录>
 # (放 kb-std-*.tar.gz 的目录,包不在代码仓库里)才构建,不给就跳过并说明。默认本机架构;--platform linux/amd64,linux/arm64 交叉构建(需要 buildx)。
 #
 # 用法: scripts/build-images.sh [TAG] [--platform P] [--registry R --push [--single-arch]] [--kbstd <目录>]
@@ -58,25 +59,27 @@ fi
 
 PREFIX=""; [ -n "$REGISTRY" ] && PREFIX="$REGISTRY/"
 LOAD=""; [ -z "$PLATFORM" ] && [ -z "$PUSH" ] && LOAD="--load"
-for T in runtime kb-import; do
+# 镜像清单只在 scripts/images.sh 里写一份(打包脚本同样读它)
+# shellcheck source=scripts/images.sh
+. "$HERE/scripts/images.sh"
+# IMAGE_TAG:巡检镜像把它写进每份 report.json 的 agent.image(哪个版本出的结论);其余目标用不到
+for T in $GSDB_TARGETS; do
   # shellcheck disable=SC2086
-  docker buildx build $PLATFORM $LOAD $PUSH -f "$HERE/docker/Dockerfile" --target "$T" \
+  docker buildx build $PLATFORM $LOAD $PUSH -f "$HERE/docker/Dockerfile" --target "$T" --build-arg "IMAGE_TAG=$TAG" \
     -t "${PREFIX}gaussdb-agent-$T:$TAG" "$HERE"
 done
-# 网关是独立 Dockerfile:它不带 skill、不装 psycopg2、也不要 opencode 二进制,
-# 跟两个用户镜像没有可复用的层,放一起只会让用户镜像多背 100 MB。
-# shellcheck disable=SC2086
-docker buildx build $PLATFORM $LOAD $PUSH -f "$HERE/docker/Dockerfile.gateway" \
-  -t "${PREFIX}gaussdb-agent-gateway:$TAG" "$HERE"
-# 前端是纯静态 + nginx,没有构建步骤,也没有可复用的层
-# shellcheck disable=SC2086
-docker buildx build $PLATFORM $LOAD $PUSH -f "$HERE/docker/Dockerfile.frontend" \
-  -t "${PREFIX}gaussdb-agent-frontend:$TAG" "$HERE"
+# 网关、前端是独立 Dockerfile:网关不带 skill、不装 psycopg2、也不要 opencode 二进制,跟用户镜像没有可复用的层,
+# 放一起只会让用户镜像多背 100 MB;前端是纯静态 + nginx,没有构建步骤
+for T in $GSDB_STANDALONE; do
+  # shellcheck disable=SC2086
+  docker buildx build $PLATFORM $LOAD $PUSH -f "$HERE/docker/Dockerfile.$T" \
+    -t "${PREFIX}gaussdb-agent-$T:$TAG" "$HERE"
+done
 # 发版台:跳板机上跑的独立程序(不进 k8s)。随离线包单独一个 tar 发出,不推进行方的镜像仓库
 # shellcheck disable=SC2086
 docker buildx build $PLATFORM $LOAD $PUSH -f "$HERE/docker/Dockerfile.release" \
   -t "${PREFIX}gaussdb-agent-release:$TAG" "$HERE"
-echo "built: ${PREFIX}gaussdb-agent-{runtime,kb-import,gateway,frontend,release}:$TAG"
+echo "built: $(for T in $GSDB_TARGETS $GSDB_STANDALONE release; do printf '%sgaussdb-agent-%s:%s ' "$PREFIX" "$T" "$TAG"; done)"
 # 标准知识库(官方文档集):只装数据包,部署时由 Job kbstd-install 装进 NAS。包不在代码仓库里,要从 --kbstd 传进来
 if [ -n "$KBSTD" ]; then
   # shellcheck disable=SC2086

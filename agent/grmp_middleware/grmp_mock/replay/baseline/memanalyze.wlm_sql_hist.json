@@ -1,0 +1,100 @@
+{
+  "script": "memanalyze.wlm_sql_hist",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "queryid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "start_time",
+      "type_oid": 1184,
+      "type_name": "timestamptz",
+      "py_type": "datetime"
+    },
+    {
+      "name": "duration",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "estimate_memory",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "used_memory",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "max_peak_memory",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "average_peak_memory",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "spill_info",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "queryid": "562949953422487",
+      "query": "WITH base AS (\n    SELECT c.oid, c.parttype,\n           n.nspname::text AS schema_name,\n           c.relname::text AS table_name,\n           c.reltuples::bigint AS est_rows,\n           CASE WHEN c.parttype IN (?, ?)\n                THEN GREATEST(c.relpages, COALESCE((\n                  SELECT sum(p.relpages) FROM pg_partition p\n                   WHERE p.parentid = c.oid\n                      OR p.parentid IN (SELECT p1.oid FROM pg_partition p1 WHERE p1.parentid = c.oid)\n                ), ?))::bigint\n                ELSE c.relpages::bigint END AS relpages,\n           (COALESCE(st.n_live_tup, ?) + COALESCE(st.n_dead_tup, ?) + COALESCE(st.n_tup_ins, ?))::bigint AS stat_tups,\n           COALESCE(array_to_string(c.reloptions, ?), ?) AS reloptions\n      FROM pg_class c\n      JOIN pg_namespace n ON n.oid = c.relnamespace\n      LEFT JOIN pg_stat_user_tables st ON st.relid = c.oid\n     WHERE c.relkind IN (?, ?)\n       AND n.nspname NOT IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)\n       AND n.nspname NOT LIKE ?\n       AND",
+      "start_time": "2026-12-08 11:30:29.911916+08:00",
+      "duration": "0",
+      "estimate_memory": "0",
+      "used_memory": "",
+      "max_peak_memory": "12",
+      "average_peak_memory": "12",
+      "spill_info": "None"
+    },
+    {
+      "queryid": "562949953422439",
+      "query": "SELECT o.object_type::text AS object_type,\n       COALESCE(n1.nspname::text, n2.nspname::text, n3.nspname::text, ?) AS schema_name,\n       COALESCE(c.relname::text, p.proname::text, pkg.pkgname::text, o.object_oid::text) AS object_name,\n       COALESCE(r.rolname::text, ?) AS creator,\n       COALESCE(to_char(o.ctime, ?), ?) AS ctime,\n       COALESCE(to_char(o.mtime, ?), ?) AS mtime,\n       CASE WHEN ix.indisprimary THEN ? WHEN NOT ix.indisprimary THEN ? END AS is_primary\n  FROM pg_catalog.pg_object o\n  LEFT JOIN pg_class c ON c.oid = o.object_oid AND o.object_type NOT IN (?, ?, ?)\n  LEFT JOIN pg_catalog.pg_index ix ON o.object_type = ? AND ix.indexrelid = c.oid\n  LEFT JOIN pg_namespace n1 ON n1.oid = c.relnamespace\n  LEFT JOIN pg_proc p ON p.oid = o.object_oid AND o.object_type = ?\n  LEFT JOIN pg_namespace n2 ON n2.oid = p.pronamespace\n  LEFT JOIN pg_catalog.gs_package pkg ON pkg.oid = o.object_oid AND o.object_type IN (?, ?)\n  LEFT JOIN pg_namespace n3 ON n3.oid = pkg.pkgnamespace\n  LEFT JOIN pg_roles r ON r",
+      "start_time": "2026-12-08 11:30:29.816610+08:00",
+      "duration": "0",
+      "estimate_memory": "0",
+      "used_memory": "",
+      "max_peak_memory": "12",
+      "average_peak_memory": "12",
+      "spill_info": "None"
+    },
+    {
+      "queryid": "562949953421567",
+      "query": "SELECT * FROM app.v_customer_orders WHERE customer_id = ?",
+      "start_time": "2026-12-08 11:29:41.272957+08:00",
+      "duration": "0",
+      "estimate_memory": "0",
+      "used_memory": "",
+      "max_peak_memory": "11",
+      "average_peak_memory": "11",
+      "spill_info": "None"
+    }
+  ],
+  "row_count": 50,
+  "error": null
+}

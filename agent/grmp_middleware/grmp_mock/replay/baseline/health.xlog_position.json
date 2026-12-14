@@ -1,0 +1,27 @@
+{
+  "script": "health.xlog_position",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "at",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "lsn": "0/F596678",
+      "at": "2026-12-08 11:30:30.112196"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

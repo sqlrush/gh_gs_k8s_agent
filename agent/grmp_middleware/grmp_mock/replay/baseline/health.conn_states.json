@@ -1,0 +1,35 @@
+{
+  "script": "health.conn_states",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "cnt",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "state": "idle",
+      "cnt": "46"
+    },
+    {
+      "state": "active",
+      "cnt": "9"
+    },
+    {
+      "state": "idle in transaction",
+      "cnt": "2"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

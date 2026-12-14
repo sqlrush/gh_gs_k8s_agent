@@ -1,0 +1,24 @@
+# 管控 API:TPOPS 查询主机标准化检查结果。只读,接口用于查询主机标准化检查结果,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.9.5「查询主机标准化检查结果」(GET /gaussdb/v3/hosts/{host_id}/detection-results)
+name: api.tpops.host.check_results
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/hosts/{host_id}/detection-results
+readonly: true
+core: false
+category: 巡检
+title: 查询主机标准化检查结果
+purpose: 查询既有主机标准化检查结果,定位未通过的检查项。
+source: TPOPS-24.7.30.10 API 参考 §4.9.5
+params:
+  - {key: host_id, type: STRING, in: path, description: "主机ID"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询主机标准化检查数"}
+  - {key: sort_key, type: STRING, in: query, required: false, description: "根据sort_key进行排序"}
+  - {key: sort_order, type: STRING, in: query, required: false, description: "根据sort_order决定升序还是降序"}
+response:
+  keep: [total_count, detection_results]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

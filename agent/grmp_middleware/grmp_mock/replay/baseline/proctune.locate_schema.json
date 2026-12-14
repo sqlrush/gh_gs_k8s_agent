@@ -1,0 +1,30 @@
+{
+  "script": "proctune.locate_schema",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "schema": "app"
+  },
+  "columns": [
+    {
+      "name": "nspname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "usage",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "nspname": "app",
+      "usage": "1"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

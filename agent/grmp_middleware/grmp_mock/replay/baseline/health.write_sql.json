@@ -1,0 +1,64 @@
+{
+  "script": "health.write_sql",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "unique_sql_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "calls",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "rows_written",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "total_sec",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "unique_sql_id": "2529067288",
+      "query": "INSERT INTO app.churn SELECT g, repeat(?, ?) FROM generate_series(?, ?) g;",
+      "calls": "1",
+      "rows_written": "300000",
+      "total_sec": "0.26"
+    },
+    {
+      "unique_sql_id": "1019631407",
+      "query": "DELETE FROM app.churn;",
+      "calls": "1",
+      "rows_written": "300000",
+      "total_sec": "0.27"
+    },
+    {
+      "unique_sql_id": "1477657579",
+      "query": "INSERT INTO app.orders SELECT g, ? + g % ?, (ARRAY[?,?,?,?,?])[? + g % ?], round",
+      "calls": "1",
+      "rows_written": "200000",
+      "total_sec": "0.40"
+    }
+  ],
+  "row_count": 44,
+  "error": null
+}

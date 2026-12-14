@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 巡检结果统计。只读,接口用于查询巡检统计信息,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.10.7「巡检结果统计」(GET /gaussdb/v3/inspections/records/{record_id}/statistic)
+name: api.tpops.inspection.result_stats
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/inspections/records/{record_id}/statistic
+readonly: true
+core: false
+category: 巡检
+title: 巡检结果统计
+purpose: 按记录 ID 取得巡检状态汇总,确定需要追查的检查项。
+source: TPOPS-24.7.30.10 API 参考 §4.10.7
+params:
+  - {key: record_id, type: STRING, in: path, description: "巡检记录ID"}
+response:
+  keep: [global_statistics, category_statistics]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

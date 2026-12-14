@@ -1,0 +1,60 @@
+{
+  "script": "procinfo.proc_def",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "name": "bump",
+    "schema": "app",
+    "package": "pkg_billing"
+  },
+  "columns": [
+    {
+      "name": "nspname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "proname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "lanname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "prosrc",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "args",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "package",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "nspname": "app",
+      "proname": "bump",
+      "lanname": "plpgsql",
+      "prosrc": " DECLARE BEGIN\n        UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = p_id;\n    END",
+      "args": "p_id integer",
+      "package": "pkg_billing"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

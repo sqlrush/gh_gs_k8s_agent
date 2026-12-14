@@ -1,0 +1,140 @@
+{
+  "script": "diag.sql_baseline_compare",
+  "database_type": "postgres",
+  "params_used": {
+    "cur_b": "4",
+    "cur_e": "5",
+    "base_b": "3",
+    "base_e": "4",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "sql_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "user_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "cur_calls",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "base_calls",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "cur_db_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "base_db_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "delta_db_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cur_avg_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "base_avg_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cur_cpu_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cur_io_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "is_new_sql",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "query_sample",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sql_id": "3154227894",
+      "user_name": "gaussdb",
+      "cur_calls": "20",
+      "base_calls": "20",
+      "cur_db_ms": "62.07",
+      "base_db_ms": "52.05",
+      "delta_db_ms": "10.02",
+      "cur_avg_ms": "3.10",
+      "base_avg_ms": "2.60",
+      "cur_cpu_ms": "3.94",
+      "cur_io_ms": "0.00",
+      "is_new_sql": "0",
+      "query_sample": "UPDATE app.orders SET amount = amount + ? WHERE id = ? * ?"
+    },
+    {
+      "sql_id": "360485978",
+      "user_name": "gaussdb",
+      "cur_calls": "20",
+      "base_calls": "20",
+      "cur_db_ms": "211.13",
+      "base_db_ms": "204.81",
+      "delta_db_ms": "6.32",
+      "cur_avg_ms": "10.56",
+      "base_avg_ms": "10.24",
+      "cur_cpu_ms": "210.45",
+      "cur_io_ms": "0.00",
+      "is_new_sql": "0",
+      "query_sample": "SELECT id, amount FROM app.orders WHERE status = ? ORDER BY amount DESC LIMIT ?"
+    },
+    {
+      "sql_id": "2637081112",
+      "user_name": "gaussdb",
+      "cur_calls": "20",
+      "base_calls": "20",
+      "cur_db_ms": "10.25",
+      "base_db_ms": "5.27",
+      "delta_db_ms": "4.98",
+      "cur_avg_ms": "0.51",
+      "base_avg_ms": "0.26",
+      "cur_cpu_ms": "4.85",
+      "cur_io_ms": "0.00",
+      "is_new_sql": "0",
+      "query_sample": "SELECT count(*), sum(amount) FROM app.orders WHERE customer_id = ?"
+    }
+  ],
+  "row_count": 31,
+  "error": null
+}

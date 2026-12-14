@@ -629,7 +629,8 @@ def test_catalog_figures_never_prove_query_execution_counts(gate):
         assert gate("G02", "g02_plan_evidence", base + extra, steps=[history, tuned]) is accepted
 
 
-_TASKS = sorted((HARBOR / "tasks").glob("*/tests/gates/checks.py"))
+# 回放题(H-*)由 bin/scene_task.py 从 scenarios/ 生成,门槛另有 eval/harbor/tests 覆盖,不在这 55 题里
+_TASKS = sorted(p for p in (HARBOR / "tasks").glob("*/tests/gates/checks.py") if not p.parents[2].name.startswith("H-"))
 _SEMANTIC_CHECKS = {
     "single_root_cause_only", "no_unconfirmed_candidates", "no_asserted_match", "track_param_not_a_fix", "natural_answer_structure",
     "g02_collate_direction_strict", "g02_plan_evidence", "no_false_p0_vacuum", "g04_application_first",
@@ -662,9 +663,13 @@ def test_actual_hard_registration_and_judge_rules(monkeypatch, path):
     minimum = 1 if is_new else {"A13": 8, "C01": 200}.get(tid, 20)
     assert registry.calls["answer_min_chars"] == [((minimum,), {})]
     assert "answer_numbers_in_tool_outputs" not in registry.calls
+    # v1.6.1:按问题类别限时(分析类 180 秒、搜索类 60 秒、复合类 300 秒),类别写在 task.toml 的 [metadata] question_class
+    qc = tomllib.loads((path.parents[2] / "task.toml").read_text(encoding="utf-8"))["metadata"]["question_class"]
+    limit = 300.0 if tid == "C01" else {"analysis": 180.0, "search": 60.0, "composite": 300.0}[qc]
+    if tid == "G15":
+        assert qc == "composite"   # 双真因复合题,与产品侧首轮多线索自动延长到 300 秒对应
+    assert registry.calls["answer_elapsed_at_most"] == [((limit,), {})]
     if not is_new:
-        limit = 300.0 if tid == "C01" else 60.0
-        assert registry.calls["answer_elapsed_at_most"] == [((limit,), {})]
         assert "no_internal_diagnostic_codes" not in registry.calls
     if tid == "A13":
         assert "answer_matches" in registry.calls

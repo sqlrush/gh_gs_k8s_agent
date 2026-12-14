@@ -39,9 +39,9 @@ def render(manifest, package: str, root: pathlib.Path, source: Dict[str, str], v
         ("上一次交付", "`%s`(来源 `%s`)" % (prev["version"], prev["ref"]) if prev else "无(首次交付)"),
     ])
     L += ["", "## 2. 包内容", ""]
-    L += ["- `AGENTS.md`:根提示词(%s)。" % ("诊断环境" if package == "diag" else "知识库导入环境,由测试仓库的 AGENTS-kb-import.md 改名")]
+    L += ["- `AGENTS.md`:根提示词(%s)。" % pkg["agents_desc"]]
     common = sorted(p for p in (root / "common").rglob("*") if p.is_file())
-    L += ["- `common/`:%d 个文件(两个包共用的知识库库、连接层、报告存档等,加本包专用的模块)。" % len(common)]
+    L += ["- `common/`:%d 个文件(各包共用的知识库库、连接层、报告存档等,加本包专用的模块)。" % len(common)]
     if pkg["whitelist"]:
         n = len(list((root / "scripts" / "registry").glob("*/*.yaml")))
         L += ["- `scripts/registry/`:技能运行时执行的 %d 条白名单脚本定义;`whitelist/`:给中间件团队导入的 DML。" % n]
@@ -125,6 +125,11 @@ def _whitelist(root: pathlib.Path, diff: Optional[Dict[str, List[str]]]) -> List
     L = ["## 5. SQL 白名单", "",
          "全部是只读查询,只访问系统视图与系统表。全量 `whitelist/scripts.sql` 共 %d 条(第一次部署导这一份);" % total,
          "升级按顺序导增量:%s。逐条的用途、参数与 SQL 全文见 `whitelist/白名单脚本清单.md`;每份增量文件末尾有导入后自检。" % "、".join(deltas), ""]
+    api = root / "whitelist" / "scripts-api.sql"
+    if api.is_file():   # v1.7.0:管控 API 登记与 SQL 脚本进同一张表,单独成一份文件,现场 GRMP 支持管控 API 转发后再导
+        n = len(re.findall(r"^INSERT INTO", api.read_text(encoding="utf-8"), re.M))
+        L += ["管控 API 登记 `whitelist/scripts-api.sql` 共 %d 条(script_type = API,全部只读查询):现场 GRMP 支持管控 API 转发后整份导入一次。"
+              "没导时技能照常工作,库外数据一项标「本环境未开通」,不影响库内取证。" % n, ""]
     if diff is None:
         L += ["相对上一次交付:首次交付。", ""]
     else:

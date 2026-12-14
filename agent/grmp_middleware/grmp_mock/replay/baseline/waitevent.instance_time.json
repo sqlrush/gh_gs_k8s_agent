@@ -1,0 +1,38 @@
+{
+  "script": "waitevent.instance_time",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5"
+  },
+  "columns": [
+    {
+      "name": "stat_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "delta_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "stat_name": "DB_TIME",
+      "delta_us": "949447"
+    },
+    {
+      "stat_name": "CPU_TIME",
+      "delta_us": "744319"
+    },
+    {
+      "stat_name": "EXECUTION_TIME",
+      "delta_us": "716815"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

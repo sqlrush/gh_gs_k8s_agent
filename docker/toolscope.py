@@ -29,6 +29,7 @@ _SEGMENT_MARK = "\x00R%d\x00"
 _SEGMENT_MARK_RE = re.compile(r"\x00R(\d+)\x00")
 
 
+ROLE_INSPECT, INSPECT_WORK_VAR, INSPECT_WORK_DEFAULT = "inspect", "INSPECT_WORK", "/var/lib/gsdb/inspect"
 ROOTSPEC_SEARCH = "/workspace/search_docs.py"     # 镜像里的根规范检索脚本(知识库不可用或查不到时用)
 DIAGNOSE_ENTRY = "gaussdb-diagnose/scripts/diagnose.py"
 # 根提示词里写环境变量(由 shell 展开),opencode 按命令原文匹配规则,变量写法与固定路径均限定到技能脚本目录。
@@ -152,18 +153,24 @@ def directories(env):
     state = Path(env.get("STATE_LOCAL") or "/data/state")
     nas = Path(env.get("NAS_ME") or "/nas/me")
     kb = Path(env.get("GSDB_KB_DIR") or env.get("NAS_KB") or "/nas/kb")
-    return {
+    out = {
         "WORKSPACE": Path(env.get("WORKSPACE") or state / "workspace"),
         "GSDB_KB_DIR": kb, "GSDB_KB_INBOX": Path(env.get("GSDB_KB_INBOX") or kb / "inbox/uploads"),
         "GSDB_REPORTS_DIR": Path(env.get("GSDB_REPORTS_DIR") or nas / "reports"),
         "GSDB_SKILLS_DIR": Path(skills_dir(env)),
         "GSDB_ROOTSPEC_HOME": Path(env.get("GSDB_ROOTSPEC_HOME") or DOCS_DEFAULT),
     }
+    # 巡检角色(v1.7.0):巡检编排的工作目录(触发输入、证据台账、状态)只读可见,技能参数可以写 $INSPECT_WORK/…;
+    # 写它的只有技能脚本自己(进程内写文件,不经工具),模型的工具照旧只读
+    if (env.get("AGENT_ROLE") or "").strip() == ROLE_INSPECT:
+        out[INSPECT_WORK_VAR] = Path(env.get(INSPECT_WORK_VAR) or INSPECT_WORK_DEFAULT)
+    return out
 
 
 def read_roots(paths):
     return (paths["WORKSPACE"], paths["GSDB_KB_DIR"], paths["GSDB_KB_INBOX"], paths["GSDB_REPORTS_DIR"],
-            paths["GSDB_SKILLS_DIR"], IMAGE_SKILLS, paths["GSDB_ROOTSPEC_HOME"] / "docs")
+            paths["GSDB_SKILLS_DIR"], IMAGE_SKILLS, paths["GSDB_ROOTSPEC_HOME"] / "docs") \
+        + tuple(paths[k] for k in (INSPECT_WORK_VAR,) if k in paths)
 
 
 _SENSITIVE_PATH_DENY = (
@@ -498,15 +505,23 @@ _REWRITE_HINTS = (
      "<技能入口> 2>&1 | grep -n <关键字> | head -n 50（只读命令：cat、grep、head、tail、ls、wc、cut、sort、uniq）"),
 )
 _DEFAULT_HINT = "<只读命令或技能入口> 2>&1 | head -n 50"
+# 巡检角色(v1.7.0):写判断时被拒(先写文件、输入块写走样、跨行),改写示例直接给 render 的输入块写法 ——
+# 判断只能经输入块交给 inspect.py,不能先写文件;check 输出末尾有预填好的提交块。只换提示,权限一点不放宽
+_INSPECT_KEYS = ("输入块", "重定向", "跨行输入")
+_INSPECT_HINT = ('python3 "$GSDB_SKILLS_DIR/gaussdb-inspect/scripts/inspect.py" render --session <句柄> --ledger <台账> '
+                 "--judgment=- <<'JSON'（换行写判断 JSON，最后一行单独写 JSON）。不能先写文件再提交，判断直接写在输入块里；"
+                 "check 的输出末尾有预填好的提交块，照抄执行即可")
 
 
-def rewrite_hint(reason: str) -> str:
+def rewrite_hint(reason: str, role: str = "") -> str:
+    if role == ROLE_INSPECT and any(k in reason for k in _INSPECT_KEYS):
+        return _INSPECT_HINT
     return next((hint for keys, hint in _REWRITE_HINTS if any(k in reason for k in keys)), _DEFAULT_HINT)
 
 
-def refusal(reason: str) -> str:
-    """拒绝时给模型看的两行:具体原因 + 改写示例。"""
-    return "工具权限拒绝：%s。\n改写示例：%s" % (str(reason).rstrip("。"), rewrite_hint(str(reason)))
+def refusal(reason: str, role: str = "") -> str:
+    """拒绝时给模型看的两行:具体原因 + 改写示例(巡检角色写判断被拒时给 render 的写法)。"""
+    return "工具权限拒绝：%s。\n改写示例：%s" % (str(reason).rstrip("。"), rewrite_hint(str(reason), role))
 
 
 def main():
@@ -527,7 +542,7 @@ def main():
         os.execve("/bin/bash", ["bash", "--noprofile", "--norc", "-c", safe],
                   dict(os.environ, PATH="/usr/local/bin:/usr/bin:/bin", BASH_ENV="/opt/agent/readonly-env.sh"))
     except ScopeError as exc:
-        print(refusal(str(exc)), file=sys.stderr)
+        print(refusal(str(exc), (os.environ.get("AGENT_ROLE") or "").strip()), file=sys.stderr)
         return 2
     except (ValueError, OSError, KeyError, TypeError, RuntimeError):
         print("工具权限拒绝：请使用已授权目录和只读技能入口。", file=sys.stderr)

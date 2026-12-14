@@ -1,0 +1,21 @@
+# 管控 API:TPOPS 查询实例高级特性列表。只读,接口用于查询当前实例高级特性列表,请求字段用于指定查询范围。
+# 出处:TPOPS-25.1.32 API 参考 §4.11.26「查询实例高级特性列表」(GET /gaussdb/v3/instances/{instance_id}/advance-features)
+name: api.tpops.instance.features
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/advance-features
+readonly: true
+core: false
+category: 实例与节点
+title: 查询实例高级特性列表
+purpose: 检查实例高级特性的当前状态,定位功能缺失或表现和其他实例不一致。
+source: TPOPS-25.1.32 API 参考 §4.11.26
+description: 25.1.32 文档请求头表写 X-Auth-Token,与 TPOPS 通用的 X-Mini-Token 不一致,联调时核对。仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [features]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-25.1.32]

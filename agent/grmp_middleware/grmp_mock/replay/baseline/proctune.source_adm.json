@@ -1,0 +1,12 @@
+{
+  "script": "proctune.source_adm",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "name": "proc_settle"
+  },
+  "columns": [],
+  "sample_rows": [],
+  "row_count": 0,
+  "error": "ERROR: relation \"pg_catalog.adm_source\" does not exist on gaussdb (SQLSTATE 42P01)"
+}

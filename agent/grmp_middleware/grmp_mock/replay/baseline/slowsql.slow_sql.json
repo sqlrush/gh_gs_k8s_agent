@@ -1,0 +1,93 @@
+{
+  "script": "slowsql.slow_sql",
+  "database_type": "postgres",
+  "params_used": {
+    "threshold_ms": "0",
+    "begin_time": "2026-12-08 10:30:29",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "unique_sql_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "calls",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "avg_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "total_sec",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cpu_sec",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "rows",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "user_name",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "unique_sql_id": "1794213935",
+      "query": "CREATE DATABASE coredb DBCOMPATIBILITY 'A' ENCODING 'UTF8' TEMPLATE template0;",
+      "calls": "1",
+      "avg_ms": "1668.91",
+      "total_sec": "1.67",
+      "cpu_sec": "0.42",
+      "rows": "0",
+      "user_name": "omm"
+    },
+    {
+      "unique_sql_id": "1477657579",
+      "query": "INSERT INTO app.orders SELECT g, ? + g % ?, (ARRAY[?,?,?,?,?])[? + g % ?], round(((g::bigint * ?) % ?) / ?, ?), current_date - (g % ?), now() - ((g % ?) || ?)::interval, repeat(chr",
+      "calls": "1",
+      "avg_ms": "396.58",
+      "total_sec": "0.40",
+      "cpu_sec": "0.40",
+      "rows": "0",
+      "user_name": "omm"
+    },
+    {
+      "unique_sql_id": "1019631407",
+      "query": "DELETE FROM app.churn;",
+      "calls": "1",
+      "avg_ms": "269.49",
+      "total_sec": "0.27",
+      "cpu_sec": "0.27",
+      "rows": "0",
+      "user_name": "omm"
+    }
+  ],
+  "row_count": 50,
+  "error": null
+}

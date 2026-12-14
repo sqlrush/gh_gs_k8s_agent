@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 镜像冒烟(Mac + OrbStack):用本地目录模拟 NAS,8779 mock 经转发器给容器用。
-# 用法: scripts/smoke-image.sh <TAG>
+# 用法: scripts/smoke-image.sh <TAG>      (诊断、导入、巡检三个镜像都要已构建:scripts/build-images.sh)
 # 前提: ~/kf-verify 验收环境已就绪(kf_env_up:8779 mock 含实例 10.0.0.9 → og5),令牌在 ~/.gdaa/grmp.env,
 #       知识库样例在 ~/kb-verify/modes/kb。
 set -u
@@ -10,6 +10,7 @@ NAS=${NAS:-/tmp/agent-nas}
 U=u12345
 RT=gaussdb-agent-runtime:$TAG
 KI=gaussdb-agent-kb-import:$TAG
+IN=gaussdb-agent-inspect:$TAG
 HOSTGW=${HOSTGW:-host.docker.internal}
 pass=0; fail=0
 ok(){ pass=$((pass+1)); echo "[PASS] $1"; }
@@ -20,9 +21,9 @@ set -a; . "$HOME/.gdaa/grmp.env"; set +a
 ENV=(-e GSDB_USER_ID=$U -e GRMP_API_HOST=$HOSTGW -e GRMP_API_PORT=8781 -e GRMP_AUTH_TOKEN="$GRMP_AUTH_TOKEN"
      -e MODEL_BASE_URL=http://$HOSTGW:9 -e MODEL_API_KEY=x -e MODEL_ID=none)
 python3 "$HERE/scripts/tcp-forward.py" 8781 8779 & FWD=$!
-cleanup(){ docker rm -f smoke-rt smoke-rt2 smoke-ki >/dev/null 2>&1; kill $FWD 2>/dev/null; }
+cleanup(){ docker rm -f smoke-rt smoke-rt2 smoke-ki smoke-in >/dev/null 2>&1; kill $FWD 2>/dev/null; }
 trap cleanup EXIT
-rm -rf "$NAS"; mkdir -p "$NAS/users/$U" "$NAS/admins/$U"
+rm -rf "$NAS"; mkdir -p "$NAS/users/$U" "$NAS/admins/$U" "$NAS/inspect"
 cp -R "$HOME/kb-verify/modes/kb" "$NAS/kb"; rm -f "$NAS/kb/.lock"
 chmod -R a+rwX "$NAS"
 
@@ -109,6 +110,50 @@ import pillow_heif; from PIL import Image; pillow_heif.register_heif_opener()
 Image.new('RGB', (64, 48), (200, 30, 30)).save('/tmp/img/IMG_1.HEIC'); Image.new('RGB', (64, 48)).save('/tmp/img/scan.tif')\" \
   && python3 $S/gaussdb-kb-init/scripts/kb_init.py scan /tmp/img --kb /nas/kb --batch smoke-img; echo rc=\$?; ls /nas/kb/init/smoke-img/sources/")
 check "kb-init 把 HEIC / TIFF 转成 jpg 副本"                     'has "HEIC 已自动转成 IMG_1.HEIC.jpg" && has "TIF 已自动转成 scan.tif.jpg" && has "rc=2"'
+
+# 8 巡检镜像(v1.7.0,《巡检部署说明》):对外只有过滤层 4097(HTTP Basic),opencode 只听容器内 127.0.0.1:4096;
+#   触发接口五步的契约:建会话 → 发起巡检 → 轮询到结束 → 取结果 → 删会话(删前落盘)。
+#   这里的模型地址不通:智能体答不出,落盘守护进程照样落兜底结论 —— 冒烟核对的是接口与落盘,不是结论内容。
+IPW=$(python3 -c 'import secrets; print(secrets.token_hex(16))')     # 一次性口令,只在本次冒烟里用
+IGW=http://127.0.0.1:15197
+docker run -d --name smoke-in "${RO[@]}" --tmpfs /var/lib/gsdb:rw,uid=1000,gid=1000,mode=0755 "${ENV[@]}" \
+  -e GSDB_USER_ID=inspect -e POD_NAME=smoke-in -e OPENCODE_SERVER_PASSWORD="$IPW" -e INSPECT_ARCHIVE_SETTLE_S=1 \
+  -v "$NAS/inspect:/nas/inspect" -p 15197:4097 -p 15196:4096 "$IN" >/dev/null
+for _ in $(seq 1 90); do docker exec smoke-in curl -fsS -m 2 http://127.0.0.1:4093/health >/dev/null 2>&1 && break; sleep 1; done
+out=$(docker exec smoke-in curl -sS -m 3 http://127.0.0.1:4093/health 2>&1)
+check "巡检容器就绪:落盘守护进程 /health 报本机 opencode 正常"      'has "\"ok\": *true"'
+out=$(curl -s -o /dev/null -w 'code=%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$IGW/session")
+check "过滤层不带口令一律 401"                                    'has "code=401"'
+out=$(curl -sS -m 3 http://127.0.0.1:15196/global/health 2>&1; echo "rc=$?")
+check "opencode 的 4096 从容器外连不上(只听 127.0.0.1)"          '! has "healthy" && ! has "rc=0"'
+IC=(-s -u "opencode:$IPW" -H 'Content-Type: application/json')
+out=$(curl "${IC[@]}" -d '{"title":"SMOKE-1","agent":"build","permission":[{"permission":"bash","pattern":"*","action":"allow"}]}' "$IGW/session")
+SID=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null)
+check "建会话:拿到会话号,请求里的 permission 被剥掉"            '[ -n "$SID" ] && ! has "\"allow\""'
+out=$(docker exec smoke-in sh -c "curl -s -u opencode:\$OPENCODE_SERVER_PASSWORD http://127.0.0.1:4096/session/$SID")
+check "会话的智能体被强制成 inspector"                            'has "\"agent\":\"inspector\""'
+out=$(curl "${IC[@]}" -o /dev/null -w 'code=%{http_code}' -d '{"command":"id","agent":"inspector"}' "$IGW/session/$SID/shell")
+check "过滤层不放行 /session/{id}/shell(404)"                    'has "code=404"'
+TRIG=$(python3 -c 'import json; print(json.dumps({"agent": "inspector", "parts": [{"type": "text", "text": json.dumps(
+  {"instance": "10.0.0.9", "text": "冒烟:巡检接口契约", "source": "smoke", "ref": "SMOKE-1", "deadline_s": 60}, ensure_ascii=False)}]}))')
+out=$(curl "${IC[@]}" -o /dev/null -w 'code=%{http_code}' -d "$TRIG" "$IGW/session/$SID/prompt_async")
+check "发起巡检:prompt_async 立即返回 204"                        'has "code=204"'
+DONE=""
+for _ in $(seq 1 60); do
+  DONE=$(curl "${IC[@]}" "$IGW/session/$SID/message" | python3 -c 'import json,sys
+a = [m["info"] for m in json.load(sys.stdin) if m["info"]["role"] == "assistant"]
+print("DONE" if a and ((a[-1].get("time") or {}).get("completed") or a[-1].get("error")) else "")' 2>/dev/null)
+  [ "$DONE" = DONE ] && break; sleep 2
+done
+out=$DONE; check "轮询消息:120 秒内最后一条回复结束(完成或报错)"      'has DONE'
+out=$(curl "${IC[@]}" -X DELETE "$IGW/session/$SID")
+check "删会话:过滤层先落盘再删,返回 true"                         'has "true"'
+out=$(find "$NAS/inspect" -mindepth 2 -maxdepth 2 -type d -name '巡检_*')
+DIR=$(printf '%s\n' "$out" | head -1)
+check "NAS 的 inspect/<日期>/ 下恰好多出一个「巡检_…」子文件夹"     '[ -n "$DIR" ] && [ "$(printf "%s\n" "$out" | wc -l | tr -d " ")" = 1 ]'
+out=$(ls "$DIR" 2>&1; python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["schema"], d["session_id"])' "$DIR/report.json" 2>&1)
+check "子文件夹里有 report.md 与 report.json(inspect-report/v1,会话号对得上)"  'has "report.md" && has "inspect-report/v1 $SID"'
+docker rm -f smoke-in >/dev/null 2>&1
 
 echo "== 汇总: PASS $pass, FAIL $fail"
 [ $fail -eq 0 ]

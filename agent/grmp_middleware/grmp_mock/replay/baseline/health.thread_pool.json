@@ -1,0 +1,35 @@
+{
+  "script": "health.thread_pool",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "item",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "value",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "item": "enable_thread_pool",
+      "value": "off"
+    },
+    {
+      "item": "thread_pool_attr",
+      "value": "16, 2, (nobind)"
+    },
+    {
+      "item": "max_connections",
+      "value": "200"
+    }
+  ],
+  "row_count": 4,
+  "error": null
+}

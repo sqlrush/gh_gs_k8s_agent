@@ -61,7 +61,12 @@ _OTHER_SYMPTOM = re.compile(
 def relevant(query_text: str) -> bool:
     """所问现象与磁盘读写有关,或没有点名别的资源。"""
     text = query_text or ""
-    return bool(_IO_SYMPTOM.search(text)) or not _OTHER_SYMPTOM.search(text)
+    return io_named(text) or not _OTHER_SYMPTOM.search(text)
+
+
+def io_named(text: str) -> bool:
+    """原话明确点到了磁盘读写(不含「没点名别的资源」的兜底)。巡检画像只认点名的说法。"""
+    return bool(_IO_SYMPTOM.search(text or ""))
 
 
 def wait_class(row: Mapping[str, Any]) -> str:

@@ -1,0 +1,138 @@
+# 巡检(v1.7.0,《巡检部署说明》):现场的触发方经 Service inspect:4097 调会话接口,五步 —— 建会话、发起巡检、
+# 轮询结束、取结果、删会话。结论与证据由落盘守护进程写进 NAS 的 inspect/ 子目录(现场的扫描方只读这个目录)。
+#
+# 一个 Pod 里三个进程(docker/entrypoint.sh 巡检分支):
+#   opencode          只听 127.0.0.1:4096,不对外
+#   过滤层 inspectgw   0.0.0.0:4097,对外唯一入口:只放行五步用到的会话接口,HTTP Basic(opencode:<inspect-auth 的口令>)
+#   落盘守护进程       127.0.0.1:4093,不对外;/health 给探针,同时报 NAS 写入积压
+# 凭据仍在伴生容器 credproxy 里(与 runtime 相同):中间件令牌 grmp-token-inspect、模型 Key model-api、SM2 私钥 grmp-sm2。
+#
+# 要先建的两个 Secret(样例见 secret-inspect.example.yaml;用发版台发布时 inspect-auth 缺了会自动生成):
+#   inspect-auth          OPENCODE_SERVER_PASSWORD   触发方调接口用的口令
+#   grmp-token-inspect    GRMP_AUTH_TOKEN            巡检调中间件用的令牌(按现场现有做法申请)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inspect-config
+  namespace: gaussdb-agent
+data:
+  # 过滤层每小时清理一次早于这个天数的会话(先确认已落盘再删;NAS 上的结论永久保留,不受影响)
+  INSPECT_SESSION_RETAIN_DAYS: "7"
+  # 会话空闲后等几秒再判结束(收尾插件可能让智能体再写一轮)
+  INSPECT_ARCHIVE_SETTLE_S: "5"
+  # 全局同时在跑的巡检上限(同一实例始终只跑一个);超出的触发直接回「繁忙」(状态 busy,同样落盘)。
+  # 调大前先看 Pod 的 CPU、内存与中间件的承受能力;改完 rollout restart deploy/inspect 生效
+  INSPECT_MAX_CONCURRENT: "4"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inspect
+  namespace: gaussdb-agent
+  labels: {app: gaussdb-inspect, role: inspect}
+spec:
+  replicas: 1                                # 同一实例不并发由巡检编排的租约保证;多副本时租约文件不共享,不要改
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: gaussdb-inspect, role: inspect}
+  template:
+    metadata:
+      labels: {app: gaussdb-inspect, role: inspect}
+    spec:
+      # 停机时落盘守护进程要中止在跑的巡检、调兜底命令、写 NAS(每个最多约 75 秒),留足时间
+      terminationGracePeriodSeconds: 150
+      enableServiceLinks: false              # 与 runtime 相同:不把命名空间里别的 Service 注入成环境变量
+      automountServiceAccountToken: false    # 不调 k8s API
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, runAsNonRoot: true}
+      # NAS 的 inspect/ 子目录要预先建好、属主 1000:1000。没建时 kubelet 会以 root 建出它,本 Pod 写不进;
+      # 这里先探一下,写不进就把原因写进终止消息(kubectl describe pod 看得到),不让落盘守护进程带病起来
+      initContainers:
+        - name: check-nas
+          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+          imagePullPolicy: IfNotPresent
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          terminationMessagePolicy: FallbackToLogsOnError
+          command:
+            - sh
+            - -c
+            - |
+              if ! err=$(touch /nas/inspect/.inspect-probe 2>&1); then
+                echo "NAS 的 inspect/ 子目录不可写($(ls -ldn /nas/inspect | awk '{print "属主 "$3":"$4"、权限 "$1}'),本容器以 uid 1000 运行:$err。请管理员把它的属主改成 1000:1000、权限 755" >&2
+                exit 1
+              fi
+              rm -f /nas/inspect/.inspect-probe
+              echo "NAS 的 inspect/ 子目录可写"
+          volumeMounts:
+            - {name: nas, mountPath: /nas/inspect, subPath: inspect}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+      containers:
+        - name: inspect
+          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+          imagePullPolicy: IfNotPresent
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          ports: [{containerPort: 4097, name: http}]        # 只有过滤层对外;opencode 4096 只听 127.0.0.1
+          env:
+            - {name: GSDB_USER_ID, value: inspect}
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            # optional:没建 Secret 时容器照样起来,由入口脚本说清「没有口令不启动」(比 CreateContainerConfigError 好查)
+            - {name: OPENCODE_SERVER_PASSWORD, valueFrom: {secretKeyRef: {name: inspect-auth, key: OPENCODE_SERVER_PASSWORD, optional: true}}}
+            - {name: MODEL_PROXY_URL, value: "http://127.0.0.1:4099/model"}
+            - {name: GRMP_PROXY_SOCKET, value: /run/credproxy/credproxy.sock}
+          envFrom:
+            - configMapRef: {name: agent-config}
+            - configMapRef: {name: inspect-config}
+          volumeMounts:
+            - {name: nas, mountPath: /nas/inspect, subPath: inspect}   # 只挂 inspect/:不挂个人目录、不挂知识库
+            - {name: state, mountPath: /var/lib/gsdb}                   # 巡检工作目录、opencode 的库、待补发区:Pod 私有
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: credsock, mountPath: /run/credproxy, readOnly: true}
+          # 落盘守护进程的 /health:本机 opencode 正常才回 200;它本身只听 127.0.0.1,不要口令
+          readinessProbe:
+            exec: {command: ["curl", "-fsS", "-m", "3", "http://127.0.0.1:4093/health"]}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec: {command: ["curl", "-fsS", "-m", "3", "http://127.0.0.1:4093/health"]}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "2", memory: 2Gi}
+        - name: credproxy
+          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-u", "/opt/agent/podctl.py", "serve-credproxy"]
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          env:
+            - {name: GSDB_USER_ID, value: inspect}
+            # optional:令牌还没申请到时巡检照样起来(取不到数,结论里会写明),发布不被卡住
+            - {name: GRMP_AUTH_TOKEN, valueFrom: {secretKeyRef: {name: grmp-token-inspect, key: GRMP_AUTH_TOKEN, optional: true}}}
+            - {name: MODEL_API_KEY, valueFrom: {secretKeyRef: {name: model-api, key: MODEL_API_KEY}}}
+            - {name: GRMP_SM2_PRIVATE_KEY, valueFrom: {secretKeyRef: {name: grmp-sm2, key: GRMP_SM2_PRIVATE_KEY, optional: true}}}
+          envFrom:
+            - configMapRef: {name: agent-config}
+          volumeMounts:
+            - {name: credsock, mountPath: /run/credproxy}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+      volumes:
+        - {name: nas, persistentVolumeClaim: {claimName: nas}}
+        - {name: state, emptyDir: {sizeLimit: 10Gi}}      # 不写 medium:用节点磁盘;NAS 写不进时待补发区也在这里
+        - {name: data, emptyDir: {sizeLimit: 2Gi}}
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
+        - {name: credsock, emptyDir: {sizeLimit: 1Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inspect
+  namespace: gaussdb-agent
+  labels: {app: gaussdb-inspect, role: inspect}
+spec:
+  selector: {app: gaussdb-inspect, role: inspect}
+  ports: [{port: 4097, targetPort: 4097, name: http}]

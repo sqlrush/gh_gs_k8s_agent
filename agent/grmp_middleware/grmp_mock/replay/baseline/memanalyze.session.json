@@ -1,0 +1,55 @@
+{
+  "script": "memanalyze.session",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "sessid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "init_mem",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "used_mem",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "peak_mem",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sessid": "1796700575.281471440705184",
+      "init_mem": "7",
+      "used_mem": "14",
+      "peak_mem": "18"
+    },
+    {
+      "sessid": "1796700589.281468805633696",
+      "init_mem": "7",
+      "used_mem": "10",
+      "peak_mem": "10"
+    },
+    {
+      "sessid": "1796700598.281470450849440",
+      "init_mem": "7",
+      "used_mem": "10",
+      "peak_mem": "10"
+    }
+  ],
+  "row_count": 4,
+  "error": null
+}

@@ -1,0 +1,21 @@
+# 管控 API:GaussDB 查询自动创建 SQL 异常阻断补丁配置。只读,接口用于查询自动阻断功能的状态,请求字段用于指定查询范围。
+# 出处:GaussDB-25.1.32 API 参考 §4.11.8「查询自动创建 SQL 异常阻断补丁配置」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/config-abort-patch)
+name: api.gaussdb.sql_patch.auto_abort_config
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/config-abort-patch
+readonly: true
+core: false
+category: 性能与慢SQL
+title: 查询自动创建 SQL 异常阻断补丁配置
+purpose: 核对自动异常阻断功能状态和策略,解释异常 SQL 为何被阻断。
+source: GaussDB-25.1.32 API 参考 §4.11.8
+description: 仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [auto_create_abort_patch_state, auto_patch_strategies]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-25.1.32]

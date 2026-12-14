@@ -44,7 +44,7 @@ def test_shared_modules_only_depend_on_shared():
 @pytest.mark.parametrize("package", sorted(M.PACKAGES))
 def test_skill_dependencies_stay_inside_package(package):
     mods = deps.common_modules(AGENT)
-    allowed = _mods_of(("shared", package))
+    allowed = _mods_of(M.PACKAGES[package]["common"])
     bad = {}
     for skill in M.PACKAGES[package]["skills"]:
         extra = deps.skill_closure(AGENT, skill, mods) - allowed
@@ -147,7 +147,7 @@ def test_python_deps_match_dockerfile_and_requirements():
             continue
         name = "psycopg2-binary" if m.group(1) == "psycopg2" else m.group(1)
         assert name in M.PY_DEPS and M.PY_DEPS[name][0] == m.group(2), line
-        assert set(M.PY_DEPS[name][2]) == set(M.PACKAGES), "requirements.txt 里的依赖两个包都要:%s" % name
+        assert set(M.PY_DEPS[name][2]) == set(M.PACKAGES), "requirements.txt 里的依赖各包都要:%s" % name
 
 
 def test_system_deps_match_dockerfile():

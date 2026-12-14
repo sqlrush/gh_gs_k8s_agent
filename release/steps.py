@@ -29,6 +29,17 @@ CLUSTER_SECRETS = {
     "grmp_sm2": ("grmp-sm2", "GRMP_SM2_PRIVATE_KEY", False, False),
     "sandbox_control": ("sandbox-control", "KEY", False, True),
 }
+# 每次发布都核对的 Secret(首次部署与升级都做):(Secret, 键, 缺了怎么办)。
+#   generate  缺了由发版台随机生成(值不显示;巡检接口的口令,触发方从 Secret 里取,见《巡检部署说明》)
+#   warn      缺了只提醒:对应的 Pod 照样起来(清单里是 optional),但功能不全
+ENSURED_SECRETS = (
+    ("inspect-auth", "OPENCODE_SERVER_PASSWORD", "generate"),
+    ("grmp-token-inspect", "GRMP_AUTH_TOKEN", "warn"),
+)
+# 发版台要读集群现值的 ConfigMap(升级时保留现场改过的值,只补新键)
+CLUSTER_CONFIGMAPS = ("agent-config", "gateway-config", "agent-roles", "inspect-config")
+# 知识库标准包安装 Job:按标签与名字前缀认(不按位置 —— 清单里不止它一个 Job 时 jobs[0] 会认错)
+KBSTD_LABEL, KBSTD_PREFIX = "gaussdb-kbstd", "kbstd-install-"
 
 
 @dataclass
@@ -181,7 +192,7 @@ def _extract_k8s(pkg: package.Package, dest: pathlib.Path) -> pathlib.Path:
 
 def _cluster_state(kube: Kube) -> tuple:
     cms = {}
-    for n in ("agent-config", "gateway-config", "agent-roles"):
+    for n in CLUSTER_CONFIGMAPS:
         d = kube.get("configmap", n)
         if d is not None:
             cms[n] = {k: str(v) for k, v in (d.get("data") or {}).items()}
@@ -217,10 +228,13 @@ def step_config(ctx: Ctx) -> None:
     for c in out.changes:
         s = c.show()
         ctx.log("%s %s:%s → %s(%s)" % (s["obj"], s["key"], s["old"] if s["old"] is not None else "(无)", s["new"], s["why"]))
-    if out.problems:
-        ctx.sub(2, "failed", "%d 项" % len(out.problems))
-        raise StepFailed(";".join(out.problems))
-    ctx.sub(2, "done", "齐全")
+    for w in out.warnings:
+        ctx.log("提醒:" + w, "w")
+    problems = out.problems + missing_images(out.docs, pins)
+    if problems:
+        ctx.sub(2, "failed", "%d 项" % len(problems))
+        raise StepFailed(";".join(problems))
+    ctx.sub(2, "done", "齐全" + ("(%d 条提醒)" % len(out.warnings) if out.warnings else ""))
     run_dir = _run_dir(ctx)
     (run_dir / "rendered.yaml").write_text(out.yaml(), encoding="utf-8")
     pool_file = ""
@@ -247,6 +261,15 @@ def step_config(ctx: Ctx) -> None:
 
 
 RUNTIME = "gaussdb-agent-runtime"
+
+
+def missing_images(docs: List[dict], pins: Dict[str, str]) -> List[str]:
+    """清单要用、包里却没有的镜像(按清单现算,不写死镜像名)。只在推进内网仓库时核对:pins 是包里各镜像的 digest;
+    预载模式没有 digest 可对,跳过。漏了的话对应的 Deployment 卡在拉镜像,要到「网关滚动更新」等满 300 秒才发现。"""
+    if not pins:
+        return []
+    lost = [r for r in render.image_repos(docs) if r not in pins]
+    return ["清单要用的镜像包里没有:%s(打包时 scripts/images.sh 漏了它?)" % "、".join(lost)] if lost else []
 
 
 def render_runtime_image(cfg: Dict[str, Any], tag: str, digest: str = "") -> str:
@@ -386,6 +409,18 @@ def write_cluster_secrets(svc: Services, ctx: Ctx) -> None:
         ctx.log("已写入 Secret %s(%s;值不显示)" % (sec, "、".join(sorted(data))))
 
 
+def ensure_secrets(kube: Kube, ctx: Ctx) -> None:
+    """ENSURED_SECRETS:缺了的按约定生成或提醒。已有的一律不动(值由现场管)。"""
+    for sec, key, how in ENSURED_SECRETS:
+        if kube.get("secret", sec) is not None:
+            continue
+        if how == "generate":
+            kube.apply_secret(sec, {key: _secrets.token_hex(24)})
+            ctx.log("集群里没有 Secret %s:已随机生成 %s(值不显示;取用方法见《巡检部署说明》)" % (sec, key), "w")
+        else:
+            ctx.log("集群里没有 Secret %s(%s):相关 Pod 照样起来,但功能不全;按《巡检部署说明》建好后重启它" % (sec, key), "w")
+
+
 def step_gateway(ctx: Ctx) -> None:
     svc = _svc(ctx)
     kube = svc.kube
@@ -395,6 +430,7 @@ def step_gateway(ctx: Ctx) -> None:
             ns = [d for d in docs if d["kind"] == "Namespace"]
             kube.apply(yaml.safe_dump_all(ns, allow_unicode=True))
         write_cluster_secrets(svc, ctx)
+    ensure_secrets(kube, ctx)
     ctx.sub(0, "running")
     kube.apply(yaml.safe_dump_all([d for d in docs if d["kind"] != "Namespace"], allow_unicode=True, sort_keys=False))
     ctx.sub(0, "done", "%d 个对象" % len(docs))
@@ -483,17 +519,27 @@ def step_kbimport(ctx: Ctx) -> None:
     ctx.log("已删除旧的导入容器(role=kb-import)")
 
 
+def kbstd_job(docs: List[dict]) -> dict:
+    """渲染结果里的知识库标准包安装 Job:标签 app=gaussdb-kbstd、名字 kbstd-install-*,有且只有一个。"""
+    found = [d for d in docs if d.get("kind") == "Job"
+             and ((d.get("metadata") or {}).get("labels") or {}).get("app") == KBSTD_LABEL
+             and str((d.get("metadata") or {}).get("name") or "").startswith(KBSTD_PREFIX)]
+    if not found:
+        raise StepFailed("目标版本的清单里没有知识库标准包安装 Job(%s*,标签 app=%s)" % (KBSTD_PREFIX, KBSTD_LABEL))
+    if len(found) > 1:
+        raise StepFailed("目标版本的清单里有 %d 个知识库标准包安装 Job:%s" % (len(found), "、".join(d["metadata"]["name"] for d in found)))
+    return found[0]
+
+
 def step_kbstd(ctx: Ctx) -> None:
     kube = _svc(ctx).kube
-    jobs = [d for d in _docs(ctx.shared()["rendered"]) if d.get("kind") == "Job"]
-    if not jobs:
-        raise StepFailed("目标版本的清单里没有知识库标准包安装 Job")
-    name = jobs[0]["metadata"]["name"]
+    job = kbstd_job(_docs(ctx.shared()["rendered"]))
+    name = job["metadata"]["name"]
     have = kube.get("job", name)
-    if have is not None and job_images(have) != job_images(jobs[0]):
+    if have is not None and job_images(have) != job_images(job):
         kube.delete("job", name)                    # Job 模板改不了:同名旧的(上次同一版本、或手工 apply 的)删掉重跑
         ctx.log("Job %s 已存在但镜像不同,删掉重跑(内容相同的安装会跳过)" % name, "w")
-    kube.apply(yaml.safe_dump_all(jobs, allow_unicode=True, sort_keys=False))
+    kube.apply(yaml.safe_dump_all([job], allow_unicode=True, sort_keys=False))
     ctx.sub(0, "done", name)
     ctx.sub(1, "running")
     res = kube.run(["wait", "--for=condition=complete", "job/" + name, "--timeout=900s"], timeout=960, check=False)
@@ -506,7 +552,7 @@ def step_kbstd(ctx: Ctx) -> None:
         ctx.log(line)
     if not verdict:
         raise StepFailed("Job %s 完成了,但日志里没有 [installed] / [skipped]" % name)
-    for j in kube.list("jobs", "app=gaussdb-kbstd"):
+    for j in kube.list("jobs", "app=" + KBSTD_LABEL):
         old = j["metadata"]["name"]
         if old != name:
             kube.delete("job", old)

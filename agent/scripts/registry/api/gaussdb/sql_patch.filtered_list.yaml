@@ -1,0 +1,29 @@
+# 管控 API:GaussDB 查询 SQL PATCH 列表。只读,接口用于查询已经创建的SQL PATCH信息,请求字段用于指定查询范围。
+# 出处:GaussDB-25.1.32 API 参考 §4.11.4「查询 SQL PATCH 列表」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/list-sql-patch)
+name: api.gaussdb.sql_patch.filtered_list
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/list-sql-patch
+readonly: true
+core: false
+category: 性能与慢SQL
+title: 查询 SQL PATCH 列表
+purpose: 按补丁类型或状态检查已创建的 SQL PATCH,定位异常阻断或 SQL 行为变化。
+source: GaussDB-25.1.32 API 参考 §4.11.4
+description: 仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: offset, type: STRING, in: body, description: "索引位置,偏移量"}
+  - {key: limit, type: STRING, in: body, description: "查询记录数"}
+  - {key: sql_id, type: STRING, in: body, required: false, description: "筛选参数:SQL ID/SQL HASH对应的值"}
+  - {key: patch_name, type: STRING, in: body, required: false, description: "筛选参数:Patch 名称"}
+  - {key: enabled, type: BOOLEAN, in: body, required: false, description: "筛选参数:是否生效"}
+  - {key: abort_patch, type: BOOLEAN, in: body, required: false, description: "筛选参数:是否为Abort Patch"}
+  - {key: patch_status, type: STRING, in: body, required: false, description: "筛选参数: Patch创建的方式"}
+  - {key: database_name, type: STRING, in: body, required: false, description: "筛选参数:数据库名称"}
+response:
+  keep: [total, sql_patch_infos]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-25.1.32]

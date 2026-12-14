@@ -1,0 +1,53 @@
+{
+  "script": "vacuum.freeze_age",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "datname",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "freeze_age",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "max_age",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "freeze_table_age",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "datname": "omm",
+      "freeze_age": "2337",
+      "max_age": "4000000000",
+      "freeze_table_age": "4000000000"
+    },
+    {
+      "datname": "coredb",
+      "freeze_age": "2337",
+      "max_age": "4000000000",
+      "freeze_table_age": "4000000000"
+    },
+    {
+      "datname": "template1",
+      "freeze_age": "1982",
+      "max_age": "4000000000",
+      "freeze_table_age": "4000000000"
+    }
+  ],
+  "row_count": 4,
+  "error": null
+}

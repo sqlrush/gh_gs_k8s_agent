@@ -1,0 +1,43 @@
+{
+  "script": "explain.active_pid",
+  "database_type": "postgres",
+  "params_used": {
+    "sql_id": "3477695539"
+  },
+  "columns": [
+    {
+      "name": "pid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "unique_sql_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query_start",
+      "type_oid": 1184,
+      "type_name": "timestamptz",
+      "py_type": "datetime"
+    }
+  ],
+  "sample_rows": [
+    {
+      "pid": "281470450849440",
+      "unique_sql_id": "3477695539",
+      "query": "SELECT count(*) FROM app.orders a JOIN app.orders b ON a.id = b.id WHERE (CASE WHEN a.id = 150000 THEN pg_sleep(1800)::text ELSE a.payload END) IS NOT NULL",
+      "query_start": "2026-12-08 11:29:58.526730+08:00"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

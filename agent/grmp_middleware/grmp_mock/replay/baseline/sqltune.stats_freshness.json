@@ -1,0 +1,92 @@
+{
+  "script": "sqltune.stats_freshness",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "names": "'orders','customers','order_hist'"
+  },
+  "columns": [
+    {
+      "name": "schemaname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "relname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "n_live_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_dead_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "last_analyze",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_autoanalyze",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "analyze_count",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "autoanalyze_count",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schemaname": "app",
+      "relname": "order_hist",
+      "n_live_tup": "60000",
+      "n_dead_tup": "0",
+      "last_analyze": "2026-12-08 11:29:40",
+      "last_autoanalyze": "never",
+      "analyze_count": "1",
+      "autoanalyze_count": "0"
+    },
+    {
+      "schemaname": "app",
+      "relname": "customers",
+      "n_live_tup": "5000",
+      "n_dead_tup": "0",
+      "last_analyze": "2026-12-08 11:29:40",
+      "last_autoanalyze": "never",
+      "analyze_count": "1",
+      "autoanalyze_count": "0"
+    },
+    {
+      "schemaname": "app",
+      "relname": "orders",
+      "n_live_tup": "200000",
+      "n_dead_tup": "87",
+      "last_analyze": "2026-12-08 11:29:40",
+      "last_autoanalyze": "never",
+      "analyze_count": "1",
+      "autoanalyze_count": "0"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

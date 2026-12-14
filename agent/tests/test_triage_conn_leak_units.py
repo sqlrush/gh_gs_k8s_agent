@@ -11,6 +11,7 @@
      证据门不退回),P0 处置写「请 X 的负责人修复连接泄漏」;不成立时标题与处置一字不改。
 """
 import re
+import types
 
 import pytest
 
@@ -24,8 +25,9 @@ def _row(app="app-a", state="idle", n=300, oldest=7200, newest=20, idle=7000):
             "conn_cnt": n, "max_xact_sec": 0, "oldest_conn_sec": oldest, "newest_conn_sec": newest, "max_idle_sec": idle}
 
 
-def _idle(rows, limit="500"):
-    facts = conn_mix.evidence(rows, limit)
+def _idle(rows, limit=None):
+    """limit 缺省取此刻客户端连接数(使用率 100%):空闲连接大户只在逼近上限时才记(见 test_triage_conn_near_limit_units)。"""
+    facts = conn_mix.evidence(rows, limit or str(sum(r["conn_cnt"] for r in rows)))
     return next(f for f in facts if f["source"] == conn_mix.IDLE_SOURCE)
 
 
@@ -75,7 +77,7 @@ def test_boundaries_are_inclusive_where_the_rule_says_so():
 
 def test_old_whitelist_without_time_columns_keeps_the_original_wording():
     rows = [{k: v for k, v in _row(n=200).items() if not k.endswith("_conn_sec") and k != "max_idle_sec"}]
-    fact = _idle(rows, "400")
+    fact = _idle(rows, "240")
     assert _old_wording(fact) and fact["summary"].endswith("导致连接数逼近上限") and "已连" not in fact["summary"]
     for missing in ("idle_oldest_sec", "idle_newest_sec", "max_idle_sec"):
         assert not conn_mix.suspected_leak({**_g(), missing: None})
@@ -93,6 +95,7 @@ from common.triage import pack, running_sql, summary  # noqa: E402
 from common.triage.candidates import action_candidates  # noqa: E402
 
 CONN_Q = "连接数快到上限了，是谁占的？"
+NEAR_LIMIT_ENV = types.SimpleNamespace(param_layer={"max_connections": "400"})   # 两个用例都是 400 个连接,使用率 100%
 
 
 class _Runner:
@@ -105,7 +108,8 @@ class _Runner:
 
 def _template(tmp_path, monkeypatch, rows):
     monkeypatch.setattr(running_sql, "SAMPLE_INTERVAL_S", 0.0)
-    result = pack.collect_triage(_Runner(rows), query_text=CONN_Q, kb_dir=tmp_path / "none", detail_dir=tmp_path)
+    result = pack.collect_triage(_Runner(rows), query_text=CONN_Q, env_profile=NEAR_LIMIT_ENV, kb_dir=tmp_path / "none",
+                                 detail_dir=tmp_path)
     item = next(ev for ev in result.evidence if ev.source == conn_mix.IDLE_SOURCE)
     cause = next(c for c in result.candidate_causes if c["candidate_id"] == item.id)
     fix = next(c for c in action_candidates(result) if c["candidate_id"] == "A-%s-APP" % item.id)["action"]

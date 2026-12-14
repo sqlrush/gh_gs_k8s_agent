@@ -1,0 +1,83 @@
+{
+  "script": "sqlreview.indexes",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "schema": "app"
+  },
+  "columns": [
+    {
+      "name": "schema",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "columns",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "is_unique",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "is_primary",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "scans",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema": "app",
+      "table": "accounts",
+      "name": "accounts_pkey",
+      "columns": "id",
+      "is_unique": "1",
+      "is_primary": "1",
+      "scans": "126"
+    },
+    {
+      "schema": "app",
+      "table": "churn",
+      "name": "churn_pkey",
+      "columns": "id",
+      "is_unique": "1",
+      "is_primary": "1",
+      "scans": "0"
+    },
+    {
+      "schema": "app",
+      "table": "customers",
+      "name": "customers_pkey",
+      "columns": "id",
+      "is_unique": "1",
+      "is_primary": "1",
+      "scans": "260"
+    }
+  ],
+  "row_count": 11,
+  "error": null
+}

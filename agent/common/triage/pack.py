@@ -7,7 +7,7 @@ import pathlib
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .. import action_risk, config as gconfig, histchain
 from .. import timeline as tl
@@ -22,12 +22,17 @@ from . import changes as tchanges
 from . import compound as tcompound
 from . import dispatch as tdispatch
 from . import replication as trepl
+from . import recurring as trecur
+from . import running_mem as trmem
 from . import running_sql as trunning
+from . import window_sql as twsql
 from . import runtime_plan as truntime
 from . import conn_mix as tconn
 from . import cpu_rank as tcpu
 from . import session_mix as tmix
 from . import stats_skew as tstats
+from . import switches as tswitch
+from . import kb_terms as tkb
 from . import parse_time as tparse
 from . import sql_delta as tsql
 from . import time_model as tmodel
@@ -37,6 +42,13 @@ from . import winsnap as twinsnap
 from . import vacuum_root as tvacuum
 from . import obs_clock
 from .lock_chain import LockChainSummary, analyze_lock_chain, lock_evidence_fields
+
+if TYPE_CHECKING:
+    from ..inspect.profile import Profile
+
+# 1.7.0 拆到 kb_terms.py,旧的私有名留着(单测与其他模块按这些名字引用)
+_kb_hits_from_result = tkb.hits_from_result
+_extract_triage_kb_features = tkb.extract_features
 
 ENV_TRIAGE_CONCURRENCY = "GSDB_TRIAGE_CONCURRENCY"
 DEFAULT_CONCURRENCY = 3
@@ -113,10 +125,16 @@ class TriagePack:
     detail_file: str = ""
     query_text: str = ""
     compound: tcompound.CompoundAssessment = field(default_factory=tcompound.CompoundAssessment)
+    topics: Optional[frozenset] = None    # 现象画像主题(v1.7.0 巡检,switches.py);None = 开关照旧读原话
+
+    @property
+    def switches(self) -> tswitch.Switches:
+        return tswitch.resolve(self.query_text, self.topics)
 
     @property
     def candidate_causes(self) -> List[Dict[str, Any]]:
-        return candidate_causes(self.evidence, query_text=self.query_text, eval_window=self.eval_window)
+        return candidate_causes(self.evidence, query_text=self.query_text, eval_window=self.eval_window,
+                                topics=self.topics)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -142,6 +160,7 @@ class TriagePack:
             "skipped_items": list(self.skipped_items),
             "stale_findings": list(self.stale_findings),
             "detail_file": self.detail_file,
+            **({"topics": sorted(self.topics)} if self.topics is not None else {}),
         }
 
 
@@ -154,25 +173,6 @@ def triage_concurrency(env: Optional[Mapping[str, str]] = None) -> int:
     except ValueError:
         return DEFAULT_CONCURRENCY
     return max(1, min(val, MAX_CONCURRENCY))
-
-
-def _kb_hits_from_result(res: kbquery.QueryResult, kb_dir=None) -> Dict[str, List[Dict[str, Any]]]:
-    out: Dict[str, List[Dict[str, Any]]] = {"precedents": [], "rules": [], "runbooks": [], "defects": [], "docs": []}
-    if not res.status.attached or not res.items:
-        return out
-    item = res.items[0]
-    out["precedents"] = [case_action_material(c) for c in item.cases[:3]]
-    for cl in item.clauses:
-        out["rules"].append({"id": cl.short_id, "title": cl.title, "score": cl.score,
-                             **kb_action_conditions(cl), **kbquery.rule_metadata(cl)})
-    for r in item.typed:
-        if r.kind == "runbook":
-            out["runbooks"].append({"id": r.short_id, "title": r.title, "score": r.score, **runbook_action_material(r, kb_dir)})
-        elif r.kind == "defect":
-            out["defects"].append({"id": r.short_id, "title": r.title, "verdict": r.meta.get("_applies", ""), "score": r.score})
-        elif r.kind == "product":
-            out["docs"].append({"id": r.short_id, "title": r.title, "score": r.score})
-    return out
 
 
 def _persist_detail(instance_key: str, pack_id: str, payload: Dict[str, Any], detail_dir: Optional[pathlib.Path]) -> str:
@@ -236,7 +236,7 @@ def _add_sql_and_change_evidence(add, tm: tmodel.TimeModelSummary, sqls: Sequenc
             add("triage.sql_delta", "sql", "语句 %s：故障窗口与基线的累计耗时 %.1f / %.1f ms，调用 %d / %d 次，单次 %.1f ms / %s；累计增加 %.1f ms，占榜内正增量 %.1f%%%s" %
                 (top.sql_id, top.cur_db_ms, top.base_db_ms, top.cur_calls, top.base_calls, top.cur_avg_ms,
                  ("%.1f ms" % top.base_avg_ms) if top.base_calls else "无调用", top.delta_db_ms, top.delta_share_pct,
-                 _window_cpu_text(top)),
+                 _window_cpu_text(top) + trecur.note(top)),
                 metric=metric or "sql_window_total_ms", value=top.cur_db_ms, baseline=top.base_db_ms,
                 contribution_pct=top.delta_share_pct, objects=(top.sql_id, *_extract_sql_objects(top.query_sample)))
     if chg and (chg.has_changes or any(src.startswith("change.") for src in chg.measured_sources)
@@ -271,8 +271,11 @@ def _build_evidence(
         tmodel.add_statement_timeout(add, env_profile)
     _add_sql_and_change_evidence(add, tm, sqls, chg, window=window)
     # 排在已有证据之后:没有长语句的现场,原有证据编号不变。
-    for fields in running:
-        add(trunning.SOURCE, "sql", **fields)
+    for fields in running:   # 按会话内存认的长语句(running_mem)自带来源与类别
+        if "source" in fields:
+            add(**fields)
+        else:
+            add(trunning.SOURCE, "sql", **fields)
     for fields in (*running_plans, *replication, *cpu_sessions, *cpu_contrast, *extra):
         add(**fields)
     return tuple(items)
@@ -407,71 +410,6 @@ def _run_triage_tasks(
     return {k: v for k, v in raw_out.items() if v is not None}, skipped
 
 
-def _lock_kb_features(locks: LockChainSummary) -> Tuple[List[str], List[str]]:
-    signals = ["锁阻塞"] if locks.root_sessions or locks.has_cycle else []
-    objects = []
-    if locks.has_cycle:
-        signals.append("死锁")
-    for root in locks.root_sessions[:2]:
-        state = str(root.get("state") or "").strip().lower()
-        if state:
-            signals.append(state)
-            if state == "idle in transaction":
-                signals.append("空闲事务")
-            elif state == "active":
-                signals.append("活跃事务")
-        app = str(root.get("app_name") or "").strip()
-        if app and app != "-":
-            objects.append(app)
-        objects.extend(_extract_sql_objects(str(root.get("query") or "")))
-    return list(dict.fromkeys(signals)), list(dict.fromkeys(objects))
-
-
-def _extract_triage_kb_features(
-    tm: tmodel.TimeModelSummary,
-    locks: LockChainSummary,
-    sqls: Sequence[tsql.SqlDeltaItem],
-    chg: Optional[tchanges.ChangesReport],
-) -> Dict[str, Any]:
-    """从首诊实测证据抽取结构化特征(主等待类、阻塞链、根会话状态、涉及对象、等待事件)。"""
-    signals, objects = _lock_kb_features(locks)
-    wait_events: List[str] = []
-
-    def _add(dst: List[str], val: str) -> None:
-        v = str(val or "").strip()
-        if v and v not in dst:
-            dst.append(v)
-
-    dom = tm.dominant_wait_class if tm.dominant_wait_class and tm.dominant_wait_class != "OTHER" else ""
-    onset = tm.onset_shape if tm.onset_shape and tm.onset_shape != "unknown" else ""
-
-    for ev in tm.top_events[:3]:
-        ev_name = str(ev.get("event") or "").strip()
-        if ev_name and not ev_name.startswith("Lock/realtime"):
-            _add(wait_events, ev_name)
-
-    biz_sqls = [s for s in sqls if not s.is_maintenance]
-    for s in biz_sqls[:2]:
-        if s.plan_drifted:
-            _add(signals, "计划跳变")
-        for obj in _extract_sql_objects(s.query_sample):
-            _add(objects, obj)
-
-    if chg and chg.ddl_items:
-        for row in chg.ddl_items[:3]:
-            obj = ".".join(p for p in (row.get("schema_name"), row.get("object_name")) if p)
-            if obj and not obj.lower().startswith(_SYS_OBJ_PREFIXES):
-                _add(objects, obj)
-
-    return {
-        "dominant_wait_class": dom,
-        "onset_shape": onset,
-        "signals": tuple(signals),
-        "wait_events": tuple(wait_events),
-        "objects": tuple(objects),
-    }
-
-
 def _build_triage_tasks(
     runner: Any,
     *,
@@ -484,7 +422,9 @@ def _build_triage_tasks(
     end_time: str,
     memory: bool = False,
     standby: bool = False,
+    switches: Optional[tswitch.Switches] = None,
 ) -> Tuple[Dict[str, Callable[[], Any]], bool]:
+    sw = switches if switches is not None else tswitch.from_text(query_text)
     has_snap = begin_snap is not None and end_snap is not None and int(begin_snap) < int(end_snap)
     tasks: Dict[str, Callable[[], Any]] = {
         "lockwait.chain": lambda: safe_run(runner, "lockwait.chain"),
@@ -495,13 +435,13 @@ def _build_triage_tasks(
         "change.recent_ddl": lambda: safe_run(runner, "change.recent_ddl", {"hours": 24, "limit": 30}),
         "change.recent_stats": lambda: safe_run(runner, "change.recent_stats", {"hours": 24, "limit": 30}),
     }
-    if tcpu.relevant(query_text):
+    if sw.cpu:
         tasks[tcpu.TASK] = tcpu.task(runner)
         if not has_snap and not begin_time:    # 问此刻 CPU:最近两个快照区间的解析 / 计划耗时占比(v1.6.2)
             tasks[tparse.SOURCE] = lambda: tparse.observe(runner)
-    if tconn.relevant(query_text):    # 问连接数:按应用 / 状态的连接构成(含空闲连接)
+    if sw.conn:    # 问连接数:按应用 / 状态的连接构成(含空闲连接)
         tasks[tconn.SCRIPT] = tconn.task(runner)
-    if not has_snap and not begin_time and tstats.relevant(query_text):   # 问此刻变慢 / 计划 / 上线后:统计严重失真的大表
+    if not has_snap and not begin_time and sw.stats:   # 问此刻变慢 / 计划 / 上线后:统计严重失真的大表
         tasks[tstats.SCRIPT] = tstats.task(runner)
     if has_snap:
         tasks["change.config_diff"] = lambda: safe_run(
@@ -518,8 +458,10 @@ def _build_triage_tasks(
             )
             # 主瓶颈按相对基线的增量判、IO 事件两段的次数与单次耗时(wait_event_delta)
             tasks.update(twed.tasks(runner, (int(begin_snap), int(end_snap)), (int(base_begin_snap), int(base_end_snap))))
+    if begin_time and end_time and "diag.sql_baseline_compare" not in tasks:
+        tasks.update(twsql.tasks(runner, begin_time, end_time))   # 凑不出对比快照对:按语句的分钟级活跃会话
     if begin_time and end_time:
-        if history.LOCK_QUESTION.search(query_text):
+        if sw.lock:
             begin, end = (str(v) + ":00" if len(str(v)) == 16 else str(v) for v in (begin_time, end_time))
             tasks["historical_locks"] = lambda: histchain.collect(runner, begin, end)
         tasks.update({} if has_snap else assessment.history_tasks(runner, standby=standby))
@@ -554,12 +496,12 @@ def _change_report_and_stale(raw, skipped, db_timezone):
     return report, tuple(stale)
 
 
-def _enrich_kb(initial, features, query_text, env_profile, kb_dir, deadline, skipped):
+def _enrich_kb(initial, features, query_text, env_profile, kb_dir, deadline, skipped, kb_terms=None):
     result = initial
     if (any(features.values()) or result is None) and (kb_dir is None or pathlib.Path(kb_dir).is_dir()):
         context = (kbenv.EnvQueryContext.from_env_profile(env_profile, **features) if env_profile is not None
                    else kbenv.EnvQueryContext(**features))
-        text = (query_text or "").strip() or " ".join(features["signals"]) or "数据库 性能 慢 阻塞"
+        text = tkb.kb_text(query_text, features, kb_terms)
         enriched, errors = _run_triage_tasks(
             {"kb": lambda: kbquery.search_with_env(text, context, kb_dir=kb_dir, purpose="triage", free_text=True)},
             workers=1, timeout_s=max(0.0, deadline - time.monotonic()),
@@ -600,6 +542,7 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
         return result.rows if isinstance(result, SafeResult) and result.ok else ()
 
     db_tz = str(getattr(getattr(env_profile, "version_layer", None), "db_timezone", "") or "")
+    sw = request.switches
     raw = assessment.drop_standby_coverage(raw)     # 调了才知道是备库:观测覆盖度的报错不算降级
     changes, stale = _change_report_and_stale(raw, skipped, db_tz)
     chain, pairs = rows("lockwait.chain"), rows("lockwait.pairs")
@@ -619,30 +562,35 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
     if sessions is not None:
         model, root_share = _realtime_lock_model(locks, model, sessions)
         # 只在问此刻现象、且没点名别的资源时跟采,其余问题不多调中间件。
-        question = request.query_text
-        current = not historical_question(question) and not fact_question(question)
-        io_question = trunning.relevant(question) and current
+        current = request.current()
+        io_question = sw.io and current
         resample = lambda: _sample_sessions(runner, deadline, skipped)  # noqa: E731
-        if io_question:
-            running = trunning.observe(sessions, resample, deadline=deadline)
-        if tcpu.relevant(question) and current:   # 问 CPU:此刻在 CPU 上的会话归属(cpu_rank)
+        if io_question:   # 动态内存冲高时长语句按所在会话占的内存认(running_mem),否则照旧按读盘认
+            mem_facts, mem_notes = trmem.observe(runner, sessions, deadline=deadline)
+            skipped.extend(mem_notes)
+            running = mem_facts if mem_facts is not None else trunning.observe(sessions, resample, deadline=deadline)
+        if sw.cpu and current:   # 问 CPU:此刻在 CPU 上的会话归属(cpu_rank)
             series = [sessions] if io_question else tcpu.sample_series(sessions, resample, deadline=deadline)
-        elif tcpu.slow_question(question) and current:   # 「变慢」:只用首轮那次采样,不为它补采(v1.6.2)
+        elif sw.slow and current:   # 「变慢」:只用首轮那次采样,不为它补采(v1.6.2)
             series = [sessions]
     cpu_sessions = tcpu.session_evidence(series, exclude=tmix.cohort_filter(series))
     mix = _session_mix(runner, raw, rows, series or ([sessions] if sessions is not None else []), env_profile,
                        deadline, skipped)
-    plans = (truntime.runtime_plans(runner, running, deadline=deadline, skipped=skipped,
-                                    work_mem=_param(env_profile, "work_mem")) if running else ())
+    statements = [f for f in running if f.get("objects")]     # 动态内存那条上下文没有会话,不取计划
+    plans = (truntime.runtime_plans(runner, statements, deadline=deadline, skipped=skipped,
+                                    work_mem=_param(env_profile, "work_mem")) if statements else ())
     running, plans = truntime.with_scanned_tables(running, plans)   # 语句截在 FROM 之前时按计划补上它读的表
     replication = trepl.observe(runner, raw, deadline=deadline, skipped=skipped, sessions=sessions)
     cpu_rows = tcpu.complete(rows(tcpu.TASK))      # 问 CPU 时按 CPU 时间排的累计榜
     sqls = tsql.analyze_sql_deltas(
         rows("diag.sql_baseline_compare"), rows("diag.sql_plan_drift"), cpu_rows or rows("topsql.top_sql"),
-        by_cpu=tcpu.relevant(request.query_text),    # 有窗口对比时按窗口内 CPU 排,否则按 CPU 时间排的累计榜
+        by_cpu=sw.cpu,    # 没有窗口对比时:问 CPU / 画像开了 CPU 一路,按 CPU 时间排的累计榜
+        # 窗口对比是增量清单:按增量排;只有这次问的就是 CPU 才按窗口内 CPU 排(画像全开时 CPU 只是顺带采)
+        window_by_cpu=tswitch.cpu_asked(request.topics, sw),
     )
     features = _extract_triage_kb_features(model, locks, sqls, changes)
-    kb_hits = _enrich_kb(raw.get("_kb_initial"), features, request.query_text, env_profile, kb_dir, deadline, skipped)
+    kb_hits = _enrich_kb(raw.get("_kb_initial"), features, request.query_text, env_profile, kb_dir, deadline, skipped,
+                         kb_terms=request.kb_terms if request.inspection else None)
     model, reliability = assessment.assess_reliability(request, model, changes, env_profile, db_tz)
     return assessment.Observations(
         time_model=model, locks=locks, sqls=sqls, changes=changes, reliability=reliability,
@@ -655,7 +603,7 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
         replication=replication,
         cpu_sessions=cpu_sessions,
         cpu_contrast=(tcpu.contrast(rows("topsql.top_sql"), tcpu.leader(cpu_sessions, cpu_rows), series)
-                      if tcpu.relevant(request.query_text) else ()),     # 对照只给问 CPU 的(「变慢」不需要)
+                      if sw.cpu else ()),     # 对照只给问 CPU 的(「变慢」不需要)
         window_facts=twin.facts_of(raw),
         session_mix=mix,
         wait_delta=twed.evidence(window_base, model),
@@ -688,7 +636,7 @@ def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profi
     events = assessment.timeline_events(obs, evidence)
     eval_window = request.eval_window()
     elapsed_s = time.monotonic() - started_mono
-    past = historical_question(request.query_text)
+    past = request.past()
     roots, stop, plan = assessment.plan_next(
         request, obs, evidence, eval_window, past=past, elapsed_s=elapsed_s, started_at=started_wall, env=env,
     )
@@ -705,7 +653,7 @@ def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profi
             elapsed_s = time.monotonic() - started_mono
     # 分析类首轮发现不止一条独立线索时自动延长到复合档(300s / 260s 截止),调度计划的截止线同步改
     compound = tcompound.assess_compound(query_text=request.query_text, candidates=roots, evidence=evidence,
-                                         plan=plan, stop=stop)
+                                         plan=plan, stop=stop, inspection=request.inspection)
     pack_id = obs_clock.file_stamp(env_profile) + "-" + uuid.uuid4().hex[:12]     # 与采集时刻同一钟(库钟点)
     pack = TriagePack(
         pack_id=pack_id, instance_key=instance_key, env_summary=env_summary, eval_window=eval_window,
@@ -713,10 +661,19 @@ def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profi
         sql_deltas=obs.sqls, lock_summary=obs.locks, changes=obs.changes, kb_hits=obs.kb_hits, evidence=evidence,
         timeline=tl.build_timeline(events), stop_decision=stop, dispatch_plan=tcompound.extend_plan(plan, compound),
         skipped_items=tuple(dict.fromkeys(obs.skipped)), stale_findings=obs.stale_findings,
-        query_text=request.query_text, compound=compound,
+        query_text=request.query_text, compound=compound, topics=request.topics,
     )
     detail_file = _persist_detail(instance_key, pack_id, pack.to_dict(), detail_dir)
     return replace(pack, detail_file=detail_file)
+
+
+def _profile_parts(profile: Any) -> Tuple[Optional[frozenset], Tuple[str, ...], frozenset]:
+    """现象画像拆成首诊用的三样:主题、知识库特征词、健康发现指向的复核方向(dispatch.HEALTH_FOCUS_*)。
+    None(runtime)给 (None, (), 空集):开关照旧读原话。L0/L1 全开档不论 topics 写了什么,一律全开。"""
+    if profile is None:
+        return None, (), frozenset()
+    topics = tswitch.ALL_TOPICS if profile.all_on else frozenset(profile.topics)
+    return topics, tuple(profile.kb_terms), frozenset(getattr(profile, "health_focus", ()) or ())
 
 
 def collect_triage(
@@ -741,9 +698,15 @@ def collect_triage(
     detail_dir: Optional[pathlib.Path] = None,
     timeout_s: float = DEFAULT_ITEM_TIMEOUT_S,
     env: Optional[Mapping[str, str]] = None,
+    profile: Optional["Profile"] = None,
 ) -> TriagePack:
-    """执行首诊包并发采集:缓存环境档案 + 并行本地 KB 检索 + 4 块数据库快查 + 调度计划。"""
+    """执行首诊包并发采集:缓存环境档案 + 并行本地 KB 检索 + 4 块数据库快查 + 调度计划。
+
+    profile 是巡检的现象画像(common/inspect/profile.Profile,v1.7.0):给了就按画像开各路采集;
+    None(runtime)时与 1.6.2 一致,各路开关读原话。"""
     started_wall, started_mono = time.time(), time.monotonic()
+    topics, kb_terms, focus = _profile_parts(profile)
+    sw = tswitch.resolve(query_text, topics)
     workers = triage_concurrency(env)
     inst_key = str(instance_key or getattr(env_profile, "instance_key", "") or session_handle or "default")
     env_summary = getattr(env_profile, "summary_line", "")
@@ -762,23 +725,31 @@ def collect_triage(
     tasks, has_snap = _build_triage_tasks(
         runner, query_text=query_text, begin_snap=begin_snap, end_snap=end_snap, base_begin_snap=base_begin_snap,
         base_end_snap=base_end_snap, begin_time=begin_time, end_time=end_time,
-        memory=memory_pressure or twin.memory_question(query_text),
-        standby=assessment.known_standby(env_profile),
+        memory=memory_pressure or sw.memory, standby=assessment.known_standby(env_profile), switches=sw,
     )
     request = assessment.TriageRequest(
         query_text=query_text, intent=intent, tier=tier, session_handle=session_handle,
         wdr_requested=wdr_requested, memory_pressure=memory_pressure, begin_snap=begin_snap, end_snap=end_snap,
-        begin_time=begin_time, end_time=end_time, has_snap=has_snap,
+        begin_time=begin_time, end_time=end_time, has_snap=has_snap, topics=topics, kb_terms=kb_terms,
+        health_focus=focus,
     )
-    if request.eval_window()["mode"] == "now" and not historical_question(query_text):
-        tasks.update(trepl.tasks(runner, query_text, env_profile))
-    raw, skipped = _initial_queries(tasks, workers, timeout_s, query_text, env_profile, kb_dir)
+    if request.eval_window()["mode"] == "now" and not request.past():
+        tasks.update(trepl.tasks(runner, query_text, env_profile, asked=sw.replication))
+    kb_text = query_text if topics is None else " ".join(dict.fromkeys(w for w in (query_text.strip(), *kb_terms) if w))
+    raw, skipped = _initial_queries(tasks, workers, timeout_s, kb_text, env_profile, kb_dir)
     obs = _collect_observations(
         runner, request, raw, skipped, env_profile, kb_dir, deadline=started_mono + timeout_s,
         window_seconds=window_seconds,
     )
     if snap_plan is not None:   # 实际评估的快照区间排在时段实测最前,已有证据编号不变
         obs = replace(obs, window_facts=(*twinsnap.facts(snap_plan), *obs.window_facts))
+        # 判成新增的语句与前一天同时段核对:每天定时跑的不算新增(recurring)
+        sqls, notes = trecur.observe(runner, obs.sqls, snap_plan.prior, deadline=started_mono + timeout_s)
+        obs = replace(obs, sqls=sqls, skipped=[*obs.skipped, *notes])
+    if not any(s.delta_db_ms is not None for s in obs.sqls):
+        # 时段凑不出对比快照对:活跃会话涨得最多的语句换了计划又单次变慢时记实测、作 B_SQL 线索(window_sql)
+        facts, notes = twsql.follow(runner, raw, begin_time, end_time, deadline=time.monotonic() + twsql.FOLLOW_S)
+        obs = replace(obs, window_facts=(*obs.window_facts, *facts), skipped=[*obs.skipped, *notes])
     # 整点快照判不出拐点时,用分钟级活跃会话补(winsnap.refine_onset;判得出时原样返回)
     obs = replace(obs, time_model=twinsnap.refine_onset(obs.time_model, obs.window_facts))
     return _finish_triage(

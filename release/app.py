@@ -24,7 +24,7 @@ FIELDS: Dict[str, Tuple[type, Optional[Tuple[str, ...]]]] = {
     "grmp.host": (str, None), "grmp.port": (str, None), "grmp.path_prefix": (str, None), "grmp.appkey": (str, None),
     "grmp.sign_mode": (str, ("", "full", "headers-only")), "grmp.instance_aliases": (str, None),
     "net.grmp": (dict, None), "net.model": (dict, None), "net.model_kb": (dict, None), "net.apiserver": (dict, None),
-    "net.upstream": (dict, None),
+    "net.upstream": (dict, None), "net.inspect_trigger": (dict, None),
     "pool.pods": (int, None), "pool.slots": (int, None), "gateway.runtime_mode": (str, ("", "ondemand", "pool")),
     "gateway.pull_policy": (str, ("", "IfNotPresent", "Always")), "sso.user_header": (str, None), "sso.roles_header": (str, None),
     "kb.clip_origins": (str, None), "whitelist.source": (str, ("csv", "db")), "whitelist.db.host": (str, None),

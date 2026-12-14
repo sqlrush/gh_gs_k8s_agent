@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 通过 JobID 查询任务状态。只读,接口用于通过 JobID 查询任务状态,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.17.1「通过 JobID 查询任务状态」(GET /v3/jobs)
+name: api.tpops.job.status
+kind: api
+product: tpops
+method: GET
+path: /v3/jobs
+readonly: true
+core: false
+category: 任务与审计
+title: 通过 JobID 查询任务状态
+purpose: 凭异步任务返回的 JobID 查询状态和失败原因。
+source: TPOPS-24.7.30.10 API 参考 §4.17.1
+params:
+  - {key: id, type: STRING, in: query, description: "任务ID"}
+response:
+  keep: [job]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

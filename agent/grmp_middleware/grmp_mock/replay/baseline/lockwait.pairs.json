@@ -1,0 +1,162 @@
+{
+  "script": "lockwait.pairs",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "waiter_pid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "waiter_sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "waiter_mode",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "holder_pid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "holder_sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "holder_mode",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "locktype",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "lock_object",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "locktag",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waiter_wait_s",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "waiter_user",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waiter_app",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waiter_query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "holder_state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "holder_user",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "holder_app",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "holder_xact_age_s",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "holder_query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "waiter_pid": "281470501181088",
+      "waiter_sessionid": "281470501181088",
+      "waiter_mode": "ShareLock",
+      "holder_pid": "281468702873248",
+      "holder_sessionid": "281468702873248",
+      "holder_mode": "ExclusiveLock",
+      "locktype": "transactionid",
+      "lock_object": "",
+      "locktag": "3476:0:0:0:0:6",
+      "waiter_wait_s": "32.6",
+      "waiter_user": "gaussdb",
+      "waiter_app": "rb-waiter1",
+      "waiter_query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1",
+      "holder_state": "idle in transaction",
+      "holder_user": "gaussdb",
+      "holder_app": "rb-holder",
+      "holder_xact_age_s": "32.6",
+      "holder_query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "waiter_pid": "281468847576736",
+      "waiter_sessionid": "281468847576736",
+      "waiter_mode": "ExclusiveLock",
+      "holder_pid": "281470501181088",
+      "holder_sessionid": "281470501181088",
+      "holder_mode": "ExclusiveLock",
+      "locktype": "tuple",
+      "lock_object": "app.accounts",
+      "locktag": "4184:41b8:1:42:0:5",
+      "waiter_wait_s": "31.6",
+      "waiter_user": "gaussdb",
+      "waiter_app": "rb-waiter2",
+      "waiter_query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1",
+      "holder_state": "active",
+      "holder_user": "gaussdb",
+      "holder_app": "rb-waiter1",
+      "holder_xact_age_s": "32.6",
+      "holder_query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    }
+  ],
+  "row_count": 2,
+  "error": null
+}

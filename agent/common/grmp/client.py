@@ -24,8 +24,10 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Mapping, Optional
 
-from . import ops_cache, paths, proxy, routing, timing, userid
-from .errors import QueryError
+from . import api_call, ops_cache, paths, proxy, routing, timing, userid
+from .api_entry import ApiEntry
+from .errors import (ApiError, ApiNotEnabled, ApiTimeout, GrmpError,  # noqa: F401  GrmpError 照旧可从这里导入
+                     QueryError, TIMEOUT_PREFIX)
 from .hints import with_hint
 from .params import to_typed_param_value
 from ..config import state_dir
@@ -77,14 +79,6 @@ LIST_PAGE_SIZE = 1000  # 协议上限；脚本数不多，一次拉完
 _STALE_SCRIPT_ERR = re.compile(r"HTTP 404|脚本.*不存在|未找到.*脚本|script.*not found", re.I)
 
 
-class GrmpError(QueryError):
-    """中间件返回的业务错误，或响应结构不符合协议。
-
-    继承 QueryError，使 skill 只需 catch 一个类型 ——
-    换一种访问方式时，skill 的降级逻辑不用动。
-    """
-
-
 def _error_body(exc: urllib.error.HTTPError) -> str:
     """把 4xx/5xx 响应体里中间件说的原因带出来;是 JSON 就取 msg 一类字段,不是就给原文。"""
     try:
@@ -109,6 +103,12 @@ def _error_detail(raw: str) -> str:
     except ValueError:
         pass
     return "；中间件返回：%s" % detail[:500]
+
+
+def _is_api_detail(detail: Mapping[str, Any]) -> bool:
+    """接口一清单里的这条是不是管控 API(cmd_type 为 API;老中间件不回 cmd_type 时按名字前缀认)。"""
+    kind = str(detail.get("cmd_type") or "").upper()
+    return kind == "API" or (not kind and str(detail.get("cmd_name") or "").startswith("api."))
 
 
 class GrmpClient:
@@ -148,7 +148,11 @@ class GrmpClient:
         self._ids: Optional[Dict[str, str]] = None
         self._declared: Dict[str, set] = {}
         self._types: Dict[str, Dict[str, str]] = {}
+        # 管控 API 条目在接口一清单里的 cmd(规范化 JSON:超时、参数类型、时间窗上限都从这里取,v1.7.0)
+        self._cmds: Dict[str, str] = {}
         self._lock = threading.Lock()
+        # 本线程这次请求的超时(管控 API 按登记的 timeout_s 走);None = 用 self._timeout。按线程放,并发的 SQL 不受影响
+        self._tls = threading.local()
         self._from_disk_cache = False
         # 切到业务库(common/grmp/routing.py):登录时核实过中间件真的会切,会话才带上这个库名;空 = 一律连 postgres
         self.target_db = target_db
@@ -163,6 +167,11 @@ class GrmpClient:
         """把这个对象每次请求中间件的超时压到 seconds 以内。登录时顺手做的探测(认白名单正文新旧,v1.5.9)用:
         中间件慢或卡住时不能把登录拖住。只影响这一个对象。"""
         self._timeout = min(self._timeout, max(1, int(seconds)))
+
+    def _call_timeout(self) -> float:
+        """这次请求的超时:本线程正在调管控 API 时用它登记的值(invoke_api 设),否则用对象的超时。"""
+        override = getattr(getattr(self, "_tls", None), "timeout", None)
+        return override if override else self._timeout
 
     # -- 传输 -------------------------------------------------------------
 
@@ -192,7 +201,7 @@ class GrmpClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as resp:
+            with urllib.request.urlopen(request, timeout=self._call_timeout()) as resp:
                 body = resp.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             # HTTPError 是 URLError 的子类,必须先接:4xx/5xx 的响应体里才有中间件说的失败原因。
@@ -225,7 +234,7 @@ class GrmpClient:
         """工号也不在这里加:代理按本 Pod / 槽位绑定的人强制写入,模型改不了。"""
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
-            status, reason, raw = proxy.post(self._proxy, path, data, self._headers(path), self._timeout)
+            status, reason, raw = proxy.post(self._proxy, path, data, self._headers(path), self._call_timeout())
         except (OSError, http.client.HTTPException) as exc:
             raise GrmpError(user_error(
                 "调用中间件失败：凭据代理不可用（%s）。容器刚启动时稍等几秒重试；一直这样请联系管理员" % exc,
@@ -255,6 +264,7 @@ class GrmpClient:
                                 for p in (d.get("param") or []) if isinstance(p, dict)}
             for d in valid
         }
+        self._cmds = {d.get("cmd_name"): d.get("cmd") for d in valid if _is_api_detail(d)}
         return self._ids
 
     def list_operations(self) -> List[Dict[str, Any]]:
@@ -315,17 +325,22 @@ class GrmpClient:
             return routing.POSTGRES
         return ""
 
-    def resolve_id(self, script_name: str) -> str:
+    def _lookup_id(self, script_name: str) -> Optional[str]:
+        """按名字取 id;磁盘缓存里没有时失效重拉一次(脚本集随版本变化)。仍然没有返回 None。"""
         ids = self._id_map()
         if script_name not in ids and self._from_disk_cache:
             self.invalidate_cache()
             ids = self._id_map()
-        if script_name not in ids:
+        return ids.get(script_name)
+
+    def resolve_id(self, script_name: str) -> str:
+        found = self._lookup_id(script_name)
+        if found is None:
             raise GrmpError(
                 "中间件未注册脚本 %s。已注册的有：%s"
-                % (script_name, ", ".join(sorted(ids)) or "（无）")
+                % (script_name, ", ".join(sorted(self._id_map())) or "（无）")
             )
-        return ids[script_name]
+        return found
 
     def invalidate_cache(self) -> None:
         """脚本集随版本变化，同时失效内存缓存与跨进程磁盘缓存。"""
@@ -333,6 +348,7 @@ class GrmpClient:
             self._ids = None
             self._declared = {}
             self._types = {}
+            self._cmds = {}
             self._from_disk_cache = False
             ops_cache.delete(self.base_url, self._proxy, self.list_path, self.data_ip)
 
@@ -392,6 +408,73 @@ class GrmpClient:
             )
         return list(result.get("data") or [])
 
+    # -- 接口二 · 管控 API(v1.7.0) -----------------------------------------
+
+    def api_enabled(self, api: str) -> bool:
+        """接口一清单里有没有这条管控 API。没有 = 本环境未开通(不是错误;磁盘缓存里没有时会重拉一次再判)。"""
+        return self._lookup_id(api) is not None
+
+    def api_entry(self, api: str) -> Optional[ApiEntry]:
+        """中间件那边这条的登记(接口一 cmd 还原);未开通、或清单不回 cmd 时为 None。"""
+        if self._lookup_id(api) is None:
+            return None
+        return api_call.entry_from_cmd(api, self._cmds.get(api))
+
+    def invoke_api(self, api: str, values: Optional[Mapping[str, Any]] = None) -> Any:
+        """按名字调一条管控 API,返回 result.data(原生 JSON,已剔敏感字段)。
+
+        取值可给原生值(列表、整数、布尔),一律转成字符串承载;失败按 errors.py 的四类抛出(都是 GrmpError)。
+        id 与 SQL 脚本同样按名字从接口一清单解析,不硬编码;磁盘缓存里的 id 过期时失效重拉、重试一次。"""
+        strings = api_call.to_api_values(api, values)
+        return self._invoke_api_once(api, strings, retry=True)
+
+    def _invoke_api_once(self, api: str, values: Dict[str, str], retry: bool) -> Any:
+        api_id = self._lookup_id(api)
+        if api_id is None:
+            raise ApiNotEnabled(api, "管控接口 %s 本环境未开通(中间件白名单里没有登记)" % api)
+        entry = api_call.entry_from_cmd(api, self._cmds.get(api))
+        api_call.precheck(entry, values)
+        payload: Dict[str, Any] = {"dataIp": self.data_ip, "id": api_id}
+        if values:
+            payload["param"] = [{"param_name": k, "param_value": v} for k, v in values.items()]
+        wait = api_call.local_timeout(entry)
+        try:
+            body = self._post_api(api, payload, wait)
+        except GrmpError as exc:
+            if retry and self._stale_id(str(exc)):
+                self.invalidate_cache()
+                return self._invoke_api_once(api, values, retry=False)
+            raise self._api_failure(api, exc, wait) from exc
+        if retry and body.get("status") != "finished" and self._stale_id(str(body.get("msg") or "")):
+            self.invalidate_cache()
+            return self._invoke_api_once(api, values, retry=False)
+        return api_call.unwrap(api, {**body, "msg": redact(str(body.get("msg") or ""))})
+
+    def _post_api(self, api: str, payload: Dict[str, Any], wait: int) -> Dict[str, Any]:
+        """占一个管控 API 并发名额、按登记的超时发一次接口二;名额在返回前释放(重试不会自己等自己)。"""
+        with api_call.slots():
+            self._tls.timeout = wait
+            try:
+                return timing.call(lambda: self._post(self.invoke_path, payload), timing.API, api)
+            finally:
+                self._tls.timeout = None
+
+    def _stale_id(self, text: str) -> bool:
+        """清单是从磁盘缓存来的、中间件说「脚本不存在 / 404」、又不是平台自己的报错 —— 多半是 id 过期了。"""
+        return (self._from_disk_cache and api_call.classify("", text) is None
+                and bool(_STALE_SCRIPT_ERR.search(text)))
+
+    @staticmethod
+    def _api_failure(api: str, exc: GrmpError, wait: int) -> ApiError:
+        """中间件层面的失败(HTTP 4xx/5xx、连不上、本地超时)→ 四类之一。中间件转述的平台原因优先。"""
+        text = str(exc)
+        found = api_call.classify(api, text)
+        if found is not None:
+            return found
+        if exc.__cause__ is not None and api_call.is_timeout(exc.__cause__):
+            return ApiTimeout(api, "%s(%ds):本地等中间件回话超时" % (TIMEOUT_PREFIX, wait), wait)
+        return api_call.platform_error(api, text)
+
 
 class GrmpRunner:
     """driver 为 grmp 时使用。对外形状与 DirectRunner 一致。
@@ -427,3 +510,13 @@ class GrmpRunner:
         self, script_name: str, values: Mapping[str, Any] = None
     ) -> List[Dict[str, str]]:
         return self._client.invoke(script_name, values)
+
+    # 管控 API(v1.7.0):与 run 并列,不混用 —— SQL 脚本回行,API 回原生 JSON
+    def run_api(self, api: str, values: Optional[Mapping[str, Any]] = None) -> Any:
+        return self._client.invoke_api(api, values)
+
+    def api_enabled(self, api: str) -> bool:
+        return self._client.api_enabled(api)
+
+    def api_entry(self, api: str) -> Optional[ApiEntry]:
+        return self._client.api_entry(api)

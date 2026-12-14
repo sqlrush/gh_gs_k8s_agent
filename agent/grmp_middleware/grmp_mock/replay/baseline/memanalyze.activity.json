@@ -1,0 +1,80 @@
+{
+  "script": "memanalyze.activity",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "pid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "usename",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "application_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "unique_sql_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sessionid": "281467514836640",
+      "pid": "281467514836640",
+      "usename": "gaussdb",
+      "application_name": "",
+      "state": "idle",
+      "query": "SELECT r.rolname::text AS rolname,\n       CASE WHEN r.rolsuper THEN 1 ELSE 0 END AS is_super,\n       CASE WHEN r.rolsystemadmin THEN 1 ELSE 0 END AS is_sysadmin,\n       CASE WHEN r.rolmonitoradmin THEN 1 ELSE 0 END AS is_monadmin,\n       CASE WHEN r.roloperatoradmin THEN 1 ELSE 0 END AS is_opradmin,\n       CASE WHEN r.rolauditadmin THEN 1 ELSE 0 END AS is_auditadmin,\n       CASE WHEN r.rolreplication THEN 1 ELSE 0 END AS is_replication,\n       CASE WHEN has_schema_privilege(current_user, 'dbe_perf', 'USAGE') THEN 1 ELSE 0 END AS can_dbe_perf,\n       CASE WHEN COALESCE((SELECT CASE WHEN has_schema_privilege(current_user, 'snapshot', 'USAGE') THEN 1 ELSE 0 END\n                           FROM pg_namespace WHERE nspname = 'snapshot'), 0) = 1 THEN 1 ELSE 0 END AS can_snapshot,\n       COALESCE((SELECT string_agg(g.rolname::text, ',' ORDER BY g.rolname)\n                   FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid\n                  WHERE m.member = r.oid), '') AS member_of\n  FROM pg_roles r\n WHERE r",
+      "unique_sql_id": "0"
+    },
+    {
+      "sessionid": "281467556779680",
+      "pid": "281467556779680",
+      "usename": "gaussdb",
+      "application_name": "",
+      "state": "idle",
+      "query": "WITH root AS (\n    SELECT pid, sessionid, datname::text AS datname, usename::text AS usename,\n           COALESCE(application_name::text, '') AS app_name,\n           COALESCE(host(client_addr), 'local') AS client_ip,\n           COALESCE(client_port, 0) AS client_port,\n           COALESCE(state::text, '') AS state,\n           backend_start, xact_start, query_start, state_change,\n           unique_sql_id, substr(COALESCE(query, ''), 1, 200) AS cur_query\n      FROM pg_stat_activity\n     WHERE pid = 281468702873248\n     LIMIT 1\n)\nSELECT 'session' AS row_kind,\n       r.pid::bigint AS id_val,\n       r.app_name,\n       r.client_ip,\n       r.state,\n       COALESCE(to_char(r.xact_start, 'YYYY-MM-DD HH24:MI:SS'), '') AS ts_start,\n       COALESCE(to_char(r.state_change, 'YYYY-MM-DD HH24:MI:SS'), '') AS ts_end,\n       COALESCE(EXTRACT(EPOCH FROM (clock_timestamp() - r.xact_start))::bigint, 0) AS dur_sec,\n       r.cur_query AS detail\n  FROM root r\nUNION ALL\nSELECT 'hist_sql',\n       h.unique_query_id::bigint,\n       COAL",
+      "unique_sql_id": "0"
+    },
+    {
+      "sessionid": "281467598722720",
+      "pid": "281467598722720",
+      "usename": "gaussdb",
+      "application_name": "",
+      "state": "idle",
+      "query": "SELECT w.pid                         AS waiter_pid,\n       COALESCE(w.sessionid, 0)      AS waiter_sessionid,\n       w.mode                        AS waiter_mode,\n       h.pid                         AS holder_pid,\n       COALESCE(h.sessionid, 0)      AS holder_sessionid,\n       h.mode                        AS holder_mode,\n       w.locktype                    AS locktype,\n       CASE WHEN c.relname IS NULL THEN '' ELSE concat(n.nspname::text, '.', c.relname::text) END AS lock_object,\n       COALESCE(w.locktag, '')       AS locktag,\n       round(date_part('epoch', clock_timestamp() - wa.query_start)::numeric, 1) AS waiter_wait_s,\n       COALESCE(wa.usename::text, '') AS waiter_user,\n       COALESCE(wa.application_name, '') AS waiter_app,\n       COALESCE(substr(wa.query, 1, 300), '')       AS waiter_query,\n       COALESCE(ha.state, '')        AS holder_state,\n       COALESCE(ha.usename::text, '') AS holder_user,\n       COALESCE(ha.application_name, '') AS holder_app,\n       round(date_part('epoch', clock_time",
+      "unique_sql_id": "0"
+    }
+  ],
+  "row_count": 82,
+  "error": null
+}

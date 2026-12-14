@@ -94,16 +94,17 @@ def render() -> str:
 -- =====================================================================
 -- 三、导入后自检
 -- =====================================================================
+-- 只看 SQL 脚本:管控 API 登记(scripts-api.sql,script_type = 'API')也在 scene = 'AGENT' 里,自检都带 script_type = 'SQL'。
 -- 本版的脚本应各有且只有一条(应返回 0 行):
---   SELECT script_name, count(*) FROM grmp.script_config WHERE scene = 'AGENT' GROUP BY script_name HAVING count(*) <> 1;
+--   SELECT script_name, count(*) FROM grmp.script_config WHERE scene = 'AGENT' AND script_type = 'SQL' GROUP BY script_name HAVING count(*) <> 1;
 -- 正文应与本版一致(应返回 0 行;库编码为 UTF8 时 md5 与这里一致):
 --   SELECT c.script_name FROM grmp.script_config c
 --     JOIN (VALUES
 --     %s) AS v(name, sum) ON c.script_name = v.name
 --    WHERE md5(c.script_content) <> v.sum;
 -- 执行库应与本版一致(appbusiness 应为 %d 条,且都以 dbName 开头):
---   SELECT count(*) FROM grmp.script_config WHERE scene = 'AGENT' AND database_type = 'appbusiness';
---   SELECT script_name FROM grmp.script_config WHERE scene = 'AGENT' AND database_type = 'appbusiness'
+--   SELECT count(*) FROM grmp.script_config WHERE scene = 'AGENT' AND script_type = 'SQL' AND database_type = 'appbusiness';
+--   SELECT script_name FROM grmp.script_config WHERE scene = 'AGENT' AND script_type = 'SQL' AND database_type = 'appbusiness'
 --      AND parameter_config NOT LIKE '[{"key":"dbName",%%';     -- 应返回 0 行
 -- 最后用智能体跑一次部署自检(gaussdb-login 的 selfcheck.py),白名单一项应为 ✓。
 """ % (md5s, n_business))

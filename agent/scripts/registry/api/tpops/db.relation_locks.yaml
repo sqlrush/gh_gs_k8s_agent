@@ -1,0 +1,23 @@
+# 管控 API:TPOPS 查询数据库上的连接用户、应用、表统计信息以及锁信息。只读,接口用于查询数据库上的连接用户、应用、表统计信息以及锁信息,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.4.14「查询数据库上的连接用户、应用、表统计信息以及锁信息」(GET /gaussdb/v3/instances/{instance_id}/database/relation-and-lock)
+name: api.tpops.db.relation_locks
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/database/relation-and-lock
+readonly: true
+core: false
+category: 会话与锁
+title: 查询数据库上的连接用户、应用、表统计信息以及锁信息
+purpose: 用锁对象和模式定位锁热点,结合连接用户、应用和表的死行统计继续排查。
+source: TPOPS-24.7.30.10 API 参考 §4.4.14
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: name, type: STRING, in: query, description: "要查询的数据库名"}
+  - {key: table_limit, type: STRING, in: query, required: false, description: "查询记录数"}
+response:
+  # keep 里的 rel_lock_count、row_lock_count、other_lock_count 接口目录未列,取自文档响应表
+  keep: [user_count, app_count, relations_info, locks_info, total_lock_count, rel_lock_count, row_lock_count, other_lock_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

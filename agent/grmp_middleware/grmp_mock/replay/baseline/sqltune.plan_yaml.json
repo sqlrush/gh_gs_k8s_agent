@@ -1,0 +1,23 @@
+{
+  "script": "sqltune.plan_yaml",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "sql": "SELECT o.id, o.amount, c.name FROM app.orders o JOIN app.customers c ON c.id = o.customer_id WHERE o.customer_id = 42 ORDER BY o.amount DESC LIMIT 10"
+  },
+  "columns": [
+    {
+      "name": "QUERY PLAN",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "QUERY PLAN": "- Plan: \n    Node Type: \"Limit\"\n    Startup Cost: 158.35\n    Total Cost: 158.37\n    Plan Rows: 10\n    Plan Width: 23\n    Plans: \n      - Node Type: \"Sort\"\n        Parent Relationship: \"Outer\"\n        Startup Cost: 158.35\n        Total Cost: 158.45\n        Plan Rows: 39\n        Plan Width: 23\n        Sort Key: \n          - \"o.amount DESC\"\n        Plans: \n          - Node Type: \"Nested Loop\"\n            Parent Relationship: \"Outer\"\n            Join Type: \"Inner\"\n            Startup Cost: 4.55\n            Total Cost: 157.51\n            Plan Rows: 39\n            Plan Width: 23\n            Inner Unique: false\n            Plans: \n              - Node Type: \"Index Scan\"\n                Parent Relationship: \"Outer\"\n                Scan Direction: \"Forward\"\n                Index Name: \"customers_pkey\"\n                Relation Name: \"customers\"\n                Alias: \"c\"\n                Startup Cost: 0.00\n                Total Cost: 8.27\n                Plan Rows: 1\n                Plan Width: 13\n                Index Cond: \"(id = 42)\"\n              - Node Type: \"Bitmap Heap Scan\"\n                Parent Relationship: \"Inner\"\n                Relation Name: \"orders\"\n                Alias: \"o\"\n                Startup Cost: 4.55\n                Total Cost: 148.85\n                Plan Rows: 39\n                Plan Width: 18\n                Recheck Cond: \"(customer_id = 42)\"\n                Plans: \n                  - Node Type: \"Bitmap Index Scan\"\n                    Parent Relationship: \"Outer\"\n                    Index Name: \"idx_orders_customer\"\n                    Startup Cost: 0.00\n                    Total Cost: 4.54\n                    Plan Rows: 39\n                    Plan Width: 0\n                    Index Cond: \"(customer_id = 42)\""
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

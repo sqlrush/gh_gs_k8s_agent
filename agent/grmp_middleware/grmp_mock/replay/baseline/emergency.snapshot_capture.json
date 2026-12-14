@@ -1,0 +1,163 @@
+{
+  "script": "emergency.snapshot_capture",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "pid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "client_connection",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "datname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "usename",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "app_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "client_ip",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "wait_status",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "wait_event",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "lockmode",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "block_sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "xact_sec",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "query_sec",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "unique_sql_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "query_sample",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "pid": "281470501181088",
+      "sessionid": "281470501181088",
+      "client_connection": "1",
+      "datname": "coredb",
+      "usename": "gaussdb",
+      "app_name": "rb-waiter1",
+      "client_ip": "192.168.172.3",
+      "state": "active",
+      "wait_status": "acquire lock",
+      "wait_event": "transactionid",
+      "lockmode": "ShareLock",
+      "block_sessionid": "281468702873248",
+      "xact_sec": "32",
+      "query_sec": "32",
+      "unique_sql_id": "3339255673",
+      "query_sample": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "pid": "281468847576736",
+      "sessionid": "281468847576736",
+      "client_connection": "1",
+      "datname": "coredb",
+      "usename": "gaussdb",
+      "app_name": "rb-waiter2",
+      "client_ip": "192.168.172.3",
+      "state": "active",
+      "wait_status": "acquire lock",
+      "wait_event": "tuple",
+      "lockmode": "ExclusiveLock",
+      "block_sessionid": "281470501181088",
+      "xact_sec": "31",
+      "query_sec": "31",
+      "unique_sql_id": "3339255673",
+      "query_sample": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "pid": "281471040149152",
+      "sessionid": "281471040149152",
+      "client_connection": "0",
+      "datname": "postgres",
+      "usename": "omm",
+      "app_name": "workload",
+      "client_ip": "local",
+      "state": "active",
+      "wait_status": "none",
+      "wait_event": "none",
+      "lockmode": "",
+      "block_sessionid": "0",
+      "xact_sec": "54",
+      "query_sec": "54",
+      "unique_sql_id": "0",
+      "query_sample": "WLM fetch collect info from data nodes"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

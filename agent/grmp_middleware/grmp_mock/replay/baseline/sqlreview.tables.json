@@ -1,0 +1,65 @@
+{
+  "script": "sqlreview.tables",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "schema": "app"
+  },
+  "columns": [
+    {
+      "name": "schema",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "has_pk",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "fks",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "columns",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema": "app",
+      "table": "accounts",
+      "has_pk": "1",
+      "fks": "",
+      "columns": "id,owner,balance,updated_at"
+    },
+    {
+      "schema": "app",
+      "table": "churn",
+      "has_pk": "1",
+      "fks": "",
+      "columns": "id,val"
+    },
+    {
+      "schema": "app",
+      "table": "customers",
+      "has_pk": "1",
+      "fks": "",
+      "columns": "id,name,region,vip,credit,created_at,note"
+    }
+  ],
+  "row_count": 6,
+  "error": null
+}

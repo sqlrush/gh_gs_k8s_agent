@@ -1,0 +1,37 @@
+{
+  "script": "wdr.db_summary",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5"
+  },
+  "columns": [
+    {
+      "name": "xact_commit",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "blks_read",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "blks_hit",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "xact_commit": "423",
+      "blks_read": "409",
+      "blks_hit": "270316"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

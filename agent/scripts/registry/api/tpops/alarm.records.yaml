@@ -1,0 +1,26 @@
+# 管控 API:TPOPS 告警结果列表。只读,接口用于告警结果列表,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.14.5「告警结果列表」(POST /v3/alarm/records)
+name: api.tpops.alarm.records
+kind: api
+product: tpops
+method: POST
+path: /v3/alarm/records
+readonly: true
+core: true
+category: 任务与审计
+title: 告警结果列表
+purpose: 按条件查询告警发生记录、级别和对象,关联故障时间与影响范围。
+source: TPOPS-24.7.30.10 API 参考 §4.14.5
+params:
+  - {key: is_active, type: BOOLEAN, in: body, description: "true 查询激活告警,false 查询已恢复或清理的历史告警"}
+  - {key: is_convergence, type: BOOLEAN, in: body, description: "true 查询分组列表,false 查询详情"}
+  - {key: offset, type: INTEGER, in: body, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: body, required: false, description: "查询记录数"}
+  - {key: alarm_id, type: STRING, in: body, required: false, description: "查询告警详情时与 instance_id 一起传入的告警 ID"}
+  - {key: instance_id, type: STRING, in: body, required: false, description: "查询告警详情时与 alarm_id 一起传入的实例 ID"}
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [records, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

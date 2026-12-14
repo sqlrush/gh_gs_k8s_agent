@@ -1,0 +1,30 @@
+{
+  "script": "wdr.checkpoint",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5"
+  },
+  "columns": [
+    {
+      "name": "checkpoints_timed",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "checkpoints_req",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "checkpoints_timed": "0",
+      "checkpoints_req": "0"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

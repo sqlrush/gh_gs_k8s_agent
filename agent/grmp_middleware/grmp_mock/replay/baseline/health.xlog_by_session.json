@@ -1,0 +1,11 @@
+{
+  "script": "health.xlog_by_session",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [],
+  "sample_rows": [],
+  "row_count": 0,
+  "error": "ERROR: column \"xlog_quantity\" does not exist (SQLSTATE 42703)"
+}

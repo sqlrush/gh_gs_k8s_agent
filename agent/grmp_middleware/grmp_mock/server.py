@@ -12,19 +12,23 @@ import fnmatch
 import json
 import re
 import sys
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+import time
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 from . import access_log as alog
+from . import api_invoke, api_platform
 from . import envelope, executor, pagination
 from .executor import (
     DEFAULT_MAX_RESULT_ROWS,
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
     DbMissingError,
     ExecError,
+    HttpStatusError,
 )
 from .instances import InstanceMap
 from .signature import SignaturePolicy
 from common.grmp import paths as grmp_paths
+from common.grmp.api_entry import is_api_record
 from common.grmp.placeholder import ParamError
 from common.grmp.statement import split_statements
 from common.grmp.settings import Settings
@@ -83,6 +87,10 @@ class App:
         dbname_on_postgres: str = "ignore",
         fail_scripts: Sequence[str] = (),
         access_log: Optional[alog.AccessLog] = None,
+        backend=None,
+        log_params: bool = False,
+        api: Optional[api_invoke.ApiOptions] = None,
+        api_sleep: Callable[[float], None] = time.sleep,
     ):
         prefix = grmp_paths.normalize(path_prefix) if path_prefix is not None else grmp_paths.from_env()
         self.path_prefix = prefix or DEFAULT_PATH_PREFIX
@@ -115,8 +123,15 @@ class App:
         # 测试开关(2026-12-01,评测用):脚本名命中任一模式(fnmatch,'*' 即全部)时不执行,按现场中间件的形态回
         # HTTP 400「agent诊断脚本执行失败」—— 复现「中间件对该实例所有 / 部分脚本都回 400」的现场。接口一不受影响,登录照常
         self._fail_scripts = tuple(p for p in fail_scripts if p)
-        # 逐次调用的访问日志(见 access_log.py);None 不记
+        # 逐次调用的访问日志(见 access_log.py);None 不记。log_params:评测要判「拿错窗口」,另记参数取值
         self._access_log = access_log
+        self._log_params = log_params
+        # 执行后端:None = 连真库执行(executor.execute);回放评测给 replay.backend.ReplayBackend(不连库,按场景时刻投影)
+        self._backend = backend
+        # 管控 API 条目(v1.7.0,见 api_invoke.py):开关不给时项目 ID 取默认、不注入失败、不加时延
+        options = api or api_invoke.ApiOptions(project_id=api_invoke.default_project_id(backend))
+        self._api = api_invoke.ApiInvoker(options, api_invoke.make_platform(backend, options.fixtures_dir),
+                                          sleep=api_sleep)
 
     # -- 入口 -------------------------------------------------------------
 
@@ -154,7 +169,7 @@ class App:
     def _log_access(self, op: str, body: bytes, status: int, payload: Dict[str, Any]) -> None:
         if self._access_log is None:
             return
-        name = None
+        name, kind = None, None
         if op == "invoke":
             try:
                 sid = json.loads(body.decode("utf-8") or "{}").get("id")
@@ -162,14 +177,20 @@ class App:
                 sid = None
             record = self._store.find_by_id(str(sid)) if sid else None
             name = record.script_name if record is not None else None
+            kind = alog.KIND_API if record is not None and is_api_record(record) else None
         try:
-            self._access_log.record(alog.entry_for(op, body, status, payload, name))
+            self._access_log.record(alog.entry_for(op, body, status, payload, name, with_params=self._log_params,
+                                                   kind=kind))
         except OSError as exc:  # 日志写不进去不能拖垮调用本身,但要说出来
             print("[GRMP] 访问日志写入失败:%s" % exc, file=sys.stderr, flush=True)
 
     def fails_by_switch(self, script_name: str) -> bool:
-        """脚本名是否命中 --fail-all / --fail-script 的模式。"""
+        """脚本名是否命中 --fail-all / --fail-script 的模式(只管 SQL 脚本;管控 API 用 --fail-api)。"""
         return any(fnmatch.fnmatchcase(script_name, p) for p in self._fail_scripts)
+
+    @property
+    def api_options(self) -> api_invoke.ApiOptions:
+        return self._api.options
 
     def _normalise_path(self, path: str) -> str:
         """去掉查询串，并把 /dataip/{ip}/ 这一段折叠掉（body 里的 dataIp 才作数）。"""
@@ -232,7 +253,9 @@ class App:
         if error is not None:
             return 200, error
 
-        details = [rec.to_api_detail() for rec in self._store.list_all()]
+        # 管控 API 条目的 param.required 取登记(公共的 to_api_detail 对 SQL 脚本一律写必填)
+        details = [api_invoke.api_detail(rec) if is_api_record(rec) else rec.to_api_detail()
+                   for rec in self._store.list_all()]
         return 200, envelope.ok_list(pagination.paginate(details, page_num, page_size))
 
 
@@ -279,6 +302,9 @@ class App:
                 "命令清单再取 id，不要硬编码。" % script_id
             )
 
+        if is_api_record(record):
+            return self._invoke_api(record, parsed, conn_name, task_id, fail)
+
         if record.script_type.upper() != "SQL":
             return fail(
                 "不支持 %s 类型命令：文档对 PYTHON 只有声明没有规范"
@@ -300,7 +326,7 @@ class App:
             print("[GRMP] FAIL %s :: 测试开关 --fail-all / --fail-script" % record.script_name, file=sys.stderr, flush=True)
             return 400, envelope.fail_invoke(BANK_EXEC_FAILED, task_id)
 
-        if self._standby and "statement_history" in record.script_content.lower():
+        if self._standby and self._backend is None and "statement_history" in record.script_content.lower():
             print("[GRMP] FAIL %s :: standby(unlogged)" % record.script_name, file=sys.stderr, flush=True)
             return 400, envelope.fail_invoke(STANDBY_ERROR, task_id)
 
@@ -309,17 +335,10 @@ class App:
             return 400, envelope.fail_invoke(BANK_EXEC_FAILED, task_id)
 
         try:
-            result = executor.execute(
-                record,
-                values,
-                conn_name,
-                self._settings,
-                self._open_db,
-                max_rows=self._max_result_rows,
-                timeout=self._statement_timeout,
-                dbname_missing=self._dbname_missing,
-                dbname_on_postgres=self._dbname_on_postgres,
-            )
+            result = self._execute(record, values, conn_name)
+        except HttpStatusError as exc:
+            print("[GRMP] FAIL %s :: %s" % (record.script_name, exc.msg[:160]), file=sys.stderr, flush=True)
+            return exc.status, envelope.fail_invoke(exc.msg, task_id)
         except DbMissingError as exc:
             # 行方的形态:不是接口二的 status/msg 信封,而是 {"error_msg", "error_code"}
             print("[GRMP] FAIL %s :: %s" % (record.script_name, exc), file=sys.stderr, flush=True)
@@ -333,11 +352,42 @@ class App:
                 return 400, envelope.fail_invoke(BANK_EXEC_FAILED, task_id)
             return fail(str(exc))
 
-        if self._standby:
+        if self._standby and self._backend is None:
             result = mark_standby(result)
         print("[GRMP] OK   %s :: %d 行" % (record.script_name, len(result.get("data") or [])),
               file=sys.stderr, flush=True)
         return 200, envelope.ok_invoke(result, task_id)
+
+    def _invoke_api(self, record, parsed: Mapping[str, Any], conn_name: str, task_id: str,
+                    fail: Callable[[str], Tuple[int, Dict[str, Any]]]) -> Tuple[int, Dict[str, Any]]:
+        """管控 API 条目(script_type=API):过程见 api_invoke.ApiInvoker。失败一律 HTTP 200 + status=failed、无 result。"""
+        values, error_msg = _parse_operation_values(parsed.get("param"))
+        if error_msg is not None:
+            return fail(api_platform.param_invalid(error_msg))
+        outcome = self._api.call(record, values, conn_name)
+        if not outcome.ok:
+            return fail(outcome.msg)
+        print("[GRMP] OK   %s :: json" % record.script_name, file=sys.stderr, flush=True)
+        return 200, envelope.ok_invoke(outcome.result, task_id)
+
+
+    def _execute(self, record, values: Dict[str, str], conn_name: str) -> Dict[str, Any]:
+        """唯一的执行接缝:真后端连库执行,回放后端按场景时刻投影。两者的路由、参数校验、列核对、取值规则相同。"""
+        if self._backend is not None:
+            return self._backend.execute(record, values, conn_name, self._settings, max_rows=self._max_result_rows,
+                                         dbname_missing=self._dbname_missing,
+                                         dbname_on_postgres=self._dbname_on_postgres)
+        return executor.execute(
+            record,
+            values,
+            conn_name,
+            self._settings,
+            self._open_db,
+            max_rows=self._max_result_rows,
+            timeout=self._statement_timeout,
+            dbname_missing=self._dbname_missing,
+            dbname_on_postgres=self._dbname_on_postgres,
+        )
 
 
 # 行方真实 GRMP 执行失败时回给调用方的全部内容(2026-11 现场多张截图):数据库的原始报错不带回来

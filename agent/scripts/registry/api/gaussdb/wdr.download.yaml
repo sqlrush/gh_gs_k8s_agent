@@ -1,0 +1,22 @@
+# 管控 API:GaussDB 下载 WDR 报告。只读,只读取已经采集成功、仍在 OBS 有效期(3 天)内的报告,不触发采集。
+# 出处:GaussDB-25.1.32 API 参考 §4.14.6「下载 WDR 报告」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/wdr-snapshots/download)
+name: api.gaussdb.wdr.download
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/wdr-snapshots/download
+readonly: true
+core: false
+category: 报告
+title: 下载 WDR 报告
+purpose: 用已有成功采集的任务 ID 取得故障时段的 WDR 报告,供分析负载、等待和 SQL 耗时。
+source: GaussDB-25.1.32 API 参考 §4.14.6
+description: 成功返回形式文档未写清,测试环境确认后启用;只读已采集的报告,不触发采集。登记不做顶层字段筛选(keep 留空),敏感键名仍由 GRMP 兜底剔除。job_id 的位置文档前后不一(参数表在查询串、请求示例在请求体),按参数表登记,联调时核对。仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: job_id, type: STRING, in: query, required: false, description: "已成功采集 WDR 快照的任务 ID"}
+response:
+  keep: []
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-25.1.32]

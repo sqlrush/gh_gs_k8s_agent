@@ -162,3 +162,36 @@ def test_summarize_err_keeps_the_chinese_hint_whole():
     head = s[: -len("\n提示:" + hint)]
     assert head.endswith("…") and len(head) <= 161  # 原文部分照旧截断
     assert summarize_err(Exception("短报错")) == "短报错"
+
+
+class _XactRunner:
+    """collect_xact 只调 health.long_xact 一条脚本;按给定行回放。"""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def run(self, script, params=None):
+        assert script == "health.long_xact"
+        return self.rows
+
+
+def test_idle_xact_finding_names_the_user():
+    """空闲事务要找应用侧的人处理:已取到的 usename 写进发现(巡检正文据此点名是谁的会话);长事务照旧。"""
+    th = thresholds.default_thresholds()
+    rows = [{"pid": "140226871195392", "usename": "notify_user", "state": "idle in transaction", "waiting": "f",
+             "xact_age_s": "11560", "state_age_s": "11550", "query": "SELECT acct_no FROM acct.t_txn_log"},
+            {"pid": "140226871195400", "usename": "batch_user", "state": "active", "waiting": "f",
+             "xact_age_s": "7200", "state_age_s": "10", "query": "UPDATE trade.t_position SET qty = qty + 1"}]
+    d = collectors.collect_xact(_XactRunner(rows), th, 10)
+    idle = next(f for f in d.findings if f.code == "XACT_IDLE")
+    long_ = next(f for f in d.findings if f.code == "XACT_LONG")
+    assert idle.evidence.startswith("pg_stat_activity pid=140226871195392（用户 notify_user），从进入空闲状态计时")
+    assert "用户" not in long_.evidence
+
+
+def test_idle_xact_without_user_keeps_old_text():
+    th = thresholds.default_thresholds()
+    rows = [{"pid": "7654321", "usename": "", "state": "idle in transaction", "waiting": "f",
+             "xact_age_s": "4000", "state_age_s": "3900", "query": ""}]
+    idle = collectors.collect_xact(_XactRunner(rows), th, 10).findings[0]
+    assert idle.evidence.startswith("pg_stat_activity pid=7654321，从进入空闲状态计时")

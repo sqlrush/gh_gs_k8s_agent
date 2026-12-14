@@ -1,0 +1,62 @@
+{
+  "script": "health.wal_slots",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "slot_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "slot_type",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "database",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "active",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "restart_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "current_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "lag_bytes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "slot_name": "rb_baseline_slot",
+      "slot_type": "logical",
+      "database": "postgres",
+      "active": "false",
+      "restart_lsn": "0/F54E2B0",
+      "current_lsn": "0/F596678",
+      "lag_bytes": "295880"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

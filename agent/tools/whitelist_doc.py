@@ -24,6 +24,7 @@ ONLY_A = {n: "仅 A 兼容库。M 兼容库没有 ADM_SOURCE 视图（只继承�
 
 # 增量文件:(文件名, 说明),最新的在前
 DELTAS = [
+    ("scripts-delta-20261211.sql", "已导入 159 条（v1.6.1 / v1.6.2）升级到 v1.7.0：4 条新增（都在 postgres 执行：按分钟按等待事件、按语句的活跃会话走势，按分钟的语句历史走势，归档进度与日志强制回收告警），没有更新。导入后 163 条。更早的版本直接执行 scripts-align.sql 一步对齐"),
     ("scripts-delta-20261208.sql", "已导入 155 条（v1.6.0）升级到 v1.6.1：4 条新增（3 条 postgres + 1 条 appbusiness：库级 / 用户级参数覆盖、按分钟按应用的活跃会话走势、备库侧接收与回放位置、冻结水位下钻到表与分区），3 条更新（env.top_tables 的候选集并入按实际总大小取的一批；env.app_connections、health.replication 只加列）。导入后 159 条。更早的版本直接执行 scripts-align.sql 一步对齐"),
     ("scripts-delta-20261204.sql", "已导入 135 条（v1.5.5 ~ v1.5.9）升级到 v1.6.0：20 条新增（16 条 postgres + 4 条 appbusiness，覆盖账号权限、环境深挖、时段对比与计划漂移、锁根线索、变更追溯、风险量化与应急留证），5 条更新（topsql.top_sql、topsql.snap_statement、wdr.top_sql、wdr.plan_in_window、explain.plan_from_history）。导入后 155 条。也可直接执行 scripts-align.sql 一步对齐"),
     ("scripts-delta-20261201.sql", "已导入 133 条（v1.5.2 ~ v1.5.4）升级到 v1.5.5：5 条新增（时段锁回看改读落表 gs_asp 的 3 条 + 内存分析 2 条）+ 2 条更新（复制槽保留位置无效时不算落后量、活跃会话多取 unique_sql_id）；原 3 条读 ASP 内存视图脚本停用；导入后 135 条"),

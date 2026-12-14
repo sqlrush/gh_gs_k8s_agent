@@ -14,8 +14,9 @@
 # 而一个 storageClassName 相同、容量相同的闲置 PV 会把 PVC 绑到错的地方去。
 #
 # 另外三件事,漏了会以「能对话但历史全丢」的形态出现,而当时没有任何报错:
-#   · 导出目录下要预先建好 users/、admins/、kb/ 三个子目录
-#   · 这三个目录的属主 uid/gid 都是 1000(容器以非 root 的 uid 1000 运行)
+#   · 导出目录下要预先建好 users/、admins/、kb/、inspect/ 四个子目录
+#   · 这四个目录的属主 uid/gid 都是 1000(容器以非 root 的 uid 1000 运行)
+#   · inspect/(v1.7.0)放巡检的结论与证据,只增不改、永久保留;现场的扫描方对它只读即可(《巡检部署说明》)
 #   · mountOptions 里的 local_lock=all 不能省 —— 容器用文件锁做「同一目录不被两个
 #     容器同时写」的独占标记,NFS 服务端锁在部分实现上不可靠
 apiVersion: v1
@@ -26,7 +27,7 @@ spec:
   capacity:
     storage: 500Gi                   # 与 nas-pvc.yaml 的 requests 保持一致
   accessModes: [ReadWriteMany]       # 必须是 RWX:多个用户容器同时挂同一个卷
-  persistentVolumeReclaimPolicy: Retain   # **不要改成 Delete** —— 那是用户的会话与知识库
+  persistentVolumeReclaimPolicy: Retain   # **不要改成 Delete** —— 那是用户的会话、知识库与巡检结论
   storageClassName: nas              # 与 nas-pvc.yaml 的 storageClassName 一致
   mountOptions: [nfsvers=4.1, hard, local_lock=all]
   nfs:

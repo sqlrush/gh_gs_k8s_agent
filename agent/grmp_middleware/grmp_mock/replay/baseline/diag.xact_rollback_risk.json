@@ -1,0 +1,106 @@
+{
+  "script": "diag.xact_rollback_risk",
+  "database_type": "postgres",
+  "params_used": {
+    "pid": "281468702873248"
+  },
+  "columns": [
+    {
+      "name": "pid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "datname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "usename",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "app_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "xact_sec",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "state_sec",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "held_locks",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "write_locks",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "direct_waiters",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "used_mem_mb",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": null
+    },
+    {
+      "name": "query_sample",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "pid": "281468702873248",
+      "sessionid": "281468702873248",
+      "datname": "coredb",
+      "usename": "gaussdb",
+      "app_name": "rb-holder",
+      "state": "idle in transaction",
+      "xact_sec": "32",
+      "state_sec": "32",
+      "held_locks": "4",
+      "write_locks": "4",
+      "direct_waiters": "1",
+      "used_mem_mb": "",
+      "query_sample": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

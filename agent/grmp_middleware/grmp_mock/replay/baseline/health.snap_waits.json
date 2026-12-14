@@ -1,0 +1,55 @@
+{
+  "script": "health.snap_waits",
+  "database_type": "postgres",
+  "params_used": {
+    "snap": "5"
+  },
+  "columns": [
+    {
+      "name": "wait_class",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "event",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waits",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "wait_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "wait_class": "IO_EVENT",
+      "event": "WALRead",
+      "waits": "2",
+      "wait_us": "6"
+    },
+    {
+      "wait_class": "IO_EVENT",
+      "event": "CopyFileWrite",
+      "waits": "467",
+      "wait_us": "2301"
+    },
+    {
+      "wait_class": "IO_EVENT",
+      "event": "ControlFileWriteUpdate",
+      "waits": "6",
+      "wait_us": "39"
+    }
+  ],
+  "row_count": 30,
+  "error": null
+}

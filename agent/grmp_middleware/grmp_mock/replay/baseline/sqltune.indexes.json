@@ -1,0 +1,92 @@
+{
+  "script": "sqltune.indexes",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "names": "'orders','customers','order_hist'"
+  },
+  "columns": [
+    {
+      "name": "schema_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "index_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "indisunique",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "indisprimary",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "index_relpages",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "index_reltuples",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "index_def",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema_name": "app",
+      "table_name": "customers",
+      "index_name": "customers_pkey",
+      "indisunique": "1",
+      "indisprimary": "1",
+      "index_relpages": "16.0",
+      "index_reltuples": "5000",
+      "index_def": "CREATE UNIQUE INDEX customers_pkey ON app.customers USING btree (id) TABLESPACE pg_default"
+    },
+    {
+      "schema_name": "app",
+      "table_name": "orders",
+      "index_name": "orders_pkey",
+      "indisunique": "1",
+      "indisprimary": "1",
+      "index_relpages": "551.0",
+      "index_reltuples": "200000",
+      "index_def": "CREATE UNIQUE INDEX orders_pkey ON app.orders USING btree (id) TABLESPACE pg_default"
+    },
+    {
+      "schema_name": "app",
+      "table_name": "orders",
+      "index_name": "idx_orders_customer",
+      "indisunique": "0",
+      "indisprimary": "0",
+      "index_relpages": "552.0",
+      "index_reltuples": "200000",
+      "index_def": "CREATE INDEX idx_orders_customer ON app.orders USING btree (customer_id) TABLESPACE pg_default"
+    }
+  ],
+  "row_count": 7,
+  "error": null
+}

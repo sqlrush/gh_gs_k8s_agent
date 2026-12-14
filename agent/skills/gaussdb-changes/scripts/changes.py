@@ -19,7 +19,7 @@ for _anc in _HERE.parents:
         sys.path.insert(0, str(_anc))
         break
 
-from common import access, change_hints, cli, config, stats_trace  # noqa: E402
+from common import access, change_hints, cli, config, stats_trace, windata  # noqa: E402
 from common.config import ConfigError  # noqa: E402
 from common.env_profile import instance_key_for, load_profile  # noqa: E402
 from common.env_profile.store import is_expired, public_environment  # noqa: E402
@@ -49,6 +49,24 @@ def _with_table_stats(runner, report):
     return dataclasses.replace(report, stats_items=rows, skipped_items=skipped)
 
 
+def _diff_snapshots(runner, begin, end) -> dict:
+    """GUC 差异所比的两次快照:编号与时刻(数据库时钟,取自 WDR 快照列表)。参数是在这两个时刻之间改的,
+    参数变更作根因时据此对时间。没给快照或不成区间时为空;取不到时刻只给编号。"""
+    if begin is None or end is None or int(begin) >= int(end):
+        return {}
+    at = {p.ref: p.at.strftime("%Y-%m-%d %H:%M:%S") for p in windata.snapshot_points(runner)}
+    return {"begin_snap": int(begin), "end_snap": int(end), "begin_at": at.get(int(begin), ""),
+            "end_at": at.get(int(end), "")}
+
+
+def _snapshot_line(snaps: dict) -> str:
+    if not snaps:
+        return ""
+    when = ("（%s → %s）" % (snaps["begin_at"], snaps["end_at"])) if snaps["begin_at"] and snaps["end_at"] else ""
+    return "- GUC 参数差异比的是 WDR 快照 %s → %s%s：参数是在这两次快照之间改的。\n" % (
+        snaps["begin_snap"], snaps["end_snap"], when)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     cli.apply_session_arg(args)
@@ -73,13 +91,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     environment = public_environment(profile.summary_line, key, os.environ.get("GSDB_ENV_QUESTION", "")) if (
         profile and profile.instance_key == key and not is_expired(profile)) else {}
     usage, why = change_hints.index_usage(runner, report.ddl_items)
+    snaps = _diff_snapshots(runner, args.begin_snap, args.end_snap)
     if args.format == "json":
         print(json.dumps({**({"environment": environment["sentence"]} if environment else {}), **report.to_dict(),
+                          **({"config_diff_snapshots": snaps} if snaps else {}),
                           "new_index_scans": usage, **({"new_index_scans_unavailable": why} if why else {}),
                           "hints": change_hints.as_json(report.ddl_items, usage)},
                          ensure_ascii=False, indent=2))
     else:
         print(render_changes_markdown(report, detail=args.detail, environment=environment.get("sentence", "")), end="")
+        print(_snapshot_line(snaps), end="")
         print(("- " + stats_trace.LEGEND + "\n" if report.stats_items else "")
               + change_hints.markdown(report.ddl_items, usage)
               + ("- 新建索引的扫描次数没取到(%s)。\n" % why if why else ""), end="")

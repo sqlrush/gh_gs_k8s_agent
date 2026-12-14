@@ -1,0 +1,71 @@
+{
+  "script": "sqltune.stat_now",
+  "database_type": "postgres",
+  "params_used": {
+    "sid": "3795808743"
+  },
+  "columns": [
+    {
+      "name": "calls",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "total_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "avg_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "max_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "min_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cpu_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "io_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "returned_rows",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "calls": "63",
+      "total_ms": "222.8",
+      "avg_ms": "3.5",
+      "max_ms": "6.3",
+      "min_ms": "1.2",
+      "cpu_ms": "225.3",
+      "io_ms": "0.6",
+      "returned_rows": "504"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

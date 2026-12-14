@@ -1,0 +1,112 @@
+{
+  "script": "health.unused_index",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "min_bytes": "0",
+    "schema_filter": "('pg_catalog','information_schema')",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "idx_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "idx_scan",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "idx_tup_read",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "idx_tup_fetch",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "idx_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "indisprimary",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "indisunique",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "table_seq_scan",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "table_idx_scan",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "idx_name": "app.churn_pkey",
+      "table_name": "churn",
+      "idx_scan": "0",
+      "idx_tup_read": "0",
+      "idx_tup_fetch": "0",
+      "idx_bytes": "6758400",
+      "indisprimary": "1",
+      "indisunique": "1",
+      "table_seq_scan": "2",
+      "table_idx_scan": "0"
+    },
+    {
+      "idx_name": "app.idx_orders_created",
+      "table_name": "orders",
+      "idx_scan": "0",
+      "idx_tup_read": "0",
+      "idx_tup_fetch": "0",
+      "idx_bytes": "4521984",
+      "indisprimary": "0",
+      "indisunique": "0",
+      "table_seq_scan": "17",
+      "table_idx_scan": "4004"
+    },
+    {
+      "idx_name": "app.pk_order_hist",
+      "table_name": "order_hist",
+      "idx_scan": "0",
+      "idx_tup_read": "0",
+      "idx_tup_fetch": "0",
+      "idx_bytes": "2015232",
+      "indisprimary": "1",
+      "indisunique": "1",
+      "table_seq_scan": "14",
+      "table_idx_scan": "189"
+    }
+  ],
+  "row_count": 16,
+  "error": null
+}

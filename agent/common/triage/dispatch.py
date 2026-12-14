@@ -14,7 +14,7 @@ import re
 import shlex
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..grmp.statement import is_read_only, split_statements
 from .budget import BRANCH_BUDGET_S, HARD_LIMIT_S, RENDER_DEADLINE_S, STOP_DB_NORMAL, STOP_EXPLAINED, StopDecision
@@ -26,6 +26,14 @@ FANOUT_SERIAL_THRESHOLD_S = 40.0
 MERGE_RENDER_EST_S = 12.0
 
 _ALWAYS_SINGLE_INTENTS = frozenset({"info", "followup", "qa", "health_clean", "emergency", "recheck"})
+
+# 健康复核方向(v1.7.0 巡检):健康检查需处理的发现(finding_triage 的 actionable 桶)落在哪一类,
+# 就出对应的复核分支。由巡检的现象画像带进来(common/inspect/profile_health.py 按维度归类)。
+HEALTH_FOCUS_WAIT = "wait"        # 等待、锁与阻塞、长事务、连接 → B_HEALTH_WAIT(gaussdb-waitevent)
+HEALTH_FOCUS_VACUUM = "vacuum"    # 死元组与膨胀、复制槽与 WAL 保留 → B_HEALTH_VAC(gaussdb-vacuum)
+HEALTH_FOCUS_ALL = frozenset({HEALTH_FOCUS_WAIT, HEALTH_FOCUS_VACUUM})
+# 已有分支覆盖了同一方向时不再重复出复核分支:锁阻塞分支本身就在查等待与阻塞
+_HEALTH_COVERED_BY = {HEALTH_FOCUS_WAIT: frozenset({"B_LOCK"}), HEALTH_FOCUS_VACUUM: frozenset()}
 
 
 @dataclass(frozen=True)
@@ -159,8 +167,8 @@ def sql_needs_check(item, *, sampled_load=False):
     """调度线索：窗口有明显增量，或慢调用、重负载与累计排行同时出现。此处不做根因判断。"""
     if item.is_maintenance or not item.sql_id:
         return False
-    if item.delta_db_ms is not None:
-        return item.delta_db_ms >= 1000 and (item.driver != "stable" or item.plan_drifted)
+    if item.delta_db_ms is not None:   # 前一天同时段也跑过的定时语句(recurring)和平稳的一样,不作线索
+        return item.delta_db_ms >= 1000 and (item.driver not in ("stable", "recurring") or item.plan_drifted)
     return item.cur_avg_ms >= 1000 or (item.driver == "cumulative" and sampled_load
                                        and item.cur_db_ms >= 1000 and item.delta_share_pct >= 30)
 
@@ -216,6 +224,7 @@ def infer_candidate_branches(
     end_snap: Optional[int] = None,
     begin_time: str = "",
     end_time: str = "",
+    health_focus: AbstractSet[str] = frozenset(),
 ) -> Tuple[DispatchBranch, ...]:
     """根据首诊信号自动推断互相独立的候选验证分支(按优先级降序,参数与各技能 CLI 严格对齐)。"""
     sess_arg = ("--session", session_handle) if session_handle else ()
@@ -301,20 +310,42 @@ def infer_candidate_branches(
             est_seconds=12.0, priority=4,
         ))
 
-    if health_issue_count >= 2 and not branches:
-        branches.append(DispatchBranch(
+    if health_focus:
+        # 巡检画像(v1.7.0):按健康发现的类别出复核分支,与其它分支并存;同一方向已有分支在查的不重复出
+        present = {b.id for b in branches}
+        branches.extend(b for b in health_branches(health_focus, session_handle)
+                        if not present & _HEALTH_COVERED_BY[_HEALTH_BRANCH_FOCUS[b.id]])
+    elif health_issue_count >= 2 and not branches:
+        branches.extend(health_branches(HEALTH_FOCUS_ALL, session_handle))
+
+    branches.sort(key=lambda b: (b.priority, b.id))
+    return tuple(branches)
+
+
+_HEALTH_BRANCH_FOCUS = {"B_HEALTH_WAIT": HEALTH_FOCUS_WAIT, "B_HEALTH_VAC": HEALTH_FOCUS_VACUUM}
+
+
+def health_branches(focus: AbstractSet[str], session_handle: str = "") -> Tuple[DispatchBranch, ...]:
+    """健康检查发现的复核分支(B_HEALTH_WAIT / B_HEALTH_VAC),按 focus 里的方向出。巡检编排在第 1 轮健康检查
+    回来之后也可以直接调它补分支。未登记的方向是调用方的 bug,直接报错。"""
+    unknown = sorted(set(focus) - HEALTH_FOCUS_ALL)
+    if unknown:
+        raise ValueError("未登记的健康复核方向:%s" % ", ".join(unknown))
+    sess_arg = ("--session", session_handle) if session_handle else ()
+    out: List[DispatchBranch] = []
+    if HEALTH_FOCUS_WAIT in focus:
+        out.append(DispatchBranch(
             id="B_HEALTH_WAIT", hypothesis="复核巡检中等待与阻塞类高优问题",
             skill="gaussdb-waitevent", command="$GSDB_SKILLS_DIR/gaussdb-waitevent/scripts/waitevent.py",
             args=sess_arg, question="主要等待瓶颈是否真实影响业务？", est_seconds=22.0, priority=1,
         ))
-        branches.append(DispatchBranch(
+    if HEALTH_FOCUS_VACUUM in focus:
+        out.append(DispatchBranch(
             id="B_HEALTH_VAC", hypothesis="复核巡检中膨胀与回收水位问题",
             skill="gaussdb-vacuum", command="$GSDB_SKILLS_DIR/gaussdb-vacuum/scripts/vacuum.py",
             args=sess_arg, question="死元组或复制槽是否处于失控增长状态？", est_seconds=22.0, priority=2,
         ))
-
-    branches.sort(key=lambda b: (b.priority, b.id))
-    return tuple(branches)
+    return tuple(out)
 
 
 def build_dispatch_plan(

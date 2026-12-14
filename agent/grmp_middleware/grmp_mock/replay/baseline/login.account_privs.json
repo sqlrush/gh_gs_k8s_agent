@@ -1,0 +1,83 @@
+{
+  "script": "login.account_privs",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "rolname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "is_super",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "is_sysadmin",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "is_monadmin",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "is_opradmin",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "is_auditadmin",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "is_replication",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "can_dbe_perf",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "can_snapshot",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "member_of",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "rolname": "gaussdb",
+      "is_super": "0",
+      "is_sysadmin": "1",
+      "is_monadmin": "1",
+      "is_opradmin": "0",
+      "is_auditadmin": "0",
+      "is_replication": "0",
+      "can_dbe_perf": "1",
+      "can_snapshot": "1",
+      "member_of": ""
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

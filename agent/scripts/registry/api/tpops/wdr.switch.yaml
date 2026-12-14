@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 查询 WDR 快照开关状态。只读,接口用于查询GaussDB实例WDR快照开关状态,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.5.7「查询 WDR 快照开关状态」(GET /gaussdb/v3/instances/{instance_id}/wdr-snapshot/status)
+name: api.tpops.wdr.switch
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/wdr-snapshot/status
+readonly: true
+core: false
+category: 报告
+title: 查询 WDR 快照开关状态
+purpose: 检查实例是否开启 WDR 定期快照,解释历史报告缺失。
+source: TPOPS-24.7.30.10 API 参考 §4.5.7
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [status, start_time, end_time]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

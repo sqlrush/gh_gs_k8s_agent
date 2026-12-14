@@ -6,7 +6,8 @@
 所以技能输出与回答里**建议修改**的参数只能是下面四类,每类有自己的写法:
 
   A 典型场景(实例级)   只在对应场景给方向、不给数值,写明「需运维评估」
-  B 表级 / 会话级       不动实例,写在应用侧处置里,写明只对哪张表 / 哪条 SQL / 哪个会话
+  B 表级 / 会话级       不动实例,写在应用侧处置里,写明只对哪张表 / 哪条 SQL / 哪个会话或应用账号(ALTER ROLE … SET);
+                       回退到变更记录里的旧值是撤销一次变更,由证据门核对后豁免作用域写法(evidence/param_rollback.py)
   C 可观测性开关         只在数据确实缺失时说明「需运维开启 X 才能诊断」,不是处置
   D 配置与安全基线       配置审计发现的客观错误,写成「与基线不符,请运维核对」
 
@@ -72,12 +73,14 @@ KNOWN = frozenset(CATEGORY) | frozenset(NOT_ADVISED)
 # 每类建议必须带的写法(同一句里出现即可)
 MARKERS = {
     "A": re.compile(r"运维评估|需运维|由运维|DBA 评估|表级|ALTER TABLE"),
-    "B": re.compile(r"会话|表级|只对|这条 SQL|该 SQL|ALTER TABLE|单条|本条|DDL|"
+    # 只对某个应用账号的设置(ALTER ROLE / ALTER USER … SET,账号级)也算写明了作用域(v1.7.0)
+    "B": re.compile(r"会话|表级|只对|这条 SQL|该 SQL|ALTER TABLE|单条|本条|DDL|账号级|应用账号|该账号|这个账号|"
+                    r"\bALTER\s+(?:ROLE|USER)\s+\S+(?:\s+IN\s+DATABASE\s+\S+)?\s+SET\b|"
                     r"\b(?:this|that|current|single) (?:sql|query|session|connection)\b", re.I | re.ASCII),
     "C": re.compile(r"才能|采集|记录|看不到|取不到|缺|没有数据|无数据|监控|开启后|开启前|关着|未开启|没开"),
     "D": re.compile(r"基线|核对|配置审计|运维|安全|可靠"),
 }
-MARKER_TEXT = {"A": "「需运维评估」(或只在表级设置)", "B": "只对哪张表 / 哪条 SQL / 哪个会话", "C": "缺数据、需开启才能诊断",
+MARKER_TEXT = {"A": "「需运维评估」(或只在表级设置)", "B": "只对哪张表 / 哪条 SQL / 哪个会话或应用账号", "C": "缺数据、需开启才能诊断",
                "D": "与基线不符、请运维核对"}
 
 # 开启 / 关闭这类词前面是「未 / 已 / 没 / 被 / 即使」时是在说状态或让步假设(「未开启」「即使打开」),不是建议

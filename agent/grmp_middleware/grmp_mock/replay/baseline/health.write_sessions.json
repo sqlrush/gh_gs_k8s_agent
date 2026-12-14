@@ -1,0 +1,73 @@
+{
+  "script": "health.write_sessions",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "sessionid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "pid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "usename",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "application_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "unique_sql_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sessionid": "281470501181088",
+      "pid": "281470501181088",
+      "usename": "gaussdb",
+      "application_name": "rb-waiter1",
+      "query_age_s": "32.587689",
+      "unique_sql_id": "3339255673",
+      "query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "sessionid": "281468847576736",
+      "pid": "281468847576736",
+      "usename": "gaussdb",
+      "application_name": "rb-waiter2",
+      "query_age_s": "31.577919",
+      "unique_sql_id": "3339255673",
+      "query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    }
+  ],
+  "row_count": 2,
+  "error": null
+}

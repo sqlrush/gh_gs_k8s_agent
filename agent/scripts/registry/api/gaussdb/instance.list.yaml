@@ -1,0 +1,30 @@
+# 管控 API:GaussDB 查询数据库实例列表(v3.3)。只读,接口用于查询数据库实例列表/查询实例详情,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.3.4「查询数据库实例列表(v3.3)」(GET /gaussdb/v3.3/{project_id}/instances)
+name: api.gaussdb.instance.list
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3.3/{project_id}/instances
+readonly: true
+core: true
+category: 实例与节点
+title: 查询数据库实例列表(v3.3)
+purpose: 定位实例 ID,核对实例状态、引擎、节点角色、网络地址和规格,供后续查询选定目标。
+source: GaussDB-24.7.30.10 API 参考 §4.3.4
+params:
+  - {key: id, type: STRING, in: query, required: false, description: "实例 ID,以 * 起始表示按后续内容模糊匹配,单独的 * 无效"}
+  - {key: name, type: STRING, in: query, required: false, description: "实例名称,以 * 起始表示按后续内容模糊匹配,单独的 * 无效"}
+  - {key: type, type: STRING, in: query, required: false, description: "按照实例类型查询,取值区分大小写"}
+  - {key: vpc_id, type: STRING, in: query, required: false, description: "虚拟私有云ID"}
+  - {key: subnet_id, type: STRING, in: query, required: false, description: "子网的网络ID信息"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: charge_mode, type: STRING, in: query, required: false, description: "计费模式"}
+fixed:
+  # 只看 GaussDB 实例:同一平台可能纳管多种引擎,按 dataIp 匹配实例时不能混进别的
+  datastore_type: GaussDB
+response:
+  keep: [total_count, instances]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

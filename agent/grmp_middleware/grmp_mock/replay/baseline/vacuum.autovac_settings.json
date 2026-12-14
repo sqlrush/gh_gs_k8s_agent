@@ -1,0 +1,35 @@
+{
+  "script": "vacuum.autovac_settings",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "setting",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "name": "autovacuum",
+      "setting": "on"
+    },
+    {
+      "name": "autovacuum_analyze_scale_factor",
+      "setting": "0.1"
+    },
+    {
+      "name": "autovacuum_analyze_threshold",
+      "setting": "50"
+    }
+  ],
+  "row_count": 17,
+  "error": null
+}

@@ -8,13 +8,10 @@ from difflib import SequenceMatcher
 
 from .. import guc_policy
 from ..kb.text import normalize
-from . import action_policy, grounding, kb_policy, lock_scope, relayed_facts
-from .schema import DbNormalInfo, FollowupItem
-from ..triage.assessment import (
-    HISTORY_COVERAGE_SOURCES, LOCK_HISTORY_FOLLOWUP, LOCK_HISTORY_NO_FLUSH_FOLLOWUP, WINDOW_FOLLOWUP,
-)
+from . import (action_policy, config_cause, grounding, health_disposal, kb_policy, lock_scope, paramchange,
+               platform_action, relayed_facts)
+from .schema import FollowupItem
 from ..triage.candidates import candidate_causes
-from ..triage import normal_metrics
 
 
 @dataclass(frozen=True)
@@ -73,7 +70,7 @@ class Material:
         path = f"root_causes[{index}]"
         rows = grounding.entries(rc.evidence_ids + rc.confirm_check.all_ids(), self.ledger)
         candidate = candidates.get(rc.candidate_id) or {}
-        if potential and self.hypothesis(rc.title, rows):
+        if (potential or config_cause.link(rc, self.ledger).ok) and self.hypothesis(rc.title, rows):   # 参数变更因果已核实
             title = rc.title
         else:
             title = self.fact(path + ".title", rc.title, rows, (candidate.get("title", ""),))
@@ -122,6 +119,9 @@ class Material:
         granted = (act.kind in ("结束会话", "调参数") and act.executor == "DBA"
                    and act.approval == action_policy.GRANTED and not action_policy.approval_conflicts(act))
         step = action_step(text, rows, sources, granted=granted, action=act) if supported else ""
+        if supported and (judgment.status == "issues_found" and health_disposal.accepted(text, rows)
+                          or platform_action.accepted(act, root.primary_object if root else "", rows)):
+            step = text   # 健康检查给的处置 / 带前置条件的高风险动作 / 对根因对象的人工平台操作(v1.7.0)
         if not step:
             self.change(path + ".text", act.text or act.to_dict(), "", "处置正文缺少可采用的做法", rows)
             return None
@@ -213,7 +213,7 @@ def _verbatim(value, rows, context=()):
 
 _READ = re.compile(r"复查|观察|检查|核[对查实验]|确认|采集|调取|排查|跟踪|监控|补查|复核|比对|比较|测量|回放|关注|验证|"
                    r"定位(?=[^，。；]{0,45}(?:线程|连接|会话))")
-_METHOD = re.compile(r"回收|归还|释放|回滚|提交|断开|终止|结束|关闭|缩短|收短|缩小(?=事务边界)|移出|修正|修复|改写|重写|优化(?:查询|语句|SQL)|删除无业务用途的排序键|"
+_METHOD = re.compile(r"回收|归还|释放|回滚|回退|改回|提交|断开|终止|结束|关闭|缩短|收短|缩小(?=事务边界)|移出|修正|修复|改写|重写|优化(?:查询|语句|SQL)|删除无业务用途的排序键|"
                      r"建(?:立|联合|复合)?索引|创建|补建|收集|清理(?:掉)?(?:死元组|(?:该|对应|异常|空闲)*连接|异常后端(?!.{0,8}日志))|合并|合批|批量提交|移除|去掉|"
                      r"调[大低小高整]|设置|开启|启用|设为|\b(?:set|create|analy[sz]e|vacuum|rollback|commit)\b", re.I)
 # 每段只采用提交中的动作或条件。陈述的事实、审批结果、业务影响及预测必须另有来源。
@@ -270,7 +270,7 @@ _ACTION_END = re.compile(
 
 
 def _mentions_last_object(value, rows, sources):
-    if _ACTION_END.search(value):
+    if _ACTION_END.search(value) or paramchange.value_tail(value, rows):   # 结尾的取值出自所引变更记录(v1.7.0)
         return True
     # 模型有时用事务指令的名称表达“提交/回滚”，其作用域仍须来自该动作所挂的事务。
     if re.search(r"\b(?:commit|rollback)$", value, re.I | re.ASCII):
@@ -739,7 +739,8 @@ def normalize_material(judgment, ledger, catalog=None, *, env_version="", today=
     context = " ".join((judgment.data_interpretation, judgment.mechanism_notes,
                         *(a.text + " " + a.why for a in judgment.actions)))
     candidates = {g["candidate_id"]: g for g in candidate_causes(ledger.items, query_text=ledger.query_text,
-                                                                  eval_window=ledger.eval_window)}
+                                                                  eval_window=ledger.eval_window,
+                                                                  topics=ledger.topics)}
     selected_roots = judgment.confirmed_root_causes()
     if judgment.status not in ("confirmed", "potential") and selected_roots:
         m.change("root_causes", [root.to_dict() for root in selected_roots], "", "非确证结论不采用根因")
@@ -768,55 +769,6 @@ def normalize_material(judgment, ledger, catalog=None, *, env_version="", today=
     changes["facts"], notes = relayed_facts.normalize(judgment.facts)
     for field, original, reason in notes:
         m.change(field, original, "", reason)
-    changes.update(_status_material(m, judgment, rows))
+    from .status_material import status_material     # 拆出的结论状态部分(v1.7.0),延迟导入免得循环
+    changes.update(status_material(m, judgment, rows))
     return replace(judgment, **changes), tuple(m.changes)
-
-
-def _status_material(m, judgment, rows):
-    status = judgment.status
-    observations = []
-    for i, obs in enumerate(judgment.observations):
-        if (status in ("healthy", "issues_found") and len(observations) < 5 and
-                any(_verbatim(obs.metric, [it]) and _verbatim(obs.value, [it]) for it in rows)):
-            observations.append(replace(obs, note=m.fact(f"observations[{i}].note", obs.note, rows)))
-        else:
-            m.change(f"observations[{i}]", obs.to_dict(), "", "诊断无关或未测得的观察不进正文")
-    fields = dict(observations=tuple(observations))
-    if status == "inconclusive":
-        inc = judgment.inconclusive
-        if inc:
-            limits = (*m.ledger.skipped_items, *m.ledger.reliability_warnings)
-            steps = ((*limits, WINDOW_FOLLOWUP, LOCK_HISTORY_FOLLOWUP, LOCK_HISTORY_NO_FLUSH_FOLLOWUP)
-                     if any(it.source in HISTORY_COVERAGE_SOURCES for it in rows) else limits)
-            fields["inconclusive"] = replace(inc,
-                confirmed_so_far=m.fact("inconclusive.confirmed_so_far", inc.confirmed_so_far, rows, limits),
-                missing_evidence=m.fact("inconclusive.missing_evidence", inc.missing_evidence, rows,
-                                        (*limits, normal_metrics.MISSING)),
-                next_step=m.followup("inconclusive.next_step", inc.next_step, rows, steps))
-        if judgment.actions:
-            m.change("actions", [a.to_dict() for a in judgment.actions], "", "缺证时不采用处置建议")
-            fields["actions"] = ()
-    elif status == "db_normal" and judgment.db_normal is None and m.ledger.stop_code == "STOP_DB_NORMAL":
-        # 只用此刻 / 所问时段的已证实实测,累计榜不充数;一条都没有时关键指标写明缺什么
-        fields["db_normal"] = DbNormalInfo("本次采样范围内未观察到数据库侧瓶颈。", normal_metrics.key_metrics(rows))
-    elif status == "db_normal" and judgment.db_normal:
-        dn = judgment.db_normal
-        metrics = tuple(s for i, v in enumerate(dn.key_metrics)
-                        if (s := m.fact(f"db_normal.key_metrics[{i}]", v, rows, (normal_metrics.MISSING,))))
-        fields["db_normal"] = replace(dn, summary=m.fact("db_normal.summary", dn.summary, rows), key_metrics=metrics,
-                                      handoff_direction=m.followup("db_normal.handoff_direction", dn.handoff_direction, rows))
-    elif status == "issues_found":
-        fields["health_issues"] = tuple(_health_issue(m, issue, i) for i, issue in enumerate(judgment.health_issues))
-    return fields
-
-
-def _health_issue(m, issue, index):
-    rows = grounding.entries(issue.evidence_ids, m.ledger)
-    path = f"health_issues[{index}]"
-    # 旧式巡检条目仅展示已选证据对应的复查。变更处置走完整的建议字段校验。
-    step = action_step(issue.action, rows, ())
-    if not _READ.search(step) or _METHOD.search(step) or grounding._named_facts(step, rows):
-        step = ""
-    return replace(issue, title=m.fact(path + ".title", issue.title, rows),
-                   impact=m.fact(path + ".impact", issue.impact, rows),
-                   action=m.change(path + ".action", issue.action, step, "处置须关联实测并通过建议字段校验", rows))

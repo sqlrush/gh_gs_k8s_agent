@@ -32,7 +32,7 @@ class SqlDeltaItem:
     base_avg_ms: Optional[float]
     calls_ratio: Optional[float]
     avg_time_ratio: Optional[float]
-    driver: str                  # new_sql | calls_surge | per_call_slower | both | stable
+    driver: str                  # new_sql | calls_surge | per_call_slower | both | stable | recurring(recurring.py)
     delta_share_pct: Optional[float]
     is_new_sql: Optional[bool]
     plan_drifted: bool = False
@@ -41,6 +41,9 @@ class SqlDeltaItem:
     first_seen: str = ""
     cpu_ms: Optional[float] = None       # 只在问 CPU 时有:窗口对比里是窗口内 CPU,累计榜里是累计 CPU(cpu_rank)
     io_ms: Optional[float] = None
+    # 前一天同时段的调用次数与单次耗时:只在 new_sql 经同期核对、改记 recurring 时有(recurring.py)
+    prior_calls: Optional[int] = None
+    prior_avg_ms: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -65,6 +68,8 @@ class SqlDeltaItem:
             "is_maintenance": self.is_maintenance,
             "first_seen": self.first_seen,
             **({"cpu_ms": self.cpu_ms, "io_ms": self.io_ms} if self.cpu_ms is not None else {}),
+            **({"prior_calls": self.prior_calls, "prior_avg_ms": self.prior_avg_ms}
+               if self.prior_calls is not None else {}),
         }
 
 
@@ -246,11 +251,16 @@ def analyze_sql_deltas(
     *,
     limit: int = 8,
     by_cpu: bool = False,
+    window_by_cpu: Optional[bool] = None,
 ) -> Tuple[SqlDeltaItem, ...]:
-    """融合基线对比、计划跳变与实时 Top SQL,输出按业务增量贡献排序的 SQL 变化清单。"""
+    """融合基线对比、计划跳变与实时 Top SQL,输出按业务增量贡献排序的 SQL 变化清单。
+
+    by_cpu 管没有对比窗口时的累计榜(CPU 热点榜按 CPU 时间排);window_by_cpu 管窗口对比(增量清单)是否
+    改按窗口内 CPU 排 —— 只在这次问的就是 CPU 时才该改(switches.cpu_asked),缺省随 by_cpu。"""
     drift_by_id = _drift_index(plan_drift_rows)
     observed = _window_rows(compare_rows)
     if observed:
+        by_cpu = by_cpu if window_by_cpu is None else bool(window_by_cpu)
         items = _compared_items(observed, drift_by_id, by_cpu=by_cpu)
     else:
         complete = [row for row in top_sql_rows if (row.get("unique_sql_id") or row.get("sql_id")) and

@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from . import serialize
 from .columns import check_columns
-from .errors import QueryError
+from .errors import ApiNotEnabled, QueryError
 from .params import to_typed_param_value
 from .placeholder import render
 from .registry import Registry
@@ -94,3 +94,14 @@ class DirectRunner:
         # 走中间件才炸，双路径一致性就成了摆设
         check_columns(cols, script_name)
         return serialize.result_array(cols, rows, self._settings)["data"]
+
+    # 管控 API(v1.7.0):平台凭据与 project_id 只在 GRMP 里(巡检镜像设计 §4.1),直连路径没有这条路 ——
+    # 一律按「本环境未开通」处理,巡检照常只用 SQL,并把缺的平台数据写进「查不了的部分」
+    def api_enabled(self, api: str) -> bool:
+        return False
+
+    def api_entry(self, api: str):
+        return None
+
+    def run_api(self, api: str, values: Optional[Mapping[str, Any]] = None) -> Any:
+        raise ApiNotEnabled(api, "管控接口 %s 本环境未开通(直连路径不经 GRMP,调不了管控平台)" % api)

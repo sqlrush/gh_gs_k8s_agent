@@ -1,0 +1,102 @@
+{
+  "script": "change.recent_stats",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "hours": "24",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "schema_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "total_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_live_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_dead_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "last_analyze",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_autoanalyze",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_vacuum",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_autovacuum",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema_name": "app",
+      "table_name": "event_log",
+      "total_bytes": "1761280",
+      "n_live_tup": "10063",
+      "n_dead_tup": "10000",
+      "last_analyze": "2026-12-08 11:29:49",
+      "last_autoanalyze": "2026-12-08 11:29:49",
+      "last_vacuum": "",
+      "last_autovacuum": ""
+    },
+    {
+      "schema_name": "app",
+      "table_name": "accounts",
+      "total_bytes": "73728",
+      "n_live_tup": "100",
+      "n_dead_tup": "46",
+      "last_analyze": "2026-12-08 11:29:49",
+      "last_autoanalyze": "2026-12-08 11:29:49",
+      "last_vacuum": "2026-12-08 11:29:49",
+      "last_autovacuum": "2026-12-08 11:29:49"
+    },
+    {
+      "schema_name": "app",
+      "table_name": "customers",
+      "total_bytes": "540672",
+      "n_live_tup": "5000",
+      "n_dead_tup": "0",
+      "last_analyze": "2026-12-08 11:29:40",
+      "last_autoanalyze": "",
+      "last_vacuum": "2026-12-08 11:29:40",
+      "last_autovacuum": ""
+    }
+  ],
+  "row_count": 5,
+  "error": null
+}

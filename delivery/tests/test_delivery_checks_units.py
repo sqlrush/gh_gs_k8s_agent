@@ -1,4 +1,4 @@
-"""装配 + 自检:当前工作区装出的两个包全部检查通过;各项检查能拦住典型问题。"""
+"""装配 + 自检:当前工作区装出的各个包全部检查通过;各项检查能拦住典型问题。"""
 from __future__ import annotations
 
 import pathlib
@@ -54,6 +54,40 @@ def test_packages_contents(packages):
 def test_whitelist_matches(packages):
     rep = checks.check_whitelist(packages["diag"][0])
     assert not rep.errors and rep.notes and "逐条一致" in rep.notes[0]
+
+
+def test_inspect_package_is_diag_plus_the_inspect_entry(packages):
+    """巡检包 = 诊断包全部内容 + gaussdb-inspect,根提示词换成巡检的、不检索根规范(v1.7.0)。"""
+    diag, diag_rels = packages["diag"]
+    ins, ins_rels = packages["inspect"]
+    assert not (diag / "skills" / "gaussdb-inspect").exists()
+    assert (ins / "skills" / "gaussdb-inspect" / "SKILL.md").is_file()
+    assert (ins / "AGENTS.md").read_bytes() == (ROOT / "agent" / "AGENTS-inspect.md").read_bytes()
+    only_diag = {r for r in diag_rels if r != "AGENTS.md" and not r.startswith("rootspec/")} - set(ins_rels)
+    assert not only_diag, "诊断包有、巡检包没有的文件:%s" % sorted(only_diag)[:5]
+    extra = {r for r in set(ins_rels) - set(diag_rels) if not r.startswith("skills/gaussdb-inspect/")}
+    assert not extra, "巡检包多出的不只是巡检入口:%s" % sorted(extra)[:5]
+    for root in (diag, ins):   # 巡检编排与管控 API 适配层是公共的,两个包都带
+        assert (root / "common" / "inspect" / "facts.py").is_file() and (root / "common" / "mgmt" / "session.py").is_file()
+
+
+def test_api_registry_ships_with_its_dml(packages):
+    diag, _ = packages["diag"]
+    kbi, _ = packages["kbimport"]
+    apis = sorted((diag / "scripts" / "registry" / "api").rglob("*.yaml"))
+    assert len(apis) == len(sorted((ROOT / "agent" / "scripts" / "registry" / "api").rglob("*.yaml"))) > 0
+    assert not (kbi / "scripts").exists()
+    rep = checks.check_api_whitelist(diag)
+    assert not rep.errors and rep.notes and "逐条一致" in rep.notes[0]
+
+
+def test_api_whitelist_detects_drift(diag_copy):
+    root, _ = diag_copy
+    victim = sorted((root / "scripts" / "registry" / "api").rglob("*.yaml"))[0]
+    victim.unlink()
+    assert any("管控 API 名单不一致" in e for e in checks.check_api_whitelist(root).errors)
+    (root / "whitelist" / "scripts-api.sql").unlink()
+    assert any("scripts-api.sql" in e for e in checks.check_api_whitelist(root).errors)
 
 
 def test_layout_rejects_extra_top_level(diag_copy):

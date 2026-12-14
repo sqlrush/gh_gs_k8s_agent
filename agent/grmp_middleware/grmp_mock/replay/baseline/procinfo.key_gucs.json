@@ -1,0 +1,44 @@
+{
+  "script": "procinfo.key_gucs",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "setting",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "unit",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "name": "block_size",
+      "setting": "8192",
+      "unit": ""
+    },
+    {
+      "name": "cpu_index_tuple_cost",
+      "setting": "0.005",
+      "unit": ""
+    },
+    {
+      "name": "cpu_operator_cost",
+      "setting": "0.0025",
+      "unit": ""
+    }
+  ],
+  "row_count": 15,
+  "error": null
+}

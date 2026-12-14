@@ -1,0 +1,27 @@
+{
+  "script": "health.bgwriter",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "checkpoints_timed",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "checkpoints_req",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "checkpoints_timed": "0",
+      "checkpoints_req": "6"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

@@ -25,21 +25,32 @@ def _images_in_manifests() -> set:
     return {x for x in out if x}
 
 
+_LIST = _ROOT / "scripts" / "images.sh"
+
+
+def _listed(name: str) -> set:
+    """scripts/images.sh 里的一个清单(v1.7.0 起构建与打包都 source 它,不再各写一遍循环)。"""
+    m = re.search(r'^%s="([^"]+)"' % name, _LIST.read_text(encoding="utf-8"), re.MULTILINE)
+    assert m, "scripts/images.sh 里找不到 %s" % name
+    return set(m.group(1).split())
+
+
 def _packaged() -> set:
     body = _PACKAGER.read_text(encoding="utf-8")
-    loop = re.search(r"for T in ([a-z\- ]+)( \$KBSTD)?; do", body)
+    assert '. "$HERE/scripts/images.sh"' in body, "package-images.sh 要 source scripts/images.sh"
+    loop = re.search(r"for T in \$GSDB_TARGETS \$GSDB_STANDALONE( \$KBSTD)?; do", body)
     assert loop, "package-images.sh 里找不到镜像循环"
-    out = set(loop.group(1).split())
-    if loop.group(2):
+    out = _listed("GSDB_TARGETS") | _listed("GSDB_STANDALONE")
+    if loop.group(1):
         assert 'KBSTD="kbstd"' in body, "标准知识库镜像默认要进包(只有 --without-kbstd 才不进)"
         out.add("kbstd")
     return out
 
 
 def test_packager_exports_every_agent_image():
-    """我们发布的五个镜像都要进包(标准知识库 2026-10-27 起)。"""
+    """我们发布的六个镜像都要进包(标准知识库 2026-10-27 起,巡检 v1.7.0 起)。"""
     packaged = _packaged()
-    assert packaged == {"runtime", "kb-import", "gateway", "frontend", "kbstd"}, \
+    assert packaged == {"runtime", "kb-import", "inspect", "gateway", "frontend", "kbstd"}, \
         "打包的镜像与预期不符:%s —— 漏一个现场就装不起来" % sorted(packaged)
 
 
@@ -51,10 +62,14 @@ def test_every_image_the_manifests_use_is_in_the_package():
 
 def test_builder_and_packager_agree():
     """构建的和打包的必须是同一组 —— 构建了没打包等于白构建。"""
-    built = set(re.search(r"for T in ([a-z\- ]+); do", _BUILDER.read_text(encoding="utf-8")).group(1).split())
-    built.add("gateway")          # 网关是独立 Dockerfile,不在那个循环里
-    built.add("frontend")         # 前端同上(纯静态 + nginx)
-    if "Dockerfile.kbstd" in _BUILDER.read_text(encoding="utf-8"):
+    text = _BUILDER.read_text(encoding="utf-8")
+    assert '. "$HERE/scripts/images.sh"' in text, "build-images.sh 要 source scripts/images.sh"
+    built = set()
+    if "for T in $GSDB_TARGETS; do" in text:
+        built |= _listed("GSDB_TARGETS")         # docker/Dockerfile 的各目标
+    if "for T in $GSDB_STANDALONE; do" in text:
+        built |= _listed("GSDB_STANDALONE")      # 网关、前端:各自独立的 Dockerfile
+    if "Dockerfile.kbstd" in text:
         built.add("kbstd")        # 标准知识库:给 --kbstd 才构建(包不在代码仓库里)
     assert built == _packaged()
 

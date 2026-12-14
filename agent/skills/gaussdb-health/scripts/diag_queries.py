@@ -19,6 +19,14 @@ RECENT_DDL = "change.recent_ddl"
 RECENT_STATS = "change.recent_stats"
 CONFIG_DIFF = "change.config_diff"
 EMERGENCY_SNAPSHOT = "emergency.snapshot_capture"
+# v1.7.0 巡检拐点定位:分钟级序列(活跃会话按等待事件 / 按语句,语句历史按分钟)
+ASP_WAIT_SERIES = "diag.asp_wait_series"
+ASP_SQL_SERIES = "diag.asp_sql_series"
+STMT_HIST_SERIES = "diag.stmt_hist_series"
+# 分钟级序列一次最多取多少行:按分钟 × 等待事件(或语句)摊开,两小时、十几种等待约一两千行
+SERIES_ROW_LIMIT = 2000
+# 按语句的序列只看时段内采样最多的前几条:拐点前后先冒出来的语句一定在采样多的里面
+SERIES_TOP_SQL = 10
 
 DIAG_SCRIPTS: Tuple[str, ...] = (
     WDR_WAIT_SERIES,
@@ -30,6 +38,9 @@ DIAG_SCRIPTS: Tuple[str, ...] = (
     RECENT_STATS,
     CONFIG_DIFF,
     EMERGENCY_SNAPSHOT,
+    ASP_WAIT_SERIES,
+    ASP_SQL_SERIES,
+    STMT_HIST_SERIES,
 )
 
 
@@ -117,3 +128,24 @@ def fetch_config_diff(runner: Any, begin_snap: int, end_snap: int) -> SafeResult
 
 def capture_emergency_snapshot(runner: Any, limit: int = 50) -> SafeResult:
     return safe_run(runner, EMERGENCY_SNAPSHOT, {"limit": int(limit)})
+
+
+def fetch_asp_wait_series(runner: Any, begin_time: str, end_time: str,
+                          limit: int = SERIES_ROW_LIMIT) -> SafeResult:
+    """时段内按分钟、按等待事件的活跃会话(gs_asp 落表样本)。"""
+    return safe_run(runner, ASP_WAIT_SERIES,
+                    {"begin_time": str(begin_time), "end_time": str(end_time), "limit": int(limit)})
+
+
+def fetch_asp_sql_series(runner: Any, begin_time: str, end_time: str, top: int = SERIES_TOP_SQL,
+                         limit: int = SERIES_ROW_LIMIT) -> SafeResult:
+    """时段内按分钟、按语句的活跃会话(只取采样最多的前 top 条语句)。"""
+    return safe_run(runner, ASP_SQL_SERIES, {"begin_time": str(begin_time), "end_time": str(end_time),
+                                             "top": int(top), "limit": int(limit)})
+
+
+def fetch_stmt_hist_series(runner: Any, begin_time: str, end_time: str,
+                           limit: int = SERIES_ROW_LIMIT) -> SafeResult:
+    """时段内按分钟的语句历史:记下的条数、慢语句条数、平均与合计耗时。"""
+    return safe_run(runner, STMT_HIST_SERIES,
+                    {"begin_time": str(begin_time), "end_time": str(end_time), "limit": int(limit)})

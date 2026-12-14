@@ -1,0 +1,34 @@
+{
+  "script": "proctune.locate_context",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "db",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "usr",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "databases",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "db": "postgres",
+      "usr": "gaussdb",
+      "databases": "coredb, omm, postgres"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

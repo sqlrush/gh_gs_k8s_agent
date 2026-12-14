@@ -1,0 +1,84 @@
+{
+  "script": "change.recent_ddl",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "hours": "24",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "object_type",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "schema_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "object_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "creator",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "ctime",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "mtime",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "is_primary",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "object_type": "i",
+      "schema_name": "app",
+      "object_name": "idx_event_log_kind_invalid",
+      "creator": "omm",
+      "ctime": "2026-12-08 11:29:40",
+      "mtime": "2026-12-08 11:29:40",
+      "is_primary": "0"
+    },
+    {
+      "object_type": "P",
+      "schema_name": "app",
+      "object_name": "bump",
+      "creator": "omm",
+      "ctime": "2026-12-08 11:29:40",
+      "mtime": "2026-12-08 11:29:40",
+      "is_primary": ""
+    },
+    {
+      "object_type": "S",
+      "schema_name": "app",
+      "object_name": "pkg_billing",
+      "creator": "omm",
+      "ctime": "2026-12-08 11:29:40",
+      "mtime": "2026-12-08 11:29:40",
+      "is_primary": ""
+    }
+  ],
+  "row_count": 23,
+  "error": null
+}

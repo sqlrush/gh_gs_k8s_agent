@@ -1,0 +1,23 @@
+# 管控 API:GaussDB 查询参数模板的修改历史。只读,接口用于查询参数模板的修改历史记录,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.4.14「查询参数模板的修改历史」(GET /gaussdb/v3/{project_id}/configurations/{config_id}/histories)
+name: api.gaussdb.config.change_history
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/configurations/{config_id}/histories
+readonly: true
+core: true
+category: 参数配置
+title: 查询参数模板的修改历史
+purpose: 把参数旧值、新值和修改时间与故障起点对齐。
+source: GaussDB-24.7.30.10 API 参考 §4.4.14
+params:
+  - {key: config_id, type: STRING, in: path, description: "参数模板ID"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [histories, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

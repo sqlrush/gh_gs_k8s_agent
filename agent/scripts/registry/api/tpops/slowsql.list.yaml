@@ -1,0 +1,25 @@
+# 管控 API:TPOPS 查询慢 SQL 集合。只读,接口用于查询慢SQL,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.16.3「查询慢 SQL 集合」(POST /gaussdb/v3/instances/{instance_id}/slow-sql-list)
+name: api.tpops.slowsql.list
+kind: api
+product: tpops
+method: POST
+path: /gaussdb/v3/instances/{instance_id}/slow-sql-list
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 查询慢 SQL 集合
+purpose: 按时间、节点和过滤条件筛查慢 SQL,识别时段内重点语句。
+source: TPOPS-24.7.30.10 API 参考 §4.16.3
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: start_time, type: EPOCH_MS, in: body, description: "起始日期,格式: 13位UNIX时间戳格式,单位是毫秒,时区是UTC"}
+  - {key: end_time, type: EPOCH_MS, in: body, description: "结束日期,格式: 13位UNIX时间戳格式,单位是毫秒,时区是UTC"}
+  - {key: body_instance_id, type: STRING, in: body, path: "instance_id", description: "实例ID与路径中保持一致(与路径参数 instance_id 同名,登记名加前缀;两处通常取同一个值)"}
+  - {key: threshold, type: INTEGER, in: body, description: "慢SQL阈值,单位秒,输入值必须在1到99之间"}
+  - {key: node_ids, type: STRING_LIST, in: body, description: "节点ID集合,数组不能为空,长度不能为0"}
+response:
+  keep: [total, slow_sql_infos]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

@@ -46,6 +46,29 @@ spec:
     - to: [{ipBlock: {cidr: 10.0.0.0/8}}]          # 模型服务:平台改成实际地址段与端口
       ports: [{port: 443, protocol: TCP}, {port: 80, protocol: TCP}]
 ---
+# 巡检(v1.7.0):入站只放现场的触发方到过滤层 4097(opencode 4096 只听 127.0.0.1,本来就到不了);
+# 出站只放 DNS、中间件 GRMP、模型服务 —— 与 runtime 同一套地址(用发版台首次发布时照抄 runtime-policy 的现值)。
+# 网关、大盘都不访问它;它也不访问网关、不访问任何业务数据库。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inspect-policy
+  namespace: gaussdb-agent
+spec:
+  podSelector:
+    matchLabels: {app: gaussdb-inspect, role: inspect}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ipBlock: {cidr: 10.0.0.0/8}}]        # 现场的触发方:平台改成实际地址段(越窄越好)
+      ports: [{port: 4097, protocol: TCP}]
+  egress:
+    - to: [{namespaceSelector: {}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: [{ipBlock: {cidr: 10.0.0.0/8}}]          # 中间件 GRMP:平台改成实际地址段与端口(同 runtime-policy)
+      ports: [{port: 8080, protocol: TCP}]
+    - to: [{ipBlock: {cidr: 10.0.0.0/8}}]          # 模型服务:平台改成实际地址段与端口(同 runtime-policy)
+      ports: [{port: 443, protocol: TCP}, {port: 80, protocol: TCP}]
+---
 # 网关:入站放行上游 SSO / Ingress;出站只要 DNS、k8s API、用户 Pod 的 4096、4097(报告只读)与导入容器的 4095(网页剪藏接收)。
 # 它**不需要**访问中间件、模型服务、数据库 —— 那些是用户 Pod 的事。
 apiVersion: networking.k8s.io/v1

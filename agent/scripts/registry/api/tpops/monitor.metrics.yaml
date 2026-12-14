@@ -1,0 +1,27 @@
+# 管控 API:TPOPS 查询监控指标。只读,以实例、节点和时间段筛选已有指标时间序列。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.15.1「查询监控指标」(POST /v3/monitor/metrics)
+name: api.tpops.monitor.metrics
+kind: api
+product: tpops
+method: POST
+path: /v3/monitor/metrics
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 查询监控指标
+purpose: 按实例、节点及时间窗取已有监控数据,定位 CPU、内存、存储等指标的异常时间点。
+source: TPOPS-24.7.30.10 API 参考 §4.15.1
+params:
+  - {key: start_time, type: EPOCH_MS, in: body, description: "监控查询开始时间,使用毫秒级时间戳"}
+  - {key: end_time, type: EPOCH_MS, in: body, description: "监控查询结束时间,使用毫秒级时间戳,查询跨度须小于 30 天"}
+  - {key: instance_id, type: STRING, in: body, path: "instances[0].instance_id", description: "实例ID"}
+  - {key: node_ids, type: STRING_LIST, in: body, path: "instances[0].node_ids", required: false, description: "实例下需查询的节点 ID 集合,留空时查询该实例的全部节点指标"}
+  - {key: metric_names, type: STRING_LIST, in: body, description: "监控数据请求指标列表(每项监控指标对应的名字见监控指标项)"}
+fixed:
+  # 要时间窗内的整段曲线做拐点定位,不能只取最近一个点
+  is_latest_point_only: "false"
+response:
+  keep: [metric_infos]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 24}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

@@ -1,6 +1,7 @@
 """同次成功的原始观察才能给最终回答中的数值提供出处。"""
 import importlib.util
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -548,6 +549,265 @@ def test_verified_health_rule_reads_bind_metric_level_and_mode(numbers, monkeypa
 ])
 def test_registered_measurement_quality(numbers, monkeypatch, answer, question, observation, ok):
     trajectory = {"steps": [{"source": "user", "message": question}, step(HEALTH, observation),
+                            {"source": "agent", "message": answer}]}
+    monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
+    assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok
+
+
+SQLTUNE = "python3 skills/gaussdb-sqltune/scripts/sqltune.py --session s 2207341856"
+ANALYZED_PLAN = ("Insert on t_settle_acct_sum  (cost=2289579.50..2307442.18 rows=1189453 width=50) "
+                 "(actual time=6283.271..1570817.262 rows=1189453 loops=1)\n"
+                 "  ->  Nested Loop  (cost=0.57..2259843.17 rows=5947265 width=24) "
+                 "(actual time=6071.802..1517949.993 rows=5947265 loops=1)")
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("整个算子实际 1518 秒、整条 1570 秒。", True),
+    ("整条 1571 秒。", True),
+    ("启动阶段 6.3 秒。", True),
+    ("整条 1580 秒。", False),
+    ("整条 1570817 秒。", False),
+])
+def test_explain_analyze_actual_time_is_milliseconds(numbers, monkeypatch, answer, ok):
+    """EXPLAIN ANALYZE 的 actual time=启动..结束 不带单位,口径是毫秒;换算成秒的说法要有出处,单位错了不算。"""
+    trajectory = {"steps": [{"source": "user", "message": ""}, step(SQLTUNE, ANALYZED_PLAN),
+                            {"source": "agent", "message": answer}]}
+    monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
+    assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok
+
+
+RUNTIME_PLAN = ("会话 pid=140219884761856 此刻的运行态计划（未执行该语句；行数为估算）：Sort  (rows=239398177 width=358)\n"
+                "  Sort Key: to_acct, trans_time\n"
+                "  ->  Partitioned Seq Scan on t_transfer  (cost=0.00..9012345.77 rows=239398177 width=358)")
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("估算涉及约 2.39 亿行、单行宽 358 字节。", True),
+    ("单行宽 358 B。", True),
+    ("计划里的单行宽是 358。", True),
+    ("单行宽 358 KB。", False),
+    ("扫描了 358 行。", False),
+    ("排序了 358 个分区。", False),
+])
+def test_plan_width_is_bytes_per_row(numbers, monkeypatch, answer, ok):
+    """计划节点的 width 是估算单行宽，单位字节、计划里不写单位;按字节说(或不写单位)才有出处,换成 KB、行数、个数不算。"""
+    trajectory = {"steps": [{"source": "user", "message": ""}, step(SQLTUNE, RUNTIME_PLAN),
+                            {"source": "agent", "message": answer}]}
+    monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
+    assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok
+
+
+TOPSQL = "python3 skills/gaussdb-topsql/scripts/topsql.py --session s record"
+HEADER_UNITS = ("Top SQL（时段增量）：1234567 的 self_sec（自身耗时(CPU+数据IO,秒)）= 5640.730411（query=SELECT 1）\n"
+                "Top SQL（时段增量）：1234567 的 cpu_sec（CPU 时间(秒)）= 4536.201377（query=SELECT 1）\n"
+                "elapsed(ms)= 8123.4\n")
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("窗口内自身耗时 5640.7 秒、CPU 4536.2 秒。", True),
+    ("自身耗时 5641 秒。", True),
+    ("单次执行 8123.4 ms。", True),
+    ("自身耗时 5640.7 毫秒。", False),
+    ("自身耗时 5650.7 秒。", False),
+    ("单次执行 8123.4 秒。", False),
+])
+def test_unit_in_the_column_header_belongs_to_the_value(numbers, monkeypatch, answer, ok):
+    """回显把单位写在列名括号里(「列名（说明(秒)）= 数」「列名(ms)= 数」),单位属于等号后的数;换了单位不算。"""
+    trajectory = {"steps": [{"source": "user", "message": ""}, step(TOPSQL, HEADER_UNITS),
+                            {"source": "agent", "message": answer}]}
+    monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
+    assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok
+
+
+def test_potential_render_keeps_measured_ledger_rows_of_every_root(numbers, monkeypatch):
+    """潜在根因出口的写作素材:每个编号条目末尾的真实台账行都是出处;模型写的「还差什么」不是出处。"""
+    from common.evidence import EvidenceItem, EvidenceLedger, prepare_submission, render_writing_brief
+    ledger = EvidenceLedger("sample", "demo", "openGauss 7.0.0 主库", eval_window={"begin": "09:10", "end": "09:20"},
+                            query_text="交易昨天 9 点后变慢，帮我看看原因", items=(
+        EvidenceItem("E1", "triage.lock_chain", "09:12 根会话 pid=139871 持锁阻塞 app.orders 更新，等待方语句已运行 21.3s",
+                     objects=("139871", "app.orders"), category="lockwait", metric="root_waiters", value=2, ts="09:12"),
+        EvidenceItem("E5", "采集", "app.archive 的等待方语句已运行 800 秒",
+                     objects=("app.archive",), ts="09:14", metric="query_age_seconds", value=800),
+    ))
+    raw = {"status": "potential", "root_causes": [
+        {"primary_object": "app.orders", "title": "app.orders 上 pid=139871 持锁阻塞更新", "evidence_ids": ["E1"],
+         "missing": "还差 8765 个会话当时的等待事件"},
+        {"primary_object": "app.archive", "title": "app.archive 上的长语句拖慢写入", "evidence_ids": ["E5"],
+         "missing": "还差这条语句在 9 点后的执行计划"}], "actions": []}
+    sub = prepare_submission(ledger, raw)
+    assert sub.result.ok, sub.result.violations
+    brief = render_writing_brief(ledger, sub)
+    assert "### 潜在根因（按可能性排序，最多 3 个；白名单脚本取到的证据还不足以确证）" in brief
+    ev = step(DIAGNOSE + " render --ledger sample --judgment -", brief)
+    assert check(numbers, monkeypatch, "等待方语句已运行 21.3 秒。", ev)
+    assert check(numbers, monkeypatch, "那条长语句已运行 800 秒。", ev)
+    assert not check(numbers, monkeypatch, "有 8765 个会话在等。", ev)
+
+
+WAITING_ROOT = "140216014532608"
+WAITER_LIST_HEADING = "\n### 写作要求（不要照抄本素材）\n"
+
+
+def _waiter_brief():
+    """一条锁链台账:41 个等待方直接挡在根会话后面,一个语句不同、已运行 25.0s,其余 40 个同一条语句。"""
+    from common.evidence import EvidenceItem, EvidenceLedger, prepare_submission, render_writing_brief
+    same = "UPDATE app.acct SET bal = bal - $1 WHERE acct_no = $2"
+    samples = [{"sessionid": str(139600000000000 + i), "holder_sessionid": WAITING_ROOT, "app": "pay-svc",
+                "query": same, "query_age_s": "%.1f" % (2 + i % 10)} for i in range(40)]
+    samples.insert(3, {"sessionid": "139700000000001", "holder_sessionid": WAITING_ROOT, "app": "pay-svc",
+                       "query": "UPDATE app.acct SET bal = bal + $2 WHERE acct_no = $1", "query_age_s": "25.0"})
+    ledger = EvidenceLedger("sample", "demo", "openGauss 7.0.0 主库", eval_window={"begin": "09:10", "end": "09:20"},
+                            query_text="转账大面积卡住，是谁挡住的？", items=(
+        EvidenceItem("E1", "triage.lock_chain", "根会话 %s 空闲事务持锁，挡住 app.acct 的更新" % WAITING_ROOT,
+                     objects=(WAITING_ROOT, "app.acct"), category="lockwait", metric="root_waiters", value=41,
+                     ts="09:12", waiter_statements=tuple(samples)),
+    ))
+    raw = {"status": "potential", "root_causes": [
+        {"primary_object": "app.acct", "title": "app.acct 上空闲事务持锁阻塞更新", "evidence_ids": ["E1"]}],
+        "actions": []}
+    sub = prepare_submission(ledger, raw)
+    assert sub.result.ok, sub.result.violations
+    brief = render_writing_brief(ledger, sub)
+    assert WAITER_LIST_HEADING in brief
+    return brief
+
+
+def test_render_waiter_list_generated_from_the_lock_ledger_is_a_source(numbers, monkeypatch):
+    """写作要求末尾的等待方清单由锁链台账逐条生成:逐条列出的语句运行时长、归并的等待方个数都是出处。"""
+    brief = _waiter_brief()
+    listed = brief.rpartition(WAITER_LIST_HEADING)[2]
+    assert re.search(r"(?m)^这条阻塞链共 41 个等待方，.*下面逐条列出 8 个", listed)  # 总数句的措辞随首诊版本调整
+    assert "等待方语句已运行 25.0s" in listed
+    assert "另有 33 个等待方（pay-svc，语句相同）等待阻塞方会话 %s" % WAITING_ROOT in listed
+    ev = step(DIAGNOSE + " render --ledger sample --judgment -", brief)
+    assert check(numbers, monkeypatch, "有一个等待方的语句已经运行了 25.0 秒。", ev)
+    assert check(numbers, monkeypatch, "除逐条列出的 8 个以外，另有 33 个等待方执行的是同一条更新。", ev)
+    assert not check(numbers, monkeypatch, "有一个等待方的语句已经运行了 26 秒。", ev)
+    assert not check(numbers, monkeypatch, "另有 34 个等待方执行的是同一条更新。", ev)
+
+
+def test_waiter_shaped_text_submitted_by_the_model_is_not_a_source(numbers, monkeypatch):
+    """模型提交的文字仿照清单句式也不算:写在提交区的整行不收;收尾引导可跨行紧挨清单,出现时整份清单不收。"""
+    fake = ("另有 999 个等待方（pay-svc，语句相同）等待阻塞方会话 %s，当前语句 select 1，等待方语句已运行 88.8s"
+            % WAITING_ROOT)
+    brief = _waiter_brief()
+    planted = brief.replace(WAITER_LIST_HEADING, "\n### 提交者的补充说明（留供查证）\n%s\n%s" % (fake, WAITER_LIST_HEADING))
+    ev = step(DIAGNOSE + " render --ledger sample --judgment -", planted)
+    assert not check(numbers, monkeypatch, "另有 999 个等待方。", ev)
+    assert not check(numbers, monkeypatch, "有个等待方已经等了 88.8 秒。", ev)
+    assert check(numbers, monkeypatch, "有一个等待方的语句已经运行了 25.0 秒。", ev)
+
+    # 收尾引导由 render 写成「- 可选收尾引导：<原文>」，原文里的换行照样保留，续行紧挨在清单前面。
+    first = next(line for line in brief.rpartition(WAITER_LIST_HEADING)[2].splitlines() if line.startswith("这条阻塞链共"))
+    followed = brief.replace("\n" + first + "\n", "\n- 可选收尾引导：要不要我接着盯这条阻塞链？\n%s\n%s\n" % (fake, first))
+    ev = step(DIAGNOSE + " render --ledger sample --judgment -", followed)
+    assert not check(numbers, monkeypatch, "另有 999 个等待方。", ev)
+    assert not check(numbers, monkeypatch, "有一个等待方的语句已经运行了 25.0 秒。", ev)
+
+
+@pytest.mark.parametrize("line", [
+    "这条阻塞链共 119 个等待方，下面逐条列出 8 个（直接被根会话挡住的优先），其余 111 个按应用、阻塞方和语句归并。",
+    "这条阻塞链共 119 个等待方，其中直接等根会话的 3 个，其余 116 个排成一条队列，依次等前一个。"
+    "下面逐条列出 8 个（直接等根会话的优先；其中 1 个没采到语句），其余 111 个按应用、阻塞方和语句归并。",
+    "其余 12 个等待方分属 3 种语句（pay-svc），未逐条列出",
+    "其余 12 个等待方分属 3 种语句（pay-svc；其中 2 个没采到语句），未逐条列出",
+    "其余 12 个等待方都没采到语句（pay-svc），未逐条列出",
+    "其余 9 条锁等待记录未逐条列出",
+])
+def test_waiter_list_wording_of_old_and_new_render(numbers, line):
+    """等待方清单的句内措辞随首诊版本调整(新旧两版总数句、没采到语句的归并句),按句式开头都认;
+    同一段里的固定写作指令(带「最多 3 个」这类数)不当出处。"""
+    from gsdb_number_sources import _waiter_material
+    body = ("【证据门校验通过｜写作素材】结论状态：已确证\n\n### 正文禁提的无关、未采用或已排除项\n"
+            + WAITER_LIST_HEADING + "- 严禁：超出上面列出的潜在根因（最多 3 个）。\n" + line
+            + "\n第一句话带出素材首项的实例与环境，可和结论合写。\n取证已结束，只输出正文。\n")
+    assert _waiter_material(body) == [line]
+
+
+def test_ledger_row_stamped_with_database_time_is_a_source(numbers, monkeypatch):
+    """按库钟点记的采集时间写成「采集时间（数据库时间）=」;没有实测值、只带这种采集时间的台账行仍是出处。"""
+    from common.evidence import EvidenceItem, EvidenceLedger, prepare_submission, render_writing_brief
+    ledger = EvidenceLedger("sample", "demo", "openGauss 7.0.0 主库", eval_window={"begin": "09:10", "end": "09:20"},
+                            query_text="交易昨天 9 点后变慢，帮我看看原因", items=(
+        EvidenceItem("E1", "triage.lock_chain", "根会话 pid=139871 持锁阻塞 app.orders 更新，等待方语句已运行 21.3s",
+                     objects=("139871", "app.orders"), category="lockwait", ts="2026-12-09 09:12:30"),
+    ))
+    raw = {"status": "potential", "root_causes": [
+        {"primary_object": "app.orders", "title": "app.orders 上 pid=139871 持锁阻塞更新", "evidence_ids": ["E1"]}],
+        "actions": []}
+    sub = prepare_submission(ledger, raw)
+    assert sub.result.ok, sub.result.violations
+    brief = render_writing_brief(ledger, sub)
+    row = next(line for line in brief.splitlines() if line.startswith("  - E1："))
+    assert "实测值=" not in row
+    ev = step(DIAGNOSE + " render --ledger sample --judgment -", brief)
+    assert check(numbers, monkeypatch, "等待方语句已运行 21.3 秒。", ev)
+    assert not check(numbers, monkeypatch, "等待方语句已运行 22.3 秒。", ev)
+
+
+DAILY_RUNS = ("## Current Stats\n\n| 执行次数 | 单次平均耗时 | 单次最大耗时 | 单次最小耗时 |\n|---|---|---|---|\n"
+              "| 9 | 409.23 s | 1797.40 s | 226.40 s |\n\n| 日期 | 次数 | 单次耗时 |\n|---|---|---|\n"
+              "| 2026-12-05 | 1 | 251.00 s |\n| 2026-12-08 | 1 | 226.40 s |\n")
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("此前每天都是 226～251 秒，今天 1797.4 秒。", True),
+    ("前几天每天 226 秒左右到 251 秒。", True),
+    ("此前每天都是 260～270 秒。", False),
+])
+def test_per_day_wording_reads_as_each_run_duration(numbers, monkeypatch, answer, ok):
+    """「每天都是 N 秒」说的是每天那一次的用时;不能因为前面有「每天」就只按「秒/天」的速率去找出处。"""
+    trajectory = {"steps": [{"source": "user", "message": ""}, step(SQLTUNE, DAILY_RUNS),
+                            {"source": "agent", "message": answer}]}
+    monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
+    assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok
+
+
+SURGE_MINUTE = ("- [E5] 所问时段 10-01 10:05–10:25 里 10:15 这一分钟平均活跃会话 612.0，主要是 app-a 600.5；"
+                "之前同样长的一段每分钟中位数 30.2，是它的 20.3 倍\n")
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("最能区分的一项取证，是去应用侧调 app-a 在 10-01 10:14–10:17 这几分钟的记录：有没有发布或重启。", True),
+    ("下一步请应用侧核对 10:14–10:17 的连接池监控。", True),
+    ("需要应用侧核对 10:13 到 10:18 的发布记录。", True),
+    ("10:15 这一分钟平均活跃会话 612.0。", True),
+    ("10:14 起 app-a 的记录显示连接数开始上升。", False),
+    ("核对发现 10:14 的记录里连接数开始上升。", False),
+])
+def test_lookup_window_for_the_next_step_is_not_a_measured_clock(numbers, monkeypatch, answer, ok):
+    """下一步要去查的时间窗是建议，不是实测时刻；已查到的叙述里的时刻照常要有出处。"""
+    trajectory = {"steps": [{"source": "user", "message": ""}, step(HEALTH, SURGE_MINUTE),
+                            {"source": "agent", "message": answer}]}
+    monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
+    assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok
+
+
+BIG_TABLES = "- **业务库大表**（appdb 库，按总大小排）：s1.t_big 512.4G（本体 450.0G）；s2.t_wide 301.2 G\n"
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("把 `s1.t_big`（512.4 G）和 `s2.t_wide`（301.2 G）两张大表做连接。", True),
+    ("s1.t_big 有 512.4GB，s2.t_wide 有 301.2G。", True),
+    ("s1.t_big 有 512.4 MB。", False),
+    ("s1.t_big 有 512.4 T。", False),
+])
+def test_single_letter_size_unit_after_a_space_reads_as_size(numbers, monkeypatch, answer, ok):
+    """「512.4 G」和「512.4G」是同一个容量；数字和 G 之间隔了空格也按容量读，原文和回答两边一样。"""
+    trajectory = {"steps": [{"source": "user", "message": ""}, step(HEALTH, BIG_TABLES),
+                            {"source": "agent", "message": answer}]}
+    monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
+    assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("这一步扫了 1.2 M 行。", True),
+    ("这一步扫了 1.2M 行。", True),
+    ("这一步扫了 1.3 M 行。", False),
+])
+def test_million_rows_with_a_space_stay_a_row_count(numbers, monkeypatch, answer, ok):
+    """「1.2 M 行」是一百二十万行，不是 1.2 MB；容量单位放宽空格之后，行数的「M」照旧按百万读。"""
+    trajectory = {"steps": [{"source": "user", "message": ""}, step(HEALTH, "Seq Scan 扫描 1.2M 行\n"),
                             {"source": "agent", "message": answer}]}
     monkeypatch.setattr(numbers, "load_trajectory", lambda: trajectory)
     assert numbers.answer_numbers_in_tool_outputs(Path("."))["score"] is ok

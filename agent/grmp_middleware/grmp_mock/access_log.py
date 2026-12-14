@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 MSG_LIMIT = 160
+# 管控 API 条目(v1.7.0)的调用另记 "kind": "api";SQL 脚本的行不加这个键,与以前逐字相同
+KIND_API = "api"
 
 
 class AccessLog:
@@ -36,8 +38,12 @@ class AccessLog:
 
 
 def entry_for(op: str, body: bytes, status: int, payload: Mapping[str, Any],
-              script_name: Optional[str]) -> Dict[str, Any]:
-    """拼一行日志。body 解析失败也要记(那正是要排查的调用),字段缺了就留空。"""
+              script_name: Optional[str], with_params: bool = False, kind: Optional[str] = None) -> Dict[str, Any]:
+    """拼一行日志。body 解析失败也要记(那正是要排查的调用),字段缺了就留空。
+
+    with_params:另记参数取值(参数名 → 值)。只在评测的回放模式打开 —— 那里没有真实业务数据,
+    评测要据此判「拿错窗口」这类题;连真库时不要开(参数里可能有业务 SQL 原文)。
+    """
     try:
         parsed = json.loads(body.decode("utf-8") or "{}")
     except (ValueError, UnicodeDecodeError):
@@ -54,10 +60,20 @@ def entry_for(op: str, body: bytes, status: int, payload: Mapping[str, Any],
         "status": status,
         "ok": ok,
     }
+    if kind:
+        entry["kind"] = kind
+    if with_params and op == "invoke":
+        entry["params"] = _params_of(parsed.get("param"))
     if not ok:
         msg = payload.get("msg") or payload.get("error_msg") or payload.get("error") or ""
         entry["msg"] = str(msg)[:MSG_LIMIT]
     return entry
+
+
+def _params_of(raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, list):
+        return {}
+    return {str(p.get("param_name")): p.get("param_value") for p in raw if isinstance(p, dict) and "param_name" in p}
 
 
 def _is_ok(op: str, status: int, payload: Mapping[str, Any]) -> bool:

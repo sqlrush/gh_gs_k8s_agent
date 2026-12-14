@@ -1,0 +1,43 @@
+{
+  "script": "health.partitions",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb"
+  },
+  "columns": [
+    {
+      "name": "schema",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "parts",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "strategy",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema": "app",
+      "table": "order_hist",
+      "parts": "7",
+      "strategy": "r"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

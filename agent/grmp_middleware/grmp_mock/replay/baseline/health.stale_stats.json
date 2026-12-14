@@ -1,0 +1,95 @@
+{
+  "script": "health.stale_stats",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "min_rows": "0",
+    "min_pages": "0",
+    "schema_filter": "('pg_catalog','information_schema')",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "tbl_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "frozen_pages",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "cur_pages",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "frozen_tuples",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "live_tuples",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "stat_columns",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "last_analyze",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_autoanalyze",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "tbl_name": "app.churn",
+      "frozen_pages": "0.0",
+      "cur_pages": "4286.0",
+      "frozen_tuples": "0",
+      "live_tuples": "0",
+      "stat_columns": "0",
+      "last_analyze": "never",
+      "last_autoanalyze": "never"
+    },
+    {
+      "tbl_name": "dbe_pldeveloper.gs_source",
+      "frozen_pages": "0.0",
+      "cur_pages": "1.0",
+      "frozen_tuples": "0",
+      "live_tuples": "3",
+      "stat_columns": "0",
+      "last_analyze": "never",
+      "last_autoanalyze": "never"
+    },
+    {
+      "tbl_name": "app.orders",
+      "frozen_pages": "3590.0",
+      "cur_pages": "3592.0",
+      "frozen_tuples": "200000",
+      "live_tuples": "200000",
+      "stat_columns": "7",
+      "last_analyze": "2026-12-08 11:29:40",
+      "last_autoanalyze": "never"
+    }
+  ],
+  "row_count": 7,
+  "error": null
+}

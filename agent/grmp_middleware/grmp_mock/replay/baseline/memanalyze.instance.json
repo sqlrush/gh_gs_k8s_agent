@@ -1,0 +1,35 @@
+{
+  "script": "memanalyze.instance",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "memorytype",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "memorymbytes",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "memorytype": "max_process_memory",
+      "memorymbytes": "12288"
+    },
+    {
+      "memorytype": "process_used_memory",
+      "memorymbytes": "1047"
+    },
+    {
+      "memorytype": "max_dynamic_memory",
+      "memorymbytes": "10492"
+    }
+  ],
+  "row_count": 24,
+  "error": null
+}

@@ -1,0 +1,43 @@
+{
+  "script": "wdr.waits",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5",
+    "top": "10"
+  },
+  "columns": [
+    {
+      "name": "wait_class",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waits",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "wait_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "wait_class": "IO_EVENT",
+      "waits": "301778",
+      "wait_us": "303314"
+    },
+    {
+      "wait_class": "LWLOCK_EVENT",
+      "waits": "8",
+      "wait_us": "28117"
+    }
+  ],
+  "row_count": 2,
+  "error": null
+}

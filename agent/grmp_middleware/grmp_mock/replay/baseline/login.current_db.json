@@ -1,0 +1,43 @@
+{
+  "script": "login.current_db",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb"
+  },
+  "columns": [
+    {
+      "name": "db",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "usr",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "compat",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "lctn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    }
+  ],
+  "sample_rows": [
+    {
+      "db": "coredb",
+      "usr": "gaussdb",
+      "compat": "A",
+      "lctn": ""
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

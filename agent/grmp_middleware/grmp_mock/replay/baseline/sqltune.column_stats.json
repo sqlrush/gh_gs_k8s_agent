@@ -1,0 +1,110 @@
+{
+  "script": "sqltune.column_stats",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "names": "'orders','customers','order_hist'"
+  },
+  "columns": [
+    {
+      "name": "schemaname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "tablename",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "attname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "n_distinct",
+      "type_oid": 700,
+      "type_name": "float4",
+      "py_type": "float"
+    },
+    {
+      "name": "null_frac",
+      "type_oid": 700,
+      "type_name": "float4",
+      "py_type": "float"
+    },
+    {
+      "name": "avg_width",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "correlation",
+      "type_oid": 700,
+      "type_name": "float4",
+      "py_type": "float"
+    },
+    {
+      "name": "most_common_vals",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "most_common_freqs",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "histogram_bounds",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schemaname": "app",
+      "tablename": "customers",
+      "attname": "id",
+      "n_distinct": "-1.0",
+      "null_frac": "0.0",
+      "avg_width": "4",
+      "correlation": "1.0",
+      "most_common_vals": "",
+      "most_common_freqs": "",
+      "histogram_bounds": "{1,50,100,150,200,250,300,350,400,450,500,550,600,650,700,750,800,850,900,950,1000,1050,1100,1150,1200,1250,1300,1350,1400,1450,1500,1550,1600,1650,1700,1750,1800,1850,1900,1950,2000,2050,2100,2150,2200,2250,2300,2350,2400,2450,2500,2550,2600,2650,2700,2750,2800,2850,2900,2950,3000,3050,3100,3150,3200,3250,3300,3350,3400,3450,3500,3550,3600,3650,3700,3750,3800,3850,3900,3950,4000,4050,4100,4150,4200,4250,4300,4350,4400,4450,4500,4550,4600,4650,4700,4750,4800,4850,4900,4950,5000}"
+    },
+    {
+      "schemaname": "app",
+      "tablename": "customers",
+      "attname": "name",
+      "n_distinct": "-1.0",
+      "null_frac": "0.0",
+      "avg_width": "9",
+      "correlation": "0.335634",
+      "most_common_vals": "",
+      "most_common_freqs": "",
+      "histogram_bounds": "{cust_1,cust_1042,cust_1088,cust_1132,cust_1178,cust_1222,cust_1268,cust_1312,cust_1358,cust_1402,cust_1448,cust_1493,cust_1538,cust_1583,cust_1628,cust_1673,cust_1718,cust_1763,cust_1808,cust_1853,cust_1899,cust_1943,cust_1989,cust_2032,cust_2078,cust_2122,cust_2168,cust_2212,cust_2258,cust_2302,cust_2348,cust_2393,cust_2438,cust_2483,cust_2528,cust_2573,cust_2618,cust_2663,cust_2708,cust_2753,cust_2799,cust_2843,cust_2889,cust_2933,cust_2979,cust_3022,cust_3068,cust_3112,cust_3158,cust_3202,cust_3248,cust_3293,cust_3338,cust_3383,cust_3428,cust_3473,cust_3518,cust_3563,cust_3608,cust_3653,cust_3699,cust_3743,cust_3789,cust_3833,cust_3879,cust_3923,cust_3969,cust_4012,cust_4058,cust_4102,cust_4148,cust_4193,cust_4238,cust_4283,cust_4328,cust_4373,cust_4418,cust_4463,cust_4508,cust_4553,cust_4599,cust_4643,cust_4689,cust_4733,cust_4779,cust_4823,cust_4869,cust_4913,cust_4959,cust_502,cust_548,cust_593,cust_638,cust_683,cust_728,cust_773,cust_818,cust_863,cust_908,cust_953,cust_999}"
+    },
+    {
+      "schemaname": "app",
+      "tablename": "customers",
+      "attname": "region",
+      "n_distinct": "8.0",
+      "null_frac": "0.0",
+      "avg_width": "5",
+      "correlation": "0.125525",
+      "most_common_vals": "{R000,R001,R002,R003,R004,R005,R006,R007}",
+      "most_common_freqs": "{.125,.125,.125,.125,.125,.125,.125,.125}",
+      "histogram_bounds": ""
+    }
+  ],
+  "row_count": 19,
+  "error": null
+}

@@ -1,0 +1,20 @@
+# 管控 API:GaussDB 查询实例标签。只读,接口用于查询指定实例的用户标签信息,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.20.1「查询实例标签」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/tags)
+name: api.gaussdb.tags.instance
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/tags
+readonly: true
+core: false
+category: 辅助定位
+title: 查询实例标签
+purpose: 核对故障实例的标签,定位所属的运维分组。
+source: GaussDB-24.7.30.10 API 参考 §4.20.1
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [tags, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

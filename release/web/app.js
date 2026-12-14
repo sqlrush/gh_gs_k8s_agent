@@ -443,7 +443,7 @@ const SECTIONS = [
   ["model", "模型", [["model.base_url", "服务地址(以 /v1 结尾)", "text"], ["model.id", "模型 ID", "text"], ["model.provider", "供应商名", "text"], ["model.modalities", "输入类型(text,image)", "text"], ["#model_api_key", "API Key", "secret"]]],
   ["grmp", "中间件", [["grmp.host", "地址", "text"], ["grmp.port", "端口", "text"], ["grmp.path_prefix", "路径前缀(不回显)", "text"], ["grmp.appkey", "Appkey", "text"],
     ["grmp.sign_mode", "签名", "select", ["", "full", "headers-only"]], ["grmp.instance_aliases", "实例别名(每行 别名=IP/库名)", "textarea"], ["#grmp_sm2", "SM2 私钥", "secret"]]],
-  ["net", "网络策略", [["net.grmp", "中间件网段与端口", "net"], ["net.model", "模型网段与端口", "net"], ["net.model_kb", "导入环境的模型网段", "net"], ["net.apiserver", "k8s API 网段与端口", "net"], ["net.upstream", "上游入口网段", "net"]]],
+  ["net", "网络策略", [["net.grmp", "中间件网段与端口", "net"], ["net.model", "模型网段与端口", "net"], ["net.model_kb", "导入环境的模型网段", "net"], ["net.apiserver", "k8s API 网段与端口", "net"], ["net.upstream", "上游入口网段", "net"], ["net.inspect_trigger", "巡检触发方网段与端口", "net"]]],
   ["wl", "白名单核对", [["whitelist.source", "方式", "select", ["csv", "db"]], ["whitelist.db.host", "只读账号:地址", "text"], ["whitelist.db.port", "端口", "text"],
     ["whitelist.db.database", "库名", "text"], ["whitelist.db.user", "账号", "text"], ["#whitelist_password", "密码", "secret"], ["@csv", "导出文件(CSV)", "upload"]]],
   ["sso", "统一认证与冒烟", [["sso.user_header", "工号请求头", "text"], ["sso.roles_header", "角色请求头", "text"], ["#trust_secret", "信任凭据", "secret"],

@@ -1,0 +1,67 @@
+{
+  "script": "diag.asp_app_series",
+  "database_type": "postgres",
+  "params_used": {
+    "begin_time": "2026-12-08 10:30:29",
+    "end_time": "2026-12-08 11:40:29",
+    "datname": "coredb",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "minute_ts",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "app_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "sample_rows",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "sample_points",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "avg_active",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "minute_ts": "2026-12-08 11:29:00",
+      "app_name": "rb-holder",
+      "sample_rows": "3",
+      "sample_points": "25",
+      "avg_active": "0.12"
+    },
+    {
+      "minute_ts": "2026-12-08 11:29:00",
+      "app_name": "rb-waiter1",
+      "sample_rows": "3",
+      "sample_points": "25",
+      "avg_active": "0.12"
+    },
+    {
+      "minute_ts": "2026-12-08 11:29:00",
+      "app_name": "rb-workload",
+      "sample_rows": "3",
+      "sample_points": "25",
+      "avg_active": "0.12"
+    }
+  ],
+  "row_count": 12,
+  "error": null
+}

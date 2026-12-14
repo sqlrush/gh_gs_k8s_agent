@@ -9,6 +9,7 @@
   · 过去的时间词只落在「昨晚上线了」这类变更分句里、现象没说已恢复时,问的是此刻。
 """
 import json
+import types
 
 import pytest
 
@@ -43,9 +44,14 @@ def _no_wait(monkeypatch):
     monkeypatch.setattr(running_sql, "SAMPLE_INTERVAL_S", 0.0)
 
 
-def _triage(tmp_path, query, **kw):
+def _triage(tmp_path, query, env_profile=None, **kw):
     runner = Runner(**kw)
-    return runner, pack.collect_triage(runner, query_text=query, kb_dir=tmp_path / "missing", detail_dir=tmp_path)
+    return runner, pack.collect_triage(runner, query_text=query, env_profile=env_profile, kb_dir=tmp_path / "missing",
+                                       detail_dir=tmp_path)
+
+
+# CONN_ROWS 共 431 个客户端连接:上限 500 时使用率 86.2%,算逼近上限(空闲连接大户只在逼近上限时作候选)
+CONN_ENV = types.SimpleNamespace(param_layer={"max_connections": "500"})
 
 
 def _gate_ok(result, query):
@@ -102,8 +108,8 @@ def test_the_mix_uses_the_shared_by_app_totals():
     """按应用合计用 env_profile.apps.by_app:跨地址合并、不含内核后台线程;没设应用名的写 UNSET_APP。"""
     rows = [{**_conn("", "idle", 120, oldest=900, newest=30, idle=800), "client_ip": "10.0.0.%d" % i} for i in (1, 2)]
     rows += [{**_conn("WDRSnapshot", "idle", 1), "client_ip": "local"}]
-    mix, idle = conn_mix.evidence(rows, "")
-    assert mix["value"] == 240 and "WDRSnapshot" not in mix["summary"] and "连接使用率" not in mix["summary"]
+    mix, idle = conn_mix.evidence(rows, "270")
+    assert mix["value"] == 240 and "WDRSnapshot" not in mix["summary"] and "连接使用率 88.9%" in mix["summary"]
     assert idle["objects"] == (app_conns.UNSET_APP,) and "来自 2 个客户端地址" in mix["summary"]
     assert conn_mix.owner(type("I", (), {"objects": idle["objects"]})()) == "应用负责人"
 
@@ -111,7 +117,7 @@ def test_the_mix_uses_the_shared_by_app_totals():
 def test_old_whitelist_rows_have_no_connection_ages():
     """旧白名单没有时间列:时间是 None,不写已连多久,也不当成「刚建立」。"""
     rows = [{k: v for k, v in _conn("app-a", "idle", 200).items() if not k.endswith("_conn_sec") and k != "max_idle_sec"}]
-    _mix, idle = conn_mix.evidence(rows, "400")
+    _mix, idle = conn_mix.evidence(rows, "240")
     assert "已连" not in idle["summary"] and "空闲连接还在新增" not in idle["summary"]
     assert idle["summary"].endswith("导致连接数逼近上限")
 
@@ -130,7 +136,7 @@ def test_no_hoarder_when_idle_connections_are_few_or_spread():
 
 
 def test_connection_question_queries_the_mix_and_gives_a_candidate(tmp_path):
-    runner, result = _triage(tmp_path, CONN_Q, scripts={conn_mix.SCRIPT: CONN_ROWS})
+    runner, result = _triage(tmp_path, CONN_Q, CONN_ENV, scripts={conn_mix.SCRIPT: CONN_ROWS})
     assert (conn_mix.SCRIPT, {"limit": app_conns.ROW_LIMIT}) in runner.calls
     item = next(ev for ev in result.evidence if ev.source == conn_mix.IDLE_SOURCE)
     (cause,) = [c for c in result.candidate_causes if c["candidate_id"] == item.id]
@@ -195,7 +201,7 @@ def test_a_lock_candidate_that_explains_few_connections_does_not_say_render_now(
 
 
 def test_an_idle_hoarder_that_explains_most_connections_passes_the_check(tmp_path):
-    _, result = _triage(tmp_path, CONN_Q, scripts={conn_mix.SCRIPT: CONN_ROWS})
+    _, result = _triage(tmp_path, CONN_Q, CONN_ENV, scripts={conn_mix.SCRIPT: CONN_ROWS})
     out = summary.render_triage_stdout(result, "/tmp/ledger.json", session_handle="h")
     assert "量级核对" not in out
 

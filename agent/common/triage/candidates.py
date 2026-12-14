@@ -12,10 +12,12 @@ from ..sqlqualify import comparison_tokens
 from ..timeline import TZ_SHANGHAI, parse_ts
 from .dispatch import explicit_select
 from . import conn_mix, cpu_rank, lock_dup, parse_time, plan_actions, replication, running_sql, runtime_plan, session_mix, stats_skew
+from . import running_mem
 from .history import SOURCE as HISTORICAL_LOCK
 from .knowledge import QUEUED_DDL_CODE, current_source, fallback_options, manual_fallback, queued_ddl_action, root_state
 from . import vacuum_root
 from . import replay_conflict
+from . import switches as tswitch
 from . import wait_event_delta as twed
 
 
@@ -55,6 +57,14 @@ def historical_question(query_text):
     past = [c for c in _CLAUSE.split(query_text) if _PAST_WINDOW.search(c)]
     change_only = all(_CHANGE_EVENT.search(c) and not _SYMPTOM.search(c) for c in past)
     return not change_only or bool(_RECOVERED.search(query_text))
+
+
+def asked_past(query_text, topics=None):
+    """问的是不是过去的事(v1.7.0)。runtime(topics 为 None)照旧按原话(historical_question);
+    巡检有画像而没有原话时不算过去 —— 巡检关心此刻状态,所问时段由评估窗口(eval_window 的 window 档)另行表达。"""
+    if topics is not None and not str(query_text or "").strip():
+        return False
+    return historical_question(query_text)
 
 
 def fact_question(query_text):
@@ -126,18 +136,29 @@ def _lock_candidate(item, shares, settings, risks, rows=()):
     return _candidate(item, title, primary, magnitude=related_shares, context=[*settings, *related_risks[-1:]])
 
 
-def _mix_candidate(item, rows, query_text):
+def _cohort_wanted(query_text, topics, sw):
+    """同一应用拼常量的那一拨要不要作候选:runtime 看原话(问 CPU、负载或变慢);巡检看画像有没有开 CPU / 变慢。"""
+    return bool(_COHORT_QUESTION.search(query_text)) if topics is None else (sw.cpu or sw.slow)
+
+
+def _io_asked(topics, sw):
+    """读写这一路是不是问到的:画像全开时只是顺带采(同 switches.cpu_asked),读盘长语句随采样时有时无,只作证据。"""
+    return sw.io and (topics is None or frozenset(topics) != tswitch.ALL_TOPICS)
+
+
+def _mix_candidate(item, rows, query_text, topics=None):
     """会话构成(session_mix)与连接构成(conn_mix)的候选;背景证据(分布、复制分段)挂作上下文。"""
+    sw = tswitch.resolve(query_text, topics)
     if item.source == session_mix.COMMIT_SOURCE and session_mix.commit_candidate(item, query_text):
         context = [it for it in rows if it.source in (session_mix.WAIT_SOURCE, replication.LAG_SOURCE)]
         return _candidate(item, session_mix.COMMIT_TITLE, session_mix.COMMIT_OBJECT, context=context)
-    if item.source == session_mix.COHORT_SOURCE and item.objects and _COHORT_QUESTION.search(query_text):
+    if item.source == session_mix.COHORT_SOURCE and item.objects and _cohort_wanted(query_text, topics, sw):
         parsing = [it for it in rows if it.source == parse_time.SOURCE][-1:]     # 解析耗时暴涨:量级佐证
         return _candidate(item, session_mix.COHORT_TITLE, "应用 " + str(item.objects[0]), context=parsing)
-    if item.source == conn_mix.IDLE_SOURCE and item.objects and conn_mix.relevant(query_text):
+    if item.source == conn_mix.IDLE_SOURCE and item.objects and sw.conn:
         context = [it for it in rows if it.source == conn_mix.MIX_SOURCE][-1:]
         return _candidate(item, conn_mix.idle_title(item), "应用 " + str(item.objects[0]), context=context)
-    if item.source == stats_skew.SOURCE and item.objects and stats_skew.relevant(query_text):
+    if item.source == stats_skew.SOURCE and item.objects and sw.stats:
         # 此刻还在跑、读这张表的长语句挂作上下文:它们慢在失真的计划上
         return _candidate(item, stats_skew.TITLE, str(item.objects[0]), context=_table_readers(item.objects[0], rows))
     return None
@@ -203,12 +224,16 @@ def _replication_candidate(item, rows, query_text):
                       context=lag[-1:])
 
 
-def candidate_causes(items, *, query_text="", eval_window=None):
-    """供首诊与提交判断共用。累计排行、变更次数、空闲计数和参数本身不能建立因果链。"""
-    if fact_question(query_text):
+def candidate_causes(items, *, query_text="", eval_window=None, topics=None):
+    """供首诊与提交判断共用。累计排行、变更次数、空闲计数和参数本身不能建立因果链。
+
+    topics 是巡检的现象画像主题(switches.py,v1.7.0):给了就按画像决定 CPU / 连接 / 统计 / 读写这几类
+    候选要不要出,不再读原话;None(runtime)与 1.6.2 一致。"""
+    if topics is None and fact_question(query_text):
         return []
+    sw = tswitch.resolve(query_text, topics)
     rows = [it for it in items if it.id and it.kind == "measured" and it.confirmed]
-    past = historical_question(query_text) or (eval_window or {}).get("mode") == "window"
+    past = asked_past(query_text, topics) or (eval_window or {}).get("mode") == "window"
     locks = [it for it in rows if it.source == "triage.lock_chain"]
     shares = [it for it in rows if it.metric == "realtime_lock_wait_ratio_pct"] if len(locks) == 1 else []
     settings = [it for it in rows if it.source == "env.profile" and it.metric == "lockwait_timeout_seconds"]
@@ -237,17 +262,21 @@ def candidate_causes(items, *, query_text="", eval_window=None):
             if title:
                 candidate = _candidate(item, title, "、".join(item.objects))
         elif (item.source == running_sql.SOURCE and item.metric == running_sql.METRIC and item.objects
-              and item.objects[0].isdigit() and not past and running_sql.relevant(query_text)):
+              and item.objects[0].isdigit() and not past and _io_asked(topics, sw)):
             plans = [it for it in rows if it.source == runtime_plan.PLAN_SOURCE and it.objects[:1] == item.objects[:1]]
             candidate = _candidate(item, running_sql.CANDIDATE_TITLE, "pid=" + item.objects[0], context=plans[-1:])
+        elif item.source == running_mem.SOURCE and item.metric == running_mem.METRIC and item.objects and not past:
+            context = [it for it in rows if it.metric == running_mem.PRESSURE_METRIC or (
+                it.source == runtime_plan.PLAN_SOURCE and it.objects[:1] == item.objects[:1])]
+            candidate = _candidate(item, running_mem.CANDIDATE_TITLE, "pid=" + item.objects[0], context=context)
         elif (item.source == cpu_rank.SESSION_SOURCE and item.objects and not past
-              and (cpu_rank.relevant(query_text) or cpu_rank.slow_question(query_text))):
+              and (sw.cpu or sw.slow)):
             candidate = _candidate(item, cpu_rank.CANDIDATE_TITLE, "SQL " + item.objects[0],
                                    context=[it for it in rows if it.source == cpu_rank.CONTRAST_SOURCE][-1:])
         elif not past and replication.candidate_kind(item, query_text):
             candidate = _replication_candidate(item, rows, query_text)
         elif item.source in (*session_mix.SOURCES, *conn_mix.SOURCES, *stats_skew.SOURCES) and not past:
-            candidate = _mix_candidate(item, rows, query_text)
+            candidate = _mix_candidate(item, rows, query_text, topics)
         elif item.metric == twed.METRIC_SURGE and item.objects and not any(c["title"] == twed.TITLE for c in found):
             # IO 事件次数持平、单次耗时暴涨(首诊或时段对比):库外原因只能作潜在根因,不给数据库侧处置
             candidate = {**_candidate(item, twed.TITLE, "、".join(item.objects), magnitude=[item, *twed.shift_rows(rows)]),
@@ -286,7 +315,8 @@ def _action_basis(item):
     if item.source == cpu_rank.SESSION_SOURCE:
         return cpu_rank.BASIS
     extra = {session_mix.COMMIT_SOURCE: session_mix.COMMIT_BASIS, session_mix.COHORT_SOURCE: session_mix.COHORT_BASIS,
-             conn_mix.IDLE_SOURCE: conn_mix.IDLE_BASIS, stats_skew.SOURCE: stats_skew.BASIS}.get(item.source)
+             conn_mix.IDLE_SOURCE: conn_mix.IDLE_BASIS, stats_skew.SOURCE: stats_skew.BASIS,
+             running_mem.SOURCE: running_mem.BASIS}.get(item.source)
     if extra:
         return extra
     if item.metric == twed.METRIC_SURGE:
@@ -400,6 +430,10 @@ def _base_action(item, query, evidence=()):
     mixed = _mix_action(item, evidence)
     if mixed is not None:
         return mixed
+    if item.source == running_mem.SOURCE and item.objects:   # 占着大量动态内存的长语句:先取消(P0),断开会话走人工后备
+        return _action(item, "pid=" + item.objects[0], "应用侧处理", running_mem.cancel_text(item),
+                       running_mem.CANCEL_VERIFY, running_sql.cancel_risk(item), executor="应用侧",
+                       priority="P0", approval="需要且待审批")
     if item.source == running_sql.SOURCE and item.objects and item.objects[0].isdigit():
         # 止血:仍在执行、以磁盘读写为主的长语句,确认可中断后取消(需人工执行、待审批);读统计失真的表时按失真写
         skewed = _skewed_table(item, evidence)
@@ -460,6 +494,9 @@ def _extra_options(item, evidence, query=""):
     限流降为 P1(取计划已并进上线前后的核对);统计失真补取消仍在读该表的长语句(P0);提交等同步备补降级止血(P0)。"""
     if item.source == running_sql.SOURCE:
         return _running_sql_options(item, evidence)
+    if item.source == running_mem.SOURCE and len(item.objects) > 1:   # 内存挤占的根治:内存上限、改写查询、换到备库(P1)
+        return [_action(item, str(item.objects[1]), "改语句", running_mem.rootfix_text(item), running_mem.ROOTFIX_VERIFY,
+                        running_mem.ROOTFIX_RISK, executor="应用侧", approval="需要且待审批", role="根治")]
     if item.source == replication.CONFLICT_SOURCE:   # 与回放冲突:DBA 评估冲突等待上限与 hot_standby_feedback(P2)
         return [_action(item, replication.STANDBY_OBJECT, "复查观察", replay_conflict.REVIEW_TEXT,
                         replay_conflict.REVIEW_VERIFY, replay_conflict.REVIEW_RISK, priority="P2")]
@@ -616,8 +653,8 @@ def _kb_matches(item, row, description):
         return bool(_LOCK_SYMPTOM.search(description) or re.search(r"空闲事务|事务内空闲|idle in transaction", description, re.I))
     if item.source == "sqltune.plan":
         return bool(declared or re.search(r"查询|执行计划|扫描|排序|过滤", description))
-    if item.source in (running_sql.SOURCE, cpu_rank.SESSION_SOURCE, *replication.SOURCES, *session_mix.SOURCES,
-                       *conn_mix.SOURCES, *stats_skew.SOURCES):
+    if item.source in (running_sql.SOURCE, running_mem.SOURCE, cpu_rank.SESSION_SOURCE, *replication.SOURCES,
+                       *session_mix.SOURCES, *conn_mix.SOURCES, *stats_skew.SOURCES):
         return False  # 只给复查执行计划的观察项，知识库处置不在首诊直接绑定到仍在执行的会话上。
     return bool(re.search(r"高频|调用|提交频次|小事务", description))
 
@@ -718,10 +755,11 @@ def action_candidates(ledger):
     """在本次台账中生成可直接采用的处置。重新读取合入分支的台账即可看到新的直接证据。"""
     from ..evidence.ledger import EvidenceLedger, from_triage_pack
 
+    topics = getattr(ledger, "topics", None)      # 巡检的画像主题:台账与首诊包都带;诊断为 None
     if not isinstance(ledger, EvidenceLedger):
         ledger = from_triage_pack(ledger, query_text=ledger.query_text)
     evidence = [item for item in ledger.items if _current_record(item, ledger)]
-    roots = candidate_causes(evidence, query_text=ledger.query_text, eval_window=ledger.eval_window)
+    roots = candidate_causes(evidence, query_text=ledger.query_text, eval_window=ledger.eval_window, topics=topics)
     by_id = ledger.by_id()
     result = []
     for root in roots:

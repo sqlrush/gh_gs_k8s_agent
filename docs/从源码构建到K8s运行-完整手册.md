@@ -1,6 +1,6 @@
 # 从源码构建到 K8s 运行：完整手册
 
-从 GitHub 拉代码开始，自己构建 4 个应用镜像（第 5 个标准知识库镜像由我方发布，从镜像仓或离线包取），推进镜像仓库，部署到 Kubernetes，
+从 GitHub 拉代码开始，自己构建 5 个应用镜像（v1.7.0 起多了巡检 inspect；另有一个标准知识库镜像由我方发布，从镜像仓或离线包取），推进镜像仓库，部署到 Kubernetes，
 最后在浏览器里登录、让模型对数据库做一次健康检查、在大盘上看到结果。**每一步都给出命令和执行后应该看到的输出。**
 
 > **本手册的每条命令都实际跑过。** 2026-10-15 在一台全新的机器目录里从 GitHub clone，
@@ -8,16 +8,16 @@
 > 一直走到浏览器里出健康检查大盘。输出都是那次的原样；`<...>` 是需要你换成自己的值的地方。
 > x86_64（amd64）与 ARM（arm64）两种架构的镜像都构建并验证过。验证记录见附录 C。
 >
-> **当前发布版本 `agent-v1.6.2`（2026-12-09）。** 第 2 章 `git checkout agent-v1.6.2` 后按本手册构建，`TAG` 就是 `agent-v1.6.2-oc1.18.27`；
-> 第 3 章的镜像验证输出按 v1.3.0 重跑（之后各版构建步骤相同；v1.3.2 起镜像里多了 sqlite-vec，导入镜像多了 pillow / pillow-heif；v1.4.2 起多了第 5 个镜像——标准知识库，不从源码构建，见 3.5）。**不想自己构建**的，直接拉已发布的镜像（两种架构）：
-> `ghcr.io/sqlrush/gaussdb-agent-{runtime,kb-import,gateway,frontend,kbstd}:agent-v1.6.2-oc1.18.27`，从第 4 章开始。
-> 部署前还要让**中间件团队导入诊断脚本白名单**（本版 159 条，见 1.3 与 5.0）。
+> **当前发布版本 `agent-v1.7.0`（2026-12-14）。** 第 2 章 `git checkout agent-v1.7.0` 后按本手册构建，`TAG` 就是 `agent-v1.7.0-oc1.18.27`；
+> 第 3 章的镜像验证输出按 v1.3.0 重跑（之后各版构建步骤相同；v1.3.2 起镜像里多了 sqlite-vec，导入镜像多了 pillow / pillow-heif；v1.4.2 起多了第 5 个镜像——标准知识库，不从源码构建，见 3.5；v1.7.0 起多了第 6 个镜像——巡检 inspect，建在 runtime 之上、随 3.1 一起构建）。**不想自己构建**的，直接拉已发布的镜像（两种架构）：
+> `ghcr.io/sqlrush/gaussdb-agent-{runtime,kb-import,gateway,frontend,kbstd,inspect}:agent-v1.7.0-oc1.18.27`，从第 4 章开始。
+> 部署前还要让**中间件团队导入诊断脚本白名单**（本版 163 条，见 1.3 与 5.0）。
 
 | 你要做的 | 章节 | 大约用时 |
 |---|---|---|
 | 准备构建机、集群、要填的值 | 1 | 看各团队响应速度 |
 | 拉代码 | 2 | 1 分钟 |
-| 构建 4 个应用镜像 | 3 | 2–10 分钟（看网络） |
+| 构建 5 个应用镜像 | 3 | 2–10 分钟（看网络） |
 | 推进镜像仓库 | 4 | 1–5 分钟 |
 | 部署到 K8s、开通工号、浏览器里用起来 | 5 | 15–30 分钟 |
 
@@ -53,7 +53,7 @@ flowchart LR
     KI --- NAS
 ```
 
-### 0.3 五个镜像
+### 0.3 六个镜像
 
 | # | 镜像 | 从哪来 | 里面是什么 | 大小（arm64 实测） | 在集群里的形态 |
 |---|---|---|---|---|---|
@@ -62,6 +62,7 @@ flowchart LR
 | 3 | `gaussdb-agent-gateway` | `docker/Dockerfile.gateway` | 网关（Python 标准库 + PyYAML），带用户 Pod 模板 | 227 MB | 常驻 2 副本 |
 | 4 | `gaussdb-agent-frontend` | `docker/Dockerfile.frontend` | nginx（非 root）+ `frontend/` 静态文件 | 78.4 MB | 常驻 1 副本 |
 | 5 | `gaussdb-agent-kbstd` | 我方发布（镜像仓 / 离线包），**不从源码构建**：内容是 GaussDB 官方文档的派生，不进代码仓库 | 标准知识库包（官方文档集 G25132C：GaussDB 25.1.32 集中式，6023 条，含检索索引） | 约 370 MB（基础层与导入镜像共用，实际多下载约 250 MB） | 部署时一次性 Job `kbstd-install-*` 把它装进 NAS 的 `kb/docsets/`，装完退出 |
+| 6 | `gaussdb-agent-inspect` | `docker/Dockerfile` 的 `inspect` 阶段（建在 `runtime` 之上） | runtime 的全部内容 + 巡检编排技能、巡检根提示词、过滤层与落盘守护进程（v1.7.0） | 与 runtime 相近（与它共用全部基础层） | 常驻 1 副本，本行的系统经 Service `inspect:4097` 触发，结论写进 NAS 的 `inspect/` |
 
 ```mermaid
 flowchart TB
@@ -98,7 +99,7 @@ flowchart TB
 | `models.dev` | opencode 的模型清单（构建期取好，运行时不再联网取） |
 
 > **构建机要经代理上网时**：在 `~/.docker/config.json` 里配 `proxies`，Docker 会把它自动传进每一步构建。
-> 构建机完全不能上外网时，4 个镜像需要一台能上网的机器构建后，`docker save` 带过去。
+> 构建机完全不能上外网时，5 个应用镜像需要一台能上网的机器构建后，`docker save` 带过去。
 
 ### 1.2 Kubernetes 集群
 
@@ -123,7 +124,7 @@ flowchart TB
 | 中间件（GRMP）的 IP 与端口 | 中间件团队 | 5.5、5.6 |
 | 中间件要求签名时：Appkey 与 SM2 私钥 | 中间件团队 | 5.4、5.5 |
 | 第一个要开通的工号，及该工号的中间件令牌 | 中间件团队 | 5.9 |
-| **诊断脚本白名单已导入**（本版 159 条；从 v1.6.0 那 155 条升级的导增量 `scripts-delta-20261208.sql`，新增 4、更新 3；拿不准版本的直接用 `scripts-align.sql` 一步对齐） | 中间件团队 | 5.0 |
+| **诊断脚本白名单已导入**（本版 163 条；从 v1.6.1 / v1.6.2 那 159 条升级的导增量 `scripts-delta-20261211.sql`，新增 4、没有更新；拿不准版本的直接用 `scripts-align.sql` 一步对齐） | 中间件团队 | 5.0 |
 
 ---
 
@@ -167,13 +168,13 @@ TAG=$(git describe --tags --always)-oc1.18.27
 echo $TAG
 ```
 
-> 切在发布标签上时就是 `agent-v1.6.2-oc1.18.27`；不在标签上时形如 `agent-v1.4.3-2-g1a2b3c4-oc1.18.27`
+> 切在发布标签上时就是 `agent-v1.7.0-oc1.18.27`；不在标签上时形如 `agent-v1.4.3-2-g1a2b3c4-oc1.18.27`
 > （最近的发布标签 + 之后的提交数 + 提交号）。`oc1.18.27` 是镜像里的 opencode 版本。
 > 也可以自己定，例如 `TAG=v20261015-oc1.18.27`，只要后面一直用同一个值。
 
 ---
 
-## 3. 构建 4 个应用镜像
+## 3. 构建 5 个应用镜像
 
 ### 3.1 一条命令
 
@@ -184,7 +185,7 @@ bash scripts/build-images.sh "$TAG"
 最后一行：
 
 ```
-built: gaussdb-agent-{runtime,kb-import,gateway,frontend}:agent-v1.6.2-oc1.18.27
+built: gaussdb-agent-{runtime,kb-import,inspect,gateway,frontend}:agent-v1.7.0-oc1.18.27
 ```
 
 验证时从零构建（不带缓存）用了 96 秒；网络慢时 5–10 分钟，主要花在下载上。
@@ -193,12 +194,13 @@ built: gaussdb-agent-{runtime,kb-import,gateway,frontend}:agent-v1.6.2-oc1.18.27
 docker images | grep "gaussdb-agent.*$TAG"
 ```
 
-> 4 行：
+> 5 行（巡检镜像建在 runtime 之上，大小与它相近）：
 > ```
-> gaussdb-agent-frontend    agent-v1.6.2-oc1.18.27   78.4MB
-> gaussdb-agent-gateway     agent-v1.6.2-oc1.18.27   227MB
-> gaussdb-agent-kb-import   agent-v1.6.2-oc1.18.27   674MB
-> gaussdb-agent-runtime     agent-v1.6.2-oc1.18.27   674MB
+> gaussdb-agent-frontend    agent-v1.7.0-oc1.18.27   78.4MB
+> gaussdb-agent-gateway     agent-v1.7.0-oc1.18.27   227MB
+> gaussdb-agent-inspect     agent-v1.7.0-oc1.18.27   …
+> gaussdb-agent-kb-import   agent-v1.7.0-oc1.18.27   674MB
+> gaussdb-agent-runtime     agent-v1.7.0-oc1.18.27   674MB
 > ```
 
 ### 3.2 这条命令做了什么
@@ -257,7 +259,7 @@ bash scripts/build-images.sh "$TAG" --registry <REG> --platform linux/amd64,linu
 ### 3.5 取标准知识库镜像（不从源码构建）
 
 第 5 个镜像 `gaussdb-agent-kbstd` 是标准知识库（GaussDB 官方文档集）。它的内容是官方文档的派生，**只发布在镜像仓与离线包里、不进代码仓库**，
-所以不能也不需要从源码构建。二选一取到本机，标签与其余四个一致：
+所以不能也不需要从源码构建。二选一取到本机，标签与其余五个一致：
 
 ```bash
 docker pull ghcr.io/sqlrush/gaussdb-agent-kbstd:$TAG && docker tag ghcr.io/sqlrush/gaussdb-agent-kbstd:$TAG gaussdb-agent-kbstd:$TAG
@@ -316,11 +318,12 @@ flowchart TD
 
 | 情况 | 用哪份 | 条数 |
 |---|---|---|
-| 第一次部署 | `scripts.sql`（全量） | 159 |
-| 已导入过 v1.6.0 那 155 条 | `scripts-delta-20261208.sql`（新增 4 条：`health.standby_replay`、`diag.asp_app_series`、`config.db_role_settings`、`vacuum.table_freeze_age`；更新 3 条：`health.replication`、`env.app_connections`、`env.top_tables`）；也可直接用 `scripts-align.sql` 一步对齐 | 新增 4、更新 3 |
-| 已导入过 v1.5.5 ~ v1.5.9 那 135 条 | `scripts-delta-20261204.sql`（新增 20 条：16 条 `postgres` + 4 条 `appbusiness`；更新 5 条：`explain.plan_from_history`、`topsql.snap_statement`、`topsql.top_sql`、`wdr.plan_in_window`、`wdr.top_sql`），再导 `scripts-delta-20261208.sql`；也可直接用 `scripts-align.sql` 一步对齐 | 新增 20、更新 5，再按上一行 |
-| 已导入过 v1.5.4 那 133 条 | 先 `scripts-delta-20261201.sql`（新增 5、更新 2；第四部分列出本版不再使用的 `lockwait.asp_pairs` / `asp_sessions` / `asp_status`，停用语句默认注释掉，没登记过就不用管），再导 `scripts-delta-20261204.sql` 与 `scripts-delta-20261208.sql` | 对齐到 159 |
-| 拿不准导到了哪一份 | `scripts-align.sql`（第一部分整段执行，第二部分只补部署自检报缺的那几条） | 对齐到 159 |
+| 第一次部署 | `scripts.sql`（全量） | 163 |
+| 已导入过 v1.6.1 / v1.6.2 那 159 条 | `scripts-delta-20261211.sql`（新增 4 条：`diag.asp_wait_series`、`diag.asp_sql_series`、`diag.stmt_hist_series`、`health.archive_status`，都在 postgres 执行；没有更新）；也可直接用 `scripts-align.sql` 一步对齐 | 新增 4 |
+| 已导入过 v1.6.0 那 155 条 | `scripts-delta-20261208.sql`（新增 4 条：`health.standby_replay`、`diag.asp_app_series`、`config.db_role_settings`、`vacuum.table_freeze_age`；更新 3 条：`health.replication`、`env.app_connections`、`env.top_tables`），再导 `scripts-delta-20261211.sql`；也可直接用 `scripts-align.sql` 一步对齐 | 新增 4、更新 3，再按上一行 |
+| 已导入过 v1.5.5 ~ v1.5.9 那 135 条 | `scripts-delta-20261204.sql`（新增 20 条：16 条 `postgres` + 4 条 `appbusiness`；更新 5 条：`explain.plan_from_history`、`topsql.snap_statement`、`topsql.top_sql`、`wdr.plan_in_window`、`wdr.top_sql`），再导 `scripts-delta-20261208.sql` 与 `scripts-delta-20261211.sql`；也可直接用 `scripts-align.sql` 一步对齐 | 新增 20、更新 5，再按上两行 |
+| 已导入过 v1.5.4 那 133 条 | 先 `scripts-delta-20261201.sql`（新增 5、更新 2；第四部分列出本版不再使用的 `lockwait.asp_pairs` / `asp_sessions` / `asp_status`，停用语句默认注释掉，没登记过就不用管），再导 `scripts-delta-20261204.sql`、`scripts-delta-20261208.sql` 与 `scripts-delta-20261211.sql` | 对齐到 163 |
+| 拿不准导到了哪一份 | `scripts-align.sql`（第一部分整段执行，第二部分只补部署自检报缺的那几条） | 对齐到 163 |
 | 已导入过 128 条（v1.4.3 ~ v1.4.6） | `scripts-delta-20261105.sql`（带每条说明与导入后自检） | 新增 9、更新 2 |
 | 已导入过 126 条（v1.4.0 ~ v1.4.2） | 先 `scripts-delta-20261030.sql`，再 `scripts-delta-20261105.sql` | 新增 2，再按上一行 |
 | 已导入过 123 条（v1.3.1 / v1.3.2） | 先 `scripts-delta-20261024.sql`，再 `scripts-delta-20261026.sql`，再按上一行的两份 | 更新 12，新增 3，再按上一行 |
@@ -328,7 +331,7 @@ flowchart TD
 | 已导入过更早的 105 条 | 最先 `scripts-delta-20261018.sql`，再依次导上面五份 | 新增 13、更新 9，再按上两行 |
 
 文件在本仓库的 `docs/delivery/`（交付给行内的诊断技能包里在 `whitelist/`），逐条的用途、参数与 SQL 全文见同目录
-`白名单脚本清单.md`。导完用增量文件末尾的自检 SQL 核对：总数应为 159。
+`白名单脚本清单.md`。导完用增量文件末尾的自检 SQL 核对：总数应为 163。自检只数 SQL 脚本（带 `script_type = 'SQL'`），导过管控 API 登记 `scripts-api.sql`（104 条，同一张表）也不影响这个数。
 
 ### 5.1 清单指向镜像仓库
 
@@ -337,6 +340,7 @@ sed -i "s#image: gaussdb-agent-gateway:.*#image: $REG/gaussdb-agent-gateway:$TAG
 sed -i "s#image: gaussdb-agent-frontend:.*#image: $REG/gaussdb-agent-frontend:$TAG#" k8s/base/frontend.yaml
 sed -i "s#image: gaussdb-agent-kbstd:.*#image: $REG/gaussdb-agent-kbstd:$TAG#" k8s/base/kbstd-install.yaml
 sed -i "s#image: gaussdb-agent-kb-import:.*#image: $REG/gaussdb-agent-kb-import:$TAG#" k8s/base/kbstd-install.yaml
+sed -i "s#image: gaussdb-agent-inspect:.*#image: $REG/gaussdb-agent-inspect:$TAG#" k8s/base/inspect.yaml
 sed -i "s#  USER_IMAGE_REGISTRY: .*#  USER_IMAGE_REGISTRY: \"$REG\"#; s#  USER_IMAGE_TAG: .*#  USER_IMAGE_TAG: \"$TAG\"#" k8s/base/configmap-gateway.yaml
 ```
 
@@ -346,16 +350,21 @@ sed -i "s#  USER_IMAGE_REGISTRY: .*#  USER_IMAGE_REGISTRY: \"$REG\"#; s#  USER_I
 grep -rn "image:\|USER_IMAGE_REGISTRY:\|USER_IMAGE_TAG:" k8s/base/ | grep -v ":\s*#"
 ```
 
-> 6 行，地址都以你的 `REG` 开头、版本都是你的 `TAG`：
+> 9 行，地址都以你的 `REG` 开头、版本都是你的 `TAG`：
 > ```
-> k8s/base/configmap-gateway.yaml:12:  USER_IMAGE_TAG: "agent-v1.6.2-oc1.18.27"
+> k8s/base/configmap-gateway.yaml:12:  USER_IMAGE_TAG: "agent-v1.7.0-oc1.18.27"
 > k8s/base/configmap-gateway.yaml:16:  USER_IMAGE_REGISTRY: "<REG>"
-> k8s/base/frontend.yaml:25:          image: <REG>/gaussdb-agent-frontend:agent-v1.6.2-oc1.18.27
-> k8s/base/gateway.yaml:91:          image: <REG>/gaussdb-agent-gateway:agent-v1.6.2-oc1.18.27
-> k8s/base/kbstd-install.yaml:29:          image: <REG>/gaussdb-agent-kbstd:agent-v1.6.2-oc1.18.27
-> k8s/base/kbstd-install.yaml:41:          image: <REG>/gaussdb-agent-kb-import:agent-v1.6.2-oc1.18.27
+> k8s/base/frontend.yaml:25:          image: <REG>/gaussdb-agent-frontend:agent-v1.7.0-oc1.18.27
+> k8s/base/gateway.yaml:91:          image: <REG>/gaussdb-agent-gateway:agent-v1.7.0-oc1.18.27
+> k8s/base/inspect.yaml:51:          image: <REG>/gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+> k8s/base/inspect.yaml:72:          image: <REG>/gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+> k8s/base/inspect.yaml:106:          image: <REG>/gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+> k8s/base/kbstd-install.yaml:29:          image: <REG>/gaussdb-agent-kbstd:agent-v1.7.0-oc1.18.27
+> k8s/base/kbstd-install.yaml:41:          image: <REG>/gaussdb-agent-kb-import:agent-v1.7.0-oc1.18.27
 > ```
 > 后两行是标准知识库安装 Job（第 5.7 节知识库）：部署后它把官方文档集装进 NAS，用到标准知识库镜像与导入镜像。
+> `inspect.yaml` 的三行是巡检（v1.7.0；初始化容器、巡检容器、凭据代理用同一个镜像）。部署前还要建 NAS 的 `inspect/` 子目录与
+> Secret `inspect-auth`，见 `docs/delivery/v1.7.0-巡检部署说明.md` 第二节。
 
 > **`USER_IMAGE_REGISTRY` 必须填。** 用户容器（runtime、kb-import）不在任何清单文件里：
 > 网关在用户登录时按 `<USER_IMAGE_REGISTRY>/gaussdb-agent-runtime:<USER_IMAGE_TAG>` 现建。
@@ -597,7 +606,7 @@ kubectl -n gaussdb-agent logs -l app=agent-gateway --tail=2
 
 > 最后出现：
 > ```
-> 网关就绪:0.0.0.0:8080 · 命名空间 gaussdb-agent · 用户镜像标签 agent-v1.6.2-oc1.18.27 · 回收 scale(闲置 1800 秒)· 信任来源 共享密钥 · 控制 API 已启用
+> 网关就绪:0.0.0.0:8080 · 命名空间 gaussdb-agent · 用户镜像标签 agent-v1.7.0-oc1.18.27 · 回收 scale(闲置 1800 秒)· 信任来源 共享密钥 · 控制 API 已启用
 > ```
 
 ```bash
@@ -679,7 +688,7 @@ kubectl -n gaussdb-agent get deploy runtime-$STAFF -o wide
 > 403
 > 200
 > NAME            READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES
-> runtime-u0002   1/1     1            1           8s    opencode     <REG>/gaussdb-agent-runtime:agent-v1.6.2-oc1.18.27
+> runtime-u0002   1/1     1            1           8s    opencode     <REG>/gaussdb-agent-runtime:agent-v1.7.0-oc1.18.27
 > ```
 > - `403`：不带信任凭据的请求被拒，**必须是 403**；
 > - `200`：首次登录网关为这个工号新建容器，实测 8 秒；
@@ -842,7 +851,7 @@ EOF
 
 ### A.4 不用镜像仓库
 
-kind 也可以把镜像直接载到节点上：`kind load docker-image <镜像> --name gaussdb-e2e`，四个镜像各执行一次。
+kind 也可以把镜像直接载到节点上：`kind load docker-image <镜像> --name gaussdb-e2e`，每个镜像各执行一次。
 这时清单里的镜像名不带仓库前缀、`USER_IMAGE_REGISTRY` 留空（5.1 的 sed 里 `REG` 部分都不做）。
 **正式环境不要只靠节点本地镜像**：用户全部闲置回收后，kubelet 可能把没人引用的镜像清掉，之后用户登录就拉不到了。
 

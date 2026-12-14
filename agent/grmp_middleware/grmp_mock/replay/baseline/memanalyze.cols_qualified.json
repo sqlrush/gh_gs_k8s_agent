@@ -1,0 +1,30 @@
+{
+  "script": "memanalyze.cols_qualified",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "schema": "app",
+    "relname": "orders"
+  },
+  "columns": [
+    {
+      "name": "attname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "attname": "id"
+    },
+    {
+      "attname": "customer_id"
+    },
+    {
+      "attname": "status"
+    }
+  ],
+  "row_count": 7,
+  "error": null
+}

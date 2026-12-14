@@ -14,6 +14,7 @@ from model import (
     DIM_CONCURRENCY, DIM_CONN, DIM_LOGS, DIM_OVERVIEW, DIM_REPL, DIM_SCHEMA,
     DIM_SLOWSQL, DIM_STORAGE, DIM_WAL, DIM_XACT, DimResult, Finding, Severity, degraded,
 )
+import archstatus
 import concurrency
 import connapps
 import replnext
@@ -227,9 +228,11 @@ def collect_xact(runner, th: Thresholds, top: int) -> DimResult:
             max_secs = secs
         if sev != Severity.OK:
             clock = "从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样" if code == "XACT_IDLE" else "从事务开始计时"
+            # 空闲事务要找应用侧的人处理:把已取到的用户名写进发现(巡检正文据此点名是谁的会话)
+            who = f"（用户 {user}）" if code == "XACT_IDLE" and user else ""
             d.findings.append(Finding(DIM_XACT, code, sev, f"pid {pid} {state}",
                                       dur_str + "s", _xact_threshold(code, sev, th),
-                                      f"pg_stat_activity pid={pid}，{clock}"))
+                                      f"pg_stat_activity pid={pid}{who}，{clock}"))
             if sev > worst_sev:
                 worst_sev = sev
                 worst_line = f"{code} pid {pid} {dur_str}s"
@@ -392,6 +395,7 @@ def collect_logs(runner, th: Thresholds, _top: int) -> DimResult:
             d.rows.append(["archive_mode", am])
     except access.QueryError:
         pass
+    archstatus.collect_into(runner, d, am)     # 归档开着才查进度(v1.7.0);没开时这一维与原来一字不差
     slots = _wal_slots(runner, th, d)
     void = sum(1 for s in d.slots if not s["retains_wal"])
     d.headline = (f"checkpoint req 占比 {pct_label}、归档 {am}"

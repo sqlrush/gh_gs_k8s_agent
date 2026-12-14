@@ -1,0 +1,119 @@
+{
+  "script": "topsql.top_sql",
+  "database_type": "postgres",
+  "params_used": {
+    "order": "total_elapse_time DESC",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "unique_sql_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "calls",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "total_sec",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "avg_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "rows",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cpu_sec",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "io_sec",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "rows_written",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "user_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "participant_counters",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "unique_sql_id": "1794213935",
+      "query": "CREATE DATABASE coredb DBCOMPATIBILITY 'A' ENCODING 'UTF8' TEMPLATE template0;",
+      "calls": "1",
+      "total_sec": "1.67",
+      "avg_ms": "1668.91",
+      "rows": "0",
+      "cpu_sec": "0.42",
+      "io_sec": "0.00",
+      "rows_written": "1",
+      "user_name": "omm",
+      "participant_counters": "[[\"gaussdb\", \"omm\", 1, 1668907, 0, 423021, 48]]"
+    },
+    {
+      "unique_sql_id": "360485978",
+      "query": "SELECT id, amount FROM app.orders WHERE status = ? ORDER BY amount DESC LIMIT ?",
+      "calls": "63",
+      "total_sec": "0.64",
+      "avg_ms": "10.22",
+      "rows": "1260",
+      "cpu_sec": "0.65",
+      "io_sec": "0.00",
+      "rows_written": "0",
+      "user_name": "gaussdb",
+      "participant_counters": "[[\"gaussdb\", \"gaussdb\", 63, 643632, 1260, 646526, 251]]"
+    },
+    {
+      "unique_sql_id": "3999090495",
+      "query": "CALL app.proc_settle(?)",
+      "calls": "63",
+      "total_sec": "0.55",
+      "avg_ms": "8.79",
+      "rows": "63",
+      "cpu_sec": "0.55",
+      "io_sec": "0.00",
+      "rows_written": "37",
+      "user_name": "gaussdb",
+      "participant_counters": "[[\"gaussdb\", \"gaussdb\", 63, 553800, 63, 553970, 475]]"
+    }
+  ],
+  "row_count": 50,
+  "error": null
+}

@@ -1,0 +1,24 @@
+# 管控 API:GaussDB 查询数据库规格。只读,接口用于查询数据库的规格信息,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.1.3「查询数据库规格」(GET /gaussdb/v3.2/{project_id}/flavors)
+name: api.gaussdb.engine.flavors
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3.2/{project_id}/flavors
+readonly: true
+core: false
+category: 实例与节点
+title: 查询数据库规格
+purpose: 按引擎和部署形态核对规格对应的 CPU、内存和可用区。
+source: GaussDB-24.7.30.10 API 参考 §4.1.3
+params:
+  - {key: version, type: STRING, in: query, required: false, description: "数据库版本号"}
+  - {key: spec_code, type: STRING, in: query, required: false, description: "规格编码,查询指定规格编码的具体规格信息"}
+  - {key: ha_mode, type: STRING, in: query, required: false, description: "实例类型,查询指定实例类型支持的规格"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+response:
+  keep: [flavors, total]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

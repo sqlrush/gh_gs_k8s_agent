@@ -1,0 +1,29 @@
+# 管控 API:TPOPS 查询巡检记录。只读,接口用于查询获取巡检结果信息,后端提供分页、排序,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.10.10「查询巡检记录」(POST /gaussdb/v3/inspections/records)
+name: api.tpops.inspection.records
+kind: api
+product: tpops
+method: POST
+path: /gaussdb/v3/inspections/records
+readonly: true
+core: true
+category: 巡检
+title: 查询巡检记录
+purpose: 按过滤条件定位巡检记录、执行时间和结果,供下钻查询。
+source: TPOPS-24.7.30.10 API 参考 §4.10.10
+params:
+  - {key: instance_name, type: STRING_LIST, in: body, required: false, description: "实例名称"}
+  - {key: status, type: STRING, in: body, required: false, description: "巡检执行状态"}
+  - {key: task_name, type: STRING, in: body, required: false, description: "巡检任务名称"}
+  - {key: start_time, type: STRING, in: body, path: "inspection_start_time_range[0].start_time", required: false, description: "巡检执行开始时间,毫秒时间戳的字符串,如 1705892651000"}
+  - {key: end_time, type: STRING, in: body, path: "inspection_start_time_range[0].end_time", required: false, description: "巡检执行结束时间,毫秒时间戳的字符串,如 1705892651000"}
+  - {key: limit, type: INTEGER, in: body, description: "不能为负数,最小值为1,最大值为100"}
+  - {key: offset, type: INTEGER, in: body, description: "索引位置,偏移量"}
+  - {key: sort, type: STRING, in: body, required: false, description: "排序键"}
+  - {key: order, type: STRING, in: body, required: false, description: "正序逆序枚举值"}
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [records, total_count]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

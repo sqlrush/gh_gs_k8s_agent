@@ -9,6 +9,12 @@
 用法：
     python3 -m grmp_middleware.grmp_register --registry scripts/registry \\
         --db ~/.gdaa/grmp/script_config.db --dml-out docs/delivery/scripts.sql
+
+管控 API 条目(v1.7.0,scripts/registry/api/,见 common/grmp/api_entry.py)与 SQL 脚本同一套白名单:
+默认一并登记(script_type = API,正文是规范化 JSON),id 先排 SQL 再排 API;--no-api 只登记 SQL。
+--dml-out 导出的 DML 里 API 条目与 SQL 同格式;--api-dml-out 另外单独导出 API 条目(交付现场 GRMP 用,默认不导);
+只写 --api-dml-out 不跟路径时文件名取交付约定的 scripts-api.sql,放在 --dml-out 同目录(没给 --dml-out 就放当前目录)。
+API 条目不做 SQL 的风险扫描(risk.py 是给 SQL 正文看的),也不查「没有技能调用」—— 报告里单列。
 """
 from __future__ import annotations
 
@@ -17,21 +23,30 @@ import datetime
 import os
 import pathlib
 import sys
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from common.grmp import script as sc  # noqa: E402
+from common.grmp.api_entry import ApiEntryError, load_api  # noqa: E402
+from common.grmp.registry import api_yaml_paths, sql_yaml_paths  # noqa: E402
 from grmp_middleware.grmp_mock import dml, risk, store as st  # noqa: E402
 from common.grmp.placeholder import ParamError  # noqa: E402
 
 DEFAULT_REGISTRY = "scripts/registry"
 DEFAULT_DB = "~/.gdaa/grmp/script_config.db"
+API_DML_NAME = "scripts-api.sql"   # 交付文档约定的 API 登记 DML 文件名
+API_DML_DEFAULT = object()          # --api-dml-out 只写开关不跟路径时的取值
 
 
 def discover(registry: pathlib.Path) -> List[pathlib.Path]:
-    """按路径排序，使注册顺序稳定 —— id 分配才可复现。"""
-    return sorted(registry.rglob("*.yaml"))
+    """按路径排序，使注册顺序稳定 —— id 分配才可复现。只含 SQL 脚本;api/ 下的管控 API 登记见 discover_api。"""
+    return sql_yaml_paths(registry)
+
+
+def discover_api(registry: pathlib.Path) -> List[pathlib.Path]:
+    """api/ 下的管控 API 登记,按路径排序(id 分配可复现)。"""
+    return api_yaml_paths(registry)
 
 
 def _timestamp() -> str:
@@ -57,6 +72,25 @@ def load_all(paths: Sequence[pathlib.Path]) -> Tuple[List[sc.ScriptRecord], List
             )
             continue
         seen_names[rec.script_name] = path
+        records.append(rec)
+    return records, errors
+
+
+def load_api_all(paths: Sequence[pathlib.Path]) -> Tuple[List[sc.ScriptRecord], List[str]]:
+    """管控 API 登记 → 白名单记录(ApiEntry.to_record,script_type = API)。返回 (记录, 错误列表);有错时一条都不入库。"""
+    records: List[sc.ScriptRecord] = []
+    errors: List[str] = []
+    seen = {}
+    for path in paths:
+        try:
+            rec = load_api(path).to_record()
+        except ApiEntryError as exc:
+            errors.append(str(exc))
+            continue
+        if rec.script_name in seen:
+            errors.append("%s: 管控 API %s 与 %s 重复" % (path, rec.script_name, seen[rec.script_name]))
+            continue
+        seen[rec.script_name] = path
         records.append(rec)
     return records, errors
 
@@ -96,8 +130,8 @@ def report_risks(records: Sequence[sc.ScriptRecord]) -> List[str]:
     return lines
 
 
-def main(argv: Sequence[str] = None) -> int:
-    parser = argparse.ArgumentParser(description="注册 GRMP 诊断脚本")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="注册 GRMP 诊断脚本与管控 API 条目")
     parser.add_argument("--registry", default=DEFAULT_REGISTRY)
     parser.add_argument("--db", default=DEFAULT_DB)
     parser.add_argument(
@@ -105,7 +139,12 @@ def main(argv: Sequence[str] = None) -> int:
         action="store_true",
         help="重名时覆盖（保持原 id 不变）。不给此参数时重名一律拒绝。",
     )
-    parser.add_argument("--dml-out", default=None, help="导出行方格式 INSERT DML 的路径")
+    parser.add_argument("--dml-out", default=None, help="导出行方格式 INSERT DML 的路径(含管控 API 条目,--no-api 时不含)")
+    parser.add_argument("--api-dml-out", nargs="?", const=API_DML_DEFAULT, default=None,
+                        help="另外单独导出管控 API 条目的 INSERT DML(交付现场 GRMP 用);不给不导,"
+                             "只写开关不跟路径时为 --dml-out 同目录下的 %s" % API_DML_NAME)
+    parser.add_argument("--no-api", action="store_true",
+                        help="只登记 SQL 脚本,不登记 api/ 下的管控 API 条目(现场 GRMP 还不支持 API 时)")
     parser.add_argument(
         "--include-unused",
         action="store_true",
@@ -122,26 +161,20 @@ def main(argv: Sequence[str] = None) -> int:
         help="写入 create_user/last_modify_user。交付给行方的 DML 应填真实工号。",
     )
     parser.add_argument("--dry-run", action="store_true", help="只校验与出报告，不写库")
-    args = parser.parse_args(argv)
+    return parser
 
-    registry = pathlib.Path(args.registry).expanduser()
-    if not registry.is_dir():
-        print("脚本目录不存在：%s" % registry, file=sys.stderr)
-        return 2
 
-    paths = discover(registry)
-    if not paths:
-        print("脚本目录为空：%s" % registry, file=sys.stderr)
-        return 2
+def _load(registry: pathlib.Path, with_api: bool) -> Tuple[List[sc.ScriptRecord], List[sc.ScriptRecord], List[str]]:
+    """(SQL 记录, API 记录, 错误)。两边的错误一起报,有一条错就一条都不入库。"""
+    records, errors = load_all(discover(registry))
+    apis, api_errors = load_api_all(discover_api(registry)) if with_api else ([], [])
+    clash = sorted({r.script_name for r in records} & {r.script_name for r in apis})
+    extra = ["逻辑名 %s 既是 SQL 脚本又是管控 API" % n for n in clash]
+    return records, apis, errors + api_errors + extra
 
-    records, errors = load_all(paths)
-    if errors:
-        print("校验失败，未注册任何脚本：", file=sys.stderr)
-        for line in errors:
-            print("  - %s" % line, file=sys.stderr)
-        return 1
 
-    print("校验通过：%d 条脚本" % len(records))
+def _report(records: Sequence[sc.ScriptRecord], apis: Sequence[sc.ScriptRecord]) -> None:
+    print("校验通过：%d 条脚本" % len(records) + ("，管控 API %d 条" % len(apis) if apis else ""))
     risks = report_risks(records)
     if risks:
         print("\n风险标注（放行，但需人工确认 —— 这些脚本在现场环境同样存在该风险）：")
@@ -149,74 +182,134 @@ def main(argv: Sequence[str] = None) -> int:
             print(line)
     else:
         print("风险标注：无")
+    if apis:
+        print("\n管控 API 条目 %d 条（只读接口，不做 SQL 风险扫描、不查技能调用；接口二按名字调用，结果 type=json）：" % len(apis))
+        for rec in apis:
+            print("  %s" % rec.script_name)
 
-    if args.dml_out and not (args.include_unused or args.exclude_unused):
-        unused = scripts_no_skill_calls(registry)
-        if unused:
-            print(
-                "\n拒绝导出交付 DML：以下 %d 条脚本没有任何 skill 调用。" % len(unused),
-                file=sys.stderr)
-            for n in unused:
-                print("  - %s" % n, file=sys.stderr)
-            print(
-                "\n导出的每一条 INSERT 都要灌进生产库的 script_config，"
-                "行方得为它走变更评审。\n"
-                "这些多半是中间件自测用的脚本（perf.* 是动态性能视图那组验证场景，"
-                "session.* 给 grmp_demo.sh 用）—— 该留在仓库里，不该混进交付物。\n"
-                "确实要一起交付就加 --include-unused；否则用 --registry 指一个"
-                "只含交付脚本的目录。",
-                file=sys.stderr)
-            return 1
 
-    if args.dry_run:
-        if args.dml_out:
-            # 原先这里直接 return 0，**而 --dml-out 的导出代码在下面** ——
-            # 于是 `--dry-run --dml-out X` 静默什么都不做还返回 0，调用方以为
-            # 生成好了。实测被它骗过一次：交付 DML 明明没更新，命令却成功了。
-            print(
-                "\n--dry-run 不能与 --dml-out 同用：DML 里的 id 来自脚本库"
-                "（每条 INSERT 都要带 id），不写库就分配不出 id。\n"
-                "要生成交付 DML，去掉 --dry-run：\n"
-                "  python3 -m grmp_middleware.grmp_register --registry %s \\\n"
-                "      --db ~/.gdaa/grmp/script_config.db --replace \\\n"
-                "      --exclude-unused --dml-out %s"
-                % (args.registry, args.dml_out), file=sys.stderr)
-            return 2
-        print("\n--dry-run：未写库")
-        return 0
+def _refuse_unused(args, registry: pathlib.Path) -> bool:
+    """导出交付 DML 而没说怎么处理「没有任何 skill 调用」的 SQL 脚本时拒绝。返回 True = 已拒绝。"""
+    if not args.dml_out or args.include_unused or args.exclude_unused:
+        return False
+    unused = scripts_no_skill_calls(registry)
+    if not unused:
+        return False
+    print("\n拒绝导出交付 DML：以下 %d 条脚本没有任何 skill 调用。" % len(unused), file=sys.stderr)
+    for n in unused:
+        print("  - %s" % n, file=sys.stderr)
+    print(
+        "\n导出的每一条 INSERT 都要灌进生产库的 script_config，"
+        "行方得为它走变更评审。\n"
+        "这些多半是中间件自测用的脚本（perf.* 是动态性能视图那组验证场景，"
+        "session.* 给 grmp_demo.sh 用）—— 该留在仓库里，不该混进交付物。\n"
+        "确实要一起交付就加 --include-unused；否则用 --registry 指一个"
+        "只含交付脚本的目录。",
+        file=sys.stderr)
+    return True
 
+
+def _dry_run(args) -> int:
+    if args.dml_out or args.api_dml_out:
+        # 原先这里直接 return 0，**而 --dml-out 的导出代码在下面** ——
+        # 于是 `--dry-run --dml-out X` 静默什么都不做还返回 0，调用方以为
+        # 生成好了。实测被它骗过一次：交付 DML 明明没更新，命令却成功了。
+        print(
+            "\n--dry-run 不能与 --dml-out / --api-dml-out 同用：DML 里的 id 来自脚本库"
+            "（每条 INSERT 都要带 id），不写库就分配不出 id。\n"
+            "要生成交付 DML，去掉 --dry-run：\n"
+            "  python3 -m grmp_middleware.grmp_register --registry %s \\\n"
+            "      --db ~/.gdaa/grmp/script_config.db --replace \\\n"
+            "      --exclude-unused --dml-out %s"
+            % (args.registry, args.dml_out or "<交付 DML 路径>"), file=sys.stderr)
+        return 2
+    print("\n--dry-run：未写库")
+    return 0
+
+
+def _register(args, records: Sequence[sc.ScriptRecord]) -> Optional[List[sc.ScriptRecord]]:
+    """按给定顺序入库(调用方先 SQL 后 API,id 分配因此稳定)。重名中止时返回 None。"""
     when = _timestamp()
     store = st.ScriptStore(pathlib.Path(args.db).expanduser())
     stored: List[sc.ScriptRecord] = []
     try:
         for rec in records:
-            stored.append(
-                store.register(rec.stamped(args.user, when), replace=args.replace)
-            )
+            stored.append(store.register(rec.stamped(args.user, when), replace=args.replace))
     except st.StoreError as exc:
         print("\n注册中止：%s" % exc, file=sys.stderr)
-        return 1
-
+        return None
     print("\n已注册：")
     for rec in stored:
-        print("  id=%-4s %s" % (rec.id, rec.script_name))
+        print("  id=%-4s %s%s" % (rec.id, rec.script_name, "  [API]" if rec.script_type == "API" else ""))
+    return stored
 
+
+def _write(path: object, text: str) -> pathlib.Path:
+    out = pathlib.Path(str(path)).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    return out
+
+
+def api_dml_path(api_dml_out: object, dml_out: Optional[str]) -> pathlib.Path:
+    """--api-dml-out 的落盘路径。只写开关(值为 API_DML_DEFAULT)时取交付约定的文件名,
+    跟 --dml-out 放同一目录,没给 --dml-out 就放当前目录。"""
+    if api_dml_out is not API_DML_DEFAULT:
+        return pathlib.Path(str(api_dml_out))
+    base = pathlib.Path(dml_out).expanduser().parent if dml_out else pathlib.Path(".")
+    return base / API_DML_NAME
+
+
+def _export(args, registry: pathlib.Path, stored: Sequence[sc.ScriptRecord]) -> None:
+    sql = [r for r in stored if r.script_type != "API"]
+    apis = [r for r in stored if r.script_type == "API"]
     if args.dml_out:
-        out = pathlib.Path(args.dml_out).expanduser()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        shipped = stored
+        shipped = sql
         if args.exclude_unused:
             drop = set(scripts_no_skill_calls(registry))
-            shipped = [r for r in stored if r.script_name not in drop]
+            shipped = [r for r in sql if r.script_name not in drop]
             # 剔掉了什么必须逐条说出来 —— 静默少几条，行方那边就表现成
             # 「某个 skill 突然报脚本不存在」，而发布记录上看不出少了谁
             print("\n已剔除 %d 条无人调用的脚本（未进交付 DML）：" % len(drop))
             for n in sorted(drop):
                 print("  - %s" % n)
-        out.write_text(dml.script_file(shipped), encoding="utf-8")
+        note = "其中管控 API 条目 %d 条(script_type = API)" % len(apis) if apis else ""
+        out = _write(args.dml_out, dml.script_file(shipped + apis, header_note=note))
         print("\n交付 DML 已写出：%s" % out)
         print("  注意：create_user 当前为 %r，交付前应改成真实工号。" % args.user)
+    if args.api_dml_out:
+        out = _write(api_dml_path(args.api_dml_out, args.dml_out),
+                     dml.script_file(apis, title=dml.TITLE_API, unit="管控 API 条目"))
+        print("\n管控 API 登记 DML 已写出：%s（%d 条）" % (out, len(apis)))
 
+
+def main(argv: Sequence[str] = None) -> int:
+    args = build_parser().parse_args(argv)
+    registry = pathlib.Path(args.registry).expanduser()
+    if not registry.is_dir():
+        print("脚本目录不存在：%s" % registry, file=sys.stderr)
+        return 2
+    if args.no_api and args.api_dml_out:
+        print("--no-api 与 --api-dml-out 矛盾：不登记管控 API 就导不出它们的 DML", file=sys.stderr)
+        return 2
+    if not discover(registry) and (args.no_api or not discover_api(registry)):
+        print("脚本目录为空：%s" % registry, file=sys.stderr)
+        return 2
+    records, apis, errors = _load(registry, with_api=not args.no_api)
+    if errors:
+        print("校验失败，未注册任何脚本：", file=sys.stderr)
+        for line in errors:
+            print("  - %s" % line, file=sys.stderr)
+        return 1
+    _report(records, apis)
+    if _refuse_unused(args, registry):
+        return 1
+    if args.dry_run:
+        return _dry_run(args)
+    stored = _register(args, list(records) + list(apis))
+    if stored is None:
+        return 1
+    _export(args, registry, stored)
     return 0
 
 

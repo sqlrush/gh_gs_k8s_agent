@@ -1,0 +1,66 @@
+{
+  "script": "topproc.top_procs",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "order": "s.total_time DESC",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "nspname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "proname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "calls",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "total_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "self_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "nspname": "app",
+      "proname": "proc_settle",
+      "calls": "63",
+      "total_ms": "550.41",
+      "self_ms": "550.41"
+    },
+    {
+      "nspname": "dbe_perf",
+      "proname": "get_summary_statio_all_tables",
+      "calls": "3",
+      "total_ms": "8.81",
+      "self_ms": "8.81"
+    },
+    {
+      "nspname": "dbe_perf",
+      "proname": "get_summary_stat_all_tables",
+      "calls": "3",
+      "total_ms": "8.50",
+      "self_ms": "8.50"
+    }
+  ],
+  "row_count": 15,
+  "error": null
+}

@@ -10,7 +10,7 @@ from .. import guc_policy
 from ..kb.catalog import Catalog
 
 from ..triage.candidates import candidate_causes
-from . import action_policy, grounding, kb_policy
+from . import action_policy, grounding, health_disposal, kb_policy, param_rollback, platform_action
 from .corrections import Correction, detachable_asides, normalize_material
 from .gate import (GateResult, GateViolation, MAX_RETRIES, _SYS_SQL_RE, _check_action_parameters,
                    _extract_env_version, _today_str, validate)
@@ -42,7 +42,7 @@ def _records(value):
 
 def _expand(raw, ledger, changes, errors):
     groups = {c["candidate_id"]: c for c in candidate_causes(ledger.items, query_text=ledger.query_text,
-                                                             eval_window=ledger.eval_window)}
+                                                             eval_window=ledger.eval_window, topics=ledger.topics)}
     for field in ("root_causes", "root_cause"):
         singles = field == "root_cause"
         records = []
@@ -319,7 +319,8 @@ def _discardable(v, act, ledger):
     if v.rule == "gate3.high_evidence":
         return all(e in ledger.by_id() for e in act.evidence_ids)
     if v.rule == "gate3.action_scope":
-        return act.kind != "结束会话" and "结束会话" not in action_policy.advice_operations(act)
+        # 调参数与结束会话一样不静默丢弃(v1.7.0):退回并说明原因,由提交者改写或去掉
+        return not ({"结束会话", "调参数"} & (action_policy.advice_operations(act) | {act.kind}))
     if v.rule in ("gate3.action_kind", "gate3.action_target", "gate3.action_executor"):
         return not ({"结束会话", "调参数"} & (action_policy.advice_operations(act) | {act.kind}))
     return v.rule in ("gate1.no_candidate_list", "gate1.placeholder", "gate3.empty_text",
@@ -397,12 +398,16 @@ def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_c
         j = current
         original = validate(ledger, j, **context)
     errors.extend(_safety(j))
+    # 回退参数变更的写法要素(人工在平台 / 按变更流程执行、影响面)只核对提交原文,写作投影会摘掉附带表述
+    errors.extend(GateViolation(*v) for v in param_rollback.submission_errors(j, ledger))
     cleaned, repaired = _remove_asides(j, ledger, original, changes)
     j = _audit_actions(cleaned, ledger, original, changes, errors, repaired)
     if errors:
         return Submission(j, GateResult(False, tuple(errors), ledger.retry_count, ledger.retry_count >= MAX_RETRIES), tuple(changes), ledger, catalog)
     selected, edits = normalize_material(j, ledger, catalog, env_version=_extract_env_version(env_profile), today=_today_str())
     changes.extend(edits)
+    errors.extend(_dropped_parameter_actions(j, edits))
+    errors.extend(_emptied_health_actions(j, selected, ledger))
     # 核查投影后的实际动作。被摘除的写作说明不改变已校验的根因或先例判断。
     audit_judgment = replace(j, actions=selected.actions, health_issues=selected.health_issues)
     final = validate(ledger, audit_judgment, **context)
@@ -439,6 +444,36 @@ def potential_fallback(ledger, submission, *, env_profile=None, catalog=None):
     retried = prepare_submission(ledger, candidate, env_profile=env_profile, catalog=catalog,
                                  initial_corrections=(*previous, note))
     return retried if retried.result.ok else None
+
+
+DROPPED_PARAMETER = ("调参建议的正文里没有可采用的做法：参数名要出现在所挂根因的实测里，写出的取值要能在所引实测"
+                     "（如变更记录里的旧值）或适用知识原文里找到；做不到就去掉这条调参建议")
+
+
+DROPPED_PLATFORM = ("平台操作类处置没能采用：正文里有对不上所引实测的分句或数字；平台操作写成「（核实……后，）在管控平台把"
+                    "<根因对象>的<哪一项>改回 / 改为<什么>，或开启<什么>（需人工在管控平台操作）」，别的附带说法去掉")
+
+
+def _dropped_parameter_actions(judgment, edits):
+    """自拟的调参数、平台操作类处置被写作投影整条舍弃时明确退回(v1.7.0):不静默丢弃,不剩「没有能落地的处置」。"""
+    tuned = {"actions[%d].text" % i: DROPPED_PARAMETER for i, a in enumerate(judgment.actions)
+             if a.kind == "调参数" and not a.candidate_id}
+    tuned.update({"actions[%d].text" % i: DROPPED_PLATFORM for i, a in enumerate(judgment.actions)
+                  if not a.candidate_id and platform_action.applies(a)})
+    for change in edits:
+        if change.field in tuned and change.reason == "处置正文缺少可采用的做法":
+            yield GateViolation(change.field, "gate3.empty_text", tuned[change.field])
+
+
+def _emptied_health_actions(original, selected, ledger):
+    """巡检异常写了处置、写作投影却整条采用不了时明确退回(v1.7.0):不把处置悄悄删成空串。"""
+    if original.status != "issues_found" or len(original.health_issues) != len(selected.health_issues):
+        return
+    for i, (before, after) in enumerate(zip(original.health_issues, selected.health_issues)):
+        if before.action.strip() and not after.action.strip():
+            rows = grounding.entries(before.evidence_ids, ledger)
+            yield GateViolation(f"health_issues[{i}].action", "gate3.health_action_unadopted",
+                                health_disposal.explain(before.action, rows))
 
 
 def _missing_actions(judgment, edits):

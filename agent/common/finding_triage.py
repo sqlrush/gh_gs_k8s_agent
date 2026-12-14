@@ -28,7 +28,8 @@ BUCKET_ENV_FACT = "env_fact"
 BUCKET_EXEMPTED = "exempted"
 
 _VACUUM_NOISE_CODES = frozenset({"VACUUM_OVERDUE", "VACUUM_DEAD_RATIO", "BLOAT_DEAD_TUPLES"})
-_SLOWSQL_CODES = frozenset({"SLOWSQL", "SLOWSQL_RUNNING", "SLOW_SQL", "TOPSQL_SLOW"})
+# 健康检查实际产出的慢 SQL 代码是 SLOWSQL_TOP / SLOWSQL_RUNNING / SLOWSQL_LOW_CPU(v1.7.0 接入巡检时补齐前后两个)
+_SLOWSQL_CODES = frozenset({"SLOWSQL", "SLOWSQL_TOP", "SLOWSQL_RUNNING", "SLOWSQL_LOW_CPU", "SLOW_SQL", "TOPSQL_SLOW"})
 _MAINT_SQL_RE = re.compile(
     r"\b(?:CREATE\s+(?:UNIQUE\s+)?INDEX|VACUUM|ANALYZE|COPY\s+\S+|REINDEX|CLUSTER|ALTER\s+TABLE)\b"
     r"|pg_temp_\d+|审计日志|audit_log|pg_query_audit",
@@ -182,3 +183,104 @@ def classify_findings(
         env_facts=tuple(env_f),
         exempted=tuple(exm),
     )
+
+
+# ---------------------------------------------------------------- 巡检分级入口(v1.7.0,设计 §3.7 #2、#11)
+#
+# 为什么在这里:巡检正文的 P 级由脚本按规则定(写作时不下调、不补报),四桶分级正是「哪些算问题」的规则。
+# 巡检编排读 grade_for_inspection 的结果定每条健康发现的 P 级上限;非巡检(runtime)不调这一段,行为不变。
+#   · 需处理(actionable):按脚本判定的严重度定级,上限 P0;
+#   · 观察项(observation):最多 P2 —— 不进 P0/P1;
+#   · 正常环境事实、豁免项:不定级(none),只在正文的环境说明 / 豁免台账里出现;
+#   · 「长期如此」:同一代码在最近若干次巡检的基线快照里每次都是需处理,说明不是这次才出现的异常,
+#     归观察项(设计 §3.7 #2「超阈值且偏离同期基线才进 P0/P1;长期如此的归观察项」)。
+
+P0, P1, P2, P_NONE = "P0", "P1", "P2", "none"
+_P_ORDER = (P0, P1, P2, P_NONE)
+INSPECTION_CEILING = {BUCKET_ACTIONABLE: P0, BUCKET_OBSERVATION: P2, BUCKET_ENV_FACT: P_NONE,
+                      BUCKET_EXEMPTED: P_NONE}
+# 脚本判定的严重度(common.finding.Severity 的整数值)→ P 级:严重 P0、告警 P1、关注 P2、健康不定级
+_SEVERITY_P = {3: P0, 2: P1, 1: P2, 0: P_NONE}
+_SEVERITY_NAMES = {"CRITICAL": 3, "WARN": 2, "WARNING": 2, "NOTICE": 1, "OK": 0}
+# 基线快照里记需处理发现代码的键;连续出现这么多次算「长期如此」
+BASELINE_CODES_KEY = "actionable_codes"
+PERSISTENT_MIN_RUNS = 3
+
+
+@dataclass(frozen=True)
+class InspectionGrade:
+    code: str
+    bucket: str
+    level: str          # 已按桶封顶后的 P 级(P0/P1/P2/none)
+    ceiling: str        # 这个桶允许的最高级
+    note: str
+    finding: Any = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"code": self.code, "bucket": self.bucket, "level": self.level, "ceiling": self.ceiling,
+                "note": self.note}
+
+
+def severity_level(finding: Any) -> str:
+    """脚本判定的严重度 → P 级。认不出的严重度按「关注」(P2)算:不能因为认不出就升级或丢掉。"""
+    raw = _get(finding, "severity", default=1)
+    try:
+        sev = int(raw)
+    except (TypeError, ValueError):
+        sev = _SEVERITY_NAMES.get(str(raw).strip().upper().split(".")[-1], 1)
+    return _SEVERITY_P.get(max(0, min(3, sev)), P2)
+
+
+def cap_level(level: str, ceiling: str) -> str:
+    """取两者中较轻的一级(P 级数字越大越轻,none 最轻)。"""
+    for name in (level, ceiling):
+        if name not in _P_ORDER:
+            raise ValueError("P 级须为 %s 之一,收到 %r" % ("/".join(_P_ORDER), name))
+    return max(level, ceiling, key=_P_ORDER.index)
+
+
+def grade_for_inspection(
+    findings: Sequence[Any],
+    *,
+    env_profile: Any = None,
+    exemptions: Sequence[Exemption] = (),
+    kb_rules: Sequence[Mapping[str, Any]] = (),
+    persistent_codes: Sequence[str] = (),
+) -> Tuple[InspectionGrade, ...]:
+    """巡检健康发现的分级入口:四桶分级 + 长期如此降为观察项 + 按桶封顶的 P 级。"""
+    persistent = frozenset(str(c).strip().upper() for c in persistent_codes)
+    out = []
+    for f in findings or ():
+        cf = classify_finding(f, env_profile=env_profile, exemptions=exemptions, kb_rules=kb_rules)
+        code = str(_get(f, "code", "exemption_code", default="")).strip().upper()
+        bucket, note = cf.bucket, cf.note
+        if bucket == BUCKET_ACTIONABLE and code in persistent:
+            bucket = BUCKET_OBSERVATION
+            note = "最近 %d 次以上巡检每次都有,长期如此,归观察项(不进 P0/P1)" % PERSISTENT_MIN_RUNS
+        ceiling = INSPECTION_CEILING[bucket]
+        out.append(InspectionGrade(code, bucket, cap_level(severity_level(f), ceiling), ceiling, note, f))
+    return tuple(out)
+
+
+def grading_dict(grades: Sequence[InspectionGrade]) -> Dict[str, Any]:
+    """给健康检查 JSON(--grade)与巡检台账用:每条的桶与 P 级,以及最高一级。"""
+    levels = [g.level for g in grades]
+    top = min(levels, key=_P_ORDER.index) if levels else P_NONE
+    return {"top_level": top, "items": [g.to_dict() for g in grades]}
+
+
+def baseline_metrics(grades: Sequence[InspectionGrade]) -> Dict[str, Any]:
+    """这次巡检要记进实例基线快照(memory.record_baseline_snapshot)的内容:需处理发现的代码。"""
+    codes = sorted({g.code for g in grades if g.bucket == BUCKET_ACTIONABLE and g.code})
+    return {BASELINE_CODES_KEY: codes}
+
+
+def persistent_codes_from(snapshots: Sequence[Any], min_runs: int = PERSISTENT_MIN_RUNS) -> Tuple[str, ...]:
+    """最近 min_runs 次基线快照里每次都是需处理的发现代码(快照按新到旧排,memory.load_memory 的顺序)。
+    快照不足 min_runs 次时一个都不算 —— 没有足够的历史就不能说「长期如此」。"""
+    recent = list(snapshots or ())[:max(1, int(min_runs))]
+    if len(recent) < max(1, int(min_runs)):
+        return ()
+    sets = [frozenset(str(c).upper() for c in (_get(_get(s, "metrics", default={}), BASELINE_CODES_KEY,
+                                                     default=()) or ())) for s in recent]
+    return tuple(sorted(frozenset.intersection(*sets)))

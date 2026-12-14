@@ -1,0 +1,129 @@
+{
+  "script": "diag.sql_plan_drift",
+  "database_type": "postgres",
+  "params_used": {
+    "begin_time": "2026-12-08 10:30:29",
+    "end_time": "2026-12-08 11:40:29",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "unique_query_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "exec_cnt",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "distinct_plans",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "min_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "avg_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "max_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "total_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cpu_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "lock_ms",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "first_seen",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_seen",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query_sample",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "unique_query_id": "3795808743",
+      "exec_cnt": "63",
+      "distinct_plans": "15",
+      "min_ms": "1.24",
+      "avg_ms": "3.68",
+      "max_ms": "6.35",
+      "total_ms": "231.55",
+      "cpu_ms": "225.32",
+      "lock_ms": "0.00",
+      "first_seen": "2026-12-08 11:29:40",
+      "last_seen": "2026-12-08 11:30:23",
+      "query_sample": "SELECT c.region, count(*) AS cnt, sum(o.amount) AS total FROM app.orders o JOIN app.customers c ON c.id = o.customer_id "
+    },
+    {
+      "unique_query_id": "3858693633",
+      "exec_cnt": "12",
+      "distinct_plans": "3",
+      "min_ms": "4.04",
+      "avg_ms": "4.76",
+      "max_ms": "5.66",
+      "total_ms": "57.15",
+      "cpu_ms": "53.33",
+      "lock_ms": "0.00",
+      "first_seen": "2026-12-08 11:29:32",
+      "last_seen": "2026-12-08 11:29:55",
+      "query_sample": "select ?, ?, t.* from dbe_perf.summary_stat_all_tables t"
+    },
+    {
+      "unique_query_id": "4233678642",
+      "exec_cnt": "12",
+      "distinct_plans": "3",
+      "min_ms": "4.24",
+      "avg_ms": "4.70",
+      "max_ms": "5.74",
+      "total_ms": "56.41",
+      "cpu_ms": "54.65",
+      "lock_ms": "0.00",
+      "first_seen": "2026-12-08 11:29:32",
+      "last_seen": "2026-12-08 11:29:55",
+      "query_sample": "select ?, ?, t.* from dbe_perf.summary_statio_all_indexes t"
+    }
+  ],
+  "row_count": 5,
+  "error": null
+}

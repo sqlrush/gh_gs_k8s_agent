@@ -1,0 +1,38 @@
+{
+  "script": "lockwait.hist_status",
+  "database_type": "postgres",
+  "params_used": {
+    "begin_time": "2026-12-08 10:30:29",
+    "end_time": "2026-12-08 11:40:29"
+  },
+  "columns": [
+    {
+      "name": "item",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "value",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "item": "asp_flush_mode",
+      "value": "table"
+    },
+    {
+      "item": "asp_flush_rate",
+      "value": "1"
+    },
+    {
+      "item": "asp_retention_days",
+      "value": "2"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

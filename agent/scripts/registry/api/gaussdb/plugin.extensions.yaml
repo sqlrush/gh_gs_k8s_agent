@@ -1,0 +1,23 @@
+# 管控 API:GaussDB 查询实例插件拓展功能。只读,接口用于查询实例插件拓展功能信息,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.23.5「查询实例插件拓展功能」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/plugin-extensions)
+name: api.gaussdb.plugin.extensions
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/plugin-extensions
+readonly: true
+core: false
+category: 插件与日志
+title: 查询实例插件拓展功能
+purpose: 核对插件拓展功能和数据库上的启用状态,定位功能不可用。
+source: GaussDB-24.7.30.10 API 参考 §4.23.5
+description: 文档参数表把 plugin_name、db_name 列在请求体,GET 示例在查询串,按示例登记为查询参数。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: plugin_name, type: STRING, in: query, description: "插件包名称"}
+  - {key: db_name, type: STRING, in: query, description: "数据库名称"}
+response:
+  keep: []
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

@@ -10,9 +10,11 @@
   用到的变更读数、计划证据算作已引用,不再整体列进「正文禁提」。
 - 窗口口径:按时段评估、实际评估的快照区间比所问时段宽很多(timewin.DILUTE_FACTOR 倍以上)时,快照区间说明、
   同一对快照上的时段实测、分钟级活跃会话不进「正文禁提」,列作口径说明:正文写清粒度,整段平均会摊薄所问那几分钟的冲高。
-- 变更解读要点:用户把问题归到上线 / 变更上、台账里有变更读数、根因不是统计类或锁时,素材带上变更技能的两条固定解读
-  (删掉的索引不留在 DDL 对象目录里、要对照变更单;补回被删索引用在线重建、审批后由 DBA 人工执行、回滚应用带不回),
-  不随分支回包丢失。
+- 变更解读要点:用户把问题归到上线 / 变更上、台账里有变更读数、根因不是统计类或锁、也不都是已核实的参数变更时,素材带上
+  变更技能的固定解读,不随分支回包丢失:删掉的索引不留在 DDL 对象目录里、要对照变更单(只有参数变化、且变更参数的机理出现在
+  根因实测里时不给);补回被删索引用在线重建、审批后由 DBA 人工执行、回滚应用带不回(台账里有 DDL 对象、DDL 条数大于 0
+  或计划证据里有被删的索引时才给,v1.7.0)。
+- 参数变更(v1.7.0):参数名与受害语句按对象比对永远不相交,结论要点改按参数的作用机理认关联(config_attribution.py)。
 - 等待分布:同次会话采样里活跃会话按等待状态的分布(不挂对象的背景实测)常是用户所报的另一个症状(变慢时多数会话在等读写)。
   它不进「正文禁提」,列作待解释的现象:写进现象描述,说明哪些已由根因解释、哪些还没有。同一次采样的活跃会话小结
   (时间模型的「本次前台采样：活跃会话 N 个」)同样处理,不能一边要求写分布、一边禁写同一个总数。
@@ -33,6 +35,7 @@ from typing import List, Sequence, Set, Tuple
 from .. import change_hints, timewin
 from ..triage import wait_event_delta as twed, winprobe, winsnap
 from ..triage.session_mix import WAIT_SOURCE
+from . import config_attribution
 from .grounding import root_ids
 from .ledger import EvidenceItem, EvidenceLedger
 
@@ -143,7 +146,7 @@ def _root_objects(roots: Sequence, ledger: EvidenceLedger) -> List[str]:
     by_id = ledger.by_id()
     names = [n for rc in roots
              for n in [rc.primary_object] + [o for eid in sorted(root_ids(rc)) if eid in by_id for o in by_id[eid].objects]]
-    return _dedupe([n for n in names if str(n).strip()])
+    return _dedupe([n for n in names if str(n).strip() and str(n).strip() != _INSTANCE])
 
 
 def _change_items(ledger: EvidenceLedger) -> List[EvidenceItem]:
@@ -236,8 +239,9 @@ def _verdict(changed, root_objs, roots, ledger, lost=(), now=()) -> str:
     if unsure:
         return ("变更里有非主键索引 %s，它们建在哪张表、根因语句的计划用没用到，素材里没有直接证据：先核对再判断回滚是否有效"
                 "（被删的索引回滚带不回来）" % "、".join(unsure[:CHANGE_OBJECTS_SHOWN]))
-    return ("变更清单里没看到直接涉及根因对象的项；DDL 对象目录只列现存对象，被删的索引 / 表在目录里看不到，"
-            "是否与这次变更有关要对照变更单或审计日志核对，不据此断言回滚有没有用；按根因机制给出有效处置")
+    return config_attribution.related_verdict(roots, ledger) or (   # 变更参数的机理出现在根因实测里(v1.7.0)
+        "变更清单里没看到直接涉及根因对象的项；DDL 对象目录只列现存对象，被删的索引 / 表在目录里看不到，"
+        "是否与这次变更有关要对照变更单或审计日志核对，不据此断言回滚有没有用；按根因机制给出有效处置")
 
 
 def change_attribution(ledger: EvidenceLedger, roots: Sequence, potential: bool) -> Tuple[List[str], Set[str], List[str]]:
@@ -255,7 +259,8 @@ def change_attribution(ledger: EvidenceLedger, roots: Sequence, potential: bool)
              if changed else "（DDL 对象目录里没看到）")
     lines = ["", "### 变更归因核对（用户把问题归到上线 / 变更上，正文要正面回应）",
              "- 台账里变更类读数涉及的对象=%s；根因对象=%s" % (shown, "、".join(root_objs[:CHANGE_OBJECTS_SHOWN])),
-             "- 结论要点=" + _verdict(changed, root_objs, roots, ledger, lost, _now_on_root(ledger, lost_ids, root_objs))]
+             "- 结论要点=" + (config_attribution.linked_verdict(roots, ledger)      # 参数变更作根因已核实(v1.7.0)
+                             or _verdict(changed, root_objs, roots, ledger, lost, _now_on_root(ledger, lost_ids, root_objs)))]
     return lines, {it.id for it in items} | lost_ids, changed
 
 
@@ -270,7 +275,11 @@ def symptom_lines(ledger: EvidenceLedger, cited: Set[str]) -> Tuple[List[str], S
     mix = [it for it in ledger.items if _same_sample(it) and it.id not in cited and it.summary]
     if not mix:
         return [], set()
-    lines = ["", "### 待解释的现象（同次会话采样的读数：写进现象描述，说明哪些已由根因解释、哪些还没有；不单独当根因）"]
+    at = max((str(it.ts or "").strip() for it in mix), default="")
+    # 写明取数时刻(v1.7.0):问题发作在此之前、已回落时,正文曾把它当成发作期的会话构成去解释根因
+    when = ("取数时刻 %s；这是那一刻的会话构成，问题发作在此之前、已经回落的，只能写成此刻的状态，不能当成发作期的读数；"
+            % at) if at else ""
+    lines = ["", "### 待解释的现象（同次会话采样的读数，%s写进现象描述，说明哪些已由根因解释、哪些还没有；不单独当根因）" % when]
     lines += ["- [%s] %s" % (it.id, it.summary) for it in mix]
     return lines, {it.id for it in mix}
 
@@ -294,15 +303,42 @@ def grain_lines(ledger: EvidenceLedger, cited: Set[str]) -> Tuple[List[str], Set
     return ["", GRAIN_HEAD] + ["- [%s] %s" % (it.id, it.summary) for it in rows], {it.id for it in rows}
 
 
+def _ddl_changed(ledger: EvidenceLedger) -> bool:
+    """台账里有 DDL 类变更(DDL 对象、DDL 条数大于 0)或计划证据里有「现在索引目录里没有的索引」。
+    只有参数变化、DDL 0 项时,删索引 / 补索引的解读与本次无关(v1.7.0)。"""
+    for it in ledger.items:
+        if it.kind != "measured":
+            continue
+        if _LOST_INDEX.search(it.summary or ""):
+            return True
+        if not _CHANGE_SOURCE.search(it.source or ""):
+            continue
+        named = [o for o in it.objects if str(o).strip() not in ("", _INSTANCE)]
+        if it.source == "triage.changes" and named:
+            return True
+        if "DDL" in (it.category or "") and named:
+            return True
+        if "DDL" in (it.metric or "") and isinstance(it.value, (int, float)) and it.value > 0:
+            return True
+    return False
+
+
 def change_notes(ledger: EvidenceLedger, roots: Sequence) -> List[str]:
     """变更解读要点(change_hints 的固定两条,去掉列表符号)。题面没归到变更上、台账里没有变更读数、
-    根因是统计类或锁(被删索引、重建与之无关)时不给。"""
+    根因是统计类或锁(被删索引、重建与之无关)、根因都是已核实的参数变更时不给(v1.7.0 起按条挑):
+      · 「DDL 目录只列现存对象」:照旧给;只有参数变化、且变更参数的机理出现在根因实测里时不给(问题在参数上);
+      · 「补回被删的索引」:台账里有 DDL 类变更读数(DDL 对象、DDL 条数大于 0、被删的索引)时才给。"""
     if not _CHANGE_EVENT.search(ledger.query_text or "") or (roots and (_stats_root(roots, ledger) or _lock_root(roots, ledger))):
         return []
-    if not any(_CHANGE_SOURCE.search(it.source or "") for it in ledger.items):
+    if not any(_CHANGE_SOURCE.search(it.source or "") for it in ledger.items) or config_attribution.all_linked(roots, ledger):
+        return []
+    ddl = _ddl_changed(ledger)
+    notes = [change_hints.SCOPE_NOTE] if ddl or not config_attribution.related_verdict(roots, ledger) else []
+    notes += [change_hints.REBUILD_NOTE] if ddl else []
+    if not notes:
         return []
     return ["", "### 变更解读要点（用户把问题归到上线 / 变更上：与本次根因相关的写进正文，需人工执行的照写）",
-            "- " + change_hints.SCOPE_NOTE[2:], "- " + change_hints.REBUILD_NOTE[2:]]
+            *("- " + note[2:] for note in notes)]
 
 
 def _lock_root(roots: Sequence, ledger: EvidenceLedger) -> bool:

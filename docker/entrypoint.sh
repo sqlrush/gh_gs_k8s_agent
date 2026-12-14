@@ -40,6 +40,57 @@ STATE_LOCAL=${STATE_LOCAL:-/data/state}
 STATE_SYNC_SECONDS=${STATE_SYNC_SECONDS:-60}
 PODCTL="python3 /opt/agent/podctl.py"
 
+# ---- 巡检角色(v1.7.0,AGENT_ROLE=inspect;设计 §2.2–§2.4、§7)--------------------------------------
+# 巡检 Pod 不挂个人目录、不挂知识库:opencode 的状态、技能存档、登录句柄、巡检工作目录都在 Pod 私有目录
+# $INSPECT_HOME(emptyDir)里,随 Pod 重建清空;唯一的持久产物由落盘守护进程写到 $INSPECT_NAS(NAS 的 inspect/)。
+# opencode 只听 127.0.0.1;对外只有过滤层 inspectgw(4097)。三个进程任何一个退出,容器就退出,由 K8s 重启。
+if [ "${AGENT_ROLE:-}" = "inspect" ]; then
+  if [ -z "${OPENCODE_SERVER_PASSWORD:-}" ] && [ -n "${OPENCODE_SERVER_PASSWORD_FILE:-}" ]; then
+    OPENCODE_SERVER_PASSWORD=$(cat "$OPENCODE_SERVER_PASSWORD_FILE")
+    export OPENCODE_SERVER_PASSWORD
+  fi
+  if [ -z "${OPENCODE_SERVER_PASSWORD:-}" ]; then
+    echo "巡检容器不启动:没有 OPENCODE_SERVER_PASSWORD(过滤层对外必须鉴权)" >&2
+    exit 2
+  fi
+  export INSPECT_HOME=${INSPECT_HOME:-/var/lib/gsdb}
+  export INSPECT_WORK=${INSPECT_WORK:-$INSPECT_HOME/inspect}       # 巡检编排的工作目录:<会话 ID>/ 下 trigger.json、ledger/、status.json
+  export INSPECT_NAS=${INSPECT_NAS:-/nas/inspect}
+  export XDG_DATA_HOME=$INSPECT_HOME/xdg-data XDG_STATE_HOME=$INSPECT_HOME/xdg-state
+  export XDG_CONFIG_HOME=/data/config XDG_CACHE_HOME=/data/cache
+  export GSDB_SKILLS_DIR=$XDG_CONFIG_HOME/opencode/skills
+  export GSDB_HOME=$INSPECT_HOME/gdaa                     # 登录句柄与中间件配置:Pod 私有
+  export GSDB_REPORTS_DIR=$INSPECT_HOME/reports           # 技能存档:Pod 私有,不进 /nas/inspect(设计 §2.4)
+  export HOME=/data/home OPENCODE_CONFIG=/data/oc/opencode.json WORKSPACE=$INSPECT_HOME/workspace
+  mkdir -p "$INSPECT_WORK" "$GSDB_HOME" "$GSDB_REPORTS_DIR" "$WORKSPACE" "$XDG_DATA_HOME/opencode" \
+           "$XDG_STATE_HOME/opencode" /data/home /data/oc /data/config/opencode /data/cache/opencode
+  cp -R /opt/agent/config/opencode/. /data/config/opencode/
+  cp -R /opt/agent/cache/opencode/. /data/cache/opencode/
+  chmod 700 "$GSDB_HOME"
+  env | grep -E '^(XDG_[A-Z_]+|GSDB_HOME|OPENCODE_CONFIG|HOME|INSPECT_(HOME|WORK|NAS))=' | sed 's/^/export /' > /data/env.sh
+  $PODCTL render-opencode-config --out "$OPENCODE_CONFIG"
+  $PODCTL render-gdaa-config --out "$GSDB_HOME/config.yaml"
+  export BASH_ENV=/opt/agent/readonly-env.sh
+  cd "$WORKSPACE"
+  opencode serve --hostname 127.0.0.1 --port "$OPENCODE_PORT" &
+  OC=$!
+  $PODCTL serve-inspect-archiver &
+  ARC=$!
+  $PODCTL serve-inspectgw &
+  GW=$!
+  stop_inspect() { kill -TERM "$GW" "$ARC" 2>/dev/null || true; }
+  trap stop_inspect TERM INT
+  set +e
+  wait -n "$OC" "$ARC" "$GW"; RC=$?
+  # 停机,或任何一个进程先退出:先停入口(不再接新触发),再等落盘守护进程把在跑的巡检中止、落兜底,最后停 opencode
+  stop_inspect
+  while kill -0 "$ARC" 2>/dev/null; do wait "$ARC"; done
+  kill -TERM "$OC" 2>/dev/null
+  wait "$OC"
+  echo "巡检容器退出(rc=$RC)"
+  exit "$RC"
+fi
+
 
 # ---- 目录 -------------------------------------------------------------------
 # XDG_* 指本地态;$NAS_ME 仍是真相所在,由 statesync 在启动/定期/收尾三个时机同步。

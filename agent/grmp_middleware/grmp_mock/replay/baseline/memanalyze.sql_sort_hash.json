@@ -1,0 +1,109 @@
+{
+  "script": "memanalyze.sql_sort_hash",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "unique_sql_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "user_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "n_calls",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "sort_count",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "sort_mem_used",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "sort_spill_size",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "hash_count",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "hash_mem_used",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "hash_spill_size",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "unique_sql_id": "1164455952",
+      "user_name": "gaussdb",
+      "n_calls": "1",
+      "sort_count": "3",
+      "sort_mem_used": "4157",
+      "sort_spill_size": "0",
+      "hash_count": "0",
+      "hash_mem_used": "0",
+      "hash_spill_size": "0",
+      "query": "SELECT sessid, sesstype, contextname, parent, totalsize, usedsize, sess_total\nFROM (SELECT sessid, sesstype, contextname, parent, totalsize, usedsize,\n             sum(totalsize) OVER (PARTITION BY sessid) AS sess_total,\n             row_number() OVER (PARTITION BY sessid ORDER BY totalsize DESC) AS"
+    },
+    {
+      "unique_sql_id": "4280455894",
+      "user_name": "omm",
+      "n_calls": "11",
+      "sort_count": "0",
+      "sort_mem_used": "0",
+      "sort_spill_size": "0",
+      "hash_count": "110",
+      "hash_mem_used": "30878",
+      "hash_spill_size": "0",
+      "query": "select ?, ?, t.* from dbe_perf.summary_stat_all_indexes t"
+    },
+    {
+      "unique_sql_id": "4233678642",
+      "user_name": "omm",
+      "n_calls": "11",
+      "sort_count": "0",
+      "sort_mem_used": "0",
+      "sort_spill_size": "0",
+      "hash_count": "110",
+      "hash_mem_used": "30878",
+      "hash_spill_size": "0",
+      "query": "select ?, ?, t.* from dbe_perf.summary_statio_all_indexes t"
+    }
+  ],
+  "row_count": 50,
+  "error": null
+}

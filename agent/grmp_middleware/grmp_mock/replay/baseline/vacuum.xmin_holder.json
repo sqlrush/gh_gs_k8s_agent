@@ -1,0 +1,127 @@
+{
+  "script": "vacuum.xmin_holder",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "xact_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "xmin",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "is_oldest",
+      "type_oid": 16,
+      "type_name": "bool",
+      "py_type": "bool"
+    },
+    {
+      "name": "sessionid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "pid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "usename",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "application_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "xact_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "unique_sql_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "background",
+      "type_oid": 16,
+      "type_name": "bool",
+      "py_type": "bool"
+    }
+  ],
+  "sample_rows": [
+    {
+      "xact_id": "281468805633696",
+      "xmin": "13215",
+      "is_oldest": "f",
+      "sessionid": "281468805633696",
+      "pid": "281468805633696",
+      "usename": "omm",
+      "application_name": "AutoVacWorker",
+      "state": "active",
+      "xact_age_s": "41.178319",
+      "unique_sql_id": "0",
+      "query": "autovacuum: VACUUM ANALYZE app.churn",
+      "background": "t"
+    },
+    {
+      "xact_id": "281470501181088",
+      "xmin": "13423",
+      "is_oldest": "t",
+      "sessionid": "281470501181088",
+      "pid": "281470501181088",
+      "usename": "gaussdb",
+      "application_name": "rb-waiter1",
+      "state": "active",
+      "xact_age_s": "32.935774",
+      "unique_sql_id": "3339255673",
+      "query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1",
+      "background": "f"
+    },
+    {
+      "xact_id": "281470450849440",
+      "xmin": "13423",
+      "is_oldest": "t",
+      "sessionid": "281470450849440",
+      "pid": "281470450849440",
+      "usename": "gaussdb",
+      "application_name": "rb-longq",
+      "state": "active",
+      "xact_age_s": "31.922178",
+      "unique_sql_id": "3477695539",
+      "query": "SELECT count(*) FROM app.orders a JOIN app.orders b ON a.id = b.id WHERE (CASE WHEN a.id = 150000 THEN pg_sleep(1800)::text ELSE a.payload END) IS NOT NULL",
+      "background": "f"
+    }
+  ],
+  "row_count": 5,
+  "error": null
+}

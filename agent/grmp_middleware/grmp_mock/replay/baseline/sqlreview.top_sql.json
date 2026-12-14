@@ -1,0 +1,37 @@
+{
+  "script": "sqlreview.top_sql",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "unique_sql_id",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "unique_sql_id": "1794213935",
+      "query": "CREATE DATABASE coredb DBCOMPATIBILITY 'A' ENCODING 'UTF8' TEMPLATE template0;"
+    },
+    {
+      "unique_sql_id": "360485978",
+      "query": "SELECT id, amount FROM app.orders WHERE status = ? ORDER BY amount DESC LIMIT ?"
+    },
+    {
+      "unique_sql_id": "3999090495",
+      "query": "CALL app.proc_settle(?)"
+    }
+  ],
+  "row_count": 50,
+  "error": null
+}

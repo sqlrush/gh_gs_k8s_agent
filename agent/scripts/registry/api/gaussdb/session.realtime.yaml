@@ -1,0 +1,25 @@
+# 管控 API:GaussDB 获取实时会话。只读,接口用于查询数据库实例节点的实时会话列表,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.11.1「获取实时会话」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/real-time-session)
+name: api.gaussdb.session.realtime
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/real-time-session
+readonly: true
+core: false
+category: 会话与锁
+title: 获取实时会话
+purpose: 从实时会话定位长查询、事务状态和等待事件,获得对应 SQL 和会话标识。
+source: GaussDB-24.7.30.10 API 参考 §4.11.1
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例的ID"}
+  - {key: node_id, type: STRING, in: body, description: "节点ID,仅支持包含有CN或DN(主、备)组件的节点"}
+  - {key: component_id, type: STRING, in: body, description: "组件ID,仅支持包含有CN或DN(主、备)组件ID,且需要是node_id参数上的组件"}
+  - {key: database_name, type: STRING, in: body, path: "query_info.database_name", required: false, description: "数据库名"}
+  - {key: client_ip, type: STRING, in: body, path: "query_info.client_ip", required: false, description: "客户端IP"}
+  - {key: user_name, type: STRING, in: body, path: "query_info.user_name", required: false, description: "用户名"}
+response:
+  keep: [sessions]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

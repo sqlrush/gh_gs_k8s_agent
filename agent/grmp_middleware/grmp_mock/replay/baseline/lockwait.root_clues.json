@@ -1,0 +1,101 @@
+{
+  "script": "lockwait.root_clues",
+  "database_type": "postgres",
+  "params_used": {
+    "pid": "281468702873248",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "row_kind",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "id_val",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "app_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "client_ip",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "ts_start",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "ts_end",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "dur_sec",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "detail",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "row_kind": "session",
+      "id_val": "281468702873248",
+      "app_name": "rb-holder",
+      "client_ip": "192.168.172.3",
+      "state": "idle in transaction",
+      "ts_start": "2026-12-08 11:29:57",
+      "ts_end": "2026-12-08 11:29:57",
+      "dur_sec": "33",
+      "detail": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "row_kind": "hist_sql",
+      "id_val": "3339255673",
+      "app_name": "rb-holder",
+      "client_ip": "192.168.172.3",
+      "state": "normal",
+      "ts_start": "2026-12-08 11:29:57",
+      "ts_end": "2026-12-08 11:29:57",
+      "dur_sec": "0",
+      "detail": "UPDATE app.accounts SET balance = balance + ?, updated_at = now() WHERE id = ?"
+    },
+    {
+      "row_kind": "hist_sql",
+      "id_val": "1872435845",
+      "app_name": "rb-holder",
+      "client_ip": "192.168.172.3",
+      "state": "normal",
+      "ts_start": "2026-12-08 11:29:57",
+      "ts_end": "2026-12-08 11:29:57",
+      "dur_sec": "0",
+      "detail": "BEGIN"
+    }
+  ],
+  "row_count": 5,
+  "error": null
+}

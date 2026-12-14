@@ -25,6 +25,15 @@ class ExecError(Exception):
     """执行阶段的可预期失败，由上层转成接口二的失败响应。"""
 
 
+class HttpStatusError(ExecError):
+    """要按非 200 的 HTTP 状态、以接口二失败信封回给调用方的失败(回放后端用:如备库读 unlogged 表回 400)。"""
+
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status = status
+        self.msg = msg
+
+
 class DbMissingError(ExecError):
     """按 dbName 连库时库不存在(含库名为空)。行方的形态:HTTP 400 {"error_msg": "数据库[…]在目标高斯实例中不存在, instanceId: …",
     "error_code": 400}(2026-11-11 现场截图),由上层按这个形态回。"""

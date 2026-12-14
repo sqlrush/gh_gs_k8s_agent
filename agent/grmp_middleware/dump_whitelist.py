@@ -37,6 +37,18 @@ def _params(raw: str) -> str:
     return "\n".join(lines)
 
 
+def _content_block(script_type: str, content: str) -> list:
+    """正文代码块。管控 API 条目(script_type = API)的正文是规范化 JSON(方法、路径、参数位置、过滤、限制),
+    展开成多行 JSON 便于评审;SQL 原样。"""
+    text = (content or "").strip()
+    if str(script_type or "").upper() == "API":
+        try:
+            return ["```json", json.dumps(json.loads(text), ensure_ascii=False, indent=2), "```"]
+        except ValueError:
+            return ["（API 正文不是合法 JSON，原文如下）", "```", text, "```"]
+    return ["```sql", text, "```"]
+
+
 def render(db_path: pathlib.Path) -> str:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
@@ -57,8 +69,8 @@ def render(db_path: pathlib.Path) -> str:
         "# GRMP 白名单脚本清单",
         "",
         "由 `grmp_middleware/fixtures/script_config.db` 导出（那是 SQLite，",
-        "GitHub 上点不开）。**这份清单就是 agent 在现场环境能执行的全部 SQL**",
-        "—— 白名单之外的一条都递不进去。",
+        "GitHub 上点不开）。**这份清单就是 agent 在现场环境能执行的全部 SQL",
+        "与管控 API**（类型 `API` 的条目，正文是 GRMP 拼平台请求用的 JSON）—— 白名单之外的一条都递不进去。",
         "",
         "重新生成：",
         "",
@@ -106,9 +118,7 @@ def render(db_path: pathlib.Path) -> str:
             "",
             _params(r["parameter_config"]),
             "",
-            "```sql",
-            (r["script_content"] or "").strip(),
-            "```",
+            *_content_block(r["script_type"], r["script_content"]),
             "",
         ]
 

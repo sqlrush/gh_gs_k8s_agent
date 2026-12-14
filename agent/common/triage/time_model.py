@@ -182,9 +182,39 @@ def detect_onset_shape(points: Sequence[Tuple[str, float]]) -> Tuple[str, str, f
         rise_len += 1
         rise_start = idx - 1
         idx -= 1
-    if rise_len >= 2:
+    if rise_len >= 2 and vals[rise_start] <= low_thr:
         return "gradual", clean[rise_start][0], ratio
-    return "sudden", clean[peak_idx][0], ratio
+    # 兜底(v1.7.0):阶跃后进入带噪声的平台期,最大值常落在平台中段;爬升段起点已在高位的,也只是平台里的起伏。
+    # 两种都从最大值往回走到高位段的第一点,不报最大值那一分钟(原先把 17:22 的阶跃报成 17:31)
+    return "sudden", clean[_high_start(vals, peak_idx, low_thr)][0], ratio
+
+
+def _high_start(vals: Sequence[float], peak_idx: int, low_thr: float) -> int:
+    """从最大值往回,连续高于回落阈值 low_thr 的那一段的第一点。"""
+    idx = peak_idx
+    while idx > 0 and vals[idx - 1] > low_thr:
+        idx -= 1
+    return idx
+
+
+def bucket_onset(points: Sequence[Tuple[str, float]]) -> Tuple[str, str, float]:
+    """按时刻排好的一串采样点(分钟桶、监控曲线的点)的发作形状:(shape, onset_ts, peak_to_baseline_ratio)。
+
+    判定规则就是 detect_onset_shape,只多一处:渐变拐点它给的是「爬升前最后一个低点」,而这类序列的每个点
+    代表从该时刻起的一段(分钟桶按起点记时),开始升高的是下一个点 —— 改报下一个点,即第一个偏离基线的时刻。
+    首诊用分钟级活跃会话补拐点(winsnap.refine_onset)与巡检拐点定位(common/inspect/onset.py)共用这一个函数。"""
+    shape, ts, ratio = detect_onset_shape(points)
+    if shape == "gradual":
+        stamps = [str(m or "") for m, _ in points]
+        if ts in stamps and stamps.index(ts) + 1 < len(stamps):
+            ts = stamps[stamps.index(ts) + 1]
+    return shape, ts, ratio
+
+
+def counter_deltas(rows: Sequence[Mapping[str, Any]], value_key: str) -> Tuple[List[Tuple[str, float]], bool]:
+    """累计计数(快照序列)换成相邻两点的增量序列,以及有没有计数倒退(倒退时序列为空,不拿重置后的值相减)。
+    与时间模型的 WDR 负载序列同一口径(时刻取 end_ts,没有时取 start_ts)。"""
+    return _series_deltas(rows, value_key)
 
 
 def _parse_instance_time(rows: Sequence[Mapping[str, Any]]) -> Tuple[Dict[str, float], bool, int]:

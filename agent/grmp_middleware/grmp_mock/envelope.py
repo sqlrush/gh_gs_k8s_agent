@@ -11,6 +11,8 @@ from __future__ import annotations
 import uuid
 from typing import Any, Dict
 
+from common.grmp.serialize import TYPE_JSON
+
 CODE_OK = "0"
 CODE_ERROR = "1"
 
@@ -77,6 +79,16 @@ def fail_invoke(
         "status": status,
         "msg": msg,
     }
+
+
+# 管控 API 条目(v1.7.0)的结果类型:data 是过滤后的平台原始响应体,保留原生 JSON 类型(数、布尔、嵌套对象),
+# 不像 SQL 结果那样把每个值渲染成字符串 —— 监控曲线这类嵌套数据拍平成行既复杂又丢信息,拍平由客户端的适配层做。
+RESULT_TYPE_JSON = TYPE_JSON   # 取客户端 common/grmp/serialize.py 的同一份,两边只留一个定义
+
+
+def result_json(data: Any) -> Dict[str, Any]:
+    """接口二 result 的 json 形态:{"type": "json", "data": 原始响应体}。"""
+    return {"type": RESULT_TYPE_JSON, "data": data}
 
 
 def new_task_id() -> str:

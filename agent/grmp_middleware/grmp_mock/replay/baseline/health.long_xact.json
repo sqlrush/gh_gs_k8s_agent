@@ -1,0 +1,82 @@
+{
+  "script": "health.long_xact",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "pid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "usename",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waiting",
+      "type_oid": 16,
+      "type_name": "bool",
+      "py_type": "bool"
+    },
+    {
+      "name": "xact_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "state_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "pid": "281468702873248",
+      "usename": "gaussdb",
+      "state": "idle in transaction",
+      "waiting": "f",
+      "xact_age_s": "32.477667",
+      "state_age_s": "32.476855",
+      "query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "pid": "281470501181088",
+      "usename": "gaussdb",
+      "state": "active",
+      "waiting": "t",
+      "xact_age_s": "32.474062",
+      "state_age_s": "32.474056",
+      "query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "pid": "281468847576736",
+      "usename": "gaussdb",
+      "state": "active",
+      "waiting": "t",
+      "xact_age_s": "31.464292",
+      "state_age_s": "31.46428",
+      "query": "UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    }
+  ],
+  "row_count": 5,
+  "error": null
+}

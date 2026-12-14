@@ -1,0 +1,83 @@
+{
+  "script": "health.table_writes",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "schema",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "is_toast",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_ins",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_upd",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_del",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "toast_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": null
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema": "app",
+      "table": "accounts",
+      "is_toast": "0",
+      "n_tup_ins": "100",
+      "n_tup_upd": "326",
+      "n_tup_del": "0",
+      "toast_bytes": ""
+    },
+    {
+      "schema": "app",
+      "table": "orders",
+      "is_toast": "0",
+      "n_tup_ins": "200000",
+      "n_tup_upd": "100",
+      "n_tup_del": "0",
+      "toast_bytes": ""
+    },
+    {
+      "schema": "app",
+      "table": "event_log",
+      "is_toast": "0",
+      "n_tup_ins": "20063",
+      "n_tup_upd": "0",
+      "n_tup_del": "10000",
+      "toast_bytes": ""
+    }
+  ],
+  "row_count": 6,
+  "error": null
+}

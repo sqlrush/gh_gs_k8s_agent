@@ -22,7 +22,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Union
 from ..action_risk import assess_terminate_session
 from ..reports import metric_text
 from ..env_profile.store import public_environment
-from ..triage.budget import ANALYSIS_RENDER_DEADLINE_S, render_deadline_for
+from ..triage.budget import ANALYSIS_RENDER_DEADLINE_S, inspect_render_deadline_s, render_deadline_for
 from ..triage.candidates import candidate_causes, historical_question, question_class
 from ..triage.dispatch import explicit_select
 from ..triage.knowledge import manual_brief, manual_fallbacks, manual_split
@@ -30,7 +30,7 @@ from ..triage import potential as tpotential
 from ..triage import obs_clock
 from ..kb import catalog as kbcatalog
 from ..kb import citestyle
-from . import asked, kb_policy, relayed_facts
+from . import asked, brief_prose, inspect_writing, kb_policy, param_rollback, relayed_facts
 from .corrections import _verbatim, change_coverage
 from .submission import Submission, prepare_submission
 from .gate import GateViolation, _condition_parts, _declared_conditions, _extract_kernel_version_str, _today_str
@@ -54,7 +54,10 @@ def elapsed_since_start(ledger: EvidenceLedger, now: Optional[float] = None) -> 
 
 
 def render_deadline_s(ledger: EvidenceLedger) -> float:
-    """本次问题的渲染截止线:分析类 150s(上限 180s;首轮多线索自动延长的复合题 260s / 300s),搜索类 45s(上限 60s)。"""
+    """本次问题的渲染截止线:分析类 150s(上限 180s;首轮多线索自动延长的复合题 260s / 300s),搜索类 45s(上限 60s)。
+    巡检台账(v1.7.0)按触发方给的时限取 85%(默认 300s → 255s),从会话创建时刻算。"""
+    if ledger.is_inspect:
+        return inspect_render_deadline_s(ledger.inspect.get("deadline_s"))
     return render_deadline_for(question_class(ledger.query_text), compound=bool(ledger.compound_leads))
 
 
@@ -591,7 +594,7 @@ def _render_confirmed_brief(
     grain, grain_ids = asked.grain_lines(ledger, cited)
     outside, outside_ids = asked.outside_db_lines(ledger, roots, cited)   # 根因在库外:库内变更读数是排除依据
     cited.update(change_ids | mix_ids | grain_ids | outside_ids)
-    lines.extend(attribution + asked.change_notes(ledger, roots) + symptoms + grain + outside
+    lines.extend(attribution + asked.change_notes(ledger, roots) + param_rollback.rollback_lines(judgment, ledger) + symptoms + grain + outside
                  + asked.sub_question_lines(ledger.query_text, potential))
     related, other = _partition_timeline(ledger, cited)
     other = [e for e in other if not any(name in e for name in changed)]      # 变更归因核对已点名的 DDL 不进禁提
@@ -811,7 +814,7 @@ def render_writing_views(
         facts.extend(["", *comparison])
     facts.extend(relayed_facts.brief_lines(judgment.facts))
     edits = dict.fromkeys((*submitted.corrections, *(corrections or ())))
-    audit = _audit_lines(excluded, edits)
+    audit = _audit_lines(inspect_writing.keep_excluded(ledger, excluded, judgment), edits)   # 素材列出的依据不进禁提
     notes = [a.note for a in judgment.actions if a.candidate_id and a.note]
     if notes:
         audit.extend(["", "### 提交者的补充说明（留供查证）", *("- " + json.dumps(n, ensure_ascii=False) for n in notes)])
@@ -819,6 +822,10 @@ def render_writing_views(
         audit.extend(["", "### 旧案原文（保留供查证）", *history])
     instructions.extend(_sample_wording(ledger, judgment))
     instructions.extend(relayed_facts.rules(judgment))
+    if ledger.is_inspect:   # 巡检档的五处写作微调(v1.7.0);诊断台账不经过这里
+        facts.extend(inspect_writing.fact_lines(ledger, judgment))
+        instructions.extend(inspect_writing.instructions(ledger, judgment))
+        facts[:], instructions[:] = brief_prose.naturalize(facts), brief_prose.rules(instructions)   # 字段写成句子
     if ledger_environment(ledger):
         instructions.append("第一句话带出素材首项的实例与环境，可和结论合写。")
     instructions.append("取证已结束，直接用自己的话讲给用户。把同一处置的审批、执行人、实施方式、风险和复查融入做法；"
@@ -880,7 +887,8 @@ def _confirmed_progress(ledger, measured):
     progress = f"本次已取得 {len(measured)} 条实测记录"
     current_window = all(str(ledger.eval_window.get(key) or "now").lower() == "now" for key in ("begin", "end"))
     if ledger.query_text and current_window and not historical_question(ledger.query_text):
-        groups = candidate_causes(measured, query_text=ledger.query_text, eval_window=ledger.eval_window)
+        groups = candidate_causes(measured, query_text=ledger.query_text, eval_window=ledger.eval_window,
+                                  topics=ledger.topics)
         selected = {group["candidate_id"] for group in groups}
         chains = [it for it in measured if it.id in selected and it.source == "triage.lock_chain"
                   and it.metric == "root_waiters" and isinstance(it.value, (int, float))

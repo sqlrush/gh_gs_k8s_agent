@@ -38,9 +38,16 @@ def insert_statement(record: ScriptRecord) -> str:
     return "INSERT INTO %s (%s) VALUES (%s);" % (TABLE, cols, vals)
 
 
+TITLE_SCRIPTS = "GRMP 诊断脚本注册 DML"
+# 管控 API 条目(v1.7.0)单独导出时的标题:与 SQL 同一张 script_config、同一种 INSERT,script_type = 'API'
+TITLE_API = "GRMP 管控 API 登记 DML"
+
+
 def script_file(
     records: Sequence[ScriptRecord],
     header_note: str = "",
+    title: str = TITLE_SCRIPTS,
+    unit: str = "脚本",
 ) -> str:
     """把多条 INSERT 拼成一个可交付的 .sql 文件。
 
@@ -48,9 +55,9 @@ def script_file(
     它是什么、由什么生成、包含哪些脚本。
     """
     lines: List[str] = [
-        "-- GRMP 诊断脚本注册 DML",
+        "-- %s" % title,
         "-- 由 grmp_middleware/grmp_register.py 从 scripts/registry/ 生成，请勿手工编辑",
-        "-- 共 %d 条脚本：" % len(records),
+        "-- 共 %d 条%s：" % (len(records), unit),
     ]
     for rec in records:
         lines.append("--   %s -> id=%s" % (rec.script_name, rec.id))

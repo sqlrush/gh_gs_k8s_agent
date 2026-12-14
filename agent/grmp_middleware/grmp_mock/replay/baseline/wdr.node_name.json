@@ -1,0 +1,20 @@
+{
+  "script": "wdr.node_name",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "pgxc_node_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "pgxc_node_name": "gaussdb"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

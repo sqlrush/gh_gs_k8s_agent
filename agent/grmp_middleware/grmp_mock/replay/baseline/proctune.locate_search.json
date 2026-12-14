@@ -1,0 +1,51 @@
+{
+  "script": "proctune.locate_search",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "name": "bump",
+    "package": "billing"
+  },
+  "columns": [
+    {
+      "name": "kind",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "nspname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "pkgname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "proname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "kind": "package",
+      "nspname": "app",
+      "pkgname": "pkg_billing",
+      "proname": ""
+    },
+    {
+      "kind": "proc",
+      "nspname": "app",
+      "pkgname": "pkg_billing",
+      "proname": "bump"
+    }
+  ],
+  "row_count": 2,
+  "error": null
+}

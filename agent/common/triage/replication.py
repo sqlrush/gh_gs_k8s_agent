@@ -106,10 +106,12 @@ def role(env_profile: Any) -> str:
     return str(getattr(getattr(env_profile, "version_layer", None), "role", "") or "")
 
 
-def tasks(runner: Any, question: str, env_profile: Any) -> Dict[str, Callable[[], SafeResult]]:
-    """首轮并发里要加的查询:备库上总查本机回放位置;问复制延迟时,主库(或角色不明)查各备库落后分段。"""
+def tasks(runner: Any, question: str, env_profile: Any,
+          asked: Optional[bool] = None) -> Dict[str, Callable[[], SafeResult]]:
+    """首轮并发里要加的查询:备库上总查本机回放位置;问复制延迟时,主库(或角色不明)查各备库落后分段。
+    asked 由调用方按现象画像给(v1.7.0,switches.py);None 时照旧读原话。"""
     kind = role(env_profile)
-    asked = relevant(question)
+    asked = relevant(question) if asked is None else asked
     out: Dict[str, Callable[[], SafeResult]] = {}
     if kind == "standby" or (asked and kind != "primary"):
         out[STANDBY_SCRIPT] = lambda: safe_run(runner, STANDBY_SCRIPT)

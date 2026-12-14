@@ -1,0 +1,26 @@
+# 管控 API:GaussDB 查询 ASP 采集结果。只读,只列出已有的采集记录,查询时生成的临时签名下载链接不改变实例与平台状态。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.14.4「查询 ASP 采集结果」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/asp)
+name: api.gaussdb.asp.results
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/asp
+readonly: true
+core: false
+category: 报告
+title: 查询 ASP 采集结果
+purpose: 按时间或已有采集任务 ID 查看 ASP 状态,确认排查等待事件所需时段是否有可用记录。
+source: GaussDB-24.7.30.10 API 参考 §4.14.4
+description: 返回里的临时下载链接 download_url 必须剔除。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "非负偏移量,默认 0"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "每次查询 1 至 100 条记录,默认 10"}
+  - {key: start_time, type: STRING, in: query, required: false, description: "查询开始时间,格式为 yyyy-mm-ddThh:mm:ssZ,时区正号编码为 %2B"}
+  - {key: end_time, type: STRING, in: query, required: false, description: "查询结束时间,格式为 yyyy-mm-ddThh:mm:ssZ,时区正号编码为 %2B"}
+  - {key: job_id, type: STRING, in: query, required: false, description: "已有 ASP 采集任务 ID,用于筛选该任务的结果"}
+response:
+  keep: [asp, total_count]
+  drop: ["asp[].download_url"]
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

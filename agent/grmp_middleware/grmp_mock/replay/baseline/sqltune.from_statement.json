@@ -1,0 +1,29 @@
+{
+  "script": "sqltune.from_statement",
+  "database_type": "postgres",
+  "params_used": {
+    "sid": "3795808743"
+  },
+  "columns": [
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "user_name",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "query": "SELECT c.region, count(*) AS cnt, sum(o.amount) AS total FROM app.orders o JOIN app.customers c ON c.id = o.customer_id WHERE o.status = ? AND c.id <= ? * ? GROUP BY c.region",
+      "user_name": "gaussdb"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

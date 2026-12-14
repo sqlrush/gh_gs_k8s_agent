@@ -1,0 +1,44 @@
+{
+  "script": "health.storage",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "kind",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "name",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "kind": "tablespace",
+      "name": "pg_global",
+      "bytes": "537949995"
+    },
+    {
+      "kind": "tablespace",
+      "name": "pg_default",
+      "bytes": "181269232"
+    },
+    {
+      "kind": "database",
+      "name": "coredb",
+      "bytes": "113131524"
+    }
+  ],
+  "row_count": 6,
+  "error": null
+}

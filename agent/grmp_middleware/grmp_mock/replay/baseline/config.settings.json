@@ -1,0 +1,134 @@
+{
+  "script": "config.settings",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "setting",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "unit",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "vartype",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "boot_val",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "reset_val",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "context",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "source",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "min_val",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "max_val",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "enumvals",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "category",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "short_desc",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "name": "DateStyle",
+      "setting": "ISO, MDY",
+      "unit": "",
+      "vartype": "string",
+      "boot_val": "ISO, MDY",
+      "reset_val": "ISO, MDY",
+      "context": "user",
+      "source": "configuration file",
+      "min_val": "",
+      "max_val": "",
+      "enumvals": "",
+      "category": "Client Connection Defaults / Locale and Formatting",
+      "short_desc": "Sets the display format for date and time values."
+    },
+    {
+      "name": "FencedUDFMemoryLimit",
+      "setting": "0",
+      "unit": "kB",
+      "vartype": "integer",
+      "boot_val": "0",
+      "reset_val": "0",
+      "context": "user",
+      "source": "default",
+      "min_val": "0",
+      "max_val": "2147483647",
+      "enumvals": "",
+      "category": "Resource Usage / Memory",
+      "short_desc": "Sets the maximum memory to be used for fenced UDF by user."
+    },
+    {
+      "name": "IntervalStyle",
+      "setting": "postgres",
+      "unit": "",
+      "vartype": "enum",
+      "boot_val": "postgres",
+      "reset_val": "postgres",
+      "context": "user",
+      "source": "default",
+      "min_val": "",
+      "max_val": "",
+      "enumvals": "{postgres,postgres_verbose,sql_standard,iso_8601,a}",
+      "category": "Client Connection Defaults / Locale and Formatting",
+      "short_desc": "Sets the display format for interval values."
+    }
+  ],
+  "row_count": 758,
+  "error": null
+}

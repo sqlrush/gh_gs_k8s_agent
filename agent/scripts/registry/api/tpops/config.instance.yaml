@@ -1,0 +1,21 @@
+# 管控 API:TPOPS 获取指定实例的参数模板(推荐)。只读,接口用于获取指定实例的参数模板,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.3.2「获取指定实例的参数模板(推荐)」(GET /gaussdb/v3.2/instances/{instance_id}/configurations)
+name: api.tpops.config.instance
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3.2/instances/{instance_id}/configurations
+readonly: true
+core: false
+category: 参数配置
+title: 获取指定实例的参数模板(推荐)
+purpose: 读取当前实例参数值和约束,对照基线定位配置异常。
+source: TPOPS-24.7.30.10 API 参考 §4.3.2
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  # keep 里的 datastore_name、created 接口目录未列,取自文档响应表
+  keep: [datastore_version, updated, configuration_parameters, datastore_name, created]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

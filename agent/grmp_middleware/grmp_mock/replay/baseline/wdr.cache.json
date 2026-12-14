@@ -1,0 +1,48 @@
+{
+  "script": "wdr.cache",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5",
+    "top": "10"
+  },
+  "columns": [
+    {
+      "name": "snap_relname",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "phys_read",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "logical_read",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "snap_relname": "statement_history",
+      "phys_read": "48",
+      "logical_read": "1186"
+    },
+    {
+      "snap_relname": "snap_global_stat_all_indexes",
+      "phys_read": "43",
+      "logical_read": "3186"
+    },
+    {
+      "snap_relname": "snap_global_statio_all_indexes",
+      "phys_read": "40",
+      "logical_read": "3028"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

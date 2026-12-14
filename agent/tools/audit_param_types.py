@@ -21,9 +21,14 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "registry"
 
 
+def sql_yaml_paths(root):
+    """与 common.grmp.registry.sql_yaml_paths 同口径(本工具不依赖包路径):跳过 api/ 下的管控 API 登记。"""
+    return sorted(p for p in root.rglob("*.yaml") if p.relative_to(root).parts[0] != "api")
+
+
 def audit():
     quoted_ok, bare_string, numeric_quoted, total = [], [], [], 0
-    for path in sorted(ROOT.rglob("*.yaml")):
+    for path in sql_yaml_paths(ROOT):   # api/ 下是管控 API 登记,没有 SQL
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         sql = doc.get("sql") or ""
         types = {p["key"]: p.get("type", "STRING")

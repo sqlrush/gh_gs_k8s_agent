@@ -1,0 +1,200 @@
+{
+  "script": "diag.table_impact",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "names": "orders,customers,order_hist"
+  },
+  "columns": [
+    {
+      "name": "schema_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "total_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "heap_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "idx_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "est_rows",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_live_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_dead_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "seq_scan",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "seq_tup_read",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "idx_scan",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_ins",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_upd",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_del",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_hot_upd",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "autovac_cnt",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "reloptions",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "index_cnt",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "fk_out_cnt",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "fk_in_cnt",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema_name": "app",
+      "table_name": "order_hist",
+      "total_bytes": "8241152",
+      "heap_bytes": "4136960",
+      "idx_bytes": "3956736",
+      "est_rows": "60000",
+      "n_live_tup": "60000",
+      "n_dead_tup": "0",
+      "seq_scan": "14",
+      "seq_tup_read": "0",
+      "idx_scan": "189",
+      "n_tup_ins": "60000",
+      "n_tup_upd": "0",
+      "n_tup_del": "0",
+      "n_tup_hot_upd": "0",
+      "autovac_cnt": "0",
+      "reloptions": "orientation=row,compression=no",
+      "index_cnt": "2",
+      "fk_out_cnt": "0",
+      "fk_in_cnt": "0"
+    },
+    {
+      "schema_name": "app",
+      "table_name": "orders",
+      "total_bytes": "47538176",
+      "heap_bytes": "29425664",
+      "idx_bytes": "18079744",
+      "est_rows": "200000",
+      "n_live_tup": "200000",
+      "n_dead_tup": "87",
+      "seq_scan": "17",
+      "seq_tup_read": "3200000",
+      "idx_scan": "4004",
+      "n_tup_ins": "200000",
+      "n_tup_upd": "100",
+      "n_tup_del": "0",
+      "n_tup_hot_upd": "36",
+      "autovac_cnt": "0",
+      "reloptions": "orientation=row,compression=no",
+      "index_cnt": "4",
+      "fk_out_cnt": "1",
+      "fk_in_cnt": "0"
+    },
+    {
+      "schema_name": "app",
+      "table_name": "customers",
+      "total_bytes": "540672",
+      "heap_bytes": "368640",
+      "idx_bytes": "131072",
+      "est_rows": "5000",
+      "n_live_tup": "5000",
+      "n_dead_tup": "0",
+      "seq_scan": "6",
+      "seq_tup_read": "25000",
+      "idx_scan": "260",
+      "n_tup_ins": "5000",
+      "n_tup_upd": "0",
+      "n_tup_del": "0",
+      "n_tup_hot_upd": "0",
+      "autovac_cnt": "0",
+      "reloptions": "orientation=row,compression=no",
+      "index_cnt": "1",
+      "fk_out_cnt": "0",
+      "fk_in_cnt": "1"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

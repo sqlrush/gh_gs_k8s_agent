@@ -1,0 +1,115 @@
+{
+  "script": "lockwait.hist_pairs",
+  "database_type": "postgres",
+  "params_used": {
+    "begin_time": "2026-12-08 10:30:29",
+    "end_time": "2026-12-08 11:40:29",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "waiter_sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "holder_sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "wait_event",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waiter_mode",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "locktag",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "lock_decoded",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "lock_object",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "waiter_sql_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "waiter_query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "samples",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "first_seen",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_seen",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "waiter_sessionid": "281470501181088",
+      "holder_sessionid": "281468702873248",
+      "wait_event": "transactionid",
+      "waiter_mode": "ShareLock",
+      "locktag": "3476:0:0:0:0:6",
+      "lock_decoded": "locktype:transactionid, transactionid:13430",
+      "lock_object": "",
+      "waiter_sql_id": "3339255673",
+      "waiter_query": "UPDATE app.accounts SET balance = balance + ?, updated_at = now() WHERE id = ?",
+      "samples": "31",
+      "first_seen": "2026-12-08 11:29:57",
+      "last_seen": "2026-12-08 11:30:28"
+    },
+    {
+      "waiter_sessionid": "281468847576736",
+      "holder_sessionid": "281470501181088",
+      "wait_event": "tuple",
+      "waiter_mode": "ExclusiveLock",
+      "locktag": "4184:41b8:1:42:0:5",
+      "lock_decoded": "locktype:tuple, database:16772, relation:16824, page:=1, tuple:66, bucket:0",
+      "lock_object": "",
+      "waiter_sql_id": "3339255673",
+      "waiter_query": "UPDATE app.accounts SET balance = balance + ?, updated_at = now() WHERE id = ?",
+      "samples": "30",
+      "first_seen": "2026-12-08 11:29:58",
+      "last_seen": "2026-12-08 11:30:28"
+    }
+  ],
+  "row_count": 2,
+  "error": null
+}

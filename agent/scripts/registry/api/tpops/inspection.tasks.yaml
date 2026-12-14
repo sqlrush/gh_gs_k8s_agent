@@ -1,0 +1,33 @@
+# 管控 API:TPOPS 查询巡检任务。只读,接口用于分页查询巡检任务,并支持字段排序,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.10.1「查询巡检任务」(GET /gaussdb/v3/inspections)
+name: api.tpops.inspection.tasks
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/inspections
+readonly: true
+core: false
+category: 巡检
+title: 查询巡检任务
+purpose: 定位适用实例的巡检任务及运行安排,检查漏巡或任务未运行的情况。
+source: TPOPS-24.7.30.10 API 参考 §4.10.1
+params:
+  - {key: limit, type: INTEGER, in: query, required: false, description: "返回数量"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "偏移量"}
+  - {key: inspection_name, type: STRING, in: query, required: false, description: "巡检任务名"}
+  - {key: instance_name, type: STRING, in: query, required: false, description: "实例名"}
+  - {key: create_time_start, type: STRING, in: query, required: false, description: "创建时间起始条件,例如\"2024/01/11 15:47:53\",单独填写create_time_start不生效,需要同时填写create_time_end"}
+  - {key: create_time_end, type: STRING, in: query, required: false, description: "创建时间结束,例如\"2024/01/12 15:47:53\",单独填写create_time_end不生效,需要同时填写create_time_start"}
+  - {key: last_execute_time_start, type: STRING, in: query, required: false, description: "上次执行时间起始条件,例如\"2024/01/11 15:47:53\",单独填写last_execute_time_start不生效,需要同时填写last_execute_time_end"}
+  - {key: last_execute_time_end, type: STRING, in: query, required: false, description: "上次执行时间结束,例如\"2024/01/12 15:47:53\",单独填写last_execute_time_end不生效,需要同时填写last_execute_time_start"}
+  - {key: next_execute_time_start, type: STRING, in: query, required: false, description: "下次执行时间起始条件,例如\"2024/01/11 15:47:53\",单独填写next_execute_time_start不生效,需要同时填写next_execute_time_end"}
+  - {key: next_execute_time_end, type: STRING, in: query, required: false, description: "下次执行时间结束,例如\"2024/01/12 15:47:53\",单独填写next_execute_time_end不生效,需要同时填写next_execute_time_start"}
+  - {key: sort, type: STRING, in: query, required: false, description: "排序字段"}
+  - {key: order, type: STRING, in: query, required: false, description: "排序方式"}
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [inspections, total_count]
+  drop: []
+# 三组起止参数里按上次执行时间限跨度:巡检里查的是漏巡、任务没跑,看的是最近执行过哪些任务;创建时间、下次执行时间两组照常可传,跨度由平台判
+limits: {timeout_s: 10, max_window_hours: 168, window: [last_execute_time_start, last_execute_time_end]}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

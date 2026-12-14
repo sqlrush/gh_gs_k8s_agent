@@ -12,6 +12,23 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.7.0
+    mixed_with: [agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变;巡检是新组件,不占池子槽位
+    required: []                  # 没有必填的新配置项:inspect-config 三项都有默认值;inspect-auth 缺了自动生成;grmp-token-inspect 缺了只提醒
+    steps: [rebuild_kb_import]    # 导入镜像里的根提示词红线块与公共代码(证据门、首诊、中间件调用)随本版更新
+    whitelist: [scripts-delta-20261211.sql]   # 新增 4、更新 0,共 163 条;管控 API 登记 scripts-api.sql(104 条)另交,见 notes
+    notes:
+      - "白名单导 scripts-delta-20261211.sql(新增 4 条、没有更新,共 163 条:按分钟按等待事件 / 按语句的活跃会话走势、按分钟的语句历史走势、归档进度,都在 postgres 执行);拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "管控 API 登记 scripts-api.sql(104 条:GaussDB 55 条、TPOPS 49 条,script_type = API)另交中间件团队:本行 GRMP 支持管控 API 转发后整份导入一次,做法与联调步骤见《v1.7.0 GRMP 管控 API 登记需求》;没导入时巡检只用白名单 SQL,缺的接口写进「查不了的部分」;发版台的白名单核对只核 163 条 SQL,导入后的 API 条目列为多出的条目,不算失败"
+      - "新增巡检:镜像由五个变为六个,新增 gaussdb-agent-inspect,清单 k8s/base/inspect.yaml(ConfigMap inspect-config、Deployment inspect 固定 1 副本、Service inspect:4097)与网络策略 inspect-policy;本行的告警平台、运维门户、定时任务经接口触发,只读取证、不反问,结论与证据写进 NAS 的 inspect/ 并永久保留(《v1.7.0 巡检部署说明》)"
+      - "巡检上线前:NAS 导出目录下建 inspect/(属主 1000:1000、权限 755);Secret inspect-auth 缺了由发版台随机生成(值不显示,取用见《巡检部署说明》9.1),grmp-token-inspect 按本行现有做法申请,缺了只提醒、巡检起来但取不到数,建好后 rollout restart deploy/inspect"
+      - "网络策略:资源配置新增「巡检触发方网段与端口」,填触发方实际到达 Pod 的地址段;没填时入口停在样例网段,每次发布在「生成配置」给一条提醒(不阻断);巡检的出口这一次自动照抄 runtime-policy 的现值"
+      - "(可选)inspect-config 的 INSPECT_MAX_CONCURRENT(全局同时在跑的巡检上限,默认 4)、INSPECT_SESSION_RETAIN_DAYS(默认 7)、INSPECT_ARCHIVE_SETTLE_S(默认 5),升级时保留集群现值;agent-config 可加 GRMP_API_CONCURRENCY(管控 API 同时在途的调用数,默认 2,最大 8)"
+      - "回滚到 v1.7.0 之前的版本:旧清单里没有巡检,发版台不删除巡检的对象,巡检照旧以 v1.7.0 运行;要停用时 kubectl -n gaussdb-agent scale deploy/inspect --replicas=0,NAS 上的结论保留不动"
+      - "诊断技能包更新,换包或升级后新开对话:首诊补强(已恢复的冲高找出换了计划的语句、拐点不再报在平台期中段、「连接数逼近上限」要连接使用率达 80%、内存高时长语句按会话内存认、每天定时跑的语句不再算新增);证据门(参数变更作根因、回退到变更记录里的原值、平台操作类处置、调参处置不再静默丢弃);健康检查开了归档时多查归档进度"
+      - "安全红线加两句:只对某个应用账号的设置(ALTER ROLE <账号> SET …)算写明了范围;有记录的参数变更引起的问题,回到变更记录里的原值是撤销变更,要写明原值、由人工在管控平台或按变更流程执行、影响面"
+      - "已知限制:健康检查判「同步提交无可用同步备」时不读 most_available_sync(开了它主库会自动降级、写入不挂,这条仍会报);巡检只有实测到写入在等同步时才按 P0 定级;下一版把该参数补进白名单"
+      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-7-0 / gsdb-import-v1-7-0;巡检不进沙箱,在 gaussdb-agent 命名空间以普通 Deployment 运行,集群挂不了 NAS 卷 nas 时先把 deploy/inspect 缩到 0"
   - version: agent-v1.6.2
     mixed_with: [agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变
     required: []                  # 没有新配置项(状态服务的 GSDB_KB_FULL_CACHE 可选,默认开)

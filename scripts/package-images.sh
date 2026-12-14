@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 离线交付包:把**五个**镜像(两种架构)导出成 tar.gz + sha256,连同 k8s 清单与文档打成一个 dist/ 目录。
+# 离线交付包:把 scripts/images.sh 列的镜像与标准知识库(两种架构)导出成 tar.gz + sha256,连同 k8s 清单与文档打成一个 dist/ 目录。
 # 另有发版台镜像(跳板机上跑,不进集群)单独一个 tar + 启动脚本 release-console.sh。
 #   gaussdb-agent-runtime / -kb-import   每用户一个的业务 Pod
+#   gaussdb-agent-inspect                巡检(v1.7.0):全体共用一个,现场的触发方经接口调用
 #   gaussdb-agent-gateway                接入网关(全体共用)
 #   gaussdb-agent-frontend               四个大盘的静态页面(全体共用)
 #   gaussdb-agent-kbstd                  标准知识库(官方文档集),部署时由 Job kbstd-install 装进 NAS(2026-10-27 起)
@@ -31,10 +32,13 @@ COMMIT=$(git -C "$HERE" rev-parse --short HEAD)
   echo
 } > "$DIST/MANIFEST.txt"
 
+# 镜像清单只在 scripts/images.sh 里写一份(构建脚本同样读它)
+# shellcheck source=scripts/images.sh
+. "$HERE/scripts/images.sh"
 for ARCH in ${ARCHS//,/ }; do
   SUFFIX=""; [ "$ARCH" != "$HOST_ARCH" ] && SUFFIX="-$ARCH"
   IMAGES=""
-  for T in runtime kb-import gateway frontend $KBSTD; do
+  for T in $GSDB_TARGETS $GSDB_STANDALONE $KBSTD; do
     IMG="gaussdb-agent-$T:$TAG$SUFFIX"
     docker image inspect "$IMG" >/dev/null 2>&1 || { echo "缺镜像 $IMG(先 build-images.sh;标准知识库 kbstd 要加 --kbstd <放包的目录>)" >&2; exit 1; }
     IMAGES="$IMAGES $IMG"

@@ -1,0 +1,57 @@
+{
+  "script": "sqltune.column_types",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "tables": "'orders','customers'",
+    "columns": "'customer_id','status','id'"
+  },
+  "columns": [
+    {
+      "name": "schema_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "attname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "type_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema_name": "app",
+      "table_name": "customers",
+      "attname": "id",
+      "type_name": "integer"
+    },
+    {
+      "schema_name": "app",
+      "table_name": "orders",
+      "attname": "customer_id",
+      "type_name": "integer"
+    },
+    {
+      "schema_name": "app",
+      "table_name": "orders",
+      "attname": "id",
+      "type_name": "bigint"
+    }
+  ],
+  "row_count": 4,
+  "error": null
+}

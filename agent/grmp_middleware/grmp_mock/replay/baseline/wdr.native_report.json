@@ -1,0 +1,25 @@
+{
+  "script": "wdr.native_report",
+  "database_type": "postgres",
+  "params_used": {
+    "begin": "4",
+    "end": "5",
+    "scope": "node",
+    "node": "gaussdb"
+  },
+  "columns": [
+    {
+      "name": "report_line",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "report_line": "<html lang=\"en\"><head><title>openGauss WDR Workload Diagnosis Report</title>\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n<style type=\"text/css\">\na.wdr {font:bold 8pt Arial,Helvetica,sans-serif;color:#663300;vertical-align:top;margin-top:0pt; margin-bottom:0pt;}\ntable.tdiff {  border_collapse: collapse; } \nbody.wdr {font:bold 10pt Arial,Helvetica,Geneva,sans-serif;color:black; background:White;}\nh1.wdr {font:bold 20pt Arial,Helvetica,Geneva,sans-serif;color:#8B0000;background-color:White;border-bottom:1px solid #cccc99;margin-top:0pt; margin-bottom:0pt;padding:0px 0px 0px 0px;}\nh2.wdr {font:bold 18pt Arial,Helvetica,Geneva,sans-serif;color:#8B0000;background-color:White;margin-top:4pt; margin-bottom:0pt;}\nh3.wdr {font:bold 16pt Arial,Helvetica,Geneva,sans-serif;color:#8B0000;background-color:White;margin-top:4pt; margin-bottom:0pt;}\nli.wdr {font: 8pt Arial,Helvetica,Geneva,sans-serif; color:black; background:White;}\nth.wdrnobg {font:bold 8pt Arial,Helvetica,Geneva,sans-serif; color:black; background:White;padding-left:4px; padding-right:4px;padding-bottom:2px}\nth.wdrbg {font:bold 8pt Arial,Helvetica,Geneva,sans-serif; color:White; background:#8F170B;padding-left:4px; padding-right:4px;padding-bottom:2px}\ntd.wdrnc {font:8pt Arial,Helvetica,Geneva,sans-serif;color:black;background:#F4F6F6; vertical-align:top;word-break: break-word; max-width: 300px;}\ntd.wdrc {font:8pt Arial,Helvetica,Geneva,sans-serif;color:black;background:White; vertical-align:top;word-break: break-word; max-width: 300px;}\n</style>\n<style type=\"text/css\">\n#SQL_Text2>table{width:100%}\n#SQL_Text2>table tr td:nth-child(-n+2) {width:8%;word-break:break-all;}\n</style>\n<script type=\"text/javascript\">\nfunction msg(htmlId, inputname, objname, titlename) {\nif (document.getElementById(inputname).value == \"1\") {\n    document.getElementById(objname).style.display=\"block\";\n    document.getElementById(htmlId).innerHTML = \"-\" + titlename;\n    document.getElementById(inputname).value = \"0\";\n} else {\n    document.getElementById(objname).style.display=\"none\";\n    document.getElementById(htmlId).innerHTML = \"+\" + titlename;\n    document.getElementById(inputname).value = \"1\";\n}}</script>\n</head><body class=\"wdr\"\n><h1 class=\"wdr\">Workload Diagnosis Report</h1><p />\n<table border=\"0\" class=\"tdiff\" summary=\"This table displays report type\"><tr>\n<th class=\"wdrbg\" scope=\"col\">Report Type</th><th class=\"wdrbg\" scope=\"col\">Report Scope</th><th class=\"wdrbg\" scope=\"col\">Report Node</th></tr>\n<td class=\"wdrnc\" align=\"left\" >Summary + Detail</td><td class=\"wdrnc\" align=\"left\" >Node</td><td class=\"wdrnc\" align=\"left\" >gaussdb</td></tr>\n</table></div>\n<p />\n<hr align=\"left\" width=\"20%\" /><p />\n<p />\n<table border=\"0\" class=\"tdiff\" summary=\"This table displays snapshot info\"><tr>\n<th class=\"wdrbg\" scope=\"col\">Snapshot Id</th><th class=\"wdrbg\" scope=\"col\">Start Time</th><th class=\"wdrbg\" scope=\"col\">End Time</th></tr>\n<td class=\"wdrnc\" align=\"right\" >4</td><td class=\"wdrnc\" align=\"left\" >2026-12-08 11:29:50</td><td class=\"wdrnc\" align=\"left\" >2026-12-08 11:29:50</td></tr>\n<td class=\"wdrc\" align=\"right\" >5</td><td class=\"wdrc\" align=\"left\" >2026-12-08 11:29:55</td><td class=\"wdrc\" align=\"left\" >2026-12-08 11:29:55</td></tr>\n</table></div>\n<p />\n<hr align=\"left\" width=\"20%\" /><p />\n<p />\n<table border=\"0\" class=\"tdiff\" summary=\"This table displays host info\"><tr>\n<th class=\"wdrbg\" scope=\"col\">Host Node Name</th><th class=\"wdrbg\" scope=\"col\">CPUs</th><th class=\"wdrbg\" scope=\"col\">Cores</th><th class=\"wdrbg\" scope=\"col\">Sockets</th><th class=\"wdrbg\" scope=\"col\">Physical Memory</th><th class=\"wdrbg\" scope=\"col\">openGauss Version</th></tr>\n<td class=\"wdrnc\" align=\"left\" >gaussdb</td><td class=\"wdrnc\" align=\"right\" >18</td><td class=\"wdrnc\" align=\"right\" >18</td><td class=\"wdrnc\" align=\"right\" >1</td><td class=\"wdrnc\" align=\"left\" >47 GB</td><td class=\"wdrnc\" align=\"left\" >(openGauss-lite 5.0.3 build 89d144c2) compiled at 2024-07-31 21:39:16 commit 0 last mr  release</td></tr…[样例截断,原长 1286439 字符]"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

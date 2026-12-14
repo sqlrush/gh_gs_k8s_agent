@@ -1,0 +1,38 @@
+{
+  "script": "explain.relation_schemas",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "names": "'orders','customers','order_hist'"
+  },
+  "columns": [
+    {
+      "name": "nspname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "relname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "nspname": "app",
+      "relname": "customers"
+    },
+    {
+      "nspname": "app",
+      "relname": "orders"
+    },
+    {
+      "nspname": "app",
+      "relname": "order_hist"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

@@ -1,0 +1,35 @@
+{
+  "script": "health.sync_commit",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "item",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "value",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "item": "peers_configured",
+      "value": "0"
+    },
+    {
+      "item": "in_recovery",
+      "value": "false"
+    },
+    {
+      "item": "sync_commit",
+      "value": "on"
+    }
+  ],
+  "row_count": 4,
+  "error": null
+}

@@ -1,0 +1,129 @@
+{
+  "script": "wdr.top_sql",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5",
+    "top": "10"
+  },
+  "columns": [
+    {
+      "name": "sid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "calls",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "elapsed_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cpu_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "spill_kb",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "phys_blocks",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "window_status",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "begin_groups",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "end_groups",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "paired_groups",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "end_elapsed_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sid": "360485978",
+      "query": "SELECT id, amount FROM app.orders WHERE status = ? ORDER BY amount DESC LIMIT ?",
+      "calls": "20",
+      "elapsed_us": "209125",
+      "cpu_us": "210452",
+      "spill_kb": "0",
+      "phys_blocks": "0",
+      "window_status": "measured",
+      "begin_groups": "1",
+      "end_groups": "1",
+      "paired_groups": "1",
+      "end_elapsed_us": "614570"
+    },
+    {
+      "sid": "3999090495",
+      "query": "CALL app.proc_settle(?)",
+      "calls": "20",
+      "elapsed_us": "174164",
+      "cpu_us": "174371",
+      "spill_kb": "0",
+      "phys_blocks": "0",
+      "window_status": "measured",
+      "begin_groups": "1",
+      "end_groups": "1",
+      "paired_groups": "1",
+      "end_elapsed_us": "527948"
+    },
+    {
+      "sid": "3795808743",
+      "query": "SELECT c.region, count(*) AS cnt, sum(o.amount) AS total FROM app.orders o JOIN app.customers c ON c.id = o.customer_id WHERE o.status = ? AND c.id <= ? * ? GROUP BY c.region",
+      "calls": "20",
+      "elapsed_us": "73800",
+      "cpu_us": "74758",
+      "spill_kb": "0",
+      "phys_blocks": "0",
+      "window_status": "measured",
+      "begin_groups": "1",
+      "end_groups": "1",
+      "paired_groups": "1",
+      "end_elapsed_us": "218479"
+    }
+  ],
+  "row_count": 10,
+  "error": null
+}

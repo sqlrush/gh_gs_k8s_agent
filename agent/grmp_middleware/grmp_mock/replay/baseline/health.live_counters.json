@@ -1,0 +1,35 @@
+{
+  "script": "health.live_counters",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "item",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "value",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "item": "now",
+      "value": "2026-12-08 11:30:29"
+    },
+    {
+      "item": "postmaster_start",
+      "value": "2026-12-08 11:29:35"
+    },
+    {
+      "item": "stats_reset",
+      "value": "2026-12-08 11:29:38"
+    }
+  ],
+  "row_count": 13,
+  "error": null
+}

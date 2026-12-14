@@ -1,0 +1,75 @@
+{
+  "script": "wdr.table_writes",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5",
+    "top": "10"
+  },
+  "columns": [
+    {
+      "name": "schema",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "table",
+      "type_oid": 19,
+      "type_name": "name",
+      "py_type": "str"
+    },
+    {
+      "name": "is_toast",
+      "type_oid": 16,
+      "type_name": "bool",
+      "py_type": "bool"
+    },
+    {
+      "name": "ins",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "upd",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "del",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema": "app",
+      "table": "accounts",
+      "is_toast": "f",
+      "ins": "0",
+      "upd": "40",
+      "del": "0"
+    },
+    {
+      "schema": "app",
+      "table": "event_log",
+      "is_toast": "f",
+      "ins": "20",
+      "upd": "0",
+      "del": "0"
+    },
+    {
+      "schema": "app",
+      "table": "orders",
+      "is_toast": "f",
+      "ins": "0",
+      "upd": "20",
+      "del": "0"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

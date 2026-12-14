@@ -68,6 +68,15 @@ def referenced_scripts(agent: pathlib.Path, skills) -> List[str]:
     return [n for n in names if n in text]
 
 
+API_SUBDIR = "api"          # 管控 API 登记在 scripts/registry/api/<产品>/ 下(v1.7.0),与 SQL 脚本定义分开放
+
+
+def api_registry_files(agent: pathlib.Path) -> List[pathlib.Path]:
+    """管控 API 登记全部随包:没有「技能引用到哪条」之分,适配层按登记名调用,客户端还要读登记判断接口是否新版。"""
+    base = agent / "scripts" / "registry" / API_SUBDIR
+    return sorted(p for p in base.rglob("*.yaml") if p.is_file()) if base.is_dir() else []
+
+
 def select(manifest, package: str, repo: pathlib.Path) -> List[Pair]:
     pkg = manifest.PACKAGES[package]
     agent = repo / manifest.SOURCE_ROOT
@@ -76,7 +85,7 @@ def select(manifest, package: str, repo: pathlib.Path) -> List[Pair]:
     for rel, cats in owners.items():
         if len(cats) != 1:
             raise ValueError("common/%s 的归属是 %s,应恰好一个(交付清单 COMMON)" % (rel, cats or "空"))
-        if cats[0] in ("shared", package):
+        if cats[0] in pkg["common"]:
             pairs.append((agent / "common" / rel, "common/" + rel))
     for skill in pkg["skills"]:
         base = agent / "skills" / skill
@@ -86,6 +95,8 @@ def select(manifest, package: str, repo: pathlib.Path) -> List[Pair]:
         for name in referenced_scripts(agent, pkg["skills"]):
             ns, short = name.split(".", 1)
             pairs.append((agent / "scripts" / "registry" / ns / (short + ".yaml"), "scripts/registry/%s/%s.yaml" % (ns, short)))
+        reg = agent / "scripts" / "registry"
+        pairs += [(p, "scripts/registry/" + p.relative_to(reg).as_posix()) for p in api_registry_files(agent)]
         wl = repo / manifest.WHITELIST_DIR
         for p in sorted(wl.glob("scripts*.sql")) + [wl / "白名单脚本清单.md"]:
             if not p.is_file():

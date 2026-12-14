@@ -1,0 +1,34 @@
+{
+  "script": "vacuum.xid_lag",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "node",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "oldest_xmin",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "next_xid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "node": "gaussdb",
+      "oldest_xmin": "13423",
+      "next_xid": "13624"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

@@ -1,0 +1,11 @@
+{
+  "script": "explain.runtime_plan_int4",
+  "database_type": "postgres",
+  "params_used": {
+    "pid": "281470450849440"
+  },
+  "columns": [],
+  "sample_rows": [],
+  "row_count": 0,
+  "error": "ERROR: function gs_get_explain(integer) does not exist (SQLSTATE 42883)"
+}

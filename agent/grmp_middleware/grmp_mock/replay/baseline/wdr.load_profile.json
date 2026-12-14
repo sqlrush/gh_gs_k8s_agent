@@ -1,0 +1,30 @@
+{
+  "script": "wdr.load_profile",
+  "database_type": "postgres",
+  "params_used": {
+    "b": "4",
+    "e": "5"
+  },
+  "columns": [
+    {
+      "name": "db_time_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "cpu_time_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "db_time_us": "751272",
+      "cpu_time_us": "744319"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

@@ -1,0 +1,155 @@
+{
+  "script": "vacuum.dead_tuples",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "schema",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "n_live_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_dead_tup",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "reltuples",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "table_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "last_autovacuum_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "last_vacuum_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "vacuum_count",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "autovacuum_count",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_upd",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_hot_upd",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "n_tup_del",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "autovac_enabled",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "reloptions",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "schema": "app",
+      "table": "churn",
+      "n_live_tup": "0",
+      "n_dead_tup": "300000",
+      "reltuples": "0.0",
+      "table_bytes": "41918464",
+      "last_autovacuum_age_s": "",
+      "last_vacuum_age_s": "",
+      "vacuum_count": "0",
+      "autovacuum_count": "0",
+      "n_tup_upd": "0",
+      "n_tup_hot_upd": "0",
+      "n_tup_del": "300000",
+      "autovac_enabled": "1",
+      "reloptions": "orientation=row,autovacuum_vacuum_cost_delay=100,autovacuum_vacuum_cost_limit=1,compression=no"
+    },
+    {
+      "schema": "app",
+      "table": "event_log",
+      "n_live_tup": "10063",
+      "n_dead_tup": "10000",
+      "reltuples": "10040.0",
+      "table_bytes": "1761280",
+      "last_autovacuum_age_s": "",
+      "last_vacuum_age_s": "",
+      "vacuum_count": "0",
+      "autovacuum_count": "0",
+      "n_tup_upd": "0",
+      "n_tup_hot_upd": "0",
+      "n_tup_del": "10000",
+      "autovac_enabled": "0",
+      "reloptions": "orientation=row,autovacuum_enabled=false,compression=no"
+    },
+    {
+      "schema": "app",
+      "table": "orders",
+      "n_live_tup": "200000",
+      "n_dead_tup": "87",
+      "reltuples": "200000.0",
+      "table_bytes": "47538176",
+      "last_autovacuum_age_s": "",
+      "last_vacuum_age_s": "",
+      "vacuum_count": "0",
+      "autovacuum_count": "0",
+      "n_tup_upd": "100",
+      "n_tup_hot_upd": "36",
+      "n_tup_del": "0",
+      "autovac_enabled": "1",
+      "reloptions": "orientation=row,compression=no"
+    }
+  ],
+  "row_count": 7,
+  "error": null
+}

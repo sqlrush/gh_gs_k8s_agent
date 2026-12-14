@@ -1,0 +1,102 @@
+{
+  "script": "lockwait.hist_sessions",
+  "database_type": "postgres",
+  "params_used": {
+    "begin_time": "2026-12-08 10:30:29",
+    "end_time": "2026-12-08 11:40:29",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "last_event",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "sql_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "query",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "application_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "client_addr",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "xact_start",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "samples",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sessionid": "281468702873248",
+      "state": "idle in transaction",
+      "last_event": "wait cmd",
+      "sql_id": "",
+      "query": "",
+      "application_name": "rb-holder",
+      "client_addr": "192.168.172.3",
+      "xact_start": "2026-12-08 11:29:57",
+      "samples": "31"
+    },
+    {
+      "sessionid": "281468847576736",
+      "state": "active",
+      "last_event": "tuple",
+      "sql_id": "3339255673",
+      "query": "UPDATE app.accounts SET balance = balance + ?, updated_at = now() WHERE id = ?",
+      "application_name": "rb-waiter2",
+      "client_addr": "192.168.172.3",
+      "xact_start": "2026-12-08 11:29:58",
+      "samples": "31"
+    },
+    {
+      "sessionid": "281470501181088",
+      "state": "active",
+      "last_event": "transactionid",
+      "sql_id": "3339255673",
+      "query": "UPDATE app.accounts SET balance = balance + ?, updated_at = now() WHERE id = ?",
+      "application_name": "rb-waiter1",
+      "client_addr": "192.168.172.3",
+      "xact_start": "2026-12-08 11:29:57",
+      "samples": "31"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

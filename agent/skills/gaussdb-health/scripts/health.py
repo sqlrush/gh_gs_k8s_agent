@@ -53,6 +53,7 @@ import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
 from common import dbclock  # noqa: E402
+from common import finding_triage  # noqa: E402
 from common import output_split  # noqa: E402
 from common import reports  # noqa: E402
 from common.grmp import stale  # noqa: E402
@@ -487,6 +488,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="时段体检起点，支持数据库本地时间 YYYY-MM-DD HH:MM 或相对数据库此刻的 30m-ago")
     ap.add_argument("--to", default="", metavar="时间", help="时段体检终点，如 2m-ago；省略时截至数据库此刻")
     ap.add_argument("--window", default="", metavar="10m", help="时段体检:最近这么久(10m / 2h / 1d)")
+    ap.add_argument("--grade", action="store_true",
+                    help="巡检用:JSON 里附上每条发现的四桶分级与 P 级上限(grading 键);只对 --format json 生效")
     args = ap.parse_args(argv)
     cli.apply_session_arg(args)
 
@@ -535,6 +538,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         if cnote or ev.exempted:
             ev.overall = worst([f.severity for f in ev.findings])
         d = health_dict(ev, sub_results=sub_results)
+        if args.grade:
+            # 巡检分级(v1.7.0):豁免已在上面移出,这里只分需处理 / 观察项 / 环境事实,并按桶封顶 P 级
+            d = dict(d, grading=finding_triage.grading_dict(finding_triage.grade_for_inspection(ev.findings)))
         if args.format == "json":
             print(json.dumps(d, ensure_ascii=False, indent=2))
         elif not args.full and not inc_list and not exc_list:

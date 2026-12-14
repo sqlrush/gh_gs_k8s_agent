@@ -1,0 +1,106 @@
+{
+  "script": "health.replication",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "application_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "client_addr",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "sync_state",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "lag_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": null
+    },
+    {
+      "name": "primary_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "sent_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "write_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "flush_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "replay_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "send_lag_bytes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": null
+    },
+    {
+      "name": "write_lag_bytes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": null
+    },
+    {
+      "name": "flush_lag_bytes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": null
+    },
+    {
+      "name": "replay_lag_bytes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": null
+    },
+    {
+      "name": "received_lsn",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": null
+    },
+    {
+      "name": "net_lag_bytes",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": null
+    }
+  ],
+  "sample_rows": [],
+  "row_count": 0,
+  "error": null
+}

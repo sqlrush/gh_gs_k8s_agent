@@ -22,4 +22,10 @@
     }
   },
   "model": "model-service/<MODEL_ID>"
+  // 巡检角色(AGENT_ROLE=inspect,v1.7.0;docker/inspectrole.py)在上面这份的基础上:
+  //   · 顶层多一个 "default_agent": "inspector";
+  //   · agent 段只留 compaction,build、plan、general、explore、title 都是 { "disable": true },
+  //     另有 "inspector": { "mode": "primary", "steps": 60, "permission": <下面这份> };
+  //   · permission 里 question、task、edit、webfetch、websearch 一律 "deny"(不反问、不派子代理、只读);
+  //   · plugin 末尾追加 "file:///opt/agent/opencode-plugins/inspect-turn.js"。
 }

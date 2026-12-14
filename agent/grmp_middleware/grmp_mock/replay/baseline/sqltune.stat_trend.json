@@ -1,0 +1,56 @@
+{
+  "script": "sqltune.stat_trend",
+  "database_type": "postgres",
+  "params_used": {
+    "sid": "3795808743",
+    "days": "7"
+  },
+  "columns": [
+    {
+      "name": "snapshot_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "snap_ts",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "calls",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "total_us",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "snapshot_id": "3",
+      "snap_ts": "2026-12-08 11:29:43",
+      "calls": "20",
+      "total_us": "72646"
+    },
+    {
+      "snapshot_id": "4",
+      "snap_ts": "2026-12-08 11:29:50",
+      "calls": "40",
+      "total_us": "144679"
+    },
+    {
+      "snapshot_id": "5",
+      "snap_ts": "2026-12-08 11:29:55",
+      "calls": "60",
+      "total_us": "218479"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

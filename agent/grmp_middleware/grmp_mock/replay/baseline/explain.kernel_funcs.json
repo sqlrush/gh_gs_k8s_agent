@@ -1,0 +1,29 @@
+{
+  "script": "explain.kernel_funcs",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb"
+  },
+  "columns": [
+    {
+      "name": "item",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "detail",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "item": "version",
+      "detail": "(openGauss-lite 5.0.3 build 89d144c2) compiled at 2024-07-31 21:39:16 commit 0 last mr  release"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

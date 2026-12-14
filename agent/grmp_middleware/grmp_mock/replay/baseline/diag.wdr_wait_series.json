@@ -1,0 +1,65 @@
+{
+  "script": "diag.wdr_wait_series",
+  "database_type": "postgres",
+  "params_used": {
+    "begin_snap": "3",
+    "end_snap": "5"
+  },
+  "columns": [
+    {
+      "name": "snapshot_id",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "start_ts",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "wait_type",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "total_wait_us",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "wait_cnt",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "snapshot_id": "3",
+      "start_ts": "2026-12-08 11:29:43",
+      "wait_type": "IO_EVENT",
+      "total_wait_us": "3448847",
+      "wait_cnt": "4071249"
+    },
+    {
+      "snapshot_id": "3",
+      "start_ts": "2026-12-08 11:29:43",
+      "wait_type": "STATUS",
+      "total_wait_us": "462974",
+      "wait_cnt": "1639"
+    },
+    {
+      "snapshot_id": "3",
+      "start_ts": "2026-12-08 11:29:43",
+      "wait_type": "LWLOCK_EVENT",
+      "total_wait_us": "43763",
+      "wait_cnt": "30"
+    }
+  ],
+  "row_count": 12,
+  "error": null
+}

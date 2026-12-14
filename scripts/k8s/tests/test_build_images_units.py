@@ -22,6 +22,14 @@ import pytest
 
 _ROOT = pathlib.Path(__file__).resolve().parents[3]
 _SCRIPT = _ROOT / "scripts" / "build-images.sh"
+
+
+def _listed() -> list:
+    """scripts/images.sh 的清单(v1.7.0 起构建与打包都读它):Dockerfile 目标在前,独立 Dockerfile 在后,最后是发版台。"""
+    import re
+    text = (_ROOT / "scripts" / "images.sh").read_text(encoding="utf-8")
+    pick = lambda name: re.search(r'^%s="([^"]+)"' % name, text, re.MULTILINE).group(1).split()   # noqa: E731
+    return pick("GSDB_TARGETS") + pick("GSDB_STANDALONE") + ["release"]
 _FAKE_DOCKER = """#!/bin/sh
 echo "$@" >> "$DOCKER_CALLS"
 exit 0
@@ -74,7 +82,7 @@ def test_single_arch_push_is_refused_unless_acknowledged(run):
 def test_single_arch_push_goes_through_when_acknowledged(run):
     proc, calls = run("t1", "--push", "--registry", "ghcr.io/sqlrush", "--single-arch")
     assert proc.returncode == 0, proc.stderr
-    assert len(calls) == 5, calls          # runtime / kb-import / gateway / frontend / release
+    assert len(calls) == len(_listed()), calls     # scripts/images.sh 的每一个 + 发版台
     for line in calls:
         assert "ghcr.io/sqlrush/gaussdb-agent-" in line and "--push" in line
 
@@ -83,8 +91,8 @@ def test_multiarch_push_tags_carry_the_registry(run):
     proc, calls = run("t1", "--push", "--registry", "ghcr.io/sqlrush",
                       "--platform", "linux/amd64,linux/arm64")
     assert proc.returncode == 0, proc.stderr
-    assert len(calls) == 5, calls
-    for name, line in zip(("runtime", "kb-import", "gateway", "frontend", "release"), calls):
+    assert len(calls) == len(_listed()), calls
+    for name, line in zip(_listed(), calls):
         assert "-t ghcr.io/sqlrush/gaussdb-agent-%s:t1" % name in line, line
         assert "--platform linux/amd64,linux/arm64" in line
         assert "--push" in line and "--load" not in line
@@ -94,7 +102,7 @@ def test_local_build_keeps_plain_tags_and_loads(run):
     """本地构建不变:不带仓库前缀、--load 进本机镜像库。"""
     proc, calls = run("t1")
     assert proc.returncode == 0, proc.stderr
-    assert len(calls) == 5, calls
+    assert len(calls) == len(_listed()), calls
     for line in calls:
         assert "--load" in line and "--push" not in line
         assert "-t gaussdb-agent-" in line and "ghcr.io" not in line
@@ -111,7 +119,17 @@ def test_kbstd_is_built_only_from_a_directory_that_holds_a_pack(run, tmp_path):
     (packs / "kb-std-G25132C-abc.tar.gz").write_bytes(b"x")
     proc, calls = run("t1", "--kbstd", str(packs))
     assert proc.returncode == 0, proc.stderr
-    assert len(calls) == 6 and "Dockerfile.kbstd" in calls[-1] and "--build-context kbstd=%s" % packs in calls[-1]
+    assert len(calls) == len(_listed()) + 1 and "Dockerfile.kbstd" in calls[-1] and "--build-context kbstd=%s" % packs in calls[-1]
     assert "-t gaussdb-agent-kbstd:t1" in calls[-1] and "--load" in calls[-1]
     proc, calls = run("t2")
     assert "没构建 gaussdb-agent-kbstd" in proc.stdout
+
+
+def test_the_image_list_includes_inspect_and_every_target_gets_the_tag(run):
+    """v1.7.0:巡检镜像进清单;Dockerfile 的每个目标都带 IMAGE_TAG(巡检把它写进 report.json 的 agent.image)。"""
+    assert "inspect" in _listed()
+    proc, calls = run("t1")
+    assert proc.returncode == 0, proc.stderr
+    inspect = [c for c in calls if "--target inspect" in c]
+    assert len(inspect) == 1 and "--build-arg IMAGE_TAG=t1" in inspect[0] and "-t gaussdb-agent-inspect:t1" in inspect[0]
+    assert all("--build-arg IMAGE_TAG=t1" in c for c in calls if "--target" in c)

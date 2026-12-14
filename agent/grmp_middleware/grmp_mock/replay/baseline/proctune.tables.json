@@ -1,0 +1,83 @@
+{
+  "script": "proctune.tables",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "names": "'orders','customers','order_hist'"
+  },
+  "columns": [
+    {
+      "name": "nspname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "relname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "relpages",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "reltuples",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "curpages",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "relkind",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "size_mb",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "nspname": "app",
+      "relname": "customers",
+      "relpages": "45.0",
+      "reltuples": "5000",
+      "curpages": "45.0",
+      "relkind": "r",
+      "size_mb": "0.51562500000000000000"
+    },
+    {
+      "nspname": "app",
+      "relname": "orders",
+      "relpages": "3590.0",
+      "reltuples": "200000",
+      "curpages": "3592.0",
+      "relkind": "r",
+      "size_mb": "45.3359375000000000"
+    },
+    {
+      "nspname": "app",
+      "relname": "order_hist",
+      "relpages": "505.0",
+      "reltuples": "60000",
+      "curpages": "505.0",
+      "relkind": "r",
+      "size_mb": "7.8593750000000000"
+    }
+  ],
+  "row_count": 3,
+  "error": null
+}

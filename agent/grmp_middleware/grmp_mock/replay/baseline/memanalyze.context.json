@@ -1,0 +1,55 @@
+{
+  "script": "memanalyze.context",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "contextname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "totalsize",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "freesize",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "usedsize",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "contextname": "LocalSysCacheShareMemoryContext",
+      "totalsize": "400830080",
+      "freesize": "134239264",
+      "usedsize": "266590816"
+    },
+    {
+      "contextname": "LocalSysCacheTopMemoryContext",
+      "totalsize": "102998016",
+      "freesize": "43260624",
+      "usedsize": "59737392"
+    },
+    {
+      "contextname": "ThreadTopMemoryContext",
+      "totalsize": "31995992",
+      "freesize": "2242496",
+      "usedsize": "29753496"
+    }
+  ],
+  "row_count": 50,
+  "error": null
+}

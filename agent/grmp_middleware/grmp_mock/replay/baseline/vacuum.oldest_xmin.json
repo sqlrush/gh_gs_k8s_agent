@@ -1,0 +1,53 @@
+{
+  "script": "vacuum.oldest_xmin",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "source",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "identifier",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "xmin_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "detail",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "source": "replication_slot",
+      "identifier": "rb_baseline_slot",
+      "xmin_age_s": "",
+      "detail": "xmin= catalog_xmin=13430 active=false"
+    },
+    {
+      "source": "long_xact",
+      "identifier": "281468702873248",
+      "xmin_age_s": "32.923526",
+      "detail": "usename=gaussdb state=idle in transaction query=UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    },
+    {
+      "source": "long_xact",
+      "identifier": "281470501181088",
+      "xmin_age_s": "32.919921",
+      "detail": "usename=gaussdb state=active query=UPDATE app.accounts SET balance = balance + 1, updated_at = now() WHERE id = 1"
+    }
+  ],
+  "row_count": 7,
+  "error": null
+}

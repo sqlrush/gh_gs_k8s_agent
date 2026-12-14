@@ -1,0 +1,31 @@
+{
+  "script": "lockwait.chain",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "block_sessionid",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sessionid": "281470501181088",
+      "block_sessionid": "281468702873248"
+    },
+    {
+      "sessionid": "281468847576736",
+      "block_sessionid": "281470501181088"
+    }
+  ],
+  "row_count": 2,
+  "error": null
+}

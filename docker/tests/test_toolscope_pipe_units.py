@@ -132,3 +132,23 @@ def test_other_errors_keep_the_generic_message(monkeypatch, capsys):
     monkeypatch.setattr(toolscope.Scope, "__init__", boom)
     code, err = _run_main(monkeypatch, capsys, "ls")
     assert code == 2 and err.strip() == "工具权限拒绝：请使用已授权目录和只读技能入口。"
+
+
+@pytest.mark.parametrize("reason", ["输入块须以独立标记结束",
+                                    "重定向只允许写在每段命令末尾的 2>&1 或 2>/dev/null，不能读写文件",
+                                    "跨行输入请使用技能的引号输入块"])
+def test_inspect_role_gets_a_render_example_and_no_file_writing(reason):
+    """巡检会话里写判断被拒(先写文件、heredoc 写走样):改写示例直接给 inspect.py render 的输入块写法,
+    并说明不能先写文件;诊断角色的提示不变。"""
+    text = toolscope.refusal(reason, role="inspect")
+    assert text.startswith("工具权限拒绝：%s。\n改写示例：" % reason.rstrip("。"))
+    assert 'inspect.py" render --session <句柄> --ledger <台账> --judgment=- <<\'JSON\'' in text
+    assert "不能先写文件" in text and "check" in text and len(text) <= 600
+    assert toolscope.refusal(reason) == toolscope.refusal(reason, role="")
+    assert "inspect.py" not in toolscope.refusal(reason)
+
+
+def test_main_uses_the_inspect_hint_for_the_inspect_role(monkeypatch, capsys):
+    monkeypatch.setenv("AGENT_ROLE", "inspect")
+    code, err = _run_main(monkeypatch, capsys, "mkdir -p /tmp/opencode && cat > /tmp/opencode/j.json <<'JSON'\n{}\nJSO")
+    assert code == 2 and "inspect.py\" render" in err and "不能先写文件" in err

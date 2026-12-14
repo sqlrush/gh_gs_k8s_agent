@@ -1,0 +1,83 @@
+{
+  "script": "memanalyze.session_ctx_top",
+  "database_type": "postgres",
+  "params_used": {
+    "per_session": "3",
+    "limit": "50"
+  },
+  "columns": [
+    {
+      "name": "sessid",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "sesstype",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "contextname",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "parent",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "totalsize",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "usedsize",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "sess_total",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    }
+  ],
+  "sample_rows": [
+    {
+      "sessid": "1796700575.281471440705184",
+      "sesstype": "WDRSnapshot",
+      "contextname": "LocalSysCacheShareMemoryContext",
+      "parent": "LocalSysCacheTopMemoryContext",
+      "totalsize": "4715648",
+      "usedsize": "3137968",
+      "sess_total": "22422024"
+    },
+    {
+      "sessid": "1796700575.281471440705184",
+      "sesstype": "WDRSnapshot",
+      "contextname": "LocalSysCacheMyDBMemoryContext",
+      "parent": "LocalSysCacheTopMemoryContext",
+      "totalsize": "2117696",
+      "usedsize": "1183736",
+      "sess_total": "22422024"
+    },
+    {
+      "sessid": "1796700575.281471440705184",
+      "sesstype": "WDRSnapshot",
+      "contextname": "PLpgSQL function cache",
+      "parent": "SessionCacheMemoryContext",
+      "totalsize": "2076168",
+      "usedsize": "2073464",
+      "sess_total": "22422024"
+    }
+  ],
+  "row_count": 50,
+  "error": null
+}

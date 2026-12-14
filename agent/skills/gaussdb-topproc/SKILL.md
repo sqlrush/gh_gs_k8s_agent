@@ -90,7 +90,10 @@ metadata:
   错开作业时间），**最后才是参数**：只在非常典型的场景、只限 `max_connections`（开了线程池时配套 `thread_pool_attr`）、
   `autovacuum_max_workers`、`autovacuum_naptime`、`autovacuum_vacuum_threshold` / `autovacuum_vacuum_scale_factor`、
   `autovacuum_analyze_threshold` / `autovacuum_analyze_scale_factor`，给方向不给数值，写明「需运维评估」；只对某张表、某条 SQL、
-  某个会话的设置（表级存储参数、会话级 `work_mem`、DDL 会话上的 `lockwait_timeout`）写在应用侧处置里；缺监控数据时说明需运维开启哪个监控开关。
+  某个会话的设置（表级存储参数、会话级 `work_mem`、DDL 会话上的 `lockwait_timeout`）写在应用侧处置里，只对某个应用账号的设置
+  （`ALTER ROLE <账号> SET …`）也算写明了范围；缺监控数据时说明需运维开启哪个监控开关。
+  问题由一次有记录的参数变更引起时（台账里有变更前后的值与时刻），回到变更记录里的原值是撤销这次变更、不是新的调参：
+  写明回到的原值、由人工在管控平台或按变更流程执行、影响面（实例级参数全实例生效）。
   其它参数诊断时可以看、可以当证据，**不作为建议**。不讲数据库内部实现（源码、内部函数、内部结构），不把问题归为数据库缺陷，
   不建议打补丁、升级数据库版本或找厂商修改。
 

@@ -16,6 +16,7 @@ from .settings import Settings
 
 TYPE_ARRAY = "array"
 TYPE_TEXT = "Text"  # 大小写风格与 array 不统一，原文如此
+TYPE_JSON = "json"  # 管控 API(接口二调 API 时)的结果类型:data 是原生 JSON
 
 
 def render_cell(value: Any, settings: Settings) -> str:

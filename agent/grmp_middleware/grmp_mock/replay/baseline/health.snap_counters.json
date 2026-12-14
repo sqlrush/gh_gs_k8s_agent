@@ -1,0 +1,37 @@
+{
+  "script": "health.snap_counters",
+  "database_type": "postgres",
+  "params_used": {
+    "snap": "5"
+  },
+  "columns": [
+    {
+      "name": "item",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "value",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "item": "snap_at",
+      "value": "2026-12-08 11:29:55"
+    },
+    {
+      "item": "db_time_us",
+      "value": "6427107"
+    },
+    {
+      "item": "cpu_time_us",
+      "value": "4168878"
+    }
+  ],
+  "row_count": 11,
+  "error": null
+}

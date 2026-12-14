@@ -1,0 +1,9 @@
+{
+  "script": "vacuum.kernel_info",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [],
+  "sample_rows": [],
+  "row_count": 0,
+  "error": "ERROR: function gs_get_kernel_info() does not exist (SQLSTATE 42883)"
+}

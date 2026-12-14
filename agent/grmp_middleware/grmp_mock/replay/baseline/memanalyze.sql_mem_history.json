@@ -1,0 +1,11 @@
+{
+  "script": "memanalyze.sql_mem_history",
+  "database_type": "postgres",
+  "params_used": {
+    "limit": "50"
+  },
+  "columns": [],
+  "sample_rows": [],
+  "row_count": 0,
+  "error": "ERROR: column \"used_memory\" does not exist (SQLSTATE 42703)"
+}

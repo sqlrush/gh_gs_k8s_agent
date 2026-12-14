@@ -1,0 +1,21 @@
+# 管控 API:GaussDB 查询备份扩展配置。只读,接口用于查询备份扩展配置信息,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.6.12「查询备份扩展配置」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/backups/config)
+name: api.gaussdb.backup.config
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/backups/config
+readonly: true
+core: false
+category: 备份
+title: 查询备份扩展配置
+purpose: 备份变慢时核对流控、备机备份和压缩等扩展配置。
+source: GaussDB-24.7.30.10 API 参考 §4.6.12
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  # keep 里的 default_backup_method、default_backup_media_type、backup_parallel_degree 接口目录未列,取自文档响应表
+  keep: [rate_limit, prefetch_block, enable_standby_backup, close_compression, default_backup_method, default_backup_media_type, backup_parallel_degree]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

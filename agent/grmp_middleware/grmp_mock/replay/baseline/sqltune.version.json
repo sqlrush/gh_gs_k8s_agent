@@ -1,0 +1,20 @@
+{
+  "script": "sqltune.version",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "version",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "version": "(openGauss-lite 5.0.3 build 89d144c2) compiled at 2024-07-31 21:39:16 commit 0 last mr  release"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

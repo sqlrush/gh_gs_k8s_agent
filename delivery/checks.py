@@ -150,8 +150,9 @@ for i, f in enumerate(sorted((root / "skills" / skill).rglob("*.py"))):
             out.append([str(f.relative_to(root)), "error", "SystemExit: %s %s" % (exc.code, err.getvalue()[-200:])])
     except BaseException as exc:
         out.append([str(f.relative_to(root)), "error", "%s: %s" % (type(exc).__name__, str(exc)[:200])])
-    finally:
-        sys.path.remove(str(f.parent))
+    finally:   # 入口脚本可能自己把所在目录移出 sys.path(gaussdb-inspect 的 inspect.py 与标准库同名,v1.7.0)
+        if str(f.parent) in sys.path:
+            sys.path.remove(str(f.parent))
 print(json.dumps(out, ensure_ascii=False))
 """
 
@@ -240,6 +241,38 @@ def check_whitelist(root: pathlib.Path) -> Report:
     return r
 
 
+_API_NAME_LINE = re.compile(r"^name:\s*(api\.[a-z0-9_.]+)\s*$", re.M)
+_API_ROW = re.compile(r"VALUES \(grmp\.script_config_seq\.nextval, 'API', '(api\.[a-z0-9_.]+)', ")
+
+
+def check_api_whitelist(root: pathlib.Path) -> Report:
+    """管控 API 登记(scripts/registry/api/)与 whitelist/scripts-api.sql 逐条对得上(v1.7.0);包里没有 API 登记就不查。
+    只比登记名:API 登记用了流式写法,交付执行人的机器只有标准库,解析不了,正文一致由测试仓库的单测保证。"""
+    r = Report()
+    files = sorted((root / "scripts" / "registry" / "api").rglob("*.yaml"))
+    if not files:
+        return r
+    dml_path = root / "whitelist" / "scripts-api.sql"
+    if not dml_path.is_file():
+        r.errors.append("包里有 %d 条管控 API 登记,却没有 whitelist/scripts-api.sql" % len(files))
+        return r
+    dml = dml_path.read_text(encoding="utf-8")
+    rows = _API_ROW.findall(dml)
+    if len(rows) != len(re.findall(r"^INSERT INTO", dml, re.M)):
+        r.errors.append("whitelist/scripts-api.sql 有 INSERT 没解析出来(格式变了?)")
+    names = [m.group(1) for f in files for m in [_API_NAME_LINE.search(f.read_text(encoding="utf-8"))] if m]
+    if len(names) != len(files):
+        r.errors.append("有 %d 个管控 API 登记文件找不到 name 行" % (len(files) - len(names)))
+    dup = sorted({n for n in rows if rows.count(n) > 1})
+    if dup:
+        r.errors.append("whitelist/scripts-api.sql 里登记名重复:%s" % dup[:5])
+    if set(names) != set(rows):
+        r.errors.append("管控 API 名单不一致:登记多 %s,DML 多 %s" % (sorted(set(names) - set(rows))[:5], sorted(set(rows) - set(names))[:5]))
+    if not r.errors:
+        r.notes.append("管控 API 登记 %d 条,与 whitelist/scripts-api.sql 逐条一致" % len(rows))
+    return r
+
+
 def check_junk(root: pathlib.Path) -> Report:
     """字节码缓存进了交付包就会被一起提交,摘要每次都不一样。"""
     r = Report()
@@ -257,4 +290,5 @@ def run_all(root: pathlib.Path, manifest, package: str, expected: List[str], pyt
     rep.merge(check_content(root))
     if manifest.PACKAGES[package]["whitelist"]:
         rep.merge(check_whitelist(root))
+        rep.merge(check_api_whitelist(root))
     return rep.merge(check_junk(root))

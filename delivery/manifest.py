@@ -1,12 +1,13 @@
-"""交付清单:测试仓库(本仓库)转成两个交付包时,**选哪些文件**——按清单选,不是按排除法。
+"""交付清单:测试仓库(本仓库)转成各个交付包时,**选哪些文件**——按清单选,不是按排除法。
 
-两个交付包,对应两个镜像:
-  diag      诊断技能包      runtime 镜像    17 个诊断技能 + gaussdb-kb(只读查询) + SQL 白名单
+三个交付包,对应三个镜像:
+  diag      诊断技能包      runtime 镜像    17 个诊断技能 + gaussdb-kb(只读查询) + SQL 白名单与管控 API 登记
   kbimport  知识库导入技能包 kb-import 镜像  gaussdb-kb-import + gaussdb-kb-init + gaussdb-kb
+  inspect   巡检技能包      inspect 镜像    诊断包的全部内容 + gaussdb-inspect(巡检编排入口),根提示词换成巡检的(v1.7.0)
 
-common 只有一份(agent/common/),每个文件在这里标明归属:
-  shared    两个包都带(知识库库 kb/、连接层、报告存档、发现与审计……)
-  diag      只有诊断包带(中间件客户端 grmp/、SQL 分析、存储过程定位……)
+common 只有一份(agent/common/),每个文件在这里标明归属(哪些包带哪些归属见 PACKAGES 的 common):
+  shared    所有包都带(知识库库 kb/、连接层、报告存档、发现与审计……)
+  diag      诊断包与巡检包带(中间件客户端 grmp/、管控 API 适配 mgmt/、巡检编排 inspect/、SQL 分析……)
   kbimport  只有导入包带(入库、网页剪藏、PDF 分页、图片转换……)
 新增 common 文件必须在这里登记,守卫测试(delivery/tests/)会核对:每个文件恰好一个归属;shared 不依赖只属于
 某一个包的模块;每个技能的依赖都落在本包范围内。
@@ -48,6 +49,8 @@ DIAG_SKILLS = (
     "gaussdb-topproc", "gaussdb-topsql", "gaussdb-vacuum", "gaussdb-waitevent", "gaussdb-wdr",
 )
 KBIMPORT_SKILLS = ("gaussdb-kb", "gaussdb-kb-import", "gaussdb-kb-init")
+# 巡检镜像建在 runtime 之上(docker/Dockerfile 的 inspect 段):诊断技能照带,多一个巡检编排入口
+INSPECT_SKILLS = DIAG_SKILLS + ("gaussdb-inspect",)
 
 PACKAGES = {
     "diag": {
@@ -55,6 +58,8 @@ PACKAGES = {
         "image": "gaussdb-agent-runtime",
         "skills": DIAG_SKILLS,
         "agents_md": "AGENTS.md",                 # 相对 agent/;交付包里都叫 AGENTS.md
+        "agents_desc": "诊断环境",
+        "common": ("shared", "diag"),             # 带哪些归属的 common 文件(见 COMMON)
         "whitelist": True,
         "extra": (ROOTSPEC_SCRIPT,),
     },
@@ -63,8 +68,20 @@ PACKAGES = {
         "image": "gaussdb-agent-kb-import",
         "skills": KBIMPORT_SKILLS,
         "agents_md": "AGENTS-kb-import.md",
+        "agents_desc": "知识库导入环境,由测试仓库的 AGENTS-kb-import.md 改名",
+        "common": ("shared", "kbimport"),
         "whitelist": False,                       # 导入不连库,不带白名单
         "extra": (ROOTSPEC_SCRIPT,),
+    },
+    "inspect": {
+        "title": "巡检技能包",
+        "image": "gaussdb-agent-inspect",
+        "skills": INSPECT_SKILLS,
+        "agents_md": "AGENTS-inspect.md",
+        "agents_desc": "巡检环境:只读、不反问,由测试仓库的 AGENTS-inspect.md 改名",
+        "common": ("shared", "diag"),             # common 与诊断包完全相同,巡检编排 inspect/ 本来就是公共的
+        "whitelist": True,
+        "extra": (),                              # 巡检的根提示词不检索根规范(只读取证 + 写报告),不带检索脚本
     },
 }
 
@@ -86,7 +103,7 @@ COMMON = {
         "kb/store_graph.py", "kb/store_sqlite.py", "kb/supersede.py", "kb/syncadmin.py", "kb/synccheck.py", "kb/syncstatus.py", "kb/text.py",
         "kb/topics.py",
         "kb/types.py", "kb/versions.py",
-        # 内部模块守卫的说明正文(v1.6.1):两个包的技能 scripts/notentry.py 薄壳都按路径加载它,只用标准库
+        # 内部模块守卫的说明正文(v1.6.1):各包的技能 scripts/notentry.py 薄壳都按路径加载它,只用标准库
         "notentry.py",
         # 非代码:配置样例、红线与回答模板的正文(已注入各 SKILL.md / AGENTS.md,正文随包留一份供核对)
         "config.yaml", "config.example.yaml", "red_lines.md", "answer_templates/*",
@@ -114,6 +131,19 @@ COMMON = {
         "evidence/__init__.py", "evidence/action_policy.py", "evidence/deferred.py", "evidence/gate.py", "evidence/grounding.py", "evidence/kb_policy.py", "evidence/ledger.py", "evidence/lock_scope.py", "evidence/pack.py",
         "evidence/peer_review.py", "evidence/public_answer.py", "evidence/renderer.py", "evidence/schema.py", "evidence/corrections.py", "evidence/submission.py",
         "evidence/relayed_facts.py", "evidence/skillrec.py", "evidence/claim_support.py", "evidence/asked.py",
+        # 巡检(v1.7.0):证据门的巡检档与巡检正文的写作规则;首诊按现象画像开关分项、知识库检索词
+        "evidence/inspect_gate.py", "evidence/inspect_writing.py", "triage/kb_terms.py", "triage/switches.py",
+        # 证据门(v1.7.0):数字核对拆出的 grounding_claims、参数变更作根因、参数回退核对、变更归因的参数结论
+        "evidence/grounding_claims.py", "evidence/paramchange.py", "evidence/config_cause.py", "evidence/param_rollback.py",
+        "evidence/config_attribution.py", "evidence/health_disposal.py", "evidence/status_material.py",
+        "evidence/platform_action.py", "evidence/brief_prose.py",
+        # 首诊候选规则(v1.7.0):窗口对比里按天定时跑的语句不算新增;动态内存冲高时按会话内存认长语句;
+        # 时段短于快照间隔时按分钟级序列找时段内的主导语句(已恢复的冲高)
+        "triage/recurring.py", "triage/running_mem.py", "triage/window_sql.py",
+        # 巡检编排与分析库(v1.7.0):与 runtime 共用(镜像里 runtime 也带,只是技能入口 gaussdb-inspect 只在巡检镜像)
+        "inspect/*",
+        # 管控 API 适配层(v1.7.0):库外数据(实例、拓扑、告警、监控、变更、备份……)按登记名经中间件取,两个诊断类包共用
+        "mgmt/*",
         # 技能实测记进台账(v1.6.1,diagnose.py record):各技能一个解析器,整个目录归诊断包
         "skillrecord/*",
         "memory/__init__.py", "memory/exemptions.py", "memory/store.py",
@@ -121,7 +151,7 @@ COMMON = {
         "timing/__init__.py", "timing/analysis.py", "timing/cli.py", "timing/grmplog.py", "timing/mask.py",
         "timing/render.py", "timing/store.py", "timing/report.html",
         "sql.py",           # 已清空,但 13 个诊断技能按「common/sql.py 存在」定位 common 目录,不能删
-        "grmp/__init__.py", "grmp/client.py", "grmp/columns.py", "grmp/deltas.py", "grmp/errors.py", "grmp/hints.py",
+        "grmp/__init__.py", "grmp/api_call.py", "grmp/api_entry.py", "grmp/api_registry.py", "grmp/client.py", "grmp/columns.py", "grmp/deltas.py", "grmp/errors.py", "grmp/hints.py",
         "grmp/ops_cache.py", "grmp/params.py", "grmp/paths.py", "grmp/placeholder.py", "grmp/proxy.py",
         "grmp/registry.py", "grmp/routing.py", "grmp/runner.py", "grmp/safe_call.py", "grmp/script.py",
         "grmp/serialize.py", "grmp/settings.py", "grmp/signing.py", "grmp/sm2.py", "grmp/sm3.py", "grmp/stale.py",
@@ -142,6 +172,11 @@ COMMON = {
 PYTHON = "3.12(镜像里的版本,测试都在 3.12 上跑;行内另建环境请用同一版本)"
 OPENCODE_VERSION = "1.18.27"   # 与 docker/Dockerfile 的 ARG OPENCODE_VERSION 一致(守卫测试核对)
 
+def _with_inspect(pkgs):
+    """巡检包带着诊断包的全部代码与技能:诊断包要的依赖、读的变量,巡检包同样要。登记时只写 diag,由这里补上 inspect。"""
+    return pkgs + ("inspect",) if "diag" in pkgs else pkgs
+
+
 PY_DEPS = {   # 包名 → (版本要求, 用途, 哪些包要)
     "psycopg2-binary": ("==2.9.10", "数据库驱动(与 psycopg2 同一个模块名,有编译条件也可装 psycopg2==2.9.10)", ("diag", "kbimport")),
     "cryptography": (">=41", "口令的 AES-256-GCM 解密", ("diag", "kbimport")),
@@ -151,6 +186,8 @@ PY_DEPS = {   # 包名 → (版本要求, 用途, 哪些包要)
     "pillow-heif": ("==1.8.1", "pillow 读 HEIC", ("kbimport",)),
 }
 
+PY_DEPS = {k: (spec, use, _with_inspect(pkgs)) for k, (spec, use, pkgs) in PY_DEPS.items()}
+
 SYS_DEPS = {  # 程序 → (用途, 哪些包要)
     "opencode " + OPENCODE_VERSION: ("智能体运行环境(版本与镜像一致)", ("diag", "kbimport")),
     "ripgrep (rg)": ("opencode 的文件检索", ("diag", "kbimport")),
@@ -158,6 +195,7 @@ SYS_DEPS = {  # 程序 → (用途, 哪些包要)
     "7zz(7zip)": ("解 GaussDB 官方文档 CHM", ("kbimport",)),
     "gsql(可选)": ("只在直连模式(driver: gsql)用;走中间件不需要。可用 GDAA_GSQL 指定路径", ("diag",)),
 }
+SYS_DEPS = {k: (use, _with_inspect(pkgs)) for k, (use, pkgs) in SYS_DEPS.items()}
 
 # 环境变量:名字 → (哪些包读, 必填, 说明)。守卫测试核对「交付代码里出现的变量名、提示词与技能文档里写的 $变量」
 # 与这里一致,新增变量必须先登记。
@@ -204,12 +242,17 @@ ENV = {
     "GSDB_PLATFORM_ACCOUNTS": (("diag",), "否", "云平台运维账号(逗号分隔),它们执行的 SQL 不进业务 Top SQL / 慢 SQL;默认已含 rdsAdmin、rdsBackup、rdsMetric、rdsRepl、rdsProxy,这里填的是额外再加的"),
     "GSDB_FANOUT_MAX": (("diag",), "否", "主诊并行子代理分支数上限(默认 3, 0 表示关闭并行退回单支串行)"),
     "GSDB_TRIAGE_CONCURRENCY": (("diag",), "否", "首诊包内部并发采集线程数(默认 3, 范围 1-6;中间件限流时可调低)"),
+    "GRMP_API_CONCURRENCY": (("diag",), "否", "管控 API 同时在途的调用数(默认 2;中间件转发管控接口限流时可调低)(v1.7.0)"),
     "GSDB_RENDER_CALL": (("diag",), "运行时注入", "关联本次主诊工具调用与结论包。运行时为每次调用临时提供，普通命令行可省略"),
     "GSDB_ENV_QUESTION": (("diag",), "运行时注入", "变更追溯以本次问题核对可公开的实例名称"),
     "GSDB_ENV_NAMES": (("diag",), "运行时注入", "在当前对话按实例及数据库复用此前已确认公开的名称"),
     "KB_CLIP_ORIGINS": (("kbimport",), "否", "允许剪藏的网站来源(逗号分隔);空 = 网页剪藏关闭"),
     "KB_CLIP_RECEIVER": (("kbimport",), "否", "设为 1 表示本环境有剪藏接收服务(容器部署由平台设置)"),
 }
+
+# 只有根规范检索脚本读的变量:巡检包不带检索脚本(根提示词不检索根规范),不给巡检包登记
+_ROOTSPEC_ONLY = ("ROOTSPEC_DIR",)
+ENV = {k: (pkgs if k in _ROOTSPEC_ONLY else _with_inspect(pkgs), req, desc) for k, (pkgs, req, desc) in ENV.items()}
 
 # 根规范(本行 3 份规范文档)的约定:不在交付包里,随镜像发布
 ROOTSPEC = ("根提示词按「本行知识库 → 根规范 → 模型自带知识」的顺序检索。根规范放在 `$GSDB_ROOTSPEC_HOME/docs/`,"
@@ -221,4 +264,5 @@ ROOTSPEC = ("根提示词按「本行知识库 → 根规范 → 模型自带知
 TOP_LEVEL = {
     "diag": ("AGENTS.md", "common", "skills", "scripts", "whitelist", "rootspec", "补充说明.md", ".delivery.json"),
     "kbimport": ("AGENTS.md", "common", "skills", "rootspec", "补充说明.md", ".delivery.json"),
+    "inspect": ("AGENTS.md", "common", "skills", "scripts", "whitelist", "补充说明.md", ".delivery.json"),
 }

@@ -288,7 +288,7 @@ def test_standard_ranking_run_uses_the_window_returned_to_the_agent(tmp_path, mo
     out = tmp_path / 'result.json'
     solve = harbor / 'tasks/A12-wdr-parallel/oracle/solve.sh'
     responses = iter(('会话句柄：`testabcd12`', '建议窗口：`--begin 28 --end 34`（最近两个快照）。', '窗口 SQL 榜单'))
-    monkeypatch.setattr(runner, 'run', lambda command: (0, next(responses)))
+    monkeypatch.setattr(runner, 'run', lambda command, env=None: (0, next(responses)))
     assert runner.main(['oracle', solve, answer, question, out]) == 0
     commands = [s['tool_calls'][0]['arguments']['command'] for s in json.loads(out.read_text())['steps'] if 'tool_calls' in s]
     assert sum(cmd.count('wdr.py snaps') for cmd in commands) == 1

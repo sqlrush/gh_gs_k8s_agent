@@ -42,17 +42,25 @@ def test_each_delta_file_is_read_in_order_and_the_newest_bodies_match_the_full_s
             assert md5 == full[name].md5, "20261204 增量导完后的正文应与全量一致:%s" % name
     for name in later:
         assert d1204["added"][name] != full[name].md5, "%s 在 20261208 里更新过正文" % name
-    last = deltas[-1]
+    d1208 = next(d for d in deltas if d["file"] == "scripts-delta-20261208.sql")
     # v1.6.1 增量 20261208:新增 4 条(库级 / 用户级参数覆盖、按分钟按应用的活跃会话、备库侧接收与回放、冻结水位下钻到表);
     # 更新 3 条只改正文(env.top_tables 候选集并入按实际总大小取的一批;env.app_connections、health.replication 只加列)
-    assert last["file"] == "scripts-delta-20261208.sql"
-    assert set(last["added"]) == {
+    assert set(d1208["added"]) == {
         "config.db_role_settings", "diag.asp_app_series", "health.standby_replay", "vacuum.table_freeze_age",
     }
-    assert set(last["changed"]) == later | {"health.replication"}
-    assert set(last["params"]) == set(last["added"]), "更新的 3 条只改正文,不写执行库与参数定义"
-    assert last["params"]["vacuum.table_freeze_age"][0] == ["dbName", "String"], "业务库脚本带路由参数 dbName"
-    for name, md5 in {**last["added"], **last["changed"]}.items():
+    assert set(d1208["changed"]) == later | {"health.replication"}
+    assert set(d1208["params"]) == set(d1208["added"]), "更新的 3 条只改正文,不写执行库与参数定义"
+    assert d1208["params"]["vacuum.table_freeze_age"][0] == ["dbName", "String"], "业务库脚本带路由参数 dbName"
+    for name, md5 in {**d1208["added"], **d1208["changed"]}.items():
+        assert md5 == full[name].md5, "20261208 增量导完后的正文应与全量一致:%s" % name
+    last = deltas[-1]
+    # v1.7.0 增量 20261211:新增 4 条(都在 postgres:按分钟按等待事件 / 按语句的活跃会话、按分钟的语句历史、归档进度),不改旧脚本
+    assert last["file"] == "scripts-delta-20261211.sql"
+    assert set(last["added"]) == {
+        "diag.asp_sql_series", "diag.asp_wait_series", "diag.stmt_hist_series", "health.archive_status",
+    }
+    assert not last["changed"]
+    for name, md5 in last["added"].items():
         assert md5 == full[name].md5, "最新一份增量导完后的正文就是全量里的正文:%s" % name
     d1111 = next(d for d in deltas if d["file"] == "scripts-delta-20261111.sql")
     assert list(d1111["added"]) == ["login.current_db"] and len(d1111["changed"]) == 71

@@ -1,0 +1,24 @@
+# 管控 API:GaussDB 查询租户列表。只读,接口用于在指定实例中查询租户列表,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.18.5「查询租户列表」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/pdb-info)
+name: api.gaussdb.tenant.list
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/pdb-info
+readonly: true
+core: false
+category: 资源与租户
+title: 查询租户列表
+purpose: 定位异常租户及其资源配额、空间和状态,再按租户查配置。
+source: GaussDB-24.7.30.10 API 参考 §4.18.5
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: id, type: STRING, in: body, required: false, description: "租户ID"}
+  - {key: name, type: STRING, in: body, required: false, description: "租户名称"}
+  - {key: offset, type: INTEGER, in: body, required: false, description: "分页符"}
+  - {key: limit, type: INTEGER, in: body, required: false, description: "每页显示的条目数量,取值范围[1, 100],默认10"}
+response:
+  keep: [total_count, pdb_infos]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

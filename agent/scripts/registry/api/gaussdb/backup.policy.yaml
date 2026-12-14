@@ -1,0 +1,21 @@
+# 管控 API:GaussDB 查询自动备份策略。只读,接口用于查询自动备份策略,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.6.2「查询自动备份策略」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/backups/policy)
+name: api.gaussdb.backup.policy
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/backups/policy
+readonly: true
+core: false
+category: 备份
+title: 查询自动备份策略
+purpose: 检查自动备份周期、保留天数和备份窗口,解释预期备份缺失。
+source: GaussDB-24.7.30.10 API 参考 §4.6.2
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: schema_type, type: STRING, in: query, required: false, description: "备份类别,默认值是INSTANCE"}
+response:
+  keep: [backup_policy]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

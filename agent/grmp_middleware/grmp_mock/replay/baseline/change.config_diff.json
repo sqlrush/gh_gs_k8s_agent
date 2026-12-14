@@ -1,0 +1,51 @@
+{
+  "script": "change.config_diff",
+  "database_type": "postgres",
+  "params_used": {
+    "begin_snap": "3",
+    "end_snap": "5"
+  },
+  "columns": [
+    {
+      "name": "param_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "old_val",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "new_val",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "unit",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "context",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "param_name": "autovacuum_vacuum_cost_delay",
+      "old_val": "20",
+      "new_val": "25",
+      "unit": "ms",
+      "context": "sighup"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

@@ -1,0 +1,22 @@
+# 管控 API:TPOPS 查询实例容灾监控实时状态。只读,接口用于查询实例容灾监控实时状态,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.18.4「查询实例容灾监控实时状态」(GET /gaussdb/v3.6/instances/{instance_id}/disaster-recovery/monitor)
+name: api.tpops.dr.monitor
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3.6/instances/{instance_id}/disaster-recovery/monitor
+readonly: true
+core: true
+category: 高可用与容灾
+title: 查询实例容灾监控实时状态
+purpose: 查看容灾链路与同步运行状态,排查复制或容灾异常。
+source: TPOPS-24.7.30.10 API 参考 §4.18.4
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: disaster_type, type: STRING, in: query, description: "容灾类型"}
+  - {key: synchronization_id, type: STRING, in: query, required: false, description: "容灾关系ID,流式双实例容灾关系非必传,流式三实例容灾关系必传"}
+response:
+  keep: [instance_id, status, rpo, rto, rpo_threshold, rto_threshold, switchover_progress, failover_progress]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

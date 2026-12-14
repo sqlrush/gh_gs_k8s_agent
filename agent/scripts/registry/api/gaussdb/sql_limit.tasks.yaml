@@ -1,0 +1,31 @@
+# 管控 API:GaussDB 查询 SQL 限流任务列表。只读,接口用于根据指定条件查询限流任务列表,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.10.3「查询 SQL 限流任务列表」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/limit-task-list)
+name: api.gaussdb.sql_limit.tasks
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/limit-task-list
+readonly: true
+core: false
+category: 性能与慢SQL
+title: 查询 SQL 限流任务列表
+purpose: 响应变慢或请求被拦截时,对照 SQL 限流规则及其作用范围。
+source: GaussDB-24.7.30.10 API 参考 §4.10.3
+description: task_id 在 24.7.30.10 的 URI 参数表标为必选,但路径没有占位、查询表与示例都没有;按选填查询参数登记,联调时核对。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: task_id, type: STRING, in: query, required: false, description: "限流任务 ID,URI 参数表标为必选,位置和必填性需核对"}
+  - {key: task_scope, type: STRING, in: query, required: false, description: "限流任务范围,目前支持SQL和SESSION"}
+  - {key: limit_type, type: STRING, in: query, required: false, description: "限流类型,可选 SQL_ID、SQL_TYPE 或 SESSION_ACTIVE_MAX_COUNT"}
+  - {key: limit_type_value, type: STRING, in: query, required: false, description: "限流类型值,支持模糊匹配"}
+  - {key: task_name, type: STRING, in: query, required: false, description: "限流任务名,支持模糊匹配"}
+  - {key: sql_model, type: STRING, in: query, required: false, description: "SQL模板,支持模糊匹配"}
+  - {key: rule_name, type: STRING, in: query, required: false, description: "规则名"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+response:
+  # keep 里的 limit、offset、total_count 接口目录未列,取自文档响应表
+  keep: [limit_task_list, limit, offset, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

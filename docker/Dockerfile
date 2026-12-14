@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1.7
-# 两个后端镜像出自同一文件:--target runtime / --target kb-import。
+# 三个后端镜像出自同一文件:--target runtime / --target kb-import / --target inspect(巡检,v1.7.0)。
 # 内网不联外:opencode、ripgrep、models.json 都在构建期取好。
 ARG OPENCODE_VERSION=1.18.27
+# 镜像标签(scripts/build-images.sh 对每个目标都传 --build-arg IMAGE_TAG=<TAG>);只有 inspect 段用它
+ARG IMAGE_TAG=dev
 
 # ---------------------------------------------------------------- base
 FROM python:3.12-slim-bookworm AS base
@@ -49,7 +51,7 @@ RUN cd /opt/agent/src && bash install-opencode.sh --dest /opt/agent/config/openc
         --path-as /data/config/opencode/skills \
         --agents-md /opt/agent/config/opencode/AGENTS.md >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; } \
     && grep -E "installed" /tmp/install.log | tail -1 && rm -rf /opt/agent/src /tmp/install.log
-COPY docker/podctl.py docker/toolscope.py docker/modelbroker.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh docker/readonly-env.sh /opt/agent/
+COPY docker/podctl.py docker/inspectrole.py docker/reportsrv.py docker/toolscope.py docker/modelbroker.py docker/statesync.py docker/fdtree.py docker/poolsync.py docker/poolrun.py docker/slotrun.py docker/poolslot.py docker/poolsteward.py docker/poolauth.py docker/netcheck.py docker/credproxy.py docker/clipd.py docker/kbupload.py docker/kbcatalog.py docker/kboutline.py docker/treetar.py docker/statesvc.py docker/opsstats.py docker/remotesync.py docker/kbsync.py docker/syncstatus.py docker/sbxtoken.py docker/fuyao.py docker/entrypoint.sh docker/readonly-env.sh /opt/agent/
 # opencode 插件(v1.5.9):答完后的压缩不再自动续跑。不依赖 npm;路径与 podctl.OPENCODE_PLUGINS 一致,下一行统一归 root、只读
 COPY docker/opencode-plugins/ /opt/agent/opencode-plugins/
 # 权限按镜像统一:构建目录里的文件可能是 0600(编辑器 / sed -i 重写过),槽位 uid 2000+ 读不到就起不来
@@ -92,9 +94,11 @@ RUN pip install --no-cache-dir --only-binary=:all: --target /opt/imgdeps "pillow
 # ---------------------------------------------------------------- runtime:诊断 skill + 知识库查询
 FROM base AS runtime
 USER root
-# 知识库的导入与入库前标准化只属于管理员镜像:runtime 里必须没有,否则模型会引导用户去跑写知识库的命令
+# 知识库的导入与入库前标准化只属于管理员镜像:runtime 里必须没有,否则模型会引导用户去跑写知识库的命令。
+# 巡检编排的技能入口(gaussdb-inspect)只属于巡检镜像(下面 inspect 段从 base 拷回去);common/inspect/ 是公共的,留着
 RUN rm -rf /opt/agent/config/opencode/skills/gaussdb-kb-import \
            /opt/agent/config/opencode/skills/gaussdb-kb-init \
+           /opt/agent/config/opencode/skills/gaussdb-inspect \
     && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "21"
 USER agent
 # image.source 不只是元数据:GHCR 靠它把镜像**关联到仓库**,关联之后镜像继承仓库的访问权限。
@@ -132,3 +136,35 @@ ENV AGENT_ROLE=kb-import
 LABEL org.opencontainers.image.title="gaussdb-agent-kb-import" \
       org.opencontainers.image.source="https://github.com/sqlrush/gh_agent_k8s" \
       org.opencontainers.image.description="opencode + gaussdb-kb + gaussdb-kb-import + gaussdb-kb-init (HEIC/TIFF -> JPEG for image reading; 7zip for CHM docsets; poppler for PDF); kb/ mounted read-write; no GRMP token"
+
+# ---------------------------------------------------------------- inspect:巡检镜像(v1.7.0,设计 §7)
+# 在 runtime 之上多出:巡检编排的技能入口 gaussdb-inspect(common/inspect/ 与 runtime 共用,已在技能目录里)、巡检的根提示词、
+# 对外的过滤层 inspectgw(4097)与落盘守护进程 inspect-archiver(127.0.0.1:4093)。opencode 只听 127.0.0.1(entrypoint 巡检分支)。
+# IMAGE_TAG 由 scripts/build-images.sh 传入,写进每份 report.json 的 agent.image(哪个版本出的结论)。
+FROM runtime AS inspect
+ARG IMAGE_TAG
+USER root
+COPY --from=base /opt/agent/config/opencode/skills/gaussdb-inspect/ /opt/agent/config/opencode/skills/gaussdb-inspect/
+RUN test -f /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py \
+    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "22"
+# 巡检的根提示词:只有一个不反问的 inspector,替换 runtime 那份(仓库里缺这个文件时构建直接失败)
+COPY agent/AGENTS-inspect.md /opt/agent/config/opencode/AGENTS.md
+COPY docker/inspectgw.py docker/inspect_archiver.py /opt/agent/
+COPY docker/inspectlib/ /opt/agent/inspectlib/
+RUN chmod 0644 /opt/agent/config/opencode/AGENTS.md && test -s /opt/agent/config/opencode/AGENTS.md \
+    && chown -R root:root /opt/agent && chmod -R a+rX /opt/agent && chmod -R go-w /opt/agent \
+    && mkdir -p /var/lib/gsdb /nas/inspect && chown agent:agent /var/lib/gsdb /nas/inspect \
+    && python3 -I -c "import sys; sys.path.insert(0, '/opt/agent'); import inspectgw, inspect_archiver; print('巡检组件导入正常')"
+# 插件加载自检:runtime 的入口插件 + inspect-turn.js(inspectrole.EXTRA_PLUGINS),与巡检角色的 opencode 配置同一来源
+RUN --mount=type=bind,source=docker/plugincheck.mjs,target=/tmp/plugincheck.mjs \
+    GSDB_PLUGINS="$(python3 -I -c "import sys; sys.path.insert(0, '/opt/agent'); import podctl, inspectrole; print(' '.join(podctl.OPENCODE_PLUGINS + inspectrole.EXTRA_PLUGINS))")" \
+    BUN_BE_BUN=1 opencode /tmp/plugincheck.mjs
+USER agent
+ENV AGENT_ROLE=inspect INSPECT_IMAGE=gaussdb-agent-inspect:${IMAGE_TAG}
+EXPOSE 4097
+# 落盘守护进程的 /health 同时核对本机 opencode;积压(NAS 写不进、先放本地的份数)也在里面,见《巡检部署说明》
+HEALTHCHECK --interval=15s --timeout=3s --start-period=30s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:4093/health || exit 1
+LABEL org.opencontainers.image.title="gaussdb-agent-inspect" \
+      org.opencontainers.image.source="https://github.com/sqlrush/gh_agent_k8s" \
+      org.opencontainers.image.description="runtime + gaussdb-inspect (read-only inspector, no questions); inspectgw on 4097 in front of opencode on 127.0.0.1; reports to /nas/inspect"

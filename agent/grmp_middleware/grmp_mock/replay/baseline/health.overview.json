@@ -1,0 +1,48 @@
+{
+  "script": "health.overview",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "cache_hit_pct",
+      "type_oid": 1700,
+      "type_name": "numeric",
+      "py_type": "Decimal"
+    },
+    {
+      "name": "numbackends",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "max_conn",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "in_recovery",
+      "type_oid": 16,
+      "type_name": "bool",
+      "py_type": "bool"
+    },
+    {
+      "name": "oldest_xact_s",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    }
+  ],
+  "sample_rows": [
+    {
+      "cache_hit_pct": "99.48",
+      "numbackends": "63",
+      "max_conn": "200",
+      "in_recovery": "f",
+      "oldest_xact_s": "32"
+    }
+  ],
+  "row_count": 1,
+  "error": null
+}

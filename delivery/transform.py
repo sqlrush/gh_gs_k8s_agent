@@ -220,7 +220,7 @@ def publish(target: pathlib.Path, branch: str, out: pathlib.Path, meta: Dict, pr
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="测试仓库 → 交付分支")
     ap.add_argument("--ref", required=True, help="测试仓库的标签或提交,如 agent-v1.4.7")
-    ap.add_argument("--package", required=True, help="diag(诊断技能包)或 kbimport(知识库导入技能包)")
+    ap.add_argument("--package", required=True, help="diag(诊断技能包)、kbimport(知识库导入技能包)或 inspect(巡检技能包)")
     ap.add_argument("--repo", default=str(pathlib.Path(__file__).resolve().parents[1]), help="测试仓库(默认本脚本所在仓库)")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--out", help="只生成到这个目录(不存在或为空)")

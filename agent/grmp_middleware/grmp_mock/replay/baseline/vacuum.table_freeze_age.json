@@ -1,0 +1,128 @@
+{
+  "script": "vacuum.table_freeze_age",
+  "database_type": "appbusiness",
+  "params_used": {
+    "dbName": "coredb",
+    "limit": "500"
+  },
+  "columns": [
+    {
+      "name": "db",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "schema_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "table_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "partition_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "part_level",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "is_partitioned",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "freeze_age",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "max_age",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "table_bytes",
+      "type_oid": 20,
+      "type_name": "int8",
+      "py_type": "int"
+    },
+    {
+      "name": "last_vacuum_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "last_autovacuum_age_s",
+      "type_oid": 701,
+      "type_name": "float8",
+      "py_type": "float"
+    },
+    {
+      "name": "reloptions",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "db": "coredb",
+      "schema_name": "db4ai",
+      "table_name": "snapshot",
+      "partition_name": "",
+      "part_level": "0",
+      "is_partitioned": "0",
+      "freeze_age": "2337",
+      "max_age": "4000000000",
+      "table_bytes": "0",
+      "last_vacuum_age_s": "",
+      "last_autovacuum_age_s": "",
+      "reloptions": "orientation=row,compression=no"
+    },
+    {
+      "db": "coredb",
+      "schema_name": "pg_catalog",
+      "table_name": "gs_column_keys_args",
+      "partition_name": "",
+      "part_level": "0",
+      "is_partitioned": "0",
+      "freeze_age": "2337",
+      "max_age": "4000000000",
+      "table_bytes": "0",
+      "last_vacuum_age_s": "",
+      "last_autovacuum_age_s": "",
+      "reloptions": ""
+    },
+    {
+      "db": "coredb",
+      "schema_name": "pg_catalog",
+      "table_name": "gs_auditing_policy_privileges",
+      "partition_name": "",
+      "part_level": "0",
+      "is_partitioned": "0",
+      "freeze_age": "2337",
+      "max_age": "4000000000",
+      "table_bytes": "0",
+      "last_vacuum_age_s": "",
+      "last_autovacuum_age_s": "",
+      "reloptions": ""
+    }
+  ],
+  "row_count": 142,
+  "error": null
+}

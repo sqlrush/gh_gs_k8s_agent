@@ -1,0 +1,55 @@
+{
+  "script": "config.db_role_settings",
+  "database_type": "postgres",
+  "params_used": {},
+  "columns": [
+    {
+      "name": "db_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "role_name",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    },
+    {
+      "name": "per_db",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "per_role",
+      "type_oid": 23,
+      "type_name": "int4",
+      "py_type": "int"
+    },
+    {
+      "name": "setting",
+      "type_oid": 25,
+      "type_name": "text",
+      "py_type": "str"
+    }
+  ],
+  "sample_rows": [
+    {
+      "db_name": "",
+      "role_name": "app_batch",
+      "per_db": "0",
+      "per_role": "1",
+      "setting": "statement_timeout=30min"
+    },
+    {
+      "db_name": "coredb",
+      "role_name": "",
+      "per_db": "1",
+      "per_role": "0",
+      "setting": "work_mem=16MB"
+    }
+  ],
+  "row_count": 2,
+  "error": null
+}

@@ -338,18 +338,56 @@ def mentioned(text: str, candidates: Iterable[str]) -> List[str]:
     return seen
 
 
+# 键值表维度(检查点 / WAL / 归档、复制 / 备库)里的发现没有对象列可对,按发现代码从发现文字里取它点名的对象(v1.7.0):
+# (发现代码, 取自哪个字段, 正则)。取到的是槽名、备库名、归档节点,取不到照旧写「实例」
+_FINDING_OBJECTS = (
+    (("WAL_SLOT_INACTIVE", "WAL_SLOT_LAG"), "metric", re.compile(r"^复制槽\s+(\S+?)(?:\s+落后)?$")),
+    (("SYNC_COMMIT_NO_STANDBY",), "value", re.compile(r"standby_names=([^，、;；]+)")),
+    (("ARCHIVE_LAG", "ARCHIVE_FORCE_RECYCLE"), "evidence", re.compile(r"归档节点\s*([^\s()（）,，:：]+)")),
+)
+_NOT_NAMES = {"ANY", "FIRST", "未知", "未命名"}
+
+
+EVIDENCE_MAX = 120                # 发现依据的截断长度(处置段另算)
+DISPOSAL_MAX = 300                # 处置段的上限:技能写的处置原文一般百来字,完整保留
+_DISPOSAL = re.compile(r"处置(?:\[[^\]]*\])?\s*[:：]")
+
+
+def evidence_text(evidence: Any) -> str:
+    """发现依据进摘要:处置段(「处置[需人工执行]:…」「处置：…」)完整保留,其余截到 EVIDENCE_MAX(v1.7.0)。
+    健康检查给的处置要能被引用,原来整段截 120 字时长依据会把处置截掉。没有处置段时与原来一样。"""
+    text = " ".join(str(evidence if evidence is not None else "").split())
+    hit = _DISPOSAL.search(text)
+    if not hit:
+        return truncate(text, EVIDENCE_MAX)
+    head = text[:hit.start()].rstrip()
+    return (truncate(head, EVIDENCE_MAX) if head else "") + truncate(text[hit.start():], DISPOSAL_MAX)
+
+
+def finding_objects(f: Mapping[str, Any]) -> List[str]:
+    """按发现代码从发现文字里取它点名的对象;没登记的代码、取不到时为空。"""
+    code = str(f.get("code") or "")
+    for codes, field, pattern in _FINDING_OBJECTS:
+        hit = pattern.search(str(f.get(field) or "")) if code in codes else None
+        if hit:
+            names = re.findall(r"[A-Za-z_][\w.-]*", hit[1]) if field == "value" else [hit[1]]
+            return [n for n in names if n not in _NOT_NAMES]
+    return []
+
+
 def finding_item(f: Mapping[str, Any], scope: Scope, source: str, candidates: Iterable[str] = (),
                  named: Sequence[str] = ()) -> Dict[str, Any]:
     """技能的一条发现 → 条目:指标、数值、阈值照抄;对象取 sql_id 与指标 / 数值里点到的对象,
-    都没有再看依据(evidence)里点到的,仍没有写「实例」。named:调用方已从发现文字里认出的对象(优先)。"""
+    都没有再看依据(evidence)里点到的,仍没有写「实例」。named:调用方已从发现文字里认出的对象(优先);
+    调用方没给时用 finding_objects 按发现代码取(复制槽名、备库名、归档节点)。"""
     metric, value = str(f.get("metric") or f.get("code") or ""), f.get("value")
     cat = str(f.get("dimension") or "")
     candidates = list(candidates)
     objects = [str(f["sql_id"])] if not is_blank(f.get("sql_id")) else []
-    objects += [o for o in named if o not in objects]
+    objects += [o for o in (named or finding_objects(f)) if o not in objects]
     objects += [o for o in mentioned("%s %s" % (metric, value), candidates) if o not in objects]
     objects = objects or mentioned(str(f.get("evidence") or ""), candidates) or [INSTANCE]
-    extra = "（发现 %s，阈值 %s；%s）" % (f.get("code") or "", f.get("threshold") or "", truncate(f.get("evidence"), 120))
+    extra = "（发现 %s，阈值 %s；%s）" % (f.get("code") or "", f.get("threshold") or "", evidence_text(f.get("evidence")))
     return item(source, cat, metric, value, objects, scope, _summary(scope, cat, objects, metric, value, extra),
                 severity=_severity(f.get("severity")))
 
