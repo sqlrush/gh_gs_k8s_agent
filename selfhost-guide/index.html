@@ -222,6 +222,7 @@ svg.dg .ln-sep { fill: none; stroke: #c9d1da; stroke-width: 1; stroke-dasharray:
 <li><a href="#sec-6">六、时段参数对照表</a></li>
 <li><a href="#sec-7">七、配完后的验收清单</a></li>
 <li><a href="#sec-8">八、下一版改进方向</a></li>
+<li><a href="#sec-quick">九、简化版：五条命令</a></li>
 <li><a href="#sec-9">附：依据与代码位置</a></li>
 </ol><details class="toc-figs" open><summary>图目录（5）</summary><ol>
 <li><a href="#fig-1">图 1　自有环境的结构与六个问题的位置</a></li>
@@ -254,6 +255,7 @@ svg.dg .ln-sep { fill: none; stroke: #c9d1da; stroke-width: 1; stroke-dasharray:
 <article class="doc">
 
 <h2 id="sec-1">一、适用范围</h2>
+<div class="callout"><p><strong>只想尽快配好：</strong>直接看文末的<a href="#sec-quick">「九、简化版：五条命令」</a>，五步配完再按第七节验收。</p></div>
 <h3 id="sec-1-1">1.1 适用与不适用</h3>
 <ul>
 <li><strong>适用：自有环境装技能包。</strong>本行在自己搭建的容器（或主机）里安装我方技能包、自行启动 opencode 的环境：
@@ -1212,6 +1214,66 @@ EOF</code></pre></div>
 <li><strong>自检查变量写法：</strong>部署自检除了看 <code>GSDB_SKILLS_DIR</code> 设没设，还核对各目录变量指向的目录在不在、按变量写法能否找到脚本、本机日志是否落在持久目录。</li>
 <li><strong>等待事件精简输出：</strong>等待事件默认先给结论摘要，逐窗口明细按需再取，减少长输出。</li>
 </ul>
+
+<h2 id="sec-quick">九、简化版：五条命令</h2>
+<p>只想尽快配好、细节以后再看，按下面五步做即可。每一步对应正文哪一节写在步骤后面，出了问题再回去看。前三步做一次，第四步每次改完配置都做，第五步在遇到详情编号时用。</p>
+<h3 id="sec-quick-1">① 设目录变量 <span class="nw">（对应 3.1、3.2，修问题 1、6）</span></h3>
+<div class="code"><pre><code># ① 设目录变量（写进启动 opencode 的脚本；目录是示例，按本行实际改）
+export GSDB_SKILLS_DIR=/workspace/.opencode/skills
+export GSDB_ROOTSPEC_HOME=/workspace/rootspec
+export GSDB_KB_DIR=/workspace/kb                 # 没有知识库可不设
+export GSDB_HOME=/data/gsdb/home                 # 持久目录：宿主机目录挂进来，日志、会话都在这里
+mkdir -p &quot;$GSDB_HOME&quot; &amp;&amp; chmod 700 &quot;$GSDB_HOME&quot;</code></pre></div>
+<h3 id="sec-quick-2">② 核对目录 <span class="nw">（对应 3.3）</span></h3>
+<div class="code"><pre><code># ② 核对目录：这三样必须都在（common/ 与 scripts/ 同一层）
+ls -d &quot;$GSDB_SKILLS_DIR/common&quot; &quot;$GSDB_SKILLS_DIR/scripts/registry&quot; &quot;$GSDB_SKILLS_DIR/gaussdb-login&quot;</code></pre></div>
+<p>三行都应原样列出；少哪一个，就按 3.3 把技能包整包重新放一次。</p>
+<h3 id="sec-quick-3">③ 放行变量写法 <span class="nw">（对应 3.4，修问题 1）</span></h3>
+<div class="code"><pre><code># ③ 权限：把第三节「片段 A」的放行规则追加到 opencode 配置的 permission.bash 末尾
+#    OC_CFG 换成本行 opencode 配置文件的实际位置；文件里有 // 注释时这条会报错，请照 3.4 手工加
+OC_CFG=/workspace/opencode.json
+python3 - &quot;$OC_CFG&quot; &lt;&lt;&#x27;EOF&#x27;
+import json, sys
+path = sys.argv[1]
+cfg = json.load(open(path, encoding=&quot;utf-8&quot;))
+perm = cfg.setdefault(&quot;permission&quot;, {})
+bash = perm.get(&quot;bash&quot;)
+bash = {&quot;*&quot;: bash} if isinstance(bash, str) else (bash or {})
+skill = perm.get(&quot;skill&quot;)
+if not isinstance(skill, dict):
+    perm[&quot;skill&quot;] = {&quot;*&quot;: &quot;deny&quot;, &quot;gaussdb-*&quot;: &quot;allow&quot;}
+rules = []
+for base in (&quot;/workspace/.opencode/skills&quot;, &quot;$GSDB_SKILLS_DIR&quot;, &quot;${GSDB_SKILLS_DIR}&quot;):
+    for tail in (&quot;&quot;, &quot; *&quot;):
+        rules.append(&quot;python3 %s/gaussdb-*/scripts/*.py%s&quot; % (base, tail))
+for base in (&quot;$GSDB_SKILLS_DIR&quot;, &quot;${GSDB_SKILLS_DIR}&quot;):
+    for tail in (&quot;&quot;, &quot; *&quot;):
+        rules.append(&#x27;python3 &quot;%s/gaussdb-*/scripts/*.py&quot;%s&#x27; % (base, tail))
+for base in (&quot;/workspace/rootspec&quot;, &quot;$GSDB_ROOTSPEC_HOME&quot;, &quot;${GSDB_ROOTSPEC_HOME}&quot;):
+    for tail in (&quot;&quot;, &quot; *&quot;):
+        rules.append(&quot;python3 %s/search_docs.py%s&quot; % (base, tail))
+for base in (&quot;$GSDB_ROOTSPEC_HOME&quot;, &quot;${GSDB_ROOTSPEC_HOME}&quot;):
+    for tail in (&quot;&quot;, &quot; *&quot;):
+        rules.append(&#x27;python3 &quot;%s/search_docs.py&quot;%s&#x27; % (base, tail))
+for r in rules:                       # 先删后加：保证放行规则排在原有拒绝规则之后
+    bash.pop(r, None); bash[r] = &quot;allow&quot;
+for r in (&quot;*/../../*&quot;, &quot;*/./*&quot;):      # 最后再拒跳出目录（最后命中的那条生效）
+    bash.pop(r, None); bash[r] = &quot;deny&quot;
+perm[&quot;bash&quot;] = bash
+json.dump(cfg, open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;), ensure_ascii=False, indent=2)
+print(&quot;已追加 %d 条放行、2 条拒绝到 %s&quot; % (len(rules), path))
+EOF</code></pre></div>
+<div class="callout warn"><p>这条命令只<strong>追加放行</strong>技能脚本和根规范检索脚本，本行原有的拒绝规则一条不删，<code>python3 -c</code>、<code>bash -c</code>、写 <code>/tmp</code> 照旧被拒（问题 5 的处理方式见 4.5）。命令会改写配置文件，执行前请先备份；配置文件是带注释的 jsonc 时，请照 3.4 的片段 A 手工加。规则的匹配方式以本行实际使用的 opencode 版本为准。</p></div>
+<h3 id="sec-quick-4">④ 重启并自检 <span class="nw">（对应第七节，验证问题 1–4）</span></h3>
+<div class="code"><pre><code># ④ 重启 opencode，新开对话，说「登录 10.20.30.41 库 postgres，然后做一次部署自检」
+#    也可以在已登录的对话里直接跑自检（句柄换成登录时给出的那个）：
+python3 &quot;$GSDB_SKILLS_DIR/gaussdb-login/scripts/selfcheck.py&quot; --session &lt;句柄&gt;</code></pre></div>
+<p>自检逐项给出结论和「找谁」：变量、目录、白名单是否导全、关键脚本能否执行（含执行账号权限）。有 ✗ 的项按提示处理；白名单没对齐的，请中间件团队执行交付包里的 <code>scripts-align.sql</code>。</p>
+<h3 id="sec-quick-5">⑤ 遇到详情编号时 <span class="nw">（对应 4.6、第五节）</span></h3>
+<div class="code"><pre><code># ⑤ 以后再遇到「详情编号 E-xxxxxx」：先在本机日志里找原文和出错时刻
+grep -h &#x27;E-xxxxxx&#x27; &quot;$GSDB_HOME&quot;/logs/grmp-errors.log*
+#    再带着「时刻 + 脚本名 + 实例 IP」请中间件团队查数据库原始报错（脚本名的查法见 4.6）</code></pre></div>
+<p>做完 ①–④ 后，再按第七节的验收清单勾一遍。</p>
 
 <h2 id="sec-9">附：依据与代码位置</h2>
 <p>下表是本文各条结论依据的代码位置（发布标签 <code>agent-v1.7.0</code>；<code>agent-v1.6.2</code> 中相同）。<code>agent/</code> 下的文件在技能包里去掉 <code>agent/</code> 前缀（如 <code>agent/common/config.py</code> 在包里是 <code>common/config.py</code>）；<code>docker/</code>、<code>scripts/check-opencode-permissions.py</code> 只在 K8s 镜像与我方仓库里，技能包不带；<code>docs/delivery/</code> 在技能包里是 <code>whitelist/</code>。</p>
