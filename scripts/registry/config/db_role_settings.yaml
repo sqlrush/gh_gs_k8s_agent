@@ -1,0 +1,39 @@
+# 库级 / 用户级参数覆盖(1.6.1)—— ALTER DATABASE … SET、ALTER ROLE / USER … SET、ALTER ROLE … IN DATABASE … SET
+# 落下的参数默认值,每个参数一行。
+#
+# **为什么要有。** config.settings 读的是 pg_settings,那是**本次取数会话**看到的值:实例级配置,再叠上作用于
+# 取数会话自己(postgres 库、监控账号)的覆盖。别的库、别的用户上的覆盖在 pg_settings 里看不到 —— 有人对业务库
+# ALTER DATABASE … SET enable_nestloop = off、对某个应用账号 ALTER ROLE … SET work_mem 时,同一条 SQL 在那个库 /
+# 那个用户上走的计划、能用的内存都和实例级不同,而参数体检读不到。WDR 快照(snapshot.snap_global_config_settings)
+# 记的也只是实例级参数,变更追溯的参数差异同样看不到这类覆盖。
+#
+# 数据源 pg_db_role_setting(GaussDB 文档:系统表 › 用户和权限管理 › PG_DB_ROLE_SETTING;openGauss 源码里它是
+# 共享系统表,所有库共一份)—— 所以在 postgres 库执行即可,不必切库。setdatabase / setrole 为 0 表示「所有库」/
+# 「所有用户」;setconfig 是 text[],每项是「参数名=值」,这里 unnest 成每个参数一行,参数名与值的拆分在技能侧做
+# (按第一个 = 拆;取值里可能带 =、逗号、引号,在 SQL 里切容易切错)。
+#
+# 用户名用 pg_get_userbyid(setrole),**不 JOIN pg_roles**:GaussDB 文档写明 PG_ROLES 对非管理员只显示本人那一行,
+# 监控账号 JOIN 出来别的用户全是空 —— 空用户名又正好是「所有用户」的意思,会把「只对某个用户」读成「对所有用户」。
+# per_db / per_role(1/0)单独给出,不靠名字是否为空来判断作用范围。库名取 pg_database(共享系统表,无权限限制)。
+#
+# **查不到的(写进技能说明):** 会话里 SET 的值只在那个会话里可见,没有任何视图能从别的会话读到;
+# 函数上 CREATE FUNCTION … SET 的参数(pg_proc.proconfig)按库各存一份,本脚本不读。
+# 生效时机:这些默认值在**新建连接**登录时生效,连接池里已有的连接要重连后才变 —— 判断「计划什么时候变的」要考虑这一点。
+# 优先级(openGauss 源码 guc.h GucSource):会话 SET > 客户端连接参数 > 用户在某库 > 用户 > 库 > 实例级配置。
+#
+# 只读系统表;在 postgres 库(A 兼容)执行,不受 M 兼容写法约束,仍按统一口径:名字列 ::text、标志列 1/0、表达式列写别名。
+# LIMIT 500 只是兜底(正常实例上这类覆盖是个位数到几十条)。
+name: config.db_role_settings
+description: 库级 / 用户级参数覆盖(ALTER DATABASE / ROLE … SET 落下的默认值),每个参数一行
+readonly: true
+sql: |
+  SELECT CASE WHEN s.setdatabase = 0 THEN '' ELSE COALESCE(d.datname::text, '') END AS db_name,
+         CASE WHEN s.setrole = 0 THEN '' ELSE pg_get_userbyid(s.setrole)::text END AS role_name,
+         CASE WHEN s.setdatabase = 0 THEN 0 ELSE 1 END AS per_db,
+         CASE WHEN s.setrole = 0 THEN 0 ELSE 1 END AS per_role,
+         s.cfg AS setting
+    FROM (SELECT setdatabase, setrole, unnest(setconfig) AS cfg
+            FROM pg_db_role_setting) s
+    LEFT JOIN pg_database d ON d.oid = s.setdatabase
+   ORDER BY per_db, per_role, db_name, role_name, setting
+   LIMIT 500;

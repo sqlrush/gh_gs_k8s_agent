@@ -1,0 +1,25 @@
+# 探测目标内核有没有 GaussDB 私有函数(gs_get_explain / gs_get_kernel_info)。
+#
+# 一次往返同时带回 version():「该有而没有」只对 GaussDB 成立(openGauss 从来没有这两个函数,
+# openGauss 5.0.3 / openGauss 7.0.0 实测),调用方(common/kernel_funcs.py)据 version 决定要不要给中文说明。
+# 行形为 item / detail:
+#   item = 'version'                  detail = version() 原文
+#   item = 'func:gs_get_explain'      detail = pg_get_function_arguments(),如 'integer'
+#   item = 'func:gs_get_kernel_info'  detail = ''(无参)
+# 函数不存在时对应行不出现——调用方按缺行判定,不按 detail 判定。
+# 只查 pg_proc + version(),任何版本都能跑,是这组脚本里唯一无条件安全的一条。
+# 拼接一律 concat(…),不用 ||(2026-11-17 现场):本脚本切到业务库执行,业务库可能是 M 兼容模式,那里 || 是逻辑或、
+# 不是字符串拼接,整条报「argument … not type name」。concat 在 A / M 两种兼容模式下都是拼接。守卫:test_registry_m_compat_units.py。
+# M 兼容(v1.5.1,2026-11-20 现场反馈):本脚本切到业务库执行,业务库可能是 M 兼容模式(sql_compatibility='M')。
+#   名字类列(name 类型)进 concat / COALESCE 前先 ::text:M 库按自己的类型推导矩阵处理 name 类型,
+#   health.table_writes 就栽在 COALESCE(name, name) 上;显式转成文字,两种模式结果一致。
+name: explain.kernel_funcs
+database_type: appbusiness
+description: 探测 GaussDB 私有内核函数(gs_get_explain / gs_get_kernel_info)是否存在,并带回 version()
+readonly: true
+sql: |
+  SELECT 'version' AS item, version() AS detail
+  UNION ALL
+  SELECT concat('func:', p.proname::text) AS item, pg_get_function_arguments(p.oid) AS detail
+    FROM pg_proc p
+   WHERE p.proname IN ('gs_get_explain', 'gs_get_kernel_info');

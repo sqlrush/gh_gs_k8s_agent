@@ -1,0 +1,23 @@
+# 管控 API:TPOPS 查询慢 SQL 执行节点。只读,接口用于查询慢SQL执行节点,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.16.2「查询慢 SQL 执行节点」(POST /gaussdb/v3/instances/{instance_id}/slow-sql-execute-node)
+name: api.tpops.slowsql.nodes
+kind: api
+product: tpops
+method: POST
+path: /gaussdb/v3/instances/{instance_id}/slow-sql-execute-node
+readonly: true
+core: false
+category: 性能与慢SQL
+title: 查询慢 SQL 执行节点
+purpose: 定位慢 SQL 数据所在的执行节点,再按节点查慢 SQL。
+source: TPOPS-24.7.30.10 API 参考 §4.16.2
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+fixed:
+  # 本接口只用来查慢 SQL 的执行节点,文档写明慢 SQL 取 slow
+  action: slow
+response:
+  keep: [nodes]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

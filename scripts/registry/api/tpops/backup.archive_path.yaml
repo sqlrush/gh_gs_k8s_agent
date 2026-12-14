@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 查询实例归档日志路径。只读,接口用于查询实例归档日志路径,不支持XBSA实例,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.2.19「查询实例归档日志路径」(GET /gaussdb/v3/instances/{instance_id}/archive-log-path)
+name: api.tpops.backup.archive_path
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/archive-log-path
+readonly: true
+core: false
+category: 备份
+title: 查询实例归档日志路径
+purpose: 查看归档日志所在路径,定位非 XBSA 实例的归档排查入口。
+source: TPOPS-24.7.30.10 API 参考 §4.2.19
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [path]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

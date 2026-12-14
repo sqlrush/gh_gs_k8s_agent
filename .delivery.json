@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "package": "inspect",
+  "version": "inspect-v1.7.0",
+  "source": {
+    "repo": "gh_agent_k8s",
+    "ref": "agent-v1.7.0",
+    "commit": "3f4e245ad13d14f9ea355ae7649ef2676bec6ec2",
+    "date": "2026-12-14T11:43:47+08:00"
+  },
+  "base": null,
+  "files": 880,
+  "digest": "23cffdf70116d4fe67d606ee136597ad04d485dd91d325f0640a458a7d9768a1"
+}

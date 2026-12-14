@@ -1,0 +1,71 @@
+# 时段内按分钟、按应用的活跃会话走势(只读落表的活跃会话采样 gs_asp)。必须在 postgres 库执行(gs_asp 仅存于
+# postgres,见 common/grmp/routing.py)。只读。
+#
+# 为什么要:pg_stat_activity 只有此刻;「历史上会话数怎么走的」「连接风暴是哪个应用、哪一分钟起来的」只能从采样里看。
+# 每分钟每个应用输出三列:
+#   sample_rows    这一分钟里这个应用被采到的会话行数(一个会话在一个采样时刻算一行)
+#   sample_points  这一分钟里的采样时刻数(count(DISTINCT sampleid),**全部样本**算,不受按库过滤影响)
+#   avg_active     平均活跃会话数 = sample_rows ÷ sample_points
+# 采样时刻数按 sampleid 数,不按 sample_time 数:同一次采样里每个会话的 sample_time 是各自拷贝时取的当前时间
+# (openGauss ash.cpp CopyActiveSessInfo),同一时刻的行 sample_time 会差几微秒。ASP 线程自己(application_name
+# 'Asp')每次采样都处于运行态、每个采样时刻至少有它一行,所以有落表样本的分钟,分母就是真实的采样时刻数。
+# 某分钟采到了、但没有任何客户端会话活跃时,输出一行 sample_rows = 0、app_name 为空 —— 用来区分「这一分钟没人干活」
+# 与「这一分钟没有落表样本」(后者整分钟不出现)。
+#
+# **只能看到活跃会话,空闲连接的历史内核不留。** ASP 只采 running / idle in transaction / fastpath / disabled 等
+# 状态的会话,state = idle 的连接不采(openGauss ash.cpp IsValidEntry)。所以这里回答「活跃会话怎么走」,
+# 回答不了「连接总数怎么走」;空闲连接多不多只有此刻的 env.app_connections / 健康检查的连接维度能看。
+#
+# 内核后台线程(client_port 为空:Asp、JobScheduler、WDRSnapshot、workload 等,口径同 health.long_xact)不计入
+# 应用行,只计入采样时刻数。按库过滤用 databaseid(gs_asp 的 oid 列)对 pg_database;库名参数给空串表示不限库。
+# 「'{{x}}' IS NULL OR '{{x}}' = ''」两个条件都要:A 兼容库里空串就是 NULL(写法同 procinfo.proc_def)。
+#
+# 缺口同 lockwait.hist_status:ASP 先在内存里攒样本、写满才每 asp_flush_rate 个落 1 个进 gs_asp,最近还没落表的
+# 那段(通常是最近几个小时)看不到;只能回看 asp_retention_days 天;粒度约 asp_sample_interval × asp_flush_rate 秒
+# (默认 1 × 10,每分钟约 6 个采样时刻)。生产环境禁止查询 ASP 的内存视图,本脚本只读落表的 gs_asp。
+# 起止时间、时区口径(数据库所在时区)与 LIMIT 写法照 lockwait.hist_*。按分钟升序输出,行数到了 LIMIT 说明被截断,
+# 调用方(gaussdb-health 的时段体检)据此提示缩短时段。
+name: diag.asp_app_series
+description: 时段内按分钟、按应用的活跃会话走势(只读落表的活跃会话采样 gs_asp):样本行数、采样时刻数、平均活跃会话
+readonly: true
+sql: |
+  WITH s AS (
+    SELECT a.sampleid, a.sample_time, a.databaseid, a.client_port,
+           COALESCE(a.application_name, '') AS app_name
+      FROM gs_asp a
+     WHERE a.sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+       AND a.sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+  ), m AS (
+    SELECT date_trunc('minute', s.sample_time) AS minute_ts, count(DISTINCT s.sampleid) AS points
+      FROM s
+     GROUP BY date_trunc('minute', s.sample_time)
+  ), g AS (
+    SELECT date_trunc('minute', s.sample_time) AS minute_ts, s.app_name, count(*) AS cnt
+      FROM s
+     WHERE s.client_port IS NOT NULL
+       AND ('{{datname}}' IS NULL OR '{{datname}}' = ''
+            OR s.databaseid = (SELECT d.oid FROM pg_database d WHERE d.datname = '{{datname}}'))
+     GROUP BY date_trunc('minute', s.sample_time), s.app_name
+  )
+  SELECT to_char(m.minute_ts, 'YYYY-MM-DD HH24:MI:SS') AS minute_ts,
+         COALESCE(g.app_name, '') AS app_name,
+         COALESCE(g.cnt, 0) AS sample_rows,
+         m.points AS sample_points,
+         round(COALESCE(g.cnt, 0) * 1.0 / m.points, 2) AS avg_active
+    FROM m
+    LEFT JOIN g ON g.minute_ts = m.minute_ts
+   ORDER BY m.minute_ts, COALESCE(g.cnt, 0) DESC, COALESCE(g.app_name, '')
+   LIMIT {{limit}};
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: datname
+    type: String
+    description: 只看这个库的会话;空串表示不限库
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限

@@ -1,0 +1,21 @@
+# 同一归一化编号可对应不同的绑定值、数据库和搜索路径。保留最近几次有计划的执行，
+# 让文本入口核对同一行的原文、目标库和数值；按编号的入口仍取最近一条。
+name: explain.plan_from_history
+description: 按 unique_query_id 从 SQL 历史里取最近一次真实执行计划(含执行时间、耗时、返回行数)
+readonly: true
+sql: |
+  SELECT db_name::text, schema_name, query,
+         to_char(start_time, 'YYYY-MM-DD HH24:MI:SS.US') AS start_time,
+         round(db_time / 1000.0, 1) AS db_time_ms,
+         round(extract(epoch FROM (finish_time - start_time))::numeric * 1000, 3) AS elapsed_ms,
+         n_returned_rows, n_tuples_returned, n_tuples_fetched,
+         query_plan
+    FROM dbe_perf.statement_history
+   WHERE unique_query_id = {{sid}}
+     AND length(query_plan) > 0
+   ORDER BY start_time DESC
+   LIMIT 8;
+params:
+  - key: sid
+    type: INTEGER
+    description: unique_query_id(整数,可能为负)

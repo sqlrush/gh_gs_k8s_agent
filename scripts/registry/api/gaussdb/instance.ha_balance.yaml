@@ -1,0 +1,20 @@
+# 管控 API:GaussDB 查询实例主备平衡状态。只读,接口用于查询实例是否发生过主备切换而导致主机负载不均衡,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.3.13「查询实例主备平衡状态」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/balance)
+name: api.gaussdb.instance.ha_balance
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/balance
+readonly: true
+core: true
+category: 高可用与容灾
+title: 查询实例主备平衡状态
+purpose: 确认实例是否因主备切换失衡,为切换后单机负载偏高提供线索。
+source: GaussDB-24.7.30.10 API 参考 §4.3.13
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [balanced]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

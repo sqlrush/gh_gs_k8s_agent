@@ -1,0 +1,42 @@
+# 时段锁回溯(只读落表的 gs_asp)的前提:ASP 是否开启、采样与落表间隔、保留天数,时段内落表样本数,
+# 以及 gs_asp 里样本从哪到哪。
+#
+# **为什么只读 gs_asp(2026-12-01 v1.5.5)。** 现场转来的厂商说明:查询 ASP 的内存对象(dbe_perf.local_active_session、
+# get_local_active_session、get_datanode_active_session、global_active_session)概率触发死循环、内存耗尽、
+# 主备倒换,生产环境禁止查询;落表的 gs_asp 允许查。原先的 lockwait.asp_* 三条(两处一起读)已删,
+# 这一组**用新名字**:还登记着旧版本(会查内存视图)的环境不会被误调。
+#
+# **缺口要如实说。** ASP 先把样本放在内存里(最多 asp_sample_num 个),**内存写满才**把其中每 asp_flush_rate 个
+# 落 1 个进 gs_asp。所以 gs_asp 里最新的样本(table_last)之后那一段 —— 通常是最近几个小时 —— 还在内存里,
+# 本组脚本看不到;table_first 之前的过了保留期(asp_retention_days 天)已清理。粒度约
+# asp_sample_interval × asp_flush_rate 秒(默认 1 × 10)。lockwait 的回看据 table_first / table_last 写明
+# 时段里哪一段看不到,并附限制说明(common/limits.py 的 asp_recent_gap)。
+name: lockwait.hist_status
+description: 时段锁回溯的前提(只读落表的 gs_asp):ASP 开关、采样/落表参数、保留天数,时段内落表样本数,gs_asp 样本覆盖的起止
+readonly: true
+sql: |
+  WITH r AS (
+    SELECT min(sample_time) AS lo, max(sample_time) AS hi FROM gs_asp
+  )
+  SELECT name AS item, setting AS value
+    FROM pg_settings
+   WHERE name IN ('enable_asp', 'asp_sample_interval', 'asp_flush_rate', 'asp_retention_days',
+                  'asp_flush_mode', 'asp_sample_num')
+  UNION ALL
+  SELECT 'samples_in_window', CAST(count(*) AS text)
+    FROM gs_asp
+   WHERE sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+     AND sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+  UNION ALL
+  SELECT 'table_first', COALESCE(to_char(r.lo, 'YYYY-MM-DD HH24:MI:SS'), '') FROM r
+  UNION ALL
+  SELECT 'table_last', COALESCE(to_char(r.hi, 'YYYY-MM-DD HH24:MI:SS'), '') FROM r
+  UNION ALL
+  SELECT 'now', to_char(now(), 'YYYY-MM-DD HH24:MI:SS');
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss

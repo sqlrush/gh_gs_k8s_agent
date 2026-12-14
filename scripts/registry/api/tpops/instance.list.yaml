@@ -1,0 +1,25 @@
+# 管控 API:TPOPS 查询数据库实例列表/查询实例详情(推荐)。只读,接口用于查询数据库实例列表/查询实例详情,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.11.9「查询数据库实例列表/查询实例详情(推荐)」(GET /gaussdb/v3.2/instances)
+name: api.tpops.instance.list
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3.2/instances
+readonly: true
+core: true
+category: 实例与节点
+title: 查询数据库实例列表/查询实例详情(推荐)
+purpose: 查找实例、部署形态及节点信息,定位后续会话和监控查询的对象。
+source: TPOPS-24.7.30.10 API 参考 §4.11.9
+params:
+  - {key: id, type: STRING, in: query, required: false, description: "实例ID"}
+  - {key: name, type: STRING, in: query, required: false, description: "实例名称"}
+  - {key: type, type: STRING, in: query, required: false, description: "按照实例类型查询"}
+  - {key: datastore_type, type: STRING, in: query, required: false, description: "数据库类型,区分大小写"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+response:
+  keep: [total_count, instances]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

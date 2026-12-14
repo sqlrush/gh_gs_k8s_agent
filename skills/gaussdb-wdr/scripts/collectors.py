@@ -1,0 +1,752 @@
+"""The 7 read-only WDR snapshot-delta collectors + the Collect orchestrator.
+
+Port of internal/probe/wdr/{loadprofile,dbstat,topsql,waits,checkpoint,cache,
+fileio,wdr}.go. Snapshot ids / top-N are validated ints inlined into the SQL
+exactly as the Go version did (fmt.Sprintf %d). Collectors never raise: on query
+failure they return degraded(dim, reason).
+"""
+from __future__ import annotations
+
+if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入口后退出(见 notentry.py)
+    import notentry
+    raise SystemExit(notentry.refuse(__file__))
+
+from model import (
+    DIM_CACHE, DIM_CHECKPOINT, DIM_DBSTAT, DIM_FILEIO, DIM_LOADPROFILE,
+    DIM_TOPSQL, DIM_WAITS, DIM_WRITES, DimResult, Evidence, Finding, NativeInfo, Options, Severity,
+    Window, degraded, worst,
+)
+from native import WindowUnavailable, generate_native, load_window
+from util import f2, i64, mib, summarize_err, trunc
+import wdr_degrade  # noqa: E402  —— 采集器兜底与「无法查询的部分」合并(2026-12-01 v1.5.5)
+import wdr_lowcpu  # noqa: E402  —— 榜首 CPU 极低时按数据 IO 分流:读盘 / 阻塞睡眠 / 待定(2026-12-08 v1.6.1)
+import wdr_culprit  # noqa: E402  —— DB time 元凶和上一窗口比,看上升来自谁(2026-12-09,试跑发现)
+import wdr_newsql  # noqa: E402  —— 窗口内新出现的语句按起点为零计入排行(2026-12-09,试跑发现)
+import wdr_timemodel  # noqa: E402  —— 时间模型各项与上一窗口比(2026-12-09,试跑发现)
+# Top SQL 的展示与取舍小函数(2026-12-01 v1.5.5 拆出)。这里原样导出:老调用方与测试按 collectors.X 取
+from wdr_topsql import (  # noqa: E402,F401
+    NO_TEXT, SQL_BRIEF, SQL_TEXT_MAX, _archive_texts, _champion_line, _champions, _clip_sql, _empty_headline,
+    _entry_cut, _off_list, _sql_brief, _strip_lead_comments, _topsql_footer, _topsql_notes, _with_text,
+    add_coverage, collect_ranking_plans, cpu_share_text, query_cell, screen_options, statement_rows, table_row,
+)
+
+import common  # resolved on sys.path by the entry script
+
+import pathlib
+import sys
+
+_HERE = pathlib.Path(__file__).resolve()
+
+for parent in _HERE.parents:
+    if (parent / "common" / "sql.py").exists():
+        sys.path.insert(0, str(parent))
+        break
+
+# SQL 已迁到 scripts/registry/wdr/ —— 两条路径共用同一份定义
+# 取数失败只认这一个类型。换一种数据库访问方式时，改的是访问模块，
+# 不是这里 —— 详见 common/grmp/errors.py。
+from common import access  # noqa: E402
+from common import syssql  # noqa: E402
+# 协议回来的值全是字符串,NULL 是空串而不是 None —— 累计计数器的增量**不能**
+# 把取数失败悄悄当成 0,那会把「没取到」伪装成「恰好为零」。
+from common.grmp.values import as_int, is_null  # noqa: E402
+# 跨维度收尾两步(2026-12-09 拆出,内容不变)。原样导出:测试按 collectors.X 取、也按这个名字打桩
+from wdr_crossdim import _DB_TIME_SANITY_FACTOR, _attribute_spill, _check_consistency  # noqa: E402,F401
+
+
+
+def _i(x) -> int:
+    return 0 if x is None else int(x)
+
+
+# --- 窗口内的真实 DB time ----------------------------------------------------
+#
+# **为什么不再用 wdr.load_profile(2026-10-17 修):** 那条脚本把 DB time 算成
+# snap_summary_statement 里「两端都在的 sql_id」的耗时增量之和:
+#
+#     FROM e JOIN b USING (sid)     -- 内连接
+#
+# 语句快照是滚动集合，端点内连接会漏掉新出现和已老化的语句。
+# DB_TIME 和 CPU_TIME 取实例级累计量。缺端点或累计计数倒退时，该窗口不可作差。
+_DB_TIME = "DB_TIME"
+_CPU_TIME = "CPU_TIME"
+
+
+def window_db_time(runner, opt: Options) -> tuple:
+    """窗口内 (DB time 微秒, CPU time 微秒, 不可用原因)。原因非空时前两个值无意义。"""
+    try:
+        rows = runner.run("waitevent.instance_time", {"b": int(opt.begin), "e": int(opt.end)})
+    except access.QueryError as exc:
+        return 0, 0, summarize_err(exc)
+    parsed = {}
+    for r in rows:
+        name = str(r.get("stat_name") or "")
+        if name not in (_DB_TIME, _CPU_TIME):
+            continue
+        raw = r.get("delta_us")
+        if is_null(raw):
+            return 0, 0, "%s 的增量是空值 —— 累计计数器的增量不该有空值,不能当 0 处理" % name
+        parsed[name] = as_int(raw)
+    missing = [k for k in (_DB_TIME, _CPU_TIME) if k not in parsed]
+    if missing:
+        return 0, 0, "waitevent.instance_time 没返回 %s" % "、".join(missing)
+    if any(v < 0 for v in parsed.values()):
+        return 0, 0, "窗口内累计计数倒退，数据库总耗时无法计算。需核对实例重启或统计重置记录。"
+    return parsed[_DB_TIME], parsed[_CPU_TIME], ""
+
+
+# --- Load Profile ------------------------------------------------------------
+
+def collect_loadprofile(runner, opt: Options) -> DimResult:
+    b, e = int(opt.begin), int(opt.end)
+    db_time_us, cpu_time_us, why = window_db_time(runner, opt)
+    if why:
+        return degraded(DIM_LOADPROFILE, why)
+    # Top SQL 的「占 DB time%」要拿这个真实值做分母,存一份给它用
+    opt.db_time_us, opt.cpu_time_us = db_time_us, cpu_time_us
+    # 时间模型各项与上一窗口比(表后一行 + 解析/计划发现);Top SQL 判断 DB time 上升来自谁也要用
+    opt.time_model = wdr_degrade.safe_step("时间模型", lambda: wdr_timemodel.collect(runner, opt), None)
+    try:
+        rows = runner.run("wdr.db_summary", {"b": b, "e": e})
+    except access.QueryError as exc:
+        return degraded(DIM_LOADPROFILE, summarize_err(exc))
+    commits, blks_read, blks_hit = (_i(rows[0]["xact_commit"]),
+                                _i(rows[0]["blks_read"]),
+                                _i(rows[0]["blks_hit"]))
+
+    cpu_pct = 100.0 * cpu_time_us / db_time_us if db_time_us > 0 else 0.0
+
+    # **平均并发活跃会话 = DB time ÷ 窗口墙钟。** 光看「DB time 23517 秒」没人判断得出
+    # 这是轻还是重;除以窗口长度就直观了:22 分钟窗口里 23517 秒 ≈ 17.8 个会话一直在忙。
+    # 这是个派生量,不设阈值(不知道对端有几个核),但必须摆出来让人能自己判。
+    window_s = int(getattr(opt, "window_s", 0) or 0)
+    avg_sessions = (db_time_us / 1e6 / window_s) if window_s > 0 else 0.0
+
+    # **表头字面量必须留在 DimResult(headers=[...]) 这个位置上,新列只能往后追加。**
+    # 大盘按列名取值,而 tests/test_frontend_contract_units.py 的守卫是从源码里正则抓
+    # `headers=[...]` 这个关键字参数来核对列名的。第一版把表头改成了变量再 insert 到中间,
+    # 守卫当场报「采集代码的表头里没有 DB time / CPU占DBtime」—— 那正是它该报的:
+    # 列名一旦从源码里看不见,页面读不到哪一列就只能等上线才发现。
+    # 往后追加还顺带避免列位移,已经在读这几列的消费方不受影响。
+    d = DimResult(dimension=DIM_LOADPROFILE, available=True,
+                  headers=["DB time(s)", "CPU time(s)", "CPU占DBtime%", "commits", "物理读(块)", "逻辑读(块)"],
+                  rows=[[f2(db_time_us / 1e6), f2(cpu_time_us / 1e6), f2(cpu_pct),
+                         i64(commits), i64(blks_read), i64(blks_hit)]])
+    if avg_sessions > 0:
+        d.headers.append("平均并发活跃会话")
+        d.rows[0].append(f2(avg_sessions))
+
+    th = opt.thresholds
+    d.findings.extend(_wait_heavy(db_time_us, cpu_time_us, cpu_pct, th))
+    d.headline = (f"DB time {db_time_us / 1e6:.1f}s（其中 CPU {cpu_time_us / 1e6:.1f}s="
+                  f"{cpu_pct:.0f}%，余为等待/锁/IO/睡眠）"
+                  + (f"、平均并发活跃会话 {avg_sessions:.1f}" if avg_sessions > 0 else "")
+                  + f"、commits {commits}、物理读 {blks_read} 块、逻辑读 {blks_hit} 块")
+    return wdr_timemodel.annotate(d, opt.time_model, th)
+
+
+def _wait_heavy(db_time_us: int, cpu_time_us: int, cpu_pct: float, th) -> list:
+    """**CPU 占比很低 = 这个窗口的时间主要花在等待上,不是在干活。**
+
+    这条发现存在的理由:本维度原来一条判定都没有,于是永远是 🟢健康 —— 2026-10-17 实测里
+    DB time 23517 秒、CPU 只占 14.9%、锁等待 15371 秒,维度照样显示「健康」,
+    而读报告的人会据此以为负载正常。(2026-12-09 从 collect_loadprofile 拆出,内容不变)
+    """
+    if db_time_us <= 0 or cpu_pct >= th.cpu_share_notice:
+        return []
+    return [Finding(
+        DIM_LOADPROFILE, "WDR_DBTIME_WAIT_HEAVY", Severity.NOTICE,
+        "CPU 占 DB time",
+        f"{cpu_pct:.1f}%", f"<{th.cpu_share_notice:.0f}%",
+        f"snap_global_instance_time：DB time {db_time_us / 1e6:.0f}s、"
+        f"CPU {cpu_time_us / 1e6:.0f}s —— 时间主要花在等待(锁/IO/睡眠),"
+        "真凶看等待事件维度,不是 CPU 不够")]
+
+
+# --- Database Stat -----------------------------------------------------------
+
+# 死锁证据的措辞。**次数是硬数据,「哪几条语句成环」不是** ——
+# WDR 快照里只有一个计数器,没有任何关于环的信息。而 methodology 的归因表
+# 让模型去 Top SQL 里挑「cpu≈0 的同表 DML」当死锁对,那是**推断**:
+# 2026-10-17 压测那次推对了,只因为故障演练只让 fl.acct 上的 UPDATE 互相打架、
+# 候选只有一条;日志里实际还有**三方环**(id=20 → 21 → 22),按 Top SQL 推只会
+# 得出「两条 UPDATE 在抢」。真实生产库上几十个 DML 混着跑,这种推断很不可靠 ——
+# 而输出看起来和推对时一模一样。
+#
+# 所以证据里把边界讲死,并给出唯一权威来源的**精确去处**:数据库日志。
+# 本工具读不到日志(pg_read_file 要 initial account,实测被拒),但能告诉用户去哪看、
+# 看什么 —— 那比给一个看起来有根据的猜测有用得多。
+# 2026-12-01 v1.5.5(噪音报告 N7):这段证据会原样进用户看的报告,原来用第三人称写给模型(「请用户把那几段贴过来」、
+# 「若要反推…必须标明」)。改成直接对读报告的人说;给模型的交代只留在 followup.py 的「给智能体的下一步」区块里。
+# 「贴过来」与解析入口 --deadlock-log 要留着(tests/test_lockwait_deadlocklog_units.py 钉住:报死锁次数处都要点名入口)。
+_DEADLOCK_EV = (
+    "snap_summary_stat_database.deadlocks —— **这个数字是硬数据，但「哪几条语句成环」"
+    "WDR 里没有**：快照只有一个计数器，没有环的任何信息。"
+    "要确定具体的死锁对（环上几个会话、各自持有/等待什么锁、完整语句、谁被选为牺牲者），"
+    "唯一权威来源是**数据库日志**：在 `$PGDATA/pg_log/` 下按本窗口的时间段 "
+    "grep `deadlock detected`，紧随其后的 DETAIL 段就是完整的环。"
+    "本工具读不到日志文件（需 initial account 权限）——把那几段（连同后面的 DETAIL 几行）贴过来，"
+    "`gaussdb-lockwait --deadlock-log -` 能逐个解析出环、各自的语句与牺牲者，按模式归类并给出改法。"
+    "从 Top SQL 反推出的语句只是**候选、不是证据** —— "
+    "实测过三方环被反推成「两条语句在抢」的情形。")
+
+def collect_dbstat(runner, opt: Options) -> DimResult:
+    b, e = int(opt.begin), int(opt.end)
+    try:
+        rows = runner.run("wdr.db_stat", {"b": b, "e": e})
+    except access.QueryError as exc:
+        return degraded(DIM_DBSTAT, summarize_err(exc))
+    commits, rollbacks, deadlocks, temp_bytes, blks_hit, blks_read = (
+        _i(rows[0][k]) for k in ("xact_commit", "xact_rollback", "deadlocks",
+                                 "temp_bytes", "blks_hit", "blks_read"))
+
+    total = commits + rollbacks
+    rb_pct = 100.0 * rollbacks / total if total > 0 else 0.0
+    cache_hit = 100.0 * blks_hit / (blks_hit + blks_read) if blks_hit + blks_read > 0 else 100.0
+
+    th = opt.thresholds
+    opt.temp_bytes = temp_bytes      # 收尾时把溢出归到语句上(_attribute_spill)
+    d = DimResult(dimension=DIM_DBSTAT, available=True,
+                  headers=["commits", "rollbacks", "回滚率%", "死锁", "临时溢出", "cache_hit%"],
+                  rows=[[i64(commits), i64(rollbacks), f2(rb_pct), i64(deadlocks),
+                         mib(temp_bytes), f2(cache_hit)]])
+    if total >= th.rollback_floor:
+        if rb_pct > th.rollback_pct_warn:
+            d.findings.append(Finding(DIM_DBSTAT, "WDR_ROLLBACK_RATIO", Severity.WARN,
+                                      "回滚率", f2(rb_pct) + "%", f">{th.rollback_pct_warn:.0f}%",
+                                      "snap_summary_stat_database xact_commit/rollback"))
+        elif rb_pct > th.rollback_pct_notice:
+            d.findings.append(Finding(DIM_DBSTAT, "WDR_ROLLBACK_RATIO", Severity.NOTICE,
+                                      "回滚率", f2(rb_pct) + "%", f">{th.rollback_pct_notice:.0f}%",
+                                      "snap_summary_stat_database xact_commit/rollback"))
+    if deadlocks >= th.deadlock_warn:
+        d.findings.append(Finding(DIM_DBSTAT, "WDR_DEADLOCK", Severity.WARN, "死锁数",
+                                  i64(deadlocks), f"≥{th.deadlock_warn}", _DEADLOCK_EV))
+    elif deadlocks >= th.deadlock_notice:
+        d.findings.append(Finding(DIM_DBSTAT, "WDR_DEADLOCK", Severity.NOTICE, "死锁数",
+                                  i64(deadlocks), f"≥{th.deadlock_notice}", _DEADLOCK_EV))
+    if temp_bytes > th.temp_spill_warn:
+        d.findings.append(Finding(DIM_DBSTAT, "WDR_TEMP_SPILL", Severity.WARN, "临时文件溢出",
+                                  mib(temp_bytes), ">" + mib(th.temp_spill_warn),
+                                  "snap_summary_stat_database.temp_bytes"))
+    elif temp_bytes > th.temp_spill_notice:
+        d.findings.append(Finding(DIM_DBSTAT, "WDR_TEMP_SPILL", Severity.NOTICE, "临时文件溢出",
+                                  mib(temp_bytes), ">" + mib(th.temp_spill_notice),
+                                  "snap_summary_stat_database.temp_bytes"))
+    if cache_hit < th.cache_hit_warn:
+        d.findings.append(Finding(DIM_DBSTAT, "WDR_BUFFER_HIT_LOW", Severity.WARN, "缓存命中率",
+                                  f2(cache_hit) + "%", f"<{th.cache_hit_warn:.0f}%",
+                                  "snap_summary_stat_database blks_hit/read"))
+    elif cache_hit < th.cache_hit_notice:
+        d.findings.append(Finding(DIM_DBSTAT, "WDR_BUFFER_HIT_LOW", Severity.NOTICE, "缓存命中率",
+                                  f2(cache_hit) + "%", f"<{th.cache_hit_notice:.0f}%",
+                                  "snap_summary_stat_database blks_hit/read"))
+    d.headline = (f"commit {commits} / rollback {rollbacks}（回滚率 {rb_pct:.1f}%）、"
+                  f"死锁 {deadlocks}、临时溢出 {mib(temp_bytes)}、命中率 {cache_hit:.1f}%")
+    return d
+
+
+# 「在真干活」最多报几条 —— 一张榜刷出十条发现会把重点冲淡。
+CPU_HEAVY_MAX = 2
+# 各维度元凶从这么宽的一批里找,显示仍是前 top 条。2026-10-18 测试:落盘 4483.7MB(占语句级落盘 87%)
+# 的那条只跑了 259 秒,不在按耗时排的前 10 名里 —— 元凶只在前 10 名里找,报告把溢出归错了语句。
+CHAMPION_WIDTH = 200
+
+
+# --- Top SQL -----------------------------------------------------------------
+# 正文显示、补空正文、入榜门槛、各维度元凶、表后那一行这些小函数在 wdr_topsql.py(2026-12-01 v1.5.5 拆出)。
+
+def _fetch_topsql(runner, b: int, e: int, width: int):
+    rows = runner.run("wdr.top_sql", {"b": b, "e": e, "top": width})
+    return statement_rows(rows)
+
+
+def _top_selection(opt, measured, wide, lookup, width, has_gaps):
+    db_time_us = int(getattr(opt, "db_time_us", 0) or 0)
+    min_pct = float(getattr(opt.thresholds, "top_sql_min_dbtime_pct", 0) or 0)
+    items, cut_ids = _entry_cut(wide[:int(opt.top)], db_time_us, min_pct)
+    items = [_with_text(it, lookup) for it in items]
+    shown = {it[0] for it in items}
+    champs = _champions(wide)
+    opt.stmt_spill_kb = sum(it[5] for it in measured if it[5] is not None)
+    opt.stmt_rows_capped = has_gaps or not measured or len(measured) >= width or any(it[5] is None for it in measured)
+    by_spill = champs["溢出"]
+    opt.spill_champ = (by_spill[0], by_spill[5], by_spill[0] in shown) if by_spill and by_spill[5] > 0 else ()
+    off = [(_with_text(it, lookup), labels) for it, labels in _off_list(champs, shown)] if items else []
+    _archive_texts(opt, items + [it for it, _ in off])
+    # 门槛截掉、又没作为榜外元凶列出的,表后逐条列 sql_id 与耗时(2026-12-09,试跑发现:原来只给条数)
+    off_ids = {it[0] for it, _ in off}
+    cut = [it for it in wide[:int(opt.top)] if it[0] in set(cut_ids) - off_ids]
+    return db_time_us, min_pct, items, champs, off, cut
+
+
+def _unmeasured_us(gaps: dict, width: int):
+    """仍缺完整窗口耗时的语句末端累计之和:它们在窗口内的量不超过这个数。缺口取数截断或有末端值缺测时 None。"""
+    ends = [g.get("end_elapsed_us") for g in gaps.values()]
+    return None if len(ends) >= width or any(v is None for v in ends) else sum(ends)
+
+
+def collect_topsql(runner, opt: Options) -> DimResult:
+    width, b, e = max(int(opt.top), CHAMPION_WIDTH), int(opt.begin), int(opt.end)
+    try:
+        fetched, gaps = _fetch_topsql(runner, b, e, width)
+    except access.QueryError as exc:
+        opt.stmt_rows_capped = True
+        return degraded(DIM_TOPSQL, summarize_err(exc))
+    measured = [it for it in fetched if it[3] is not None]
+    capped = len(measured) >= width                  # 实测差额那一段取满了:榜外可能还有
+    fresh = wdr_degrade.safe_step("窗口内新出现的语句", lambda: wdr_newsql.zero_start(
+        runner, b, e, {it[0] for it in measured}, gaps), None) or wdr_newsql.Fresh(rest=gaps)
+    gaps, measured = dict(fresh.rest), wdr_newsql.merge(measured, fresh)
+    lookup = syssql.full_text_lookup(runner)
+    screening = syssql.screen(measured, sql_id=lambda it: it[0], text=lambda it: it[1],
+                              full_text=lookup, seconds=lambda it: it[3] / 1e6, cache=syssql.verdict_cache(),
+                              **screen_options(opt))
+    wide = screening.kept
+    incomplete = syssql.screen((it for it in fetched if it[0] in gaps), sql_id=lambda it: it[0],
+                               text=lambda it: it[1], full_text=lookup, cache=syssql.verdict_cache())
+    visible_gaps = [gaps[it[0]] for it in incomplete.kept]
+    db_time_us, min_pct, items, champs, off, cut = _top_selection(opt, measured, wide, lookup, width, bool(gaps))
+    total_elapsed = db_time_us if db_time_us > 0 else sum(it[3] for it in items)
+    pct_header = "占DB time%" if db_time_us > 0 else "占本榜合计%"
+    d = DimResult(dimension=DIM_TOPSQL, available=True,
+                  headers=["sql_id", "calls", "elapsed_s", "cpu_s", "spill_MB", "物理读(块)", pct_header, "query"])
+    footer = _topsql_footer(screening, cut, min_pct, db_time_us, int(opt.top))
+    d.footer = "\n".join(x for x in (footer, fresh.note) if x)
+    d.notes = dict(_topsql_notes(screening, cut, min_pct, db_time_us), **wdr_newsql.notes(fresh))
+    add_coverage(d, visible_gaps, any(any(value is None for value in it[2:]) for it in wide))
+    if not items:
+        return _empty_topsql(d, screening, wide, visible_gaps, gaps, measured, db_time_us, min_pct, opt)
+    verdict = wdr_degrade.safe_step("DB time 上升的来源", lambda: wdr_culprit.judge(
+        runner, opt, wide, width, capped, _unmeasured_us(gaps, width), fresh.ids), None)
+    return _ranked_topsql(d, runner, opt, items, wide, champs, off, total_elapsed, db_time_us, fresh, verdict)
+
+
+def _empty_topsql(d, screening, wide, visible_gaps, gaps, measured, db_time_us, min_pct, opt) -> DimResult:
+    """表里一条都没有:只有归属待核的候选 / 只有缺完整窗口耗时的 / 没有够门槛的,三种说法不混。"""
+    if not wide and screening.unresolved_rows:
+        d.headline = "本次未取得可确认归属的业务排名。以下语句仅列为候选。"
+        d.headers = ["sql_id", "归属", "query"]
+        d.rows = [[it[0], "归属未定", query_cell(it[1])] for it in screening.unresolved_rows[:int(opt.top)]]
+        d.notes["ranking_sql_ids"] = []
+    elif not wide and (visible_gaps or (gaps and not measured)):
+        d.headline = "有语句可见，但缺少完整的窗口耗时，无法确定耗时榜首"
+        d.available, d.note = False, d.headline
+    else:
+        d.headline = _empty_headline(screening, wide, db_time_us, min_pct)
+    return d
+
+
+def _ranked_topsql(d, runner, opt, items, wide, champs, off, total_elapsed, db_time_us, fresh, verdict) -> DimResult:
+    cpu_leader = champs["CPU"]
+    leaders = [items[0][0], cpu_leader[0]] if cpu_leader and cpu_leader[4] > 0 else [items[0][0]]
+    d.notes["ranking_sql_ids"] = list(dict.fromkeys([*leaders, *(it[0] for it in items[:2])]))
+    d.rows = [table_row(it, total_elapsed, wdr_newsql.mark(it[0], fresh)) for it in items]
+    d.rows += [table_row(it, total_elapsed, "〔榜外·%s冠军〕" % "/".join(labels) + wdr_newsql.mark(it[0], fresh))
+               for it, labels in off]
+    _topsql_findings(d, items, total_elapsed, db_time_us, opt.thresholds,
+                     wdr_lowcpu.lookup_for(runner, int(opt.begin), int(opt.end)))
+    d.findings.extend(wdr_culprit.findings(verdict, opt.thresholds))
+    basis = "DB time" if db_time_us > 0 else "本榜合计"
+    d.headline = _champion_line(items, wide, champs, off, total_elapsed, basis,
+                                wdr_culprit.label(verdict, items[0], total_elapsed, basis))
+    return d
+
+
+def _topsql_findings(d: DimResult, items: list, total_elapsed: int, db_time_us: int, th,
+                     io_lookup=None) -> None:
+    """Top SQL 维度的确定性发现:榜首占 DB time、真在干活(CPU 占主导)、CPU 极低(再按数据 IO 分读盘 / 阻塞睡眠 /
+    待定,见 wdr_lowcpu)。追加到 d.findings。io_lookup(sql_id) → (数据 IO 微秒或 None, 取不到的原因)。"""
+    t_sid, t_query, t_calls, t_elapsed, t_cpu, t_spill, t_phys = items[0]
+    top_pct = 100.0 * t_elapsed / total_elapsed if total_elapsed > 0 else 0.0
+
+    def mk(sev: Severity, thr: str):
+        d.findings.append(Finding(DIM_TOPSQL, "WDR_TOPSQL_DBTIME", sev, "单条 SQL 占 DB time",
+                                  f2(top_pct) + "%", thr,
+                                  f"snap_summary_statement：sqlid {t_sid}（{_sql_brief(t_query)}）"
+                                  f" elapsed {t_elapsed / 1e6:.1f}s" + (f" ×{t_calls}" if t_calls is not None else "")
+                                  + (f"，窗口 DB time {total_elapsed / 1e6:.0f}s" if db_time_us > 0
+                                     else "，分母是本榜合计(窗口 DB time 取不到)"),
+                                  sql_id=t_sid))
+    if db_time_us > 0 and top_pct > th.top_sql_dbtime_crit:
+        mk(Severity.CRITICAL, f">{th.top_sql_dbtime_crit:.0f}%")
+    elif db_time_us > 0 and top_pct > th.top_sql_dbtime_warn:
+        mk(Severity.WARN, f">{th.top_sql_dbtime_warn:.0f}%")
+    elif db_time_us > 0 and top_pct > th.top_sql_dbtime_notice:
+        mk(Severity.NOTICE, f">{th.top_sql_dbtime_notice:.0f}%")
+
+    _cpu_heavy_findings(d, items, th)
+    if wdr_lowcpu.is_candidate(t_elapsed, t_cpu, top_pct, db_time_us, th):
+        io_us, why = io_lookup(t_sid) if io_lookup else (None, "未取数据 IO")
+        d.findings.append(wdr_lowcpu.finding(items[0], _sql_brief(t_query), io_us, why, th))
+
+
+def _cpu_heavy_findings(d, items, th):
+    heavy = 0
+    for sid, query, calls, elapsed, cpu, spill, phys in items:
+        if heavy >= CPU_HEAVY_MAX:
+            break
+        if cpu is None or elapsed / 1e6 < th.top_sql_low_cpu_min_elapsed_s:
+            continue
+        ratio = cpu / elapsed if elapsed > 0 else 0.0
+        if ratio < th.top_sql_cpu_heavy_ratio:
+            continue
+        heavy += 1
+        d.findings.append(Finding(
+            DIM_TOPSQL, "WDR_TOPSQL_CPU_HEAVY", Severity.NOTICE, "高耗时且 CPU 占主导",
+            f"{cpu_share_text(cpu, elapsed)}（{elapsed / 1e6:.0f}s" + (f" × {calls} 次）" if calls is not None else "）"),
+            f">{th.top_sql_cpu_heavy_ratio * 100:.0f}%",
+            f"snap_summary_statement：sqlid {sid}（{_sql_brief(query)}）累计 CPU 时间较高。"
+            "定位具体算子和并行度时需核对执行计划。",
+            sql_id=sid))
+
+# --- Wait Events / Classes ---------------------------------------------------
+#
+# 等待类之外还要给出**事件名**。故障演练 L1(2026-10-24,3149→3150):提交风暴造出的是 WALFlushWait,
+# 这一维只给了「LWLOCK_EVENT 50%」一行,看不出是 WAL 相关,只能另跑 waitevent 才知道。
+# 事件级增量取 waitevent.events:与 wdr.waits 同源(snap_global_wait_events 两端快照相减)、
+# 排除 STATUS/NONE 的谓词逐字一致,两边的总量对得上;它早就在白名单里(gaussdb-waitevent 用),
+# 本行不需要重新导入。取不到只影响事件名这一列,等待类照常出。
+
+WAIT_EVENTS_SCRIPT = "waitevent.events"
+WAIT_EVENTS_TOP = 30          # 事件取前 30:够每个主要等待类摊到几个,又不把这一维撑大
+EVENTS_PER_CLASS = 3
+
+
+def _top_events(runner, b: int, e: int) -> tuple:
+    """(等待类 → [(事件, 微秒)…] 按耗时降序, 取不到的原因)。"""
+    try:
+        rows = runner.run(WAIT_EVENTS_SCRIPT, {"b": b, "e": e, "top": WAIT_EVENTS_TOP})
+    except access.QueryError as exc:
+        return {}, summarize_err(exc)
+    out: dict = {}
+    for r in rows:
+        out.setdefault(str(r["wait_class"]), []).append((str(r["event"]), _i(r["wait_us"])))
+    return {k: sorted(v, key=lambda x: -x[1]) for k, v in out.items()}, ""
+
+
+def _events_cell(events: list, why: str) -> str:
+    if why:
+        return "（取不到）"
+    return "、".join(f"{name} {f2(us / 1e6)}s" for name, us in events[:EVENTS_PER_CLASS]) or "—"
+
+
+def collect_waits(runner, opt: Options) -> DimResult:
+    b, e, top = int(opt.begin), int(opt.end), int(opt.top)
+    try:
+        rows = runner.run("wdr.waits", {"b": b, "e": e, "top": top})
+    except access.QueryError as exc:
+        return degraded(DIM_WAITS, summarize_err(exc))
+    items = [(str(r["wait_class"]), _i(r["waits"]), _i(r["wait_us"])) for r in rows]
+    total = sum(it[2] for it in items)
+    opt.wait_total_us = total          # 收尾时与 DB time 交叉校验(见 _check_consistency)
+
+    d = DimResult(dimension=DIM_WAITS, available=True,
+                  headers=["等待类", "waits", "wait_s", "占比%", "主要事件"])
+    if not items:
+        d.headline = "窗口内无显著非空闲等待"
+        return d
+    events, why = _top_events(runner, b, e)
+    for cls, waits, usec in items:
+        pct = 100.0 * usec / total if total > 0 else 0.0
+        d.rows.append([cls, i64(waits), f2(usec / 1e6), f2(pct), _events_cell(events.get(cls, []), why)])
+    if why:
+        d.note = (f"事件名取不到（{why}），这一维只有等待类聚合；"
+                  f"要拆到具体事件，用 gaussdb-waitevent --begin {b} --end {e}")
+
+    th = opt.thresholds
+    top_cls = items[0][0]
+    top_pct = 100.0 * items[0][2] / total if total > 0 else 0.0
+    lead = (events.get(top_cls) or [("", 0)])[0]
+    which = (f"；其中最多的是 {lead[0]}（{f2(lead[1] / 1e6)}s）" if lead[0]
+             else "；事件名取不到" if why else "")
+    evidence = "snap_global_wait_events 等待类聚合" + which
+    if top_pct > th.wait_skew_warn:
+        d.findings.append(Finding(DIM_WAITS, "WDR_WAIT_CLASS_SKEW", Severity.WARN, "等待类倾斜",
+                                  f"{top_cls} {top_pct:.0f}%", f">{th.wait_skew_warn:.0f}%", evidence))
+    elif top_pct > th.wait_skew_notice:
+        d.findings.append(Finding(DIM_WAITS, "WDR_WAIT_CLASS_SKEW", Severity.NOTICE, "等待类倾斜",
+                                  f"{top_cls} {top_pct:.0f}%", f">{th.wait_skew_notice:.0f}%", evidence))
+    d.headline = f"Top 等待类 {top_cls} 占 {top_pct:.0f}%" + (f"，最多的事件 {lead[0]}" if lead[0] else "")
+    return d
+
+
+# --- Checkpoint / BgWriter / Redo --------------------------------------------
+
+def collect_checkpoint(runner, opt: Options) -> DimResult:
+    b, e = int(opt.begin), int(opt.end)
+    try:
+        rows = runner.run("wdr.checkpoint", {"b": b, "e": e})
+    except access.QueryError as exc:
+        return degraded(DIM_CHECKPOINT, summarize_err(exc))
+    timed, req = _i(rows[0]["checkpoints_timed"]), _i(rows[0]["checkpoints_req"])
+    total = timed + req
+    req_pct = 100.0 * req / total if total > 0 else 0.0
+
+    th = opt.thresholds
+    d = DimResult(dimension=DIM_CHECKPOINT, available=True,
+                  headers=["timed_ckpt", "req_ckpt", "req占比%"],
+                  rows=[[i64(timed), i64(req), f2(req_pct)]])
+    if total > 0:
+        if req_pct > th.ckpt_req_warn:
+            d.findings.append(Finding(DIM_CHECKPOINT, "WDR_CKPT_REQ_HIGH", Severity.WARN,
+                                      "强制 checkpoint 占比", f2(req_pct) + "%", f">{th.ckpt_req_warn:.0f}%",
+                                      "snap_global_bgwriter_stat checkpoints_req/timed。强制 checkpoint 多 = 这段时间 xlog 涨得快,"
+                                      "多是业务写入引起的:写入最多的表见 Write Sources 一节,写入最多的 SQL 见 Top SQL"))
+        elif req_pct > th.ckpt_req_notice:
+            d.findings.append(Finding(DIM_CHECKPOINT, "WDR_CKPT_REQ_HIGH", Severity.NOTICE,
+                                      "强制 checkpoint 占比", f2(req_pct) + "%", f">{th.ckpt_req_notice:.0f}%",
+                                      "snap_global_bgwriter_stat checkpoints_req/timed。强制 checkpoint 多 = 这段时间 xlog 涨得快,"
+                                      "多是业务写入引起的:写入最多的表见 Write Sources 一节,写入最多的 SQL 见 Top SQL"))
+    d.headline = f"checkpoint timed {timed} / req {req}（req 占 {req_pct:.0f}%）"
+    return d
+
+
+# --- Write Sources(2026-11-05) -----------------------------------------------
+# 窗口内是谁在写:checkpoint 被频繁强制触发、xlog 涨得快时,追到写入最多的表(大字段写入折回所属业务表)与 redo 量。
+# 站在应用 DBA 角度:强制 checkpoint 是业务写入的结果,不是 checkpoint 参数的问题。写入最多的 SQL 在 Top SQL 里看。
+
+_REDO_BLOCK = 8192        # redo 块按 8KB 折算(官方 WDR「Redo size(blocks)」的块)
+
+
+LIVE_TABLE_WRITES = "health.table_writes"   # 实时 pg_stat_all_tables(已在白名单里,健康检查同一份)
+LIVE_REDO = "wdr.redo_io_live"               # 实时 dbe_perf.file_redo_iostat
+_LIVE_NOTE = ("这个时间段的快照里没有%s记录(快照没采到这一类,或这段时间确实没有写入),下面改用实时累计值:"
+              "自实例启动或统计重置以来的总量,**不是所选时间段**。")
+
+
+def _live_table_writes(runner, top: int) -> list:
+    """快照取不到时的退路(2026-11-12 本行:生产权限与参数固定,能调的只有 SQL):实时累计的表级写入,列名对齐快照那份。"""
+    try:
+        rows = runner.run(LIVE_TABLE_WRITES, {"limit": top * 4})
+    except access.QueryError:
+        return []
+    return [{"schema": r.get("schema"), "table": r.get("table"), "is_toast": r.get("is_toast"),
+             "ins": r.get("n_tup_ins"), "upd": r.get("n_tup_upd"), "del": r.get("n_tup_del")} for r in rows or []]
+
+
+def _live_redo(runner) -> list:
+    try:
+        rows = runner.run(LIVE_REDO, {})
+    except access.QueryError:
+        return []
+    return rows if rows and (_i(rows[0].get("blocks")) or _i(rows[0].get("writes"))) else []
+
+
+def _redo_summary(redo, live: bool) -> str:
+    if not redo:
+        return ""
+    blocks = _i(redo[0].get("blocks"))
+    if blocks < 0:
+        return "窗口内 redo 累计计数倒退，写入量无法计算"
+    prefix = "快照里没有这段时间的 redo 写入记录,实时累计(自实例启动以来,不是所选时间段)" if live else ""
+    return prefix + "redo 写入 %s 块(约 %s)" % (i64(blocks), mib(blocks * _REDO_BLOCK))
+
+
+def collect_writes(runner, opt: Options) -> DimResult:
+    b, e, top = int(opt.begin), int(opt.end), int(opt.top)
+    snap_err = ""
+    try:
+        rows = runner.run("wdr.table_writes", {"b": b, "e": e, "top": top * 2})
+    except access.QueryError as exc:
+        rows, snap_err = [], summarize_err(exc)
+    live_tables = False
+    if not rows:
+        live = _live_table_writes(runner, top)
+        if live:
+            rows, live_tables = live, True
+        elif snap_err:
+            return degraded(DIM_WRITES, snap_err.rstrip("。") + "。这一项无法查询,不影响其余部分的结论与报告")
+    try:
+        redo = runner.run("wdr.redo_io", {"b": b, "e": e})
+    except access.QueryError:
+        redo = []
+    live_redo = False
+    if not redo or (_i(redo[0].get("blocks")) == 0 and _i(redo[0].get("writes")) == 0):
+        live = _live_redo(runner)
+        if live:
+            redo, live_redo = live, True
+    tables: dict = {}
+    for r in rows:
+        k = (str(r["schema"]), str(r["table"]))
+        t = tables.setdefault(k, {"ins": 0, "upd": 0, "del": 0, "toast": 0})
+        if str(r.get("is_toast") or "").lower() in ("t", "true", "1"):
+            t["toast"] += _i(r["ins"]) + _i(r["upd"])
+        else:
+            t["ins"] += _i(r["ins"]); t["upd"] += _i(r["upd"]); t["del"] += _i(r["del"])
+    ordered = sorted(tables.items(), key=lambda kv: sum(kv[1].values()), reverse=True)[:top]
+    headers = (
+        ["表", "累计插入(非本窗口)", "累计更新(非本窗口)", "累计删除(非本窗口)", "大字段累计写入(非本窗口)"]
+        if live_tables
+        else ["表", "插入", "更新", "删除", "大字段(TOAST)写入"]
+    )
+    d = DimResult(dimension=DIM_WRITES, available=True, headers=headers)
+    for (sch, tbl), t in ordered:
+        d.rows.append(["%s.%s" % (sch, tbl), i64(t["ins"]), i64(t["upd"]), i64(t["del"]), i64(t["toast"]) if t["toast"] else ""])
+    redo_txt = _redo_summary(redo, live_redo)
+    if ordered:
+        (sch, tbl), t = ordered[0]
+        lob = ("，其中大字段写入 %s 行" % i64(t["toast"])) if t["toast"] else ""
+        live_warn = "（注：表级写入为实时累计回退值，切勿当成本窗口写入量或窗口负载主因）" if live_tables else ""
+        d.headline = "%s写入最多的表 %s.%s(插入 %s、更新 %s、删除 %s%s)%s" % (
+            "快照里没有这段时间的表级写入记录,实时累计(自统计重置以来,不是所选时间段)" if live_tables else "",
+            sch, tbl, i64(t["ins"]), i64(t["upd"]), i64(t["del"]), lob, live_warn)
+    else:
+        d.headline = "窗口内没有表级写入"
+    if redo_txt:
+        d.headline += ";" + redo_txt
+    notes = [_LIVE_NOTE % w for w, used in (("表级写入", live_tables), ("redo 写入", live_redo)) if used]
+    if notes:
+        d.note = "".join(notes)
+    return d
+
+
+# --- Cache / Memory ----------------------------------------------------------
+
+def collect_cache(runner, opt: Options) -> DimResult:
+    b, e, top = int(opt.begin), int(opt.end), int(opt.top)
+    try:
+        rows = runner.run("wdr.cache", {"b": b, "e": e, "top": top})
+    except access.QueryError as exc:
+        return degraded(DIM_CACHE, summarize_err(exc))
+    d = DimResult(dimension=DIM_CACHE, available=True, headers=["对象", "物理读(块)", "逻辑读(块)"])
+    for r in rows:
+        d.rows.append([str(r["snap_relname"]), i64(_i(r["phys_read"])),
+                       i64(_i(r["logical_read"]))])
+    if not d.rows:
+        d.headline = "窗口内无显著物理读对象"
+    else:
+        d.headline = f"物理读 Top 对象：{d.rows[0][0]}（命中率详见 Database Stat）"
+    return d
+
+
+# --- File IO -----------------------------------------------------------------
+
+def collect_fileio(runner, opt: Options) -> DimResult:
+    b, e, top = int(opt.begin), int(opt.end), int(opt.top)
+    try:
+        rows = runner.run("wdr.file_io", {"b": b, "e": e, "top": top})
+    except access.QueryError as exc:
+        return degraded(DIM_FILEIO, summarize_err(exc))
+    d = DimResult(dimension=DIM_FILEIO, available=True, headers=["文件", "物理读", "物理写"])
+    for r in rows:
+        d.rows.append([trunc(str(r["filename"]), 40), i64(_i(r["reads"])),
+                       i64(_i(r["writes"]))])
+    if not d.rows:
+        d.headline = "窗口内无显著文件 IO"
+    else:
+        d.headline = f"物理读 Top 文件：{d.rows[0][0]}"
+    return d
+
+
+# --- orchestrator ------------------------------------------------------------
+
+def registry():
+    """Collectors in evidence-pack display order (= report section order)."""
+    return [collect_loadprofile, collect_dbstat, collect_topsql, collect_waits,
+            collect_checkpoint, collect_writes, collect_cache, collect_fileio]
+
+
+# 采集器 → 它产出的维度名。兜底(wdr_degrade.safe_collect)时采集器自己没机会说「我是哪一维」,按这张表填
+_DIM_OF = {
+    "collect_loadprofile": DIM_LOADPROFILE, "collect_dbstat": DIM_DBSTAT, "collect_topsql": DIM_TOPSQL,
+    "collect_waits": DIM_WAITS, "collect_checkpoint": DIM_CHECKPOINT, "collect_writes": DIM_WRITES,
+    "collect_cache": DIM_CACHE, "collect_fileio": DIM_FILEIO,
+}
+
+
+def _native(runner, opt: Options, w) -> NativeInfo:
+    """原生报告留底本来就是尽力而为(取数失败 generate_native 自己接);别的异常也只让它「未生成」(2026-12-01 v1.5.5)。"""
+    try:
+        return generate_native(runner, opt, w)
+    except Exception as exc:          # noqa: BLE001  原生报告出错不能让整份证据包作废
+        return NativeInfo(generated=False, note=wdr_degrade.NATIVE_FAILED + wdr_degrade.crash_note("原生报告", exc))
+
+
+def collect_evidence(runner, opt: Options) -> Evidence:
+    """Run every collector over the window and assemble evidence. Per-collector
+    failures degrade; only the window prep can fail (propagated).
+
+    2026-12-01 v1.5.5(噪音报告 N2):原来每个采集器只接 access.QueryError,认不出的取回值(ValueError)、
+    算术里的 KeyError 一路抛到 main,整份报告只剩一行 error。现在任一采集器抛任何异常都只让这一维不可用,
+    原文进本机诊断日志(wdr_degrade.safe_collect);收尾几步(跨维度自检、溢出归属、取执行计划)出错也只跳过那一步。
+    """
+    if opt.top <= 0:
+        opt.top = 10
+    ev = Evidence()
+    try:
+        ev.window = load_window(runner, opt)        # validate snaps + scope/node + wdr-enabled
+    except WindowUnavailable as exc:
+        # 窗口查不了(不是不存在):记成一个查不了的部分,各维度照常采 —— 它们只按快照号取数(2026-12-01 v1.5.5)
+        ev.window = Window(begin_id=int(opt.begin), end_id=int(opt.end), scope=opt.scope or "node", node=opt.node)
+        ev.window_error = exc.reason
+    # 窗口墙钟长度给 Load Profile 用:DB time ÷ 墙钟 = 平均并发活跃会话数
+    opt.window_s = int(getattr(ev.window, "duration_min", 0) or 0) * 60
+    opt.sql_texts = {}                              # 采集过程中由 Top SQL 填,见 _clip_sql
+    ev.native = _native(runner, opt, ev.window)     # best-effort留底
+    for fn in registry():
+        d = wdr_degrade.safe_collect(fn, _DIM_OF.get(fn.__name__, fn.__name__), runner, opt, degraded)
+        ev.dims.append(d)
+        ev.findings.extend(d.findings)
+    ev.sql_texts = dict(getattr(opt, "sql_texts", {}) or {})
+    # 跨维度兜底,必须在全部维度采完之后;溢出归到语句要等 Top SQL 采完
+    wdr_degrade.safe_step("跨维度自检", lambda: _check_consistency(ev, opt), None)
+    wdr_degrade.safe_step("溢出归属", lambda: _attribute_spill(ev, opt), None)
+    ev.findings.sort(key=lambda f: int(f.severity), reverse=True)
+    ev.overall = worst([f.severity for f in ev.findings])
+    # SQL 附录的执行计划:要等发现排好序;取不到附录照样写「本次未取到」
+    plan_reader = collect_ranking_plans if getattr(opt, "focus", "") == "top-sql" else collect_plans
+    ev.sql_plans = wdr_degrade.safe_step("取窗口内执行计划", lambda: plan_reader(runner, ev), {})
+    return ev
+
+
+PLAN_SCRIPT = "wdr.plan_in_window"
+PLAN_MAX = 6                                        # 附录最多取这么多条的计划(按发现的严重度)
+
+
+def _plan_ts(ts: str, tail: str) -> str:
+    """窗口端点 'YYYY-MM-DD HH:MM' → 白名单 DateTime 要的 'YYYY-MM-DD HH:MM:SS'。"""
+    t = str(ts or "").strip()[:16]
+    return t + tail if len(t) == 16 else ""
+
+
+def _plan_text(raw) -> str:
+    plan = str(raw or "").strip("\n")
+    if plan.startswith("Datanode Name:"):           # 第一行是节点名,不是计划
+        plan = plan.split("\n", 1)[1] if "\n" in plan else ""
+    return plan.rstrip()
+
+
+def collect_plans(runner, ev: Evidence) -> dict:
+    """根因会提到的 sql_id(发现里带的、有全文的)→ 窗口内最近一次真实执行计划。
+
+    2026-10-21 测试:附录的计划原来只靠模型调 explain 取,文本是归一化的就取不到,附录写「本次未取到」,
+    而 statement_history 里窗口内 34 次执行都记着真实计划。取不到也记原因,附录如实写。
+    本行白名单还是旧版本、没有这条脚本时第一条就失败,后面不再试。
+    """
+    wanted = []
+    for f in ev.findings:
+        sid = getattr(f, "sql_id", "") or ""
+        if sid and sid in ev.sql_texts and sid not in wanted:
+            wanted.append(sid)
+    b, e = _plan_ts(ev.window.begin_ts, ":00"), _plan_ts(ev.window.end_ts, ":59")
+    if not wanted or not b or not e:
+        return {}
+    out = {}
+    for sid in wanted[:PLAN_MAX]:
+        try:
+            rows = runner.run(PLAN_SCRIPT, {"sid": int(sid), "begin_time": b, "end_time": e})
+        except ValueError:
+            continue
+        except access.QueryError as exc:
+            why = "取 SQL 历史里的计划失败：%s" % summarize_err(exc)
+            return dict(out, **{s: {"plan": "", "why": why} for s in wanted[:PLAN_MAX] if s not in out})
+        plan = _plan_text(rows[0].get("query_plan")) if rows else ""
+        if not plan:
+            out[sid] = {"plan": "", "why": "SQL 历史里这个窗口内没有记下它的执行计划"
+                                            "（全量 SQL 只保留 track_stmt_retention_time 设定的时长，慢 SQL 才必记计划）"}
+            continue
+        out[sid] = {"plan": plan, "start_time": str(rows[0].get("start_time") or ""),
+                    "db_time_ms": str(rows[0].get("db_time_ms") or ""),
+                    "rows": str(rows[0].get("n_returned_rows") or "")}
+    return out

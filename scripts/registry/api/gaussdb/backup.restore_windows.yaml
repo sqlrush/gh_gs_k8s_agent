@@ -1,0 +1,22 @@
+# 管控 API:GaussDB 查询可恢复时间段。只读,接口用于查询可恢复时间段,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.6.13「查询可恢复时间段」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/restore-time)
+name: api.gaussdb.backup.restore_windows
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/restore-time
+readonly: true
+core: true
+category: 备份
+title: 查询可恢复时间段
+purpose: 核对目标时间点是否落在可恢复区间内。
+source: GaussDB-24.7.30.10 API 参考 §4.6.13
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: date, type: STRING, in: query, description: "所需查询的日期,为yyyy-mm-dd字符串格式,时区为UTC"}
+  - {key: schema_type, type: STRING, in: query, required: false, description: "备份类别,默认值:INSTANCE"}
+response:
+  keep: [restore_time]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

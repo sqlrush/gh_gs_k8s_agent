@@ -1,0 +1,71 @@
+# 锁堵塞的**成对明细** —— holder 与 waiter 及双方的锁模式。
+#
+# 为什么不用 pg_thread_wait_status 一个视图搞定：它给的 lockmode 是
+# **waiter 请求的**模式，holder 持有的模式不在里面。而「这一对属于 8 级矩阵
+# 里的哪种互斥」需要两边的模式。所以从 pg_locks 自连接：同一个 locktag 上
+# granted=false 的是等待者、granted=true 的是持有者。
+#
+# 实测（openGauss 5.0.3，造了一次真实堵塞）：
+#   waiter AccessShareLock ← holder AccessExclusiveLock，locktag 3985:b2123:0:0:0:0
+#   等待时长 4.0 秒，与实际让它等的秒数对得上
+#
+# pid 在 openGauss 里是线程号（形如 281452581017248），sessionid 才是稳定标识，
+# 两个都返回：kill 语句要用 pid，报告里给人看的用 sessionid。
+#
+# waiter_wait_s / holder_xact_age_s **故意不 COALESCE 成 0**：两者都靠
+# LEFT JOIN pg_stat_activity 算，而 holder 是被遗弃的预备/2PC 事务时
+# （仓库里 health.prepared_xacts 这条脚本存在的原因，就是这个场景在本环境
+# 真实出现过）没有活着的 backend、pg_stat_activity 里根本没有那一行，join
+# 不上就是 NULL——真实等待时长「未知，且可能极大」。把它填成 0 会让这一行
+# 在 ORDER BY waiter_wait_s DESC LIMIT 之下排到最后、掉出返回页，而这恰恰
+# 是这个 skill 最该报出来的那一行。别把 COALESCE(...,0) 加回这两列。
+#
+# 时间差一律 date_part('epoch', clock_timestamp() - 列)(v1.4.14):本脚本切到业务库执行,业务库可能是 M 兼容模式
+# (dbcompatibility='M')—— 那里 now() 返回 datetime,与 timestamptz 列相减后 EXTRACT(EPOCH …) 的结果
+# 类型 GaussDB JDBC 驱动不认识,整条报 un support type(2026-11-16 现场反馈与实测)。clock_timestamp() 两种
+# 兼容模式下都返回 timestamptz,date_part 返回 double precision,A 兼容(postgres 库、openGauss 5.0.3)下结果与原写法一致。
+# 守卫测试 test_registry_m_compat_units.py:业务库脚本不许再出现 now()。
+# 拼接一律 concat(…),不用 ||(2026-11-17 现场):本脚本切到业务库执行,业务库可能是 M 兼容模式,那里 || 是逻辑或、
+# 不是字符串拼接,整条报「argument … not type name」。concat 在 A / M 两种兼容模式下都是拼接。守卫:test_registry_m_compat_units.py。
+# lock_object 不能写成 COALESCE(concat(…), ''):锁对象不是表(事务号锁等)时 LEFT JOIN 不上、两列都是 NULL,
+# concat 在 A 兼容下跳过 NULL 得到 '.',在 M 兼容下得到 NULL —— 两边不一样。先判 relname 再拼,两种模式都回 ''。
+# M 兼容(v1.5.1,2026-11-20 现场反馈):本脚本切到业务库执行,业务库可能是 M 兼容模式(sql_compatibility='M')。
+#   名字类列(name 类型)进 concat / COALESCE 前先 ::text:M 库按自己的类型推导矩阵处理 name 类型,
+#   health.table_writes 就栽在 COALESCE(name, name) 上;显式转成文字,两种模式结果一致。
+name: lockwait.pairs
+database_type: appbusiness
+description: 锁堵塞的持有者/等待者成对明细（含双方锁模式、锁对象、等待时长、双方 SQL）
+readonly: true
+sql: |
+  SELECT w.pid                         AS waiter_pid,
+         COALESCE(w.sessionid, 0)      AS waiter_sessionid,
+         w.mode                        AS waiter_mode,
+         h.pid                         AS holder_pid,
+         COALESCE(h.sessionid, 0)      AS holder_sessionid,
+         h.mode                        AS holder_mode,
+         w.locktype                    AS locktype,
+         CASE WHEN c.relname IS NULL THEN '' ELSE concat(n.nspname::text, '.', c.relname::text) END AS lock_object,
+         COALESCE(w.locktag, '')       AS locktag,
+         round(date_part('epoch', clock_timestamp() - wa.query_start)::numeric, 1) AS waiter_wait_s,
+         COALESCE(wa.usename::text, '') AS waiter_user,
+         COALESCE(wa.application_name, '') AS waiter_app,
+         COALESCE(substr(wa.query, 1, 300), '')       AS waiter_query,
+         COALESCE(ha.state, '')        AS holder_state,
+         COALESCE(ha.usename::text, '') AS holder_user,
+         COALESCE(ha.application_name, '') AS holder_app,
+         round(date_part('epoch', clock_timestamp() - ha.xact_start)::numeric, 1) AS holder_xact_age_s,
+         COALESCE(substr(ha.query, 1, 300), '')       AS holder_query
+    FROM pg_locks w
+    JOIN pg_locks h
+      ON h.locktag = w.locktag AND h.granted AND h.pid <> w.pid
+    LEFT JOIN pg_class c     ON c.oid = w.relation
+    LEFT JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_stat_activity wa ON wa.pid = w.pid
+    LEFT JOIN pg_stat_activity ha ON ha.pid = h.pid
+   WHERE w.granted = false
+   ORDER BY waiter_wait_s DESC NULLS FIRST -- 未知时长（见上）排最前，不许沉底
+   LIMIT {{limit}};
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限

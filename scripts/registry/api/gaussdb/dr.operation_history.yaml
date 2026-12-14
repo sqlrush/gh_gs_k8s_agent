@@ -1,0 +1,25 @@
+# 管控 API:GaussDB 查询操作记录。只读,接口用于查询容灾操作记录,请求字段用于指定查询范围。
+# 出处:GaussDB-25.1.32 API 参考 §4.18.16「查询操作记录」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/disaster-recovery/records)
+name: api.gaussdb.dr.operation_history
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/disaster-recovery/records
+readonly: true
+core: false
+category: 任务与审计
+title: 查询操作记录
+purpose: 查询容灾操作记录及其成功或失败信息,关联容灾故障时间。
+source: GaussDB-25.1.32 API 参考 §4.18.16
+description: 仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID,此参数是用户创建实例的唯一标识"}
+  - {key: entity_id, type: STRING, in: query, description: "实体ID(容灾场景下为容灾关系唯一ID"}
+  - {key: entity_type, type: STRING, in: query, description: "实体类型"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+response:
+  keep: [records]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-25.1.32]

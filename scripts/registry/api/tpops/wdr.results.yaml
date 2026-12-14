@@ -1,0 +1,25 @@
+# 管控 API:TPOPS 查询 WDR 快照采集结果。只读,读取既有 WDR 采集记录及状态,响应表列任务 ID、时间、状态等元数据。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.5.9「查询 WDR 快照采集结果」(GET /gaussdb/v3/instances/{instance_id}/wdr-snapshots)
+name: api.tpops.wdr.results
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/wdr-snapshots
+readonly: true
+core: false
+category: 报告
+title: 查询 WDR 快照采集结果
+purpose: 按实例、时间和采集状态定位已有 WDR 记录,核对层级、备注及任务 ID。
+source: TPOPS-24.7.30.10 API 参考 §4.5.9
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: start_time, type: STRING, in: query, required: false, description: "查询开始时间,格式 yyyy-mm-ddThh:mm:ssZ,如 2024-03-15T17:20:33+0800,+ 须编码为 %2B"}
+  - {key: end_time, type: STRING, in: query, required: false, description: "查询结束时间,格式 yyyy-mm-ddThh:mm:ssZ,如 2024-03-16T17:20:33+0800,+ 须编码为 %2B"}
+response:
+  keep: [wdr_snapshots, total_count]
+  # drop 里的 wdr_snapshots[].download_url 接口目录未列,取自文档响应表
+  drop: ["wdr_snapshots[].download_url"]
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

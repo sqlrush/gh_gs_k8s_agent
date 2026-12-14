@@ -1,0 +1,22 @@
+# 管控 API:TPOPS 查询恢复详情。只读,接口用于根据工作流ID(job_id),查询恢复执行的详情信息,请求字段用于指定查询范围。
+# 出处:TPOPS-25.1.32 API 参考 §4.2.25「查询恢复详情」(GET /gaussdb/v3/instances/{instance_id}/recovery/detail)
+name: api.tpops.backup.restore_detail
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/recovery/detail
+readonly: true
+core: false
+category: 备份
+title: 查询恢复详情
+purpose: 按工作流 ID 核对恢复状态、所用备份以及涉及的数据节点和卷。
+source: TPOPS-25.1.32 API 参考 §4.2.25
+description: 25.1.32 文档把 job_id 列在请求体参数表、GET 示例在查询串,按示例登记为查询参数。仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: job_id, type: STRING, in: query, required: false, description: "发起恢复任务时返回的工作流ID,根据工作流ID查询恢复详情"}
+response:
+  keep: [instance_id, backup_id, status, restore_node_infos]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-25.1.32]

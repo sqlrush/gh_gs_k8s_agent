@@ -1,0 +1,21 @@
+# 管控 API:TPOPS 查询监控指标分组。只读,接口用于查询监控指标分组,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.15.2「查询监控指标分组」(GET /v3/monitor/metrics/series)
+name: api.tpops.monitor.metric_groups
+kind: api
+product: tpops
+method: GET
+path: /v3/monitor/metrics/series
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 查询监控指标分组
+purpose: 查询指标名、分组和维度,给监控数据查询选出文档支持的指标。
+source: TPOPS-24.7.30.10 API 参考 §4.15.2
+description: name 是列表,查询串里按重复键展开(name=A&name=B);文档示例只传一个分组。
+params:
+  - {key: name, type: STRING_LIST, in: query, description: "监控指标分组名,取值包括(CPUMEMORY, CONNECTION, SYNCSTAT, PROCESSRESOURCE, NETWORK , TRANSACTION, IOSTORAGE, LOCK,INSTATUS, FORDR, AGENTSTATUS)"}
+response:
+  keep: [series]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

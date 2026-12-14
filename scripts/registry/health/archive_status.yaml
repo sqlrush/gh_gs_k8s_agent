@@ -1,0 +1,30 @@
+# 归档进度(GaussDB 系统视图 GS_GLOBAL_ARCHIVE_STATUS)与「归档跟不上、日志被强制回收」告警。只读。v1.7.0。
+#
+# 为什么要:health.archive_mode 只看开关。「备份与恢复能力」要回答的是归档有没有跟上:归档位置落后当前日志多少、
+# 是不是已经因为归档槽不推进、日志堆积而被强制回收(那样恢复时间段就断了)。GaussDB 没有 pg_stat_archiver,
+# 对应的口径是这两样:
+#   GS_GLOBAL_ARCHIVE_STATUS 每个分片一行:node_name 分片名、restart_lsn 归档位置、archive_node 实际在归档的主/备机、
+#                            current_xlog_location 当前日志位置(四列都是 text);
+#   gs_pitr_get_warning_for_xlog_force_recycle() 开启归档后是否因归档槽不推进、日志大量堆积导致日志被回收(bool)。
+# 输出每个分片一行:
+#   node_name / archive_node / archive_lsn / current_lsn   原样(text)
+#   lag_bytes            当前日志位置 − 归档位置(字节);任一位置为空或无效时为空
+#   force_recycle_warn   1 = 已有日志因归档跟不上被强制回收,0 = 没有(布尔写成 1/0,口径同其余健康脚本)
+#   now                  数据库此刻
+# **前提:数据库开启了归档,并且在主 DN 上查询**(视图说明如此)。调用方(gaussdb-health 归档项)只在
+# archive_mode = on 时才调,其余情况不调;视图在旧版本上不存在、或不是主 DN 时查询报错,调用方降级并写明原因。
+# 视图与函数名按 GaussDB 25.1.32 集中式版文档核对;现场版本上的列名需上线前在真库核对一次。
+name: health.archive_status
+description: 归档进度(GS_GLOBAL_ARCHIVE_STATUS)与归档跟不上导致日志被强制回收的告警
+readonly: true
+sql: |
+  SELECT s.node_name AS node_name,
+         s.archive_node AS archive_node,
+         s.restart_lsn AS archive_lsn,
+         s.current_xlog_location AS current_lsn,
+         CASE WHEN COALESCE(s.restart_lsn, '') = '' OR COALESCE(s.current_xlog_location, '') = '' THEN NULL
+              ELSE pg_xlog_location_diff(s.current_xlog_location, s.restart_lsn)::bigint END AS lag_bytes,
+         CASE WHEN gs_pitr_get_warning_for_xlog_force_recycle() THEN 1 ELSE 0 END AS force_recycle_warn,
+         to_char(now(), 'YYYY-MM-DD HH24:MI:SS') AS now
+    FROM gs_global_archive_status s
+   ORDER BY s.node_name;

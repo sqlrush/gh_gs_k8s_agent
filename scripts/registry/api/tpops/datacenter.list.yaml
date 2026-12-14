@@ -1,0 +1,25 @@
+# 管控 API:TPOPS 查询机房列表。只读,接口用于查询机房列表,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.9.9「查询机房列表」(GET /gaussdb/v3/data-centers)
+name: api.tpops.datacenter.list
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/data-centers
+readonly: true
+core: false
+category: 辅助定位
+title: 查询机房列表
+purpose: 按机房标识和主机数量核对故障节点的部署范围。
+source: TPOPS-24.7.30.10 API 参考 §4.9.9
+params:
+  - {key: id, type: STRING, in: query, required: false, description: "按照机房ID查询"}
+  - {key: name, type: STRING, in: query, required: false, description: "按照机房别名查询"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询机房数"}
+  - {key: sort_key, type: STRING, in: query, required: false, description: "根据sort_key进行排序"}
+  - {key: sort_order, type: STRING, in: query, required: false, description: "根据sort_order决定升序还是降序"}
+response:
+  keep: [data_centers, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

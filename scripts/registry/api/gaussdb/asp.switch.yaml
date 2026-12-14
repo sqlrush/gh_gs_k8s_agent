@@ -1,0 +1,20 @@
+# 管控 API:GaussDB 查询 ASP 开关状态。只读,接口用于查询ASP开关状态,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.14.3「查询 ASP 开关状态」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/asp/status)
+name: api.gaussdb.asp.switch
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/asp/status
+readonly: true
+core: false
+category: 报告
+title: 查询 ASP 开关状态
+purpose: 排查缺少 ASP 数据时,先核对 ASP 开关状态。
+source: GaussDB-24.7.30.10 API 参考 §4.14.3
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [status]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

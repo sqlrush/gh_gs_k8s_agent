@@ -1,0 +1,21 @@
+# 查询当前执行账号的角色属性、所属角色组及核心只读 schema(dbe_perf / snapshot)的访问权。
+# 必须在 postgres 库执行(业务库无 snapshot schema)。只读。
+name: login.account_privs
+description: 当前登录执行账号的权限标志、所属角色组与核心系统 schema 访问权
+readonly: true
+sql: |
+  SELECT r.rolname::text AS rolname,
+         CASE WHEN r.rolsuper THEN 1 ELSE 0 END AS is_super,
+         CASE WHEN r.rolsystemadmin THEN 1 ELSE 0 END AS is_sysadmin,
+         CASE WHEN r.rolmonitoradmin THEN 1 ELSE 0 END AS is_monadmin,
+         CASE WHEN r.roloperatoradmin THEN 1 ELSE 0 END AS is_opradmin,
+         CASE WHEN r.rolauditadmin THEN 1 ELSE 0 END AS is_auditadmin,
+         CASE WHEN r.rolreplication THEN 1 ELSE 0 END AS is_replication,
+         CASE WHEN has_schema_privilege(current_user, 'dbe_perf', 'USAGE') THEN 1 ELSE 0 END AS can_dbe_perf,
+         CASE WHEN COALESCE((SELECT CASE WHEN has_schema_privilege(current_user, 'snapshot', 'USAGE') THEN 1 ELSE 0 END
+                             FROM pg_namespace WHERE nspname = 'snapshot'), 0) = 1 THEN 1 ELSE 0 END AS can_snapshot,
+         COALESCE((SELECT string_agg(g.rolname::text, ',' ORDER BY g.rolname)
+                     FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+                    WHERE m.member = r.oid), '') AS member_of
+    FROM pg_roles r
+   WHERE r.rolname = current_user;

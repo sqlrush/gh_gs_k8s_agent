@@ -1,0 +1,25 @@
+# 管控 API:GaussDB 查询 WDR 快照采集结果。只读,只列出已有的采集记录,查询时生成的临时签名下载链接不改变实例与平台状态。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.15.5「查询 WDR 快照采集结果」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/wdr-snapshots)
+name: api.gaussdb.wdr.results
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/wdr-snapshots
+readonly: true
+core: false
+category: 报告
+title: 查询 WDR 快照采集结果
+purpose: 按故障时间查看既有 WDR 快照,核对采集层级、状态和组件备注,定位可用于分析的任务。
+source: GaussDB-24.7.30.10 API 参考 §4.15.5
+description: 返回里的临时下载链接 download_url 必须剔除。文档请求示例把路径写成 wdr-snapshot,以 URI 的 wdr-snapshots 为准,联调时核对。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "非负偏移量,默认 0"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "每次查询 1 至 100 条记录,默认 10"}
+  - {key: start_time, type: STRING, in: query, required: false, description: "查询开始时间,格式为 yyyy-mm-ddThh:mm:ssZ,时区正号编码为 %2B"}
+  - {key: end_time, type: STRING, in: query, required: false, description: "查询结束时间,格式为 yyyy-mm-ddThh:mm:ssZ,时区正号编码为 %2B"}
+response:
+  keep: [wdr_snapshots, total_count]
+  drop: ["wdr_snapshots[].download_url"]
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

@@ -1,0 +1,128 @@
+# 冻结水位下钻到表(1.6.1)—— 业务库里事务号年龄最高的表与分区。
+#
+# **为什么要有。** vacuum.freeze_age 只到库一级:库的 datfrozenxid64 是库里各表 relfrozenxid64 的最小值,
+# 库级水位 85% 时要知道是哪张表(哪个分区)拖着,才能只对它在低峰期手工 VACUUM FREEZE,而不是整库扫一遍。
+#
+# **口径与库级水位一致(openGauss 源码 vacuum.cpp vac_update_datfrozenxid):**
+#   · 库级水位只看 pg_class 里 relkind 为 r(表,含分区表本体)/ m(物化视图)/ t(TOAST)的行,跳过全局临时表
+#     (relpersistence='g',文档:全局临时表的 relfrozenxid64 无实际意义);这里取同一批,TOAST 表并到它的主表上
+#     (主表与 TOAST 取较老的那个 —— 只 VACUUM 主表时 TOAST 一并清理);
+#   · 分区表本体那一行的 relfrozenxid64 是 VACUUM 后按各分区最小值回写的(vac_update_pgclass_partitioned_table),
+#     它直接参与库级水位,所以照列(partition_name 为空、is_partitioned=1);再按 pg_partition 列到分区:
+#     一级分区表列 parttype='p' 的分区,二级分区表(pg_class.parttype='s')只列 parttype='s' 的二级分区 ——
+#     二级分区表的一级分区没有存储,冻结号以二级分区为准(CalculateSubPartitionedRelStats),
+#     名字写成「一级分区/二级分区」。分区的 TOAST 表挂在 pg_partition.reltoastrelid 上,同样并进来;
+#   · 系统表与本地临时表照样列(它们同样参与库级水位;别的会话建的临时表 autovacuum 清不了,是典型的拖水位者),
+#     由技能侧标注出来,不在 SQL 里排除。
+#
+# 年龄算法照 vacuum.freeze_age:当前快照 xmin(txid_snapshot_xmin(txid_current_snapshot()),不分配事务号、备库可跑)
+# 减 relfrozenxid64;relfrozenxid64 是 xid 类型,经 ::text::numeric 才能参与算术与排序。小于 3(非普通事务号)
+# 或为空的行不参与排序(否则会算出一个天文数字的年龄,排到第一)。分母 max_age 是实例的 autovacuum_freeze_max_age;
+# 表上用存储参数单独设了 autovacuum_freeze_max_age 的,技能侧按 reloptions 里的值算占比。
+#
+# **代价。** 先只用系统表算出每张表 / 每个分区的年龄并排序截断(units / ranked 两步,只读目录、只做算术),
+# 取文件大小(pg_relation_size / pg_partition_size,要打开文件)与 pg_stat_all_tables 的清理时间只对截断后的
+# limit 行做 —— 表与分区上万时也不会对每一个都调一次取大小的函数。pg_relation_size 对分区表本体返回各分区之和,
+# pg_partition_size(表 OID, 分区 OID)是 GaussDB 文档「分区表相关内置工具函数」里的函数(二级分区同样适用)。
+# 分区行的清理时间取整张分区表的(pg_stat_all_tables 按表记),技能侧写明。GaussDB 25.1.32 文档另有分区级的
+# GS_STAT_ALL_PARTITIONS(gs_stat_get_all_partitions_stats()),但 openGauss 源码里没有这个视图,为不按版本分叉不用它。
+#
+# 兼容(业务库可能是 M 兼容模式):无 ||、无 now()(时间差用 date_part('epoch', clock_timestamp() - 列))、
+# 名字列 ::text、布尔改 1/0、表达式列都写别名;LEAST 在 A 兼容部分版本与 M 兼容下遇 NULL 返回 NULL,所以主表与
+# TOAST 取较老者用 CASE;不用 NULLS LAST(M 兼容不认),空年龄在 WHERE 里滤掉。
+# 输出类型守卫:test_registry_output_types_units.py(类型清单 tests/fixtures/registry_output_types.json)。
+name: vacuum.table_freeze_age
+database_type: appbusiness
+description: 业务库事务号年龄最高的表与分区(冻结水位下钻到表,含分区、表大小、最近清理时间)
+readonly: true
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回表 / 分区条数上限
+sql: |
+  WITH cur AS (
+      SELECT txid_snapshot_xmin(txid_current_snapshot())::numeric AS xmin_now,
+             (SELECT setting::numeric FROM pg_settings
+               WHERE name = 'autovacuum_freeze_max_age') AS max_age
+  ),
+  units AS (
+      SELECT c.oid AS rel_oid,
+             c.oid AS part_oid,
+             0 AS part_level,
+             n.nspname::text AS schema_name,
+             c.relname::text AS table_name,
+             ''::text AS partition_name,
+             CASE WHEN c.parttype IN ('p', 's') THEN 1 ELSE 0 END AS is_partitioned,
+             CASE WHEN t.oid IS NULL
+                    OR c.relfrozenxid64::text::numeric <= t.relfrozenxid64::text::numeric
+                  THEN c.relfrozenxid64::text::numeric
+                  ELSE t.relfrozenxid64::text::numeric END AS frozen
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_class t ON t.oid = c.reltoastrelid
+       WHERE c.relkind IN ('r', 'm')
+         AND c.relpersistence <> 'g'
+      UNION ALL
+      SELECT c.oid AS rel_oid,
+             p.oid AS part_oid,
+             1 AS part_level,
+             n.nspname::text AS schema_name,
+             c.relname::text AS table_name,
+             p.relname::text AS partition_name,
+             0 AS is_partitioned,
+             CASE WHEN t.oid IS NULL
+                    OR p.relfrozenxid64::text::numeric <= t.relfrozenxid64::text::numeric
+                  THEN p.relfrozenxid64::text::numeric
+                  ELSE t.relfrozenxid64::text::numeric END AS frozen
+        FROM pg_partition p
+        JOIN pg_class c ON c.oid = p.parentid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_class t ON t.oid = p.reltoastrelid
+       WHERE p.parttype = 'p'
+         AND c.parttype = 'p'
+      UNION ALL
+      SELECT c.oid AS rel_oid,
+             s.oid AS part_oid,
+             2 AS part_level,
+             n.nspname::text AS schema_name,
+             c.relname::text AS table_name,
+             concat(pp.relname::text, '/', s.relname::text) AS partition_name,
+             0 AS is_partitioned,
+             CASE WHEN t.oid IS NULL
+                    OR s.relfrozenxid64::text::numeric <= t.relfrozenxid64::text::numeric
+                  THEN s.relfrozenxid64::text::numeric
+                  ELSE t.relfrozenxid64::text::numeric END AS frozen
+        FROM pg_partition s
+        JOIN pg_partition pp ON pp.oid = s.parentid
+        JOIN pg_class c ON c.oid = pp.parentid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_class t ON t.oid = s.reltoastrelid
+       WHERE s.parttype = 's'
+         AND pp.parttype = 'p'
+         AND c.parttype = 's'
+  ),
+  ranked AS (
+      SELECT u.rel_oid, u.part_oid, u.part_level, u.schema_name, u.table_name, u.partition_name,
+             u.is_partitioned, cur.xmin_now - u.frozen AS xid_age, cur.max_age
+        FROM units u CROSS JOIN cur
+       WHERE u.frozen >= 3
+       ORDER BY xid_age DESC
+       LIMIT {{limit}}
+  )
+  SELECT current_database()::text AS db,
+         r.schema_name,
+         r.table_name,
+         r.partition_name,
+         r.part_level,
+         r.is_partitioned,
+         r.xid_age::bigint AS freeze_age,
+         r.max_age::bigint AS max_age,
+         CASE WHEN r.part_level = 0 THEN pg_relation_size(r.rel_oid)
+              ELSE pg_partition_size(r.rel_oid, r.part_oid) END AS table_bytes,
+         date_part('epoch', clock_timestamp() - st.last_vacuum) AS last_vacuum_age_s,
+         date_part('epoch', clock_timestamp() - st.last_autovacuum) AS last_autovacuum_age_s,
+         COALESCE(array_to_string(c.reloptions, ','), '') AS reloptions
+    FROM ranked r
+    JOIN pg_class c ON c.oid = r.rel_oid
+    LEFT JOIN pg_stat_all_tables st ON st.relid = r.rel_oid
+   ORDER BY freeze_age DESC;

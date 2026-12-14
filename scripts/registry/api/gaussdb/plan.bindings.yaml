@@ -1,0 +1,24 @@
+# 管控 API:GaussDB 查询 SQL 执行计划绑定情况。只读,接口用于查询SQL执行计划绑定情况,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.13.1「查询 SQL 执行计划绑定情况」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/sql/{node_id}/plans/query)
+name: api.gaussdb.plan.bindings
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/sql/{node_id}/plans/query
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 查询 SQL 执行计划绑定情况
+purpose: 核对 SQL 已绑定的执行计划,排查版本或配置变更后计划选择异常。
+source: GaussDB-24.7.30.10 API 参考 §4.13.1
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: node_id, type: STRING, in: path, description: "节点ID,仅支持非日志类型的CN或主DN、备DN节点"}
+  - {key: sql_id, type: STRING, in: body, description: "归一化的SQL ID,获取方法请参见查询慢SQL列表"}
+  - {key: page_size, type: STRING, in: body, description: "SQL执行计划每页显示数量"}
+  - {key: offset, type: STRING, in: body, description: "SQL执行计划起始页码"}
+response:
+  keep: [total, sql_plan_bind_state_list]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 巡检项列表。只读,接口用于返回巡检类别及巡检项,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.10.9「巡检项列表」(GET /gaussdb/v3/inspections/items)
+name: api.tpops.inspection.items
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/inspections/items
+readonly: true
+core: false
+category: 巡检
+title: 巡检项列表
+purpose: 核对平台预置检查项及分类,判断现有巡检覆盖了哪些问题。
+source: TPOPS-24.7.30.10 API 参考 §4.10.9
+params: []
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [inspections, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

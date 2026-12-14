@@ -1,0 +1,27 @@
+# 管控 API:TPOPS 查询慢 SQL 详情。只读,接口用于查询慢SQL详情,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.16.4「查询慢 SQL 详情」(POST /gaussdb/v3/instances/{instance_id}/slow-sql-detail)
+name: api.tpops.slowsql.detail
+kind: api
+product: tpops
+method: POST
+path: /gaussdb/v3/instances/{instance_id}/slow-sql-detail
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 查询慢 SQL 详情
+purpose: 用模板 ID 查询慢 SQL 明细,查看执行记录和资源消耗线索。
+source: TPOPS-24.7.30.10 API 参考 §4.16.4
+description: 各版本文档的请求参数都没有 offset/limit 或 page_no/page_size,一次返回时间窗内这条 SQL 的全部执行记录,total 是总条数。无分页,调用方须缩短时间窗。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: start_time, type: EPOCH_MS, in: body, description: "起始日期,格式:13位UNIX时间戳格式,单位是毫秒,时区是UTC"}
+  - {key: end_time, type: EPOCH_MS, in: body, description: "结束日期,格式:13位UNIX时间戳格式,单位是毫秒,时区是UTC"}
+  - {key: body_instance_id, type: STRING, in: body, path: "instance_id", description: "实例ID(与路径参数 instance_id 同名,登记名加前缀;两处通常取同一个值)"}
+  - {key: sql_id, type: STRING, in: body, description: "慢SQL ID"}
+  - {key: node_ids, type: STRING_LIST, in: body, description: "节点ID集合,数组不能为空,长度不能为0"}
+response:
+  # keep 里的 total 接口目录未列,取自文档响应表
+  keep: [slow_sql_details, total]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

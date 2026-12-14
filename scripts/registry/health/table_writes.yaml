@@ -1,0 +1,43 @@
+# 各表的写入计数(2026-11-05 加):WAL 维度隔几秒采两次,两次之差 = 采样期间各表插入 / 更新 / 删除了多少行,
+# 用来回答「xlog 涨得快,是哪张表在写」(站在应用 DBA 角度:追到业务对象)。
+#
+# **TOAST 折回所属的业务表。** 大字段(长文本、bytea、大 JSON)超过约 2KB 会切块写进这张表的 TOAST 表
+# (pg_toast.pg_toast_<oid>),那里的插入行数就是「大字段写入」的量 —— 本行原话里的例子「大量大字段写入导致 xlog
+# 膨胀」靠它认出来。TOAST 表名对业务没有意义,按 pg_class.reltoastrelid 换成所属的业务表,另带 TOAST 大小。
+#
+# 按 last_data_changed(这张表最近一次数据变化的时间)倒序取前 {{limit}} 张:正在写的表一定排在前面;
+# 按累计写入量排会把「历史上写得多、现在不写」的表排进来,而把正在猛写的新表挤掉。
+# 系统 schema 排除表照抄 health/bloat.yaml;找不到所属表的 TOAST(系统表的)随 pg_toast 一起排除。
+# M 兼容(v1.5.1,2026-11-20 现场反馈):本脚本切到业务库执行,业务库可能是 M 兼容模式(sql_compatibility='M')。
+#   原写法两处不行:① COALESCE(pn.nspname, s.schemaname) 两个 name 类型在 M 库推导成 any,外层 schema NOT IN (…) 报
+#   「operator does not exist: any <> unknown」;② 外层 SELECT 里的 "table" 在 M 库是字符串常量(双引号默认是字符串),
+#   修好①之后整列会静默变成字面值 'table'。改成一层查询:名字列先 ::text 再进 CASE,双引号只留在最外层别名 AS "table"。
+#   口径不变:普通表取自身;TOAST 折回所属表;找不到所属表的 TOAST(pn 为空)与系统 schema 一并排除。
+# 输出类型(v1.5.2,2026-11-25 现场反馈):业务库可能是 M 兼容模式,中间件按 JDBC 类型映射取值再转成文字,布尔列在那里
+#   变成 Java 字节数组 [B@…、原值丢失。输出列一律收口到《M-Compatibility 开发指南》JDBC 映射表里取出来就是文字 / 整数 /
+#   小数的类型:布尔 → CASE WHEN … THEN 1 ELSE 0 END,名字类(name)与 "char" → ::text,表达式列都写别名;列名不变。
+#   守卫:test_registry_output_types_units.py(类型清单 tests/fixtures/registry_output_types.json)。
+name: health.table_writes
+database_type: appbusiness
+description: 各表（大字段写入折回所属表）的插入 / 更新 / 删除行数与 TOAST 大小
+readonly: true
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限
+sql: |
+  SELECT CASE WHEN s.schemaname = 'pg_toast' THEN pn.nspname::text ELSE s.schemaname::text END AS schema,
+         CASE WHEN s.schemaname = 'pg_toast' THEN pc.relname::text ELSE s.relname::text END AS "table",
+         CASE WHEN s.schemaname = 'pg_toast' THEN 1 ELSE 0 END AS is_toast,
+         s.n_tup_ins, s.n_tup_upd, s.n_tup_del,
+         CASE WHEN s.schemaname = 'pg_toast' THEN pg_relation_size(s.relid) END AS toast_bytes
+    FROM pg_stat_all_tables s
+    LEFT JOIN pg_class pc     ON s.schemaname = 'pg_toast' AND pc.reltoastrelid = s.relid
+    LEFT JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+   WHERE s.n_tup_ins + s.n_tup_upd + s.n_tup_del > 0
+     AND ((s.schemaname <> 'pg_toast'
+           AND s.schemaname NOT IN ('pg_catalog','information_schema','snapshot','dbe_perf','dbe_pldeveloper','cstore'))
+       OR (s.schemaname = 'pg_toast' AND pn.nspname IS NOT NULL
+           AND pn.nspname NOT IN ('pg_catalog','information_schema','snapshot','dbe_perf','dbe_pldeveloper','cstore','pg_toast')))
+   ORDER BY s.last_data_changed DESC NULLS LAST
+   LIMIT {{limit}};

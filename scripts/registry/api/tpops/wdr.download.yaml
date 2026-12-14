@@ -1,0 +1,22 @@
+# 管控 API:TPOPS 下载 WDR 快照。只读,按任务 ID 读取已经采集好的 WDR 快照,不触发采集。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.5.12「下载 WDR 快照」(POST /gaussdb/v3/instances/{instance_id}/wdr-snapshots/download)
+name: api.tpops.wdr.download
+kind: api
+product: tpops
+method: POST
+path: /gaussdb/v3/instances/{instance_id}/wdr-snapshots/download
+readonly: true
+core: false
+category: 报告
+title: 下载 WDR 快照
+purpose: 用已有采集任务 ID 取得故障时段的 WDR 快照,供排查该时段的负载和 SQL 执行情况。
+source: TPOPS-24.7.30.10 API 参考 §4.5.12
+description: 成功返回形式文档未写清,测试环境确认后启用;只读已采集的报告,不触发采集。三个版本的成功示例都是 {},响应表只列了异常字段;登记不做顶层字段筛选(keep 留空),敏感键名仍由 GRMP 兜底剔除。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: job_id, type: STRING, in: body, description: "已采集 WDR 快照的任务 ID"}
+response:
+  keep: []
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

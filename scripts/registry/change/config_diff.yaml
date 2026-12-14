@@ -1,0 +1,26 @@
+# 变更追溯:对比两个 WDR 快照之间所有发生过变动的 GUC 参数。
+# 必须在 postgres 库执行(snapshot schema 仅存于 postgres)。只读。
+name: change.config_diff
+description: 对比两个 WDR 快照之间发生变动的 GUC 参数差异
+readonly: true
+params:
+  - key: begin_snap
+    type: INTEGER
+    description: 起始快照编号(snapshot_id)
+  - key: end_snap
+    type: INTEGER
+    description: 结束快照编号(snapshot_id)
+sql: |
+  SELECT COALESCE(e.snap_name, b.snap_name)::text AS param_name,
+         COALESCE(b.snap_setting, '<absent>')::text AS old_val,
+         COALESCE(e.snap_setting, '<absent>')::text AS new_val,
+         COALESCE(e.snap_unit, b.snap_unit, '')::text AS unit,
+         COALESCE(e.snap_context, b.snap_context, '')::text AS context
+    FROM (SELECT snap_node_name, snap_name, snap_setting, snap_unit, snap_context FROM snapshot.snap_global_config_settings WHERE snapshot_id = {{begin_snap}}) b
+    FULL OUTER JOIN (SELECT snap_node_name, snap_name, snap_setting, snap_unit, snap_context FROM snapshot.snap_global_config_settings WHERE snapshot_id = {{end_snap}}) e
+      ON b.snap_name = e.snap_name AND b.snap_node_name IS NOT DISTINCT FROM e.snap_node_name
+   WHERE b.snap_setting IS DISTINCT FROM e.snap_setting
+     AND EXISTS (SELECT 1 FROM snapshot.snap_global_config_settings WHERE snapshot_id = {{begin_snap}})
+     AND EXISTS (SELECT 1 FROM snapshot.snap_global_config_settings WHERE snapshot_id = {{end_snap}})
+   ORDER BY param_name
+   LIMIT 200;

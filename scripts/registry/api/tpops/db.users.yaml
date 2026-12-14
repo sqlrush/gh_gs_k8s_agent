@@ -1,0 +1,24 @@
+# 管控 API:TPOPS 查询数据库用户列表。只读,接口用于查询数据库用户列表,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.4.13「查询数据库用户列表」(GET /gaussdb/v3/instances/{instance_id}/db-users)
+name: api.tpops.db.users
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/db-users
+readonly: true
+core: false
+category: 辅助定位
+title: 查询数据库用户列表
+purpose: 核对数据库账号和角色属性,排查连接失败或授权异常。
+source: TPOPS-24.7.30.10 API 参考 §4.4.13
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: limit, type: STRING, in: query, required: false, description: "查询记录数"}
+  - {key: offset, type: STRING, in: query, required: false, description: "索引位置,偏移量"}
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [users, total_count]
+  # drop 里的 users[].attribute.rolpassworddeadline 接口目录未列,取自文档响应表
+  drop: ["users[].attribute.rolpassworddeadline"]
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

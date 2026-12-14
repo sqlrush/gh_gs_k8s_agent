@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 查询自动备份策略。只读,接口用于查询自动备份策略,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.2.5「查询自动备份策略」(GET /gaussdb/v3/instances/{instance_id}/backups/policy)
+name: api.tpops.backup.policy
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/backups/policy
+readonly: true
+core: false
+category: 备份
+title: 查询自动备份策略
+purpose: 核对自动备份窗口、保留期限和周期,判断预期备份是否已到执行时间。
+source: TPOPS-24.7.30.10 API 参考 §4.2.5
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [backup_policy]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

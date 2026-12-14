@@ -1,0 +1,44 @@
+# 时段内按分钟的语句历史走势(dbe_perf.statement_history)。必须在 postgres 库执行(statement_history 只在
+# postgres 库可查,口径同 diag.sql_plan_drift)。只读。v1.7.0 巡检拐点定位与「慢 SQL 激增」核实用。
+#
+# 为什么要:health.slow_sql / slowsql.* 只给清单,回答不了「慢语句是哪一分钟开始多起来的、和平时比多了几倍」。
+# 每分钟输出一行:
+#   stmt_cnt   这一分钟开始执行、被语句历史记下的语句条数
+#   slow_cnt   其中被内核标成慢语句(is_slow_sql)的条数
+#   avg_ms     记下的语句平均耗时(db_time,毫秒)
+#   total_ms   记下的语句总耗时(毫秒)
+#   cpu_ms     其中 CPU 时间合计(毫秒)
+#   io_ms      其中数据读写时间合计(data_io_time,毫秒)
+#   lock_ms    其中等锁时间合计(lock_wait_time,毫秒)
+# **记下哪些语句取决于 track_stmt_stat_level。** 默认 'OFF,L0' 只记慢语句(超过 log_min_duration_statement),
+# 此时 stmt_cnt 基本等于 slow_cnt、平均耗时只是慢语句的平均;全量记录打开时才是全部语句。调用方比对的是
+# 同一口径下的前后变化(拐点),不拿 stmt_cnt 当 QPS。
+# 按语句开始时刻分钟归桶(数据库所在时区);没有记录的分钟不出现。不用 WITH,理由同 diag.asp_wait_series。
+name: diag.stmt_hist_series
+description: 时段内按分钟的语句历史走势(dbe_perf.statement_history):记下的语句条数、慢语句条数、平均与合计耗时
+readonly: true
+sql: |
+  SELECT to_char(date_trunc('minute', h.start_time), 'YYYY-MM-DD HH24:MI:SS') AS minute_ts,
+         count(*)::bigint AS stmt_cnt,
+         sum(CASE WHEN h.is_slow_sql THEN 1 ELSE 0 END)::bigint AS slow_cnt,
+         round(avg(h.db_time) / 1000.0, 2) AS avg_ms,
+         round(sum(h.db_time) / 1000.0, 2) AS total_ms,
+         round(sum(h.cpu_time) / 1000.0, 2) AS cpu_ms,
+         round(sum(h.data_io_time) / 1000.0, 2) AS io_ms,
+         round(sum(h.lock_wait_time) / 1000.0, 2) AS lock_ms
+    FROM dbe_perf.statement_history h
+   WHERE h.start_time >= '{{begin_time}}'::timestamptz
+     AND h.start_time <= '{{end_time}}'::timestamptz
+   GROUP BY date_trunc('minute', h.start_time)
+   ORDER BY date_trunc('minute', h.start_time)
+   LIMIT {{limit}};
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限

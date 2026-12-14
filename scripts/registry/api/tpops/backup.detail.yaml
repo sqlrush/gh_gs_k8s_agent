@@ -1,0 +1,23 @@
+# 管控 API:TPOPS 查询备份详情。只读,接口用于根据工作流ID(job_id)或备份ID(backup_id),查询备份执行的详情信息,请求字段用于指定查询范围。
+# 出处:TPOPS-25.1.32 API 参考 §4.2.24「查询备份详情」(GET /gaussdb/v3/instances/{instance_id}/backups/detail)
+name: api.tpops.backup.detail
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/backups/detail
+readonly: true
+core: false
+category: 备份
+title: 查询备份详情
+purpose: 按工作流 ID 或备份 ID 核对备份状态及涉及的数据节点和卷。
+source: TPOPS-25.1.32 API 参考 §4.2.24
+description: job_id 与 backup_id 至少给一项;25.1.32 文档参数表列在请求体、GET 示例在查询串,按示例登记为查询参数。仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: job_id, type: STRING, in: query, required: false, description: "按工作流查询备份详情时使用,backup_id 为空时必填"}
+  - {key: backup_id, type: STRING, in: query, required: false, description: "按备份 ID 查询备份详情时使用,job_id 为空时必填"}
+response:
+  keep: [instance_id, status, backup_node_infos]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-25.1.32]

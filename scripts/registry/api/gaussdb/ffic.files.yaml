@@ -1,0 +1,25 @@
+# 管控 API:GaussDB 查询 FFIC 日志文件列表。只读,请求筛选已有节点 FFIC 文件,响应提供文件列表及关联异常信息。
+# 出处:GaussDB-25.1.32 API 参考 §4.11.5「查询 FFIC 日志文件列表」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/list-ffic)
+name: api.gaussdb.ffic.files
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/list-ffic
+readonly: true
+core: false
+category: 插件与日志
+title: 查询 FFIC 日志文件列表
+purpose: 查已有 FFIC 日志文件及其关联 SQL、节点和异常阻断状态,定位 SQL 引发的异常。
+source: GaussDB-25.1.32 API 参考 §4.11.5
+description: 只登记「列表」,不登记「下载 FFIC 文件」。仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: node_ids, type: STRING_LIST, in: body, description: "需要查询FFIC日志文件的节点ID"}
+  - {key: start_time_utc, type: STRING, in: body, description: "查询的起始时间,格式为 ISO 8601 标准的时间格式(偏移量模式):2025-05-26T06:28:10.000Z"}
+  - {key: end_time_utc, type: STRING, in: body, description: "查询的截止时间,格式为 ISO 8601 标准的时间格式(偏移量模式):2025-05-26T07:28:10.000Z"}
+response:
+  keep: [total, ffic_log_file_infos]
+  # drop 里的 ffic_log_file_infos[].download_status 接口目录未列,取自文档响应表
+  drop: ["ffic_log_file_infos[].download_status"]
+limits: {timeout_s: 10, max_window_hours: 168, window: [start_time_utc, end_time_utc]}
+versions: [GaussDB-25.1.32]

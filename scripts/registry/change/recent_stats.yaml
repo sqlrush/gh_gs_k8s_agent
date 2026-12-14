@@ -1,0 +1,37 @@
+# 变更追溯:查询近 N 小时执行过手工或自动 ANALYZE / VACUUM 的业务表。
+# 在业务库(appbusiness)执行,兼容 A 与 M/B 模式:使用 clock_timestamp()、无 ||、名字列 ::text。只读。
+name: change.recent_stats
+database_type: appbusiness
+description: 近 N 小时内执行过 ANALYZE 或 VACUUM 的业务表清单
+readonly: true
+params:
+  - key: hours
+    type: INTEGER
+    description: 回溯小时数
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限
+sql: |
+  SELECT s.schemaname::text AS schema_name,
+         s.relname::text AS table_name,
+         pg_total_relation_size(s.relid)::bigint AS total_bytes,
+         COALESCE(s.n_live_tup, 0)::bigint AS n_live_tup,
+         COALESCE(s.n_dead_tup, 0)::bigint AS n_dead_tup,
+         COALESCE(to_char(s.last_analyze, 'YYYY-MM-DD HH24:MI:SS'), '') AS last_analyze,
+         COALESCE(to_char(s.last_autoanalyze, 'YYYY-MM-DD HH24:MI:SS'), '') AS last_autoanalyze,
+         COALESCE(to_char(s.last_vacuum, 'YYYY-MM-DD HH24:MI:SS'), '') AS last_vacuum,
+         COALESCE(to_char(s.last_autovacuum, 'YYYY-MM-DD HH24:MI:SS'), '') AS last_autovacuum
+    FROM pg_stat_user_tables s
+   WHERE GREATEST(
+           COALESCE(s.last_analyze, '1970-01-01'::timestamptz),
+           COALESCE(s.last_autoanalyze, '1970-01-01'::timestamptz),
+           COALESCE(s.last_vacuum, '1970-01-01'::timestamptz),
+           COALESCE(s.last_autovacuum, '1970-01-01'::timestamptz)
+         ) >= clock_timestamp() - (interval '1 hour' * {{hours}})
+   ORDER BY GREATEST(
+           COALESCE(s.last_analyze, '1970-01-01'::timestamptz),
+           COALESCE(s.last_autoanalyze, '1970-01-01'::timestamptz),
+           COALESCE(s.last_vacuum, '1970-01-01'::timestamptz),
+           COALESCE(s.last_autovacuum, '1970-01-01'::timestamptz)
+         ) DESC
+   LIMIT {{limit}};

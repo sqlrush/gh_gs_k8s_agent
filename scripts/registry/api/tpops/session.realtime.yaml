@@ -1,0 +1,25 @@
+# 管控 API:TPOPS 获取指定“节点-组件”维度下的实时会话信息。只读,接口用于获取指定“节点 > 组件”维度下的实时会话信息,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.5.2「获取指定“节点-组件”维度下的实时会话信息」(POST /gaussdb/v3/instances/{instance_id}/real-time-session)
+name: api.tpops.session.realtime
+kind: api
+product: tpops
+method: POST
+path: /gaussdb/v3/instances/{instance_id}/real-time-session
+readonly: true
+core: false
+category: 会话与锁
+title: 获取指定“节点-组件”维度下的实时会话信息
+purpose: 查看指定节点组件上的会话状态、SQL 和等待,定位卡顿和长会话。
+source: TPOPS-24.7.30.10 API 参考 §4.5.2
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: node_id, type: STRING, in: body, description: "节点ID"}
+  - {key: component_id, type: STRING, in: body, description: "组件ID"}
+  - {key: database_name, type: STRING, in: body, path: "query_info.database_name", required: false, description: "数据库名称"}
+  - {key: client_ip, type: STRING, in: body, path: "query_info.client_ip", required: false, description: "客户端IP"}
+  - {key: user_name, type: STRING, in: body, path: "query_info.user_name", required: false, description: "用户名"}
+response:
+  keep: [sessions]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

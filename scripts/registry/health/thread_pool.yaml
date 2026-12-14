@@ -1,0 +1,29 @@
+# 线程池设定与会话数 —— 开着线程池时,同时在执行的会话受池大小限制,不是 max_connections。
+#
+# **线程池用量的分子是活跃会话,不是这里的 real_sessions(1.6.1 起)。** 线程池模式下
+# 一个工作线程轮流服务多个会话,空闲会话不占线程,会话总数远超池大小是常态。
+# collectors.py 用 health.conn_states 的 active ÷ 池大小;real_sessions 只用于展示。
+#
+# **`sessionid <> 0` 不是可选的过滤(故障演练里踩过)。** 开线程池后
+# `pg_stat_activity` 里会有一批**空闲工作线程**的行,它们 `sessionid = 0`、
+# 没有 client_port、不持有任何锁。把它们算进会话数,openGauss 5.0.3 上会把 12 个真实会话
+# 报成几十个,占比直接虚高。只有 `sessionid <> 0` 的行才是真实会话。
+#
+# thread_pool_attr 的第一个数字是池大小,格式 '<线程数>, <组数>, (绑核策略)'。
+# 解析放在 python 侧(collectors.py)—— 在 SQL 里 split_part 一层层剥,
+# 格式一变就静默给出错的分母。
+name: health.thread_pool
+description: 线程池是否开启、池大小与真实会话数
+readonly: true
+sql: |
+  SELECT 'enable_thread_pool' AS item,
+         COALESCE((SELECT setting FROM pg_settings WHERE name='enable_thread_pool'),'') AS value
+  UNION ALL
+  SELECT 'thread_pool_attr' AS item,
+         COALESCE((SELECT setting FROM pg_settings WHERE name='thread_pool_attr'),'') AS value
+  UNION ALL
+  SELECT 'max_connections' AS item,
+         COALESCE((SELECT setting FROM pg_settings WHERE name='max_connections'),'') AS value
+  UNION ALL
+  SELECT 'real_sessions' AS item,
+         (SELECT count(*)::text FROM pg_stat_activity WHERE sessionid <> 0) AS value;

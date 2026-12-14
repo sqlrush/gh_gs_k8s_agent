@@ -1,0 +1,21 @@
+# 管控 API:TPOPS 查询巡检任务明细。只读,接口用于根据巡检任务ID查询巡检任务,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.10.5「查询巡检任务明细」(GET /gaussdb/v3/inspections/{inspection_id})
+name: api.tpops.inspection.task_detail
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/inspections/{inspection_id}
+readonly: true
+core: false
+category: 巡检
+title: 查询巡检任务明细
+purpose: 查看指定巡检任务的目标范围和检查项,排查结果少于预期的原因。
+source: TPOPS-24.7.30.10 API 参考 §4.10.5
+params:
+  - {key: inspection_id, type: STRING, in: path, description: "巡检任务ID"}
+response:
+  # keep 里的 inspection_time、task_start_time、inspection_day 接口目录未列,取自文档响应表
+  keep: [inspection_id, inspection_name, instance_ids, inspection_scope, inspection_policy, inspection_period, item_ids, inspection_time, task_start_time, inspection_day]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

@@ -1,0 +1,26 @@
+# 管控 API:GaussDB 查询慢 SQL 列表。只读,接口用于根据节点信息,查询慢SQL列表,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.9.2「查询慢 SQL 列表」(POST /gaussdb/v3/{project_id}/instances/{instance_id}/slow-sql-list)
+name: api.gaussdb.slowsql.list
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/slow-sql-list
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 查询慢 SQL 列表
+purpose: 按节点、时间窗和时延阈值筛选慢 SQL,再用平均执行耗时和调用次数确定排查顺序。
+source: GaussDB-24.7.30.10 API 参考 §4.9.2
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: start_time, type: EPOCH_MS, in: body, description: "开始时间,13 位 UTC UNIX 毫秒时间戳"}
+  - {key: end_time, type: EPOCH_MS, in: body, description: "结束时间,13 位 UTC UNIX 毫秒时间戳"}
+  - {key: body_instance_id, type: STRING, in: body, path: "instance_id", description: "实例ID(与路径参数 instance_id 同名,登记名加前缀;两处通常取同一个值)"}
+  - {key: threshold, type: INTEGER, in: body, description: "慢 SQL 阈值,单位为秒,取值 1–99"}
+  - {key: node_ids, type: STRING_LIST, in: body, description: "节点ID集合,数组不能为空"}
+  - {key: sql_id, type: STRING, in: body, required: false, description: "可按照sql_id过滤查询"}
+response:
+  keep: [total, slow_sql_infos]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

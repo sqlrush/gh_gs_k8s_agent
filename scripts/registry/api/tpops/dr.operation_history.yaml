@@ -1,0 +1,24 @@
+# 管控 API:TPOPS 容灾操作历史记录。只读,接口用于容灾操作历史记录,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.18.3「容灾操作历史记录」(GET /gaussdb/v3/instances/{instance_id}/disaster-recovery/records)
+name: api.tpops.dr.operation_history
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/disaster-recovery/records
+readonly: true
+core: false
+category: 任务与审计
+title: 容灾操作历史记录
+purpose: 追溯容灾倒换失败修复的操作记录及结果。
+source: TPOPS-24.7.30.10 API 参考 §4.18.3
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: entity_type, type: STRING, in: query, description: "实体类型"}
+  - {key: entity_id, type: STRING, in: query, description: "容灾关系ID"}
+response:
+  keep: [records]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32]

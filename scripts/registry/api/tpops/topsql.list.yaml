@@ -1,0 +1,28 @@
+# 管控 API:TPOPS 获取 TopSql。只读,按时间范围和过滤条件读取既有 Top SQL 统计。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.16.1「获取 TopSql」(POST /gaussdb/v3/instances/{instance_id}/top-sqls)
+name: api.tpops.topsql.list
+kind: api
+product: tpops
+method: POST
+path: /gaussdb/v3/instances/{instance_id}/top-sqls
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 获取 TopSql
+purpose: 查看选定时间内的 Top SQL,定位消耗较高的候选语句。
+source: TPOPS-24.7.30.10 API 参考 §4.16.1
+description: 25.1.32 路径改为 POST /v3/instances/{instance_id}/top-sqls。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: start_time, type: STRING, in: body, description: "起始时间,ISO 8601 UTC 字符串,如 2023-09-07T09:11:39.86Z(取自文档请求示例)"}
+  - {key: end_time, type: STRING, in: body, description: "结束时间,ISO 8601 UTC 字符串,如 2023-09-08T11:11:39.866Z(取自文档请求示例)"}
+  - {key: db_user_name, type: STRING, in: body, required: false, description: "用户名"}
+  - {key: sql_template, type: STRING, in: body, required: false, description: "SQL模板"}
+  - {key: offset, type: INTEGER, in: body, required: false, description: "条数偏移量,默认值为1"}
+  - {key: limit, type: INTEGER, in: body, required: false, description: "返回记录数,默认值为10,最小值为1,最大值为100"}
+response:
+  # keep 里的 limit、offset、total_page 接口目录未列,取自文档响应表
+  keep: [total_count, rows, limit, offset, total_page]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

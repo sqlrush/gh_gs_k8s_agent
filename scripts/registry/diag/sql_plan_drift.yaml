@@ -1,0 +1,44 @@
+# 从语句历史检测时段内出现多执行计划(计划跳变/回退)或单次耗时突变超过 5 倍的 SQL。
+# 必须在 postgres 库执行(statement_history 仅存于 postgres)。只读。
+name: diag.sql_plan_drift
+description: 检测时段内出现多执行计划或单次耗时突变的 SQL
+readonly: true
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限
+sql: |
+  WITH samples AS (
+    SELECT unique_query_id, db_time, cpu_time, lock_wait_time, start_time, query,
+           md5(regexp_replace(nullif(trim(query_plan), ''),
+               '("(?:[^"]|"")*")|''(?:[^'']|'''')*''|\((?:cost|actual)[^)]*\)|[-+]?\m[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?\M',
+               '\1', 'g')) AS plan_sig
+      FROM dbe_perf.statement_history
+     WHERE start_time >= '{{begin_time}}'::timestamptz
+       AND start_time <= '{{end_time}}'::timestamptz
+       AND unique_query_id <> 0
+  )
+  SELECT unique_query_id,
+         count(*)::bigint AS exec_cnt,
+         count(DISTINCT plan_sig)::bigint AS distinct_plans,
+         round(min(db_time) / 1000.0, 2) AS min_ms,
+         round(avg(db_time) / 1000.0, 2) AS avg_ms,
+         round(max(db_time) / 1000.0, 2) AS max_ms,
+         round(sum(db_time) / 1000.0, 2) AS total_ms,
+         round(sum(cpu_time) / 1000.0, 2) AS cpu_ms,
+         round(sum(lock_wait_time) / 1000.0, 2) AS lock_ms,
+         to_char(min(start_time), 'YYYY-MM-DD HH24:MI:SS') AS first_seen,
+         to_char(max(start_time), 'YYYY-MM-DD HH24:MI:SS') AS last_seen,
+         substr(min(query), 1, 120) AS query_sample
+    FROM samples
+   GROUP BY unique_query_id
+  HAVING count(DISTINCT plan_sig) > 1
+      OR (max(db_time) > 500000 AND max(db_time) > GREATEST(min(db_time), 1000) * 5)
+   ORDER BY total_ms DESC
+   LIMIT {{limit}};

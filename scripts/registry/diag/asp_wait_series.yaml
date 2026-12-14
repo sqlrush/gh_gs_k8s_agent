@@ -1,0 +1,52 @@
+# 时段内按分钟、按等待事件的活跃会话走势(只读落表的活跃会话采样 gs_asp)。必须在 postgres 库执行(gs_asp 仅存于
+# postgres,见 common/grmp/routing.py)。只读。v1.7.0 巡检拐点定位用。
+#
+# 为什么要:diag.asp_app_series 只按应用分,diag.wdr_wait_series 按快照间隔(通常半小时到一小时)分,
+# 定不了「哪一分钟、哪种等待先冒出来」。这里把同一份采样按分钟 × 等待事件摊开:
+#   sample_rows    这一分钟里处于这个等待事件的会话行数(一个会话在一个采样时刻算一行)
+#   sample_points  这一分钟里的采样时刻数(count(DISTINCT sampleid),全部样本都算,口径同 diag.asp_app_series)
+#   avg_active     平均处于该等待的活跃会话数 = sample_rows ÷ sample_points
+# wait_event 取 gs_asp.event;没有等待事件(在 CPU 上跑)的行记为 'none',调用方按「在 CPU 上」理解。
+# 某分钟有采样、但没有任何客户端会话活跃时,输出一行 sample_rows = 0、wait_event 为空 ——
+# 用来区分「这一分钟没人干活」与「这一分钟没有落表样本」(后者整分钟不出现)。
+#
+# 内核后台线程(client_port 为空)不计入等待行,只计入采样时刻数(口径同 diag.asp_app_series)。
+# 缺口同 lockwait.hist_status:最近还没落表的那段看不到;只能回看 asp_retention_days 天;
+# 粒度约 asp_sample_interval × asp_flush_rate 秒。生产环境禁止查询 ASP 的内存视图,本脚本只读落表的 gs_asp。
+# 不用 WITH:最外层是普通 SELECT,输出列能被白名单对齐检查(common/grmp/stale.py)离线认出来。
+# 按分钟升序、同一分钟内按会话行数降序输出;行数到了 LIMIT 说明被截断,调用方据此提示缩短时段。
+name: diag.asp_wait_series
+description: 时段内按分钟、按等待事件的活跃会话走势(只读落表的活跃会话采样 gs_asp):样本行数、采样时刻数、平均活跃会话
+readonly: true
+sql: |
+  SELECT to_char(m.minute_ts, 'YYYY-MM-DD HH24:MI:SS') AS minute_ts,
+         COALESCE(g.wait_event, '') AS wait_event,
+         COALESCE(g.cnt, 0) AS sample_rows,
+         m.points AS sample_points,
+         round(COALESCE(g.cnt, 0) * 1.0 / m.points, 2) AS avg_active
+    FROM (SELECT date_trunc('minute', a.sample_time) AS minute_ts, count(DISTINCT a.sampleid) AS points
+            FROM gs_asp a
+           WHERE a.sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+             AND a.sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+           GROUP BY date_trunc('minute', a.sample_time)) m
+    LEFT JOIN (SELECT date_trunc('minute', a.sample_time) AS minute_ts,
+                      COALESCE(NULLIF(CAST(a.event AS text), ''), 'none') AS wait_event,
+                      count(*) AS cnt
+                 FROM gs_asp a
+                WHERE a.sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+                  AND a.sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+                  AND a.client_port IS NOT NULL
+                GROUP BY date_trunc('minute', a.sample_time), COALESCE(NULLIF(CAST(a.event AS text), ''), 'none')) g
+      ON g.minute_ts = m.minute_ts
+   ORDER BY m.minute_ts, COALESCE(g.cnt, 0) DESC, COALESCE(g.wait_event, '')
+   LIMIT {{limit}};
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限

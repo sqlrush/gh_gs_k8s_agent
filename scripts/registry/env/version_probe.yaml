@@ -1,0 +1,51 @@
+# 一次探测内核版本、启动时间、主备角色及关键系统视图/列/函数的可用矩阵。
+# 仅读系统目录元数据(pg_class / pg_attribute / pg_proc),不访问被探测的目标视图本身。
+# 必须在 postgres 库执行(业务库无 snapshot schema)。只读。
+name: env.version_probe
+description: 实例版本、启动时间、主备状态与关键系统视图/列/函数可用矩阵探测
+readonly: true
+sql: |
+  SELECT 'version' AS item, version() AS val
+  UNION ALL
+  SELECT 'start_time', to_char(pg_postmaster_start_time(), 'YYYY-MM-DD HH24:MI:SS')
+  UNION ALL
+  SELECT 'db_now', to_char(clock_timestamp(), 'YYYY-MM-DD HH24:MI:SS')
+  UNION ALL
+  SELECT 'timezone', current_setting('TimeZone')
+  UNION ALL
+  SELECT 'in_recovery', CASE WHEN pg_is_in_recovery() THEN '1' ELSE '0' END
+  UNION ALL
+  SELECT concat('db_collate:', d.datname::text), COALESCE(d.datcollate::text, '')
+    FROM pg_database d
+   WHERE NOT d.datistemplate
+  UNION ALL
+  SELECT concat('db_compat:', d.datname::text), COALESCE(d.datcompatibility::text, '')
+    FROM pg_database d
+   WHERE NOT d.datistemplate
+  UNION ALL
+  SELECT concat('rel:', n.nspname::text, '.', c.relname::text), c.relkind::text
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE (n.nspname = 'pg_catalog' AND c.relname IN ('pg_object','pg_job','pg_statistic_history','pg_statistic_lock','gs_sql_limit','gs_asp'))
+      OR (n.nspname = 'dbe_perf' AND c.relname IN ('os_runtime','instance_time','statement','statement_history','memory_node_detail','pg_indexes_verbose'))
+      OR (n.nspname = 'snapshot' AND c.relname IN ('snapshot','snap_global_config_settings','snap_summary_statement'))
+  UNION ALL
+  SELECT concat('col:', n.nspname::text, '.', c.relname::text, '.', a.attname::text), '1'
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE a.attnum > 0 AND NOT a.attisdropped
+     AND (
+       (n.nspname = 'pg_catalog' AND c.relname = 'pg_stat_user_tables' AND a.attname IN ('last_seq_scan','last_idx_scan'))
+       OR (n.nspname = 'pg_catalog' AND c.relname = 'pg_stat_user_indexes' AND a.attname = 'last_idx_scan')
+       OR (n.nspname = 'pg_catalog' AND c.relname = 'pg_stat_activity' AND a.attname = 'xlog_quantity')
+       OR (n.nspname = 'dbe_perf' AND c.relname = 'statement' AND a.attname IN ('net_trans_time','srt1_q'))
+       OR (n.nspname = 'dbe_perf' AND c.relname = 'statement_history' AND a.attname IN ('used_memory','parent_query_id','parent_unique_sql_id','net_trans_time'))
+       OR (n.nspname = 'pg_catalog' AND c.relname = 'pg_object' AND a.attname = 'valid')
+     )
+  UNION ALL
+  SELECT concat('func:', p.proname::text), '1'
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname IN ('pg_catalog','dbe_perf')
+     AND p.proname IN ('gs_get_explain','gs_get_kernel_info','gs_lwlock_status','create_wdr_snapshot')
+  GROUP BY 1, 2
+  ORDER BY 1;

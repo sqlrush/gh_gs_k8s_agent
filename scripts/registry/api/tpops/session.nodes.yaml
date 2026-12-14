@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 获取数据库关键视图执行节点。只读,接口用于获取该实例下可用于执行会话查杀功能的节点(非日志类型的CN或DN节点)和其所包含的CN、DN组件信息,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.5.1「获取数据库关键视图执行节点」(GET /gaussdb/v3/instances/{instance_id}/key-view-execute-node)
+name: api.tpops.session.nodes
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/key-view-execute-node
+readonly: true
+core: false
+category: 会话与锁
+title: 获取数据库关键视图执行节点
+purpose: 将节点 ID 与 CN 或 DN 组件 ID 配对,定位实时会话查询的目标。
+source: TPOPS-24.7.30.10 API 参考 §4.5.1
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [nodes]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

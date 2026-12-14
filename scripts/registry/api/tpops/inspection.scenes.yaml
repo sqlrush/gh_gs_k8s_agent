@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 查询巡检场景列表。只读,接口用于查询巡检场景,前端交互自动勾选场景中的巡检项,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.10.12「查询巡检场景列表」(GET /gaussdb/v3/inspections/scenes)
+name: api.tpops.inspection.scenes
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/inspections/scenes
+readonly: true
+core: false
+category: 巡检
+title: 查询巡检场景列表
+purpose: 核对巡检场景包含的检查项,解释不同场景结果覆盖差异。
+source: TPOPS-24.7.30.10 API 参考 §4.10.12
+params: []
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [scenes, total_count]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

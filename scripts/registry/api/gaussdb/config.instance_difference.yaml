@@ -1,0 +1,20 @@
+# 管控 API:GaussDB 对比实例参数差异。只读,接口用于对比实例实际的参数值跟管理控制台展示的参数值的差异信息,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.4.15「对比实例参数差异」(GET /gaussdb/v3/{project_id}/configurations/{instance_id}/difference)
+name: api.gaussdb.config.instance_difference
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/configurations/{instance_id}/difference
+readonly: true
+core: true
+category: 参数配置
+title: 对比实例参数差异
+purpose: 对照内核实际参数与管理面展示值,识别未同步或尚未生效的项。
+source: GaussDB-24.7.30.10 API 参考 §4.4.15
+params:
+  - {key: instance_id, type: STRING, in: path, description: "需要对比差异的实例ID"}
+response:
+  keep: [differences]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]
