@@ -1,0 +1,21 @@
+# 管控 API:GaussDB 查询解决方案模板配置。只读,接口用于查询指定实例或者部署形态对应的副本数、分片数、节点数,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.3.14「查询解决方案模板配置」(GET /gaussdb/v3/{project_id}/deployment-form)
+name: api.gaussdb.instance.deployment_form
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/deployment-form
+readonly: true
+core: false
+category: 实例与节点
+title: 查询解决方案模板配置
+purpose: 核对部署形态应有的分片数、副本数和节点数,辅助判断拓扑差异。
+source: GaussDB-24.7.30.10 API 参考 §4.3.14
+params:
+  - {key: instance_id, type: STRING, in: query, required: false, description: "实例ID"}
+  - {key: solution, type: STRING, in: query, required: false, description: "解决方案模板名称"}
+response:
+  keep: [solution, initial_node_num, shard_num, replica_num]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

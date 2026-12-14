@@ -211,6 +211,14 @@ DELTAS: Tuple[Delta, ...] = (
               "env.app_connections", "env.top_tables", "health.replication",
           ),
           routing=()),
+    # v1.7.0:新增 4 条只读白名单(都在 postgres 执行):按分钟按等待事件 / 按语句的活跃会话走势(只读落表 gs_asp)、
+    # 按分钟的语句历史走势、归档进度与「日志被强制回收」告警。巡检的起点定位与恢复能力检查用
+    Delta("scripts-delta-20261211.sql",
+          added=(
+              "diag.asp_sql_series", "diag.asp_wait_series", "diag.stmt_hist_series", "health.archive_status",
+          ),
+          changed=(),
+          routing=()),
 )
 
 

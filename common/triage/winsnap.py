@@ -6,6 +6,8 @@
 这里只做选择与说明,不取数、不相减(快照号交回首诊,由它原有的 WDR 任务去取):
   · 当前对:timewin.cover 选包住所问时段的最小快照对,两端都必须是快照(终点晚于最新快照时没有快照对,如实说);
   · 基线对:紧挨在当前对之前、快照个数相同的一对(语句对比用),不能跨过实例重启;
+  · 同期对:前一天同时段的一对(recurring.prior_pair,v1.7.0)。基线对不是同期,每天定时跑的语句在基线对里
+    常常一次没跑,会被判成新增;判成新增的再拿同期对核对一次(recurring.observe);
   · 快照对比所问时段宽很多(整点快照套 10 分钟,超过 timewin.DILUTE_FACTOR 倍)时,按快照对算的数据库耗时速率会被
     摊薄,不交给时间模型去判「负载正常」(window_seconds 给 0);分钟级走势由 winprobe 的活跃会话补;
   · 拐点:整点快照的负载序列不足 3 点时判不出拐点,用 winprobe 取到的分钟级活跃会话(之前同长一段 + 所问时段)补;
@@ -20,7 +22,7 @@ from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
 from .. import timewin, windata
-from . import time_model, winprobe
+from . import recurring, time_model, winprobe
 
 SOURCE = "triage.window_snapshots"
 METRIC = "window_snapshot_span_s"
@@ -39,6 +41,14 @@ class SnapPlan:
     base_begin_snap: Optional[int] = None
     base_end_snap: Optional[int] = None
     span_s: float = 0.0
+    prior_begin_snap: Optional[int] = None     # 前一天同时段的一对(recurring.prior_pair);没有为 None
+    prior_end_snap: Optional[int] = None
+
+    @property
+    def prior(self) -> Optional[Tuple[int, int]]:
+        if self.prior_begin_snap is None or self.prior_end_snap is None:
+            return None
+        return self.prior_begin_snap, self.prior_end_snap
 
     @property
     def has_pair(self) -> bool:
@@ -87,15 +97,10 @@ def refine_onset(model: time_model.TimeModelSummary, facts) -> time_model.TimeMo
     fact = next((f for f in facts if len(getattr(f, "minutes", ())) >= MIN_ONSET_POINTS), None)
     if fact is None:
         return model
-    points = fact.minutes
-    shape, ts, ratio = time_model.detect_onset_shape(points)
+    # 渐变拐点改报开始升高的那一分钟(分钟桶按起点记时),规则与巡检拐点定位共用(time_model.bucket_onset)
+    shape, ts, ratio = time_model.bucket_onset(fact.minutes)
     if shape == "unknown":
         return model
-    if shape == "gradual":
-        # 渐变拐点给的是爬升前最后一个低点;分钟桶按起点记时,开始升高的是下一分钟
-        stamps = [m for m, _ in points]
-        if ts in stamps and stamps.index(ts) + 1 < len(stamps):
-            ts = stamps[stamps.index(ts) + 1]
     return replace(model, onset_shape=shape, onset_ts=ts, peak_to_baseline_ratio=ratio, onset_source=fact.source)
 
 
@@ -126,9 +131,12 @@ def resolve(runner, begin_time: str, end_time: str) -> Optional[SnapPlan]:
     if not (cov.start and cov.end and cov.start.kind == cov.end.kind == "snapshot"):
         return SnapPlan(want[0], want[1], _no_pair_note(cov, points))
     base = _base_pair(points, cov.start, cov.end, reset)
-    return SnapPlan(want[0], want[1], _pair_note(cov, base), begin_snap=int(cov.start.ref), end_snap=int(cov.end.ref),
-                    base_begin_snap=int(base[0].ref) if base else None,
-                    base_end_snap=int(base[1].ref) if base else None, span_s=cov.span_s)
+    prior = recurring.prior_pair(points, cov.start, cov.end, reset)
+    return SnapPlan(want[0], want[1], _pair_note(cov, base, prior), begin_snap=int(cov.start.ref),
+                    end_snap=int(cov.end.ref), base_begin_snap=int(base[0].ref) if base else None,
+                    base_end_snap=int(base[1].ref) if base else None, span_s=cov.span_s,
+                    prior_begin_snap=int(prior[0].ref) if prior else None,
+                    prior_end_snap=int(prior[1].ref) if prior else None)
 
 
 def _base_pair(points, start, end, reset):
@@ -140,10 +148,12 @@ def _base_pair(points, start, end, reset):
     return points[k], start
 
 
-def _pair_note(cov: timewin.Coverage, base) -> str:
+def _pair_note(cov: timewin.Coverage, base, prior=None) -> str:
     text = "首诊的快照区间：" + cov.note
     if base:
         text += "语句对比的基线取紧挨在前的 %s → %s。" % (base[0].label(), base[1].label())
+    if base and prior:
+        text += "判成新增的语句另与前一天同时段 %s → %s 核对。" % (prior[0].label(), prior[1].label())
     return text
 
 

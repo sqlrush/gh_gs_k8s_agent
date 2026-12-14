@@ -8,6 +8,7 @@
     变更追溯(B_CHANGE)、知识库复核(B_KB / B_KB_NORM)、WDR 负载画像(B_WDR_LOAD)是为已有异常做互证,
     巡检分支(B_HEALTH_*)只在健康检查里出现,都不单独算方向。
 只在标准档分析类、首诊尚未收敛(停止规则未命中)时生效;搜索类、快答档、深挖档(仍须用户同意)保持不变。
+巡检(v1.7.0,有现象画像)一律按分析类判:没有原话时不能靠原话分类,而巡检本身就是分析。
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from .candidates import question_class
 from .dispatch import DispatchPlan
 from .history import SOURCE as HISTORICAL_LOCK
 from .cpu_rank import SESSION_SOURCE as CPU_SESSIONS
+from .running_mem import SOURCE as RUNNING_MEM
 from .running_sql import SOURCE as RUNNING_SQL
 
 LEAD_LOCK = "锁阻塞"
@@ -29,6 +31,7 @@ _BRANCH_LEADS = {"B_LOCK": LEAD_LOCK, "B_SQL": LEAD_SQL, "B_WDR_SQL": LEAD_SQL, 
 _SOURCE_LEADS = {
     "triage.lock_chain": LEAD_LOCK, HISTORICAL_LOCK: LEAD_LOCK,
     "sqltune.plan": LEAD_SQL, "triage.sql_delta": LEAD_SQL, RUNNING_SQL: LEAD_SQL, CPU_SESSIONS: LEAD_SQL,
+    RUNNING_MEM: LEAD_MEMORY,
 }
 
 
@@ -89,13 +92,15 @@ def _branch_leads(plan: Optional[DispatchPlan], covered: Iterable[str]) -> List[
 
 
 def assess_compound(*, query_text: str, candidates: Sequence[Mapping[str, Any]], evidence: Sequence[Any],
-                    plan: Optional[DispatchPlan], stop: budget.StopDecision) -> CompoundAssessment:
+                    plan: Optional[DispatchPlan], stop: budget.StopDecision,
+                    inspection: bool = False) -> CompoundAssessment:
     """确定性判断首轮是否发现不止一条独立线索,并决定本轮是否自动延长到复合档。"""
     sources = {str(getattr(ev, "id", "")): str(getattr(ev, "source", "")) for ev in evidence}
     by_candidate = _candidate_leads(candidates, sources)
     leads = tuple(label for _kind, label in by_candidate) + tuple(
         _branch_leads(plan, (kind for kind, _label in by_candidate)))
-    eligible = (question_class(query_text) == budget.QUESTION_ANALYSIS and not stop.should_stop
+    analysis = inspection or question_class(query_text) == budget.QUESTION_ANALYSIS
+    eligible = (analysis and not stop.should_stop
                 and stop.budget.tier == budget.TIER_STANDARD)
     return CompoundAssessment(leads=leads, extended=eligible and len(leads) >= budget.COMPOUND_MIN_LEADS)
 

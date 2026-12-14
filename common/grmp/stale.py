@@ -7,6 +7,10 @@
 scripts-align.sql —— 第一部分(按脚本名更新正文)整段执行,第二部分只补没登记的那几条。
 
 三处共用:健康检查(Guard 包住取数器,报告开头一节)、部署自检、登录(登录表格一行)。
+
+**管控 API(v1.7.0)不算「没对齐」。** 接口一清单里没有某条 api.* 登记,说明本环境还没开通这条平台接口(现场 GRMP
+的 API 转发是新功能,进度不由我们定),不是漏导增量:不进「白名单没对齐」那一节、不按实例记、不给对齐 SQL,
+只记成「未开通」(Guard.not_enabled),由巡检写进「查不了的部分」(巡检镜像设计 §3.7 第 10 条、§4.3)。
 发现过的旧脚本按实例记在本机状态目录(remember / recall):登录、自检读得到上次健康检查发现的,不用等再跑一遍才知道;
 之后某次取数正常了就从记录里删掉。输出里不出现中间件地址、端口与接口路径。
 """
@@ -18,7 +22,7 @@ import time
 from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import deltas
-from .errors import QueryError
+from .errors import ApiNotEnabled, QueryError
 from .values import is_java_object_text
 
 MISSING, STALE = "missing", "stale"
@@ -26,6 +30,17 @@ _DIR = "whitelist"
 _STAMP = "%Y-%m-%d %H:%M"
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 SECTION_TITLE = "## 白名单没对齐"
+API_PREFIX = "api."
+
+
+def is_api(script: str) -> bool:
+    """登记名是不是管控 API(api.<gaussdb|tpops>.…)。SQL 脚本名不会以 api. 开头(registry.API_SUBDIR 分开放)。"""
+    return str(script or "").startswith(API_PREFIX)
+
+
+def sql_only(findings: Iterable["Finding"]) -> List["Finding"]:
+    """去掉管控 API 的条目:它们没登记是「未开通」,不是没对齐(见模块说明)。"""
+    return [f for f in findings if not is_api(f.script)]
 
 
 class Finding(NamedTuple):
@@ -196,7 +211,8 @@ def fix(findings: Iterable[Finding]) -> str:
 
 
 def section(findings: Sequence[Finding], rerun: str = "健康检查") -> str:
-    """报告开头的一节;没有发现返回空串。"""
+    """报告开头的一节;没有发现返回空串。管控 API 的条目不进这一节(未开通不是没对齐)。"""
+    findings = sql_only(findings)
     if not findings:
         return ""
     lines = "\n".join("- " + describe(f) for f in findings)
@@ -205,7 +221,8 @@ def section(findings: Sequence[Finding], rerun: str = "健康检查") -> str:
 
 
 def one_line(findings: Sequence[Finding], prefix: str = "") -> str:
-    """登录表格 / 自检用的一格:几条怎么了 + 怎么对齐。"""
+    """登录表格 / 自检用的一格:几条怎么了 + 怎么对齐。管控 API 的条目不算。"""
+    findings = sql_only(findings)
     if not findings:
         return ""
     return "%s%s。%s" % (prefix, ";".join(describe(f) for f in findings), fix(findings))
@@ -235,6 +252,7 @@ class Guard:
         self._inner = inner
         self.found: List[Finding] = []
         self.ok: set = set()
+        self.not_enabled: List[str] = []      # 本次想调、本环境未开通的管控 API(按首次出现的顺序)
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -253,6 +271,36 @@ class Guard:
         if all(x.script != f.script for x in self.found):
             self.found.append(f)
         return f
+
+    def _not_enabled(self, api: str) -> None:
+        if api not in self.not_enabled:
+            self.not_enabled.append(api)
+
+    def api_enabled(self, api: str) -> bool:
+        """这条管控 API 开通了没有;没开通记进 not_enabled。取数器不认 API(直连、测试替身)一律算没开通。"""
+        check = getattr(self._inner, "api_enabled", None)
+        try:
+            enabled = bool(check(api)) if check is not None else False
+        except QueryError:                      # 清单取不到:让真正的调用去报真正的错
+            return True
+        if not enabled:
+            self._not_enabled(api)
+        return enabled
+
+    def run_api(self, api: str, values=None):
+        """调管控 API。没开通:记进 not_enabled、抛 ApiNotEnabled(是 QueryError,降级逻辑照常接住);
+        **不进 found** —— 不出现在「白名单没对齐」里,也不按实例记。"""
+        call = getattr(self._inner, "run_api", None)
+        if call is None:
+            self._not_enabled(api)
+            raise ApiNotEnabled(api, "管控接口 %s 本环境未开通(当前取数路径不经 GRMP)" % api)
+        try:
+            data = call(api, values)
+        except ApiNotEnabled:
+            self._not_enabled(api)
+            raise
+        self.ok.add(api)
+        return data
 
     def run(self, script: str, values=None):
         if not self._registered(script):
@@ -356,8 +404,8 @@ def remember(target: str, found: Iterable[Finding], ok: Iterable[str] = ()) -> O
     if not _writable():
         return None
     ok = set(ok)
-    merged = {f.script: f for f in recall(target) if f.script not in ok}
-    merged.update({f.script: f for f in found})
+    merged = {f.script: f for f in sql_only(recall(target)) if f.script not in ok}
+    merged.update({f.script: f for f in sql_only(found)})
     items = sorted(merged.values(), key=lambda f: f.script)
     try:
         path = _path(target)
@@ -374,7 +422,24 @@ def remember(target: str, found: Iterable[Finding], ok: Iterable[str] = ()) -> O
     return items
 
 
+# ---------------------------------------------------------------- 管控 API 开通情况(登录、自检、巡检用)
+
+def not_enabled_apis(listed: Iterable[str], wanted: Iterable[str]) -> List[str]:
+    """本版想用的管控 API 里,接口一清单没列出的(= 本环境未开通),按名字排序。"""
+    have = set(listed)
+    return sorted({w for w in wanted if is_api(w) and w not in have})
+
+
+def api_line(apis: Sequence[str]) -> str:
+    """一句话:哪些管控 API 未开通、影响是什么。没有返回空串。不给对齐 SQL —— 开通由现场 GRMP 安排。"""
+    if not apis:
+        return ""
+    return ("管控接口本环境未开通 %d 条:%s。巡检照常只用白名单 SQL,缺的平台数据(告警、监控曲线、任务等)"
+            "写进「查不了的部分」;开通后无需改动,下次巡检自动用上" % (len(apis), "、".join(apis)))
+
+
 __all__ = ["MISSING", "STALE", "Finding", "Guard", "StaleScriptError", "SECTION_TITLE", "BODY_PROBE",
+           "API_PREFIX", "is_api", "sql_only", "not_enabled_apis", "api_line",
            "java_columns", "stale_finding", "missing_finding", "expected_columns", "missing_columns",
            "judge_body", "siblings", "delta_of", "describe", "fix", "section", "one_line", "short_reason",
            "prepend", "error_line", "json_with", "from_json", "target_of", "record", "recall", "remember"]

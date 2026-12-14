@@ -1,0 +1,22 @@
+# 管控 API:GaussDB 查询容灾集群监控状态。只读,接口用于查询实例搭建容灾后实时容灾状态,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.19.1「查询容灾集群监控状态」(GET /gaussdb/v3.5/{project_id}/instances/{instance_id}/disaster-recovery/monitor)
+name: api.gaussdb.dr.monitor
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3.5/{project_id}/instances/{instance_id}/disaster-recovery/monitor
+readonly: true
+core: true
+category: 高可用与容灾
+title: 查询容灾集群监控状态
+purpose: 读取实时容灾状态、切换进度和 RPO/RTO,检查容灾链路异常。
+source: GaussDB-24.7.30.10 API 参考 §4.19.1
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: disaster_type, type: STRING, in: query, description: "容灾类型"}
+response:
+  # keep 里的 dest_disaster_status 接口目录未列,取自文档响应表
+  keep: [instance_id, status, rpo, rto, rpo_threshold, rto_threshold, switchover_progress, failover_progress, dest_disaster_status]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

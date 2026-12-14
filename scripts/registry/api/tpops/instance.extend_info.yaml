@@ -1,0 +1,21 @@
+# 管控 API:TPOPS 查询实例扩展信息。只读,接口用于查询实例扩展信息,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.11.2「查询实例扩展信息」(GET /gaussdb/v3/instances/{instance_id}/extend-info)
+name: api.tpops.instance.extend_info
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/extend-info
+readonly: true
+core: false
+category: 实例与节点
+title: 查询实例扩展信息
+purpose: 核对实例扩展配置,排查管理面能力或实例设置差异。
+source: TPOPS-24.7.30.10 API 参考 §4.11.2
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: key, type: STRING, in: query, description: "扩展信息的字段名称"}
+response:
+  keep: [key, value]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

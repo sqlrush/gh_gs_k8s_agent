@@ -150,8 +150,10 @@ def waiter_review_rows(action, root, rows, ledger):
     witnesses = [by_id[e] for e in root.confirm_check.chain_closed_ids if e in by_id]
     locks = [r for r in witnesses if r.source == "triage.lock_chain" and r.metric == "root_waiters"
              and r.kind == "measured" and r.confirmed and r.objects]
-    holder = action_policy.session_id(root.primary_object)
-    locks = [r for r in locks if holder in (r.objects[0], r.objects[-1])]
+    # 根会话:primary_object 整串是会话号,或描述里点到的会话号(「会话 7（app-b，s.t AccessShareLock）」,v1.7.0)
+    holders = ({action_policy.session_id(root.primary_object)}
+               | {v for kind, v in identities_from_text(root.primary_object) if kind == "pid"}) - {""}
+    locks = [r for r in locks if holders & {r.objects[0], r.objects[-1]}]
     if not locks:
         return rows, ""
     owners = session_targets(root.primary_object, locks)

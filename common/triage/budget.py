@@ -10,9 +10,12 @@ v1.6.1(用户 12-07)起问题分两类,各有响应上限:
                     搜索类问题走首诊时截止线仍是 45s、硬线 60s;
                     分析类复合题(首轮发现 ≥2 条独立线索,判据见 compound.py)自动延长到 300s、260s 截止,不问用户;
   · DEEP(深挖):    须用户同意并预估耗时(时段对比、日志解析、全面复核)。
+
+v1.7.0 另有巡检类(inspect_limit_s / inspect_render_deadline_s):默认 300 秒、最长 600 秒,取证截止线为时限的 85%。
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -47,6 +50,31 @@ RENDER_DEADLINES_S = {QUESTION_ANALYSIS: ANALYSIS_RENDER_DEADLINE_S, QUESTION_SE
 COMPOUND_LIMIT_S = 300.0
 COMPOUND_RENDER_DEADLINE_S = 260.0
 COMPOUND_MIN_LEADS = 2
+
+# 巡检类(v1.7.0 巡检镜像,设计 §7):时限由触发方的 deadline_s 给,默认 300 秒、最长 600 秒,按会话创建时刻计时;
+# 取证截止线是时限的 85%,余下留给证据门与写作。只给巡检台账用,上面两类的口径不受影响。
+QUESTION_INSPECT = "inspect"
+INSPECT_DEFAULT_LIMIT_S = 300.0
+INSPECT_MAX_LIMIT_S = 600.0
+INSPECT_MIN_LIMIT_S = 60.0          # 太短的时限首轮定向都跑不完,按 60 秒托底
+INSPECT_EVIDENCE_SHARE = 0.85
+
+
+def inspect_limit_s(deadline_s: Any = None) -> float:
+    """巡检的总时限:没给或给错按默认 300 秒,超过 600 秒按 600 秒,不足 60 秒按 60 秒。"""
+    try:
+        value = float(deadline_s)
+    except (TypeError, ValueError, OverflowError):
+        return INSPECT_DEFAULT_LIMIT_S
+    if math.isnan(value) or value <= 0:
+        return INSPECT_DEFAULT_LIMIT_S
+    return max(INSPECT_MIN_LIMIT_S, min(INSPECT_MAX_LIMIT_S, value))
+
+
+def inspect_render_deadline_s(deadline_s: Any = None) -> float:
+    """巡检的取证截止线(时限的 85%):到了就停止取证,按已证实证据提交、收尾。"""
+    return round(inspect_limit_s(deadline_s) * INSPECT_EVIDENCE_SHARE, 1)
+
 
 # 标准诊断(分析类)的预算
 RENDER_DEADLINE_S = ANALYSIS_RENDER_DEADLINE_S

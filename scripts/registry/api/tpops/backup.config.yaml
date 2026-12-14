@@ -1,0 +1,22 @@
+# 管控 API:TPOPS 查询备份扩展配置。只读,接口用于查询备份扩展配置信息,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.2.6「查询备份扩展配置」(GET /gaussdb/v3/instances/{instance_id}/backups/config)
+name: api.tpops.backup.config
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/backups/config
+readonly: true
+core: false
+category: 备份
+title: 查询备份扩展配置
+purpose: 核对备份流控、差量预取、备机备份、压缩和介质配置,定位备份慢或策略不符。
+source: TPOPS-24.7.30.10 API 参考 §4.2.6
+description: 24.7.30.10 文档请求头表写 X-Auth-Token,与 TPOPS 通用的 X-Mini-Token 不一致,联调时核对。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  # keep 里的 backup_parallel_degree 接口目录未列,取自文档响应表
+  keep: [rate_limit, prefetch_block, enable_standby_backup, close_compression, default_backup_media_type, default_backup_method, backup_parallel_degree]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

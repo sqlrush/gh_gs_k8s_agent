@@ -1,0 +1,23 @@
+# 管控 API:GaussDB 查询实例节点日志推送持久化开关状态。只读,接口用于查询实例各节点日志推送持久化开关的状态,包含实例各节点的当前开关状态、开关切换应用状态以及相关配置信息(如OBS桶信息、推送目录、日志采集文件范围清单等),请求字段用于指定查询范围。
+# 出处:GaussDB-25.1.32 API 参考 §4.23.2「查询实例节点日志推送持久化开关状态」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/log-persistence/status)
+name: api.gaussdb.log.persistence_status
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/log-persistence/status
+readonly: true
+core: false
+category: 插件与日志
+title: 查询实例节点日志推送持久化开关状态
+purpose: 逐节点核对日志推送、开关应用及存储配置,定位日志缺失的节点。
+source: GaussDB-25.1.32 API 参考 §4.23.2
+description: 仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  # keep 里的 instance_name、cluster_mode、file_save_days 接口目录未列,取自文档响应表
+  keep: [instance_id, switch_status, storage_mode, obs_bucket, save_base_dir, log_collect_ranges, current_nodes, instance_name, cluster_mode, file_save_days]
+  # drop 里的 obs_bucket.url、current_nodes[].obs_bucket.url 接口目录未列,取自文档响应表
+  drop: [obs_bucket.url, "current_nodes[].obs_bucket.url"]
+limits: {timeout_s: 10}
+versions: [GaussDB-25.1.32]

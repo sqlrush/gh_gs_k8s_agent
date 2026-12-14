@@ -12,6 +12,12 @@ env.app_connections(按库、账号、应用、地址、状态汇总的连接数
 按应用合计用 env_profile.apps 的共用函数(登录摘要、体检、首诊同一份):跨客户端地址、库、账号合并,不含内核后台线程;
 旧白名单没有时间列时那几项是 None,不写。
 
+**逼近上限要有实测为证(v1.7.0)。** 空闲连接大户那条证据和候选都写「连接数逼近上限」,只在此刻客户端连接数 /
+max_connections 达到 NEAR_LIMIT_PCT 时才记(与登录摘要的活跃连接提示、健康检查 CONN_HIGH 关注档同一口径)。
+使用率不到、或取不到 max_connections 时,常驻一大批空闲连接的连接池只是环境事实:不记那条证据、不出候选,
+连接构成那条写一句观察(哪个应用空闲连接最多、为什么不算逼近上限)。巡检画像全开时连接这一路总是打开的,
+不这样卡,健康库也会被列出「连接数逼近上限」的候选。
+
 **连接使用率与量级核对。** 连接构成那条写明此刻客户端连接数 / max_connections 的使用率,问连接数时总列进首诊摘要。
 所选候选能解释的连接(锁候选按等待方会话数,连接候选按点名应用的连接数)不到客户端连接总数的 COVER_MIN_SHARE 时,
 摘要不提示直接 render,改为写明还有多少连接没解释、主要是什么状态,并给出补按应用连接构成的 record 命令。
@@ -46,6 +52,9 @@ LEAK_IDLE_SHARE = 0.95
 LEAK_OLDEST_S = 3600
 LEAK_IDLE_S = 3600
 TOP_APPS = 4
+# 逼近上限:客户端连接数 / max_connections 达到这个百分比。不新造阈值:与登录摘要的活跃连接提示同一常量,
+# 也等于健康检查 CONN_HIGH 的关注档(gaussdb-health thresholds.conn_pct_notice,单测核对三处相等)
+NEAR_LIMIT_PCT = app_conns.BUSY_NEAR_LIMIT_PCT
 COVER_MIN_SHARE = 0.5        # 所选候选能解释的连接不到客户端连接总数的这么多:不提示直接 render,先补连接构成
 
 IDLE_TITLE = "应用占着大量空闲连接，连接数逼近上限"
@@ -109,6 +118,20 @@ def usage_text(total: int, max_connections: Any) -> str:
     return "连接使用率 %.1f%%（%d / max_connections = %d）" % (total * 100.0 / limit, total, limit)
 
 
+def near_limit(total: int, max_connections: Any) -> bool:
+    """此刻客户端连接数是否已到 max_connections 的 NEAR_LIMIT_PCT;取不到上限时判不了,按「不算」。"""
+    limit = _int(max_connections)
+    return limit > 0 and total * 100.0 >= NEAR_LIMIT_PCT * limit
+
+
+def _observation(g: Mapping[str, Any], total: int, share: float, max_connections: Any) -> str:
+    """使用率不高(或取不到上限)时空闲连接大户只作观察:写在连接构成那条末尾。"""
+    why = ("连接使用率未到 %d%%，不算逼近上限" % NEAR_LIMIT_PCT if _int(max_connections) > 0
+           else "取不到 max_connections，判断不了是否逼近上限")
+    return "；空闲连接最多的是应用 %s（%d 个，占客户端连接 %.1f%%），%s，只作观察" % (
+        g.get("app_name") or app_conns.UNSET_APP, g["idle_cnt"], share, why)
+
+
 def _idle_text(g: Mapping[str, Any]) -> str:
     """空闲连接最早一条已连多久、最晚一条多久前建立、空闲最长多久;旧白名单没有时间列时那几项不写。"""
     parts = [label % app_conns.human_secs(g.get(key)) for key, label in (
@@ -160,17 +183,20 @@ def _idle_fact(g: Mapping[str, Any], total: int, share: float, max_connections: 
 
 
 def evidence(rows: Sequence[Mapping[str, Any]], max_connections: str = "") -> Tuple[Dict[str, Any], ...]:
-    """连接构成一条(背景,不挂对象);空闲连接大户再一条(objects 首项是应用名)。按应用合计用 apps.by_app。"""
+    """连接构成一条(背景,不挂对象);逼近上限时空闲连接大户再一条(objects 首项是应用名),否则大户只在
+    连接构成那条末尾写一句观察。按应用合计用 apps.by_app。"""
     groups = app_conns.by_app(rows)
     total = sum(g["conn_cnt"] for g in groups)
     if not total:
         return ()
-    found: List[Dict[str, Any]] = [_mix_fact(groups, total, len(rows), max_connections)]
+    mix = _mix_fact(groups, total, len(rows), max_connections)
     idle = max(groups, key=lambda g: (g["idle_cnt"], g["app_name"]))
     share = round(idle["idle_cnt"] * 100.0 / total, 1)
-    if idle["idle_cnt"] >= IDLE_MIN and share >= IDLE_SHARE_PCT:
-        found.append(_idle_fact(idle, total, share, max_connections))
-    return tuple(found)
+    if idle["idle_cnt"] < IDLE_MIN or share < IDLE_SHARE_PCT:
+        return (mix,)
+    if near_limit(total, max_connections):
+        return mix, _idle_fact(idle, total, share, max_connections)
+    return ({**mix, "summary": mix["summary"] + _observation(idle, total, share, max_connections)},)
 
 
 def observe(raw_rows: Optional[Sequence[Mapping[str, Any]]], max_connections: str = "") -> Tuple[Dict[str, Any], ...]:

@@ -1,0 +1,21 @@
+# 管控 API:GaussDB 查询参数模板详情。只读,接口用于查询参数模板详情,根据参数模板ID获取指定参数模板详情,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.4.6「查询参数模板详情」(GET /gaussdb/v3.1/{project_id}/configurations/{config_id})
+name: api.gaussdb.config.template_detail
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3.1/{project_id}/configurations/{config_id}
+readonly: true
+core: false
+category: 参数配置
+title: 查询参数模板详情
+purpose: 读取模板参数值和允许范围,核对实例所用模板的基线。
+source: GaussDB-24.7.30.10 API 参考 §4.4.6
+params:
+  - {key: config_id, type: STRING, in: path, description: "参数模板ID"}
+response:
+  # keep 里的 description、instance_mode、created_at、updated_at 接口目录未列,取自文档响应表
+  keep: [id, name, engine_version, configuration_parameters, description, instance_mode, created_at, updated_at]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

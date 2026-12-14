@@ -1,0 +1,22 @@
+# 管控 API:TPOPS 查询 SQL Patch。只读,接口用于根据慢sql-id查询一条慢SQL的SQL Patch,sql-id从慢SQL页面获取,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.6.7「查询 SQL Patch」(GET /gaussdb/v3/instances/{instance_id}/sql-patch)
+name: api.tpops.sql_patch.list
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/sql-patch
+readonly: true
+core: true
+category: 性能与慢SQL
+title: 查询 SQL Patch
+purpose: 按慢 SQL ID 核对 SQL Patch 和启用情况,解释执行行为变化。
+source: TPOPS-24.7.30.10 API 参考 §4.6.7
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: node_id, type: STRING, in: query, description: "节点ID"}
+  - {key: sql_id, type: STRING, in: query, description: "慢SQL的unique_sql_id,从慢SQL页面获取"}
+response:
+  keep: [patch_name, hint, patch_status]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

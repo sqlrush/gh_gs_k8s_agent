@@ -1,0 +1,62 @@
+# 时段内按分钟、按语句(unique_sql_id)的活跃会话走势(只读落表的活跃会话采样 gs_asp)。必须在 postgres 库执行
+# (gs_asp 仅存于 postgres,见 common/grmp/routing.py)。只读。v1.7.0 巡检拐点定位用。
+#
+# 为什么要:拐点定下来以后,要回答「拐点前后是哪条语句先冒出来」。WDR 的 Top SQL 按快照间隔汇总,
+# 一个间隔里谁先谁后看不出;语句历史(statement_history)默认只记慢语句,快而多的语句看不到。
+# 这里只取时段内被采到次数最多的前 top 条语句,每分钟每条输出:
+#   sql_id         gs_asp.unique_query_id(与 statement_history.unique_query_id、首诊的语句号同一口径)
+#   sample_rows    这一分钟里在执行这条语句的会话行数
+#   sample_points  这一分钟里的采样时刻数(全部样本都算,口径同 diag.asp_app_series)
+#   avg_active     平均在执行这条语句的活跃会话数 = sample_rows ÷ sample_points
+#   query_sample   语句文本前 80 个字符(gs_asp.unique_query,已归一化,不含字面值)
+# 某分钟有采样、但前 top 条语句都没被采到时,输出一行 sql_id = 0、sample_rows = 0。
+#
+# 只算客户端会话(client_port 不为空)、unique_query_id 不为 0 的行;后台线程与没有语句号的行不计。
+# 缺口、保留期与粒度同 diag.asp_wait_series。不用 WITH,理由同 diag.asp_wait_series。
+name: diag.asp_sql_series
+description: 时段内按分钟、按语句(unique_sql_id)的活跃会话走势(只读落表的 gs_asp,只取采样最多的前若干条语句)
+readonly: true
+sql: |
+  SELECT to_char(m.minute_ts, 'YYYY-MM-DD HH24:MI:SS') AS minute_ts,
+         COALESCE(g.unique_query_id, 0) AS sql_id,
+         COALESCE(g.cnt, 0) AS sample_rows,
+         m.points AS sample_points,
+         round(COALESCE(g.cnt, 0) * 1.0 / m.points, 2) AS avg_active,
+         COALESCE(g.query_sample, '') AS query_sample
+    FROM (SELECT date_trunc('minute', a.sample_time) AS minute_ts, count(DISTINCT a.sampleid) AS points
+            FROM gs_asp a
+           WHERE a.sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+             AND a.sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+           GROUP BY date_trunc('minute', a.sample_time)) m
+    LEFT JOIN (SELECT date_trunc('minute', a.sample_time) AS minute_ts, a.unique_query_id,
+                      count(*) AS cnt, substr(min(CAST(a.unique_query AS text)), 1, 80) AS query_sample
+                 FROM gs_asp a
+                 JOIN (SELECT b.unique_query_id
+                         FROM gs_asp b
+                        WHERE b.sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+                          AND b.sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+                          AND b.client_port IS NOT NULL
+                          AND b.unique_query_id <> 0
+                        GROUP BY b.unique_query_id
+                        ORDER BY count(*) DESC, b.unique_query_id
+                        LIMIT {{top}}) t ON t.unique_query_id = a.unique_query_id
+                WHERE a.sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+                  AND a.sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+                  AND a.client_port IS NOT NULL
+                GROUP BY date_trunc('minute', a.sample_time), a.unique_query_id) g
+      ON g.minute_ts = m.minute_ts
+   ORDER BY m.minute_ts, COALESCE(g.cnt, 0) DESC, COALESCE(g.unique_query_id, 0)
+   LIMIT {{limit}};
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: top
+    type: INTEGER
+    description: 只看时段内采样次数最多的前几条语句
+  - key: limit
+    type: INTEGER
+    description: 返回条数上限

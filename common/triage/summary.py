@@ -20,8 +20,9 @@ from .lock_chain import estimated_lock_seconds
 from .pack import TriagePack
 from . import conn_mix, cpu_rank, parse_time, replication, session_mix, stats_skew
 from . import normal_metrics
+from . import switches as tswitch
 from . import potential as tpotential
-from . import nextrec, vacuum_root, winprobe
+from . import nextrec, vacuum_root, window_sql, winprobe
 from . import budget as tbudget
 from . import pending as tpending
 from . import window_hint
@@ -36,6 +37,12 @@ STOP_REF = re.compile(r"\[(E\d+)\]")     # 停止评估原因里点名的证据�
 # 照抄即可提交的 render 命令:技能目录用环境变量写法(与 SKILL.md、权限规则一致),判断经单引号输入块传入。
 DIAGNOSE_COMMAND = "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py"
 SUBMIT_TITLE = "判断模板（选择根因与处置编号，整段照抄执行即提交）"
+# 巡检(有画像)时原本出 confirmed 的模板改出 potential(v1.7.0):巡检档证据门要求已确证根因有库内、库外两类来源,
+# 首诊候选全是库内实测,照抄 confirmed 必被退回;处置照旧「止血 + 首选」(定级按处置优先级,不因预填方式变)
+INSPECT_SUBMIT_TITLE = "判断模板（首诊候选按潜在根因预填；补到库外来源并在 evidence_ids 引用后把 status 改成 confirmed，整段照抄执行即提交）"
+INSPECT_TITLE_NOTE = "；本模板按潜在根因预填"
+# 不能带尖括号:证据门把 <…> 当没替换的占位符退回
+INSPECT_MISSING = "只有库内实测一类来源：跑 inspect.py check 补调库外接口，或用 record 的 platform 函数按需取备份、任务、操作日志、监控曲线"
 TRIMMED_TITLE = "判断模板（按需增选候选、填入适用依据后整段照抄执行即提交，全部证据见明细）"
 # 调度计划还有待跑分支、停止评估是 CONTINUE 时:首诊模板只含首诊候选,照抄提交就跳过了分支,计划证据和处置进不了台账
 PLAN_PENDING_TITLE = "判断模板（先执行上方调度计划的分支；plan-branch 回包会给出含新证据的模板，用那份提交；时限不够时才用本模板）"
@@ -149,7 +156,7 @@ def _evidence_lines(pack: TriagePack) -> List[str]:
     if not pack.candidate_causes:
         sources = ("triage.time_model", "triage.top_sql", "triage.sql_delta", "triage.sql_window_current", *HISTORY_COVERAGE_SOURCES,
                    *replication.SOURCES, cpu_rank.CONTRAST_SOURCE, *winprobe.SOURCES, *session_mix.SOURCES, *conn_mix.SOURCES,
-                   *stats_skew.SOURCES, parse_time.SOURCE)
+                   *stats_skew.SOURCES, parse_time.SOURCE, window_sql.SOURCE)
         rows = [ev for ev in pack.evidence if ev.source in sources and ev.confirmed and ev.kind == "measured"]
         # 停止评估里点名的证据(如下一步要登录的备库别名)排最前,其次是 potential 模板引用的实测:裁剪时不先丢(v1.6.2)
         cited = [*_stop_refs(pack), *tpotential.cited(pack.evidence)]
@@ -173,7 +180,7 @@ def _evidence_lines(pack: TriagePack) -> List[str]:
                 lines.append("- [%s] %s" % (fact["id"], _fact_summary(fact, by_id)))
                 shown.add(fact["id"])
     # 问连接数(v1.6.2):连接构成(客户端连接数、连接使用率、按状态与应用)不挂在候选上时也列,排在佐证之前、裁剪时不先丢
-    for ev in (pack.evidence if conn_mix.relevant(pack.query_text) else ()):
+    for ev in (pack.evidence if _conn_asked(pack) else ()):
         if ev.source == conn_mix.MIX_SOURCE and ev.id not in shown:
             lines.append("- [%s] %s" % (ev.id, ev.summary))
             shown.add(ev.id)
@@ -238,9 +245,14 @@ def _record_lines(pack: TriagePack, ledger_path: str, session_handle: str, scrip
     return [RECORD_HINT, *(nextrec.command(s, entry, ledger_path, session_handle) for s in sugs)]
 
 
+def _conn_asked(pack: TriagePack) -> bool:
+    """连接构成这一路开没开:runtime 读原话(问连接数),巡检看现象画像(v1.7.0,switches.py)。"""
+    return tswitch.resolve(pack.query_text, getattr(pack, "topics", None)).conn
+
+
 def _conn_short(pack: TriagePack) -> Optional[conn_mix.Coverage]:
     """问连接数、所选候选能解释的客户端连接不到一半时的核对结果;其余情况为 None。"""
-    if not conn_mix.relevant(pack.query_text):
+    if not _conn_asked(pack):
         return None
     cov = conn_mix.coverage(pack.evidence, pack.candidate_causes)
     return cov if cov is not None and cov.short else None
@@ -405,7 +417,27 @@ def build_judgment_template(pack: TriagePack) -> dict:
         for root, group in zip(roots, groups):
             root["missing"] = group.get("missing", "")
         return {"status": "potential", "root_causes": roots, "kb_adoption": kb_tpl, "actions": actions}
-    return {"status": "confirmed", "root_causes": roots, "kb_adoption": kb_tpl, "actions": urgent}
+    confirmed = {"status": "confirmed", "root_causes": roots, "kb_adoption": kb_tpl, "actions": urgent}
+    return as_inspection_potential(confirmed) if _inspection(pack) else confirmed
+
+
+def _inspection(pack: TriagePack) -> bool:
+    return getattr(pack, "topics", None) is not None
+
+
+def as_inspection_potential(tpl: Mapping) -> dict:
+    """巡检里的 confirmed 模板改成 potential:每个根因补 missing(已有的不改),处置不动。其余状态原样。"""
+    if tpl.get("status") != "confirmed":
+        return dict(tpl)
+    roots = [{**r, "missing": r.get("missing") or INSPECT_MISSING} for r in tpl.get("root_causes") or ()]
+    return {**tpl, "status": "potential", "root_causes": roots}
+
+
+def inspect_title(title: str) -> str:
+    """巡检按潜在根因预填时的模板标题:原标题换成 INSPECT_SUBMIT_TITLE,「先执行…」这类标题末尾补半句。"""
+    if title == SUBMIT_TITLE:
+        return INSPECT_SUBMIT_TITLE
+    return title[:-1] + INSPECT_TITLE_NOTE + "）" if title.endswith("）") else title
 
 
 def _stop_bleed(row: Mapping) -> bool:
@@ -498,7 +530,14 @@ def ledger_submission(ledger, ledger_path: str, session_handle: str = "", choice
     from ..evidence.submission import prepare_submission
 
     title = _pending_title(pending)
-    roots = candidate_causes(ledger.items, query_text=ledger.query_text, eval_window=ledger.eval_window)
+    roots = candidate_causes(ledger.items, query_text=ledger.query_text, eval_window=ledger.eval_window,
+                             topics=getattr(ledger, "topics", None))
+    drafted = _drafted_potential(ledger) if not roots else None
+    if drafted is not None:   # 没有候选、但有带对象的实测异常(如换计划又单次变慢的语句):与首诊回执同一份潜在根因
+        heads = "；".join(r.get("title", "") for r in drafted["root_causes"])
+        hints = ["首诊实测只能指向潜在根因（%s）：照抄提交，或按实测改写；补到能确证的实测后再改交 confirmed。" % heads]
+        title = inspect_title(title) if getattr(ledger, "is_inspect", False) else title
+        return submission_block(drafted, ledger_path, session_handle, title=title, hints=hints, script_path=script_path)
     if not roots:
         return submission_block({"status": "inconclusive"}, ledger_path, session_handle, title=title,
                                 hints=(no_candidate_hint(ledger_path, session_handle, script_path,
@@ -518,7 +557,14 @@ def ledger_submission(ledger, ledger_path: str, session_handle: str = "", choice
     if kb:
         sample["kb_adoption"] = kb
     hints = ["可选根因编号：%s。db_mechanism 按实测改写，能确证几个就留几个；确证不了改交 potential 并写 missing。" % ids]
-    if any(r.get("missing") for r in roots):
+    if getattr(ledger, "is_inspect", False):   # 巡检台账:首诊候选按潜在根因预填(同 build_judgment_template)
+        sample = {**sample, "status": "potential", "root_causes": [
+            {"candidate_id": r["candidate_id"], "missing": r.get("missing") or INSPECT_MISSING} for r in roots]}
+        hints = ["可选根因编号：%s。首诊候选按潜在根因预填：补到库外来源并在 evidence_ids 引用后把 status 改成 confirmed。"
+                 % ids]
+        title = inspect_title(title)
+        checked = None
+    elif any(r.get("missing") for r in roots):
         sample = {**sample, "status": "potential", "root_causes": [
             {"candidate_id": r["candidate_id"], **({"missing": r["missing"]} if r.get("missing") else {})} for r in roots]}
         hints = ["可选根因编号：%s。按本次实测只能作潜在根因，missing 写着还差哪项实测。" % ids]
@@ -535,6 +581,19 @@ def ledger_submission(ledger, ledger_path: str, session_handle: str = "", choice
     if bare:
         hints.append("根因 %s 本次没有可选的处置编号：actions 里不挂它，不要自编编号。" % "、".join(bare))
     return submission_block(sample, ledger_path, session_handle, title=title, hints=hints, script_path=script_path)
+
+
+def _drafted_potential(ledger) -> Optional[dict]:
+    """台账没有候选、但有换计划又单次变慢的语句时的潜在根因样例(potential.template,与首诊回执同一份);
+    只认这一种落点,其余照旧给 inconclusive(诊断的提交块不变)。本地过不了证据门就不给。"""
+    from ..evidence.submission import prepare_submission
+
+    tpl = tpotential.template(ledger.items, {}) if window_sql.shift_items(ledger.items) else None
+    if tpl is None:
+        return None
+    sample = {"status": "potential", "root_causes": [_compact_potential(r) for r in tpl["root_causes"]],
+              "actions": tpl["actions"]}
+    return sample if prepare_submission(ledger, sample).result.ok else None
 
 
 def _compact_potential(root: Mapping) -> dict:
@@ -570,7 +629,8 @@ def render_judgment_template(pack: TriagePack, ledger_path: str = "", *, compact
     tpl_json = json.dumps(tpl, ensure_ascii=False, separators=(",", ":"))
     led_arg = ledger_path or "<台账>"
     if compact:
-        title = SUBMIT_TITLE
+        prefilled = _inspection(pack) and tpl["status"] == "potential" and bool(pack.candidate_causes)
+        title = INSPECT_SUBMIT_TITLE if prefilled else SUBMIT_TITLE
         if len((title + tpl_json).encode("utf-8")) > max_bytes:
             if tpl.get("root_causes"):
                 tpl["root_causes"] = tpl["root_causes"][:1]
@@ -580,6 +640,7 @@ def render_judgment_template(pack: TriagePack, ledger_path: str = "", *, compact
             if len((title + tpl_json).encode("utf-8")) > max_bytes:
                 tpl.pop("kb_adoption", None)
         title = _wait_title(pack) or title     # 模板内容按原标题的预算裁剪,标题只换说法
+        title = inspect_title(title) if prefilled and title != INSPECT_SUBMIT_TITLE else title
         bare = tpl["status"] == "inconclusive" and "inconclusive" not in tpl and not pack.candidate_causes
         # 摘要在让先跑 record 时那就是下一步,不再给 plan-branch 命令(省下字节留给 record 命令)
         sql = bare and _has_sql(pack.evidence) and not (pack.stop_decision.code == "STOP_EVIDENCE_INSUFFICIENT"

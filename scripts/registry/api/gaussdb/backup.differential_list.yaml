@@ -1,0 +1,24 @@
+# 管控 API:GaussDB 查询差量备份列表。只读,接口用于查询差量备份列表,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.6.4「查询差量备份列表」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/differential-backups)
+name: api.gaussdb.backup.differential_list
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/differential-backups
+readonly: true
+core: false
+category: 备份
+title: 查询差量备份列表
+purpose: 检查差量备份的时间和进度,定位备份链缺口。
+source: GaussDB-24.7.30.10 API 参考 §4.6.4
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: limit, type: STRING, in: query, required: false, description: "查询记录数"}
+  - {key: offset, type: STRING, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: begin_time, type: STRING, in: query, required: false, description: "查询开始时间,默认为当前时刻格式为“yyyy-mm-ddThh:mm:ssZ”"}
+  - {key: end_time, type: STRING, in: query, required: false, description: "查询结束时间,默认为当前时间格式为“yyyy-mm-ddThh:mm:ssZ”,且大于查询开始时间"}
+response:
+  keep: [total_count, differential_backups]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168, window: [begin_time, end_time]}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

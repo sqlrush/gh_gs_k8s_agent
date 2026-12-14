@@ -1,0 +1,20 @@
+# 管控 API:GaussDB 查看资源池参数可调整的上限值。只读,接口用于查看资源池最大动态内存、最大共享内存、最大连接数和最大并发数可调整到的上限值,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.17.5「查看资源池参数可调整的上限值」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/workload-manager/resource-pool-params)
+name: api.gaussdb.resource.pool_limits
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/workload-manager/resource-pool-params
+readonly: true
+core: false
+category: 资源与租户
+title: 查看资源池参数可调整的上限值
+purpose: 资源池耗尽时,核对实例允许的动态内存、共享内存、连接数或并发上限。
+source: GaussDB-24.7.30.10 API 参考 §4.17.5
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [max_dynamic_memory, shared_buffer, max_connections, max_concurrency]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

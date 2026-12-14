@@ -1,0 +1,32 @@
+# 管控 API:TPOPS 查询操作日志。只读,接口用于查询操作日志,请求字段用于指定查询范围。
+# 出处:TPOPS-25.1.32 API 参考 §4.19.1「查询操作日志」(POST /v3/operation-traces)
+name: api.tpops.audit.operations
+kind: api
+product: tpops
+method: POST
+path: /v3/operation-traces
+readonly: true
+core: true
+category: 任务与审计
+title: 查询操作日志
+purpose: 按时间和筛选条件查平台已有操作日志,关联故障和近期操作记录。
+source: TPOPS-25.1.32 API 参考 §4.19.1
+description: 仅 25.1.32 文档有此接口,现场版本不支持时按未开通处理。
+params:
+  - {key: offset, type: INTEGER, in: body, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: body, required: false, description: "查询记录数"}
+  - {key: start_time, type: STRING, in: body, required: false, description: "查询操作日志开始时间,格式为yyyy-mm-ddThh:mm:ssZ,当前时间指UTC时间"}
+  - {key: end_time, type: STRING, in: body, required: false, description: "查询操作日志结束时间,格式为yyyy-mm-ddThh:mm:ssZ,当前时间指UTC时间"}
+  - {key: resource_type, type: STRING, in: body, required: false, description: "资源类型"}
+  - {key: resource_name, type: STRING, in: body, required: false, description: "资源名称"}
+  - {key: trace_name, type: STRING, in: body, required: false, description: "操作名称"}
+  - {key: trace_rating, type: STRING, in: body, required: false, description: "操作结果"}
+  - {key: user_name, type: STRING, in: body, required: false, description: "操作人"}
+  - {key: source_ip, type: STRING, in: body, required: false, description: "IP地址"}
+  - {key: sort_key, type: STRING, in: body, required: false, description: "排序字段"}
+  - {key: sort_dir, type: STRING, in: body, required: false, description: "排序方式"}
+response:
+  keep: [total_count, traces]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [TPOPS-25.1.32]

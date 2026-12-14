@@ -1,0 +1,23 @@
+# 管控 API:TPOPS 查询容灾关系列表。只读,接口用于查询容灾关系列表,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.18.2「查询容灾关系列表」(GET /gaussdb/v3.6/disaster-recovery/relations)
+name: api.tpops.dr.relations
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3.6/disaster-recovery/relations
+readonly: true
+core: false
+category: 高可用与容灾
+title: 查询容灾关系列表
+purpose: 查主备实例配对及容灾角色,确定异常链路对应的关系。
+source: TPOPS-24.7.30.10 API 参考 §4.18.2
+params:
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: instance_name, type: STRING, in: query, required: false, description: "实例名称,可查询过滤主实例名称"}
+  - {key: instance_id, type: STRING, in: query, required: false, description: "实例ID,可查询过滤主实例ID"}
+response:
+  keep: [total, relations]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

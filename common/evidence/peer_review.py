@@ -66,7 +66,10 @@ def build_critic_checklist(
     if not triggered:
         return PeerReviewChecklist(triggered=False)
 
-    reason = "存在高风险 P0 处置动作，需执行反证复核" if targets else "用户/深挖流程显式要求同行复核"
+    from .inspect_gate import checklist_extra
+    inspect_reason, inspect_questions = checklist_extra(ledger)    # 巡检档(v1.7.0);诊断台账两者皆空
+    reason = ("存在高风险 P0 处置动作，需执行反证复核" if targets
+              else inspect_reason or "用户/深挖流程显式要求同行复核")
     roots = judgment.confirmed_root_causes()
     rc_title = "；".join(r.title for r in roots[:2]) if roots else "当前结论"
 
@@ -80,6 +83,7 @@ def build_critic_checklist(
             else "本次统计周期与采样覆盖是否足以支撑高风险 P0 处置（无跨重启/统计过短干扰）？"
         ),
         "【知识库与回滚】所提 P0 处置是否与本地现行规范或历史先例禁忌冲突？回滚代价与业务确认步骤是否已写明？",
+        *inspect_questions,
     ]
     return PeerReviewChecklist(
         triggered=True,

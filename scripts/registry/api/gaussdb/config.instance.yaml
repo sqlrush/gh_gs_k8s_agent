@@ -1,0 +1,21 @@
+# 管控 API:GaussDB 获取指定实例的参数。只读,接口用于获取指定实例的参数模板,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.4.2「获取指定实例的参数」(GET /gaussdb/v3.2/{project_id}/instances/{instance_id}/configurations)
+name: api.gaussdb.config.instance
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3.2/{project_id}/instances/{instance_id}/configurations
+readonly: true
+core: false
+category: 参数配置
+title: 获取指定实例的参数
+purpose: 读取指定实例的参数值和生效属性,定位异常配置项。
+source: GaussDB-24.7.30.10 API 参考 §4.4.2
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  # keep 里的 datastore_name、created 接口目录未列,取自文档响应表
+  keep: [datastore_version, updated, configuration_parameters, datastore_name, created]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

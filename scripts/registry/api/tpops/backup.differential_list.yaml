@@ -1,0 +1,24 @@
+# 管控 API:TPOPS 查询差量备份列表。只读,接口用于查询差量备份列表,支持跨云备份实例查询,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.2.14「查询差量备份列表」(GET /gaussdb/v3/instances/{instance_id}/differential-backups)
+name: api.tpops.backup.differential_list
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/differential-backups
+readonly: true
+core: false
+category: 备份
+title: 查询差量备份列表
+purpose: 定位差量备份失败或缺失的时段,包括跨云备份场景。
+source: TPOPS-24.7.30.10 API 参考 §4.2.14
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: limit, type: STRING, in: query, required: false, description: "查询记录数"}
+  - {key: offset, type: STRING, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: begin_time, type: STRING, in: query, required: false, description: "查询开始时间,默认为前一天的当前时刻格式为“yyyy-mm-ddThh:mm:ssZ”"}
+  - {key: end_time, type: STRING, in: query, required: false, description: "查询结束时间,默认为当前时间格式为“yyyy-mm-ddThh:mm:ssZ”,且大于查询开始时间"}
+response:
+  keep: [total_count, differential_backups]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168, window: [begin_time, end_time]}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

@@ -11,7 +11,9 @@ from ..grmp.safe_call import SafeResult, safe_run
 from . import budget, dispatch, history, reltime
 from . import replication
 from . import potential as tpotential
-from .candidates import candidate_causes, fact_question
+from . import switches as tswitch
+from . import window_sql
+from .candidates import asked_past, candidate_causes, fact_question
 from .changes import ChangesReport
 from .sql_delta import SqlDeltaItem
 from .time_model import TimeModelSummary
@@ -33,6 +35,28 @@ class TriageRequest:
     begin_time: str
     end_time: str
     has_snap: bool
+    # 以下三项来自巡检的现象画像(v1.7.0,pack._profile_parts);topics 为 None = runtime,行为与 1.6.2 一致
+    topics: Optional[frozenset] = None
+    kb_terms: Tuple[str, ...] = ()
+    health_focus: frozenset = frozenset()
+
+    @property
+    def inspection(self) -> bool:
+        return self.topics is not None
+
+    @property
+    def switches(self) -> tswitch.Switches:
+        return tswitch.resolve(self.query_text, self.topics)
+
+    def past(self) -> bool:
+        """问的是不是过去的事(candidates.asked_past:runtime 读原话;有画像而没有原话时不算)。"""
+        return asked_past(self.query_text, self.topics)
+
+    def current(self) -> bool:
+        """问的是此刻的现象、可以为它跟采会话。巡检不按「搜索类短问题」挡(巡检总是分析类)。"""
+        if self.past():
+            return False
+        return self.inspection or not fact_question(self.query_text)
 
     def eval_window(self):
         return {
@@ -168,8 +192,9 @@ def _lock_gap_from_report(rep):
 
 
 def lock_history_gap(raw, request):
-    """只就有明确时间范围的阻塞追问判定落表覆盖，不从其他计数推测谁挡了谁。"""
-    if not history.LOCK_QUESTION.search(request.query_text):
+    """只就有明确时间范围的阻塞追问判定落表覆盖，不从其他计数推测谁挡了谁。
+    request 只要有 query_text / begin_time / end_time(单测与旧调用方传的是简单对象);有画像主题时按主题开关。"""
+    if not tswitch.resolve(request.query_text, getattr(request, "topics", None)).lock:
         return ""
     from_report = _lock_gap_from_report(raw.get("historical_locks"))
     if from_report:
@@ -291,6 +316,9 @@ def _candidate_branches(request, obs, business_sqls, abnormal, roots, past, quie
     if obs.cpu_sessions:   # 问 CPU:定向查证先查此刻在 CPU 上的头号语句,而不是累计榜第一
         hot = str(obs.cpu_sessions[0]["objects"][0])
         sql_ids = (hot, *(sid for sid in sql_ids if sid != hot))
+    shifted = window_sql.lead_sql(obs.window_facts)
+    if shifted:   # 所问时段里换了计划又单次变慢的语句(window_sql):定向查证先查它
+        sql_ids = (shifted, *(sid for sid in sql_ids if sid != shifted))
     begin, end = request.lock_window(obs.snapshots)
     return dispatch.infer_candidate_branches(
         session_handle=request.session_handle, query_text=request.query_text,
@@ -303,6 +331,7 @@ def _candidate_branches(request, obs, business_sqls, abnormal, roots, past, quie
         has_kb_precedent=bool(obs.kb_hits.get("precedents") and re.search(r"先例|旧案|规范", request.query_text)),
         wdr_requested=request.wdr_requested, memory_pressure=request.memory_pressure,
         begin_snap=request.begin_snap, end_snap=request.end_snap, begin_time=begin, end_time=end,
+        health_focus=getattr(request, "health_focus", frozenset()),
     )
 
 
@@ -315,7 +344,8 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
         and model.cpu_time_ms is not None and model.db_time_ms and model.cpu_time_ms / model.db_time_ms >= 0.3
     )
     abnormal = [sql for sql in business_sqls if dispatch.sql_needs_check(sql, sampled_load=sampled_load)]
-    roots = candidate_causes(evidence, query_text=request.query_text, eval_window=eval_window)
+    roots = candidate_causes(evidence, query_text=request.query_text, eval_window=eval_window,
+                             topics=getattr(request, "topics", None))
     # 主库上落后卡在备机回放、写入大户不成立:不收口(CONTINUE),下一步去那台备库用同一句原话再首诊
     stuck = replication.stuck_item(evidence)
     share, measure, supported = _leading_cause(request, obs, business_sqls, compared, roots)
@@ -324,7 +354,8 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
     branches = _candidate_branches(request, obs, business_sqls, abnormal, roots, past, quiet_now)
     normal = (model.db_normal_signal or quiet_now) and not abnormal and not roots and not branches and not stuck
     gap = ""
-    if (past or eval_window["mode"] == "window") and not (model.db_time_ms is not None or compared or roots):
+    shifted = window_sql.lead_sql(obs.window_facts)     # 有换了计划的线索语句:去查它的计划,不停在「确证不到对象」
+    if (past or eval_window["mode"] == "window") and not (model.db_time_ms is not None or compared or roots or shifted):
         if any(sql.driver == "baseline_unobserved" for sql in business_sqls):
             if not (branches or roots):
                 gap = "已取得故障窗内的语句记录，基线缺少同一对象的完整样本，尚不能判断耗时变化或据此归因"
@@ -345,8 +376,10 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
         step = replication.stuck_next_step(stuck)
         stop = replace(stop, reason=step if not (roots or branches) else "%s；%s" % (stop.reason, step),
                        triggered_rules=(*stop.triggered_rules, budget.RULE_NEXT_STEP_FIRST))
+    # 巡检(有画像主题)总是分析类,不按「搜索类短问题」降成 info
+    info = getattr(request, "topics", None) is None and fact_question(request.query_text)
     plan = dispatch.build_dispatch_plan(
-        intent="info" if fact_question(request.query_text) else request.intent, stop=stop,
+        intent="info" if info else request.intent, stop=stop,
         started_at=started_at, env=env, candidates=branches,
     )
     return roots, stop, plan

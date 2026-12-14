@@ -166,7 +166,7 @@ def field_errors(act):
         if act.executor == "DBA" or _DB_APP_CONFLICT.search(act.text):
             yield "executor", "gate3.action_executor", "应用侧处置的执行人与声明矛盾"
     if act.kind == "调参数" and not parameter_name(act.target):
-        yield "target", "gate3.action_target", "调参建议须填写单个参数名"
+        yield "target", "gate3.action_target", "调参建议须填写单个参数名（target 只写参数名，作用范围与做法写进正文）"
     if _unapproved_index_rollout(act):
         yield "approval", "gate3.action_approval", "候选索引可在测试库验证。把生产上线列为执行步骤时，变更窗口不能代替本项审批"
     if approval_conflicts(act):

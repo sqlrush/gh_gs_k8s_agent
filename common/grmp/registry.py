@@ -14,6 +14,20 @@ from typing import Dict, List, Optional
 from .script import ScriptRecord, load_script
 
 DEFAULT_SUBDIR = ("scripts", "registry")
+# 管控 API 的登记(v1.7.0,common/grmp/api_entry.py)放在同一目录的 api/ 下;SQL 脚本的遍历一律跳过它
+API_SUBDIR = "api"
+
+
+def sql_yaml_paths(root: pathlib.Path) -> List[pathlib.Path]:
+    """登记目录下全部 SQL 脚本定义(按路径排序),不含 api/ 下的管控 API 登记。"""
+    root = pathlib.Path(root)
+    return sorted(p for p in root.rglob("*.yaml") if p.relative_to(root).parts[0] != API_SUBDIR)
+
+
+def api_yaml_paths(root: pathlib.Path) -> List[pathlib.Path]:
+    """登记目录下全部管控 API 登记(api/ 下,按路径排序)。"""
+    base = pathlib.Path(root) / API_SUBDIR
+    return sorted(base.rglob("*.yaml")) if base.is_dir() else []
 
 
 def skill_call_sources(skills: pathlib.Path, exclude_name: str = "") -> str:
@@ -57,7 +71,7 @@ class Registry:
         if not self._root.is_dir():
             raise RegistryError("脚本目录不存在：%s" % self._root)
         loaded: Dict[str, ScriptRecord] = {}
-        for path in sorted(self._root.rglob("*.yaml")):
+        for path in sql_yaml_paths(self._root):
             record = load_script(path)
             if record.script_name in loaded:
                 raise RegistryError(

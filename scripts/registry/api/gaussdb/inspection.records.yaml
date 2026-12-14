@@ -1,0 +1,29 @@
+# 管控 API:GaussDB 查询巡检记录。只读,接口用于查询巡检记录,查看巡检任务的完成情况以及结果,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.8.1「查询巡检记录」(POST /gaussdb/v3/{project_id}/inspections/records)
+name: api.gaussdb.inspection.records
+kind: api
+product: gaussdb
+method: POST
+path: /gaussdb/v3/{project_id}/inspections/records
+readonly: true
+core: true
+category: 巡检
+title: 查询巡检记录
+purpose: 按已有巡检记录查找任务完成状态和异常结果,获取后续查询用的记录 ID。
+source: GaussDB-24.7.30.10 API 参考 §4.8.1
+params:
+  - {key: instance_name, type: STRING, in: body, required: false, description: "实例名称"}
+  - {key: status, type: STRING, in: body, required: false, description: "巡检执行状态"}
+  - {key: task_name, type: STRING, in: body, required: false, description: "巡检任务名称"}
+  - {key: start_time, type: EPOCH_MS, in: body, path: "inspection_start_time_range.start_time", required: false, description: "巡检执行开始时间,毫秒时间戳,如 1705892651000"}
+  - {key: end_time, type: EPOCH_MS, in: body, path: "inspection_start_time_range.end_time", required: false, description: "巡检执行结束时间,毫秒时间戳,如 1705892651000"}
+  - {key: limit, type: INTEGER, in: body, description: "不能为负数,最小值为1,最大值为100"}
+  - {key: offset, type: INTEGER, in: body, description: "索引位置,偏移量"}
+  - {key: sort, type: STRING, in: body, required: false, description: "排序键,默认start_time"}
+  - {key: order, type: STRING, in: body, required: false, description: "正序逆序枚举值,默认desc"}
+response:
+  # keep 里的 total_count 接口目录未列,取自文档响应表
+  keep: [records, total_count]
+  drop: []
+limits: {timeout_s: 10, max_window_hours: 168}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

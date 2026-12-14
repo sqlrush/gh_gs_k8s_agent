@@ -1,0 +1,25 @@
+# 管控 API:TPOPS 查询节点下的 SQL 模板列表。只读,接口用于查询节点下的SQL模板列表,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.7.4「查询节点下的 SQL 模板列表」(GET /gaussdb/v3/instances/{instance_id}/list-node-limit-sql-model)
+name: api.tpops.sql_limit.templates
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/list-node-limit-sql-model
+readonly: true
+core: false
+category: 性能与慢SQL
+title: 查询节点下的 SQL 模板列表
+purpose: 将节点上的 SQL 模板与限流规则和慢 SQL 记录关联。
+source: TPOPS-24.7.30.10 API 参考 §4.7.4
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+  - {key: node_id, type: STRING, in: query, description: "节点ID"}
+  - {key: sql_model, type: STRING, in: query, required: false, description: "SQL模板,仅支持英文字母大小写,下划线,数字和$*?=+空格; ()><,.\"字符"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+response:
+  # keep 里的 limit、offset 接口目录未列,取自文档响应表
+  keep: [node_limit_sql_model_list, total_count, limit, offset]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

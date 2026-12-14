@@ -1,0 +1,20 @@
+# 管控 API:TPOPS 查询指定实例的 Agent 信息。只读,接口用于查询指定实例的Agent信息,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.13.3「查询指定实例的 Agent 信息」(GET /gaussdb/v3/instances/{instance_id}/agent/status)
+name: api.tpops.agent.status
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/instances/{instance_id}/agent/status
+readonly: true
+core: false
+category: 实例与节点
+title: 查询指定实例的 Agent 信息
+purpose: 查看指定实例各节点的 Agent 状态和版本,定位管理面任务受影响的节点。
+source: TPOPS-24.7.30.10 API 参考 §4.13.3
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [node_list]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

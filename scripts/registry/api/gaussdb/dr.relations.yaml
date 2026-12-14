@@ -1,0 +1,26 @@
+# 管控 API:GaussDB 查询容灾关系列表。只读,接口用于查询容灾关系列表,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.19.2「查询容灾关系列表」(GET /gaussdb/v3.5/{project_id}/disaster-recovery/relations)
+name: api.gaussdb.dr.relations
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3.5/{project_id}/disaster-recovery/relations
+readonly: true
+core: false
+category: 高可用与容灾
+title: 查询容灾关系列表
+purpose: 查容灾配对、角色和同步状态,定位容灾任务对应的实例。
+source: GaussDB-24.7.30.10 API 参考 §4.19.2
+params:
+  - {key: instance_name, type: STRING, in: query, required: false, description: "实例名称,可查询过滤本端实例"}
+  - {key: instance_id, type: STRING, in: query, required: false, description: "实例ID,可查询过滤本端实例ID"}
+  - {key: limit, type: INTEGER, in: query, required: false, description: "查询记录数"}
+  - {key: offset, type: INTEGER, in: query, required: false, description: "索引位置,偏移量"}
+  - {key: dr_role, type: STRING, in: query, required: false, description: "容灾角色"}
+  - {key: dr_type, type: STRING, in: query, required: false, description: "容灾类型"}
+  - {key: dr_status, type: STRING, in: query, required: false, description: "状态"}
+response:
+  keep: [total, relations]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32, GaussDB-2.23.07.210, GaussDB-2.23.01.210]

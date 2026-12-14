@@ -26,7 +26,7 @@ from .. import guc_policy
 from ..kb import catalog as kbcatalog
 from ..kb import supersede as kbsup
 from ..kb import versions as kbversions
-from . import action_policy, grounding, kb_policy
+from . import action_policy, grounding, health_disposal, kb_policy, param_rollback, platform_action
 from .ledger import EvidenceItem, EvidenceLedger
 from .schema import (
     MAX_POTENTIAL_CAUSES,
@@ -183,7 +183,8 @@ def _find_kb_record(
 def _has_contradicting_fault_evidence(ledger: EvidenceLedger) -> bool:
     """当台账已有确证的活跃阻塞链或显著高负载异常候选时，禁止判定为 healthy / db_normal。"""
     from ..triage.candidates import candidate_causes
-    if candidate_causes(ledger.items, query_text=ledger.query_text, eval_window=ledger.eval_window):
+    if candidate_causes(ledger.items, query_text=ledger.query_text, eval_window=ledger.eval_window,
+                        topics=ledger.topics):
         return True
     past = grounding.historical_question(ledger.query_text)
     in_win_mode = (ledger.eval_window or {}).get("mode") == "window"
@@ -608,13 +609,19 @@ def _check_gate3_actions_and_guc(
                     "禁止把环境事实说明编入 %s 处置动作" % act.priority,
                 ))
 
-        _check_action_parameters(idx, act, cat, ledger, env_version, today, violations)
+        # 回退到变更记录里的旧值是撤销一次变更:条件齐了豁免 B 类作用域写法,写成回退却缺条件的明确退回(v1.7.0)
+        root = grounding.resolve_action_root(act, roots, ledger)
+        cited = act.evidence_ids + (tuple(grounding.root_ids(root)) if root else ())
+        exempt, problems = param_rollback.review(act, ledger, cited)
+        violations.extend(GateViolation(f"{fld}.{key}", param_rollback.RULE, message) for key, message in problems)
+        _check_action_parameters(idx, act, cat, ledger, env_version, today, violations, exempt=exempt)
         for detail in (act.verify, act.rollback, act.why, act.risk_reason):
             if detail and guc_policy.recommendations(detail):
-                _check_action_parameters(idx, replace(act, text=detail), cat, ledger, env_version, today, violations)
+                _check_action_parameters(idx, replace(act, text=detail), cat, ledger, env_version, today, violations,
+                                         exempt=exempt)
 
 
-def _check_action_parameters(idx, act, cat, ledger, env_version, today, violations):
+def _check_action_parameters(idx, act, cat, ledger, env_version, today, violations, exempt=""):
     fld = f"actions[{idx}]"
     # 参数治理核验:清单内静态拦截不动,清单外走 D6 四条件
     discovered = {name for name, _ in guc_policy.recommendations(act.text)}
@@ -629,6 +636,8 @@ def _check_action_parameters(idx, act, cat, ledger, env_version, today, violatio
         elif not guc_policy.MARKERS[category].search(act.text):
             problems[target] = guc_policy.MARKER_TEXT[category]
     for param, reason in problems.items():
+        if param == exempt and guc_policy.CATEGORY.get(param) == "B":
+            continue                     # 回退到变更记录里的旧值(param_rollback 已核对),不要求写会话 / 表级作用域
         if param in guc_policy.CATEGORY:
             violations.append(GateViolation(fld + ".text", "gate3.guc_policy", f"参数 {param} 违反写法红线：{reason}"))
         else:
@@ -719,6 +728,13 @@ def validate(
         if ex.evidence_id and ex.evidence_id not in ledger.by_id():
             violations.append(GateViolation("investigation_trace.excluded", "gate5.fake_evidence", "排除依据不存在"))
     _check_gate5_ref_authenticity(ledger, judgment, cat, violations)
+    # 巡检异常的高风险处置(删除复制槽等)要带人工确认的前置条件并写明需人工执行(v1.7.0)
+    violations.extend(GateViolation(*v) for v in health_disposal.gate_errors(ledger, judgment))
+    # 对根因对象的人工平台操作(改回备份窗口、开启流控等)缺条件时明确退回(v1.7.0)
+    violations.extend(GateViolation(*v) for v in platform_action.gate_errors(ledger, judgment))
+    if ledger.is_inspect:   # 巡检档追加检查(v1.7.0);诊断台账不带巡检标记,不经过这里
+        from . import inspect_gate
+        violations.extend(GateViolation(*v) for v in inspect_gate.errors(ledger, judgment))
 
     ok = len(violations) == 0
     must_degrade = (not ok) and (ledger.retry_count >= MAX_RETRIES)

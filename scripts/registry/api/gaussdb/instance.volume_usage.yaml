@@ -1,0 +1,20 @@
+# 管控 API:GaussDB 查询实例存储空间使用信息。只读,接口用于查询指定实例的存储使用空间和最大空间,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.2.1「查询实例存储空间使用信息」(GET /gaussdb/v3/{project_id}/instances/{instance_id}/volume-usage)
+name: api.gaussdb.instance.volume_usage
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/instances/{instance_id}/volume-usage
+readonly: true
+core: true
+category: 空间与存储
+title: 查询实例存储空间使用信息
+purpose: 比较实例当前已用空间与上限,判断实例存储是否接近容量阈值。
+source: GaussDB-24.7.30.10 API 参考 §4.2.1
+params:
+  - {key: instance_id, type: STRING, in: path, description: "实例ID"}
+response:
+  keep: [used, total]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]

@@ -1,0 +1,19 @@
+# 管控 API:TPOPS 告警数量查询。只读,接口用于告警数量查询,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.14.6「告警数量查询」(GET /v3/alarm/records/statistic)
+name: api.tpops.alarm.counts
+kind: api
+product: tpops
+method: GET
+path: /v3/alarm/records/statistic
+readonly: true
+core: true
+category: 任务与审计
+title: 告警数量查询
+purpose: 汇总不同级别的告警数量,判断当前告警的严重程度。
+source: TPOPS-24.7.30.10 API 参考 §4.14.6
+params: []
+response:
+  keep: [system_severity_statistics, instance_severity_statistics]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

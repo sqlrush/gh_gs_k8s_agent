@@ -451,6 +451,9 @@ def _cmd_render(args: argparse.Namespace) -> int:
         return _emit_writing(ledger, submission, cat)
 
     fallback = lambda: potential_fallback(ledger, submission, env_profile=profile, catalog=cat)  # noqa: E731
+    if ledger.is_inspect:     # 巡检档:修正机会用完 / 采集时间已到时先按台账预填的提交块收尾,诊断档不经过
+        from common.inspect import close_out as inspect_close
+        fallback = inspect_close.chained(ledger, fallback, env_profile=profile, catalog=cat)
     return _return_judgment(args, ledger, res.violations, fallback=fallback, catalog=cat)
 
 
@@ -496,7 +499,9 @@ def _close_out(ledger, violations, reason, fallback, cat):
     """最后一次机会:已确证根因凑不齐四条件但各有实测支撑时按潜在根因收口(v1.6.1),否则按「还不能确定根因」。"""
     accepted = fallback() if fallback else None
     if accepted is not None:
-        print("确证四条件未齐，已按潜在根因（最多 3 个）收口：%s。" % reason, file=sys.stderr)
+        # 巡检档按台账预填的提交块收尾时,回调带着自己的说法(common/inspect/close_out.py);诊断档照旧
+        note = getattr(fallback, "close_note", "") or "确证四条件未齐，已按潜在根因（最多 3 个）收口：%s。"
+        print(note % reason, file=sys.stderr)
         # 用提交所绑定的那份台账渲染(退回计数加过一次后台账对象已换,渲染器会核对两者是同一份)
         return _emit_writing(accepted.ledger or ledger, accepted, cat)
     return _degrade(ledger, violations, reason)
@@ -538,7 +543,8 @@ def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
     if any(v.rule.startswith("gate2.") for v in violations):
         lines.append("白名单脚本取不到能确证的证据时，可改交 status=potential：按可能性列 1–3 个潜在根因，"
                      "每个点名对象、引本次实测编号，并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
-    roots = candidate_causes(bumped.items, query_text=bumped.query_text, eval_window=bumped.eval_window)
+    roots = candidate_causes(bumped.items, query_text=bumped.query_text, eval_window=bumped.eval_window,
+                             topics=bumped.topics)
     choices = action_candidates(bumped)
     lines.append("可选根因编号：" + ("、".join(r["candidate_id"] for r in roots) or "当前没有已核实的候选"))
     lines.append("可选处置编号：" + ("；".join(

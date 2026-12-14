@@ -159,6 +159,14 @@ def _row(c: SlotCheck) -> list:
             "%s，保留位置无效（%s），不保留 WAL" % ("活跃" if c.active else "未活跃", c.why_invalid)]
 
 
+def slot_risk_hours(wal_bytes_per_hour: float, free_disk_bytes: Optional[int]) -> Optional[float]:
+    """剩余磁盘按当前 WAL 增速还能撑几小时;余量或增速未知(≤0)为 None。
+    estimate_slot_risk_window 与巡检的写满估算(common/inspect/fill_eta.py)共用这一个算法。"""
+    if free_disk_bytes is None or free_disk_bytes <= 0 or wal_bytes_per_hour <= 0:
+        return None
+    return free_disk_bytes / wal_bytes_per_hour
+
+
 def estimate_slot_risk_window(
     lag_bytes: int,
     wal_bytes_per_hour: float = 0.0,
@@ -170,11 +178,11 @@ def estimate_slot_risk_window(
             "当前无法只读获取 OS 磁盘剩余空间（已滞后 %s），请运维结合磁盘余量与 WAL 增速核对安全窗口，"
             "先确认下游是否仍需该槽再决定恢复消费或删除。" % _size(max(0, int(lag_bytes)))
         )
-    if wal_bytes_per_hour <= 0:
+    hours = slot_risk_hours(wal_bytes_per_hour, free_disk_bytes)
+    if hours is None:
         return "当前剩余磁盘 %s（槽滞后 %s），WAL 增速未知，请先确认下游状态。" % (
             _size(int(free_disk_bytes)), _size(max(0, int(lag_bytes))),
         )
-    hours = free_disk_bytes / wal_bytes_per_hour
     level = "紧急（<6 小时）" if hours < 6 else ("较紧（<24 小时）" if hours < 24 else "充裕（≥24 小时）")
     return "按当前 WAL 增速（%s/h）估算剩余磁盘 %s 约可支撑 %.1f 小时（%s）；先确认下游再恢复或删除。" % (
         _size(int(wal_bytes_per_hour)), _size(int(free_disk_bytes)), hours, level,

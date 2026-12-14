@@ -262,6 +262,19 @@ class EvidenceLedger:
     query_text: str = ""
     session_digest: str = ""
     compound_leads: Tuple[str, ...] = ()   # 非空表示首轮多线索、本轮已自动延长到复合档(v1.6.1)
+    # 巡检档标记(v1.7.0,common/inspect 写入):非空表示这份台账属于一次巡检,证据门、写作素材与截止线按巡检档走。
+    # 为空时不落盘这个键,诊断台账与 1.6.2 逐字节一致。
+    inspect: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def is_inspect(self) -> bool:
+        return bool(self.inspect)
+
+    @property
+    def topics(self) -> Optional[frozenset]:
+        """巡检台账的现象画像主题(候选原因按它开关,不再读原话);诊断台账为 None,与 1.6.2 一致。"""
+        raw = self.inspect.get("topics") if self.inspect else None
+        return frozenset(str(t) for t in raw) if isinstance(raw, (list, tuple)) else None
 
     def by_id(self) -> Dict[str, EvidenceItem]:
         return {it.id: it for it in self.items if it.id}
@@ -312,6 +325,7 @@ class EvidenceLedger:
             "query_text": self.query_text,
             "session_digest": self.session_digest,
             "compound_leads": list(self.compound_leads),
+            **({"inspect": dict(self.inspect)} if self.inspect else {}),
         }
 
     @classmethod
@@ -344,6 +358,7 @@ class EvidenceLedger:
             query_text=str(data.get("query_text") or "").strip(),
             session_digest=str(data.get("session_digest") or ""),
             compound_leads=_str_tuple(data.get("compound_leads")),
+            inspect=dict(data.get("inspect")) if isinstance(data.get("inspect"), Mapping) else {},
         )
 
 

@@ -1,0 +1,21 @@
+# 管控 API:TPOPS 巡检项执行详情。只读,接口用于批量查询巡检项执行详情,请求字段用于指定查询范围。
+# 出处:TPOPS-24.7.30.10 API 参考 §4.10.8「巡检项执行详情」(GET /gaussdb/v3/inspections/records/{record_id})
+name: api.tpops.inspection.item_results
+kind: api
+product: tpops
+method: GET
+path: /gaussdb/v3/inspections/records/{record_id}
+readonly: true
+core: true
+category: 巡检
+title: 巡检项执行详情
+purpose: 读取巡检项执行状态和明细,定位实例异常的具体检测依据。
+source: TPOPS-24.7.30.10 API 参考 §4.10.8
+params:
+  - {key: record_id, type: STRING, in: path, description: "巡检记录ID"}
+response:
+  # keep 里的 total_count、instance_id、start_time、end_time 接口目录未列,取自文档响应表
+  keep: [inspection_results, total_count, instance_id, start_time, end_time]
+  drop: []
+limits: {timeout_s: 10}
+versions: [TPOPS-24.7.30.10, TPOPS-25.1.32, TPOPS-24.1.30]

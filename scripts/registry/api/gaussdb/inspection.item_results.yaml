@@ -1,0 +1,21 @@
+# 管控 API:GaussDB 巡检项执行详情。只读,接口用于根据巡检记录ID查询各巡检项执行详情,请求字段用于指定查询范围。
+# 出处:GaussDB-24.7.30.10 API 参考 §4.8.3「巡检项执行详情」(GET /gaussdb/v3/{project_id}/inspections/records/{record_id})
+name: api.gaussdb.inspection.item_results
+kind: api
+product: gaussdb
+method: GET
+path: /gaussdb/v3/{project_id}/inspections/records/{record_id}
+readonly: true
+core: true
+category: 巡检
+title: 巡检项执行详情
+purpose: 按记录 ID 查看各检查项的执行结果和说明。
+source: GaussDB-24.7.30.10 API 参考 §4.8.3
+params:
+  - {key: record_id, type: STRING, in: path, description: "巡检记录ID"}
+response:
+  # keep 里的 total_count、instance_id、start_time、end_time 接口目录未列,取自文档响应表
+  keep: [inspection_results, total_count, instance_id, start_time, end_time]
+  drop: []
+limits: {timeout_s: 10}
+versions: [GaussDB-24.7.30.10, GaussDB-25.1.32]
