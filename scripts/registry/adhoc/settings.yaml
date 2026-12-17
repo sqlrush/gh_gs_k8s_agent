@@ -1,0 +1,10 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):全部参数的现值、来源、取值范围与生效方式(约八九百行,不设上限参数;
+# 取回后在本地按名字或类别筛选)。在 postgres 库执行。
+name: adhoc.settings
+description: 全部参数(pg_settings 全部列):现值、单位、类别、生效方式、来源、取值范围、默认值,每个参数一行
+dynamic: true
+sql: |
+  SELECT name, setting, unit, category, short_desc, extra_desc, context, vartype, source, min_val, max_val,
+         enumvals, boot_val, reset_val, sourcefile, sourceline
+    FROM pg_settings
+   ORDER BY name

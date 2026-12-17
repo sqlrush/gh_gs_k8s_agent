@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .. import timewin
 from ..skillrecord.base import INSTANCE
@@ -41,12 +41,15 @@ _LIVE = "要现场持续采样"
 _CALLER_INPUT = "读调用方给的文件或标准输入（读数必须是技能自己从数据库取的）"
 _WRITES = "会往文件或别的台账里写"
 _EXECUTES = "会真执行这条语句"
+STDIN_MAX = 20000                 # 转发给技能的输入块上限(白名单取数的本地 SQL)
+STDIN_MISSING = "%s 要在命令末尾接 <<'SQL' 输入块(本地 SQL 写在块里,最后一行单独写 SQL)"
 BAN_REASONS: Dict[str, str] = {
     "--window": _LIVE, "--live-sample": _LIVE,
     "--deadlock-log": _CALLER_INPUT, "--sql-stdin": _CALLER_INPUT,
     "--save-html": _WRITES, "--save-evidence": _WRITES, "--export": _WRITES, "--ledger": _WRITES,
     "--analyze": _EXECUTES,
 }
+LEDGER_FLAG = "--ledger"
 
 
 class RecordUsageError(ValueError):
@@ -63,6 +66,9 @@ class SkillSpec:
     subcommands: Tuple[str, ...] = ()            # 放行的只读子命令;空 = 技能没有子命令
     banned: Tuple[str, ...] = ()                 # 不放行的参数(现场采样、读调用方输入、写文件、真执行;原因见 BAN_REASONS)
     required: Tuple[Tuple[str, str], ...] = ()   # (必须带的参数, 没带时的提示)
+    allowed: Tuple[str, ...] = ()                # 与禁用参数同前缀、但本身放行的参数(整词相等才算)
+    pass_ledger: bool = False                    # record 自己补 --ledger <本轮台账>(白名单取数的预算按问题计)
+    stdin_flags: Tuple[str, ...] = ()            # 命令里有这些参数(整词相等)时,把 record 收到的输入块转给技能
 
 
 TOPSQL_SPAN_ONLY = "record 只记 topsql 的时段增量，请带 --from/--to"
@@ -95,6 +101,10 @@ SKILLS: Dict[str, SkillSpec] = {
     "gaussdb-vacuum": SkillSpec("vacuum.py"),
     "gaussdb-procinfo": SkillSpec("procinfo.py"),
     "gaussdb-slowsql": SkillSpec("slowsql.py", banned=("--export",)),             # --export 导出 CSV 写文件
+    # v1.7.1 白名单通用取数:只记 run(search / show / propose 不是实测)。本地 SQL 可写在 --local-sql 参数里,
+    # 也可用 --local-sql-stdin 接 <<'SQL' 输入块(record 只为它转发输入块:本地 SQL 是对已取回的行再加工,不是读数);
+    # --ledger 由 record 补成本轮台账(预算按问题计,run 不写台账)
+    "gaussdb-whitelist": SkillSpec("whitelist.py", ("run",), pass_ledger=True, stdin_flags=("--local-sql-stdin",)),
 }
 # 只有在 common.skillrecord 登记了转换规则的技能才真正能 record(recordable 取两者交集)。
 
@@ -147,9 +157,11 @@ def flag_hit(word: str, names: Sequence[str]) -> str:
 def _check_word(skill: str, spec: SkillSpec, word: str) -> None:
     if word == "--":
         raise RecordUsageError("命令里不能有单独的 --(会让 record 补的参数变成位置参数)")
-    reserved = flag_hit(word, _RESERVED)
+    reserved = flag_hit(word, _RESERVED + ((LEDGER_FLAG,) if spec.pass_ledger else ()))
     if reserved:
         raise RecordUsageError("参数 %s 由 record 自己补,不要写在命令里" % reserved)
+    if word.split("=", 1)[0] in spec.allowed:
+        return
     banned = flag_hit(word, spec.banned)
     if banned:
         raise RecordUsageError("%s 的 %s %s,record 不放行" % (skill, banned, BAN_REASONS.get(banned, _LIVE)))
@@ -193,9 +205,11 @@ def parse_command(argv: Sequence[str], supported: Sequence[str]) -> Command:
     return Command(skill, args, typed if typed != skill else "")
 
 
-def build_argv(cmd: Command, skills_dir: pathlib.Path, session: str) -> List[str]:
-    entry = pathlib.Path(skills_dir) / cmd.skill / "scripts" / SKILLS[cmd.skill].entry
+def build_argv(cmd: Command, skills_dir: pathlib.Path, session: str, ledger_ref: str = "") -> List[str]:
+    spec = SKILLS[cmd.skill]
+    entry = pathlib.Path(skills_dir) / cmd.skill / "scripts" / spec.entry
     argv = [sys.executable, str(entry), *cmd.args, "--format", "json"]
+    argv += [LEDGER_FLAG, ledger_ref] if spec.pass_ledger and ledger_ref else []
     return argv + (["--session", session] if session else [])
 
 
@@ -205,20 +219,62 @@ def timeout_for(budget_s: float) -> float:
     return left if left >= MIN_TIMEOUT_S else 0.0
 
 
-def run_skill(argv: Sequence[str], timeout: float, run: Callable = subprocess.run) -> Any:
+def wants_stdin(cmd: Command) -> bool:
+    return any(word.split("=", 1)[0] in SKILLS[cmd.skill].stdin_flags for word in cmd.args)
+
+
+def _read_stdin() -> str:
+    if sys.stdin is None or sys.stdin.isatty():
+        return ""
+    return sys.stdin.read(STDIN_MAX + 1)
+
+
+def stdin_for(cmd: Command, reader: Callable[[], str]) -> Optional[str]:
+    """要转给技能的输入块;这条命令不需要时为 None。需要却没给、或超长时抛 RecordUsageError。"""
+    if not wants_stdin(cmd):
+        return None
+    text = reader() or ""
+    flag = next(w.split("=", 1)[0] for w in cmd.args if w.split("=", 1)[0] in SKILLS[cmd.skill].stdin_flags)
+    if not text.strip():
+        raise RecordUsageError(STDIN_MISSING % flag)
+    if len(text) > STDIN_MAX:
+        raise RecordUsageError("%s 的输入块超过 %d 字,请精简本地 SQL" % (flag, STDIN_MAX))
+    return text
+
+
+def run_skill(argv: Sequence[str], timeout: float, run: Callable = subprocess.run, stdin_text: Optional[str] = None) -> Any:
     try:
-        # 技能不读调用方的标准输入:命令行之外不能给技能喂数据(读数必须是技能自己从数据库取的)
-        proc = run(list(argv), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        # 技能不读调用方的标准输入:命令行之外不能给技能喂数据(读数必须是技能自己从数据库取的)。
+        # 唯一例外是 SkillSpec.stdin_flags 点名的输入块(白名单取数的本地 SQL:对已取回的行再加工)
+        feed = {"stdin": subprocess.DEVNULL} if stdin_text is None else {"input": stdin_text}
+        proc = run(list(argv), capture_output=True, text=True, timeout=timeout, **feed)
     except subprocess.TimeoutExpired as exc:
         raise RecordRunError("技能执行超过 %.0f 秒,已中止,台账未改" % timeout) from exc
     except OSError as exc:
         raise RecordRunError("技能启动失败(%s),台账未改" % exc) from exc
     text = (proc.stdout or "").strip()
     try:
-        return json.loads(text)
+        data = json.loads(text)
     except ValueError as exc:
         why = (proc.stderr or text or "没有输出").strip().splitlines()
         raise RecordRunError("技能退出码 %s,输出不是 JSON:%s" % (proc.returncode, why[-1][:200] if why else "")) from exc
+    refused = refusal_text(proc.returncode, data)
+    if refused:
+        raise RecordRunError(refused)
+    return data
+
+
+MAX_PROBLEMS = 5
+
+
+def refusal_text(code: Any, data: Any) -> str:
+    """技能非零退出、输出是 {"error": …, "problems": […]} 时原样转出原因(v1.7.1:白名单取数的次数用完、参数不合规等),
+    不再当成「转不成台账条目」—— 模型看不到真实原因,会换写法反复重试。不是这种形状返回空串。"""
+    if not code or not isinstance(data, Mapping) or not str(data.get("error") or "").strip():
+        return ""
+    problems = [str(p).strip() for p in data.get("problems") or () if str(p).strip()][:MAX_PROBLEMS]
+    tail = ":" + ";".join(problems) if problems else ""
+    return "技能没有执行(退出码 %s):%s%s。台账未改" % (code, str(data["error"]).strip(), tail)
 
 
 def _item(raw: Mapping[str, Any], label: str) -> EvidenceItem:
@@ -367,7 +423,7 @@ def _detail_dims(module: Any, skill: str, payload: Any) -> List[str]:
 def cli(argv: Sequence[str], *, ledger: EvidenceLedger, ledger_ref: str, budget_s: float,
         update: Callable[[Callable[[EvidenceLedger], EvidenceLedger]], Any], skills_dir: pathlib.Path,
         session: str = "", dims: Sequence[str] = (), script_path: str = "",
-        run: Callable = subprocess.run, out=None, err=None) -> int:
+        run: Callable = subprocess.run, out=None, err=None, stdin_reader: Optional[Callable[[], str]] = None) -> int:
     """diagnose.py record 的主体。update(fn) 在台账锁内对当前台账套用 fn 并落盘(diagnose.update_ledger)。"""
     from .. import skillrecord
     out = out or (lambda s: print(s))
@@ -377,6 +433,7 @@ def cli(argv: Sequence[str], *, ledger: EvidenceLedger, ledger_ref: str, budget_
         cmd = parse_command(words, skillrecord.supported())
         if dims and not _accepts_dims(skillrecord.convert):
             raise RecordUsageError("当前的转换规则不支持 --dims,去掉 --dims 只记概况与发现")
+        stdin_text = stdin_for(cmd, stdin_reader or _read_stdin)
     except RecordUsageError as exc:
         err("error: %s" % exc)
         return 2
@@ -391,7 +448,7 @@ def cli(argv: Sequence[str], *, ledger: EvidenceLedger, ledger_ref: str, budget_
         return box["rec"].ledger
 
     try:
-        payload = run_skill(build_argv(cmd, skills_dir, session), timeout, run)
+        payload = run_skill(build_argv(cmd, skills_dir, session, ledger_ref), timeout, run, stdin_text)
         update(apply)
     except RecordRunError as exc:
         err("error: %s" % exc)

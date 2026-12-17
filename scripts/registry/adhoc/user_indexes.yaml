@@ -1,0 +1,16 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):本库用户索引的扫描统计全量(idx_scan = 0 即自统计重置以来没用过),
+# 按模式、表、索引名排序取前 limit 行。每个库各一份,切到业务库执行;M 兼容写法同 adhoc.user_tables。
+name: adhoc.user_indexes
+database_type: appbusiness
+description: 本库用户索引扫描统计全量(pg_stat_user_indexes 全部列),按模式、表、索引名排序,取前 limit 行
+dynamic: true
+sql: |
+  SELECT relid::bigint AS relid, indexrelid::bigint AS indexrelid, schemaname::text AS schemaname,
+         relname::text AS relname, indexrelname::text AS indexrelname, idx_scan, idx_tup_read, idx_tup_fetch
+    FROM pg_stat_user_indexes
+   ORDER BY schemaname, relname, indexrelname
+   LIMIT {{limit}}
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

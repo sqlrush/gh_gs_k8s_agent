@@ -1,0 +1,21 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):本库用户表的空间占用(字节)与估算行数,按总大小降序取前 limit 行。
+# total_bytes = 表 + 索引 + TOAST;table_bytes 只含表本身;index_bytes 是全部索引。只列用户对象(oid ≥ 16384)。
+# 每个库各一份,切到业务库执行;M 兼容写法同 adhoc.user_tables(relkind 是 "char" 类型,写 ::text)。
+name: adhoc.table_sizes
+database_type: appbusiness
+description: 本库用户表空间占用(字节:总计、表、索引)与估算行数(pg_class + 大小函数),按总大小降序,取前 limit 行
+dynamic: true
+sql: |
+  SELECT n.nspname::text AS schemaname, c.relname::text AS relname, c.relkind::text AS relkind,
+         c.reltuples::bigint AS reltuples, c.relpages::bigint AS relpages,
+         pg_total_relation_size(c.oid) AS total_bytes, pg_relation_size(c.oid) AS table_bytes,
+         pg_indexes_size(c.oid) AS index_bytes
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind = 'r' AND c.oid >= 16384
+   ORDER BY pg_total_relation_size(c.oid) DESC, c.oid
+   LIMIT {{limit}}
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

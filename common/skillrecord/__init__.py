@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from . import changes, explain, findings_env, health, lockwait, memanalyze, procinfo, slowsql, sqltune, topsql, wdr
+from . import changes, explain, findings_env, health, lockwait, memanalyze, procinfo, slowsql, sqltune, topsql, wdr, whitelist
 from .base import DETAIL_KEY, RecordError, as_background
 
 __all__ = ["ALL_DIMS", "RecordError", "convert", "detail_dims", "supported"]
@@ -38,6 +38,7 @@ _CONVERTERS: Dict[str, tuple] = {
     slowsql.SKILL: (slowsql.convert, (list,)),
     findings_env.VACUUM_SKILL: (findings_env.convert_vacuum, (dict,)),
     findings_env.WAITEVENT_SKILL: (findings_env.convert_waitevent, (dict,)),
+    whitelist.SKILL: (whitelist.convert, (dict,)),           # v1.7.1:白名单通用取数(只记 run)
 }
 
 

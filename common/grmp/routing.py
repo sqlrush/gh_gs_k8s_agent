@@ -36,6 +36,9 @@ API_PARAM: Dict[str, Any] = {"param_name": PARAM, "data_type": "String", "requir
 
 # 由脚本仓库生成,改了 YAML 的 database_type 要同步改这里(守卫测试会提示)
 BUSINESS_DB_SCRIPTS = frozenset({
+    # 宽口径条目包(1.7.1,scripts/registry/adhoc/):读按库各一份的统计视图与对象目录的六条
+    "adhoc.statio_tables", "adhoc.table_sizes", "adhoc.user_functions", "adhoc.user_indexes", "adhoc.user_tables",
+    "adhoc.xact_tables",
     "change.recent_ddl", "change.recent_stats",
     "diag.table_impact",
     "env.top_tables",

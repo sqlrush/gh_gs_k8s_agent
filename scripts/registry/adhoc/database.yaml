@@ -1,0 +1,11 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):各库累计统计(事务、读写块、元组、冲突、临时文件、死锁)。
+# 累计值自统计重置起算,看增量要隔一段时间取两次相减。行数等于库数,不设上限参数。在 postgres 库执行。
+name: adhoc.database
+description: 各库累计统计(pg_stat_database 全部列),每库一行
+dynamic: true
+sql: |
+  SELECT datid, datname, numbackends, xact_commit, xact_rollback, blks_read, blks_hit, tup_returned, tup_fetched,
+         tup_inserted, tup_updated, tup_deleted, conflicts, temp_files, temp_bytes, deadlocks, blk_read_time,
+         blk_write_time, stats_reset
+    FROM pg_stat_database
+   ORDER BY datname
