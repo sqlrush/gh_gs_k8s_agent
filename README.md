@@ -95,6 +95,7 @@ cat $SK/common/VERSION                                 # v1.7.1 显示 agent-v1.
 
 | 文档 | 给谁 | 内容 |
 |---|---|---|
+| [docs/delivery/v1.7.1-安装与环境变量说明.md](docs/delivery/v1.7.1-安装与环境变量说明.md) | 运维 / 自有环境安装人员 | **环境变量全表与安装要点**（v1.7.1 发布后补充）：按发布代码核对的 96 个环境变量（起始版本、默认值、容器版与自有环境各自怎么设）、容器版 `agent-config` 全部键与 Secret、自有环境的 `export` 示例与 opencode 权限规则（含 `$GSDB_SKILLS_DIR` 变量写法）、常见报错对照 |
 | [docs/Fuyao沙箱部署手册.md](docs/Fuyao沙箱部署手册.md) | 运维 / 平台管理员 | **从零到上线的完整步骤**：部署前检查（平台与安全前提、网络连通矩阵、资源测算）、导入镜像、注册模板、建沙箱组、Secret 与配置、现场 overlay、上线验证、升级与回退、扩容、日常运维、排查、卸载 |
 | [docs/Fuyao沙箱手册.md](docs/Fuyao沙箱手册.md) | 运维 / 后端 | Fuyao 模式的形态、生命周期（按需建、闲置暂停、保留期删除）、数据怎么进出 NAS、运维接口与排查 |
 | [docs/Fuyao压测手册.md](docs/Fuyao压测手册.md)（[在线查看](https://sqlrush.github.io/gh_gs_k8s_agent/fuyao-loadtest/)） | 运维 / 测试 | **模拟多人（默认 200）同时登录并各建一台沙箱**：工具在 [`tools/fuyao-loadtest/`](tools/fuyao-loadtest/)；占位令牌准备、集群内压测 Pod、冒烟与正式压测、清场，结果文件与各项指标怎么看、结果分类与常见原因，附不需要集群的本地验证与实测数据 |
@@ -106,7 +107,7 @@ cat $SK/common/VERSION                                 # v1.7.1 显示 agent-v1.
 | 接入网关 | `gaussdb-agent-gateway` | Deployment，2 副本 | 认工号（上游 SSO 加的头 + 信任凭据）、按工号分配用户环境、反向代理对话与报告；控制 API `/admin/*` |
 | 用户环境 | `gaussdb-agent-runtime` | 每人一个 Pod，或固定池化的槽位 | opencode 1.18.27 + 21 个诊断技能 + 知识库只读查询；凭据代理（中间件令牌、签名私钥、模型 Key 不进模型所在的容器） |
 | 知识库导入环境 | `gaussdb-agent-kb-import` | 每个知识库管理员一个 | 知识库导入、入库前标准化、官方文档集（CHM）导入；内网网页剪藏（书签 → 剪藏页 → 导入环境）、扫描件 PDF 看图转录、PPT 导入 |
-| 标准知识库 | `gaussdb-agent-kbstd`（我方发布） | 部署时跑一次的 Job | GaussDB 官方文档集，`kubectl apply` 后自动装进知识库（同版本跳过、不碰贵方知识） |
+| 标准知识库 | `gaussdb-agent-kbstd`（我方发布） | 部署时跑一次的 Job | GaussDB 官方文档集，`kubectl apply` 后自动装进知识库（同版本跳过、不碰本行知识） |
 | 发版台（可选） | `gaussdb-agent-release`（我方发布） | 跳板机上的容器，不进 K8s | 首次部署、升级、回滚：发布前扫描资源、变更预览由运维确认、固定池化按槽位在线替换、冒烟验证；见《发版台运维手册》 |
 | 巡检（v1.7.0 起） | `gaussdb-agent-inspect` | Deployment，固定 1 副本 | 给一个实例（可带一条告警或一句话）自己取证、给结论，不反问、不做任何变更；结论写进 NAS 的 `inspect/` 永久留档；接口端口 4097（HTTP Basic），供告警平台、运维门户、定时任务调用；见《v1.7.0 巡检部署说明》 |
 | 大盘前端 | `gaussdb-agent-frontend` | Deployment | 诊断大盘、资源大盘的静态页面（`frontend/`），经网关 `/dash/*` 访问；门户页面按《前端对接接口说明》接入 |
