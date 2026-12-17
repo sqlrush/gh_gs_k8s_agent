@@ -1,0 +1,30 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):时段内的语句执行历史(dbe_perf.statement_history)明细,按开始时刻
+# 升序取前 limit 行。除二进制的 details 列外全部输出(时间单位微秒)。必须带时间窗(技能把窗口限制在 2 小时内)。
+# 执行历史只在 postgres 库有数据,在 postgres 库执行;备库上这张表不可读(会报错)。
+name: adhoc.stmt_history_window
+description: 时段内语句执行历史明细(dbe_perf.statement_history,除二进制 details 外全部列,耗时单位微秒),按开始时刻升序,取前 limit 行
+dynamic: true
+sql: |
+  SELECT db_name, schema_name, origin_node, user_name, application_name, client_addr, client_port,
+         unique_query_id, debug_query_id, query, start_time, finish_time, slow_sql_threshold, transaction_id,
+         thread_id, session_id, n_soft_parse, n_hard_parse, query_plan, n_returned_rows, n_tuples_fetched,
+         n_tuples_returned, n_tuples_inserted, n_tuples_updated, n_tuples_deleted, n_blocks_fetched, n_blocks_hit,
+         db_time, cpu_time, execution_time, parse_time, plan_time, rewrite_time, pl_execution_time,
+         pl_compilation_time, data_io_time, net_send_info, net_recv_info, net_stream_send_info,
+         net_stream_recv_info, lock_count, lock_time, lock_wait_count, lock_wait_time, lock_max_count, lwlock_count,
+         lwlock_wait_count, lwlock_time, lwlock_wait_time, is_slow_sql, trace_id, advise
+    FROM dbe_perf.statement_history
+   WHERE start_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+     AND start_time <= CAST('{{end_time}}' AS TIMESTAMP)
+   ORDER BY start_time, unique_query_id
+   LIMIT {{limit}}
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

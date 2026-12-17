@@ -1,0 +1,14 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):锁表全量,未授予的锁排在前面。实例级视图,在 postgres 库执行。
+name: adhoc.locks
+description: 锁明细全量(pg_locks 全部列),未授予(等待中)的排在前面,取前 limit 行
+dynamic: true
+sql: |
+  SELECT locktype, database, relation, page, tuple, bucket, virtualxid, transactionid, classid, objid, objsubid,
+         virtualtransaction, pid, sessionid, mode, granted, fastpath, locktag, global_sessionid
+    FROM pg_locks
+   ORDER BY granted, pid, locktype
+   LIMIT {{limit}}
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

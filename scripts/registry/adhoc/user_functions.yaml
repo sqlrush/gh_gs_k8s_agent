@@ -1,0 +1,17 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):本库用户函数 / 存储过程的调用次数与耗时累计(毫秒),按总耗时降序
+# 取前 limit 行。参数 track_functions = none 时视图为空(取回 0 行不等于没人调用,先看 adhoc.settings 里的这个参数)。
+# 每个库各一份,切到业务库执行;M 兼容写法同 adhoc.user_tables。
+name: adhoc.user_functions
+database_type: appbusiness
+description: 本库函数调用统计(pg_stat_user_functions 全部列,耗时单位毫秒),按总耗时降序,取前 limit 行
+dynamic: true
+sql: |
+  SELECT funcid::bigint AS funcid, schemaname::text AS schemaname, funcname::text AS funcname, calls, total_time,
+         self_time
+    FROM pg_stat_user_functions
+   ORDER BY total_time DESC, funcid
+   LIMIT {{limit}}
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

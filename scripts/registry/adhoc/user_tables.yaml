@@ -1,0 +1,23 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):本库用户表的访问与清理统计全量,按活元组数降序取前 limit 行。
+# 每个库各一份,切到业务库执行(调用时给库名)。业务库可能是 M 兼容模式:名字类列写 ::text、对象号写 ::bigint、
+# 时间列用 to_char 输出文字,列名保持与视图一致(M 兼容库按 JDBC 类型取值,name / oid / timestamptz 可能取不回原值)。
+name: adhoc.user_tables
+database_type: appbusiness
+description: 本库用户表访问与清理统计全量(pg_stat_user_tables 全部列),按活元组数降序,取前 limit 行
+dynamic: true
+sql: |
+  SELECT relid::bigint AS relid, schemaname::text AS schemaname, relname::text AS relname, seq_scan, seq_tup_read,
+         idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_live_tup, n_dead_tup,
+         to_char(last_vacuum, 'YYYY-MM-DD HH24:MI:SS') AS last_vacuum,
+         to_char(last_autovacuum, 'YYYY-MM-DD HH24:MI:SS') AS last_autovacuum,
+         to_char(last_analyze, 'YYYY-MM-DD HH24:MI:SS') AS last_analyze,
+         to_char(last_autoanalyze, 'YYYY-MM-DD HH24:MI:SS') AS last_autoanalyze,
+         vacuum_count, autovacuum_count, analyze_count, autoanalyze_count,
+         to_char(last_data_changed, 'YYYY-MM-DD HH24:MI:SS') AS last_data_changed
+    FROM pg_stat_user_tables
+   ORDER BY n_live_tup DESC, relid
+   LIMIT {{limit}}
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

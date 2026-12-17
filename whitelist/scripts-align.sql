@@ -1,11 +1,11 @@
 -- =====================================================================
--- GRMP 诊断脚本白名单 · 对齐到本版(与同目录 scripts.sql 同一版,共 163 条)
+-- GRMP 诊断脚本白名单 · 对齐到本版(与同目录 scripts.sql 同一版,共 183 条)
 -- =====================================================================
 --
 -- 不管现在导到了哪一份增量,按下面做完就与本版一致,不用再按顺序导各份增量:
---   一、按脚本名更新(163 条 UPDATE)—— 整段执行。已登记的覆盖成本版的正文、执行库与参数定义;
+--   一、按脚本名更新(183 条 UPDATE)—— 整段执行。已登记的覆盖成本版的正文、执行库与参数定义;
 --       还没登记的那几条更新 0 行,无害。
---   二、补登记(163 条 INSERT,每条前面标了脚本名)—— **只执行部署自检报「缺」的那几条**,
+--   二、补登记(183 条 INSERT,每条前面标了脚本名)—— **只执行部署自检报「缺」的那几条**,
 --       不要整段执行(已登记的再插一遍会多出同名记录)。
 --   三、导入后自检。
 --
@@ -16,8 +16,290 @@
 -- id 用 `grmp.script_config_seq.nextval`,不硬编码。
 --
 -- =====================================================================
--- 一、按脚本名更新 163 条(整段执行)
+-- 一、按脚本名更新 183 条(整段执行)
 -- =====================================================================
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT datid, datname, pid, sessionid, usesysid, usename, application_name, client_addr, client_hostname,
+       client_port, backend_start, xact_start, query_start, state_change, waiting, enqueue, state,
+       resource_pool, query_id, query, connection_info, unique_sql_id, trace_id
+  FROM pg_stat_activity
+ ORDER BY backend_start, pid
+ LIMIT {{limit}}
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.activity';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT sampleid, sample_time, need_flush_sample, databaseid, thread_id, sessionid, start_time, event, lwtid,
+       psessionid, tlevel, smpid, userid, application_name, client_addr, client_hostname, client_port, query_id,
+       unique_query_id, user_id, cn_id, unique_query, locktag, lockmode, block_sessionid, wait_status,
+       global_sessionid, xact_start_time, query_start_time, state
+  FROM gs_asp
+ WHERE sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+   AND sample_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+ ORDER BY sample_time, sampleid, sessionid
+ LIMIT {{limit}}
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.asp_window';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT checkpoints_timed, checkpoints_req, checkpoint_write_time, checkpoint_sync_time, buffers_checkpoint,
+       buffers_clean, maxwritten_clean, buffers_backend, buffers_backend_fsync, buffers_alloc, stats_reset
+  FROM pg_stat_bgwriter
+',
+       database_type    = 'postgres',
+       parameter_config = '[]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.bgwriter';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT datid, datname, numbackends, xact_commit, xact_rollback, blks_read, blks_hit, tup_returned, tup_fetched,
+       tup_inserted, tup_updated, tup_deleted, conflicts, temp_files, temp_bytes, deadlocks, blk_read_time,
+       blk_write_time, stats_reset
+  FROM pg_stat_database
+ ORDER BY datname
+',
+       database_type    = 'postgres',
+       parameter_config = '[]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.database';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT datid, datname, confl_tablespace, confl_lock, confl_snapshot, confl_bufferpin, confl_deadlock
+  FROM pg_stat_database_conflicts
+ ORDER BY datname
+',
+       database_type    = 'postgres',
+       parameter_config = '[]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.db_conflicts';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT locktype, database, relation, page, tuple, bucket, virtualxid, transactionid, classid, objid, objsubid,
+       virtualtransaction, pid, sessionid, mode, granted, fastpath, locktag, global_sessionid
+  FROM pg_locks
+ ORDER BY granted, pid, locktype
+ LIMIT {{limit}}
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.locks';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT transaction, gid, prepared, owner, database
+  FROM pg_prepared_xacts
+ ORDER BY prepared
+',
+       database_type    = 'postgres',
+       parameter_config = '[]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.prepared_xacts';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT slot_name, plugin, slot_type, datoid, database, active, xmin, catalog_xmin, restart_lsn, dummy_standby,
+       confirmed_flush
+  FROM pg_replication_slots
+ ORDER BY slot_name
+',
+       database_type    = 'postgres',
+       parameter_config = '[]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.repl_slots';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT pid, usesysid, usename, application_name, client_addr, client_hostname, client_port, backend_start,
+       state, sender_sent_location, receiver_write_location, receiver_flush_location, receiver_replay_location,
+       sync_priority, sync_state
+  FROM pg_stat_replication
+ ORDER BY application_name, pid
+',
+       database_type    = 'postgres',
+       parameter_config = '[]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.replication';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT sessid, sesstype, sum(totalsize) AS total_size, sum(freesize) AS free_size, sum(usedsize) AS used_size,
+       count(*) AS context_count
+  FROM gs_session_memory_detail
+ GROUP BY sessid, sesstype
+ ORDER BY sum(totalsize) DESC, sessid
+ LIMIT {{limit}}
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.session_memory';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT name, setting, unit, category, short_desc, extra_desc, context, vartype, source, min_val, max_val,
+       enumvals, boot_val, reset_val, sourcefile, sourceline
+  FROM pg_settings
+ ORDER BY name
+',
+       database_type    = 'postgres',
+       parameter_config = '[]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.settings';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT relid::bigint AS relid, schemaname::text AS schemaname, relname::text AS relname, heap_blks_read,
+       heap_blks_hit, idx_blks_read, idx_blks_hit, toast_blks_read, toast_blks_hit, tidx_blks_read, tidx_blks_hit
+  FROM pg_statio_user_tables
+ ORDER BY heap_blks_read DESC, relid
+ LIMIT {{limit}}
+',
+       database_type    = 'appbusiness',
+       parameter_config = '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.statio_tables';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT db_name, schema_name, origin_node, user_name, application_name, client_addr, client_port,
+       unique_query_id, debug_query_id, query, start_time, finish_time, slow_sql_threshold, transaction_id,
+       thread_id, session_id, n_soft_parse, n_hard_parse, query_plan, n_returned_rows, n_tuples_fetched,
+       n_tuples_returned, n_tuples_inserted, n_tuples_updated, n_tuples_deleted, n_blocks_fetched, n_blocks_hit,
+       db_time, cpu_time, execution_time, parse_time, plan_time, rewrite_time, pl_execution_time,
+       pl_compilation_time, data_io_time, net_send_info, net_recv_info, net_stream_send_info,
+       net_stream_recv_info, lock_count, lock_time, lock_wait_count, lock_wait_time, lock_max_count, lwlock_count,
+       lwlock_wait_count, lwlock_time, lwlock_wait_time, is_slow_sql, trace_id, advise
+  FROM dbe_perf.statement_history
+ WHERE start_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+   AND start_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+ ORDER BY start_time, unique_query_id
+ LIMIT {{limit}}
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.stmt_history_window';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT n.nspname::text AS schemaname, c.relname::text AS relname, c.relkind::text AS relkind,
+       c.reltuples::bigint AS reltuples, c.relpages::bigint AS relpages,
+       pg_total_relation_size(c.oid) AS total_bytes, pg_relation_size(c.oid) AS table_bytes,
+       pg_indexes_size(c.oid) AS index_bytes
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind = ''r'' AND c.oid >= 16384
+ ORDER BY pg_total_relation_size(c.oid) DESC, c.oid
+ LIMIT {{limit}}
+',
+       database_type    = 'appbusiness',
+       parameter_config = '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.table_sizes';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT node_name, db_name, thread_name, query_id, tid, sessionid, lwtid, psessionid, tlevel, smpid,
+       wait_status, wait_event, locktag, lockmode, block_sessionid, global_sessionid
+  FROM pg_thread_wait_status
+ ORDER BY CASE WHEN wait_status = ''none'' THEN 1 ELSE 0 END, sessionid, tid
+ LIMIT {{limit}}
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.thread_wait';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT funcid::bigint AS funcid, schemaname::text AS schemaname, funcname::text AS funcname, calls, total_time,
+       self_time
+  FROM pg_stat_user_functions
+ ORDER BY total_time DESC, funcid
+ LIMIT {{limit}}
+',
+       database_type    = 'appbusiness',
+       parameter_config = '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.user_functions';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT relid::bigint AS relid, indexrelid::bigint AS indexrelid, schemaname::text AS schemaname,
+       relname::text AS relname, indexrelname::text AS indexrelname, idx_scan, idx_tup_read, idx_tup_fetch
+  FROM pg_stat_user_indexes
+ ORDER BY schemaname, relname, indexrelname
+ LIMIT {{limit}}
+',
+       database_type    = 'appbusiness',
+       parameter_config = '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.user_indexes';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT relid::bigint AS relid, schemaname::text AS schemaname, relname::text AS relname, seq_scan, seq_tup_read,
+       idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_live_tup, n_dead_tup,
+       to_char(last_vacuum, ''YYYY-MM-DD HH24:MI:SS'') AS last_vacuum,
+       to_char(last_autovacuum, ''YYYY-MM-DD HH24:MI:SS'') AS last_autovacuum,
+       to_char(last_analyze, ''YYYY-MM-DD HH24:MI:SS'') AS last_analyze,
+       to_char(last_autoanalyze, ''YYYY-MM-DD HH24:MI:SS'') AS last_autoanalyze,
+       vacuum_count, autovacuum_count, analyze_count, autoanalyze_count,
+       to_char(last_data_changed, ''YYYY-MM-DD HH24:MI:SS'') AS last_data_changed
+  FROM pg_stat_user_tables
+ ORDER BY n_live_tup DESC, relid
+ LIMIT {{limit}}
+',
+       database_type    = 'appbusiness',
+       parameter_config = '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.user_tables';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT datid, dbname, schemaname, nodename, username, application_name, client_addr, client_hostname,
+       client_port, query_band, pid, sessionid, block_time, start_time, duration, estimate_total_time,
+       estimate_left_time, enqueue, resource_pool, control_group, estimate_memory, min_peak_memory,
+       max_peak_memory, average_peak_memory, memory_skew_percent, spill_info, min_spill_size, max_spill_size,
+       average_spill_size, spill_skew_percent, min_dn_time, max_dn_time, average_dn_time, dntime_skew_percent,
+       min_cpu_time, max_cpu_time, total_cpu_time, cpu_skew_percent, min_peak_iops, max_peak_iops,
+       average_peak_iops, iops_skew_percent, warning, queryid, query, query_plan, node_group, top_cpu_dn,
+       top_mem_dn
+  FROM gs_wlm_session_statistics
+ ORDER BY start_time, pid
+ LIMIT {{limit}}
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.wlm_sessions';
+
+UPDATE grmp.script_config
+   SET script_content   = 'SELECT relid::bigint AS relid, schemaname::text AS schemaname, relname::text AS relname, seq_scan, seq_tup_read,
+       idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd
+  FROM pg_stat_xact_user_tables
+ ORDER BY relid
+ LIMIT {{limit}}
+',
+       database_type    = 'appbusiness',
+       parameter_config = '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'adhoc.xact_tables';
 
 UPDATE grmp.script_config
    SET script_content   = 'SELECT COALESCE(e.snap_name, b.snap_name)::text AS param_name,
@@ -3339,6 +3621,188 @@ FROM (SELECT start_ts FROM snapshot.snapshot WHERE snapshot_id={{begin}}) b,
 -- 二、补登记(只执行部署自检报「缺」的那几条;按脚本名找)
 -- =====================================================================
 
+-- [adhoc.activity]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.activity', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT datid, datname, pid, sessionid, usesysid, usename, application_name, client_addr, client_hostname,
+       client_port, backend_start, xact_start, query_start, state_change, waiting, enqueue, state,
+       resource_pool, query_id, query, connection_info, unique_sql_id, trace_id
+  FROM pg_stat_activity
+ ORDER BY backend_start, pid
+ LIMIT {{limit}}
+', '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.asp_window]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.asp_window', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT sampleid, sample_time, need_flush_sample, databaseid, thread_id, sessionid, start_time, event, lwtid,
+       psessionid, tlevel, smpid, userid, application_name, client_addr, client_hostname, client_port, query_id,
+       unique_query_id, user_id, cn_id, unique_query, locktag, lockmode, block_sessionid, wait_status,
+       global_sessionid, xact_start_time, query_start_time, state
+  FROM gs_asp
+ WHERE sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+   AND sample_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+ ORDER BY sample_time, sampleid, sessionid
+ LIMIT {{limit}}
+', '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.bgwriter]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.bgwriter', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT checkpoints_timed, checkpoints_req, checkpoint_write_time, checkpoint_sync_time, buffers_checkpoint,
+       buffers_clean, maxwritten_clean, buffers_backend, buffers_backend_fsync, buffers_alloc, stats_reset
+  FROM pg_stat_bgwriter
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.database]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.database', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT datid, datname, numbackends, xact_commit, xact_rollback, blks_read, blks_hit, tup_returned, tup_fetched,
+       tup_inserted, tup_updated, tup_deleted, conflicts, temp_files, temp_bytes, deadlocks, blk_read_time,
+       blk_write_time, stats_reset
+  FROM pg_stat_database
+ ORDER BY datname
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.db_conflicts]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.db_conflicts', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT datid, datname, confl_tablespace, confl_lock, confl_snapshot, confl_bufferpin, confl_deadlock
+  FROM pg_stat_database_conflicts
+ ORDER BY datname
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.locks]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.locks', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT locktype, database, relation, page, tuple, bucket, virtualxid, transactionid, classid, objid, objsubid,
+       virtualtransaction, pid, sessionid, mode, granted, fastpath, locktag, global_sessionid
+  FROM pg_locks
+ ORDER BY granted, pid, locktype
+ LIMIT {{limit}}
+', '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.prepared_xacts]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.prepared_xacts', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT transaction, gid, prepared, owner, database
+  FROM pg_prepared_xacts
+ ORDER BY prepared
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.repl_slots]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.repl_slots', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT slot_name, plugin, slot_type, datoid, database, active, xmin, catalog_xmin, restart_lsn, dummy_standby,
+       confirmed_flush
+  FROM pg_replication_slots
+ ORDER BY slot_name
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.replication]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.replication', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT pid, usesysid, usename, application_name, client_addr, client_hostname, client_port, backend_start,
+       state, sender_sent_location, receiver_write_location, receiver_flush_location, receiver_replay_location,
+       sync_priority, sync_state
+  FROM pg_stat_replication
+ ORDER BY application_name, pid
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.session_memory]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.session_memory', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT sessid, sesstype, sum(totalsize) AS total_size, sum(freesize) AS free_size, sum(usedsize) AS used_size,
+       count(*) AS context_count
+  FROM gs_session_memory_detail
+ GROUP BY sessid, sesstype
+ ORDER BY sum(totalsize) DESC, sessid
+ LIMIT {{limit}}
+', '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.settings]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.settings', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT name, setting, unit, category, short_desc, extra_desc, context, vartype, source, min_val, max_val,
+       enumvals, boot_val, reset_val, sourcefile, sourceline
+  FROM pg_settings
+ ORDER BY name
+', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.statio_tables]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.statio_tables', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT relid::bigint AS relid, schemaname::text AS schemaname, relname::text AS relname, heap_blks_read,
+       heap_blks_hit, idx_blks_read, idx_blks_hit, toast_blks_read, toast_blks_hit, tidx_blks_read, tidx_blks_hit
+  FROM pg_statio_user_tables
+ ORDER BY heap_blks_read DESC, relid
+ LIMIT {{limit}}
+', '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.stmt_history_window]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.stmt_history_window', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT db_name, schema_name, origin_node, user_name, application_name, client_addr, client_port,
+       unique_query_id, debug_query_id, query, start_time, finish_time, slow_sql_threshold, transaction_id,
+       thread_id, session_id, n_soft_parse, n_hard_parse, query_plan, n_returned_rows, n_tuples_fetched,
+       n_tuples_returned, n_tuples_inserted, n_tuples_updated, n_tuples_deleted, n_blocks_fetched, n_blocks_hit,
+       db_time, cpu_time, execution_time, parse_time, plan_time, rewrite_time, pl_execution_time,
+       pl_compilation_time, data_io_time, net_send_info, net_recv_info, net_stream_send_info,
+       net_stream_recv_info, lock_count, lock_time, lock_wait_count, lock_wait_time, lock_max_count, lwlock_count,
+       lwlock_wait_count, lwlock_time, lwlock_wait_time, is_slow_sql, trace_id, advise
+  FROM dbe_perf.statement_history
+ WHERE start_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+   AND start_time <= CAST(''{{end_time}}'' AS TIMESTAMP)
+ ORDER BY start_time, unique_query_id
+ LIMIT {{limit}}
+', '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.table_sizes]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.table_sizes', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT n.nspname::text AS schemaname, c.relname::text AS relname, c.relkind::text AS relkind,
+       c.reltuples::bigint AS reltuples, c.relpages::bigint AS relpages,
+       pg_total_relation_size(c.oid) AS total_bytes, pg_relation_size(c.oid) AS table_bytes,
+       pg_indexes_size(c.oid) AS index_bytes
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind = ''r'' AND c.oid >= 16384
+ ORDER BY pg_total_relation_size(c.oid) DESC, c.oid
+ LIMIT {{limit}}
+', '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.thread_wait]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.thread_wait', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT node_name, db_name, thread_name, query_id, tid, sessionid, lwtid, psessionid, tlevel, smpid,
+       wait_status, wait_event, locktag, lockmode, block_sessionid, global_sessionid
+  FROM pg_thread_wait_status
+ ORDER BY CASE WHEN wait_status = ''none'' THEN 1 ELSE 0 END, sessionid, tid
+ LIMIT {{limit}}
+', '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.user_functions]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.user_functions', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT funcid::bigint AS funcid, schemaname::text AS schemaname, funcname::text AS funcname, calls, total_time,
+       self_time
+  FROM pg_stat_user_functions
+ ORDER BY total_time DESC, funcid
+ LIMIT {{limit}}
+', '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.user_indexes]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.user_indexes', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT relid::bigint AS relid, indexrelid::bigint AS indexrelid, schemaname::text AS schemaname,
+       relname::text AS relname, indexrelname::text AS indexrelname, idx_scan, idx_tup_read, idx_tup_fetch
+  FROM pg_stat_user_indexes
+ ORDER BY schemaname, relname, indexrelname
+ LIMIT {{limit}}
+', '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.user_tables]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.user_tables', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT relid::bigint AS relid, schemaname::text AS schemaname, relname::text AS relname, seq_scan, seq_tup_read,
+       idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_live_tup, n_dead_tup,
+       to_char(last_vacuum, ''YYYY-MM-DD HH24:MI:SS'') AS last_vacuum,
+       to_char(last_autovacuum, ''YYYY-MM-DD HH24:MI:SS'') AS last_autovacuum,
+       to_char(last_analyze, ''YYYY-MM-DD HH24:MI:SS'') AS last_analyze,
+       to_char(last_autoanalyze, ''YYYY-MM-DD HH24:MI:SS'') AS last_autoanalyze,
+       vacuum_count, autovacuum_count, analyze_count, autoanalyze_count,
+       to_char(last_data_changed, ''YYYY-MM-DD HH24:MI:SS'') AS last_data_changed
+  FROM pg_stat_user_tables
+ ORDER BY n_live_tup DESC, relid
+ LIMIT {{limit}}
+', '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.wlm_sessions]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.wlm_sessions', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT datid, dbname, schemaname, nodename, username, application_name, client_addr, client_hostname,
+       client_port, query_band, pid, sessionid, block_time, start_time, duration, estimate_total_time,
+       estimate_left_time, enqueue, resource_pool, control_group, estimate_memory, min_peak_memory,
+       max_peak_memory, average_peak_memory, memory_skew_percent, spill_info, min_spill_size, max_spill_size,
+       average_spill_size, spill_skew_percent, min_dn_time, max_dn_time, average_dn_time, dntime_skew_percent,
+       min_cpu_time, max_cpu_time, total_cpu_time, cpu_skew_percent, min_peak_iops, max_peak_iops,
+       average_peak_iops, iops_skew_percent, warning, queryid, query, query_plan, node_group, top_cpu_dn,
+       top_mem_dn
+  FROM gs_wlm_session_statistics
+ ORDER BY start_time, pid
+ LIMIT {{limit}}
+', '[{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
+-- [adhoc.xact_tables]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'adhoc.xact_tables', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT relid::bigint AS relid, schemaname::text AS schemaname, relname::text AS relname, seq_scan, seq_tup_read,
+       idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd
+  FROM pg_stat_xact_user_tables
+ ORDER BY relid
+ LIMIT {{limit}}
+', '[{"key":"dbName","value":"","type":"String","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
 -- [change.config_diff]
 INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'change.config_diff', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT COALESCE(e.snap_name, b.snap_name)::text AS param_name,
        COALESCE(b.snap_setting, ''<absent>'')::text AS old_val,
@@ -5849,6 +6313,26 @@ FROM (SELECT start_ts FROM snapshot.snapshot WHERE snapshot_id={{begin}}) b,
 -- 正文应与本版一致(应返回 0 行;库编码为 UTF8 时 md5 与这里一致):
 --   SELECT c.script_name FROM grmp.script_config c
 --     JOIN (VALUES
+--     ('adhoc.activity', 'f6478628b282291a48843a2d49ce8e88'),
+--     ('adhoc.asp_window', 'bddafb840e1c35b24ca53625277afcaa'),
+--     ('adhoc.bgwriter', 'f5cfcf5a48ab6e1ce3b803cd83f9edbd'),
+--     ('adhoc.database', '60059b54f02bf7bcc334be8fbf64a87d'),
+--     ('adhoc.db_conflicts', 'a9fb70710d5f021d4339919d8db37c39'),
+--     ('adhoc.locks', 'a7f2ae1c632f3b6737a21299c48c2b1f'),
+--     ('adhoc.prepared_xacts', 'b04b46915b8cfd0f0b7a232587c15a5a'),
+--     ('adhoc.repl_slots', '7a80195ce05db0d18b9b1aee91a44a3e'),
+--     ('adhoc.replication', '2f21aa597cefecd33da759e1a17b672e'),
+--     ('adhoc.session_memory', '9903dbd9ae8940ed3ca40a8fc6bb1baf'),
+--     ('adhoc.settings', 'c234232c7860764c6783cfc60240e649'),
+--     ('adhoc.statio_tables', 'f2cf6939514ad93914166ce5507ad004'),
+--     ('adhoc.stmt_history_window', '41a1a4d2d6acaae9e06f99991afe9c0b'),
+--     ('adhoc.table_sizes', '3f4a1869393032dfe9e205b3765c1b7b'),
+--     ('adhoc.thread_wait', 'a36da98e93df3faa392175f5e983782f'),
+--     ('adhoc.user_functions', '2118011aa82c07da02cb2263f9d7ca68'),
+--     ('adhoc.user_indexes', '13fa89da29cca5ea013c449b29941cd6'),
+--     ('adhoc.user_tables', '6067382f32b50411a898c19ef7cf66e6'),
+--     ('adhoc.wlm_sessions', 'c975c6867a652860ea7f18fee04d458e'),
+--     ('adhoc.xact_tables', 'e1802ca67072bea22bb2538dbc1ad7e0'),
 --     ('change.config_diff', 'eec28bd605c02398ab168f65a3d5afd7'),
 --     ('change.recent_ddl', 'b9fe09093e4e4a3a0e069b07d0911b8d'),
 --     ('change.recent_stats', '6010b461f6c332f3495a88c267cf2703'),
@@ -6013,7 +6497,7 @@ FROM (SELECT start_ts FROM snapshot.snapshot WHERE snapshot_id={{begin}}) b,
 --     ('wdr.wdr_enabled', 'e41b2c4c89fea3d979cd86cc43c726d4'),
 --     ('wdr.window', 'd234cc04f201411256e1ca1b857ac888')) AS v(name, sum) ON c.script_name = v.name
 --    WHERE md5(c.script_content) <> v.sum;
--- 执行库应与本版一致(appbusiness 应为 45 条,且都以 dbName 开头):
+-- 执行库应与本版一致(appbusiness 应为 51 条,且都以 dbName 开头):
 --   SELECT count(*) FROM grmp.script_config WHERE scene = 'AGENT' AND script_type = 'SQL' AND database_type = 'appbusiness';
 --   SELECT script_name FROM grmp.script_config WHERE scene = 'AGENT' AND script_type = 'SQL' AND database_type = 'appbusiness'
 --      AND parameter_config NOT LIKE '[{"key":"dbName",%';     -- 应返回 0 行

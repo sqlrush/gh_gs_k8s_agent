@@ -219,6 +219,19 @@ DELTAS: Tuple[Delta, ...] = (
           ),
           changed=(),
           routing=()),
+    # v1.7.1:新增 20 条宽口径只读条目(registry/adhoc/,dynamic: true):每条一张系统视图 + 行数上限,由白名单取数技能
+    # gaussdb-whitelist 按需调用、取回后在本地筛选汇总。可选导入:技能代码里没有它们的全名,部署自检不按「本版必需」报缺,
+    # 只在「宽口径条目包」一项点名没导的几条(据这里说在哪份增量里新增)
+    Delta("scripts-delta-20261216.sql",
+          added=(
+              "adhoc.activity", "adhoc.asp_window", "adhoc.bgwriter", "adhoc.database", "adhoc.db_conflicts",
+              "adhoc.locks", "adhoc.prepared_xacts", "adhoc.repl_slots", "adhoc.replication", "adhoc.session_memory",
+              "adhoc.settings", "adhoc.statio_tables", "adhoc.stmt_history_window", "adhoc.table_sizes",
+              "adhoc.thread_wait", "adhoc.user_functions", "adhoc.user_indexes", "adhoc.user_tables",
+              "adhoc.wlm_sessions", "adhoc.xact_tables",
+          ),
+          changed=(),
+          routing=()),
 )
 
 

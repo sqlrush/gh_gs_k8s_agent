@@ -1,0 +1,14 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):线程等待状态全量,处于等待的线程排在前面。实例级视图,在 postgres 库执行。
+name: adhoc.thread_wait
+description: 线程等待状态全量(pg_thread_wait_status 全部列),有等待的排在前面,取前 limit 行
+dynamic: true
+sql: |
+  SELECT node_name, db_name, thread_name, query_id, tid, sessionid, lwtid, psessionid, tlevel, smpid,
+         wait_status, wait_event, locktag, lockmode, block_sessionid, global_sessionid
+    FROM pg_thread_wait_status
+   ORDER BY CASE WHEN wait_status = 'none' THEN 1 ELSE 0 END, sessionid, tid
+   LIMIT {{limit}}
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

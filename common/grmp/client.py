@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 import http.client
 import json
 import os
@@ -22,7 +23,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from . import api_call, ops_cache, paths, proxy, routing, timing, userid
 from .api_entry import ApiEntry
@@ -111,6 +112,57 @@ def _is_api_detail(detail: Mapping[str, Any]) -> bool:
     return kind == "API" or (not kind and str(detail.get("cmd_name") or "").startswith("api."))
 
 
+@dataclasses.dataclass(frozen=True)
+class OperationParam:
+    """接口一清单里一条命令的一个参数(OperationParam 四字段)。"""
+    name: str
+    data_type: str = ""
+    required: bool = True
+    description: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class Operation:
+    """接口一清单里的一条命令,结构化后的只读副本(v1.7.1 白名单取数用)。
+
+    cmd:清单回了 cmd 键就是它的取值(可能是空串);没回这个键时为 None —— 「没给正文」与「正文为空」要分得开。"""
+    id: str
+    name: str
+    cmd_type: str = ""
+    cmd: Optional[str] = None
+    description: str = ""
+    params: Tuple[OperationParam, ...] = ()
+
+    @property
+    def has_body(self) -> bool:
+        return bool(self.cmd and self.cmd.strip())
+
+
+def _operation_param(raw: Mapping[str, Any]) -> OperationParam:
+    required = raw.get("required")
+    return OperationParam(
+        name=str(raw.get("param_name") or ""),
+        data_type=str(raw.get("data_type") or ""),
+        required=True if required is None else (str(required).lower() not in ("false", "0", "")),
+        description=str(raw.get("description") or ""),
+    )
+
+
+def to_operation(detail: Mapping[str, Any]) -> Operation:
+    """接口一的一条原始 detail → Operation。不改入参。"""
+    params = tuple(_operation_param(p) for p in (detail.get("param") or [])
+                   if isinstance(p, dict) and p.get("param_name"))
+    cmd = detail.get("cmd") if "cmd" in detail else None
+    return Operation(
+        id=str(detail.get("id") or ""),
+        name=str(detail.get("cmd_name") or ""),
+        cmd_type=str(detail.get("cmd_type") or "").upper(),
+        cmd=None if cmd is None else str(cmd),
+        description=str(detail.get("description") or ""),
+        params=params,
+    )
+
+
 class GrmpClient:
     """一个 GRMP 端点 + 一个 dataIp。命令清单在进程内缓存。"""
 
@@ -158,6 +210,9 @@ class GrmpClient:
         self.target_db = target_db
         # 接口一没列出 dbName、执行时却报「数据库[]不存在」的脚本:本进程里之后直接带 postgres,不再撞一次
         self._needs_db: set = set()
+        # 接口一的全部条目(含 SQL 条目的 cmd,v1.7.1 白名单取数用)与取到它的时刻(Unix 秒;磁盘缓存取文件时刻)
+        self._details: Tuple[Dict[str, Any], ...] = ()
+        self._details_at: float = 0.0
 
     @property
     def signer(self) -> Optional[Any]:
@@ -265,6 +320,8 @@ class GrmpClient:
             for d in valid
         }
         self._cmds = {d.get("cmd_name"): d.get("cmd") for d in valid if _is_api_detail(d)}
+        # 全部条目(同名的几条都留,SQL 条目的 cmd 也留):按 id 执行与白名单索引用;拷一份,不与调用方共享
+        self._details = tuple(dict(d) for d in valid)
         return self._ids
 
     def list_operations(self) -> List[Dict[str, Any]]:
@@ -293,10 +350,19 @@ class GrmpClient:
                 if cached is not None:
                     self._apply_operations(cached)
                     self._from_disk_cache = True
+                    self._details_at = self._cache_time()
                 else:
                     self._apply_operations(self.list_operations())
                     self._from_disk_cache = False
+                    self._details_at = time.time()
             return self._ids
+
+    def _cache_time(self) -> float:
+        """磁盘缓存里的清单是什么时候取的(缓存文件的修改时刻);取不到按现在算。"""
+        try:
+            return os.path.getmtime(ops_cache.cache_path(self.base_url, self._proxy, self.list_path, self.data_ip))
+        except OSError:
+            return time.time()
 
     def names(self) -> set:
         """白名单(接口一)里登记的全部脚本名。"""
@@ -349,6 +415,8 @@ class GrmpClient:
             self._declared = {}
             self._types = {}
             self._cmds = {}
+            self._details = ()
+            self._details_at = 0.0
             self._from_disk_cache = False
             ops_cache.delete(self.base_url, self._proxy, self.list_path, self.data_ip)
 
@@ -389,14 +457,18 @@ class GrmpClient:
 
         body = timing.call(lambda: self._post(self.invoke_path, payload),   # 耗时进 logs/grmp-timing.log
                            timing.INVOKE, script_name, values.get(routing.PARAM))
+        return self._rows_of(body, script_name)
 
+    @staticmethod
+    def _rows_of(body: Mapping[str, Any], label: str) -> List[Dict[str, str]]:
+        """接口二响应 → 行。按名字执行与按 id 执行共用。"""
         # 两者缺一即按失败处理。只取 result.data 会把执行失败读成
         # 「查询结果为空」——「慢 SQL 返回 0 条」被读成「当前没有慢 SQL」。
         status = body.get("status")
         if status != "finished" or "result" not in body:
             raise GrmpError(user_error(
                 "执行 %s 失败（status=%r，task_id=%s）：%s"
-                % (script_name, status, body.get("task_id"), body.get("msg", ""))
+                % (label, status, body.get("task_id"), body.get("msg", ""))
             ))
 
         result = body["result"] or {}
@@ -404,9 +476,62 @@ class GrmpClient:
         if result_type != "array":
             raise GrmpError(
                 "脚本 %s 未返回结果集（type=%r）。诊断脚本应当是查询语句。"
-                % (script_name, result.get("type"))
+                % (label, result.get("type"))
             )
         return list(result.get("data") or [])
+
+    # -- 接口一 / 二 · 按 id(v1.7.1 白名单取数) ----------------------------
+
+    def operations(self, refresh: bool = False) -> Tuple[Operation, ...]:
+        """接口一的全部条目,结构化(含 SQL 条目的 cmd;同名的几条都在)。refresh=True 先失效内存与磁盘缓存再拉。"""
+        if refresh:
+            self.invalidate_cache()
+        self._id_map()
+        return tuple(to_operation(d) for d in self._details)
+
+    def operations_fetched_at(self) -> float:
+        """当前这份清单是什么时候从中间件取的(Unix 秒)。"""
+        self._id_map()
+        return self._details_at
+
+    def _detail_by_id(self, op_id: str) -> Optional[Dict[str, Any]]:
+        self._id_map()
+        return next((d for d in self._details if str(d.get("id")) == op_id), None)
+
+    def invoke_id(self, op_id: Any, values: Optional[Mapping[str, Any]] = None) -> List[Dict[str, str]]:
+        """按 id 执行一条白名单条目,不经名字换算(同名条目可能不止一条)。
+
+        与 invoke 同一条链路:凭据代理 / 签名 / 工号、超时、错误信封、计时、DateTime 补秒、「库名为空」按 postgres 重试一次。
+        中间件说条目不存在(清单是旧的、或对这个实例不可见)时失效清单缓存后照实报错 —— 不按名字换成别的条目重试。"""
+        op_id = str(op_id or "").strip()
+        if not op_id:
+            raise GrmpError("缺少条目编号")
+        values = dict(values or {})
+        try:
+            return self._invoke_id_once(op_id, values)
+        except GrmpError as exc:
+            text = str(exc)
+            if _STALE_SCRIPT_ERR.search(text):
+                self.invalidate_cache()
+                raise
+            if routing.PARAM in values or not routing.is_empty_db_error(text):
+                raise
+        return self._invoke_id_once(op_id, {routing.PARAM: routing.POSTGRES, **values})
+
+    def _invoke_id_once(self, op_id: str, values: Dict[str, Any]) -> List[Dict[str, str]]:
+        detail = self._detail_by_id(op_id) or {}
+        label = str(detail.get("cmd_name") or "") or ("id=%s" % op_id)
+        types = {str(p.get("param_name")): str(p.get("data_type") or "")
+                 for p in (detail.get("param") or []) if isinstance(p, dict)}
+        payload: Dict[str, Any] = {"dataIp": self.data_ip, "id": op_id}
+        if values:
+            payload["param"] = [
+                {"param_name": key, "param_value": to_typed_param_value(val, types.get(key))}
+                for key, val in values.items()
+            ]
+        body = timing.call(lambda: self._post(self.invoke_path, payload),
+                           timing.INVOKE, label, values.get(routing.PARAM))
+        return self._rows_of(body, label)
 
     # -- 接口二 · 管控 API(v1.7.0) -----------------------------------------
 
@@ -510,6 +635,13 @@ class GrmpRunner:
         self, script_name: str, values: Mapping[str, Any] = None
     ) -> List[Dict[str, str]]:
         return self._client.invoke(script_name, values)
+
+    # 白名单取数(v1.7.1):按 id 执行、取结构化清单
+    def run_id(self, op_id: Any, values: Optional[Mapping[str, Any]] = None) -> List[Dict[str, str]]:
+        return self._client.invoke_id(op_id, values)
+
+    def operations(self, refresh: bool = False) -> Tuple[Operation, ...]:
+        return self._client.operations(refresh)
 
     # 管控 API(v1.7.0):与 run 并列,不混用 —— SQL 脚本回行,API 回原生 JSON
     def run_api(self, api: str, values: Optional[Mapping[str, Any]] = None) -> Any:

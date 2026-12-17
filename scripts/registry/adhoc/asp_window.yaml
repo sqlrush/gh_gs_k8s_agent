@@ -1,0 +1,26 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):时段内落表的活跃会话采样(gs_asp)明细,按采样时刻升序取前 limit 行。
+# 必须带时间窗(技能把窗口限制在 2 小时内),防止大范围扫描。只读落表的 gs_asp(生产环境禁止查询 ASP 的内存视图);
+# gs_asp 只在 postgres 库有数据,在 postgres 库执行。最近还没落表的那一段看不到。
+name: adhoc.asp_window
+description: 时段内活跃会话采样明细(gs_asp 全部列),按采样时刻升序,取前 limit 行
+dynamic: true
+sql: |
+  SELECT sampleid, sample_time, need_flush_sample, databaseid, thread_id, sessionid, start_time, event, lwtid,
+         psessionid, tlevel, smpid, userid, application_name, client_addr, client_hostname, client_port, query_id,
+         unique_query_id, user_id, cn_id, unique_query, locktag, lockmode, block_sessionid, wait_status,
+         global_sessionid, xact_start_time, query_start_time, state
+    FROM gs_asp
+   WHERE sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+     AND sample_time <= CAST('{{end_time}}' AS TIMESTAMP)
+   ORDER BY sample_time, sampleid, sessionid
+   LIMIT {{limit}}
+params:
+  - key: begin_time
+    type: DateTime
+    description: 时段起点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: end_time
+    type: DateTime
+    description: 时段终点(数据库所在时区),格式 yyyy-MM-dd HH:mm:ss
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

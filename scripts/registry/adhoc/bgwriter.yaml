@@ -1,0 +1,8 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):检查点与后台写累计统计,一行。在 postgres 库执行。
+name: adhoc.bgwriter
+description: 检查点与后台写累计统计(pg_stat_bgwriter 全部列),一行
+dynamic: true
+sql: |
+  SELECT checkpoints_timed, checkpoints_req, checkpoint_write_time, checkpoint_sync_time, buffers_checkpoint,
+         buffers_clean, maxwritten_clean, buffers_backend, buffers_backend_fsync, buffers_alloc, stats_reset
+    FROM pg_stat_bgwriter

@@ -26,7 +26,7 @@ from .. import guc_policy
 from ..kb import catalog as kbcatalog
 from ..kb import supersede as kbsup
 from ..kb import versions as kbversions
-from . import action_policy, grounding, health_disposal, kb_policy, param_rollback, platform_action
+from . import action_policy, grounding, health_disposal, kb_policy, param_rollback, platform_action, wl_proposals
 from .ledger import EvidenceItem, EvidenceLedger
 from .schema import (
     MAX_POTENTIAL_CAUSES,
@@ -728,6 +728,8 @@ def validate(
         if ex.evidence_id and ex.evidence_id not in ledger.by_id():
             violations.append(GateViolation("investigation_trace.excluded", "gate5.fake_evidence", "排除依据不存在"))
     _check_gate5_ref_authenticity(ledger, judgment, cat, violations)
+    # 白名单申请编号(v1.7.1):判断里写到的 P-… 必须是本问题台账里经 propose 登记过的
+    violations.extend(GateViolation(*v) for v in wl_proposals.gate_errors(ledger, judgment))
     # 巡检异常的高风险处置(删除复制槽等)要带人工确认的前置条件并写明需人工执行(v1.7.0)
     violations.extend(GateViolation(*v) for v in health_disposal.gate_errors(ledger, judgment))
     # 对根因对象的人工平台操作(改回备份窗口、开启流控等)缺条件时明确退回(v1.7.0)

@@ -178,6 +178,77 @@ def check_whitelist(conn, registry: Registry) -> List[Item]:
                     deltas.advice(missing=missing)), MIDDLEWARE)]
 
 
+# ---------------------------------------------------------------- 白名单取数(v1.7.1)
+# 现场第一次部署时最要紧的是:中间件的命令清单带不带 SQL 正文(不带的话本行自有条目一律不执行)、能执行的有多少、
+# 不予执行的有多少各因为什么。数字由 gaussdb-whitelist 的同一份统计给(common/wl/doctor.summarize,与 whitelist.py doctor 一致)。
+ADHOC_PREFIX = "adhoc."
+WL_OPTIONAL = "可选导入,不导入不影响诊断技能与白名单申请"
+ADHOC_NOT_IMPORTED = "宽口径条目,中间件上没导入(" + WL_OPTIONAL + ")"
+
+
+def _wl_body_item(info: dict) -> Item:
+    """清单不带正文时本行自有条目判不了只读、一律不执行(部分受限,标 ！);我方登记与宽口径条目正文已知,不受影响。"""
+    if info.get("with_body"):
+        return Item("白名单清单正文", OK, "中间件的命令清单带 SQL 正文:本行自有条目经只读判定后可以执行")
+    return Item("白名单清单正文", WARN, "中间件的命令清单不返回 SQL 正文:本行自有条目因正文不可见不予执行,"
+                "我方登记与宽口径条目不受影响;需要 GRMP 在命令清单接口返回 cmd(命令内容)", MIDDLEWARE)
+
+
+def _wl_runnable_item(info: dict) -> Item:
+    origin = info.get("origin") or {}
+    n, total = int(info.get("runnable") or 0), int(info.get("total") or 0)
+    detail = "可执行 %d 条(清单共 %d 条;按来源:我方登记 %d、宽口径 %d、本行自有 %d)" % (
+        n, total, int(origin.get("ours") or 0), int(origin.get("adhoc") or 0), int(origin.get("site") or 0))
+    return Item("白名单可执行条目", OK if n else WARN, detail if n else detail + ":白名单取数用不了,只能提交申请",
+                "" if n else MIDDLEWARE)
+
+
+def _wl_refused_item(info: dict) -> Item:
+    reasons = {str(k): int(v or 0) for k, v in (info.get("not_runnable") or {}).items() if int(v or 0)}
+    if not reasons:
+        return Item("白名单不予执行条目", OK, "没有")
+    parts = "、".join("%s %d 条" % (k, v) for k, v in sorted(reasons.items(), key=lambda kv: -kv[1]))
+    return Item("白名单不予执行条目", OK, "共 %d 条(%s):这些条目只列出、不执行" % (sum(reasons.values()), parts))
+
+
+def _wl_adhoc_item(runner, registry) -> List[Item]:
+    """宽口径条目包:本版登记了多少、中间件上导入了多少;没导入的点名在哪份增量里新增。"""
+    client = getattr(runner, "client", None)
+    names = sorted(n for n in (registry.names() if registry is not None else ()) if n.startswith(ADHOC_PREFIX))
+    if client is None or not names:
+        return []
+    missing = [n for n in names if not client.registered(n)]
+    if not missing:
+        return [Item("宽口径条目包", OK, "%d 条都已导入" % len(names))]
+    owned = sorted({stale.delta_of(stale.missing_finding(n)) for n in missing} - {""})
+    return [Item("宽口径条目包", WARN, "未导入 %d 条(共 %d 条):%s%s%s。%s" % (
+        len(missing), len(names), "、".join(missing[:6]), "等" if len(missing) > 6 else "",
+        ("(本版在 %s 里新增)" % "、".join(owned)) if owned else "", WL_OPTIONAL), MIDDLEWARE)]
+
+
+def _wl_switch_item() -> List[Item]:
+    from common.wl import settings as wl_settings
+    view = wl_settings.load()
+    if view.warnings:
+        return [Item("白名单取数开关", WARN, "取值写错,按默认处理:%s" % ";".join(view.warnings), DEPLOY)]
+    return [Item("白名单取数开关", OK, "模式 %s(每个问题检索 / 执行 / 申请上限 %s)"
+                 % (view.effective_mode, "/".join(str(x) for x in view.budget)))]
+
+
+def check_wl(runner, registry) -> List[Item]:
+    """白名单取数的部署自检:开关、清单带不带正文、可执行 / 不予执行条目数(按原因)、宽口径条目包导入情况。"""
+    try:
+        from common.wl import doctor
+    except ImportError as exc:
+        return [Item("白名单取数", WARN, "读不到白名单取数模块(%s):技能包可能没装全" % _err(exc), DEPLOY)]
+    items = _wl_switch_item()
+    try:
+        info = doctor.summarize(runner)
+    except Exception as exc:  # noqa: BLE001 —— 统计出错只记这一项
+        return items + [Item("白名单清单正文", FAIL, "命令清单统计不出来:%s" % _err(exc), MIDDLEWARE)]
+    return items + [_wl_body_item(info), _wl_runnable_item(info), _wl_refused_item(info)] + _wl_adhoc_item(runner, registry)
+
+
 class Tally(NamedTuple):
     """自检取数时认出的旧版本脚本与取数正常的脚本,收尾时按实例记下(common/grmp/stale.remember)。"""
     found: list
@@ -356,11 +427,13 @@ def trial_business(conn, runner, registry, tally: Optional[Tally] = None) -> Lis
         if mysql and name in M_NOT_APPLICABLE:
             rows.append([name, SKIP, "不适用:" + M_NOT_APPLICABLE[name]])
             continue
-        if used is not None and name not in used:
+        adhoc = name.startswith(ADHOC_PREFIX)     # 宽口径条目(v1.7.1):随包交付、可选导入,技能代码里没有全名
+        if used is not None and name not in used and not adhoc:
             rows.append([name, SKIP, NOT_DELIVERED])
             continue
         if client is not None and not client.registered(name):
-            rows.append([name, WARN, "中间件白名单里没有这条脚本(按本版增量导入)"])
+            rows.append([name, SKIP, ADHOC_NOT_IMPORTED] if adhoc else
+                        [name, WARN, "中间件白名单里没有这条脚本(按本版增量导入)"])
             continue
         values = _trial_params(registry, name)
         if values is None:
@@ -507,6 +580,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             items += _safe("白名单", check_whitelist, conn, registry)
             items += _safe("业务库切换", lambda: check_routing(conn, runner, used_names(registry)))
+        items += _safe("白名单取数", check_wl, runner, registry)
     tally = Tally([], set())
     items += _safe("关键脚本试跑", check_scripts, runner, tally) + _safe("数据库监控开关", check_switches, runner)
     trial = None
