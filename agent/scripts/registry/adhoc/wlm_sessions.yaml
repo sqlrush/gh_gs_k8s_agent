@@ -1,0 +1,21 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):资源管理记录的正在执行的作业(需 enable_resource_track = on;
+# 只记录估算代价超过阈值的语句,空闲时为 0 行)。按开始时刻升序取前 limit 行。实例级视图,在 postgres 库执行。
+name: adhoc.wlm_sessions
+description: 资源管理下正在执行的作业(gs_wlm_session_statistics 全部列:排队、耗时、内存、下盘、CPU、IO、告警、语句与计划),取前 limit 行
+dynamic: true
+sql: |
+  SELECT datid, dbname, schemaname, nodename, username, application_name, client_addr, client_hostname,
+         client_port, query_band, pid, sessionid, block_time, start_time, duration, estimate_total_time,
+         estimate_left_time, enqueue, resource_pool, control_group, estimate_memory, min_peak_memory,
+         max_peak_memory, average_peak_memory, memory_skew_percent, spill_info, min_spill_size, max_spill_size,
+         average_spill_size, spill_skew_percent, min_dn_time, max_dn_time, average_dn_time, dntime_skew_percent,
+         min_cpu_time, max_cpu_time, total_cpu_time, cpu_skew_percent, min_peak_iops, max_peak_iops,
+         average_peak_iops, iops_skew_percent, warning, queryid, query, query_plan, node_group, top_cpu_dn,
+         top_mem_dn
+    FROM gs_wlm_session_statistics
+   ORDER BY start_time, pid
+   LIMIT {{limit}}
+params:
+  - key: limit
+    type: INTEGER
+    description: 返回行数上限(1–1000)

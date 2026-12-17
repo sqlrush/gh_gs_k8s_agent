@@ -53,15 +53,19 @@ def test_each_delta_file_is_read_in_order_and_the_newest_bodies_match_the_full_s
     assert d1208["params"]["vacuum.table_freeze_age"][0] == ["dbName", "String"], "业务库脚本带路由参数 dbName"
     for name, md5 in {**d1208["added"], **d1208["changed"]}.items():
         assert md5 == full[name].md5, "20261208 增量导完后的正文应与全量一致:%s" % name
-    last = deltas[-1]
+    d1211 = next(d for d in deltas if d["file"] == "scripts-delta-20261211.sql")
     # v1.7.0 增量 20261211:新增 4 条(都在 postgres:按分钟按等待事件 / 按语句的活跃会话、按分钟的语句历史、归档进度),不改旧脚本
-    assert last["file"] == "scripts-delta-20261211.sql"
-    assert set(last["added"]) == {
+    assert set(d1211["added"]) == {
         "diag.asp_sql_series", "diag.asp_wait_series", "diag.stmt_hist_series", "health.archive_status",
     }
+    assert not d1211["changed"]
+    last = deltas[-1]
+    # v1.7.1 增量 20261216:新增 20 条宽口径只读条目 adhoc.*(可选导入),不改旧脚本
+    assert last["file"] == "scripts-delta-20261216.sql"
+    assert len(last["added"]) == 20 and all(n.startswith("adhoc.") for n in last["added"])
     assert not last["changed"]
-    for name, md5 in last["added"].items():
-        assert md5 == full[name].md5, "最新一份增量导完后的正文就是全量里的正文:%s" % name
+    for name, md5 in {**d1211["added"], **last["added"]}.items():
+        assert md5 == full[name].md5, "增量导完后的正文就是全量里的正文:%s" % name
     d1111 = next(d for d in deltas if d["file"] == "scripts-delta-20261111.sql")
     assert list(d1111["added"]) == ["login.current_db"] and len(d1111["changed"]) == 71
     assert d1111["params"]["sqltune.indexes"][0] == ["dbName", "String"], "改执行库的那份带参数定义"

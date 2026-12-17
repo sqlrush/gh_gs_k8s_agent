@@ -32,10 +32,11 @@ from common.grmp.settings import Settings
 from .. import executor
 from ..api_platform import NOT_IMPLEMENTED, NOT_IMPLEMENTED_CODE, ApiPlatformError
 from ..executor import DbMissingError, ExecError
-from . import formatting, noise
+from . import formatting, noise, wl_generic
 from .clock import SceneClock
 from .model import platform_ids
 from .projectors import load_all, load_all_api
+from .projectors.wl_extra import WL_PROJECTORS
 from .state import State, WorldModel
 
 # 「列::类型」不写别名时,真库按 FigureColname 取里面那一列的名字(产品侧 stale 保守地认不出,这里补上)
@@ -91,6 +92,10 @@ _API_LATENCY_MIN = 0.3
 _API_LATENCY_SPAN = 0.5
 # 登记了但回放没有投影器的接口:平台形态的 501(给调用方看的文字里不提回放)
 API_NOT_OPENED = "本环境未开通该接口"
+
+
+# 我方登记目录里的条目(wl_entries.ORIGIN_OURS);mock 层只对额外条目传 entry
+ORIGIN_OURS = "ours"
 
 
 class BackendHttpError(executor.HttpStatusError):
@@ -164,7 +169,8 @@ class ReplayBackend:
 
     def execute(self, record: ScriptRecord, values: Mapping[str, str], conn_name: str, settings: Settings,
                 max_rows: int = executor.DEFAULT_MAX_RESULT_ROWS, dbname_missing: str = "reject",
-                dbname_on_postgres: str = "ignore") -> Dict[str, Any]:
+                dbname_on_postgres: str = "ignore", entry: Any = None) -> Dict[str, Any]:
+        """entry:mock 层的 wl_entries.WlEntry,只对额外条目(origin 不是 ours)给出;我方条目不给,行为与以前一字不差。"""
         started = time.monotonic()
         database, rest = executor.route(record, values, dbname_missing, dbname_on_postgres)
         if database and self.model.catalog.database(database) is None:
@@ -177,11 +183,24 @@ class ReplayBackend:
         if inst.is_standby and _STMT_HIST_FROM.search(record.script_content):
             raise BackendHttpError(400, STANDBY_UNLOGGED.format(node=inst.node_name))
         state = State(self.model, conn_name, t, database or "postgres", self.clock.local, sql)
-        rows = self._project(record.script_name, state, rest)
-        cols = self.columns_for(record)
-        result = self._serialize(record.script_name, cols, rows, settings, max_rows)
+        if entry is not None and getattr(entry, "origin", ORIGIN_OURS) != ORIGIN_OURS:
+            cols, rows, fmts = self._answer_extra(entry, record, state, rest, sql)
+            result = self._serialize(record.script_name, cols, rows, settings, max_rows, fmts)
+        else:
+            rows = self._project(record.script_name, state, rest)
+            cols = self.columns_for(record)
+            result = self._serialize(record.script_name, cols, rows, settings, max_rows)
         self._wait(record.script_name, t, started)
         return result
+
+    def _answer_extra(self, entry, record: ScriptRecord, state: State, params: Mapping[str, str], sql: str):
+        """额外条目(本行样例 / adhoc.* / ext.*):有专门投影器(按 entry.projector_key)用它,否则走通用回答
+        (wl_generic:按正文认视图 → 视图全量行 → 内存 SQLite 执行替换参数后的正文)。答不了抛 WlAnswerError。"""
+        fn = self._projectors.get(entry.projector_key) or WL_PROJECTORS.get(entry.projector_key)
+        if fn is not None:
+            return self.columns_for(record), list(fn(state, params) or []), None
+        ans = wl_generic.answer(state, sql)
+        return ans.columns, ans.rows, ans.formats
 
     def _unreachable(self, inst, t: float, started: float) -> None:
         """连不上这台实例:超时的要等满连接超时(开着耗时模拟时)再报,被拒的立即报。"""
@@ -208,7 +227,7 @@ class ReplayBackend:
         return [str(c["name"]) for c in base.get("columns") or []]
 
     def _serialize(self, script: str, cols: Sequence[str], rows: Sequence[Mapping[str, Any]], settings: Settings,
-                   max_rows: int) -> Dict[str, Any]:
+                   max_rows: int, fmts: Optional[Mapping[str, formatting.ColumnFormat]] = None) -> Dict[str, Any]:
         if not cols and rows:
             cols = list(rows[0].keys())
         if not cols:
@@ -218,7 +237,8 @@ class ReplayBackend:
         if len(rows) > max_rows:
             raise ExecError("结果集 %d 行，超过上限 %d 行。本实现拒绝执行而不截断——截断会让调用方把「只取到前 %d 行」"
                             "当成「一共就这么多」。" % (len(rows), max_rows, max_rows))
-        fmts = formatting.formats_from_baseline(self._baselines.get(script) or {})
+        if fmts is None:
+            fmts = formatting.formats_from_baseline(self._baselines.get(script) or {})
         pair = settings.bool_pair
         table = [[formatting.render(r.get(c), fmts.get(c), pair, settings.null_text) for c in cols] for r in rows]
         return serialize.result_array(list(cols), table, settings)

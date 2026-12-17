@@ -72,6 +72,9 @@ _ALLOWED_TOP_KEYS = frozenset(
         "execute_node_type",
         "refered_appbusiness",
         "readonly",
+        # v1.7.1 宽口径条目(registry/adhoc/):由白名单通用取数技能按编号动态调用,技能代码里没有它的全名。
+        # 只给发布工具看(grmp_register 导出时不按「没有技能调用」剔除),不进 script_config 的列
+        "dynamic",
     }
 )
 
@@ -305,6 +308,8 @@ def load_script(path: pathlib.Path) -> ScriptRecord:
 
     # 写操作必须显式声明。只标注不拦截的话，一条写脚本能注册进去却永远
     # 执行不了——既不报错也不能用，问题要到执行时才暴露。
+    if "dynamic" in data and not isinstance(data["dynamic"], bool):
+        raise ScriptError("%s: dynamic 必须是布尔值（true/false），收到 %r" % (path, data["dynamic"]))
     if "readonly" in data and not isinstance(data["readonly"], bool):
         raise ScriptError(
             "%s: readonly 必须是布尔值（true/false），收到 %r。"
@@ -337,7 +342,7 @@ def load_script(path: pathlib.Path) -> ScriptRecord:
         key: data[key]
         for key in data
         if key in _ALLOWED_TOP_KEYS
-        and key not in ("name", "description", "sql", "params")
+        and key not in ("name", "description", "sql", "params", "dynamic")    # dynamic 只给发布工具看
     }
 
     return ScriptRecord(

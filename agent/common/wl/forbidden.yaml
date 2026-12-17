@@ -1,0 +1,124 @@
+# 只读判定名单(common/wl/readonly.py 读)。白名单条目正文与三级申请的 SQL 用同一套规则。
+# 比对在「去掉注释与字符串字面量」之后做;关键字只认裸词(带引号的标识符、a.b 里的 b、AS 后面的别名不算);
+# 函数名去掉 schema 前缀与引号、小写后按 fnmatch 比对。改这份名单要同步补单测(tests/test_wl_core_readonly_*.py)。
+
+# 允许的语句开头。EXPLAIN 只用于申请预检,不用于取数(catalog 另行标注)。
+starters: [select, with, show, explain]
+
+# 出现即判非只读的关键字 → 原因
+keywords:
+  insert: 写入数据
+  update: 修改数据
+  delete: 删除数据
+  merge: 合并写入
+  truncate: 清空表
+  create: 建对象
+  alter: 改对象
+  drop: 删对象
+  grant: 授权
+  revoke: 回收权限
+  copy: 导入导出数据
+  call: 调用存储过程
+  do: 执行匿名代码块
+  set: 改配置(SHOW 以外的配置写入)
+  reset: 重置配置
+  vacuum: 回收空间
+  analyze: 收集统计信息
+  analyse: 收集统计信息
+  cluster: 重排表
+  reindex: 重建索引
+  lock: 加表锁
+  checkpoint: 触发检查点
+  refresh: 刷新物化视图
+  discard: 丢弃会话状态
+  prepare: 预备语句
+  execute: 执行预备语句
+  deallocate: 释放预备语句
+  listen: 监听通知
+  notify: 发送通知
+  unlisten: 取消监听
+  savepoint: 事务控制
+  commit: 事务控制
+  rollback: 事务控制
+  begin: 事务控制
+  abort: 事务控制
+  into: SELECT … INTO 会建表
+
+# FOR 后面跟这些词:行锁
+row_locks: [update, share, "no", key]
+
+# 有副作用或越权读取的函数(fnmatch 模式)→ 原因
+functions:
+  pg_terminate_backend: 终止会话
+  pg_terminate_session: 终止会话
+  "*terminate*": 终止会话或线程
+  pg_cancel_backend: 取消查询
+  "*cancel*": 取消查询
+  "pg_sleep*": 休眠
+  set_config: 写配置
+  pg_reload_conf: 重载配置
+  pg_rotate_logfile: 切换日志
+  "*switch*": 切换日志段或文件
+  "pg_create_*replication_slot": 创建复制槽
+  pg_drop_replication_slot: 删除复制槽
+  "*replication_slot_advance*": 推进复制槽
+  "pg_stat_reset*": 重置统计
+  "gs_*reset*": 重置统计
+  "reset_*": 重置统计
+  "*_reset": 重置统计
+  nextval: 推进序列
+  setval: 设置序列
+  "lo_*": 大对象读写
+  loread: 大对象读写
+  lowrite: 大对象读写
+  "dblink*": 跨库访问
+  pg_read_file: 读服务器文件
+  pg_read_binary_file: 读服务器文件
+  pg_ls_dir: 列服务器目录
+  pg_stat_file: 读服务器文件属性
+  "pg_file_*": 写服务器文件
+  pg_logdir_ls: 列服务器日志目录
+  "*advisory*": 咨询锁
+  txid_current: 给会话分配事务号
+  pg_start_backup: 备份控制
+  pg_stop_backup: 备份控制
+  pg_create_restore_point: 备份控制
+  "gs_roach*": 备份控制
+  pg_promote: 主备切换
+  "*replay_pause*": 暂停回放
+  "*replay_resume*": 恢复回放
+  "query_to_xml*": 执行任意查询
+  "cursor_to_xml*": 执行任意查询
+  "*sql_patch*": 改执行计划补丁
+  "exec_*": 执行任意语句
+  pg_notify: 发送通知
+  "*kill*": 终止会话或线程
+  "*clean*": 清理数据
+  "*truncate*": 清空数据
+  "*rebuild*": 重建对象
+  "*_write*": 写文件或数据
+  pg_log_backend_memory_contexts: 写日志
+
+# 已知的内置函数(不在副作用名单里、又不在这里和下面前缀里的函数判「有疑问」)
+safe_functions: [
+  abs, age, any, array_agg, array_length, array_to_string, avg, bool_and, bool_or, btrim, cardinality, ceil, ceiling,
+  char_length, character_length, chr, clock_timestamp, coalesce, concat, concat_ws, count, cume_dist,
+  current_database, current_schema, current_schemas, current_setting, date_part, date_trunc, decode, dense_rank, encode,
+  every, exp, extract, first_value, floor, format, format_type, generate_series, generate_wdr_report, greatest, host,
+  ifnull, inet_client_addr, inet_server_addr, inet_server_port, initcap, instr, isfinite, json_agg, json_build_array,
+  json_build_object, justify_interval, lag, last_value, lead, least, left, length, listagg, ln, locktag_decode, log,
+  lower, lpad, ltrim, max, md5, median, min, mod, now, nth_value, ntile, nullif, nvl, nvl2, octet_length, overlay,
+  percent_rank, percentile_cont, percentile_disc, position, power, quote_ident, quote_literal, rank, regexp_matches,
+  regexp_replace, regexp_split_to_array, regexp_substr, repeat, replace, reverse, right, round, row_number,
+  row_to_json, rpad, rtrim, sign, split_part, sqrt, statement_timestamp, stddev, stddev_pop, stddev_samp, string_agg,
+  string_to_array, strpos, substr, substring, sum, timeofday, to_char, to_date, to_hex, to_number, to_timestamp,
+  transaction_timestamp, translate, trim, trunc, unnest, upper, variance, var_pop, var_samp, version, width_bucket,
+  json_extract_path_text, jsonb_extract_path_text, array_position, array_remove, cast, convert_to, convert_from,
+  ]
+
+# 这些前缀的函数按内置函数看(仍先过副作用名单):pg_* / gs_* / dbe_* 的系统函数、各族类型函数
+safe_prefixes: [pg_, gs_, dbe_, txid_, to_, regexp_, string_, array_, json_, jsonb_, date_, has_, row_, inet_, obj_,
+  col_, shobj_, format_, current_, timestamp_, interval_]
+
+# 这些 schema 下的函数按系统函数看;其余 schema 下的函数(如 app_admin.fix_data)判「有疑问」
+system_schemas: [pg_catalog, dbe_perf, information_schema, snapshot, sys]

@@ -48,8 +48,10 @@ SKILL_PARTS: Dict[str, Tuple[str, ...]] = {
 # 刻意不套模板的:登录、取 SQL 文本、导入流程是操作而不是分析;存储过程源码查看与耗时排名是取数;
 # SQL 审查按行方原有的「SQL 审查输出」格式(2026-10-26 定)。gaussdb-kb-import 只在容器线(gh_agent_k8s)有,
 # 是管理员的导入环境,与 gaussdb-kb-init 一样是操作流程。本文件两个仓库同一份。
+# gaussdb-whitelist(v1.7.1)是取数与申请的工具,结论仍按调用它的那一类问题的模板写;申请区块的写法在 common.md。
 UNTEMPLATED = ("gaussdb-login", "gaussdb-sqlfetch", "gaussdb-kb-init", "gaussdb-kb-import", "gaussdb-procinfo",
-               "gaussdb-topproc", "gaussdb-sqlreview", "gaussdb-changes", "gaussdb-diagnose", "gaussdb-logparse")
+               "gaussdb-topproc", "gaussdb-sqlreview", "gaussdb-changes", "gaussdb-diagnose", "gaussdb-logparse",
+               "gaussdb-whitelist")
 AGENTS_PARTS = ("routing", "common", "fault", "related", "qa", "cite")
 KB_IMPORT_AGENTS_PARTS = ("qa", "cite")      # 知识库导入环境(容器版)的根提示词:只有知识问答与引用写法
 ROOT_PROMPTS = (("AGENTS.md", AGENTS_PARTS), ("AGENTS-kb-import.md", KB_IMPORT_AGENTS_PARTS))

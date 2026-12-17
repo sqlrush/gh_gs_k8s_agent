@@ -159,6 +159,24 @@ class ScriptStore:
             )
             return [_row_to_record(row) for row in cur.fetchall()]
 
+    def list_all_including_invalid(self) -> List[ScriptRecord]:
+        """全部脚本(含 is_valid=0 的),按 id 升序。导入登记语句时据此避开已占用的 id 与名字。"""
+        with self._connect() as conn:
+            cur = conn.execute(self._SELECT + "ORDER BY CAST(c.id AS INTEGER)")
+            return [_row_to_record(row) for row in cur.fetchall()]
+
+    @property
+    def path(self) -> pathlib.Path:
+        return self._path
+
+    def stat_token(self) -> Tuple[int, int]:
+        """库文件的 (修改时刻 ns, 大小):--watch-db 据此判断白名单库是否变了。文件不在时为 (0, 0)。"""
+        try:
+            info = self._path.stat()
+        except OSError:
+            return (0, 0)
+        return (info.st_mtime_ns, info.st_size)
+
     def writable_names(self) -> List[str]:
         """声明为可写的脚本名。启动横幅要把它们列出来。"""
         return sorted(r.script_name for r in self.list_all() if not r.readonly)

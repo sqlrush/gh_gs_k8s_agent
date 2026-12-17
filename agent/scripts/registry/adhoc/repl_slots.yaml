@@ -1,0 +1,9 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):复制槽全量(行数等于槽数,不设上限参数)。在 postgres 库执行。
+name: adhoc.repl_slots
+description: 复制槽全量(pg_replication_slots 全部列),每个槽一行
+dynamic: true
+sql: |
+  SELECT slot_name, plugin, slot_type, datoid, database, active, xmin, catalog_xmin, restart_lsn, dummy_standby,
+         confirmed_flush
+    FROM pg_replication_slots
+   ORDER BY slot_name

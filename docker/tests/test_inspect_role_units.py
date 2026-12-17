@@ -45,7 +45,9 @@ def test_the_inspector_never_asks_never_delegates_never_writes():
         assert perm[name] == "deny", name
     runtime = _cfg("runtime")["permission"]
     assert perm["bash"] == runtime["bash"], "命令白名单与诊断相同(gs_ctl 之类本来就不在里面)"
-    assert perm["skill"] == runtime["skill"]
+    # 白名单取数(v1.7.1)巡检默认不启用(GSDB_WL_INSPECT=off):不加载这个技能,其余技能与诊断相同
+    assert perm["skill"] == dict(runtime["skill"], **{"gaussdb-whitelist": "deny"})
+    assert "gaussdb-whitelist" not in runtime["skill"]
 
 
 def test_the_inspect_turn_plugin_is_added_after_the_runtime_ones():
@@ -164,9 +166,10 @@ def test_the_inspect_daemons_and_their_imports_exist_in_the_repo():
 
 def test_the_runtime_image_has_no_inspect_entry_skill():
     _parent, body = _stage("runtime")
-    assert "skills/gaussdb-inspect" in body and '= "21"' in body
+    # v1.7.1 起多一个白名单取数技能 gaussdb-whitelist:runtime 22 个、巡检 23 个
+    assert "skills/gaussdb-inspect" in body and '= "22"' in body
     _parent, inspect = _stage("inspect")
-    assert '= "22"' in inspect
+    assert '= "23"' in inspect
 
 
 def test_the_plugin_the_inspect_role_loads_ships_in_the_image():

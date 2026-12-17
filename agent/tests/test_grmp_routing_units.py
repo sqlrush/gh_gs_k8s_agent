@@ -24,7 +24,7 @@ PG_ONLY = [r"\bstatement_history\b", r"\bsnapshot\.", r"\bgs_asp\b", r"\bgenerat
 DB_LOCAL = [r"\bpg_class\b", r"\bpg_namespace\b", r"\bpg_attribute\b", r"\bpg_index\b", r"\bpg_indexes\b", r"\bpg_proc\b",
             r"\bpg_stats\b", r"\bpg_statistic\b", r"\bpg_constraint\b", r"\bpg_partition\b", r"\bgs_package\b",
             r"\bpg_description\b", r"\bpg_inherits\b", r"\bpg_tables\b", r"\bpg_views\b", r"\bpg_trigger\b", r"\bpg_depend\b",
-            r"\bpg_type\b", r"\bpg_stat_(user|all|sys)_(tables|indexes)\b", r"\bpg_statio_\w+", r"\bpg_stat_user_functions\b",
+            r"\bpg_type\b", r"\bpg_stat_(xact_)?(user|all|sys)_(tables|indexes)\b", r"\bpg_statio_\w+", r"\bpg_stat_user_functions\b",
             r"\binformation_schema\.", r"\badm_\w+", r"\bdb_(tables|objects|indexes|source|tab_\w+)\b", r"\bmy_\w+",
             r"::regclass\b", r"\bpg_(total_)?relation_size\b", r"\bpg_table_size\b", r"\bpg_indexes_size\b",
             r"\bpg_get_(functiondef|indexdef|viewdef|constraintdef)\b", r"\bto_regclass\b", r"^\s*explain\b", r"\bexplain\s*\("]

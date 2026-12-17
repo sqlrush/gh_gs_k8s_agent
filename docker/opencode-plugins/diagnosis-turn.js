@@ -120,6 +120,14 @@ function verifiedResult(result, call) {
   }
 }
 
+// 这份台账(编号或文件)是不是本轮做过首诊的:最近一次首诊的那份,或本轮别的实例首诊的那份
+export function roundLedger(pending, target) {
+  if (!pending?.ledger || !target) return false
+  if (target === pending.file || target === pending.ledger) return true
+  const ledgers = pending.ledgers || {}
+  return Object.hasOwn(ledgers, target) || Object.values(ledgers).includes(target)
+}
+
 function questionParts(parts = []) {
   return parts.filter(part => !part.synthetic && !part.ignored).flatMap(part => {
     if (part.type === "text" && part.text) return [{ type: "text", text: part.text }]
@@ -266,7 +274,7 @@ export class DiagnosisTurns {
 
   async checkLedger(input, target, kind = "diagnose-render") {
     const pending = await this.required(input)
-    if (pending?.require && (!pending.ledger || (target !== pending.file && target !== pending.ledger))) {
+    if (pending?.require && !roundLedger(pending, target)) {
       throw new Error(LEDGER_REQUIRED[kind] || LEDGER_REQUIRED["diagnose-render"])
     }
   }
@@ -373,7 +381,7 @@ export class DiagnosisTurns {
       }
       return
     }
-    if (prev?.require && call.kind !== "diagnose-triage" && (!prev.ledger || prev.ledger !== final.ledger)) {
+    if (prev?.require && call.kind !== "diagnose-triage" && !roundLedger(prev, final.ledger)) {
       result.output = "此次提交的台账与本轮首诊不匹配。请使用本次首诊返回的台账提交。"
       if (typeof result.metadata?.output === "string") result.metadata.output = result.output
       return
@@ -382,7 +390,9 @@ export class DiagnosisTurns {
     if (final.deadline !== undefined) return this.extendPending(s, turn, prev, final)
     s.pending.delete(user)
     if (final.sections && !question.length) throw new Error("无法关联本次写作素材与原用户问题")
-    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent })
+    // 记下这次提交的那份台账(一题多实例时不一定是最后一次首诊的那份):出口按它核对申请区块
+    const file = prev?.ledgers?.[final.ledger] || prev?.file
+    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent, file })
   }
 
   // 复合题把本轮已有截止点顺延到复合档(与新回执取早者),再跑首诊不能二次顺延;两档都以提问时刻封顶。
@@ -393,8 +403,10 @@ export class DiagnosisTurns {
     const require = prev?.require || final.require
     const pack = final.pack || (!require || prev?.ledger === final.ledger ? prev?.pack : undefined)
     const same = prev?.ledger === final.ledger
+    // 本轮做过首诊的台账都记下(v1.7.1:一题问到两个实例时各自首诊,record / render 用哪一份都认)
+    const ledgers = {...(prev?.ledgers || {}), ...(final.file && final.ledger ? {[final.ledger]: final.file} : {})}
     s.pending.set(turn.user, {...turn, deadline, pack, require, direct: final.direct, ledger: final.ledger,
-      file: final.file || prev?.file, compound, submit: final.submit || (same ? prev?.submit : undefined),
+      file: final.file || prev?.file, ledgers, compound, submit: final.submit || (same ? prev?.submit : undefined),
       record: final.record || (same ? prev?.record : undefined)})
     this.active(s, turn.user)
   }
@@ -402,6 +414,17 @@ export class DiagnosisTurns {
   async answer({ sessionID, messageID, callID }) {
     const state = await this.final({sessionID, messageID, callID}, true)
     return state?.require ? MISSING_MATERIAL : state?.answer
+  }
+
+  // 本轮首诊台账文件(回答出口核对白名单申请编号用);不是诊断轮时为 undefined
+  async ledgerFile({ sessionID, messageID, callID }) {
+    return (await this.final({sessionID, messageID, callID}, true))?.file
+  }
+
+  // 这段文字是诊断轮按写作素材写好的最终回答(含截止收尾时模型写的那份)时,给出本轮台账文件(出口补齐漏掉的申请区块);否则 undefined
+  async writtenLedger({ sessionID, messageID, callID }) {
+    const state = await this.final({sessionID, messageID, callID})
+    return state?.sections || state?.written ? state.file : undefined
   }
 
   async turn({ sessionID, messageID, callID }) {
@@ -468,7 +491,8 @@ export class DiagnosisTurns {
     const s = this.sessions.get(pending.sessionID)
     if (s && pending.user && !s.closed.has(pending.user)) {
       s.pending.delete(pending.user)
-      s.closed.set(pending.user, { answer: result.text, agent: pending.agent })
+      // 截止收尾的正文也是模型按素材写的:记下台账,回答出口照样补齐 / 还原申请区块(v1.7.1)
+      s.closed.set(pending.user, { answer: result.text, agent: pending.agent, file: pending.file, written: true })
     }
     return localReply(result.text, request, result.usage)
   }

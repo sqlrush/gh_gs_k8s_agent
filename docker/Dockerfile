@@ -99,14 +99,14 @@ USER root
 RUN rm -rf /opt/agent/config/opencode/skills/gaussdb-kb-import \
            /opt/agent/config/opencode/skills/gaussdb-kb-init \
            /opt/agent/config/opencode/skills/gaussdb-inspect \
-    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "21"
+    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "22"
 USER agent
 # image.source 不只是元数据:GHCR 靠它把镜像**关联到仓库**,关联之后镜像继承仓库的访问权限。
 # 没有它,镜像是游离的用户级 package,只能靠单独发令牌来授权 —— 而那种令牌要么权限过宽,
 # 要么要额外管一套轮换。关联之后,把人加成仓库只读协作者即可,按人授权、可审计、可单独回收。
 LABEL org.opencontainers.image.title="gaussdb-agent-runtime" \
       org.opencontainers.image.source="https://github.com/sqlrush/gh_agent_k8s" \
-      org.opencontainers.image.description="opencode + 20 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
+      org.opencontainers.image.description="opencode + 21 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
 
 # ---------------------------------------------------------------- kb-import:知识库查询 + 导入
 FROM base AS kb-import
@@ -146,7 +146,7 @@ ARG IMAGE_TAG
 USER root
 COPY --from=base /opt/agent/config/opencode/skills/gaussdb-inspect/ /opt/agent/config/opencode/skills/gaussdb-inspect/
 RUN test -f /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py \
-    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "22"
+    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "23"
 # 巡检的根提示词:只有一个不反问的 inspector,替换 runtime 那份(仓库里缺这个文件时构建直接失败)
 COPY agent/AGENTS-inspect.md /opt/agent/config/opencode/AGENTS.md
 COPY docker/inspectgw.py docker/inspect_archiver.py /opt/agent/

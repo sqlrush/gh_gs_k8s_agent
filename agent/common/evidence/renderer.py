@@ -30,7 +30,7 @@ from ..triage import potential as tpotential
 from ..triage import obs_clock
 from ..kb import catalog as kbcatalog
 from ..kb import citestyle
-from . import asked, brief_prose, inspect_writing, kb_policy, param_rollback, relayed_facts
+from . import asked, brief_prose, inspect_writing, kb_policy, param_rollback, relayed_facts, wl_proposals
 from .corrections import _verbatim, change_coverage
 from .submission import Submission, prepare_submission
 from .gate import GateViolation, _condition_parts, _declared_conditions, _extract_kernel_version_str, _today_str
@@ -571,8 +571,9 @@ def _render_confirmed_brief(
             lines.extend(manual_brief(here))
         lines.extend(manual_brief(manual))
     covered = {r.id for a in judgment.actions if (r := resolve_action_root(a, roots, ledger))}
-    uncovered = ("先补齐确证所缺的证据；可写「若确认是这个原因，则……（需人工执行）」这类附条件的处置，"
-                 "以及不依赖确证的防复发措施，不写成已确定的处置。" if potential else "本次没有能落地的处置建议，需要人工判断。")
+    uncovered = ("先补齐确证所缺的证据；同时写出附条件的处置方向「若确认是这个原因，则由 DBA / 运维 / 应用方（按对象归属）"
+                 "经审批后……（需人工执行）」，以及不依赖确证的防复发措施，不写成已确定的处置。" if potential
+                 else "本次没有能落地的处置建议，需要人工判断。")
     for root in roots:
         if root.id not in covered:
             lines.append(f"- {root.title or root.primary_object}：{uncovered}")
@@ -634,7 +635,7 @@ def _potential_instructions(judgment):
     lines.append("- 骨架：`**潜在根因**` 独占一行作小标题，先用一句话说明白名单脚本取到的证据只能缩小到这几个方向、还不能确证；"
                  "再按可能性每个潜在根因写成一条顶层编号条目（1. 2. 3.，最多 3 条），点名对象，实测依据与还差哪项证据才能确证"
                  "写成这一条下缩进的子项，不另起编号。简洁，不铺陈。")
-    lines.append("- 潜在根因块写完后，必须另起一行接独占一行的小标题（**止血（P0）** / **处置建议（P1）** / **下一步**），"
+    lines.append("- 潜在根因块写完后，必须另起一行接独占一行的小标题（**止血（P0）** / **处置建议（P1）** / **处置方向** / **下一步**），"
                  "「可能是 / 疑似」只许出现在潜在根因块里。")
     priorities = sorted({act.priority for act in judgment.actions if act.priority in _PRIORITY_ORDER},
                         key=_PRIORITY_ORDER.get)
@@ -642,7 +643,9 @@ def _potential_instructions(judgment):
         lines.append("- 处置：本次通过的处置优先级为 %s，用 **止血（P0）** / **处置建议（P1）** 写，说明针对哪一个潜在根因、"
                      "做完看什么既能验证效果也能顺带确认或排除这个原因；审批、执行人和风险只用上面有依据的要素。" % "、".join(priorities))
     else:
-        lines.append("- 处置：本次没有通过的处置建议，不写 P0/P1；用 **下一步** 给出最能区分这几个潜在根因的一项取证。")
+        lines.append("- 处置：本次没有通过的处置建议，不写 P0/P1 编号；但不能只写取证 —— 先用 **处置方向** 写清若确认是可能性最高的"
+                     "那个潜在根因，该做什么、由谁执行（DBA / 运维 / 应用方，按对象归属，经审批后人工执行）、做完看什么，"
+                     "写成附条件的方向，不写成已确定的处置；再用 **下一步** 给出最能区分这几个潜在根因的一项取证。")
     lines.append("- 口吻：每个都要明说是「潜在根因」、尚未确证，不写成「根因是」；像资深 DBA 跟同事讲明白，"
                  "严禁「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签。")
     lines.append("- 严禁：超出上面列出的潜在根因（最多 3 个）；写没有实测依据的原因；提与本次问题无关的发现或全景表；"
@@ -830,9 +833,12 @@ def render_writing_views(
         instructions.append("第一句话带出素材首项的实例与环境，可和结论合写。")
     instructions.append("取证已结束，直接用自己的话讲给用户。把同一处置的审批、执行人、实施方式、风险和复查融入做法；"
                         "保留实测数字、条件与知识出处。只输出正文。")
-    trusted = [metric_text("\n".join(part).strip()) for part in (facts, instructions)]
+    proposals = wl_proposals.material_section(ledger)     # 本轮白名单申请(v1.7.1):SQL 原样,不过 metric_text
+    if proposals:
+        instructions.append(wl_proposals.MATERIAL_RULE)
+    trusted = [metric_text("\n".join(part).strip()) for part in (facts, instructions)] + ([proposals] if proposals else [])
     audit_text = metric_text("\n".join(audit)) if audit else ""        # 没有禁提、也没有留查的内容:整段不出
-    return "\n\n".join(part for part in (trusted[0], audit_text, trusted[1]) if part) + "\n", trusted
+    return "\n\n".join(part for part in (trusted[0], audit_text, *trusted[1:]) if part) + "\n", trusted
 
 
 def _audit_lines(excluded, edits):
@@ -937,5 +943,6 @@ def render_degraded_inconclusive(
         "**下一步**",
         "",
         next_step,
+        *wl_proposals.fallback_lines(ledger),       # 本问题提交过白名单申请时带上编号与 SQL(v1.7.1)
     ]
     return "\n".join(lines).rstrip() + "\n"

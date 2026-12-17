@@ -145,8 +145,8 @@ def test_m_trial_runs_all_business_scripts_readonly(sc):
     runner = _TrialRunner(broken={"health.partitions": "ERROR: un support type"})
     rows = sc.trial_business(replace(CONN, compat="M"), runner, Registry())
     names = [r[0] for r in rows]
-    # v1.5.2 加 sqltune.plan_yaml; v1.6.0 加 4 条业务库脚本; v1.6.1 加 vacuum.table_freeze_age
-    assert names == sorted(routing.BUSINESS_DB_SCRIPTS) and len(names) == 47
+    # v1.5.2 加 sqltune.plan_yaml; v1.6.0 加 4 条业务库脚本; v1.6.1 加 vacuum.table_freeze_age; v1.7.1 加 6 条 adhoc.* 业务库条目
+    assert names == sorted(routing.BUSINESS_DB_SCRIPTS) and len(names) == 53
     by = {r[0]: r for r in rows}
     assert by["procinfo.source_adm"][1] == sc.SKIP and "不适用" in by["procinfo.source_adm"][2]
     assert "procinfo.source_adm" not in runner.calls and "proctune.source_adm" not in runner.calls
@@ -155,7 +155,9 @@ def test_m_trial_runs_all_business_scripts_readonly(sc):
     summary = sc.trial_summary(rows, replace(CONN, compat="M"))
     assert summary[0].mark == sc.FAIL and "health.partitions" in summary[0].detail
     report = sc.render_report(summary, rows)
-    assert "## 业务库脚本试跑(47 条)" in report and sc.TRIAL_OBJECT in report
+    assert "## 业务库脚本试跑(53 条)" in report and sc.TRIAL_OBJECT in report
+    adhoc = [r for r in rows if r[0].startswith("adhoc.")]
+    assert len(adhoc) == 6 and all(r[1] == sc.OK for r in adhoc), "宽口径业务库条目导入了就照样试跑(安全参数 limit=1)"
 
 
 class _DeliveredRegistry:

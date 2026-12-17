@@ -69,6 +69,7 @@ def render(manifest, package: str, root: pathlib.Path, source: Dict[str, str], v
         # 用到时才以 HTTP 400 冒出来;装完先自检,一次查清、并写明找谁
         L += ["**装完先自检**:登录任一实例后运行 `python3 $GSDB_SKILLS_DIR/gaussdb-login/scripts/selfcheck.py --session <句柄>`"
               "(或在对话里说「做一次部署自检」)。它核对技能包版本、`GSDB_SKILLS_DIR`、知识库目录、白名单是否导全、白名单切库标注、"
+              "白名单取数(清单带不带 SQL 正文、可执行与不予执行的条目数、宽口径条目包导入情况)、"
               "是否切到了业务库、关键脚本能否执行(含执行账号权限)、数据库监控开关,逐项给出结论和「找谁」;某一项查不了只标这一项,其余照常查完。登录表格里的「技能包」一行"
               "显示正在运行的版本,与本包版本对不上说明新包没装进技能目录。", ""]
     if (root / "common" / "compat.py").is_file() and "gaussdb-login" in pkg["skills"]:
@@ -118,6 +119,19 @@ def _env(manifest, package: str) -> List[str]:
     return ["## 4. 环境变量", ""] + _table(("变量", "必填", "说明"), rows) + [""]
 
 
+def _adhoc_note(root: pathlib.Path, deltas: List[str]) -> List[str]:
+    """宽口径条目(v1.7.1,scripts/registry/adhoc/):白名单通用取数技能按需调用,可选导入。包里没有就不写。"""
+    names = sorted("adhoc." + p.stem for p in (root / "scripts" / "registry" / "adhoc").glob("*.yaml"))
+    if not names:
+        return []
+    dml = {d: (root / "whitelist" / d).read_text(encoding="utf-8") for d in deltas}
+    owner = [d for d in deltas if "'%s'" % names[0] in dml[d]]
+    where = "在 `%s` 里新增" % owner[0] if owner else "在全量里"
+    return ["其中宽口径只读条目 %d 条(`adhoc.*`,每条是一张系统视图 + 行数上限,由白名单取数技能 gaussdb-whitelist 按需调用,"
+            "取回后在本地筛选汇总),%s:**可选导入**,可以只导其中一部分;不导入不影响诊断技能与白名单申请,"
+            "部署自检的「宽口径条目包」一项会点名没导的几条。" % (len(names), where), ""]
+
+
 def _whitelist(root: pathlib.Path, diff: Optional[Dict[str, List[str]]]) -> List[str]:
     dml = (root / "whitelist" / "scripts.sql").read_text(encoding="utf-8")
     total = len(re.findall(r"^INSERT INTO", dml, re.M))
@@ -130,6 +144,7 @@ def _whitelist(root: pathlib.Path, diff: Optional[Dict[str, List[str]]]) -> List
         n = len(re.findall(r"^INSERT INTO", api.read_text(encoding="utf-8"), re.M))
         L += ["管控 API 登记 `whitelist/scripts-api.sql` 共 %d 条(script_type = API,全部只读查询):现场 GRMP 支持管控 API 转发后整份导入一次。"
               "没导时技能照常工作,库外数据一项标「本环境未开通」,不影响库内取证。" % n, ""]
+    L += _adhoc_note(root, deltas)
     if diff is None:
         L += ["相对上一次交付:首次交付。", ""]
     else:

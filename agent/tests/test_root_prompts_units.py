@@ -121,10 +121,19 @@ SYSTEM_SQL = re.compile(r"(?i)\bselect\b[^。；\n`]{0,160}?\bfrom\s+" + _SYSOBJ
 PROMPT_DOCS = PROMPTS + sorted(_ROOT.glob("skills/gaussdb-*/references/*.md"))
 
 
+# v1.7.1 白名单取数技能:交给 search / propose 的 SQL 草稿(<<'SQL' / <<'JSON' 输入块)是工具输入,用来在白名单里匹配条目、
+# 或经申请检查后进「建议加入白名单的 SQL」区块(红线「不写系统 SQL」的例外),不是让模型写进回答正文的语句
+_TOOL_INPUT = re.compile(r"<<'(SQL|JSON)'\n.*?\n\1$", re.M | re.S)
+_TOOL_INPUT_DOCS = ("skills/gaussdb-whitelist/SKILL.md",)
+
+
 @pytest.mark.parametrize("path", sorted(set(PROMPT_DOCS)), ids=lambda p: str(p.relative_to(_ROOT)))
 def test_prompts_carry_no_system_sql(path):
     """2026-11-04:回答里不出现内核自己的 SQL 与查数据字典的 SQL —— 提示词里写了,模型就会照抄。处置写要做的事。"""
-    hits = [l.strip()[:80] for l in path.read_text(encoding="utf-8").splitlines() if SYSTEM_SQL.search(l)]
+    text = path.read_text(encoding="utf-8")
+    if str(path.relative_to(_ROOT)) in _TOOL_INPUT_DOCS:
+        text = _TOOL_INPUT.sub(lambda m: "<<'%s'\n(工具输入)\n%s" % (m[1], m[1]), text)
+    hits = [l.strip()[:80] for l in text.splitlines() if SYSTEM_SQL.search(l)]
     assert not hits, "提示词里有系统 SQL:%s" % hits[:3]
 
 

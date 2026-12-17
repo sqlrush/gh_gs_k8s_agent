@@ -84,7 +84,7 @@ function nativeResponse(raw, response) {
 
 // 每次请求都附上的提醒（证据门退回后、首诊缺证时都在）。带上本轮台账的 record 命令与首诊回执给的提交命令原文
 // （v1.6.1：压缩后模型不必再查用法；技能读数由 record 记进台账、拿到编号再提交，不靠模型转述数字）。
-const RECORD_HINT = "技能实测用 record 记进台账再提交（record 自己执行技能，读数记入台账并编号，判断里引用这些编号）："
+const RECORD_HINT = "技能实测用 record 记进台账再提交（record 自己执行技能，读数记入台账并编号，判断里引用这些编号；白名单取数 gaussdb-whitelist run 同样用 record 记）："
 
 export function submissionReminder(pending) {
   const head = (pending.ledger ? "" : "先登录并用原问题运行首诊。") +

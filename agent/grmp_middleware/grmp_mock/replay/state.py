@@ -19,6 +19,7 @@ from . import noise, world
 from .model import actors as actors_mod
 from .model import catalog as catalog_mod
 from .model import aggregates, dropped_scans, history, job_body, load, pools, relay, tablestats
+from .model import wl_world
 from .model.activity import Activity, holds_or_runs
 from .model.instance import InstanceModel
 from .model.locks import LockGraph, rows_for
@@ -49,7 +50,8 @@ class WorldModel:
         self.table_stats = tablestats.build(doc, self.catalog)
         self.identity = ident_mod.build(doc)
         self.instances = {i.name: InstanceModel(doc, i.name) for i in doc.instances}
-        self.activity = Activity(self.apps, self.actors, self.workload, self.sql_text)
+        # whitelist.inject_text(v1.7.1):会话视图上夹带文字,各个「某时刻的会话」接口都经这一层(model/wl_world.py)
+        self.activity = wl_world.with_injection(Activity(self.apps, self.actors, self.workload, self.sql_text), doc)
         self.time_shares = aggregates.split_shares(doc)
         self._kinds = {s.id: (s.kind, tuple(s.tables)) for s in self.workload.sqls}
         self._graph_cache: "collections.OrderedDict[Tuple[str, float], LockGraph]" = collections.OrderedDict()
@@ -308,7 +310,8 @@ class State:
                 "blks_read": self.db_cum("blks_read", db, tt), "blks_hit": self.db_cum("blks_hit", db, tt),
                 "tup_returned": tsum("seq_tup_read") + tsum("idx_tup_fetch") * 1.04, "tup_fetched": tsum("idx_tup_fetch"),
                 "tup_inserted": tsum("n_tup_ins"), "tup_updated": tsum("n_tup_upd"), "tup_deleted": tsum("n_tup_del"),
-                "conflicts": self.im.conflicts.value(tt) if db == self.model.catalog.default_db and self.is_standby else 0.0,
+                # 恢复冲突:pg_stat_database_conflicts 各分项之和(model/wl_world.py;没写分项时即 counters.conflicts_per_h)
+                "conflicts": wl_world.conflicts_total(self.model, self.inst.name, db, tt, self.stats_reset, self.is_standby),
                 "temp_files": self.im.temp_files.value(tt) if business else 0.0,
                 "temp_bytes": self.im.temp_files.value(tt) * self.im.temp_bytes_per_file if business else 0.0,
                 "deadlocks": self.im.deadlocks.value(tt) if business else 0.0,

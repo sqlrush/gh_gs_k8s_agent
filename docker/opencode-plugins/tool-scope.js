@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process"
 import { resolve } from "node:path"
 import { DiagnosisTurns } from "./diagnosis-turn.js"
+import { wlExitText, wlSuspect } from "./wl-exit.js"
 
 const GUARD = "/opt/agent/toolscope.py"
 const PYTHON = "/usr/local/bin/python3"
@@ -165,7 +166,12 @@ export const GsdbToolScope = async ({ client, directory }) => {
     },
     "experimental.text.complete": async (input, output) => {
       const answer = await turns.answer(input)
-      if (answer) output.text = answer
+      const text = answer || output.text
+      // 回答出口(v1.7.1):白名单条目正文不得复述、申请编号须已登记;本轮有首诊台账时按台账核对。
+      // 诊断轮写好的最终回答(含截止收尾)一律过一遍:申请区块按台账原文还原,漏掉的由代码补上
+      const written = await turns.writtenLedger(input)
+      output.text = written || wlSuspect(text) ?
+        wlExitText(text, written || await turns.ledgerFile(input), {append: Boolean(written)}) : text
     },
     "tool.execute.before": async (input, { args }) => {
       const { tool, sessionID } = input

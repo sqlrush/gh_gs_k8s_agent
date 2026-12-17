@@ -25,6 +25,25 @@ sys.modules[_spec.name] = sc
 _spec.loader.exec_module(sc)
 sys.path.remove(str(_SCRIPTS))
 
+import types  # noqa: E402
+
+import pytest  # noqa: E402
+
+import common.wl  # noqa: E402
+
+# 白名单取数三项(v1.7.1)的统计来自 common/wl/doctor,有单独的单测(test_wl_integ_selfcheck_units.py);
+# 这里的假中间件只模拟脚本清单,统一给一份「清单带正文、条目都能执行」的统计,本文件只看原有各项。
+_WL_HEALTHY = {"total": 1, "by_type": {"SQL": 1}, "with_body": True, "runnable": 1, "not_runnable": {},
+               "origin": {"ours": 1, "adhoc": 0, "site": 0}}
+
+
+@pytest.fixture(autouse=True)
+def _healthy_whitelist_stats(monkeypatch):
+    fake = types.ModuleType("common.wl.doctor")
+    fake.summarize = lambda runner: dict(_WL_HEALTHY)
+    monkeypatch.setitem(sys.modules, "common.wl.doctor", fake)
+    monkeypatch.setattr(common.wl, "doctor", fake, raising=False)
+
 CONN = Connection(name="10-0-0-9-appdb", type="gaussdb", host="127.0.0.1", port=8769, database="appdb",
                   user="grmp", driver="grmp", data_ip="10.0.0.9", app="api", route_db="appdb",
                   compat="A")          # v1.5.1:导完本版增量后登录探针取得到兼容模式(取不到时自检报「！」)
@@ -258,8 +277,12 @@ def test_used_names_is_the_same_in_the_deployed_layout_and_equals_the_delivery(t
     shutil.copytree(_ROOT / "common", tmp_path / "common", ignore=ignore)
     reg = Registry()
     sql = (_ROOT.parent / "docs" / "delivery" / "scripts.sql").read_text(encoding="utf-8")
-    delivered = {n for n in reg.names() if re.search(r"%s" % re.escape(n), sql)}
+    # 宽口径条目(v1.7.1,dynamic: true)随交付 DML 一起给、但没有技能按全名调用:可选导入,不算「本版用到的」
+    from grmp_middleware.grmp_register import dynamic_scripts
+    dynamic = set(dynamic_scripts(reg.root))
+    delivered = {n for n in reg.names() if re.search(r"%s" % re.escape(n), sql)} - dynamic
     assert sc.used_names(reg, tmp_path) == sc.used_names(reg) == delivered
+    assert not dynamic & sc.used_names(reg), "技能代码里不该出现宽口径条目的全名"
 
 
 

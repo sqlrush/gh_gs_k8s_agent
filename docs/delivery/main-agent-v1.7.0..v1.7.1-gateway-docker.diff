@@ -1,0 +1,425 @@
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index 738ef5a..f13cc45 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -101,3 +101,3 @@ RUN rm -rf /opt/agent/config/opencode/skills/gaussdb-kb-import \
+            /opt/agent/config/opencode/skills/gaussdb-inspect \
+-    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "21"
++    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "22"
+ USER agent
+@@ -108,3 +108,3 @@ LABEL org.opencontainers.image.title="gaussdb-agent-runtime" \
+       org.opencontainers.image.source="https://github.com/sqlrush/gh_agent_k8s" \
+-      org.opencontainers.image.description="opencode + 20 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
++      org.opencontainers.image.description="opencode + 21 diagnostic skills + gaussdb-kb (query); kb/ mounted read-only"
+ 
+@@ -148,3 +148,3 @@ COPY --from=base /opt/agent/config/opencode/skills/gaussdb-inspect/ /opt/agent/c
+ RUN test -f /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py \
+-    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "22"
++    && test "$(ls -d /opt/agent/config/opencode/skills/gaussdb-* | wc -l)" = "23"
+ # 巡检的根提示词:只有一个不反问的 inspector,替换 runtime 那份(仓库里缺这个文件时构建直接失败)
+diff --git a/docker/opencode-plugins/denial-digest.js b/docker/opencode-plugins/denial-digest.js
+index 4920201..db64318 100644
+--- a/docker/opencode-plugins/denial-digest.js
++++ b/docker/opencode-plugins/denial-digest.js
+@@ -4,3 +4,3 @@
+ const NATIVE_DENIAL = "The user has specified a rule which prevents you from using this specific tool call"
+-export const DENIAL_HINT = "工具权限拒绝：该命令不在只读白名单内。请改用技能脚本入口或白名单内的只读命令，不要重试同一写法。"
++export const DENIAL_HINT = "工具权限拒绝：该命令不在只读白名单内。请改用技能脚本入口或白名单内的只读命令，一次只发一条命令（输入块结束标记后不再接命令），不要重试同一写法。"
+ 
+diff --git a/docker/opencode-plugins/diagnosis-turn.js b/docker/opencode-plugins/diagnosis-turn.js
+index 8b29943..6f7cd65 100644
+--- a/docker/opencode-plugins/diagnosis-turn.js
++++ b/docker/opencode-plugins/diagnosis-turn.js
+@@ -122,2 +122,10 @@ function verifiedResult(result, call) {
+ 
++// 这份台账(编号或文件)是不是本轮做过首诊的:最近一次首诊的那份,或本轮别的实例首诊的那份
++export function roundLedger(pending, target) {
++  if (!pending?.ledger || !target) return false
++  if (target === pending.file || target === pending.ledger) return true
++  const ledgers = pending.ledgers || {}
++  return Object.hasOwn(ledgers, target) || Object.values(ledgers).includes(target)
++}
++
+ function questionParts(parts = []) {
+@@ -268,3 +276,3 @@ export class DiagnosisTurns {
+     const pending = await this.required(input)
+-    if (pending?.require && (!pending.ledger || (target !== pending.file && target !== pending.ledger))) {
++    if (pending?.require && !roundLedger(pending, target)) {
+       throw new Error(LEDGER_REQUIRED[kind] || LEDGER_REQUIRED["diagnose-render"])
+@@ -375,3 +383,3 @@ export class DiagnosisTurns {
+     }
+-    if (prev?.require && call.kind !== "diagnose-triage" && (!prev.ledger || prev.ledger !== final.ledger)) {
++    if (prev?.require && call.kind !== "diagnose-triage" && !roundLedger(prev, final.ledger)) {
+       result.output = "此次提交的台账与本轮首诊不匹配。请使用本次首诊返回的台账提交。"
+@@ -384,3 +392,5 @@ export class DiagnosisTurns {
+     if (final.sections && !question.length) throw new Error("无法关联本次写作素材与原用户问题")
+-    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent })
++    // 记下这次提交的那份台账(一题多实例时不一定是最后一次首诊的那份):出口按它核对申请区块
++    const file = prev?.ledgers?.[final.ledger] || prev?.file
++    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent, file })
+   }
+@@ -395,4 +405,6 @@ export class DiagnosisTurns {
+     const same = prev?.ledger === final.ledger
++    // 本轮做过首诊的台账都记下(v1.7.1:一题问到两个实例时各自首诊,record / render 用哪一份都认)
++    const ledgers = {...(prev?.ledgers || {}), ...(final.file && final.ledger ? {[final.ledger]: final.file} : {})}
+     s.pending.set(turn.user, {...turn, deadline, pack, require, direct: final.direct, ledger: final.ledger,
+-      file: final.file || prev?.file, compound, submit: final.submit || (same ? prev?.submit : undefined),
++      file: final.file || prev?.file, ledgers, compound, submit: final.submit || (same ? prev?.submit : undefined),
+       record: final.record || (same ? prev?.record : undefined)})
+@@ -406,2 +418,13 @@ export class DiagnosisTurns {
+ 
++  // 本轮首诊台账文件(回答出口核对白名单申请编号用);不是诊断轮时为 undefined
++  async ledgerFile({ sessionID, messageID, callID }) {
++    return (await this.final({sessionID, messageID, callID}, true))?.file
++  }
++
++  // 这段文字是诊断轮按写作素材写好的最终回答(含截止收尾时模型写的那份)时,给出本轮台账文件(出口补齐漏掉的申请区块);否则 undefined
++  async writtenLedger({ sessionID, messageID, callID }) {
++    const state = await this.final({sessionID, messageID, callID})
++    return state?.sections || state?.written ? state.file : undefined
++  }
++
+   async turn({ sessionID, messageID, callID }) {
+@@ -470,3 +493,4 @@ export class DiagnosisTurns {
+       s.pending.delete(pending.user)
+-      s.closed.set(pending.user, { answer: result.text, agent: pending.agent })
++      // 截止收尾的正文也是模型按素材写的:记下台账,回答出口照样补齐 / 还原申请区块(v1.7.1)
++      s.closed.set(pending.user, { answer: result.text, agent: pending.agent, file: pending.file, written: true })
+     }
+diff --git a/docker/opencode-plugins/tool-scope.js b/docker/opencode-plugins/tool-scope.js
+index 3d35ef9..a271b79 100644
+--- a/docker/opencode-plugins/tool-scope.js
++++ b/docker/opencode-plugins/tool-scope.js
+@@ -4,2 +4,3 @@ import { resolve } from "node:path"
+ import { DiagnosisTurns } from "./diagnosis-turn.js"
++import { wlExitText, wlSuspect } from "./wl-exit.js"
+ 
+@@ -167,3 +168,8 @@ export const GsdbToolScope = async ({ client, directory }) => {
+       const answer = await turns.answer(input)
+-      if (answer) output.text = answer
++      const text = answer || output.text
++      // 回答出口(v1.7.1):白名单条目正文不得复述、申请编号须已登记;本轮有首诊台账时按台账核对。
++      // 诊断轮写好的最终回答(含截止收尾)一律过一遍:申请区块按台账原文还原,漏掉的由代码补上
++      const written = await turns.writtenLedger(input)
++      output.text = written || wlSuspect(text) ?
++        wlExitText(text, written || await turns.ledgerFile(input), {append: Boolean(written)}) : text
+     },
+diff --git a/docker/opencode-plugins/wl-exit.js b/docker/opencode-plugins/wl-exit.js
+new file mode 100644
+index 0000000..c59f7f0
+--- /dev/null
++++ b/docker/opencode-plugins/wl-exit.js
+@@ -0,0 +1,36 @@
++// 回答出口检查(v1.7.1):白名单条目的正文不得复述;「建议加入白名单的 SQL」区块的申请编号必须登记过。
++// 规则与清理在技能公共代码 common/evidence/wl_answer.py(与证据门同一份申请记录):这里只在可能命中时起一次 Python,
++// 把正文从标准输入交过去,命中就换成它清理后的正文(复述的那段换成一句说明、编号没登记的申请区块删去)。
++// 检查本身跑不成(超时、输出不是 JSON)时原样放行并记一行日志:出口检查不能让整条回答发不出去。
++// 诊断轮写好的最终回答(append):不论像不像 SQL 都查一遍,台账里有、回答里漏掉的申请区块由代码原样补在末尾。
++import { execFileSync } from "node:child_process"
++
++const PYTHON = "/usr/local/bin/python3"
++const CHECK = "/opt/agent/config/opencode/skills/common/evidence/wl_answer.py"
++const TIMEOUT_MS = 8000
++const MAX_CHARS = 200_000
++// 有申请标题,或有一段像 SQL 的文字(select … from)才查;其余回答不起进程
++const SUSPECT = /建议加入白名单的\s*SQL|\bselect\b[\s\S]{1,2000}?\bfrom\b/iu
++const LEDGER = /^\/[a-zA-Z0-9_.:/-]+\.json$/u
++
++export function wlSuspect(text) {
++  return typeof text === "string" && text.length <= MAX_CHARS && SUSPECT.test(text)
++}
++
++export function wlExitText(text, ledgerFile, {run = execFileSync, python = PYTHON, script = CHECK, append = false} = {}) {
++  const ledger = typeof ledgerFile === "string" && LEDGER.test(ledgerFile) && !ledgerFile.split("/").includes("..")
++  const written = append && ledger && typeof text === "string" && text.length <= MAX_CHARS
++  if (!written && !wlSuspect(text)) return text
++  const args = ["-I", script, ...(ledger ? ["--ledger", ledgerFile] : []), ...(written ? ["--append-missing"] : [])]
++  try {
++    const out = run(python, args, { input: text, encoding: "utf8", timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"] })
++    const result = JSON.parse(String(out).trim().split("\n").at(-1))
++    if (result?.ok === false && typeof result.text === "string" && result.text.trim()) {
++      console.warn("gsdb-wl-exit " + (Array.isArray(result.problems) ? result.problems.join("；") : "已清理"))
++      return result.text
++    }
++  } catch (error) {
++    console.warn("gsdb-wl-exit 检查没跑成:" + String(error?.message || error).slice(0, 200))
++  }
++  return text
++}
+diff --git a/docker/opencode-plugins/writing-response.js b/docker/opencode-plugins/writing-response.js
+index 600c67b..749a9fd 100644
+--- a/docker/opencode-plugins/writing-response.js
++++ b/docker/opencode-plugins/writing-response.js
+@@ -86,3 +86,3 @@ function nativeResponse(raw, response) {
+ // （v1.6.1：压缩后模型不必再查用法；技能读数由 record 记进台账、拿到编号再提交，不靠模型转述数字）。
+-const RECORD_HINT = "技能实测用 record 记进台账再提交（record 自己执行技能，读数记入台账并编号，判断里引用这些编号）："
++const RECORD_HINT = "技能实测用 record 记进台账再提交（record 自己执行技能，读数记入台账并编号，判断里引用这些编号；白名单取数 gaussdb-whitelist run 同样用 record 记）："
+ 
+diff --git a/docker/podctl.py b/docker/podctl.py
+index d5fb097..b16af13 100644
+--- a/docker/podctl.py
++++ b/docker/podctl.py
+@@ -236,2 +236,41 @@ _HEREDOC_HEADER_DENY = toolscope._HEREDOC_HEADER_DENY
+ 
++# 白名单取数与申请(v1.7.1)的七个开关:平台经 ConfigMap agent-config(envFrom)注入容器环境,opencode 与它起的技能子进程
++# (含 diagnose.py record 起的)原样继承,鲲鹏 / Fuyao 沙箱经网关按 GSDB_ 前缀下发 —— 不写进镜像、不落进配置文件,
++# 改开关只需改 ConfigMap 并重建 Pod。读法只在技能公共代码 common/wl/settings.py 一处;这里只做两件事:
++# 启动时把写错的取值打进 Pod 日志(技能按默认值走),以及开关关掉时不让模型加载这个技能(执行入口另由 toolscope 拦)。
++WL_SWITCHES = ("GSDB_WL_MODE", "GSDB_WL_BUDGET", "GSDB_WL_MAX_ROWS", "GSDB_WL_PROPOSAL_DISPLAY",
++               "GSDB_WL_PROPOSAL_DML", "GSDB_WL_DOUBTFUL", "GSDB_WL_INSPECT")
++
++
++def _wl_view(env: Mapping[str, str]):
++    """按容器角色读白名单开关:巡检角色按巡检口径(GSDB_WL_INSPECT)。读不到 common/wl/settings.py 时返回 None。"""
++    if agent_role(env) == inspectrole.ROLE:
++        env = dict(env, INSPECT_HOME=(env.get("INSPECT_HOME") or "").strip() or inspectrole.ROLE)
++    return toolscope.wl_settings(env)
++
++
++def wl_switches(env: Mapping[str, str]) -> Dict[str, str]:
++    """环境里实际设了的白名单开关(新字典,只含七个键;没设的不出现,技能按默认值)。"""
++    return {k: str(env[k]) for k in WL_SWITCHES if k in env}
++
++
++def wl_warnings(env: Mapping[str, str]) -> List[str]:
++    view = _wl_view(env)
++    return list(view.warnings) if view is not None else []
++
++
++def wl_skill_enabled(env: Mapping[str, str]) -> bool:
++    """白名单技能在本角色、本开关下还能不能用来取数或申请(GSDB_WL_MODE=off、巡检 GSDB_WL_INSPECT=off 时不能)。"""
++    if agent_role(env) == ROLE_KB_IMPORT:
++        return True                                  # 导入镜像不装这个技能,权限照旧
++    view = _wl_view(env)
++    return view is not None and any(view.allowed(sub) for sub in ("search", "propose"))
++
++
++def _with_wl_skill_rule(perm: dict, env: Mapping[str, str]) -> dict:
++    if wl_skill_enabled(env):
++        return perm
++    return dict(perm, skill=dict(perm["skill"], **{toolscope.WL_SKILL: "deny"}))
++
++
+ def opencode_permissions(env: Mapping[str, str]) -> dict:
+@@ -239,5 +278,5 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
+     if role == inspectrole.ROLE:
+-        return inspectrole.permission(toolscope.permissions(env, writable=False, worker=None))
++        return _with_wl_skill_rule(inspectrole.permission(toolscope.permissions(env, writable=False, worker=None)), env)
+     worker = SUBAGENT_WORKER_NAME if role == ROLE_RUNTIME and fanout_enabled(env) else None
+-    return toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker)
++    return _with_wl_skill_rule(toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker), env)
+ 
+@@ -583,2 +622,4 @@ def main(argv: Optional[List[str]] = None) -> int:
+                            json.dumps(render_opencode_config(os.environ), ensure_ascii=False, indent=2) + "\n")
++            for warning in wl_warnings(os.environ):          # 开关写错不拦启动:技能按默认值走,日志里点名
++                print("白名单开关: %s" % warning, file=sys.stderr)
+         elif a.cmd == "render-gdaa-config":
+diff --git a/docker/tests/test_inspect_role_units.py b/docker/tests/test_inspect_role_units.py
+index 1b988e3..2434695 100644
+--- a/docker/tests/test_inspect_role_units.py
++++ b/docker/tests/test_inspect_role_units.py
+@@ -47,3 +47,5 @@ def test_the_inspector_never_asks_never_delegates_never_writes():
+     assert perm["bash"] == runtime["bash"], "命令白名单与诊断相同(gs_ctl 之类本来就不在里面)"
+-    assert perm["skill"] == runtime["skill"]
++    # 白名单取数(v1.7.1)巡检默认不启用(GSDB_WL_INSPECT=off):不加载这个技能,其余技能与诊断相同
++    assert perm["skill"] == dict(runtime["skill"], **{"gaussdb-whitelist": "deny"})
++    assert "gaussdb-whitelist" not in runtime["skill"]
+ 
+@@ -166,5 +168,6 @@ def test_the_runtime_image_has_no_inspect_entry_skill():
+     _parent, body = _stage("runtime")
+-    assert "skills/gaussdb-inspect" in body and '= "21"' in body
++    # v1.7.1 起多一个白名单取数技能 gaussdb-whitelist:runtime 22 个、巡检 23 个
++    assert "skills/gaussdb-inspect" in body and '= "22"' in body
+     _parent, inspect = _stage("inspect")
+-    assert '= "22"' in inspect
++    assert '= "23"' in inspect
+ 
+diff --git a/docker/toolscope.py b/docker/toolscope.py
+index 784d1e1..edc6648 100755
+--- a/docker/toolscope.py
++++ b/docker/toolscope.py
+@@ -4,2 +4,3 @@ from __future__ import annotations
+ 
++import importlib.util
+ import os
+@@ -37,2 +38,11 @@ DIAGNOSE_ENTRY = "gaussdb-diagnose/scripts/diagnose.py"
+ SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
++# 白名单取数(v1.7.1):开关的读法只在技能公共代码 common/wl/settings.py 一处(按文件单独加载这一个模块,只用标准库,
++# 不导入技能公共包)。巡检环境(AGENT_ROLE=inspect 或有 INSPECT_HOME)按 GSDB_WL_INSPECT 放行:off 全拒,propose 只放行
++# propose / doctor;诊断环境由技能自己按 GSDB_WL_MODE 判。经 diagnose.py / inspect.py record 转交的 run 同样拦。
++WL_SKILL = "gaussdb-whitelist"
++WL_ENTRY = WL_SKILL + "/scripts/whitelist.py"
++WL_SETTINGS = ("common", "wl", "settings.py")
++WL_SUBCOMMANDS = ("search", "show", "run", "propose", "proposals", "doctor")    # 与 common/wl/settings.SUBCOMMANDS 一致
++_RECORD_HOSTS = ("diagnose.py", "inspect.py")      # 能用 record 转交技能的入口(主诊;巡检经 inspect.py 转交)
++_WL_REPO_SETTINGS = Path(__file__).resolve().parents[1] / "agent" / Path(*WL_SETTINGS)
+ 
+@@ -147,2 +157,51 @@ class ScopeError(ValueError):
+ 
++# 白名单取数(v1.7.1)里只放文字的参数:申请的四项说明、SQL、本地 SQL、参数值。不按路径核对(里面常有 /,
++# 例如「连接串/口令」、除法);--ledger 仍按台账路径核对
++_WL_TEXT_FLAGS = ("--need", "--sql", "--purpose", "--gap", "--decides", "--impact", "--param", "--local-sql")
++
++
++def _is_symlink(base, value) -> bool:
++    """工作区里同名的软链接也按路径核对。值不可能是文件名时(某一段超过文件名长度上限等)文件系统会报错:不算路径。
++    v1.7.1 实测:申请的说明文字(中文 100 字以上)直接拿去 is_symlink,报 File name too long,整条命令被当成意外拒掉。"""
++    try:
++        return (base / value).is_symlink()
++    except (OSError, ValueError):
++        return False
++
++
++def _join_continuations(command: str) -> str:
++    """输入块之前的续行(行尾反斜杠 + 换行)按 shell 的规矩接成一行;输入块正文不动。"""
++    head, newline, rest = command.partition("\n")
++    while newline and head.endswith("\\") and not head.endswith("\\\\"):
++        nxt, newline, rest = rest.partition("\n")
++        head = head[:-1] + nxt
++    return head + newline + rest
++
++
++def inspect_env(env) -> bool:
++    return (env.get("AGENT_ROLE") or "").strip() == ROLE_INSPECT or bool((env.get("INSPECT_HOME") or "").strip())
++
++
++def wl_settings(env):
++    """按 common/wl/settings.py 读白名单开关;镜像与源码树都读不到时返回 None(调用方按不放行处理)。"""
++    for path in (IMAGE_SKILLS / Path(*WL_SETTINGS), _WL_REPO_SETTINGS):
++        if path.is_file():
++            spec = importlib.util.spec_from_file_location("gsdb_wl_settings", path)
++            module = importlib.util.module_from_spec(spec)
++            sys.modules[spec.name] = module          # dataclass 按模块名找注解所在的模块
++            spec.loader.exec_module(module)
++            return module.load(env)
++    return None
++
++
++def whitelist_refusal(env, subcommand: str) -> str:
++    """巡检环境里白名单技能的某个子命令放不放行:放行返回空串,否则返回原因。诊断环境一律空串(技能自己判)。"""
++    if not inspect_env(env):
++        return ""
++    settings = wl_settings(dict(env, INSPECT_HOME=(env.get("INSPECT_HOME") or "").strip() or "inspect"))
++    if settings is None:
++        return "巡检环境未启用白名单取数"
++    return settings.refusal(subcommand) or ""
++
++
+ def skills_dir(env):
+@@ -277,2 +336,3 @@ class Scope:
+         last = ""
++        text_flags = _WL_TEXT_FLAGS if (script == IMAGE_SKILLS / WL_ENTRY or WL_SKILL in args) else ()
+         for arg in args:
+@@ -284,3 +344,5 @@ class Scope:
+             filearg = (value.startswith(("/", "./", "../", "$", "~")) or "/" in value and not any(c.isspace() for c in value)
+-                       or value and not value.startswith("-") and (self.workdir / value).is_symlink())
++                       or value and not value.startswith("-") and _is_symlink(self.workdir, value))
++            if filearg and (option if sep else last) in text_flags:
++                filearg = False                     # 白名单取数的说明文字、SQL、参数值不是路径(v1.7.1)
+             if filearg:
+@@ -296,2 +358,14 @@ class Scope:
+ 
++    def whitelist_gate(self, script, args):
++        """巡检环境按 GSDB_WL_INSPECT 拦白名单技能:直接调用看子命令;经 record 转交的只会是 run。"""
++        if script == IMAGE_SKILLS / WL_ENTRY:
++            sub = next((a for a in args if a in WL_SUBCOMMANDS), "")
++        elif script.name in _RECORD_HOSTS and "record" in args and (WL_SKILL in args or "whitelist" in args):
++            sub = "run"
++        else:
++            return
++        reason = whitelist_refusal(self.env, sub)
++        if reason:
++            raise ScopeError(reason)
++
+     def command(self, words):
+@@ -300,2 +374,3 @@ class Scope:
+             script = self.skill(args[0])
++            self.whitelist_gate(script, args[1:])
+             return ["/usr/local/bin/python3", "-E", "-s", str(script), *self.skill_args(script, args[1:])]
+@@ -358,4 +433,4 @@ class Scope:
+             raise ScopeError("命令过长")
+-        # 仅接受技能的单个字面 heredoc；正文中的 SQL 与 JSON 从不重新分词或展开。
+-        first, newline, body = command.partition("\n")
++        # 仅接受技能的单个字面 heredoc；正文中的 SQL 与 JSON 从不重新分词或展开。行尾反斜杠续行先接成一行(v1.7.1)
++        first, newline, body = _join_continuations(command).partition("\n")
+         simple = re.search(r"\s+<<(SQL|JSON|EOF)\s*$", first)
+@@ -507,2 +582,5 @@ _REWRITE_HINTS = (
+ _DEFAULT_HINT = "<只读命令或技能入口> 2>&1 | head -n 50"
++# 诊断环境(v1.7.1):想绕开技能自己取数被拒时,指一条正路 —— 技能取不到的数据先在白名单里找只读条目,没有再申请
++_WL_HINT_KEYS = ("命令未授权", "只允许预置技能入口")
++_WL_HINT = "；技能取不到、又会改变结论的数据，加载 gaussdb-whitelist 在白名单里找只读条目（search → run），白名单也没有就 propose 提交申请"
+ # 巡检角色(v1.7.0):写判断时被拒(先写文件、输入块写走样、跨行),改写示例直接给 render 的输入块写法 ——
+@@ -518,3 +596,6 @@ def rewrite_hint(reason: str, role: str = "") -> str:
+         return _INSPECT_HINT
+-    return next((hint for keys, hint in _REWRITE_HINTS if any(k in reason for k in keys)), _DEFAULT_HINT)
++    hint = next((hint for keys, hint in _REWRITE_HINTS if any(k in reason for k in keys)), _DEFAULT_HINT)
++    if role in ("", "runtime") and any(k in reason for k in _WL_HINT_KEYS):
++        return hint + _WL_HINT
++    return hint
+ 
+diff --git a/k8s/base/configmap-agent.yaml b/k8s/base/configmap-agent.yaml
+index 6bb6dcc..739bc5d 100644
+--- a/k8s/base/configmap-agent.yaml
++++ b/k8s/base/configmap-agent.yaml
+@@ -36,2 +36,21 @@ data:
+   GRMP_INSTANCE_ALIASES: ""
++  # 白名单取数与 SQL 申请(v1.7.1):技能取不到、又会改变结论的数据,先在 GRMP 白名单里找只读条目执行,
++  # 白名单也没有时在回答末尾附「建议加入白名单的 SQL」与登记语句。改这些键只需改 ConfigMap 并重建 Pod,不用换镜像。
++  # 填错的取值按默认处理,部署自检(selfcheck.py)会点名。
++  #   GSDB_WL_MODE:off(与 1.7.0 相同,只用诊断技能)/ search(只检索)/ run(检索 + 执行)/ full(再加申请)
++  #   GSDB_WL_BUDGET:每个问题的「检索,执行,申请」次数上限
++  #   GSDB_WL_MAX_ROWS:一次取数进入本地再加工的行数上限(超出截断,并在输出里写明)
++  #   GSDB_WL_PROPOSAL_DISPLAY:answer = 申请的 SQL 写进回答;ledger = 回答只写编号与用途,SQL 只进申请清单
++  #   GSDB_WL_PROPOSAL_DML:answer = 登记语句写进回答;ledger = 只进申请清单,由运维用 whitelist.py proposals --export dml 导出
++  #   GSDB_WL_DOUBTFUL:只读判定「有疑问」的条目(如调用了不认识的函数)deny = 不执行 / allow = 执行
++  #   GSDB_WL_INSPECT:巡检环境 off = 不启用(默认)/ propose = 只允许提交申请与自检,不在巡检中执行白名单取数
++  GSDB_WL_MODE: full
++  GSDB_WL_BUDGET: "3,4,2"
++  GSDB_WL_MAX_ROWS: "2000"
++  GSDB_WL_PROPOSAL_DISPLAY: answer
++  GSDB_WL_PROPOSAL_DML: answer
++  GSDB_WL_DOUBTFUL: deny
++  GSDB_WL_INSPECT: "off"
++  # 申请生成的登记语句里 create_user / last_modify_user 填的工号(按本行白名单申请的流转方式定);空 = 写占位 <工号>
++  GSDB_WL_USER_ID: ""
+   MODEL_BASE_URL: http://llm.example.internal/v1
+diff --git a/k8s/base/inspect.yaml b/k8s/base/inspect.yaml
+index fe76143..6190ab6 100644
+--- a/k8s/base/inspect.yaml
++++ b/k8s/base/inspect.yaml
+@@ -50,3 +50,3 @@ spec:
+         - name: check-nas
+-          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
++          image: gaussdb-agent-inspect:agent-v1.7.1-oc1.18.27
+           imagePullPolicy: IfNotPresent
+@@ -71,3 +71,3 @@ spec:
+         - name: inspect
+-          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
++          image: gaussdb-agent-inspect:agent-v1.7.1-oc1.18.27
+           imagePullPolicy: IfNotPresent
+@@ -105,3 +105,3 @@ spec:
+         - name: credproxy
+-          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
++          image: gaussdb-agent-inspect:agent-v1.7.1-oc1.18.27
+           imagePullPolicy: IfNotPresent
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index 8a5e48e..192edff 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -14,2 +14,16 @@ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.7.1
++    mixed_with: [agent-v1.7.0, agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端与池子管家 / 槽位 / 同步代码都没改(协议不变);会话文件格式不变,台账新键 wl_proposals 旧版按键读取、忽略
++    required: []                  # 新开关 GSDB_WL_* 都有默认值(agent-config);巡检默认不启用
++    steps: [rebuild_kb_import]    # 导入镜像里的根提示词红线块与公共代码(证据门、中间件调用)随本版更新
++    whitelist: [scripts-delta-20261216.sql]   # 新增 20、更新 0,共 183 条;管控 API 登记仍 104 条
++    notes:
++      - "白名单导 scripts-delta-20261216.sql(新增 20 条宽口径只读条目 adhoc.*、更新 0 条,共 183 条;本行可以只导其中一部分,不导不影响技能取数与 SQL 申请,只是白名单通用取数能命中的条目少);拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
++      - "新增白名单取数与 SQL 申请(诊断):技能取不到会影响结论的数据时,先在 GRMP 白名单里找能覆盖的条目、按编号执行(只执行经只读判定的条目,参数按登记类型校验,结果可在本机再筛选汇总);白名单也没有时在回答末尾给出「建议加入白名单的 SQL」与登记语句,申请记进报告目录 sql-proposals/"
++      - "新配置项都在 agent-config、都有默认值:GSDB_WL_MODE(full)、GSDB_WL_BUDGET(3,4,2)、GSDB_WL_MAX_ROWS(2000)、GSDB_WL_PROPOSAL_DISPLAY(answer)、GSDB_WL_PROPOSAL_DML(answer)、GSDB_WL_DOUBTFUL(deny)、GSDB_WL_INSPECT(off);升级时保留集群现值、只补新键;改了重建用户 Pod 才生效"
++      - "部署后在诊断环境跑一次 whitelist.py doctor(或部署自检):看查命令清单接口是否返回 SQL 正文、可执行与不予执行的条目数;不返回正文时白名单通用取数只用我方登记的条目"
++      - "安全红线改写:白名单通用取数纳入「只通过诊断技能脚本取数」;「建议加入白名单的 SQL」区块里经检查的只读 SQL 不算「回答里写系统 SQL」;白名单条目正文属于内置 SQL、不得复述。根提示词与各技能说明同步刷新"
++      - "巡检默认不启用白名单取数(GSDB_WL_INSPECT=off),行为与 v1.7.0 相同"
++      - "回滚到 v1.7.0:镜像与模板换回即可;白名单多出的条目不影响旧版本;报告目录里的申请台账保留不动"
++      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-7-1 / gsdb-import-v1-7-1"
+   - version: agent-v1.7.0

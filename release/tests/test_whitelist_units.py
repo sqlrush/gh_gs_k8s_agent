@@ -24,7 +24,7 @@ def _insert(name, body, params='[]', scene="AGENT"):
             "NULL, 'ALL', uuid());\n" % (COLS, name, body.replace("'", "''"), params, scene))
 
 
-def test_the_shipped_full_dml_parses_to_163_scripts():
+def test_the_shipped_full_dml_parses_to_183_scripts():
     scripts = wl.parse_dml((DELIVERY / "scripts.sql").read_text(encoding="utf-8"))
     # v1.4.13:新增 2、8 条两段 SQL 的脚本不再交付;v1.5.2 新增 sqltune.plan_yaml(133);
     # v1.5.5(2026-12-01)删 lockwait.asp_pairs / asp_sessions / asp_status 三条(生产环境禁止查询 ASP 内存视图),
@@ -33,7 +33,8 @@ def test_the_shipped_full_dml_parses_to_163_scripts():
     # v1.6.0(2026-12-04)新增 20 条只读白名单(16 postgres + 4 appbusiness,155);
     # v1.6.1(2026-12-08)新增 4 条(3 postgres + 1 appbusiness,159);
     # v1.7.0(2026-12-11)新增 4 条(都是 postgres,163);管控 API 登记在另一份 scripts-api.sql,不在这里
-    assert len(scripts) == 163
+    # v1.7.1(2026-12-16)新增 20 条宽口径只读条目 adhoc.*(14 postgres + 6 appbusiness,183;可选导入)
+    assert len(scripts) == 183
     assert not [n for n in scripts if n.startswith("lockwait.asp_")]
     assert all(re.match(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$", n) for n in scripts)
     # 业务库类的脚本参数最前面是路由参数 dbName(行方写法 String,2026-11-11):核对时一并比,能看出行方导没导本版增量
@@ -133,3 +134,25 @@ def test_a_csv_without_the_expected_header_says_how_to_export():
 def test_json_round_trip_for_release_yaml():
     exp = _expected()
     assert wl.from_json(wl.to_json(exp)) == exp
+
+
+def test_optional_adhoc_entries_are_listed_separately_but_checked_when_imported():
+    """v1.7.1 宽口径条目可选导入:没导的不算未登记、不让核对失败;导了的照常比正文与参数。"""
+    exp = wl.parse_dml(_insert("health.one", "SELECT 1;\n") + _insert("adhoc.activity", "SELECT 2;\n")
+                       + _insert("adhoc.locks", "SELECT 3;\n"))
+    one, act, locks = exp["health.one"], exp["adhoc.activity"], exp["adhoc.locks"]
+    rep = wl.compare(exp, [wl.Registered(one.name, one.md5, one.params, True)])
+    assert rep.passed and rep.optional_missing == ["adhoc.activity", "adhoc.locks"] and rep.required == 1
+    assert rep.counts()[wl.OPTIONAL] == 2 and rep.counts()[wl.MISSING] == 0
+    bad = wl.compare(exp, [wl.Registered(one.name, one.md5, one.params, True),
+                           wl.Registered(act.name, "0" * 32, act.params, True)])
+    assert not bad.passed and [(f.name, f.status) for f in bad.problems] == [("adhoc.activity", wl.CONTENT)]
+    assert bad.optional_missing == ["adhoc.locks"]
+    deltas = [{"file": "scripts-delta-20261216.sql", "added": {"adhoc.activity": "x", "adhoc.locks": "y"}, "changed": {}}]
+    note = wl.optional_note(rep.optional_missing, deltas)
+    assert note.startswith("可选条目未导入 2 条(adhoc.activity、adhoc.locks") and "可按需导入 scripts-delta-20261216.sql" in note
+    assert wl.optional_note([], deltas) == ""
+    assert wl.suggest(deltas, [], []) == ([], ""), "只缺可选条目时没有要导的增量"
+    missing = wl.Finding("health.two", wl.MISSING)
+    both = [{"file": "d1.sql", "added": {"health.two": "z"}, "changed": {}}] + deltas
+    assert wl.suggest(both, [missing], []) == (["d1.sql"], ""), "只新增可选条目的增量不列进必须导完的清单"

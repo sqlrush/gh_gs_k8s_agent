@@ -1,0 +1,9 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):两阶段提交中已准备、尚未提交或回滚的事务(正常为 0 行;
+# 长时间挂着的会挡住清理与事务号回收)。不设上限参数。在 postgres 库执行。
+name: adhoc.prepared_xacts
+description: 已准备未完成的两阶段事务(pg_prepared_xacts 全部列),按准备时刻升序
+dynamic: true
+sql: |
+  SELECT transaction, gid, prepared, owner, database
+    FROM pg_prepared_xacts
+   ORDER BY prepared

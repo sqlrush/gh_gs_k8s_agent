@@ -69,6 +69,28 @@ def referenced_scripts(agent: pathlib.Path, skills) -> List[str]:
 
 
 API_SUBDIR = "api"          # 管控 API 登记在 scripts/registry/api/<产品>/ 下(v1.7.0),与 SQL 脚本定义分开放
+def _regyaml():
+    """同目录的 regyaml(只用标准库的 YAML 解析器),按文件载入:不经 sys.path,与 checks.py 的做法一致。"""
+    here = pathlib.Path(__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location("delivery_regyaml_%d" % abs(hash(str(here))), here / "regyaml.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+DYNAMIC_KEY = "dynamic"     # 宽口径条目(v1.7.1,registry/adhoc/):白名单通用取数技能按编号动态调用,代码里没有全名
+
+
+def dynamic_scripts(agent: pathlib.Path, skills) -> List[str]:
+    """标了 dynamic: true 的脚本(宽口径条目包):本包带了白名单通用取数技能就随包带上。只用标准库解析(regyaml)。"""
+    if "gaussdb-whitelist" not in skills:
+        return []
+    regyaml = _regyaml()
+    out = []
+    for f in sorted((agent / "scripts" / "registry").glob("*/*.yaml")):
+        if f.parent.name != API_SUBDIR and regyaml.load(f).get(DYNAMIC_KEY) is True:
+            out.append("%s.%s" % (f.parent.name, f.stem))
+    return out
 
 
 def api_registry_files(agent: pathlib.Path) -> List[pathlib.Path]:
@@ -92,7 +114,8 @@ def select(manifest, package: str, repo: pathlib.Path) -> List[Pair]:
         for p in _skill_files(agent, skill, manifest.SKILL_EXCLUDE_DIRS):
             pairs.append((p, "skills/%s/%s" % (skill, p.relative_to(base).as_posix())))
     if pkg["whitelist"]:
-        for name in referenced_scripts(agent, pkg["skills"]):
+        names = referenced_scripts(agent, pkg["skills"])
+        for name in names + [n for n in dynamic_scripts(agent, pkg["skills"]) if n not in names]:
             ns, short = name.split(".", 1)
             pairs.append((agent / "scripts" / "registry" / ns / (short + ".yaml"), "scripts/registry/%s/%s.yaml" % (ns, short)))
         reg = agent / "scripts" / "registry"

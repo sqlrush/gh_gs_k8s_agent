@@ -34,6 +34,25 @@ data:
   # 实例别名:用户说「核心库」时智能体能直接登录,不用反问是哪个库。每项 `别名=实例IP/库名  # 说明`,
   # 换行或分号分隔;login --list 只给模型看别名、库名与说明(不显示 IP)。写错的项不影响 Pod 启动,会在 --list 里提示。
   GRMP_INSTANCE_ALIASES: ""
+  # 白名单取数与 SQL 申请(v1.7.1):技能取不到、又会改变结论的数据,先在 GRMP 白名单里找只读条目执行,
+  # 白名单也没有时在回答末尾附「建议加入白名单的 SQL」与登记语句。改这些键只需改 ConfigMap 并重建 Pod,不用换镜像。
+  # 填错的取值按默认处理,部署自检(selfcheck.py)会点名。
+  #   GSDB_WL_MODE:off(与 1.7.0 相同,只用诊断技能)/ search(只检索)/ run(检索 + 执行)/ full(再加申请)
+  #   GSDB_WL_BUDGET:每个问题的「检索,执行,申请」次数上限
+  #   GSDB_WL_MAX_ROWS:一次取数进入本地再加工的行数上限(超出截断,并在输出里写明)
+  #   GSDB_WL_PROPOSAL_DISPLAY:answer = 申请的 SQL 写进回答;ledger = 回答只写编号与用途,SQL 只进申请清单
+  #   GSDB_WL_PROPOSAL_DML:answer = 登记语句写进回答;ledger = 只进申请清单,由运维用 whitelist.py proposals --export dml 导出
+  #   GSDB_WL_DOUBTFUL:只读判定「有疑问」的条目(如调用了不认识的函数)deny = 不执行 / allow = 执行
+  #   GSDB_WL_INSPECT:巡检环境 off = 不启用(默认)/ propose = 只允许提交申请与自检,不在巡检中执行白名单取数
+  GSDB_WL_MODE: full
+  GSDB_WL_BUDGET: "3,4,2"
+  GSDB_WL_MAX_ROWS: "2000"
+  GSDB_WL_PROPOSAL_DISPLAY: answer
+  GSDB_WL_PROPOSAL_DML: answer
+  GSDB_WL_DOUBTFUL: deny
+  GSDB_WL_INSPECT: "off"
+  # 申请生成的登记语句里 create_user / last_modify_user 填的工号(按本行白名单申请的流转方式定);空 = 写占位 <工号>
+  GSDB_WL_USER_ID: ""
   MODEL_BASE_URL: http://llm.example.internal/v1
   MODEL_ID: qwen3-32b
   MODEL_PROVIDER_NAME: model-service

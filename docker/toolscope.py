@@ -2,6 +2,7 @@
 """模型工具的文件作用域。shell 只运行受信技能和受限只读命令；参数从不作为 shell 程序执行。"""
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -35,6 +36,15 @@ DIAGNOSE_ENTRY = "gaussdb-diagnose/scripts/diagnose.py"
 # 根提示词里写环境变量(由 shell 展开),opencode 按命令原文匹配规则,变量写法与固定路径均限定到技能脚本目录。
 # 运行时通过 BASH_ENV 锁定上述路径变量为只读。
 SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
+# 白名单取数(v1.7.1):开关的读法只在技能公共代码 common/wl/settings.py 一处(按文件单独加载这一个模块,只用标准库,
+# 不导入技能公共包)。巡检环境(AGENT_ROLE=inspect 或有 INSPECT_HOME)按 GSDB_WL_INSPECT 放行:off 全拒,propose 只放行
+# propose / doctor;诊断环境由技能自己按 GSDB_WL_MODE 判。经 diagnose.py / inspect.py record 转交的 run 同样拦。
+WL_SKILL = "gaussdb-whitelist"
+WL_ENTRY = WL_SKILL + "/scripts/whitelist.py"
+WL_SETTINGS = ("common", "wl", "settings.py")
+WL_SUBCOMMANDS = ("search", "show", "run", "propose", "proposals", "doctor")    # 与 common/wl/settings.SUBCOMMANDS 一致
+_RECORD_HOSTS = ("diagnose.py", "inspect.py")      # 能用 record 转交技能的入口(主诊;巡检经 inspect.py 转交)
+_WL_REPO_SETTINGS = Path(__file__).resolve().parents[1] / "agent" / Path(*WL_SETTINGS)
 
 
 _PY = ("python3", "python")
@@ -143,6 +153,55 @@ def bash_permissions(skills: str) -> dict:
 
 class ScopeError(ValueError):
     pass
+
+
+# 白名单取数(v1.7.1)里只放文字的参数:申请的四项说明、SQL、本地 SQL、参数值。不按路径核对(里面常有 /,
+# 例如「连接串/口令」、除法);--ledger 仍按台账路径核对
+_WL_TEXT_FLAGS = ("--need", "--sql", "--purpose", "--gap", "--decides", "--impact", "--param", "--local-sql")
+
+
+def _is_symlink(base, value) -> bool:
+    """工作区里同名的软链接也按路径核对。值不可能是文件名时(某一段超过文件名长度上限等)文件系统会报错:不算路径。
+    v1.7.1 实测:申请的说明文字(中文 100 字以上)直接拿去 is_symlink,报 File name too long,整条命令被当成意外拒掉。"""
+    try:
+        return (base / value).is_symlink()
+    except (OSError, ValueError):
+        return False
+
+
+def _join_continuations(command: str) -> str:
+    """输入块之前的续行(行尾反斜杠 + 换行)按 shell 的规矩接成一行;输入块正文不动。"""
+    head, newline, rest = command.partition("\n")
+    while newline and head.endswith("\\") and not head.endswith("\\\\"):
+        nxt, newline, rest = rest.partition("\n")
+        head = head[:-1] + nxt
+    return head + newline + rest
+
+
+def inspect_env(env) -> bool:
+    return (env.get("AGENT_ROLE") or "").strip() == ROLE_INSPECT or bool((env.get("INSPECT_HOME") or "").strip())
+
+
+def wl_settings(env):
+    """按 common/wl/settings.py 读白名单开关;镜像与源码树都读不到时返回 None(调用方按不放行处理)。"""
+    for path in (IMAGE_SKILLS / Path(*WL_SETTINGS), _WL_REPO_SETTINGS):
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("gsdb_wl_settings", path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module          # dataclass 按模块名找注解所在的模块
+            spec.loader.exec_module(module)
+            return module.load(env)
+    return None
+
+
+def whitelist_refusal(env, subcommand: str) -> str:
+    """巡检环境里白名单技能的某个子命令放不放行:放行返回空串,否则返回原因。诊断环境一律空串(技能自己判)。"""
+    if not inspect_env(env):
+        return ""
+    settings = wl_settings(dict(env, INSPECT_HOME=(env.get("INSPECT_HOME") or "").strip() or "inspect"))
+    if settings is None:
+        return "巡检环境未启用白名单取数"
+    return settings.refusal(subcommand) or ""
 
 
 def skills_dir(env):
@@ -275,6 +334,7 @@ class Scope:
     def skill_args(self, script, args):
         checked = []
         last = ""
+        text_flags = _WL_TEXT_FLAGS if (script == IMAGE_SKILLS / WL_ENTRY or WL_SKILL in args) else ()
         for arg in args:
             if arg == "environ":
                 raise ScopeError("进程环境不在工具作用域内")
@@ -282,7 +342,9 @@ class Scope:
             value = val if sep else arg
             # SQL/JSON 正文通过引号或标准输入传递。路径参数保留工作区内的相对写法。
             filearg = (value.startswith(("/", "./", "../", "$", "~")) or "/" in value and not any(c.isspace() for c in value)
-                       or value and not value.startswith("-") and (self.workdir / value).is_symlink())
+                       or value and not value.startswith("-") and _is_symlink(self.workdir, value))
+            if filearg and (option if sep else last) in text_flags:
+                filearg = False                     # 白名单取数的说明文字、SQL、参数值不是路径(v1.7.1)
             if filearg:
                 flag = option if sep else last
                 evidence = "evidence" if flag == "--ledger" else ""
@@ -294,10 +356,23 @@ class Scope:
             last = arg
         return checked
 
+    def whitelist_gate(self, script, args):
+        """巡检环境按 GSDB_WL_INSPECT 拦白名单技能:直接调用看子命令;经 record 转交的只会是 run。"""
+        if script == IMAGE_SKILLS / WL_ENTRY:
+            sub = next((a for a in args if a in WL_SUBCOMMANDS), "")
+        elif script.name in _RECORD_HOSTS and "record" in args and (WL_SKILL in args or "whitelist" in args):
+            sub = "run"
+        else:
+            return
+        reason = whitelist_refusal(self.env, sub)
+        if reason:
+            raise ScopeError(reason)
+
     def command(self, words):
         name, args = words[0], words[1:]
         if name in ("python3", "python") and args:
             script = self.skill(args[0])
+            self.whitelist_gate(script, args[1:])
             return ["/usr/local/bin/python3", "-E", "-s", str(script), *self.skill_args(script, args[1:])]
         if name in ("true", "pwd", "free") and not args:
             return [name]
@@ -356,8 +431,8 @@ class Scope:
     def shell(self, command, *, classify=False):
         if len(command.encode()) > 65000:
             raise ScopeError("命令过长")
-        # 仅接受技能的单个字面 heredoc；正文中的 SQL 与 JSON 从不重新分词或展开。
-        first, newline, body = command.partition("\n")
+        # 仅接受技能的单个字面 heredoc；正文中的 SQL 与 JSON 从不重新分词或展开。行尾反斜杠续行先接成一行(v1.7.1)
+        first, newline, body = _join_continuations(command).partition("\n")
         simple = re.search(r"\s+<<(SQL|JSON|EOF)\s*$", first)
         if simple and not re.search(r"[\x24`\\<>]", body):
             first = first[:simple.start()] + " <<'" + simple[1] + "'"
@@ -505,6 +580,9 @@ _REWRITE_HINTS = (
      "<技能入口> 2>&1 | grep -n <关键字> | head -n 50（只读命令：cat、grep、head、tail、ls、wc、cut、sort、uniq）"),
 )
 _DEFAULT_HINT = "<只读命令或技能入口> 2>&1 | head -n 50"
+# 诊断环境(v1.7.1):想绕开技能自己取数被拒时,指一条正路 —— 技能取不到的数据先在白名单里找只读条目,没有再申请
+_WL_HINT_KEYS = ("命令未授权", "只允许预置技能入口")
+_WL_HINT = "；技能取不到、又会改变结论的数据，加载 gaussdb-whitelist 在白名单里找只读条目（search → run），白名单也没有就 propose 提交申请"
 # 巡检角色(v1.7.0):写判断时被拒(先写文件、输入块写走样、跨行),改写示例直接给 render 的输入块写法 ——
 # 判断只能经输入块交给 inspect.py,不能先写文件;check 输出末尾有预填好的提交块。只换提示,权限一点不放宽
 _INSPECT_KEYS = ("输入块", "重定向", "跨行输入")
@@ -516,7 +594,10 @@ _INSPECT_HINT = ('python3 "$GSDB_SKILLS_DIR/gaussdb-inspect/scripts/inspect.py" 
 def rewrite_hint(reason: str, role: str = "") -> str:
     if role == ROLE_INSPECT and any(k in reason for k in _INSPECT_KEYS):
         return _INSPECT_HINT
-    return next((hint for keys, hint in _REWRITE_HINTS if any(k in reason for k in keys)), _DEFAULT_HINT)
+    hint = next((hint for keys, hint in _REWRITE_HINTS if any(k in reason for k in keys)), _DEFAULT_HINT)
+    if role in ("", "runtime") and any(k in reason for k in _WL_HINT_KEYS):
+        return hint + _WL_HINT
+    return hint
 
 
 def refusal(reason: str, role: str = "") -> str:

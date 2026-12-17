@@ -194,6 +194,88 @@ added:
     - 归档进度与「归档跟不上、日志被强制回收」告警
     - GS_GLOBAL_ARCHIVE_STATUS（node_name、restart_lsn、archive_node、current_xlog_location）、gs_pitr_get_warning_for_xlog_force_recycle()、pg_xlog_location_diff()、now()
     - 健康检查的备份与恢复能力项：每个分片的归档位置、实际在归档的节点、当前日志位置、落后字节数，以及是否已有日志因归档槽不推进被强制回收（输出 1/0）。前提是开启了归档并在主 DN 上查询，技能只在 archive_mode = on 时调用，查询报错时降级并写明原因。在 postgres 库执行。只读
+  # v1.7.1 宽口径只读条目(registry/adhoc/,dynamic: true):白名单取数技能 gaussdb-whitelist 在诊断技能没覆盖、
+  # 又会改变结论时按需调用,取回后在本地筛选、分组、排序。可选导入:不导入不影响诊断技能与白名单申请。
+  adhoc.activity:
+    - 会话明细全量（宽口径条目，按需调用，可选导入）
+    - pg_stat_activity（全部列）
+    - 诊断技能没覆盖的会话问法（按应用、账号、状态、客户端端口、事务开始时刻等任意组合）由白名单取数技能取回全量后在本地筛选汇总；按会话开始时间升序，取前 limit 行（技能限制在 1000 以内）。在 postgres 库执行。只读
+  adhoc.locks:
+    - 锁明细全量（宽口径条目，按需调用，可选导入）
+    - pg_locks（全部列）
+    - 未授予（等待中）的锁排在前面，取前 limit 行；技能在本地按对象、锁模式、会话汇总，回答阻塞链技能没覆盖的问法。在 postgres 库执行。只读
+  adhoc.thread_wait:
+    - 线程等待状态全量（宽口径条目，按需调用，可选导入）
+    - pg_thread_wait_status（全部列）
+    - 有等待的线程排在前面，取前 limit 行；技能在本地按等待状态、等待事件、锁对象汇总。在 postgres 库执行。只读
+  adhoc.replication:
+    - 复制连接全量（宽口径条目，按需调用，可选导入）
+    - pg_stat_replication（全部列）
+    - 每个备库一行：发送、写入、刷盘、回放位置与同步状态，技能在本地比较各备库的落后情况。在 postgres 库执行。只读
+  adhoc.repl_slots:
+    - 复制槽全量（宽口径条目，按需调用，可选导入）
+    - pg_replication_slots（全部列）
+    - 每个复制槽一行：类型、是否在用、保留的日志位置与事务号，技能在本地找不活跃、拖住日志回收的槽。在 postgres 库执行。只读
+  adhoc.db_conflicts:
+    - 各库恢复冲突计数（宽口径条目，按需调用，可选导入）
+    - pg_stat_database_conflicts（全部列：表空间、锁、快照、缓冲区钉住、死锁）
+    - 备库上的查询因与日志回放冲突被取消的累计次数，每库一行，用来区分快照冲突与锁冲突。在 postgres 库执行。只读
+  adhoc.database:
+    - 各库累计统计（宽口径条目，按需调用，可选导入）
+    - pg_stat_database（全部列）
+    - 每库一行：提交、回滚、块读取与命中、行读写、临时文件、死锁与冲突计数，技能在本地按库比较。在 postgres 库执行。只读
+  adhoc.bgwriter:
+    - 检查点与后台写累计统计（宽口径条目，按需调用，可选导入）
+    - pg_stat_bgwriter（全部列）
+    - 一行：定时与请求触发的检查点次数、检查点写盘与同步耗时、后台写与后端直接写的块数。在 postgres 库执行。只读
+  adhoc.settings:
+    - 全部参数（宽口径条目，按需调用，可选导入）
+    - pg_settings（全部列）
+    - 每个参数一行：现值、单位、类别、生效方式、来源、取值范围、默认值，技能在本地按名字或类别筛选。在 postgres 库执行。只读
+  adhoc.prepared_xacts:
+    - 已准备未完成的两阶段事务（宽口径条目，按需调用，可选导入）
+    - pg_prepared_xacts（全部列）
+    - 按准备时刻升序列出悬挂的两阶段事务（事务号、全局标识、准备时刻、账号、库），用来核对是否拖住事务号回收。在 postgres 库执行。只读
+  adhoc.user_tables:
+    - 本库用户表访问与清理统计全量（宽口径条目，按需调用，可选导入）
+    - pg_stat_user_tables（全部列）
+    - 按活元组数降序，取前 limit 行：扫描次数、增删改行数、活死元组、最近清理与分析时间，技能在本地按表筛选汇总。切到业务库执行（appbusiness，带 dbName）。只读
+  adhoc.user_indexes:
+    - 本库用户索引扫描统计全量（宽口径条目，按需调用，可选导入）
+    - pg_stat_user_indexes（全部列）
+    - 按模式、表、索引名排序，取前 limit 行：索引扫描次数与读取、取回行数，技能在本地找从未使用或很少使用的索引。切到业务库执行（appbusiness，带 dbName）。只读
+  adhoc.statio_tables:
+    - 本库用户表块读取与缓存命中累计（宽口径条目，按需调用，可选导入）
+    - pg_statio_user_tables（全部列）
+    - 按表的磁盘读块数降序，取前 limit 行：表、索引、TOAST 的读盘块数与缓存命中块数，技能在本地算命中率。切到业务库执行（appbusiness，带 dbName）。只读
+  adhoc.xact_tables:
+    - 当前事务内的表级访问计数（宽口径条目，按需调用，可选导入）
+    - pg_stat_xact_user_tables（全部列）
+    - 只含执行这条语句的事务内的访问计数（单条执行时通常全为 0），累计值看 adhoc.user_tables。切到业务库执行（appbusiness，带 dbName）。只读
+  adhoc.user_functions:
+    - 本库函数调用统计（宽口径条目，按需调用，可选导入）
+    - pg_stat_user_functions（全部列，耗时单位毫秒）
+    - 按总耗时降序，取前 limit 行：调用次数、总耗时与自身耗时；需要 track_functions 打开才有数据。切到业务库执行（appbusiness，带 dbName）。只读
+  adhoc.table_sizes:
+    - 本库用户表空间占用（宽口径条目，按需调用，可选导入）
+    - pg_class、pg_namespace，pg_total_relation_size()、pg_relation_size()、pg_indexes_size()
+    - 按总大小降序，取前 limit 行：总计、表、索引字节数与估算行数，技能在本地按模式或表名筛选。切到业务库执行（appbusiness，带 dbName）。只读
+  adhoc.session_memory:
+    - 各会话内存占用汇总（宽口径条目，按需调用，可选导入）
+    - gs_session_memory_detail（按会话汇总：总分配、空闲、已用字节与内存上下文个数）
+    - 按总分配降序，取前 limit 行，技能在本地与会话明细对照找内存大户。在 postgres 库执行。只读
+  adhoc.wlm_sessions:
+    - 资源管理下正在执行的作业（宽口径条目，按需调用，可选导入）
+    - gs_wlm_session_statistics（全部列：排队、耗时、内存、下盘、CPU、IO、告警、语句与计划）
+    - 取前 limit 行，技能在本地按内存、下盘、CPU 排序找资源大户；需要资源管理相关开关打开才有数据。在 postgres 库执行。只读
+  adhoc.asp_window:
+    - 时段内活跃会话采样明细（宽口径条目，按需调用，可选导入）
+    - gs_asp（全部列；只读落表样本，不读 ASP 内存视图）
+    - 带起止时刻（begin_time、end_time，技能限制窗口不超过 2 小时），按采样时刻升序取前 limit 行，技能在本地按语句、等待事件、应用汇总。在 postgres 库执行。只读
+  adhoc.stmt_history_window:
+    - 时段内语句执行历史明细（宽口径条目，按需调用，可选导入）
+    - dbe_perf.statement_history（除二进制 details 外全部列，耗时单位微秒）
+    - 带起止时刻（begin_time、end_time，技能限制窗口不超过 2 小时），按开始时刻升序取前 limit 行，技能在本地按语句、账号、应用汇总耗时与行数。在 postgres 库执行。只读
 
 changed:
   health.replication: >-

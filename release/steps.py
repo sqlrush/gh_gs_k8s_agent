@@ -359,17 +359,24 @@ def step_whitelist(ctx: Ctx) -> None:
         files, why = whitelist.suggest(deltas, rep.problems, got) if not rep.passed else ([], "")
         align = (whitelist.align_advice(rep.problems)
                  if files is None and (pkg.release or {}).get("whitelist", {}).get("align") else "")
-        ctx.share(whitelist={"expected": rep.expected, "counts": counts, "extra": rep.extra,
+        # 宽口径条目(v1.7.1)可选导入:没导的单列一句,不算未通过、不进「要导哪几份」的推断
+        optional = whitelist.optional_note(rep.optional_missing, deltas)
+        ctx.share(whitelist={"expected": rep.expected, "required": rep.required, "counts": counts, "extra": rep.extra,
                              "problems": [{"name": f.name, "status": f.status, "label": whitelist.LABELS[f.status],
                                            "detail": f.detail} for f in rep.problems],
+                             "optional_missing": rep.optional_missing, "optional_note": optional,
                              "suggest": files, "suggest_reason": why, "align": align,
                              "span_files": ctx.plan.get("whitelist_files") or []})
+        if optional:
+            ctx.log(optional, "w")
         if rep.passed:
-            ctx.sub(3, "done", "%d/%d" % (rep.expected, rep.expected))
-            ctx.log("核对通过:%d 条全部已登记且一致" % rep.expected, "g")
-            ctx.detail("%d/%d 核对通过" % (rep.expected, rep.expected))
+            ctx.sub(3, "done", "%d/%d" % (rep.required, rep.required))
+            ctx.log("核对通过:%d 条全部已登记且一致" % rep.required, "g")
+            ctx.detail("%d/%d 核对通过%s" % (rep.required, rep.required,
+                                            ";可选条目未导入 %d 条" % len(rep.optional_missing) if optional else ""))
             return
-        msg = "、".join("%s %d 条" % (whitelist.LABELS[k], v) for k, v in counts.items() if v and k != whitelist.OK)
+        msg = "、".join("%s %d 条" % (whitelist.LABELS[k], v) for k, v in counts.items()
+                       if v and k not in (whitelist.OK, whitelist.OPTIONAL))
         ctx.log("核对未通过:%s" % msg, "w")
         if files:
             ctx.log("按核对结果推断,白名单团队要从 %s 起按顺序导完:%s(一份都不能跳;已经导过的不要重导)"

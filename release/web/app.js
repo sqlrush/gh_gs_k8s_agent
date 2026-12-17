@@ -335,7 +335,8 @@ const MAIN = {
     const c = w.counts || {};
     const tile = (n, l, cls) => `<div class="tile ${cls || ""}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
     return `<div class="tiles">${tile(w.expected, "本版本应有")}${tile(c.ok || 0, "已登记且一致", "g")}${tile(c.missing || 0, "未登记", c.missing ? "r" : "")}${tile((c.content || 0) + (c.params || 0) + (c.duplicate || 0) + (c.invalid || 0), "内容 / 参数 / 重名 / 未生效", (c.content || c.params || c.duplicate || c.invalid) ? "r" : "")}</div>
-      ${(w.problems || []).length ? `<div class="gatebox err"><b>${w.problems.length} 条没有通过</b>:白名单由白名单团队手工执行;补登记后点「已补登记,重新核对」。${wlAdvice(w, m)}</div>` : `<div class="gatebox" style="border-color:#a7f3d0;background:#ecfdf5"><b class="ok">核对通过</b>:${w.expected} 条全部已登记且内容一致。</div>`}
+      ${(w.problems || []).length ? `<div class="gatebox err"><b>${w.problems.length} 条没有通过</b>:白名单由白名单团队手工执行;补登记后点「已补登记,重新核对」。${wlAdvice(w, m)}</div>` : `<div class="gatebox" style="border-color:#a7f3d0;background:#ecfdf5"><b class="ok">核对通过</b>:${w.required ?? w.expected} 条全部已登记且内容一致。</div>`}
+      ${w.optional_note ? `<p class="small muted">${esc(w.optional_note)}</p>` : ""}
       <table><tr><th>脚本</th><th>结果</th><th>说明</th></tr>${(w.problems || []).map((p) => `<tr class="bad"><td class="mono">${esc(p.name)}</td><td><span class="pill p-red">${esc(p.label)}</span></td><td class="small">${esc(p.detail)}</td></tr>`).join("") || '<tr><td colspan="3" class="muted">没有问题</td></tr>'}</table>
       ${(w.extra || []).length ? `<p class="small muted">中间件里另有 ${w.extra.length} 条本版本不需要的脚本(只列出,不算失败)。</p>` : ""}`;
   },

@@ -4,8 +4,11 @@
 行方只换了 skill 目录,安全审查 diff SKILL.md 看到红线整段消失(09-10 反馈)。银行要的是每个交付文件里看得见。
 所以正文只有一份,副本由本工具注入、由 tests/test_red_lines_units.py 保证逐字一致。
 
+注入清单按 skills/gaussdb-*/SKILL.md 自动纳入:v1.7.1 新增的 gaussdb-whitelist(主脚本 whitelist.py)不用另外登记,
+它的 SKILL.md 一落盘再跑一次本工具即可(tests/test_wl_integ_prompts_units.py 核对)。
+
 用法:
-    python3 tools/inject_red_lines.py            # 注入 / 刷新 19 个 SKILL.md 与 AGENTS.md
+    python3 tools/inject_red_lines.py            # 注入 / 刷新全部 SKILL.md 与三份根提示词
     python3 tools/inject_red_lines.py --check    # 只核对,不一致退出 1(单测与交付前用)
 """
 from __future__ import annotations

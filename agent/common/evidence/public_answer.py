@@ -7,6 +7,7 @@ from ..triage.knowledge import knowledge_guidance, manual_fallbacks, manual_para
 from ..triage.history import SOURCE as HISTORICAL_LOCK
 from .grounding import entries
 from .lock_scope import session_lock_total
+from .wl_proposals import answer_blocks as wl_answer_blocks
 from .renderer import (_format_kb_cite, _requested_plan_observation, change_review, environment_window, ledger_environment,
                        root_label)
 
@@ -185,4 +186,6 @@ def render_public_answer(submission):
     lines.extend(manual_paragraphs(manual))
     if judgment.status == "confirmed":
         lines.extend(_knowledge_paragraphs(submission))
-    return metric_text("\n\n".join(filter(None, (_setting(ledger), *lines))))
+    body = metric_text("\n\n".join(filter(None, (_setting(ledger), *lines))))
+    proposals = wl_answer_blocks(ledger)       # 白名单申请区块(v1.7.1)原样附在末尾,SQL 不经 metric_text
+    return "\n\n".join([body, *proposals]) if proposals else body

@@ -1,7 +1,8 @@
 """交付清单:测试仓库(本仓库)转成各个交付包时,**选哪些文件**——按清单选,不是按排除法。
 
 三个交付包,对应三个镜像:
-  diag      诊断技能包      runtime 镜像    17 个诊断技能 + gaussdb-kb(只读查询) + SQL 白名单与管控 API 登记
+  diag      诊断技能包      runtime 镜像    诊断技能(含 v1.7.1 白名单取数 gaussdb-whitelist) + gaussdb-kb(只读查询)
+                                            + SQL 白名单(含宽口径条目 registry/adhoc/)与管控 API 登记
   kbimport  知识库导入技能包 kb-import 镜像  gaussdb-kb-import + gaussdb-kb-init + gaussdb-kb
   inspect   巡检技能包      inspect 镜像    诊断包的全部内容 + gaussdb-inspect(巡检编排入口),根提示词换成巡检的(v1.7.0)
 
@@ -47,9 +48,11 @@ DIAG_SKILLS = (
     "gaussdb-lockwait", "gaussdb-login", "gaussdb-logparse", "gaussdb-memanalyze", "gaussdb-procinfo",
     "gaussdb-proctune", "gaussdb-slowsql", "gaussdb-sqlfetch", "gaussdb-sqlreview", "gaussdb-sqltune",
     "gaussdb-topproc", "gaussdb-topsql", "gaussdb-vacuum", "gaussdb-waitevent", "gaussdb-wdr",
+    "gaussdb-whitelist",      # v1.7.1 白名单通用取数与 SQL 申请
 )
 KBIMPORT_SKILLS = ("gaussdb-kb", "gaussdb-kb-import", "gaussdb-kb-init")
-# 巡检镜像建在 runtime 之上(docker/Dockerfile 的 inspect 段):诊断技能照带,多一个巡检编排入口
+# 巡检镜像建在 runtime 之上(docker/Dockerfile 的 inspect 段):诊断技能照带,多一个巡检编排入口。
+# gaussdb-whitelist 随包带,巡检默认不放行(GSDB_WL_INSPECT=off:不加载技能、执行入口拒绝;propose 时只许申请与自检)
 INSPECT_SKILLS = DIAG_SKILLS + ("gaussdb-inspect",)
 
 PACKAGES = {
@@ -137,6 +140,8 @@ COMMON = {
         "evidence/grounding_claims.py", "evidence/paramchange.py", "evidence/config_cause.py", "evidence/param_rollback.py",
         "evidence/config_attribution.py", "evidence/health_disposal.py", "evidence/status_material.py",
         "evidence/platform_action.py", "evidence/brief_prose.py",
+        # 白名单取数(v1.7.1):申请记进台账与证据门核对、回答出口检查;白名单索引、匹配、只读判定、申请等在 wl/
+        "evidence/wl_proposals.py", "evidence/wl_answer.py", "wl/*",
         # 首诊候选规则(v1.7.0):窗口对比里按天定时跑的语句不算新增;动态内存冲高时按会话内存认长语句;
         # 时段短于快照间隔时按分钟级序列找时段内的主导语句(已恢复的冲高)
         "triage/recurring.py", "triage/running_mem.py", "triage/window_sql.py",
@@ -242,6 +247,14 @@ ENV = {
     "GSDB_PLATFORM_ACCOUNTS": (("diag",), "否", "云平台运维账号(逗号分隔),它们执行的 SQL 不进业务 Top SQL / 慢 SQL;默认已含 rdsAdmin、rdsBackup、rdsMetric、rdsRepl、rdsProxy,这里填的是额外再加的"),
     "GSDB_FANOUT_MAX": (("diag",), "否", "主诊并行子代理分支数上限(默认 3, 0 表示关闭并行退回单支串行)"),
     "GSDB_TRIAGE_CONCURRENCY": (("diag",), "否", "首诊包内部并发采集线程数(默认 3, 范围 1-6;中间件限流时可调低)"),
+    "GSDB_WL_MODE": (("diag",), "否", "白名单取数模式(v1.7.1):off / search / run / full,默认 full;off 与 1.7.0 相同,只用诊断技能"),
+    "GSDB_WL_BUDGET": (("diag",), "否", "每个问题的白名单「检索,执行,申请」次数上限,默认 3,4,2"),
+    "GSDB_WL_MAX_ROWS": (("diag",), "否", "一次白名单取数进入本地再加工的行数上限,默认 2000(超出截断并写明)"),
+    "GSDB_WL_PROPOSAL_DISPLAY": (("diag",), "否", "申请的 SQL 写进回答(answer,默认)还是只进申请清单(ledger,回答只写编号与用途)"),
+    "GSDB_WL_PROPOSAL_DML": (("diag",), "否", "登记语句写进回答(answer,默认)还是只进申请清单(ledger,由 whitelist.py proposals --export dml 导出)"),
+    "GSDB_WL_DOUBTFUL": (("diag",), "否", "只读判定「有疑问」的白名单条目:deny(默认,不执行)/ allow"),
+    "GSDB_WL_INSPECT": (("diag",), "否", "巡检环境是否启用:off(默认,不启用)/ propose(只许提交申请与自检)"),
+    "GSDB_WL_USER_ID": (("diag",), "否", "申请生成的登记语句里填的工号;不设时写占位 <工号>"),
     "GRMP_API_CONCURRENCY": (("diag",), "否", "管控 API 同时在途的调用数(默认 2;中间件转发管控接口限流时可调低)(v1.7.0)"),
     "GSDB_RENDER_CALL": (("diag",), "运行时注入", "关联本次主诊工具调用与结论包。运行时为每次调用临时提供，普通命令行可省略"),
     "GSDB_ENV_QUESTION": (("diag",), "运行时注入", "变更追溯以本次问题核对可公开的实例名称"),

@@ -234,12 +234,51 @@ _SENSITIVE_PATH_DENY = toolscope._SENSITIVE_PATH_DENY
 _HEREDOC_HEADER_DENY = toolscope._HEREDOC_HEADER_DENY
 
 
+# 白名单取数与申请(v1.7.1)的七个开关:平台经 ConfigMap agent-config(envFrom)注入容器环境,opencode 与它起的技能子进程
+# (含 diagnose.py record 起的)原样继承,鲲鹏 / Fuyao 沙箱经网关按 GSDB_ 前缀下发 —— 不写进镜像、不落进配置文件,
+# 改开关只需改 ConfigMap 并重建 Pod。读法只在技能公共代码 common/wl/settings.py 一处;这里只做两件事:
+# 启动时把写错的取值打进 Pod 日志(技能按默认值走),以及开关关掉时不让模型加载这个技能(执行入口另由 toolscope 拦)。
+WL_SWITCHES = ("GSDB_WL_MODE", "GSDB_WL_BUDGET", "GSDB_WL_MAX_ROWS", "GSDB_WL_PROPOSAL_DISPLAY",
+               "GSDB_WL_PROPOSAL_DML", "GSDB_WL_DOUBTFUL", "GSDB_WL_INSPECT")
+
+
+def _wl_view(env: Mapping[str, str]):
+    """按容器角色读白名单开关:巡检角色按巡检口径(GSDB_WL_INSPECT)。读不到 common/wl/settings.py 时返回 None。"""
+    if agent_role(env) == inspectrole.ROLE:
+        env = dict(env, INSPECT_HOME=(env.get("INSPECT_HOME") or "").strip() or inspectrole.ROLE)
+    return toolscope.wl_settings(env)
+
+
+def wl_switches(env: Mapping[str, str]) -> Dict[str, str]:
+    """环境里实际设了的白名单开关(新字典,只含七个键;没设的不出现,技能按默认值)。"""
+    return {k: str(env[k]) for k in WL_SWITCHES if k in env}
+
+
+def wl_warnings(env: Mapping[str, str]) -> List[str]:
+    view = _wl_view(env)
+    return list(view.warnings) if view is not None else []
+
+
+def wl_skill_enabled(env: Mapping[str, str]) -> bool:
+    """白名单技能在本角色、本开关下还能不能用来取数或申请(GSDB_WL_MODE=off、巡检 GSDB_WL_INSPECT=off 时不能)。"""
+    if agent_role(env) == ROLE_KB_IMPORT:
+        return True                                  # 导入镜像不装这个技能,权限照旧
+    view = _wl_view(env)
+    return view is not None and any(view.allowed(sub) for sub in ("search", "propose"))
+
+
+def _with_wl_skill_rule(perm: dict, env: Mapping[str, str]) -> dict:
+    if wl_skill_enabled(env):
+        return perm
+    return dict(perm, skill=dict(perm["skill"], **{toolscope.WL_SKILL: "deny"}))
+
+
 def opencode_permissions(env: Mapping[str, str]) -> dict:
     role = agent_role(env)
     if role == inspectrole.ROLE:
-        return inspectrole.permission(toolscope.permissions(env, writable=False, worker=None))
+        return _with_wl_skill_rule(inspectrole.permission(toolscope.permissions(env, writable=False, worker=None)), env)
     worker = SUBAGENT_WORKER_NAME if role == ROLE_RUNTIME and fanout_enabled(env) else None
-    return toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker)
+    return _with_wl_skill_rule(toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker), env)
 
 
 def render_opencode_config(env: Mapping[str, str]) -> dict:
@@ -581,6 +620,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if a.cmd == "render-opencode-config":
             _write_private(pathlib.Path(a.out),
                            json.dumps(render_opencode_config(os.environ), ensure_ascii=False, indent=2) + "\n")
+            for warning in wl_warnings(os.environ):          # 开关写错不拦启动:技能按默认值走,日志里点名
+                print("白名单开关: %s" % warning, file=sys.stderr)
         elif a.cmd == "render-gdaa-config":
             _write_private(pathlib.Path(a.out), render_gdaa_config(os.environ))
         elif a.cmd == "owner-acquire":

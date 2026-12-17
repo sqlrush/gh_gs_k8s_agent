@@ -27,8 +27,11 @@ assemble, checks, deps, regyaml, supplement, transform = (
 MANIFEST = assemble.load_manifest(DELIVERY / "manifest.py")
 AGENT = ROOT / MANIFEST.SOURCE_ROOT
 
-# 测试里的 git 提交不依赖本机的全局配置
-GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+# 测试里的 git 提交不依赖本机的全局配置;定位仓库的变量(GIT_DIR 等)一律不带,只动 -C 给的临时仓库(见 conftest.py)
+_GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                      "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE")
+GIT_ENV = dict({k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_VARS},
+               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_NOSYSTEM="1")
 
 

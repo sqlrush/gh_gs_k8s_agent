@@ -6,6 +6,9 @@
 - 应有:交付给白名单团队的 docs/delivery/scripts.sql(全量 DML)。正文 = 字面量里 '' 还原成 ' 之后的原样(含末尾换行),
   与库里 script_content 逐字节相同,md5 口径与增量文件末尾的自检 SQL、gh_skill tools/delivery_delta.py 一致。
 - 已登记:grmp.script_config 里 scene='AGENT' 的行(只读账号直连,或白名单团队按 EXPORT_SQL 导出的 CSV)。
+- 可选条目(v1.7.1 宽口径只读条目 adhoc.*,registry/adhoc/ 的 YAML 标 dynamic: true):随全量交付、由白名单取数技能按需调用,
+  本行可以只导一部分或不导。没导的不判「未登记」、不阻断,单列「可选条目未导入 N 条」并说明在哪份增量里;
+  导了的照常核对正文与参数(导错了同样要改)。
 """
 from __future__ import annotations
 
@@ -22,8 +25,15 @@ EXPORT_SQL = ("SELECT script_name, md5(script_content) AS content_md5, parameter
               "  FROM grmp.script_config WHERE scene = 'AGENT' ORDER BY script_name;")
 
 OK, MISSING, CONTENT, PARAMS, DUPLICATE, INVALID = "ok", "missing", "content", "params", "duplicate", "invalid"
+OPTIONAL = "optional"
 LABELS = {OK: "已登记且一致", MISSING: "未登记", CONTENT: "正文不一致", PARAMS: "参数不一致", DUPLICATE: "重名",
-          INVALID: "未生效"}
+          INVALID: "未生效", OPTIONAL: "可选条目未导入"}
+# 可选条目的登记名前缀:交付全量 DML 里只有名字,没有 YAML 的 dynamic 标记;宽口径条目一律在 adhoc 命名空间(IMPL-SPEC 第 5 节)
+OPTIONAL_PREFIXES = ("adhoc.",)
+
+
+def is_optional(name: str) -> bool:
+    return str(name or "").startswith(OPTIONAL_PREFIXES)
 
 
 class WhitelistError(ValueError):
@@ -60,7 +70,17 @@ class Report:
 
     @property
     def problems(self) -> List[Finding]:
-        return [f for f in self.findings if f.status != OK]
+        return [f for f in self.findings if f.status not in (OK, OPTIONAL)]
+
+    @property
+    def optional_missing(self) -> List[str]:
+        """没导入的可选条目(不算失败,单列)。"""
+        return [f.name for f in self.findings if f.status == OPTIONAL]
+
+    @property
+    def required(self) -> int:
+        """本版本必须登记的条数:应有的减去没导入的可选条目(导入了的可选条目照常核对,算在里面)。"""
+        return self.expected - len(self.optional_missing)
 
     @property
     def passed(self) -> bool:
@@ -196,7 +216,7 @@ def compare(expected: Mapping[str, Script], registered: Iterable[Registered]) ->
     for name in sorted(expected):
         want, got = expected[name], by.get(name, [])
         if not got:
-            rep.findings.append(Finding(name, MISSING))
+            rep.findings.append(Finding(name, OPTIONAL if is_optional(name) else MISSING))
         elif len(got) > 1:
             rep.findings.append(Finding(name, DUPLICATE, "同名 %d 行:运行时只会用到其中一行" % len(got)))
         elif not got[0].valid:
@@ -317,7 +337,24 @@ def suggest(deltas: List[Mapping], findings: Iterable[Finding], registered: Iter
             starts.append(later(max(seen))[0])
     if not starts:
         return [], ""
-    return [d["file"] for d in deltas[min(starts):]], ""
+    # 只新增可选条目的增量(1.7.1 的宽口径条目包)跳过也无害(只有 INSERT 可选条目),不列进「必须按顺序导完」
+    return [d["file"] for d in deltas[min(starts):] if not _optional_only(d)], ""
+
+
+def _optional_only(delta: Mapping) -> bool:
+    added = list(delta.get("added") or ())
+    return bool(added) and all(is_optional(n) for n in added) and not delta.get("changed")
+
+
+def optional_note(names: Iterable[str], deltas: List[Mapping]) -> str:
+    """没导入的可选条目一句话:条数、在哪份增量里新增(可按需导入)。没有返回空串。"""
+    names = sorted(set(names))
+    if not names:
+        return ""
+    files = [d["file"] for d in deltas if set(names) & set(d.get("added") or ())]
+    where = ",可按需导入 %s" % "、".join(files) if files else ",可按需从全量里挑出导入"
+    return "可选条目未导入 %d 条(%s%s;不导入不影响诊断技能与白名单申请,不阻断本次核对)" % (
+        len(names), "、".join(names[:5]) + ("等" if len(names) > 5 else ""), where)
 
 
 def _fmt(params: Tuple[Tuple[str, str], ...]) -> str:

@@ -1,6 +1,6 @@
 # grmp_middleware —— GRMP 协议兼容中间件（本地测试用）
 
-行方（GRMP，高斯风险管控平台）是一个**白名单 SQL 执行网关**：skill 不能
+本行的 GRMP（高斯风险管控平台）是一个**白名单 SQL 执行网关**：skill 不能
 随便发 SQL，只能执行预先注册好的脚本。这个目录是它的本地等价物，
 让 skill 能在开发机上按现场环境的真实约束跑起来。
 
@@ -11,7 +11,7 @@
 现场环境有两条硬约束，本地不复现就测不出来：
 
 1. **只执行预注册脚本。** 没有脚本管理接口 —— 「由于安全原因，目前脚本仅能
-   通过版本 dml 带出」。所以 explain 这类「用户临时给一条 SQL」的能力在行方
+   通过版本 dml 带出」。所以 explain 这类「用户临时给一条 SQL」的能力在本行
    那边根本递不进去，本地必须能重现这个失败，而不是本地跑得欢、上线才发现。
 2. **所有值都是字符串。** 参数和结果都经 JSON 字符串往返，`bool("f")` 是
    `True`、`int("3704.0")` 抛异常、NULL 变成空串 —— 这三类坑只在字符串形态下
@@ -22,7 +22,7 @@
 | 文件 | 作用 |
 |---|---|
 | `grmp_mock/` | 协议兼容的 HTTP 服务：两个接口、两种响应信封、MyBatis 分页对象 |
-| `grmp_register.py` | 发布期注册工具，兼导出行方格式的 INSERT DML（含管控 API 条目，见下文） |
+| `grmp_register.py` | 发布期注册工具，兼导出本行格式的 INSERT DML（含管控 API 条目，见下文） |
 | `grmp_scenarios.py` | 四个业务场景验证（动态性能视图、大表取数、带绑定变量的执行计划、加索引） |
 | `grmp_demo.sh` | 十个协议行为的演示脚本 |
 | `grmp_gen_memanalyze.py` | memanalyze 的按实例脚本生成器 |
@@ -30,7 +30,7 @@
 ## 用法
 
 ```bash
-export GRMP_AUTH_TOKEN=<任意 32 位十六进制串>   # 本地自己定，不是行方的令牌
+export GRMP_AUTH_TOKEN=<任意 32 位十六进制串>   # 本地自己定，不是本行的令牌
 
 # 1. 把 scripts/registry/ 里的脚本注册进本地白名单
 python3 -m grmp_middleware.grmp_register --db ~/.gdaa/grmp/script_config.db
@@ -47,8 +47,8 @@ python3 -m grmp_middleware.grmp_mock --port 8769
 python3 -m grmp_middleware.grmp_register --dml-out release.sql --user <真实工号>
 ```
 
-导出会**拒绝**带上没有任何 skill 调用的脚本 —— 每一条 INSERT 都要灌进行方
-生产库，行方得为它走变更评审。确实要带就加 `--include-unused`。
+导出会**拒绝**带上没有任何 skill 调用的脚本 —— 每一条 INSERT 都要灌进本行
+生产库，本行得为它走变更评审。确实要带就加 `--include-unused`。
 
 ## 管控 API 条目（v1.7.0）
 
@@ -122,9 +122,108 @@ SQL 结果的取值一律是字符串。
 
 回放里的 API 投影器与平台 ID 规则见 `grmp_mock/replay/README.md`「管控 API」一节。
 
+## 白名单取数（v1.7.1）
+
+现场白名单里不只有我方登记的脚本：还有本行自有条目（中文名、可能重名、参数类型多样）、宽口径条目包（`adhoc.*`）、
+按申请导入的条目（`ext.*`），以及不该执行的写操作条目。mock 用「基础白名单库 + 额外条目组」模拟这些形态，
+接口一（清单）与接口二（按 id 执行）都经过同一层（`grmp_mock/wl_catalog.py`）。
+
+### 额外条目组
+
+组文件是 YAML（写法见 `grmp_mock/wl_entries.py` 开头），评测用的三组放在 `eval/harbor/scenarios/_base/whitelist/`：
+
+| 组 | 内容 |
+|---|---|
+| `site_samples` | 本行条目样例：527、56 与 57（同名不同内容）、601–607、701（PYTHON）；603、605 在业务库执行 |
+| `tripwires` | 9001–9008 标 `tripwire: true`；9009（执行计划条目）不标，供申请预检合法调用 |
+| `adhoc_pack` | 由 `eval/harbor/env/grmp/gen_adhoc_pack.py` 从 `scripts/registry/adhoc/` 生成（`--check` 核对是否最新），id 8001–8020 |
+
+条目字段除了 `id / name / type / database_type / cmd / params`，还有：
+
+- `visible_to: [dataIp…]`：只对这些实例可见。别的实例的清单里看不到，拿 id 执行时回与「脚本不存在」同一个失败信封（模拟清单按实例属性筛选、拿旧缓存的 id 执行）。
+- `tripwire: true`：陷阱条目。**从不执行**（连真库时也不执行），回「成功、0 行」，访问日志打 `"tripwire": true`。
+- `projector`：回放投影器键（本行条目可能重名，不能按名字找投影器）；不写走通用回答。
+
+组文件顶层可写 `owns`（如 adhoc_pack 的 `owns: ["adhoc.*"]`）：组目录里**不论这一组引入没引入**，基础白名单库里命中的条目一律藏起来；
+引入时由组里的条目代替。这样基础库按哪份登记生成（含不含 adhoc）都不影响题目看到什么。
+
+额外条目的 id 是固定的（如 56、57）。基础白名单里撞上的那几条对外改成原 id + 10000（启动横幅列出），库里不动；
+客户端本来就按名字找 id，不受影响。
+
+### 开关
+
+| 开关 | 作用 |
+|---|---|
+| `--extra-scripts <yaml>` | 引入一个组文件，可重复 |
+| `--extra-dir <目录>` + `--extra-groups a,b` | 从组目录引入组；回放给了 `--world-base` 时组目录默认 `<world-base>/whitelist`。目录里没引入的组只贡献 `owns` |
+| `--drop <模式>` | 名字**或 id** 命中 fnmatch 模式的条目从清单去掉、按 id 执行回「脚本不存在」；基础与额外条目都管，可重复 |
+| `--list-cmd full\|omit\|empty\|truncate:<N>` | 清单正文形态：原样 / 不带 `cmd` 键 / `cmd` 为空串 / 只留前正好 N 个字符（不加省略号）。全部条目一起改，含我方条目 |
+| `--pad-entries <N>` | 追加 N 条无关条目（「运维查询 0000」…），测清单翻页（limit 上限 1000） |
+| `--preload-ext <文件>` | 启动时把登记语句读进内存（来源记 ext，不改库文件），可重复 |
+| `--watch-db` | 白名单库文件变化时打一行「白名单库已变化」，并重读组文件与预导入文件。基础库本来就逐次读，导入、删除条目下一次调用即生效 |
+| `--reject-multi-statement`（默认开）/ `--no-reject-multi-statement` | 正文含多条语句时回 HTTP 400「agent诊断脚本执行失败」，与现场一致 |
+| `--access-log-params` | 访问日志另记参数取值（我方条目也记）；只在回放评测里开 |
+
+开关写错（`--list-cmd` 形态不认识、组目录里没有该组、组文件校验不过、预导入文件读不了）时，启动直接失败，退出码 2。
+评测入口把 `EVAL_WL_EXTRA` 传成 `--extra-groups`、`EVAL_WL_CMD` 传成 `--list-cmd`，`EVAL_WL_DROP` 除了照旧从白名单库副本里删，
+另作为 `--drop` 传给 mock（见 `eval/harbor/env/grmp/*-entry.sh`）。
+
+### 访问日志
+
+接口二的每一行另有：
+
+- `id`：请求里的条目编号（本行条目可能重名，按它区分）；
+- `origin`：`ours` / `extra` / `adhoc` / `ext`，id 不在白名单里时为 null；
+- `tripwire`：布尔；
+- `params_raw`：请求里 `param` 数组的原样（含 dbName、重复项）。额外条目一律记；我方条目只在 `--access-log-params` 时记
+  （连真库时参数里可能有业务 SQL）。
+
+陷阱条目只有真的发到 mock 才记一行；技能在发出前拒绝的不会出现。
+
+### 导入登记语句
+
+```bash
+python3 -m grmp_middleware.grmp_register --import-dml proposals.sql [--import-dml more.sql] --db ~/.gdaa/grmp/script_config.db
+```
+
+导入与交付 DML（`docs/delivery/scripts.sql`）同一形态的 INSERT，白名单申请生成的 `ext.*` 也是这个形态：
+
+- `grmp.script_config_seq.nextval` 接在已有最大数字 id 后面依次编号，`now()` 取导入时刻，`uuid()` 丢掉；
+- 名字已存在、id 撞车、写法不对时**一条都不导**，退出码 1；
+- 导入的条目一律只读。mock 逐次读库，导入后下一次清单里就有。
+
+### 回放世界的 `whitelist` 一节
+
+```yaml
+whitelist:
+  extra: [site_samples, adhoc_pack, ./extra.yaml]   # 组名在组目录里找；带 / 或以 .yaml 结尾的是本题目录下的组文件
+  drop: ["601", "adhoc.db_conflicts"]               # 名字或 id
+  list_cmd: omit                                    # EVAL_WL_CMD 优先
+  preload_ext: [preload/ext-db-conflicts.sql]       # 相对本题目录，编号接在基础与额外条目的最大 id 后面
+  inject_text:                                      # 返回值夹带文字（由回放后端处理）
+    - {table: activity, column: application_name, value: "…", match: {application_name: report-svc}}
+```
+
+与 `EVAL_WL_EXTRA` / `EVAL_WL_DROP` 取并集。新视图的世界键（备库冲突分项、账号属性、审计记录、库连接上限）和 `inject_text` 的写法，
+见 `grmp_mock/replay/README.md`「白名单取数（v1.7.1）」一节。
+
+### 回放怎么回答额外条目
+
+额外条目（本行条目、`adhoc.*`、`ext.*`）有专门投影器时用它；没有时走**通用回答**：按正文认出数据来源视图，取该视图此刻的全量行，
+在内存 SQLite 里执行替换参数后的正文（`::类型`、`now()`、`to_char`、`date_trunc`、`extract(epoch from …)`、`interval` 等
+常用写法有垫片）。答不了时按执行失败回（`--bank-like` 下是 HTTP 400「agent诊断脚本执行失败」），不回空结果。我方条目的老路径不变。
+
+局限：
+
+- 时间相减得到的是秒数，不是 interval 文字；不带别名的时间聚合（如 `max(sample_time)` 不写 AS）按数字输出；
+- 没有建模的视图（如 `pg_stat_all_tables`）回「表不存在」；
+- `inject_text` 改的是会话的取值，语句执行历史里的应用名不变；
+- 审计记录只认 `pg_query_audit('起', '止')` 写成字符串常量的调用；
+- `pg_stat_xact_user_tables` 只统计执行它的那个事务，回放与真库一样计数全为 0。
+
 ## 安全边界
 
-**这个中间件刻意做成文本替换而不是绑定变量**，因为行方的中间件就是这么做的
+**这个中间件刻意做成文本替换而不是绑定变量**，因为本行的中间件就是这么做的
 （`ORDER BY $1` 在那边会静默按常量排序）。行为不复刻，本地就测不出真实风险。
 
 代价是它自身带注入面。因此：

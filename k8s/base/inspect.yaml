@@ -48,7 +48,7 @@ spec:
       # 这里先探一下,写不进就把原因写进终止消息(kubectl describe pod 看得到),不让落盘守护进程带病起来
       initContainers:
         - name: check-nas
-          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+          image: gaussdb-agent-inspect:agent-v1.7.1-oc1.18.27
           imagePullPolicy: IfNotPresent
           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           terminationMessagePolicy: FallbackToLogsOnError
@@ -69,7 +69,7 @@ spec:
             limits: {cpu: 200m, memory: 64Mi}
       containers:
         - name: inspect
-          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+          image: gaussdb-agent-inspect:agent-v1.7.1-oc1.18.27
           imagePullPolicy: IfNotPresent
           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           ports: [{containerPort: 4097, name: http}]        # 只有过滤层对外;opencode 4096 只听 127.0.0.1
@@ -103,7 +103,7 @@ spec:
             requests: {cpu: 250m, memory: 512Mi}
             limits: {cpu: "2", memory: 2Gi}
         - name: credproxy
-          image: gaussdb-agent-inspect:agent-v1.7.0-oc1.18.27
+          image: gaussdb-agent-inspect:agent-v1.7.1-oc1.18.27
           imagePullPolicy: IfNotPresent
           command: ["python3", "-u", "/opt/agent/podctl.py", "serve-credproxy"]
           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

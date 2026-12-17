@@ -103,7 +103,9 @@ def test_whitelist_gate_loops_until_the_team_has_registered_everything(tmp_path,
         '%s,%s,"%s",1' % (s.name, s.md5, str([{"key": k, "type": t} for k, t in s.params]).replace("'", '""'))
         for s in exp.values()]
     store, eng = _engine(tmp_path, {"whitelist": steps.step_whitelist})
-    store.kv_set("whitelist.export", "\n".join(rows[:-2]) + "\n")              # 少登记了最后两条
+    required = [r for r in rows[1:] if not whitelist.is_optional(r.split(",", 1)[0])]
+    dropped = set(required[-2:])                                                # 少登记了两条必须的
+    store.kv_set("whitelist.export", "\n".join(r for r in rows if r not in dropped) + "\n")
     rid = eng.start("upgrade", "v3", "v4", [{"id": "whitelist", "subs": ["a", "b", "c", "d"]}], {"to_tag": "t"}, None)
     end = time.time() + 5
     while store.open_gate(rid) is None and time.time() < end:
@@ -244,9 +246,10 @@ def test_the_gate_infers_where_the_whitelist_stopped_from_its_contents(tmp_path,
 
 
 def test_a_whitelist_one_delta_behind_gets_only_that_delta(tmp_path, monkeypatch):
-    def stopped_at_20261208(regs, deltas):          # v1.7.0:最新一份是 20261211,停在 20261208 只差这一份
+    def stopped_at_20261208(regs, deltas):          # v1.7.0:停在 20261208 只差 20261211 这一份
         regs.pop("health.archive_status")                                   # 20261211 新增的,没导
     sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261208)
+    # 之后的 20261216 只新增可选的宽口径条目(v1.7.1),不列进「必须按顺序导完」
     assert sh["suggest"] == ["scripts-delta-20261211.sql"]
 
 
@@ -256,8 +259,11 @@ def test_a_whitelist_two_deltas_behind_gets_both_in_order(tmp_path, monkeypatch)
         regs["env.top_tables"][1] = d1204["added"]["env.top_tables"]       # 正文停在 20261204 那一版
         for name in ("diag.asp_sql_series", "diag.asp_wait_series", "diag.stmt_hist_series", "health.archive_status"):
             regs.pop(name)                                                  # 20261211 新增的自然也没有
+        for name in [n for n in regs if whitelist.is_optional(n)]:
+            regs.pop(name)                                                  # 可选的宽口径条目(20261216)也没导:不影响推断
     sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261204)
     assert sh["suggest"] == ["scripts-delta-20261208.sql", "scripts-delta-20261211.sql"]
+    assert len(sh["optional_missing"]) == 20 and "scripts-delta-20261216.sql" in sh["optional_note"]
 
 
 def test_a_body_no_delta_explains_asks_for_the_export_instead_of_guessing(tmp_path, monkeypatch):
@@ -280,3 +286,26 @@ def test_when_the_target_ships_the_align_sql_the_gate_says_to_run_it_instead_of_
     assert "第二部分(补登记)只执行这 1 条:sqltune.plan_yaml" in sh["align"]
     said = [t for t in logs if t.startswith("推断不出")]
     assert said and "scripts-align.sql" in said[0] and "请把白名单导出交给我方核对" not in said[0]
+
+
+def test_unimported_optional_entries_do_not_block_the_gate(tmp_path, monkeypatch):
+    """v1.7.1 宽口径条目(adhoc.*)可选导入:必须的都登记齐了、只缺可选条目时关卡直接通过,单列一句在哪份增量里。"""
+    delivery = _ROOT / "docs" / "delivery"
+    exp = whitelist.parse_dml((delivery / "scripts.sql").read_text(encoding="utf-8"))
+    rel = {"whitelist": {"scripts": whitelist.to_json(exp), "deltas": whitelist.deltas_from_dir(delivery)}}
+    monkeypatch.setattr(steps, "_pkg", lambda ctx: Package(tag="t", root=tmp_path, release=rel))
+    required = [s for s in exp.values() if not whitelist.is_optional(s.name)]
+    rows = ["script_name,content_md5,parameter_config,is_valid"] + [
+        '%s,%s,"%s",1' % (s.name, s.md5, str([{"key": k, "type": t} for k, t in s.params]).replace("'", '""'))
+        for s in required]
+    store, eng = _engine(tmp_path, {"whitelist": steps.step_whitelist})
+    store.kv_set("whitelist.export", "\n".join(rows) + "\n")
+    rid = eng.start("upgrade", "v3", "v4", [{"id": "whitelist", "subs": ["a", "b", "c", "d"]}], {"to_tag": "t"}, None)
+    eng.wait()
+    assert store.run(rid)["status"] == "done", "只缺可选条目不阻断"
+    sh = store.kv_get("run:%d" % rid)["whitelist"]
+    assert sh["required"] == len(required) == len(exp) - 20 and not sh["problems"]
+    assert sh["counts"]["optional"] == 20 and sh["counts"]["missing"] == 0
+    assert sh["optional_note"].startswith("可选条目未导入 20 条") and "可按需导入 scripts-delta-20261216.sql" in sh["optional_note"]
+    logs = [l["text"] for l in store.logs(rid, step="whitelist")]
+    assert any(l == sh["optional_note"] for l in logs) and any(l.startswith("核对通过:%d 条" % len(required)) for l in logs)

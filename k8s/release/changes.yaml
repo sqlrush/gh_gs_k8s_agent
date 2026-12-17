@@ -12,6 +12,20 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.7.1
+    mixed_with: [agent-v1.7.0, agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端与池子管家 / 槽位 / 同步代码都没改(协议不变);会话文件格式不变,台账新键 wl_proposals 旧版按键读取、忽略
+    required: []                  # 新开关 GSDB_WL_* 都有默认值(agent-config);巡检默认不启用
+    steps: [rebuild_kb_import]    # 导入镜像里的根提示词红线块与公共代码(证据门、中间件调用)随本版更新
+    whitelist: [scripts-delta-20261216.sql]   # 新增 20、更新 0,共 183 条;管控 API 登记仍 104 条
+    notes:
+      - "白名单导 scripts-delta-20261216.sql(新增 20 条宽口径只读条目 adhoc.*、更新 0 条,共 183 条;本行可以只导其中一部分,不导不影响技能取数与 SQL 申请,只是白名单通用取数能命中的条目少);拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "新增白名单取数与 SQL 申请(诊断):技能取不到会影响结论的数据时,先在 GRMP 白名单里找能覆盖的条目、按编号执行(只执行经只读判定的条目,参数按登记类型校验,结果可在本机再筛选汇总);白名单也没有时在回答末尾给出「建议加入白名单的 SQL」与登记语句,申请记进报告目录 sql-proposals/"
+      - "新配置项都在 agent-config、都有默认值:GSDB_WL_MODE(full)、GSDB_WL_BUDGET(3,4,2)、GSDB_WL_MAX_ROWS(2000)、GSDB_WL_PROPOSAL_DISPLAY(answer)、GSDB_WL_PROPOSAL_DML(answer)、GSDB_WL_DOUBTFUL(deny)、GSDB_WL_INSPECT(off);升级时保留集群现值、只补新键;改了重建用户 Pod 才生效"
+      - "部署后在诊断环境跑一次 whitelist.py doctor(或部署自检):看查命令清单接口是否返回 SQL 正文、可执行与不予执行的条目数;不返回正文时白名单通用取数只用我方登记的条目"
+      - "安全红线改写:白名单通用取数纳入「只通过诊断技能脚本取数」;「建议加入白名单的 SQL」区块里经检查的只读 SQL 不算「回答里写系统 SQL」;白名单条目正文属于内置 SQL、不得复述。根提示词与各技能说明同步刷新"
+      - "巡检默认不启用白名单取数(GSDB_WL_INSPECT=off),行为与 v1.7.0 相同"
+      - "回滚到 v1.7.0:镜像与模板换回即可;白名单多出的条目不影响旧版本;报告目录里的申请台账保留不动"
+      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-7-1 / gsdb-import-v1-7-1"
   - version: agent-v1.7.0
     mixed_with: [agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端没改(与池子管家的协议不变);会话格式不变;巡检是新组件,不占池子槽位
     required: []                  # 没有必填的新配置项:inspect-config 三项都有默认值;inspect-auth 缺了自动生成;grmp-token-inspect 缺了只提醒

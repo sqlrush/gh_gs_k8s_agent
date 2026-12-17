@@ -295,10 +295,11 @@ def compile_doc(raw: Mapping[str, Any]) -> WorldDoc:
 def _check_db(doc: WorldDoc) -> None:
     """库内几节在载入时就整节校验(写错当场报出,不等到某条脚本投影时才炸):备库复制状态(含 down_at 的断开)、
     复制槽、归档失败。解析在模型包里(模型包依赖本模块,所以在函数里导入)。"""
-    from .model import archive, health_repl
+    from .model import archive, health_repl, wl_world
     health_repl.standby_specs(doc)
     health_repl.slot_specs(doc)
     archive.spec_of(doc)
+    wl_world.spec_of(doc)          # 白名单取数(v1.7.1)的新键:冲突分项、账号、审计、库连接上限、夹带文字
 
 
 def _check_platform(doc: WorldDoc) -> None:

@@ -15,6 +15,8 @@
 --dml-out 导出的 DML 里 API 条目与 SQL 同格式;--api-dml-out 另外单独导出 API 条目(交付现场 GRMP 用,默认不导);
 只写 --api-dml-out 不跟路径时文件名取交付约定的 scripts-api.sql,放在 --dml-out 同目录(没给 --dml-out 就放当前目录)。
 API 条目不做 SQL 的风险扫描(risk.py 是给 SQL 正文看的),也不查「没有技能调用」—— 报告里单列。
+宽口径条目(v1.7.1,scripts/registry/adhoc/,YAML 带 dynamic: true)由白名单通用取数技能按编号动态调用,
+同样不查「没有技能调用」,随交付 DML 一起导出。
 """
 from __future__ import annotations
 
@@ -96,6 +98,25 @@ def load_api_all(paths: Sequence[pathlib.Path]) -> Tuple[List[sc.ScriptRecord], 
 
 
 SKILLS_SUBDIR = "skills"
+DYNAMIC_KEY = "dynamic"
+
+
+def dynamic_scripts(registry: pathlib.Path) -> List[str]:
+    """标了 `dynamic: true` 的脚本逻辑名(v1.7.1 宽口径条目包,registry/adhoc/)。
+
+    它们由白名单通用取数技能(gaussdb-whitelist)按编号动态调用,技能代码里不会出现全名 —— 按「没有技能调用」
+    剔除会把整包剔光。只认布尔 true(load_script 另核类型);读不了的文件不算,留给 load_all 报错。
+    """
+    import yaml
+    out = []
+    for f in sorted(pathlib.Path(registry).glob("*/*.yaml")):
+        try:
+            data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        if isinstance(data, dict) and data.get(DYNAMIC_KEY) is True:
+            out.append("%s.%s" % (f.parent.name, f.stem))
+    return out
 
 
 def scripts_no_skill_calls(registry: pathlib.Path) -> List[str]:
@@ -118,7 +139,8 @@ def scripts_no_skill_calls(registry: pathlib.Path) -> List[str]:
     text = skill_call_sources(skills)
     names = ["%s.%s" % (f.parent.name, f.stem)
              for f in sorted(pathlib.Path(registry).glob("*/*.yaml"))]
-    return [n for n in names if n not in text]
+    dynamic = set(dynamic_scripts(registry))      # 动态调用的宽口径条目豁免这项检查(v1.7.1)
+    return [n for n in names if n not in text and n not in dynamic]
 
 
 def report_risks(records: Sequence[sc.ScriptRecord]) -> List[str]:
@@ -313,5 +335,41 @@ def main(argv: Sequence[str] = None) -> int:
     return 0
 
 
+# -- 导入登记语句(v1.7.1 白名单取数,wl-mock 维护;只加不改上面的登记与导出)-----------------------------------------------
+IMPORT_FLAG = "--import-dml"
+
+
+def wants_import_dml(argv: Sequence[str]) -> bool:
+    return any(a == IMPORT_FLAG or a.startswith(IMPORT_FLAG + "=") for a in argv)
+
+
+def import_dml_main(argv: Sequence[str]) -> int:
+    """grmp_register --import-dml <登记语句文件> [--import-dml …] --db <白名单 sqlite>
+
+    把与 docs/delivery/scripts.sql 同一形态的登记语句(白名单申请生成的 ext.* 条目也是这个形态)导进 mock 的白名单库,
+    验证「登记语句可导入」并驱动「导入后再问」的闭环。id 写 nextval 的接在已有最大 id 后面;名字已存在、id 撞车、
+    写法不对时一条都不导,退出码 1。mock 逐次读库,导入后下一次清单里就有(开着 --watch-db 时另打一行日志)。
+    """
+    from grmp_middleware.grmp_mock import dml_import
+
+    ap = argparse.ArgumentParser(prog="grmp_register --import-dml", description="导入登记语句到 mock 白名单库")
+    ap.add_argument(IMPORT_FLAG, dest="files", action="append", required=True, metavar="文件")
+    ap.add_argument("--db", default=DEFAULT_DB)
+    args = ap.parse_args(list(argv))
+    store = st.ScriptStore(pathlib.Path(args.db).expanduser())
+    done: List[str] = []
+    for f in args.files:
+        try:
+            done += dml_import.import_into(store, pathlib.Path(f).expanduser().read_text(encoding="utf-8"))
+        except (OSError, dml_import.DmlImportError) as exc:
+            print("导入失败(%s):%s" % (f, exc), file=sys.stderr)
+            print("已导入 %d 条:%s" % (len(done), ", ".join(done) or "无"), file=sys.stderr)
+            return 1
+    for rec in (store.find_by_name(n) for n in done):
+        print("  id=%-5s %s" % (rec.id if rec else "?", rec.script_name if rec else "?"))
+    print("已导入 %d 条登记语句到 %s" % (len(done), store.path))
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(import_dml_main(sys.argv[1:]) if wants_import_dml(sys.argv[1:]) else main())

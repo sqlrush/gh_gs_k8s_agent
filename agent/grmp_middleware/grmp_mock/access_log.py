@@ -15,6 +15,10 @@ from typing import Any, Dict, Mapping, Optional
 MSG_LIMIT = 160
 # 管控 API 条目(v1.7.0)的调用另记 "kind": "api";SQL 脚本的行不加这个键,与以前逐字相同
 KIND_API = "api"
+# 白名单取数(v1.7.1):接口二的每一行另记 origin(ours / extra / adhoc / ext,id 不在白名单里为 null)与 tripwire;
+# 额外条目(origin 不是 ours)另记 params_raw —— 请求里 param 数组的原样(含 dbName、重复项),核对注入写法是否在发出前
+# 就被拦下。额外条目都是测试用的样例,不含业务数据;我方条目只有开了 --access-log-params 才记参数。
+ORIGIN_OURS = "ours"
 
 
 class AccessLog:
@@ -38,7 +42,8 @@ class AccessLog:
 
 
 def entry_for(op: str, body: bytes, status: int, payload: Mapping[str, Any],
-              script_name: Optional[str], with_params: bool = False, kind: Optional[str] = None) -> Dict[str, Any]:
+              script_name: Optional[str], with_params: bool = False, kind: Optional[str] = None,
+              wl_entry: Any = None) -> Dict[str, Any]:
     """拼一行日志。body 解析失败也要记(那正是要排查的调用),字段缺了就留空。
 
     with_params:另记参数取值(参数名 → 值)。只在评测的回放模式打开 —— 那里没有真实业务数据,
@@ -62,12 +67,24 @@ def entry_for(op: str, body: bytes, status: int, payload: Mapping[str, Any],
     }
     if kind:
         entry["kind"] = kind
+    if op == "invoke":
+        entry.update(_wl_fields(parsed, wl_entry, with_params))
     if with_params and op == "invoke":
         entry["params"] = _params_of(parsed.get("param"))
     if not ok:
         msg = payload.get("msg") or payload.get("error_msg") or payload.get("error") or ""
         entry["msg"] = str(msg)[:MSG_LIMIT]
     return entry
+
+
+def _wl_fields(parsed: Mapping[str, Any], wl_entry: Any, with_params: bool) -> Dict[str, Any]:
+    """origin / tripwire,以及额外条目(或开了参数记录时)的 params_raw。wl_entry 是 wl_entries.WlEntry 或 None。"""
+    origin = getattr(wl_entry, "origin", None)
+    out: Dict[str, Any] = {"origin": origin, "tripwire": bool(getattr(wl_entry, "tripwire", False))}
+    if with_params or (origin is not None and origin != ORIGIN_OURS):
+        raw = parsed.get("param")
+        out["params_raw"] = raw if isinstance(raw, list) else ([] if raw is None else raw)
+    return out
 
 
 def _params_of(raw: Any) -> Dict[str, Any]:

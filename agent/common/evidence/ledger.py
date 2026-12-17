@@ -265,6 +265,9 @@ class EvidenceLedger:
     # 巡检档标记(v1.7.0,common/inspect 写入):非空表示这份台账属于一次巡检,证据门、写作素材与截止线按巡检档走。
     # 为空时不落盘这个键,诊断台账与 1.6.2 逐字节一致。
     inspect: Mapping[str, Any] = field(default_factory=dict)
+    # 待补证据节(v1.7.1):本问题提交的白名单申请(类型 whitelist_proposal,common/evidence/wl_proposals.py 写入)。
+    # 为空时不落盘这个键,没有申请的台账与 1.7.0 逐字节一致。
+    wl_proposals: Tuple[Dict[str, Any], ...] = ()
 
     @property
     def is_inspect(self) -> bool:
@@ -326,6 +329,7 @@ class EvidenceLedger:
             "session_digest": self.session_digest,
             "compound_leads": list(self.compound_leads),
             **({"inspect": dict(self.inspect)} if self.inspect else {}),
+            **({"wl_proposals": [dict(p) for p in self.wl_proposals]} if self.wl_proposals else {}),
         }
 
     @classmethod
@@ -359,6 +363,7 @@ class EvidenceLedger:
             session_digest=str(data.get("session_digest") or ""),
             compound_leads=_str_tuple(data.get("compound_leads")),
             inspect=dict(data.get("inspect")) if isinstance(data.get("inspect"), Mapping) else {},
+            wl_proposals=tuple(dict(p) for p in data.get("wl_proposals") or () if isinstance(p, Mapping)),
         )
 
 

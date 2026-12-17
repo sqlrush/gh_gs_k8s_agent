@@ -16,6 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from grmp_middleware.grmp_mock import access_log as alog, instances as inst, mjdbc, signature  # noqa: E402
 from grmp_middleware.grmp_mock import api_invoke, api_platform  # noqa: E402
+from grmp_middleware.grmp_mock import wl_catalog, wl_setup  # noqa: E402
 from grmp_middleware.grmp_mock.replay.model import platform_ids  # noqa: E402
 from grmp_middleware.grmp_mock.executor import (  # noqa: E402
     DEFAULT_MAX_RESULT_ROWS,
@@ -32,7 +33,8 @@ DEFAULT_INSTANCES = "~/.gdaa/grmp/instances.yaml"
 
 
 def banner(app_settings: Settings, store: ScriptStore, imap: inst.InstanceMap,
-           port: int, max_rows: int, timeout: int, list_path: str, host: str = BIND_HOST) -> str:
+           port: int, max_rows: int, timeout: int, list_path: str, host: str = BIND_HOST,
+           whitelist: "wl_catalog.Whitelist" = None) -> str:
     lines = [
         "=" * 74,
         "grmp-mock —— GRMP 协议兼容中间件（测试替身）",
@@ -43,6 +45,7 @@ def banner(app_settings: Settings, store: ScriptStore, imap: inst.InstanceMap,
         "",
         "监听      http://%s:%d%s(路径前缀取 GRMP_PATH_PREFIX,没设用样例前缀)" % (host, port, list_path),
         "脚本      %d 条（is_valid=1）" % len(store.list_all()),
+    ] + (wl_setup.describe(whitelist) if whitelist is not None else []) + [
         "实例映射  %d 条" % imap.count(),
     ]
     for data_ip, conn in imap.items():
@@ -128,6 +131,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="监听地址,默认 127.0.0.1。只在隔离的容器网络里当 sidecar 时才改(如 0.0.0.0)")
     _add_replay_args(parser)
     _add_api_args(parser)
+    wl_setup.add_args(parser)
     parser.add_argument("--access-log-params", action="store_true",
                         help="访问日志另记参数取值(只在回放评测里开:那里没有真实业务数据)")
     parser.add_argument(
@@ -238,6 +242,9 @@ def main(argv: Sequence[str] = None) -> int:
     except ValueError as exc:
         print("管控 API 开关有问题:%s" % exc, file=sys.stderr)
         return 2
+    whitelist = _whitelist(args, store, backend)
+    if whitelist is None:
+        return 2
     app = App(
         store=store,
         instances=imap,
@@ -247,7 +254,7 @@ def main(argv: Sequence[str] = None) -> int:
         statement_timeout=args.statement_timeout,
         standby=args.standby,
         signature=policy,
-        single_statement=args.bank_like,
+        single_statement=args.bank_like or args.reject_multi_statement,
         opaque_errors=args.bank_like,
         dbname_missing=args.dbname_missing,
         dbname_on_postgres=args.dbname_on_postgres,
@@ -257,6 +264,7 @@ def main(argv: Sequence[str] = None) -> int:
         backend=backend,
         log_params=args.access_log_params,
         api=api,
+        whitelist=whitelist,
     )
     _announce_api(api)
     if args.fail_all or args.fail_script:
@@ -277,7 +285,7 @@ def main(argv: Sequence[str] = None) -> int:
     print(
         banner(
             settings, store, imap, args.port,
-            args.max_result_rows, args.statement_timeout, app.list_path, args.bind,
+            args.max_result_rows, args.statement_timeout, app.list_path, args.bind, whitelist,
         ),
         file=sys.stderr,
         flush=True,
@@ -290,6 +298,18 @@ def main(argv: Sequence[str] = None) -> int:
     finally:
         httpd.server_close()
     return 0
+
+
+def _whitelist(args, store: ScriptStore, backend) -> "wl_catalog.Whitelist":
+    """白名单取数(v1.7.1)的开关 + 回放世界的 whitelist 一节 → 对外白名单;写错时打印原因、返回 None(退出码 2)。"""
+    world_raw = backend.model.doc.section("whitelist") if backend is not None else None
+    world_dir = pathlib.Path(args.world) if args.world else None
+    try:
+        options = wl_setup.build(args, store, world_raw, world_dir)
+    except ValueError as exc:
+        print("白名单开关有问题:%s" % exc, file=sys.stderr)
+        return None
+    return wl_catalog.Whitelist(store, options)
 
 
 def _replay_backend(args):

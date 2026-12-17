@@ -1,0 +1,11 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):主库上的复制连接全量(行数等于备库 / 级联连接数,不设上限参数)。
+# 在 postgres 库执行。
+name: adhoc.replication
+description: 复制连接全量(pg_stat_replication 全部列),每个备库一行
+dynamic: true
+sql: |
+  SELECT pid, usesysid, usename, application_name, client_addr, client_hostname, client_port, backend_start,
+         state, sender_sent_location, receiver_write_location, receiver_flush_location, receiver_replay_location,
+         sync_priority, sync_state
+    FROM pg_stat_replication
+   ORDER BY application_name, pid

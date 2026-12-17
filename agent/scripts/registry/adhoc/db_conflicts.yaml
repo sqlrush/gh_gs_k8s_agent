@@ -1,0 +1,9 @@
+# 宽口径只读条目(1.7.1,白名单取数技能按需调用):备库上各库因恢复冲突被取消的查询次数(按冲突类型分列),
+# 主库上全为 0。行数等于库数,不设上限参数。在 postgres 库执行。
+name: adhoc.db_conflicts
+description: 各库恢复冲突计数(pg_stat_database_conflicts 全部列:表空间、锁、快照、缓冲区钉住、死锁),每库一行
+dynamic: true
+sql: |
+  SELECT datid, datname, confl_tablespace, confl_lock, confl_snapshot, confl_bufferpin, confl_deadlock
+    FROM pg_stat_database_conflicts
+   ORDER BY datname

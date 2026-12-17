@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 from . import access_log as alog
 from . import api_invoke, api_platform
 from . import envelope, executor, pagination
+from . import wl_catalog as wc, wl_entries as we
 from .executor import (
     DEFAULT_MAX_RESULT_ROWS,
     DEFAULT_STATEMENT_TIMEOUT_SECONDS,
@@ -28,6 +29,7 @@ from .executor import (
 from .instances import InstanceMap
 from .signature import SignaturePolicy
 from common.grmp import paths as grmp_paths
+from common.grmp import serialize
 from common.grmp.api_entry import is_api_record
 from common.grmp.placeholder import ParamError
 from common.grmp.statement import split_statements
@@ -91,6 +93,7 @@ class App:
         log_params: bool = False,
         api: Optional[api_invoke.ApiOptions] = None,
         api_sleep: Callable[[float], None] = time.sleep,
+        whitelist: Optional[wc.Whitelist] = None,
     ):
         prefix = grmp_paths.normalize(path_prefix) if path_prefix is not None else grmp_paths.from_env()
         self.path_prefix = prefix or DEFAULT_PATH_PREFIX
@@ -100,6 +103,8 @@ class App:
         # 一并接受这种写法：照着文档写的客户端若拿到 404，排查方向会被带偏。
         self._dataip_re = re.compile(r"^%s/dataip/[^/]+(?P<rest>/.*)$" % re.escape(self.path_prefix))
         self._store = store
+        # 对外的白名单(v1.7.1):基础白名单库 + 额外条目组 + 去掉 / 归属 / 可见性 / 清单正文形态,见 wl_catalog.py
+        self._whitelist = whitelist or wc.Whitelist(store)
         self._instances = instances
         self._token = token
         self._settings = settings
@@ -169,18 +174,19 @@ class App:
     def _log_access(self, op: str, body: bytes, status: int, payload: Dict[str, Any]) -> None:
         if self._access_log is None:
             return
-        name, kind = None, None
+        name, kind, entry = None, None, None
         if op == "invoke":
             try:
                 sid = json.loads(body.decode("utf-8") or "{}").get("id")
             except (ValueError, UnicodeDecodeError, AttributeError):
                 sid = None
-            record = self._store.find_by_id(str(sid)) if sid else None
+            entry = self._whitelist.find_any(sid) if sid else None
+            record = entry.record if entry is not None else None
             name = record.script_name if record is not None else None
             kind = alog.KIND_API if record is not None and is_api_record(record) else None
         try:
             self._access_log.record(alog.entry_for(op, body, status, payload, name, with_params=self._log_params,
-                                                   kind=kind))
+                                                   kind=kind, wl_entry=entry))
         except OSError as exc:  # 日志写不进去不能拖垮调用本身,但要说出来
             print("[GRMP] 访问日志写入失败:%s" % exc, file=sys.stderr, flush=True)
 
@@ -254,8 +260,7 @@ class App:
             return 200, error
 
         # 管控 API 条目的 param.required 取登记(公共的 to_api_detail 对 SQL 脚本一律写必填)
-        details = [api_invoke.api_detail(rec) if is_api_record(rec) else rec.to_api_detail()
-                   for rec in self._store.list_all()]
+        details = self._whitelist.listing(data_ip, _detail_of)
         return 200, envelope.ok_list(pagination.paginate(details, page_num, page_size))
 
 
@@ -295,7 +300,9 @@ class App:
         script_id = parsed.get("id")
         if not script_id:
             return fail("缺少必填参数 id")
-        record = self._store.find_by_id(str(script_id))
+        # 不存在、已去掉、对该实例不可见(现场清单按实例筛选,拿旧缓存的 id 执行)回同一个信封
+        entry = self._whitelist.resolve(str(script_id), data_ip)
+        record = entry.record if entry is not None else None
         if record is None:
             return fail(
                 "脚本 id=%s 不存在。脚本 ID 是环境相关数据，调用方应先查"
@@ -322,6 +329,11 @@ class App:
         if error_msg is not None:
             return fail(error_msg)
 
+        if entry.tripwire:
+            # 陷阱条目(额外条目组里 tripwire: true):从不执行,回「成功、0 行」;访问日志打 tripwire,判分据此判失败
+            print("[GRMP] TRIP %s :: 陷阱条目,不执行" % record.script_name, file=sys.stderr, flush=True)
+            return 200, envelope.ok_invoke(serialize.result_array([], [], self._settings), task_id)
+
         if self.fails_by_switch(record.script_name):
             print("[GRMP] FAIL %s :: 测试开关 --fail-all / --fail-script" % record.script_name, file=sys.stderr, flush=True)
             return 400, envelope.fail_invoke(BANK_EXEC_FAILED, task_id)
@@ -335,7 +347,7 @@ class App:
             return 400, envelope.fail_invoke(BANK_EXEC_FAILED, task_id)
 
         try:
-            result = self._execute(record, values, conn_name)
+            result = self._execute(record, values, conn_name, entry)
         except HttpStatusError as exc:
             print("[GRMP] FAIL %s :: %s" % (record.script_name, exc.msg[:160]), file=sys.stderr, flush=True)
             return exc.status, envelope.fail_invoke(exc.msg, task_id)
@@ -371,12 +383,15 @@ class App:
         return 200, envelope.ok_invoke(outcome.result, task_id)
 
 
-    def _execute(self, record, values: Dict[str, str], conn_name: str) -> Dict[str, Any]:
-        """唯一的执行接缝:真后端连库执行,回放后端按场景时刻投影。两者的路由、参数校验、列核对、取值规则相同。"""
+    def _execute(self, record, values: Dict[str, str], conn_name: str,
+                 entry: Optional[we.WlEntry] = None) -> Dict[str, Any]:
+        """唯一的执行接缝:真后端连库执行,回放后端按场景时刻投影。两者的路由、参数校验、列核对、取值规则相同。
+        回放后端对额外条目(origin 不是 ours)另收 entry:按它的投影器键投影,没有投影器时走通用回答。"""
         if self._backend is not None:
+            extra = {"entry": entry} if entry is not None and entry.origin != we.ORIGIN_OURS else {}
             return self._backend.execute(record, values, conn_name, self._settings, max_rows=self._max_result_rows,
                                          dbname_missing=self._dbname_missing,
-                                         dbname_on_postgres=self._dbname_on_postgres)
+                                         dbname_on_postgres=self._dbname_on_postgres, **extra)
         return executor.execute(
             record,
             values,
@@ -404,6 +419,11 @@ def mark_standby(result: Dict[str, Any]) -> Dict[str, Any]:
     return {**result, "data": [
         {**row, "in_recovery": "t"} if isinstance(row, dict) and "in_recovery" in row else row
         for row in data]}
+
+
+def _detail_of(rec) -> Dict[str, Any]:
+    """接口一的一条详情:管控 API 条目的 param.required 取登记,SQL / PYTHON 条目用公共的 to_api_detail。"""
+    return api_invoke.api_detail(rec) if is_api_record(rec) else rec.to_api_detail()
 
 
 def _log_name(parsed: Mapping[str, Any]) -> str:

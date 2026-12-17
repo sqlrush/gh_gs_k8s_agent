@@ -113,8 +113,11 @@ def test_kb_health_prints_the_sync_line_only_where_there_is_a_status_file(tmp_pa
     kbq.cmd_health(_ns(d))
     assert "知识库发布" not in capsys.readouterr().out
     f = tmp_path / "kb-sync.json"
-    f.write_text(json.dumps(_st("kb-import", op="publish", at=time.time(), result="failed", ok=False, version=1,
-                                pending=3, error="连不上状态服务", fails=2, since=time.time() - 200)), encoding="utf-8")
+    # cmd_health 按真实当前时刻判心跳新旧;_st 的 updated_at 取模块导入时的 NOW,整套单测跑过 5 分钟后会被当成「没有动静」,
+    # 所以这里按写文件这一刻重设 updated_at,让本用例与整套单测的耗时无关
+    st = dict(_st("kb-import", op="publish", at=time.time(), result="failed", ok=False, version=1,
+                  pending=3, error="连不上状态服务", fails=2, since=time.time() - 200), updated_at=time.time() - 3)
+    f.write_text(json.dumps(st), encoding="utf-8")
     monkeypatch.setenv(ss.ENV, str(f))
     kbq.cmd_health(_ns(d))
     lines = capsys.readouterr().out.splitlines()

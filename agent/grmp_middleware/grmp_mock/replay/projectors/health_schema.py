@@ -15,7 +15,7 @@ from typing import List, Optional, Sequence, Tuple
 from ..identity import oid_for
 from ..model import health_cfg as hc
 from ..model import health_index as hi
-from ..model import tablestats
+from ..model import tablestats, wl_world
 from ..model.catalog import PAGE
 from . import _util as u
 from . import projector
@@ -151,13 +151,14 @@ def db_info(st, params):
     """select pg_encoding_to_char(encoding) as encoding_name, * from pg_database(去掉三个系统库)。
     列与取值的写法照现场 GaussDB 的报文(datfrozenxid 为 0、64 位冻结号在 datfrozenxid64)。"""
     frozen = int(st.im.xid.value(st.t - 2.6 * 86400))
+    limits = wl_world.spec_of(st.model.doc).db_connlimit       # databases[].connlimit(v1.7.1,与 pg_database 视图同源)
     out = []
     for d in st.model.catalog.databases:
         if d.name in ("template1", "postgres", "template0"):
             continue
         out.append({"encoding_name": d.encoding, "datname": d.name, "datdba": _owner_oid(st, d.owner),
                     "encoding": _ENCODING_ID.get(d.encoding.upper(), 7), "datcollate": "C", "datctype": "C",
-                    "datistemplate": False, "datallowconn": True, "datconnlimit": -1, "datlastsysoid": 12888,
+                    "datistemplate": False, "datallowconn": True, "datconnlimit": limits.get(d.name, -1), "datlastsysoid": 12888,
                     "datfrozenxid": 0, "dattablespace": 1663, "datcompatibility": d.compat, "datacl": None,
                     "datfrozenxid64": frozen, "datminmxid": 2, "dattimezone": "PRC", "dattype": "D"})
     return out
