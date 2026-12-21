@@ -3,12 +3,14 @@
 设计边界:
   · 纯本地只读、零网络、零数据库依赖;知识库目录缺失或格式异常时安全返回空元组;
   · 属于 COMMON["shared"](诊断包与导入包共用),不引入任何 diag 专属模块;
-  · 先按产品系列与版本区间(affected_versions / fixed_in)过滤,已含修复或不受影响的版本直接排除;
+  · 先按产品系列与版本区间(affected_versions / fixed_in)过滤,已含修复或不受影响的版本直接排除
+    (版本比较在 versions.py,认 505.2.1.SPC0800 这类补丁号;fixed_in 可写各发布线各自的修复版本);
   · 再按错误码、等待事件、复发信号与查询词交集计分排序;当未传任何信号时返回本版本受影响缺陷清单(用于建档前置检查)。
 """
 from __future__ import annotations
 
 import pathlib
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -60,22 +62,62 @@ def _versions_text(value: Any) -> str:
     return str(value or "").strip()
 
 
-def defect_applicability(meta: Mapping[str, Any], product: str = "", version: str = ""
-                         ) -> Tuple[Optional[bool], str]:
-    """判断一条已知缺陷对当前产品与版本是否受影响: (True/False/None, 结论文案)。"""
-    applies = meta.get("applies") if isinstance(meta.get("applies"), Mapping) else {}
-    prod = applies.get("product") or meta.get("product")
+def _applies(meta: Mapping[str, Any]) -> Mapping[str, Any]:
+    return meta.get("applies") if isinstance(meta.get("applies"), Mapping) else {}
+
+
+def _norm(text: Any) -> str:
+    return re.sub(r"\s+", "", str(text or "")).lower()
+
+
+def deployment_of(meta: Mapping[str, Any]) -> str:
+    """条目写明的部署形态(applies.deployment,如「Dorado 共享存储集群」);没写返回空串。"""
+    return _versions_text(_applies(meta).get("deployment"))
+
+
+def _deployment_fits(wanted: str, here: str) -> bool:
+    w, h = _norm(wanted), _norm(here)
+    if w in h or h in w:
+        return True
+    toks = [t for t in kbtext.query_tokens(wanted) if len(t) >= 2]
+    return bool(toks) and sum(1 for t in toks if t in h) * 2 >= len(toks)
+
+
+def defect_scope(meta: Mapping[str, Any], product: str = "", deployment: str = "") -> Tuple[Optional[bool], str]:
+    """条目写明的产品系列 / 部署形态对本实例:(True 在范围内 / False 不适用 / None 部署形态待核对, 说明)。
+    产品系列不符(如条目是分布式、本环境是集中式)、部署形态与画像登记的不符 → False,不适用、不出结论;
+    条目写了部署形态而本实例没登记 → None,部署形态要当一条鉴别条件、有现场读数才算。"""
+    prod = _applies(meta).get("product") or meta.get("product")
     if prod and product:
         v_prod = kbversions.judge({"product": prod}, {"product": product})
         if v_prod.state == kbversions.NOT_APPLICABLE:
             return False, v_prod.label
+    wanted = deployment_of(meta)
+    if not wanted:
+        return True, ""
+    here = str(deployment or "").strip()
+    if not here:
+        return None, f"条目只限 {wanted},本实例部署形态未登记"
+    if _deployment_fits(wanted, here):
+        return True, ""
+    return False, f"不适用本环境:条目只限 {wanted},本环境是 {here}"
 
+
+def defect_applicability(meta: Mapping[str, Any], product: str = "", version: str = "", deployment: str = ""
+                         ) -> Tuple[Optional[bool], str]:
+    """判断一条已知缺陷对当前产品与版本是否受影响: (True/False/None, 结论文案)。
+    部署形态只在给了本实例部署形态时比对(不符算不受影响);没给时不在这里判,由缺陷路径当鉴别条件。"""
+    in_scope, why = defect_scope(meta, product=product, deployment=deployment)
+    if in_scope is False:
+        return False, why
+
+    applies = _applies(meta)
     ver = str(version or "").strip()
     if not ver:
         return None, "本环境是否受影响未知(未提供版本)"
 
     fixed = _versions_text(meta.get("fixed_in"))
-    if fixed and kbversions.version_matches(f">= {fixed}", ver) is True:
+    if fixed and kbversions.fixed_by(meta.get("fixed_in"), ver) is True:
         return False, f"本环境 {ver} 已含修复({fixed})"
 
     aff_spec = _versions_text(meta.get("affected_versions") or applies.get("versions"))

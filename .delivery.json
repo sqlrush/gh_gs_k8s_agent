@@ -1,22 +1,22 @@
 {
   "format": 1,
   "package": "kbimport",
-  "version": "kbimport-v1.7.1",
+  "version": "kbimport-v1.7.3",
   "source": {
     "repo": "gh_agent_k8s",
-    "ref": "agent-v1.7.1",
-    "commit": "0c5deae943a9892ecd9d8676e297b7038e05480c",
-    "date": "2026-12-17T12:55:26+08:00"
+    "ref": "agent-v1.7.3",
+    "commit": "6280d25013bde09b8d6595efad8efe7f2b15e092",
+    "date": "2026-12-21T17:47:07+08:00"
   },
   "base": {
-    "version": "kbimport-v1.7.0",
+    "version": "kbimport-v1.7.1",
     "source": {
       "repo": "gh_agent_k8s",
-      "ref": "agent-v1.7.0",
-      "commit": "3f4e245ad13d14f9ea355ae7649ef2676bec6ec2",
-      "date": "2026-12-14T11:43:47+08:00"
+      "ref": "agent-v1.7.1",
+      "commit": "0c5deae943a9892ecd9d8676e297b7038e05480c",
+      "date": "2026-12-17T12:55:26+08:00"
     }
   },
-  "files": 110,
-  "digest": "7b6e2750b08f843f9693e10ca2f513f2567097c0d4e455158722c74c4287ed85"
+  "files": 111,
+  "digest": "49e5df575f9f8362e8d401b1de01a350b1fd87d0e6d779db89f44ae59e2e91c4"
 }

@@ -9,6 +9,9 @@
     >= 503 / ≥503 / < 505.2 / <= 505.1 / > 2.0
     505.1–505.2  闭区间(– — - ~ 至 到 均可)
     * / 全部 / 所有
+补丁号写在三段发布号之后(GaussDB 写法 505.2.1.SPC0800),可带一个字母后缀(503.1.0.SPC2000c);SPC 字样与字母后缀
+都不分大小写(SPC2000c = spc2000C)。505.2.1 < 505.2.1.SPC0100 < 505.2.1.SPC0800 < 505.2.1.SPC0800a < 505.2.1.SPC0800b
+< 505.2.1.SPC0900 < 505.2.2;前缀 505.2.1 匹配它的各个 SPC,505.2.1.SPC0800 也匹配它的各个字母后缀。
 """
 from __future__ import annotations
 
@@ -18,8 +21,17 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 
 APPLICABLE, NOT_APPLICABLE, UNKNOWN = "适用", "不适用", "未知"
 _ANY = {"*", "全部", "所有", "all", "any"}
-_RANGE_RE = re.compile(r"^\s*([vV]?\d+(?:\.\d+)*)\s*(?:–|—|-|~|至|到)\s*([vV]?\d+(?:\.\d+)*)\s*$")
-_CMP_RE = re.compile(r"^\s*(>=|≥|<=|≤|>|<|=)?\s*([vV]?\d+(?:\.\d+)*)(\.\*)?\s*$")
+_VER = r"[vV]?\d+(?:\.\d+)*(?:\.[sS][pP][cC]\d+[A-Za-z]?)?"      # 一个版本号,可带补丁号 .SPCnnnn[字母]
+# 实例 version() 原文里的发布号(环境画像、证据门共用,v1.7.3):SPC 不分大小写,字母后缀(SPC2000b)保留;
+# 字母后面紧跟字母或数字的不算后缀(「SPC0800build」这类粘连写法只取到补丁号)
+RELEASE = r"\d+(?:\.\d+)*(?:-[A-Za-z0-9]+)?(?:\.[sS][pP][cC]\d+(?:[A-Za-z](?![A-Za-z0-9]))?)?"
+_KERNEL_RE = re.compile(r"(?:GaussDB\s+Kernel|GaussDB|openGauss-lite|openGauss|MogDB)\s+(%s)" % RELEASE, re.I)
+# 写着「待核实」「推定」这类的修复版本不当确定版本用(修复版本句改说「需向厂商核实」)
+_UNSURE_FIX = re.compile(r"待核实|待确认|未确认|推定|推断|不详|未知|\?|？")
+_RANGE_RE = re.compile(r"^\s*(%s)\s*(?:–|—|-|~|至|到)\s*(%s)\s*$" % (_VER, _VER))
+_CMP_RE = re.compile(r"^\s*(>=|≥|<=|≤|>|<|=)?\s*(%s)(\.\*)?\s*$" % _VER)
+_VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)(?:-[A-Za-z0-9]+)?(?:\.SPC(\d+)(?:([A-Z])(?![A-Z]))?)?", re.I)
+_SPC_BASE = 3                       # 补丁号接在三段发布号之后:505.2.1.SPC0800 → (505, 2, 1, 800)
 _FAMILY_ALIASES = (
     ("GaussDB 分布式", ("gaussdb分布式", "分布式", "gaussdb(dws)", "dws", "distributed")),
     ("GaussDB 集中式", ("gaussdb集中式", "集中式", "主备版", "centralized")),
@@ -42,8 +54,40 @@ class Verdict:
 
 
 def parse_version(text: Any) -> Optional[Tuple[int, ...]]:
-    m = re.search(r"\d+(?:\.\d+)*", str(text or ""))
-    return tuple(int(x) for x in m.group(0).split(".")) if m else None
+    """'505.2.1' → (505, 2, 1);'505.2.1.SPC0800' → (505, 2, 1, 800);'503.1.0.SPC2000c' / 'SPC2000C' → (503, 1, 0, 2000, 3)
+    (发布号不足三段补 0;补丁号排在最后,字母后缀不分大小写,a=1、b=2…再排在补丁号之后)。"""
+    m = _VERSION_RE.search(str(text or ""))
+    if not m:
+        return None
+    nums = tuple(int(x) for x in m.group(1).split("."))
+    if m.group(2) is None:
+        return nums
+    letter = (ord(m.group(3).lower()) - ord("a") + 1,) if m.group(3) else ()
+    return nums + (0,) * max(0, _SPC_BASE - len(nums)) + (int(m.group(2)),) + letter
+
+
+def kernel_release(text: Any) -> str:
+    """version() 原文 / 环境摘要里产品名后面的发布号:'GaussDB Kernel 505.2.1.spc0800 build …' → '505.2.1.SPC0800',
+    '503.1.0.SPC2000b' 的字母后缀保留(SPC 字样统一写大写)。认不出返回空串。"""
+    m = _KERNEL_RE.search(" ".join(str(text or "").split()))
+    return re.sub(r"\.spc", ".SPC", m.group(1), flags=re.I) if m else ""
+
+
+def exact_releases(value: Any) -> Tuple[str, ...]:
+    """修复版本字段里写定的版本号:逗号分隔的每一项都是合法版本号(可带 >=)才返回它们;
+    有一项解析不了、或写着「待核实」「推定」这类没定下来的说法,返回空元组。"""
+    raw = ", ".join(str(v) for v in value) if isinstance(value, (list, tuple, set)) else str(value or "")
+    if not raw.strip() or _UNSURE_FIX.search(raw):
+        return ()
+    out = []
+    for item in re.split(r"[,，;；、]", raw):
+        if not item.strip():
+            continue
+        m = re.fullmatch(r"\s*(?:>=|≥)?\s*(%s)\s*" % _VER, item)
+        if not m or parse_version(m.group(1)) is None:
+            return ()
+        out.append(m.group(1))
+    return tuple(out)
 
 
 def _prefix_eq(v: Tuple[int, ...], spec: Tuple[int, ...]) -> bool:
@@ -93,6 +137,32 @@ def version_matches(spec: Any, version: Any) -> Optional[bool]:
         if hit:
             return True
     return False if understood else None
+
+
+def _line(v: Tuple[int, ...]) -> Tuple[int, ...]:
+    return (v + (0,) * _SPC_BASE)[:_SPC_BASE]
+
+
+def fixed_by(fixed: Any, version: Any) -> Optional[bool]:
+    """本环境是否已含修复。fixed_in 写一个或几个修复版本(各发布线各自的,如 `505.2.1.SPC0800, 503.2.0.SPC1500`):
+    与其中某个同一发布线(前三段相同)且不低于它,或不低于其中最高的那个 → True;
+    本环境版本未知、或修复版本一个都解析不了 → None(拿不准,不当已修复)。"""
+    raw = fixed if isinstance(fixed, (list, tuple, set)) else re.split(r"[,，;；、]", str(fixed or ""))
+    refs = []
+    for item in raw:
+        m = re.fullmatch(r"\s*(?:>=|≥)?\s*(%s)\s*" % _VER, str(item or ""))
+        ref = parse_version(m.group(1)) if m else None
+        if ref:
+            refs.append(ref)
+    v = parse_version(version)
+    if v is None or not refs:
+        return None
+    if any(_line(v) == _line(r) and _cmp(v, r) >= 0 for r in refs):
+        return True
+    top = refs[0]
+    for r in refs[1:]:
+        top = r if _cmp(r, top) > 0 else top
+    return _cmp(v, top) >= 0
 
 
 def family(text: Any) -> str:
@@ -155,7 +225,7 @@ def defect_verdict(item_meta: Dict[str, Any], profile_meta: Optional[Dict[str, A
         return "本环境是否受影响未知(没有画像版本)"
     v = profile_meta.get("version")
     fixed = item_meta.get("fixed_in")
-    if fixed and version_matches(f">= {fixed}", v):
+    if fixed and fixed_by(fixed, v):
         return f"本环境 {v} 已含修复({fixed})"
     hit = version_matches(item_meta.get("affected_versions"), v)
     if hit is None:

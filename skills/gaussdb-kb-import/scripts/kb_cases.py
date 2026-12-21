@@ -167,7 +167,7 @@ CANDIDATE_TEMPLATE = {
     "quotes": {"primary_factor": "<原文片段,必须逐字出现在工单里>", "处置": "<原文片段>", "现场": "<原文片段>"},
     "entities": [{"kind": "object|guc|wait_event|error|component", "name": "<原样>", "quote": "<原文片段>"}],
     "edges": [{
-        "src": {"kind": "symptom", "name": "<现象>"}, "rel": "caused_by|handled_by|involves|references|depends_on",
+        "src": {"kind": "symptom", "name": "<现象>"}, "rel": "caused_by|handled_by|identified_as|involves|references|depends_on",
         "dst": {"kind": "rootcause", "name": "<根因>"}, "quote": "<原文片段>", "confidence": 0.8,
     }],
     # 工作单 prior_handlings 里与本单同一根因的处置,逐条判断(见 rules);没有同根因的就留空数组
@@ -225,13 +225,15 @@ def cmd_propose(args: argparse.Namespace, kb: pathlib.Path) -> int:
     if work_dir.is_dir():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True)
-    known = _known_entities(kb)
+    known, defects = _known_entities(kb), gf.registered_defects(kb)
     handlings = kbsup.current_handlings(gf.load_triples(kb)[0])
     base_rules = [
         "每个 quotes/entities/edges 的 quote 必须是原文里逐字出现的片段(review 会逐条核对,对不上的整项作废)",
         "拿不准的字段留空,不要编;conclusion 宁可写 推测",
         "objects/entities 用原文的叫法;known_entities 里有同一个东西就用它的名字",
         "edges 只写原文能支撑的 现象→根因(caused_by)、根因→处置(handled_by);confidence 是你的把握(0.5–0.9)",
+        "原文明确把根因认定为 known_defects 里某条已登记缺陷时,加一条 根因 →identified_as→ {kind: defect, name: KD-NNNN};"
+        "没登记的缺陷不连(review 会拦),缺陷的规避处置在缺陷条目里,不在工单里另连",
         "prior_handlings 是本行现行的 根因→处置。本单的根因与其中某条是同一个根因时(名字照抄它的根因),"
         "对那条处置写一条 judgments:同一个方案、策略变了(同一参数改了值、同一种做法换了步骤或阈值)→ 取代;"
         "不同的方案(另一个参数、另一种手段)→ 并存;理由一句话 + 本单原文摘录。本批里更早的工单与本单同根因时也要判,"
@@ -249,7 +251,7 @@ def cmd_propose(args: argparse.Namespace, kb: pathlib.Path) -> int:
                              % "、".join(settled)]
         _write_json(work_dir / f"{n:03d}.json", {
             "item_id": _item_id(path), "file": str(path.relative_to(kb)), "text": text,
-            "candidate_template": CANDIDATE_TEMPLATE, "known_entities": known,
+            "candidate_template": CANDIDATE_TEMPLATE, "known_entities": known, "known_defects": defects,
             "prior_handlings": kbsup.for_work_order(handlings, text),   # 本行现行的 根因→处置(判断取代 / 并存用)
             "known": settled,                           # 标准化材料的已定字段;普通材料为 {}
             "strategy": strategy,                       # 用户确认过的转化策略(首次为空:先确认再填候选)
@@ -328,7 +330,7 @@ def review_candidates(kb: pathlib.Path, slug: str, candidates: List[Dict[str, An
     inbox = kb / "inbox" / slug
     existing_ids = {c.id for c in kbcases.load_cases(kb)[0]}
     aliases, _ = gf.load_canonical(kb)
-    known = _known_entities(kb, limit=500)
+    known, defects = _known_entities(kb, limit=500), gf.registered_defects(kb)
     confirmed_causes = _confirmed_causes(kb)
     priors = kbsup.current_handlings(gf.load_triples(kb)[0]) + kbsup.batch_handlings(candidates, aliases)
     batch_names = {str(c.get("item_id") or ""): case_id_for(c["case"]) for c in candidates
@@ -419,8 +421,9 @@ def review_candidates(kb: pathlib.Path, slug: str, candidates: List[Dict[str, An
                 continue
             src, dst = ed.get("src") or {}, ed.get("dst") or {}
             rel = str(ed.get("rel") or "")
-            if rel not in sg.REL_TYPES or not src.get("name") or not dst.get("name"):
-                errors.append(f"候选 {item_id}:边 {src.get('name')} -{rel}-> {dst.get('name')} 不合法")
+            why = "" if rel not in sg.REL_TYPES else gf.candidate_defect_error(src, rel, dst, aliases, defects)
+            if rel not in sg.REL_TYPES or not src.get("name") or not dst.get("name") or why:
+                errors.append(f"候选 {item_id}:边 {src.get('name')} -{rel}-> {dst.get('name')} 不合法" + (f":{why}" if why else ""))
                 continue
             q_ok = quote_found(str(ed.get("quote") or ""), text)
             n += 1

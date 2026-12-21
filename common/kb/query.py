@@ -7,7 +7,8 @@
 由 render.py 写成「知识库未接入(原因)」——skill 本身照常。
 
 检索层的两条纪律:
-  · 向量给入口(像什么),图给链路(现象→根因→处置,只走 accepted、confidence=1 且生效的边);
+  · 向量给入口(像什么),图给链路(现象→根因→处置,只走 accepted、confidence=1 且生效的边;
+    根因经 identified_as 落到登记过的已知缺陷时,按本实例版本标确认 / 疑似 / 待核对版本,见 defect_path.py);
   · 分数阈值——低于门槛整类返回空,由渲染层明写「无」,不凑数。
 """
 from __future__ import annotations
@@ -22,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import config as kbconfig
 from . import defect_match as kbdefect
+from . import defect_path as kbdpath
 from . import env_weight as kbenv
 from . import store_files as sf
 from . import store_graph as sg
@@ -427,6 +429,9 @@ class KbSession:
                 paths.append(PathRef(symptom=p.symptom, rootcause=p.rootcause, action=p.action,
                                      cases=tuple(c.split(":", 1)[1] if c.startswith("case:") else c for c in p.cases),
                                      sources=p.sources))
+            dpaths, dnotes = kbdpath.path_refs(self.graph, symptom_ids, today, self.catalog, lambda: self._env_meta(env_ctx),
+                                               limit=th.top_path, safe=self._safe)
+            paths, notes = paths + dpaths, notes + dnotes
             if idents:
                 node_ids = [f"{kind}:{i}" for i in idents for kind in ("object", "guc", "wait_event", "error")]
                 clause_map = self._safe(lambda: self.graph.clauses_for(node_ids)) or {}
@@ -437,8 +442,6 @@ class KbSession:
                 for doc in extra_docs.values():
                     clauses = clauses + (Ref(id=doc.id, kind="rule", title=doc.title, score=1.0,
                                              source=doc.source, meta=doc.meta),)
-        elif self.graph is None:
-            pass
 
         hints: Tuple[str, ...] = ()
         if topics and self.catalog() is not None:
@@ -460,8 +463,7 @@ class KbSession:
         from . import versions as kbversions
         floors = {"rule": th.clause, "case": th.case}
         today = datetime.date.today().isoformat()
-        prof = self.profile()
-        pmeta = {**(dict(prof.meta) if prof is not None else {}), **(env_ctx.profile_meta() or {})}
+        pmeta = self._env_meta(env_ctx)
         weighted: Dict[str, List[Tuple[float, spg.Hit]]] = {}
         for kind, items in by_kind.items():
             floor = floors.get(kind, th.chunk)
@@ -605,12 +607,7 @@ class KbSession:
         """六类类型化条目:每类最多 top_typed 条;按本实例画像标适用性——不适用的降到同类末尾、写明理由,不丢。
         别的系统的基线与本实例无关,直接不出;画像只在纯问答里出(诊断时 L0 已经写了本实例的画像)。"""
         from . import versions as kbversions
-        prof = self.profile()
-        pmeta: Optional[Dict[str, Any]] = dict(prof.meta) if prof is not None else None
-        if env_ctx is not None:
-            env_meta = env_ctx.profile_meta()
-            if env_meta:
-                pmeta = {**(pmeta or {}), **env_meta}
+        pmeta: Optional[Dict[str, Any]] = self._env_meta(env_ctx) or None
         out: List[Ref] = []
         floor = 0.0 if env_ctx is not None else th.chunk
         for kind in spg.TYPED_KINDS:
@@ -641,6 +638,11 @@ class KbSession:
             labeled.sort(key=lambda p: p[0])
             out += [r for _bad, r in labeled[:th.top_typed]]
         return tuple(out)
+
+    def _env_meta(self, env_ctx: Optional[EnvQueryContext]) -> Dict[str, Any]:
+        """本实例画像(按连接别名)叠加首诊实测的产品 / 版本:版本适用性(条目、缺陷路径)都按它判。"""
+        prof = self.profile()
+        return {**(dict(prof.meta) if prof is not None else {}), **((env_ctx.profile_meta() if env_ctx else None) or {})}
 
     def _relevant(self, tokens: Sequence[str], hit: spg.Hit, lex_s: float, vec_s: float,
                   free_text: bool = False) -> bool:

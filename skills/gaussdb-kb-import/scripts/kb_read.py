@@ -408,6 +408,9 @@ def schema_lines(type_code: str) -> list:
         lines.append("手册 ID 的域:写 domain(2–4 个大写字母,如 LCK),不写就按第一个专题取")
     if type_code == "profile":
         lines.append("画像只写连接别名(aliases),不写 IP / 主机名:端口 / 口令(校验会拦)")
+    if type_code == "defect":
+        lines.append("版本可写 505.2.1.SPC0800;进图谱(根因 -identified_as-> defect:KD-NNNN,见 graph-schema.md)的再写"
+                     " ## 鉴别条件(现场哪些读数满足才算),规避办法只写应用侧、运维侧措施")
     return lines
 
 
