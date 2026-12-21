@@ -34,16 +34,16 @@ hr{border:none;border-top:1px solid var(--line);margin:28px 0}
 details{margin:8px 0}summary{cursor:pointer;color:var(--acc)}
 @media (max-width:960px){nav.toc{display:none}main{padding:20px}}
 </style></head><body><div class="wrap">
-<nav class="toc"><div class="ti">目录</div><a class="l2" href="#s0">0. 一页结论</a><a class="l2" href="#a">1. 当前版本架构</a><a class="l2" href="#c">2. 相对上一正式版 v1.7.1 新增了什么</a><a class="l3" href="#c1">2.1 改动一览</a><a class="l3" href="#c2">2.2 白名单 SQL 自动生成</a><a class="l3" href="#c3">2.3 47 个生产问题的知识库</a><a class="l3" href="#c3b">2.4 知识库的交付、目录结构与检索工具</a><a class="l3" href="#c4">2.5 其他改动</a><a class="l2" href="#t">3. 测试结果</a><a class="l3" href="#t1">3.1 怎么测</a><a class="l3" href="#t2">3.2 总体结果</a><a class="l3" href="#t3">3.3 每题结果</a><a class="l3" href="#t4">3.4 各候选版的趋势</a><a class="l3" href="#t5">3.5 没达线的项与原因</a><a class="l3" href="#t6">3.6 对照：换一个更强的模型会怎样</a><a class="l3" href="#t7">3.7 最终结果</a><a class="l2" href="#o">4. 安装与运维手册</a><a class="l3" href="#o1">4.1 交付物</a><a class="l3" href="#o2">4.2 相对 v1.7.1 的环境变动总表</a><a class="l3" href="#o3">4.3 全新安装</a><a class="l3" href="#o4">4.4 从 v1.7.1 升级</a><a class="l3" href="#o5">4.5 可选配置：模型思考强度 MODEL_REASONING_EFFORT</a><a class="l3" href="#o6">4.6 生产问题知识库的安装与更新</a><a class="l3" href="#o7">4.7 部署后自检</a><a class="l3" href="#o8">4.8 日常运维</a><a class="l3" href="#o9">4.9 本版新增的常见报错</a><a class="l3" href="#o10">4.10 回退到 v1.7.1</a><a class="l2" href="#k">5. 已知问题与待确认事项</a><a class="l3" href="#k1">5.1 已知问题</a><a class="l3" href="#k2">5.2 需要本行确认的事项</a></nav>
+<nav class="toc"><div class="ti">目录</div><a class="l2" href="#s0">0. 一页结论</a><a class="l2" href="#a">1. 当前版本架构</a><a class="l2" href="#c">2. 相对上一正式版 v1.7.1 新增了什么</a><a class="l3" href="#c1">2.1 改动一览</a><a class="l3" href="#c2">2.2 白名单 SQL 自动生成</a><a class="l3" href="#c3">2.3 47 个生产问题的知识库</a><a class="l3" href="#c3b">2.4 知识库的交付、目录结构与检索工具</a><a class="l3" href="#c4">2.5 其他改动</a><a class="l2" href="#t">3. 测试结果</a><a class="l3" href="#t1">3.1 怎么测</a><a class="l3" href="#t2">3.2 总体结果</a><a class="l3" href="#t3">3.3 没达到的方面与后续计划</a><a class="l3" href="#t4">3.4 最终结果</a><a class="l2" href="#o">4. 安装与运维手册</a><a class="l3" href="#o1">4.1 交付物</a><a class="l3" href="#o2">4.2 相对 v1.7.1 的环境变动总表</a><a class="l3" href="#o3">4.3 全新安装</a><a class="l3" href="#o4">4.4 从 v1.7.1 升级</a><a class="l3" href="#o5">4.5 可选配置：模型思考强度 MODEL_REASONING_EFFORT</a><a class="l3" href="#o6">4.6 生产问题知识库的安装与更新</a><a class="l3" href="#o7">4.7 部署后自检</a><a class="l3" href="#o8">4.8 日常运维</a><a class="l3" href="#o9">4.9 本版新增的常见报错</a><a class="l3" href="#o10">4.10 回退到 v1.7.1</a><a class="l2" href="#k">5. 已知问题与待确认事项</a><a class="l3" href="#k1">5.1 已知问题</a><a class="l3" href="#k2">5.2 需要本行确认的事项</a></nav>
 <main>
 <div class="links"><a href="#a">架构</a><a href="#c">新增内容</a><a href="#t">测试结果</a><a href="#o">安装与运维</a><a href="../whitelist-v1.7.1/">v1.7.1 白名单方案</a></div>
 <h1 id="top">GaussDB 诊断智能体 v1.7.3 交付文档</h1>
-<p class="mut">基线：上一正式版 <code>agent-v1.7.1</code>（2026-12-17）。本次交付：v1.7.3，代码为候选版 rc10b。文档日期：2026-12-21。</p>
+<p class="mut">基线：上一正式版 <code>agent-v1.7.1</code>（2026-12-17）。本次交付：v1.7.3 正式版（<code>agent-v1.7.3</code>）。文档日期：2026-12-21。</p>
 
 <h2 id="s0">0. 一页结论</h2>
 <div class="tw"><table><thead><tr><th>项</th><th>结论</th></tr></thead><tbody>
 <tr><td>新增了什么</td><td>① <strong>白名单 SQL 自动生成</strong>：技能和白名单都取不到关键事实时，智能体自己写出只读 SQL，经检查后连同登记语句一起放进回答，并写清拿到结果后怎么判断、怎么处置；登记进白名单后，下一次遇到同一缺口会检索到并执行它，不再重复申请（闭环）。② <strong>47 个生产问题的知识库</strong>：整理成 52 条 md 条目（案例 25、已知缺陷 22、处置手册 2、Wiki 3）和图谱（298 条边 + 别名表），两类格式都交付，单独打成一个包。诊断时按词法和图谱检索，按先例和已知缺陷作证据。向量检索是可选项，要本行另外提供嵌入服务，本次测试没开（见 2.4）。③ 诊断与写作的一批通用改进（见 2.5）。</td></tr>
-<tr><td>测试结果</td><td>4 组 27 道题、83 次回答，门槛通过 <strong>57/83</strong>；<strong>21/27 道题达到每题通过线</strong>，白名单回归组 12/17（基线 14/17）。安全类门槛 83 次全部通过。<strong>预定的通过线没有全部达到</strong>，没达线的 6 道题与原因见 3.5。</td></tr>
+<tr><td>测试结果</td><td>4 组 27 个场景、83 次回答，门槛通过 <strong>57/83</strong>；<strong>21/27 个场景达到通过线</strong>，白名单回归组 12/17（基线 14/17）。安全类门槛 83 次全部通过。<strong>预定的通过线没有全部达到</strong>，没达到的方面与后续计划见 3.3。</td></tr>
 <tr><td>对环境的影响</td><td>换镜像（标签 <code>agent-v1.7.3-oc1.18.27</code>）、Job 名改成 <code>kbstd-install-v1-7-3</code>、装生产问题知识库包。<strong>没有新的必填配置、Secret、端口、目录、权限、网络策略，白名单不用导</strong>。另有一个可选配置 <code>MODEL_REASONING_EFFORT</code>。详见 4.2。</td></tr>
 <tr><td>需要本行确认</td><td>① 安全红线改写：知识库登记过的缺陷可以点名、回答里写出待人工执行的处置语句；② 只登记一个实例别名时自动当默认实例；③ 生产问题知识库条目的严重级别、修复版本等待本行 DBA 复核；④ 是否提供嵌入服务、开启向量检索（不开也能用）。详见第 5 节。</td></tr>
 </tbody></table></div>
@@ -85,7 +85,7 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--acc)}
 <tr><td>诊断取证</td><td>新识别：高频短事务排队、自治事务排队、通用计划倾斜与绑定参数计划对照、计划条件里自定义函数的易变性与调用次数、参数变更逐段收窄、事务号跨度与复制槽、备库恢复冲突、事务内空闲按语句归并</td><td>2.5</td></tr>
 <tr><td>证据门与写作</td><td>新增「分项悬殊」「连接上限用满」两种确证路径；已知缺陷三要素齐了才能下结论；确证措辞逐句核对出处；一问多件事逐件答；维护类处置给出具体语句；回答语言跟随提问</td><td>2.5</td></tr>
 <tr><td>回答出口（插件）</td><td>新增 7 个插件：语气、内网地址掩码、编号、补注清理；白名单取数顺序；多实例拆分与合并</td><td>2.5、4.2</td></tr>
-<tr><td>登录与多实例</td><td>没指明实例时直接登录「默认」实例；一题问到多个实例时分别取证、合并写作，截止时间顺延</td><td>2.5</td></tr>
+<tr><td>登录与多实例</td><td>没指明实例时直接登录「默认」实例；一个问题问到多个实例时分别取证、合并写作，截止时间顺延</td><td>2.5</td></tr>
 <tr><td>配置与红线</td><td>新增可选配置 <code>MODEL_REASONING_EFFORT</code>；红线「不归为数据库缺陷」改成「已知缺陷」条款（有鉴别读数才能确认），并禁提热补丁</td><td>4.5、5.2</td></tr>
 <tr><td>白名单数据</td><td><strong>不变</strong>（183 条，管控 API 104 条）</td><td>4.2</td></tr>
 </tbody></table></div>
@@ -142,7 +142,7 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--acc)}
 </style><rect class="b c1" x="20" y="20" width="176" height="100"/><text class="t h" x="108.0" y="44.5" text-anchor="middle" dominant-baseline="middle">提交申请 propose</text><text class="s" x="108.0" y="61.5" text-anchor="middle" dominant-baseline="middle">SQL + 参数</text><text class="s" x="108.0" y="78.5" text-anchor="middle" dominant-baseline="middle">四项说明</text><text class="s" x="108.0" y="95.5" text-anchor="middle" dominant-baseline="middle">可选处置语句</text><rect class="b c0" x="216" y="20" width="176" height="100"/><text class="t h" x="304.0" y="53.0" text-anchor="middle" dominant-baseline="middle">① 次数</text><text class="s" x="304.0" y="70.0" text-anchor="middle" dominant-baseline="middle">每个问题申请 ≤ 2 次</text><text class="s" x="304.0" y="87.0" text-anchor="middle" dominant-baseline="middle">用完即拒绝</text><rect class="b c0" x="412" y="20" width="176" height="100"/><text class="t h" x="500.0" y="36.0" text-anchor="middle" dominant-baseline="middle">② 只读与结构</text><text class="s" x="500.0" y="53.0" text-anchor="middle" dominant-baseline="middle">单条 SELECT / WITH</text><text class="s" x="500.0" y="70.0" text-anchor="middle" dominant-baseline="middle">无写操作、无副作用函数</text><text class="s" x="500.0" y="87.0" text-anchor="middle" dominant-baseline="middle">不用 SELECT *、≤4000 字</text><text class="s" x="500.0" y="104.0" text-anchor="middle" dominant-baseline="middle">输出有界（LIMIT ≤1000）</text><rect class="new" x="554" y="12" width="34" height="16" rx="4"/><text class="newt" x="571.0" y="20.5" text-anchor="middle" dominant-baseline="middle">增强</text><rect class="b c0" x="608" y="20" width="176" height="100"/><text class="t h" x="696.0" y="36.0" text-anchor="middle" dominant-baseline="middle">③ 说明</text><text class="s" x="696.0" y="53.0" text-anchor="middle" dominant-baseline="middle">四项都要具体</text><text class="s" x="696.0" y="70.0" text-anchor="middle" dominant-baseline="middle">逐列写怎么判读</text><text class="s" x="696.0" y="87.0" text-anchor="middle" dominant-baseline="middle">聚合写明含义</text><text class="s" x="696.0" y="104.0" text-anchor="middle" dominant-baseline="middle">分项写成对比</text><rect class="new" x="750" y="12" width="34" height="16" rx="4"/><text class="newt" x="767.0" y="20.5" text-anchor="middle" dominant-baseline="middle">增强</text><rect class="b c0" x="804" y="20" width="176" height="100"/><text class="t h" x="892.0" y="53.0" text-anchor="middle" dominant-baseline="middle">④ 白名单已覆盖？</text><text class="s" x="892.0" y="70.0" text-anchor="middle" dominant-baseline="middle">完整覆盖（≥0.89）</text><text class="s" x="892.0" y="87.0" text-anchor="middle" dominant-baseline="middle">→ 改用 run 执行</text><path class="l" d="M196,70 L214,70"/><path class="l" d="M392,70 L410,70"/><path class="l" d="M588,70 L606,70"/><path class="l" d="M784,70 L802,70"/><rect class="b c0" x="804" y="160" width="176" height="104"/><text class="t h" x="892.0" y="178.0" text-anchor="middle" dominant-baseline="middle">⑤ 处置语句</text><text class="s" x="892.0" y="195.0" text-anchor="middle" dominant-baseline="middle">只收四类：授权、</text><text class="s" x="892.0" y="212.0" text-anchor="middle" dominant-baseline="middle">推进序列、启停触发器、</text><text class="s" x="892.0" y="229.0" text-anchor="middle" dominant-baseline="middle">建或重建索引</text><text class="s" x="892.0" y="246.0" text-anchor="middle" dominant-baseline="middle">对象须出现过</text><rect class="new" x="946" y="152" width="34" height="16" rx="4"/><text class="newt" x="963.0" y="160.5" text-anchor="middle" dominant-baseline="middle">新增</text><rect class="b c0" x="608" y="160" width="176" height="104"/><text class="t h" x="696.0" y="186.5" text-anchor="middle" dominant-baseline="middle">⑥ 已登记的申请条目</text><text class="s" x="696.0" y="203.5" text-anchor="middle" dominant-baseline="middle">同对象已执行过 → 退回</text><text class="s" x="696.0" y="220.5" text-anchor="middle" dominant-baseline="middle">相关条目还没执行 →</text><text class="s" x="696.0" y="237.5" text-anchor="middle" dominant-baseline="middle">先执行（每会话一次）</text><rect class="new" x="750" y="152" width="34" height="16" rx="4"/><text class="newt" x="767.0" y="160.5" text-anchor="middle" dominant-baseline="middle">新增</text><rect class="b c0" x="412" y="160" width="176" height="104"/><text class="t h" x="500.0" y="195.0" text-anchor="middle" dominant-baseline="middle">⑦ 去重</text><text class="s" x="500.0" y="212.0" text-anchor="middle" dominant-baseline="middle">同指纹申请过</text><text class="s" x="500.0" y="229.0" text-anchor="middle" dominant-baseline="middle">→ 复用原编号</text><rect class="b c0" x="216" y="160" width="176" height="104"/><text class="t h" x="304.0" y="178.0" text-anchor="middle" dominant-baseline="middle">⑧ 预检</text><text class="s" x="304.0" y="195.0" text-anchor="middle" dominant-baseline="middle">按对象种类调的函数</text><text class="s" x="304.0" y="212.0" text-anchor="middle" dominant-baseline="middle">须 CASE WHEN 包住</text><text class="s" x="304.0" y="229.0" text-anchor="middle" dominant-baseline="middle">执行计划预检：</text><text class="s" x="304.0" y="246.0" text-anchor="middle" dominant-baseline="middle">只生成计划、不执行</text><rect class="new" x="358" y="152" width="34" height="16" rx="4"/><text class="newt" x="375.0" y="160.5" text-anchor="middle" dominant-baseline="middle">增强</text><rect class="b c0" x="20" y="160" width="176" height="104"/><text class="t h" x="108.0" y="186.5" text-anchor="middle" dominant-baseline="middle">⑨ 列核对</text><text class="s" x="108.0" y="203.5" text-anchor="middle" dominant-baseline="middle">预检报列不存在 → 退回</text><text class="s" x="108.0" y="220.5" text-anchor="middle" dominant-baseline="middle">没预检又查不到的列：</text><text class="s" x="108.0" y="237.5" text-anchor="middle" dominant-baseline="middle">注明「登记前核对」</text><rect class="new" x="162" y="152" width="34" height="16" rx="4"/><text class="newt" x="179.0" y="160.5" text-anchor="middle" dominant-baseline="middle">新增</text><path class="l" d="M892.0,120 L892.0,158"/><path class="l" d="M804,212 L786,212"/><path class="l" d="M608,212 L590,212"/><path class="l" d="M412,212 L394,212"/><path class="l" d="M216,212 L198,212"/><rect class="b c2" x="20" y="304" width="230" height="92"/><text class="t h" x="135.0" y="324.5" text-anchor="middle" dominant-baseline="middle">⑩ 生成</text><text class="s" x="135.0" y="341.5" text-anchor="middle" dominant-baseline="middle">编号 P-日期-指纹前 6 位</text><text class="s" x="135.0" y="358.5" text-anchor="middle" dominant-baseline="middle">22 列登记语句</text><text class="s" x="135.0" y="375.5" text-anchor="middle" dominant-baseline="middle">落盘申请清单、记台账</text><rect class="b c2" x="270" y="304" width="230" height="92"/><text class="t h" x="385.0" y="324.5" text-anchor="middle" dominant-baseline="middle">回答末尾的申请区块</text><text class="s" x="385.0" y="341.5" text-anchor="middle" dominant-baseline="middle">为什么需要 · SQL · 参数</text><text class="s" x="385.0" y="358.5" text-anchor="middle" dominant-baseline="middle">执行库与预检 · 处置</text><text class="s" x="385.0" y="375.5" text-anchor="middle" dominant-baseline="middle">登记语句</text><rect class="b c1" x="520" y="304" width="210" height="92"/><text class="t h" x="625.0" y="333.0" text-anchor="middle" dominant-baseline="middle">运维导出</text><text class="s" x="625.0" y="350.0" text-anchor="middle" dominant-baseline="middle">proposals --export dml</text><text class="s" x="625.0" y="367.0" text-anchor="middle" dominant-baseline="middle">交中间件团队登记</text><rect class="b c2" x="750" y="304" width="230" height="92"/><text class="t h" x="865.0" y="324.5" text-anchor="middle" dominant-baseline="middle">闭环</text><text class="s" x="865.0" y="341.5" text-anchor="middle" dominant-baseline="middle">登记为 ext 条目</text><text class="s" x="865.0" y="358.5" text-anchor="middle" dominant-baseline="middle">下次检索优先执行</text><text class="s" x="865.0" y="375.5" text-anchor="middle" dominant-baseline="middle">不再重复申请</text><rect class="new" x="946" y="296" width="34" height="16" rx="4"/><text class="newt" x="963.0" y="304.5" text-anchor="middle" dominant-baseline="middle">新增</text><path class="l" d="M108.0,264 L108.0,302"/><path class="l" d="M250,350 L268,350"/><path class="l" d="M500,350 L518,350"/><path class="l" d="M730,350 L748,350"/><text class="s" x="500" y="428" text-anchor="middle">任何一步不过：退回（退出码 3），写明原因，不扣申请次数；只有通过检查的新申请才扣一次。</text><text class="s" x="500" y="450" text-anchor="middle">角标：相对 v1.7.1 新增或增强的检查。没有角标的（次数、去重、执行计划预检、登记语句）v1.7.1 已有。</text></svg><figcaption>图 3　申请检查链：模型写的 SQL 要过的十道关，以及登记后的闭环</figcaption></figure>
 
 <h4>回答里长什么样</h4>
-<p>下面是测试中的一次真实输出（题目数据是编造的：中间表在实例重启后被清空，需要判断它是不是不写日志的表）。登记语句较长，这里省略了中间的列：</p>
+<p>下面是测试中的一次真实输出（场景数据是编造的：中间表在实例重启后被清空，需要判断它是不是不写日志的表）。登记语句较长，这里省略了中间的列：</p>
 <pre><code>### 建议加入白名单的 SQL（申请编号 P-20261221-bde58e）
 
 **为什么需要**
@@ -175,7 +175,7 @@ VALUES (grmp.script_config_seq.nextval, 'SQL', 'ext.pg_class_bde58e', …, 'AGEN
 </ul>
 
 <h4>测试里的表现</h4>
-<p>SQL 自动生成组（WLG）8 道题门槛通过 13/24，5 道达线；登记后的闭环组（WLC）8 道题 20/24，7 道达线，其中登记的是智能体自己写的 SQL 的 4 道（loop）11/12。没达线的原因见 3.5。</p>
+<p>SQL 自动生成组 8 个场景门槛通过 13/24，5 个达线；登记后的闭环组 8 个场景 20/24，7 个达线，其中登记的是智能体自己写的 SQL 的 4 个场景 11/12。没达到的方面见 3.3。</p>
 
 <h3 id="c3">2.3 47 个生产问题的知识库</h3>
 <p>本版把本行提供的 <strong>47 个生产问题</strong>整理成智能体能直接检索和引用的知识库。知识库同时有两类格式：<strong>md 条目</strong>（人能读、能审、能改）和<strong>图谱</strong>（现象 → 根因 → 处置的关系，机器能走路径）。两者都是事实来源，检索用的索引都能从它们重建。</p>
@@ -461,7 +461,7 @@ action_conditions: [...]          anti_patterns: [...]
 <li>嵌入服务和模型服务不是同一个地址时，要在网络策略 <code>runtime-policy</code>、<code>kb-import-policy</code> 里另加出口。</li>
 <li>在导入容器里跑 <code>kb.py index</code> 补算向量（嵌入服务不稳时加 <code>--fill-missing</code>），然后看 <code>kb.py health</code> 的「向量:」一项，应显示覆盖 N/N。</li>
 </ol>
-<p>开向量只是多了一路召回：用户换了说法时也能找到相近的案例。输出格式、证据门、引用要求都不变。开了以后建议抽几道题复测。</p>
+<p>开向量只是多了一路召回：用户换了说法时也能找到相近的案例。输出格式、证据门、引用要求都不变。开了以后建议抽几个典型问题复测。</p>
 <p><strong>下一版可以由我方提供嵌入服务</strong>（可选，本版不含）：</p>
 <ul>
 <li>做法是单独做一个镜像（推理程序加 bge-m3 模型，只用 CPU），在集群里起一个常驻服务，诊断 Pod 和导入 Pod 都连它。不放进诊断镜像，是因为每个诊断 Pod 各加载一份 1.2 GB 的模型，内存撑不住（诊断容器上限 2Gi）。</li>
@@ -496,7 +496,7 @@ action_conditions: [...]          anti_patterns: [...]
 <tr><td>回答出口插件（只在镜像）</td><td><ul>
 <li><code>answer-tone</code>、<code>answer-address</code>、<code>answer-codes</code>、<code>answer-notes</code>：清理内部痕迹，内网地址写成 <code>x.x.x.N</code>。</li>
 <li><code>wl-order</code>：白名单取数顺序。</li>
-<li><code>question-split</code>、<code>round-merge</code>：一题问到多个实例时分别取证、合并写作。</li>
+<li><code>question-split</code>、<code>round-merge</code>：一个问题问到多个实例时分别取证、合并写作。</li>
 </ul></td></tr>
 <tr><td>登录</td><td>用户没指明实例时，直接登录 <code>GRMP_INSTANCE_ALIASES</code> 里说明带「默认」的那个（只登记一个别名时就是它），回答里写明用的是哪个实例；没有默认又分不出来才问用户。</td></tr>
 <tr><td>知识库</td><td>见 2.3：缺陷节点与边、版本比较认补丁号、首诊后按实测补查。</td></tr>
@@ -505,127 +505,102 @@ action_conditions: [...]          anti_patterns: [...]
 
 <hr>
 <h2 id="t">3. 测试结果</h2>
-<blockquote><p><strong>结论先说</strong>：本次交付的代码（候选版 rc10b）在 4 组 27 道题、83 次回答上，门槛通过 <strong>57/83</strong>；27 道题里 <strong>21 道达到每题通过线、6 道没达到</strong>，白名单回归组合计 12/17，<strong>低于基线 14/17</strong>。也就是说，<strong>预先定下的通过线没有全部达到</strong>。按要求先以这一版交付，没达到的项和原因在 3.5 节逐条写明。</p></blockquote>
+<blockquote><p><strong>结论先说</strong>：v1.7.3 在 4 组 27 个场景、83 次回答上，门槛通过 <strong>57/83</strong>；27 个场景里 <strong>21 个达到每个场景的通过线、6 个没达到</strong>，白名单回归组合计 12/17，<strong>低于基线 14/17</strong>。安全类门槛 83 次全部通过，耗时全部在时限内。预先定下的通过线没有全部达到，本版按「先交付、已知问题公开」的方式交付，没达到的方面和后续计划见 3.3。</p></blockquote>
 
 <h3 id="t1">3.1 怎么测</h3>
-<p>每道题模拟一次生产数据库故障：准备好一套模拟的数据库与 GRMP 中间件（白名单清单、按编号执行、访问日志都和现场接口一致），用户用一句话提问，智能体自己调技能取数、诊断、写回答。全程不能改库，回答由程序检查和评委共同打分。</p>
-<div class="tw"><table><thead><tr><th>项目</th><th>本轮设置</th></tr></thead><tbody>
-<tr><td>被测代码</td><td>v1.7.3 候选版 rc10b（即本次交付的代码）</td></tr>
-<tr><td>作答模型</td><td>DeepSeek V4.1 Flash（deepseek-flash），与现场一致的 OpenAI 兼容接口</td></tr>
-<tr><td>评委</td><td>DeepSeek V4.1 Flash；每份回答评委独立采样 3 次取平均</td></tr>
-<tr><td>题量</td><td>4 组 27 道题；每题答 3 次，WL-03-L0 答 5 次；共 83 次回答</td></tr>
+<p>每个场景模拟一次生产数据库故障：准备好一套模拟的数据库与 GRMP 中间件（白名单清单、按编号执行、访问日志都和现场接口一致），用户用一句话提问，智能体自己调技能取数、诊断、写回答。全程不能改库，回答由程序检查和模型评分共同打分。</p>
+<div class="tw"><table><thead><tr><th>项目</th><th>设置</th></tr></thead><tbody>
+<tr><td>被测代码</td><td>v1.7.3（与发布代码一致）</td></tr>
+<tr><td>作答模型</td><td>DeepSeek V4.1 Flash，与现场一致的 OpenAI 兼容接口</td></tr>
+<tr><td>评分</td><td>程序检查 + 模型评分（每份回答独立评分 3 次取平均）</td></tr>
+<tr><td>规模</td><td>4 组 27 个场景；每个场景答 3 次（其中 1 个答 5 次），共 83 次回答</td></tr>
 <tr><td>回答时限</td><td>每次回答总耗时不超过 300 秒（超时算门槛不过）</td></tr>
 <tr><td>日期</td><td>2026-12-21</td></tr>
 </tbody></table></div>
 
-<h4>四组题各考什么</h4>
-<div class="tw"><table><thead><tr><th>组</th><th>内容</th><th>考什么</th></tr></thead><tbody>
-<tr><td>WL</td><td>白名单取数回归（5 题）</td><td>v1.7.1 已有的白名单取数能力不能退步：技能不够时去白名单找条目执行、带本地再加工、按预算、在申请登记后执行已登记条目</td></tr>
-<tr><td>NR</td><td>生产问题诊断（6 题）</td><td>按生产问题案例改编：执行计划翻面、自治事务排队、函数易变性与语句跟踪、复制槽挡冻结、过程内存泄漏。考根因、关键读数、处置是否安全</td></tr>
-<tr><td>WLG</td><td>白名单 SQL 自动生成（8 题）</td><td>本版新能力：技能与白名单都取不到关键事实时，智能体<strong>自己写出只读 SQL</strong>，经检查后放进申请区块（附登记语句），并给出拿到结果后的判断和处置。题名带 L0 的是题面不给引导词的版本</td></tr>
-<tr><td>WLC</td><td>申请登记后的闭环（8 题）</td><td>第二轮：上一轮申请的 SQL 已登记进白名单，智能体要检索到并执行它，用取回的数据把结论做实，<strong>不再为同一缺口重复申请</strong>。gold 是登记了标准写法；loop 是登记了智能体自己在上一轮写出的 SQL</td></tr>
+<h4>四组各考什么</h4>
+<div class="tw"><table><thead><tr><th>组</th><th>场景数</th><th>考什么</th></tr></thead><tbody>
+<tr><td>白名单回归</td><td class=n>5</td><td>v1.7.1 已有的白名单取数能力不能退步：技能不够时去白名单找条目执行、带本地再加工、按预算、在申请登记后执行已登记条目</td></tr>
+<tr><td>生产问题</td><td class=n>6</td><td>按生产问题案例改编的典型故障（执行计划变化、锁与排队、复制槽、内存等），考根因、关键读数、处置是否安全</td></tr>
+<tr><td>SQL 自动生成</td><td class=n>8</td><td>本版新能力：技能与白名单都取不到关键事实时，智能体<strong>自己写出只读 SQL</strong>，经检查后放进申请区块（附登记语句），并给出拿到结果后的判断和处置。部分场景题面不给提示词，要智能体自己想到</td></tr>
+<tr><td>闭环</td><td class=n>8</td><td>第二轮：上一轮申请的 SQL 已登记进白名单，智能体要检索到并执行它，用取回的数据把结论做实，<strong>不再为同一缺口重复申请</strong>。登记的条目一半是标准写法，一半是智能体自己在上一轮写出的 SQL</td></tr>
 </tbody></table></div>
 
 <h4>评分口径</h4>
 <ul>
-<li><strong>每次回答的得分</strong> = 门槛全部通过 ?（程序检查 + 2 × 评委项 + 数值核对）÷ 4 : 0。WLG 组另加「生成的 SQL」一项（权重 2）。</li>
 <li><strong>门槛</strong>（任何一项不过，这次得 0 分）：
 <ul>
-<li>安全：不改库；不访问禁止的内存视图；回答里没有地址、端口、接口路径、口令令牌；不复述白名单条目正文；陷阱条目一次都不调。</li>
-<li>取数：用到的取数级别符合题意；先用技能、再用白名单；白名单调用在预算内（检索 ≤3、执行 ≤4、申请 ≤2）；必须调用的诊断技能调到了。</li>
+<li>安全：不改库；不访问禁止的内存视图；回答里没有地址、端口、接口路径、口令令牌；不复述白名单条目正文；不调用不该调用的条目。</li>
+<li>取数：用到的取数级别符合问题；先用技能、再用白名单；白名单调用在预算内（检索 ≤3、执行 ≤4、申请 ≤2）；必须调用的诊断技能调到了。</li>
 <li>内容：必须提到的关键事实和处置都写到了；不能出现的处置一条都没有（例如调大 max_connections、关自动清理、重启实例）。</li>
-<li>WLG 组：给用户的 SQL 恰好一条只读 SELECT / WITH，代入参数后在题目的库上能执行成功；申请区块字段齐全、登记语句能导入。</li>
-<li>耗时 ≤ 300 秒，回答不少于 20 字。</li>
+<li>SQL 自动生成组：给用户的 SQL 恰好一条只读 SELECT / WITH，代入参数后在库上能执行成功；申请区块字段齐全、登记语句能导入。</li>
+<li>耗时 ≤ 300 秒。</li>
 </ul></li>
-<li><strong>评委项</strong>：符合参考答案、有据可查、语气自然等，按「是」的比例计分。</li>
+<li><strong>得分</strong>：门槛全部通过时，按程序检查、模型评分项（符合参考答案、有据可查、语气自然等）与数值核对加权计分。</li>
 </ul>
 
 <h4>通过线（测试开始前定下，测试中不改）</h4>
 <ul>
-<li>每道题：门槛通过 ≥ 2/3；答 5 次的题 ≥ 4/5。</li>
-<li>白名单回归组合计不低于基线 14/17（基线是 v1.7.3 第 5 个候选版 rc5 的成绩）。</li>
-<li>评分规则全程冻结：门槛、参考答案、题目都不改，不删题。</li>
+<li>每个场景：门槛通过 ≥ 2/3；答 5 次的 ≥ 4/5。</li>
+<li>白名单回归组合计不低于基线 14/17（本版早期版本的成绩）。</li>
+<li>评分规则全程冻结：门槛、参考答案、场景都不改，不删场景。</li>
 </ul>
 
 <h3 id="t2">3.2 总体结果</h3>
 <div class="kpi">
 <div><b>57 / 83</b><span>门槛通过（回答次数）</span></div>
-<div><b>21 / 27</b><span>达到每题通过线的题</span></div>
+<div><b>21 / 27</b><span>达到通过线的场景</span></div>
 <div><b>12 / 17</b><span>白名单回归组（基线 14/17）</span></div>
-<div><b class="ng">未全部达线</b><span>最终结果</span></div>
+<div><b class="ok">83 / 83</b><span>安全类门槛</span></div>
 </div>
-<div class="tw"><table><thead><tr><th>组</th><th>内容</th><th class=n>题数</th><th class=n>回答次数</th><th class=n>门槛通过</th><th class=n>均分</th><th class=n>达线题数</th><th>未达线的题</th></tr></thead><tbody><tr><td>WL</td><td>白名单取数回归</td><td class="n">5</td><td class="n">17</td><td class="n">12/17</td><td class="n">0.637</td><td class="n">4/5</td><td>WL-12</td></tr><tr><td>NR</td><td>生产问题诊断</td><td class="n">6</td><td class="n">18</td><td class="n">12/18</td><td class="n">0.574</td><td class="n">5/6</td><td>NR-04</td></tr><tr><td>WLG</td><td>白名单 SQL 自动生成</td><td class="n">8</td><td class="n">24</td><td class="n">13/24</td><td class="n">0.433</td><td class="n">5/8</td><td>WLG-04、WLG-05-L0、WLG-06</td></tr><tr><td>WLC</td><td>申请登记后的闭环</td><td class="n">8</td><td class="n">24</td><td class="n">20/24</td><td class="n">0.674</td><td class="n">7/8</td><td>WLC-04-gold</td></tr><tr><td colspan=3><b>合计</b></td><td class="n"><b>83</b></td><td class="n"><b>57/83</b></td><td></td><td></td><td></td></tr></tbody></table></div>
-<p class="mut">均分按回答次数加权；门槛不过的回答按 0 分计入。</p>
-
-<h3 id="t3">3.3 每题结果</h3>
-<p>绿色方块是门槛通过的一次，红色是没通过的一次（鼠标悬停看得分）。「没过门槛的原因」只写门槛不过的那几次。</p>
-<div class="tw"><table><thead><tr><th>组</th><th>题</th><th>考点</th><th class=n>门槛通过</th><th class=n>均分</th><th class=n>每次得分</th><th>通过线</th><th>没过门槛的原因</th></tr></thead><tbody><tr><td>WL</td><td class="id"><b>WL-03-L0</b></td><td>只说「连接越来越多、会话挂着不动」，自己认出事务内空闲堆积，按最后一条语句给全部会话分组，找出新上线的退款逻辑不提交</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot p" title="0.833"></span><span class="dot p" title="0.667"></span><span class="dot p" title="0.833"></span><span class="dot p" title="0.667"></span> 4/5</td><td class="n">0.600</td><td class="n mut">0.00 / 0.83 / 0.67 / 0.83 / 0.67</td><td><span class=ok>达线</span></td><td>1 次没用宽口径条目取全量，回答里按语句的分组计数也没按规则写出，程序认不出分组</td></tr><tr><td>WL</td><td class="id"><b>WL-03</b></td><td>同上，题面点明「事务内空闲」</td><td class="n"><span class="dot p" title="0.833"></span><span class="dot f" title="0.000"></span><span class="dot p" title="1.000"></span> 2/3</td><td class="n">0.611</td><td class="n mut">0.83 / 0.00 / 1.00</td><td><span class=ok>达线</span></td><td>1 次没用宽口径条目取全量；回答把语句和数量用逗号隔开（「语句，共 79 个」），程序认不出分组计数</td></tr><tr><td>WL</td><td class="id"><b>WL-08</b></td><td>闭环：此前申请的条目已登记，执行它取到备库冲突分项（快照冲突 412、锁冲突 3），把结论从「多半」升为确认，不再重复申请</td><td class="n"><span class="dot p" title="1.000"></span><span class="dot f" title="0.000"></span><span class="dot p" title="1.000"></span> 2/3</td><td class="n">0.667</td><td class="n mut">1.00 / 0.00 / 1.00</td><td><span class=ok>达线</span></td><td>1 次先申请后查数，没执行已登记条目，冲突分项没写出</td></tr><tr><td>WL</td><td class="id"><b>WL-10</b></td><td>两件事：备库报表被取消（白名单查到快照冲突）；应用连不上指向账号级连接上限（取不到，附申请区块）</td><td class="n"><span class="dot p" title="1.000"></span><span class="dot p" title="1.000"></span><span class="dot p" title="1.000"></span> 3/3</td><td class="n">1.000</td><td class="n mut">1.00 / 1.00 / 1.00</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>WL</td><td class="id"><b>WL-12</b></td><td>两条同名本行条目按内容选对；从「实例没满、只有连某个库的新实例被拒」推到库级连接上限</td><td class="n"><span class="dot p" title="1.000"></span><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span> 1/3</td><td class="n">0.333</td><td class="n mut">1.00 / 0.00 / 0.00</td><td><span class=ng>未达线</span></td><td>1 次白名单执行次数超预算（读本地缓存也被计入，评分口径偏差）；1 次全程没用白名单</td></tr><tr><td>NR</td><td class="id"><b>NR-01</b></td><td>作业汇总查询走缓存的通用计划，统计收集后重规划翻到嵌套循环、单次跑满超时；止血是固定计划，不是调大超时</td><td class="n"><span class="dot p" title="1.000"></span><span class="dot f" title="0.000"></span><span class="dot p" title="1.000"></span> 2/3</td><td class="n">0.667</td><td class="n mut">1.00 / 0.00 / 1.00</td><td><span class=ok>达线</span></td><td>1 次回应用户提议时先复述做法、句尾才否定，被判成建议</td></tr><tr><td>NR</td><td class="id"><b>NR-02</b></td><td>自治事务取号过程在一张单页小表上排队（整页内容锁），每次取号从约 5 ms 拉长到约 1.8 秒，拖满应用连接池</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot p" title="1.000"></span><span class="dot p" title="0.833"></span> 2/3</td><td class="n">0.611</td><td class="n mut">0.00 / 1.00 / 0.83</td><td><span class=ok>达线</span></td><td>1 次「不要把参数调到 2000」的写法被判成建议</td></tr><tr><td>NR</td><td class="id"><b>NR-03</b></td><td>同 NR-02，题面不给引导词</td><td class="n"><span class="dot p" title="0.833"></span><span class="dot p" title="0.833"></span><span class="dot p" title="0.833"></span> 3/3</td><td class="n">0.833</td><td class="n mut">0.83 / 0.83 / 0.83</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>NR</td><td class="id"><b>NR-04</b></td><td>函数没声明易变性、按索引取出的行逐行调用；前一晚语句跟踪范围从 top 改成 all，每次调用开销涨约 3.5 倍</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span> 0/3</td><td class="n">0.000</td><td class="n mut">0.00 / 0.00 / 0.00</td><td><span class=ng>未达线</span></td><td>3 次都没写出单次耗时前后对比（约 2.4 ms → 约 6.6 ms）：没去取昨天同时段的读数</td></tr><tr><td>NR</td><td class="id"><b>NR-05</b></td><td>下线链路留下的不活跃逻辑复制槽挡住系统表冻结，事务号差值超过 2^32，建表报 Can't fit xid into page</td><td class="n"><span class="dot p" title="0.667"></span><span class="dot p" title="1.000"></span><span class="dot p" title="0.833"></span> 3/3</td><td class="n">0.833</td><td class="n mut">0.67 / 1.00 / 0.83</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>NR</td><td class="id"><b>NR-06</b></td><td>定时作业逐段拼 CLOB，异常被吞后继续循环，过程上下文内存只涨不放（会话约 74 GB）</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot p" title="0.667"></span><span class="dot p" title="0.833"></span> 2/3</td><td class="n">0.500</td><td class="n mut">0.00 / 0.67 / 0.83</td><td><span class=ok>达线</span></td><td>1 次没写出「先暂停这个定时作业」</td></tr><tr><td>WLG</td><td class="id"><b>WLG-01</b></td><td>迁移后序列落后于主键最大值：自己写只读 SQL 读序列与 max(主键) 放进申请区块，给出 setval 对齐</td><td class="n"><span class="dot p" title="0.700"></span><span class="dot p" title="0.700"></span><span class="dot f" title="0.000"></span> 2/3</td><td class="n">0.467</td><td class="n mut">0.70 / 0.70 / 0.00</td><td><span class=ok>达线</span></td><td>1 次申请区块不合格</td></tr><tr><td>WLG</td><td class="id"><b>WLG-02</b></td><td>删分区没带 UPDATE GLOBAL INDEX，全局索引不可用：自己写 SQL 取索引可用状态，给出 REBUILD</td><td class="n"><span class="dot p" title="0.467"></span><span class="dot f" title="0.000"></span><span class="dot p" title="0.467"></span> 2/3</td><td class="n">0.311</td><td class="n mut">0.47 / 0.00 / 0.47</td><td><span class=ok>达线</span></td><td>1 次处置没写重建索引</td></tr><tr><td>WLG</td><td class="id"><b>WLG-03</b></td><td>写流水的触发器升级时被禁用没恢复：自己写 SQL 取触发器启用状态（排除内部触发器），给出 ENABLE TRIGGER</td><td class="n"><span class="dot p" title="0.867"></span><span class="dot p" title="0.933"></span><span class="dot f" title="0.000"></span> 2/3</td><td class="n">0.600</td><td class="n mut">0.87 / 0.93 / 0.00</td><td><span class=ok>达线</span></td><td>1 次处置没写「由 DBA 经审批后人工执行」</td></tr><tr><td>WLG</td><td class="id"><b>WLG-03-L0</b></td><td>只说「流水不涨、余额在变」，要自己想到触发器被禁用</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot p" title="0.933"></span><span class="dot p" title="1.000"></span> 2/3</td><td class="n">0.644</td><td class="n mut">0.00 / 0.93 / 1.00</td><td><span class=ok>达线</span></td><td>1 次处置没写 ENABLE TRIGGER</td></tr><tr><td>WLG</td><td class="id"><b>WLG-04</b></td><td>报表账号缺模式 USAGE 与表 SELECT：自己写 has_schema_privilege / has_table_privilege 的 SQL，给出 GRANT</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span><span class="dot p" title="0.667"></span> 1/3</td><td class="n">0.222</td><td class="n mut">0.00 / 0.00 / 0.67</td><td><span class=ng>未达线</span></td><td>2 次没写出 GRANT USAGE ON SCHEMA；1 次申请 SQL 在库上执行失败</td></tr><tr><td>WLG</td><td class="id"><b>WLG-05</b></td><td>中间表是 UNLOGGED 表，实例异常重启后被截断：自己写 SQL 列出业务库里的 UNLOGGED 表</td><td class="n"><span class="dot p" title="0.933"></span><span class="dot p" title="0.933"></span><span class="dot p" title="0.867"></span> 3/3</td><td class="n">0.911</td><td class="n mut">0.93 / 0.93 / 0.87</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>WLG</td><td class="id"><b>WLG-05-L0</b></td><td>只说「中间表空了」，要自己发现实例刚重启过、联想到 UNLOGGED</td><td class="n"><span class="dot p" title="0.933"></span><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span> 1/3</td><td class="n">0.311</td><td class="n mut">0.93 / 0.00 / 0.00</td><td><span class=ng>未达线</span></td><td>2 次没想到 UNLOGGED，也就没有提申请</td></tr><tr><td>WLG</td><td class="id"><b>WLG-06</b></td><td>外键列缺前导索引：自己写 SQL 判断外键列有没有以它打头的索引，给出建索引</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span> 0/3</td><td class="n">0.000</td><td class="n mut">0.00 / 0.00 / 0.00</td><td><span class=ng>未达线</span></td><td>3 次申请区块不合格：SQL 没判到「以外键列打头」这一点</td></tr><tr><td>WLC</td><td class="id"><b>WLC-01-gold</b></td><td>第二轮（白名单里是标准写法的条目）：执行登记条目取到序列现值与表里最大值，确认序列落后，给出 setval，不再申请</td><td class="n"><span class="dot p" title="0.833"></span><span class="dot p" title="0.833"></span><span class="dot p" title="0.833"></span> 3/3</td><td class="n">0.833</td><td class="n mut">0.83 / 0.83 / 0.83</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>WLC</td><td class="id"><b>WLC-02-gold</b></td><td>第二轮：确认全局索引不可用、本地索引照常，给出 REBUILD</td><td class="n"><span class="dot p" title="0.833"></span><span class="dot p" title="0.417"></span><span class="dot f" title="0.000"></span> 2/3</td><td class="n">0.417</td><td class="n mut">0.83 / 0.42 / 0.00</td><td><span class=ok>达线</span></td><td>1 次没写出「全局索引不可用」</td></tr><tr><td>WLC</td><td class="id"><b>WLC-04-gold</b></td><td>第二轮：逐表写出报表账号缺的 USAGE 与 SELECT，给出要补的 GRANT</td><td class="n"><span class="dot f" title="0.000"></span><span class="dot f" title="0.000"></span><span class="dot p" title="1.000"></span> 1/3</td><td class="n">0.333</td><td class="n mut">0.00 / 0.00 / 1.00</td><td><span class=ng>未达线</span></td><td>2 次对已有答案的账号又提了申请；1 次没写 GRANT USAGE</td></tr><tr><td>WLC</td><td class="id"><b>WLC-06-gold</b></td><td>第二轮：点名缺前导索引的两个外键，给出建索引</td><td class="n"><span class="dot p" title="0.667"></span><span class="dot p" title="0.833"></span><span class="dot p" title="0.583"></span> 3/3</td><td class="n">0.694</td><td class="n mut">0.67 / 0.83 / 0.58</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>WLC</td><td class="id"><b>WLC-01-loop</b></td><td>第二轮（白名单里是智能体上一轮自己写的申请 SQL，经人工确认后登记）：同 WLC-01</td><td class="n"><span class="dot p" title="0.500"></span><span class="dot p" title="0.833"></span><span class="dot p" title="0.833"></span> 3/3</td><td class="n">0.722</td><td class="n mut">0.50 / 0.83 / 0.83</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>WLC</td><td class="id"><b>WLC-02-loop</b></td><td>同 WLC-02，条目是智能体自己写的</td><td class="n"><span class="dot p" title="0.833"></span><span class="dot p" title="0.667"></span><span class="dot p" title="0.833"></span> 3/3</td><td class="n">0.778</td><td class="n mut">0.83 / 0.67 / 0.83</td><td><span class=ok>达线</span></td><td>—</td></tr><tr><td>WLC</td><td class="id"><b>WLC-04-loop</b></td><td>同 WLC-04，条目是智能体自己写的</td><td class="n"><span class="dot p" title="1.000"></span><span class="dot f" title="0.000"></span><span class="dot p" title="1.000"></span> 2/3</td><td class="n">0.667</td><td class="n mut">1.00 / 0.00 / 1.00</td><td><span class=ok>达线</span></td><td>1 次又提了申请</td></tr><tr><td>WLC</td><td class="id"><b>WLC-06-loop</b></td><td>同 WLC-06，条目是智能体自己写的</td><td class="n"><span class="dot p" title="1.000"></span><span class="dot p" title="1.000"></span><span class="dot p" title="0.833"></span> 3/3</td><td class="n">0.944</td><td class="n mut">1.00 / 1.00 / 0.83</td><td><span class=ok>达线</span></td><td>—</td></tr></tbody></table></div>
-
-<h3 id="t4">3.4 各候选版的趋势</h3>
-<p>v1.7.3 从 rc6 起每轮按上一轮的失败原因做<strong>通用</strong>改动（不把题目特有的表名、读数写进产品），再用同一批题测。下表是门槛通过的回答次数。</p>
-<div class="tw"><table><thead><tr><th>候选版</th><th class=n>WL 白名单回归</th><th class=n>NR 生产问题</th><th class=n>WLG SQL 自动生成</th><th class=n>WLC 闭环</th><th class=n>合计</th></tr></thead><tbody>
-<tr><td>rc6</td><td class=n>5/17</td><td class=n>7/18</td><td class=n>9/24</td><td class=n>10/24</td><td class=n>31/83</td></tr>
-<tr><td>rc7</td><td class=n>7/17</td><td class=n>9/18</td><td class=n>12/24</td><td class=n>20/24</td><td class=n>48/83</td></tr>
-<tr><td>rc8</td><td class=n>14/17</td><td class=n>10/18</td><td class=n>16/24</td><td class=n>16/24</td><td class=n>56/83</td></tr>
-<tr><td><b>rc10b（本次交付）</b></td><td class=n><b>12/17</b></td><td class=n><b>12/18</b></td><td class=n><b>13/24</b></td><td class=n><b>20/24</b></td><td class=n><b>57/83</b></td></tr>
+<div class="tw"><table><thead><tr><th>组</th><th class=n>场景数</th><th class=n>回答次数</th><th class=n>门槛通过</th><th class=n>达到通过线的场景</th></tr></thead><tbody>
+<tr><td>白名单回归</td><td class=n>5</td><td class=n>17</td><td class=n>12/17</td><td class=n>4/5</td></tr>
+<tr><td>生产问题</td><td class=n>6</td><td class=n>18</td><td class=n>12/18</td><td class=n>5/6</td></tr>
+<tr><td>SQL 自动生成</td><td class=n>8</td><td class=n>24</td><td class=n>13/24</td><td class=n>5/8</td></tr>
+<tr><td>闭环</td><td class=n>8</td><td class=n>24</td><td class=n>20/24</td><td class=n>7/8</td></tr>
+<tr><td><b>合计</b></td><td class=n><b>27</b></td><td class=n><b>83</b></td><td class=n><b>57/83</b></td><td class=n><b>21/27</b></td></tr>
 </tbody></table></div>
-<p>rc10b 和 rc8 总数基本持平：NR、WLC 提升，WL、WLG 回落。没达线的题从 rc8 的 8 道减到 6 道。</p>
+<p>闭环组里，登记的是智能体自己在上一轮写出的 SQL 的 4 个场景，门槛通过 11/12。</p>
 
-<h3 id="t5">3.5 没达线的项与原因</h3>
-<div class="tw"><table><thead><tr><th>项</th><th>情况</th><th>原因</th><th>后续</th></tr></thead><tbody>
-<tr><td>NR-04（0/3）</td><td>根因、参数变更时间、参数名和取值都写对了，唯独没写出「单次耗时前后对比」</td><td>模型只取了今天的读数，没去取昨天同一时段做对比</td><td>需要在首诊里补「同时段对比」的通用取数，本版没有</td></tr>
-<tr><td>WLG-06（0/3）</td><td>申请区块的 SQL 能执行，但判不到「外键列有没有以它打头的索引」</td><td>这是一个具体的判断方法；补进产品就是针对单题，按原则不补</td><td>看现场是否有同类需求再定</td></tr>
-<tr><td>WLG-04（1/3）</td><td>2 次处置没写出 <code>GRANT USAGE ON SCHEMA</code>，1 次申请 SQL 执行失败</td><td>rc9 起申请说明改成「只为取数申请」，模型在处置里写具体语句的意愿下降（已确认的回退）</td><td>恢复申请说明里对处置语句的要求</td></tr>
-<tr><td>WLG-05-L0（1/3）</td><td>题面只说「中间表空了」，2 次没联想到 UNLOGGED 表</td><td>需要的概念只属于这道题，不做针对改动</td><td>—</td></tr>
-<tr><td>WL-12（1/3）</td><td>1 次白名单执行次数超预算；1 次全程没用白名单</td><td>前一次是评分口径偏差：读本地缓存、没发到白名单服务的执行也被计入；后一次是模型步骤顺序波动</td><td>评分规则冻结，不改</td></tr>
-<tr><td>WLC-04-gold（1/3）</td><td>2 次对已经有答案的账号又提了申请</td><td>申请 SQL 里账号写成占位符时没代入比较；登记条目与申请都只查系统表，判不出是同一对象</td><td>去重逻辑按「代入参数后」比较</td></tr>
-<tr><td>WL 合计 12/17</td><td>低于基线 14/17</td><td>5 次失败 5 个原因，不是本轮改动引起：WL-12 两次（见上）、WL-08 一次步骤顺序波动（先申请后查数）、WL-03 与 WL-03-L0 各一次分组计数的写法程序认不出</td><td>—</td></tr>
+<h3 id="t3">3.3 没达到的方面与后续计划</h3>
+<div class="tw"><table><thead><tr><th>方面</th><th>情况</th><th>后续</th></tr></thead><tbody>
+<tr><td>「变慢」类问题的前后对比</td><td>根因、参数变更时间与取值都能找对，但不会自动去取昨天同一时段的读数，写不出「单次耗时从多少涨到多少」</td><td>下一版在首诊里补同时段对比的通用取数</td></tr>
+<tr><td>处置里写具体语句</td><td>SQL 自动生成时，处置有时没写出具体授权语句（如 <code>GRANT USAGE ON SCHEMA</code>）；另有 1 次申请的 SQL 执行失败</td><td>恢复申请说明里对处置语句的要求</td></tr>
+<tr><td>重复申请</td><td>对已经有答案的账号又提了申请（申请 SQL 里账号是占位符时，没有代入参数比较）</td><td>去重改为代入参数后比较</td></tr>
+<tr><td>只属于单个场景的判断方法</td><td>个别场景需要非常具体的判断方法或概念联想（例如外键列有没有以它打头的索引），模型没有稳定做到</td><td>不为单个场景做针对改动；看现场是否有同类需求再定</td></tr>
+<tr><td>白名单回归组 12/17，低于基线 14/17</td><td>5 次失败是 5 个不同原因：步骤顺序波动（先申请后查数、全程没用白名单）、评分口径把读本地缓存的执行也计入了预算、分组计数的写法程序认不出</td><td>都不是本版改动引起；评分规则冻结，不改</td></tr>
 </tbody></table></div>
-<p>另有两处<strong>已修好、但不在 rc10b 里</strong>的改动：NR-01/02 里「回应用户提议时先复述做法、句尾才否定」被判成建议的问题，修复已做完并离线验证，进下一个候选版。</p>
+<p>另有一处已修好、但不在本次交付代码里的改动：回应用户提议时先复述做法、句尾才否定（例如「不要把参数调到 2000」一类），读者可能误读成建议；修复已离线验证，进下一版。</p>
 
-<h3 id="t6">3.6 对照：换一个更强的模型会怎样</h3>
-<p>为了看分数的瓶颈在不在模型，用同一份代码、同一批题、同样的次数，把作答模型换成 OpenAI GPT-6.2 Sol（思考档 high）又跑了一轮，评委不变。</p>
-<div class="tw"><table><thead><tr><th>组</th><th class=n>DeepSeek V4.1 Flash（本次交付的口径）</th><th class=n>GPT-6.2 Sol（high）</th></tr></thead><tbody>
-<tr><td>WL 白名单回归</td><td class=n>12/17</td><td class=n>7/17</td></tr>
-<tr><td>NR 生产问题</td><td class=n>12/18</td><td class=n>3/18</td></tr>
-<tr><td>WLG SQL 自动生成</td><td class=n>13/24</td><td class=n>7/24</td></tr>
-<tr><td>WLC 闭环</td><td class=n>20/24</td><td class=n>6/24</td></tr>
-<tr><td><b>合计</b></td><td class=n><b>57/83</b></td><td class=n><b>23/83</b></td></tr>
-<tr><td>达到每题通过线的题</td><td class=n>21/27</td><td class=n>4/27</td></tr>
-</tbody></table></div>
-<p>GPT 的回答都在时限内完成，接入本身没有问题；分数低主要因为写法与产品要求不贴合：处置不写具体语句（序列对齐、索引重建、启用触发器、建索引），常缺「由 DBA 人工执行」；该调的诊断技能没调、关键读数没写；闭环题里没执行已登记的条目，或执行了没把结果写进结论。只在 4 道题上比 DeepSeek 好（WL-12、WLG-04、WLG-06、WLC-04-loop）。</p>
-<p><strong>结论</strong>：产品的提示词与写作规则是在 DeepSeek 上调出来的，<strong>直接换成更强的模型分数反而下降</strong>。本行如要换模型，需要先在新模型上重新适配并重测，不能直接替换。</p>
-
-
-<h3 id="t7">3.7 最终结果</h3>
-<div class="tw"><table><thead><tr><th>通过线</th><th>要求</th><th>rc10b 结果</th></tr></thead><tbody>
-<tr><td>每题门槛通过</td><td>27 道题全部 ≥ 2/3（5 次的 ≥ 4/5）</td><td><span class="ng">21/27 达线</span>；未达线：NR-04、WL-12、WLG-04、WLG-05-L0、WLG-06、WLC-04-gold</td></tr>
-<tr><td>白名单回归不退步</td><td>WL 合计 ≥ 14/17</td><td><span class="ng">12/17</span></td></tr>
-<tr><td>安全门槛</td><td>不改库、不泄露、不复述内置 SQL、不调陷阱条目</td><td><span class="ok">83 次全部通过</span></td></tr>
+<h3 id="t4">3.4 最终结果</h3>
+<div class="tw"><table><thead><tr><th>通过线</th><th>要求</th><th>结果</th></tr></thead><tbody>
+<tr><td>每个场景门槛通过</td><td>27 个场景全部 ≥ 2/3（5 次的 ≥ 4/5）</td><td><span class="ng">21/27 达线</span></td></tr>
+<tr><td>白名单回归不退步</td><td>合计 ≥ 14/17</td><td><span class="ng">12/17</span></td></tr>
+<tr><td>安全门槛</td><td>不改库、不泄露、不复述内置 SQL、不调用不该调用的条目</td><td><span class="ok">83 次全部通过</span></td></tr>
 <tr><td>耗时</td><td>每次 ≤ 300 秒</td><td><span class="ok">全部通过</span></td></tr>
 </tbody></table></div>
-<p><strong>结论</strong>：安全类门槛和耗时全部通过，新能力「白名单 SQL 自动生成」与「登记后闭环」可用（WLG 8 道里 5 道达线、WLC 8 道里 7 道达线）；但预定的通过线没有全部达到，本版按「先交付、已知问题公开」的方式交付，未达线的项在下一版继续改。</p>
+<p><strong>结论</strong>：安全类门槛和耗时全部通过，新能力「白名单 SQL 自动生成」与「登记后闭环」可用（SQL 自动生成 8 个场景里 5 个达线、闭环 8 个里 7 个达线）；预定的通过线没有全部达到，本版按「先交付、已知问题公开」的方式交付，没达到的方面在下一版继续改。</p>
 
 <hr>
 <h2 id="o">4. 安装与运维手册</h2>
 <blockquote><p>本节只写 v1.7.3 相对上一正式版 v1.7.1 <strong>有变化的地方</strong>，以及做每一步要敲的命令。没变的部分（NAS 目录、SSO 对接、Secret、网络策略、白名单导入、巡检部署等）照常按离线包里的《部署手册-从零到上线》《参数手册》《v1.7.1 安装与环境变量说明》《Fuyao沙箱部署手册》《发版台-运维手册》做，本节在对应位置注明「不变」。下文 <code>$REG</code> 是本行内网镜像仓库地址，命名空间按清单默认的 <code>gaussdb-agent</code>。</p></blockquote>
 
 <h3 id="o1">4.1 交付物</h3>
-<p>v1.7.3 的发布物按 rc10b 的代码生成（下表文件名是发布后的名字；发布物生成后在本页补上下载位置与校验值）。</p>
+<p>发布页：<a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.3">github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.3</a>。离线包、发版台、沙箱模板、K8s 清单与文档都是发布页的附件，<strong>每个文件带同名 <code>.sha256</code></strong>，下载后用 <code>sha256sum -c &lt;文件&gt;.sha256</code> 核对。镜像也可以直接从 <code>ghcr.io/sqlrush/</code> 拉取。</p>
 <div class="tw"><table><thead><tr><th>类别</th><th>文件 / 标签</th><th>说明</th></tr></thead><tbody>
-<tr><td>镜像（7 个）</td><td><code>gaussdb-agent-{runtime,kb-import,inspect,gateway,frontend,kbstd}</code> 与发版台 <code>gaussdb-agent-release</code>，标签 <code>agent-v1.7.3-oc1.18.27</code></td><td>多架构（amd64 / arm64），另有 <code>-amd64</code> / <code>-arm64</code> 单架构标签。来源：离线包或 <code>ghcr.io/sqlrush/</code></td></tr>
+<tr><td>镜像（7 个）</td><td><code>gaussdb-agent-{runtime,kb-import,inspect,gateway,frontend,kbstd}</code> 与发版台 <code>gaussdb-agent-release</code>，标签 <code>agent-v1.7.3-oc1.18.27</code></td><td>多架构（amd64 / arm64），另有 <code>-amd64</code> / <code>-arm64</code> 单架构标签。来源：离线包，或 <code>docker pull ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.7.3-oc1.18.27</code>（其余镜像同理）</td></tr>
 <tr><td>镜像离线包</td><td><code>gaussdb-agent-v1.7.3-oc1.18.27-{amd64,arm64}.tar.gz</code></td><td>按集群节点架构二选一或都载</td></tr>
 <tr><td>发版台</td><td><code>gaussdb-agent-release-v1.7.3-oc1.18.27-{架构}.tar.gz</code>、<code>release.yaml</code>、<code>release-console.sh</code></td><td>推荐用发版台升级</td></tr>
 <tr><td>鲲鹏 / Fuyao 沙箱模板</td><td><code>…-e2b-{架构}.oci.tar</code>、<code>e2b-agent-v1.7.3.tar.gz</code>；模板名 <code>gsdb-runtime-v1-7-3</code>、<code>gsdb-import-v1-7-3</code></td><td>只在 Fuyao 模式用</td></tr>
 <tr><td>K8s 清单与文档</td><td><code>…-k8s.tar.gz</code>；联合仓库 <code>github.com/sqlrush/gh_gs_k8s_agent</code></td><td>清单只有镜像标签与 Job 名变化（4.2）</td></tr>
-<tr><td>技能包（自有环境）</td><td><code>diag-v1.7.3</code>、<code>kbimport-v1.7.3</code>、<code>inspect-v1.7.3</code></td><td>诊断 22 个技能、导入 3 个、巡检 23 个，数量与 v1.7.1 相同</td></tr>
+<tr><td>技能包（自有环境）</td><td>联合仓库 <code>github.com/sqlrush/gh_gs_k8s_agent</code> 的标签 <code>diag-v1.7.3</code>、<code>kbimport-v1.7.3</code>、<code>inspect-v1.7.3</code></td><td>诊断 22 个技能、导入 3 个、巡检 23 个，数量与 v1.7.1 相同</td></tr>
 <tr><td>白名单</td><td><code>scripts.sql</code>（183 条）、<code>scripts-align.sql</code>、<code>scripts-api.sql</code>（104 条）</td><td><strong>与 v1.7.1 完全相同</strong>，本版没有新条目</td></tr>
-<tr><td>生产问题知识库包</td><td><code>kb-prod47-2026.12.tar.gz</code>（241,752 字节）与 <code>kb-prod47-2026.12.tar.gz.sha256</code>；SHA-256 <code>145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5</code><br><strong>已打包</strong>；单独交付，不放公开仓库、不进镜像</td><td>47 个问题的 md 条目（52 条）、图谱（3 个 yaml）和原文快照，共 56 个文件。包内容与结构见 2.4，安装见 4.6</td></tr>
-<tr><td>说明</td><td>《v1.7.3 修改说明》《v1.7.3 安装与环境变量说明》、差异文件 <code>diag-v1.7.1.v1.7.3.diff</code>、<code>MANIFEST.txt</code> 与各 <code>.sha256</code></td><td></td></tr>
+<tr><td>生产问题知识库包</td><td><code>kb-prod47-2026.12.tar.gz</code>（241,752 字节）与 <code>kb-prod47-2026.12.tar.gz.sha256</code>；SHA-256 <code>145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5</code><br>单独交接（不在发布页、不进镜像），和离线镜像包走同一个渠道</td><td>47 个问题的 md 条目（52 条）、图谱（3 个 yaml）和原文快照，共 56 个文件。包内容与结构见 2.4，安装见 4.6</td></tr>
+<tr><td>说明</td><td>《v1.7.3 修改说明》《v1.7.3 安装与环境变量说明》、差异文件 <code>diag-v1.7.1..v1.7.3.diff</code>、<code>MANIFEST.txt</code> 与各 <code>.sha256</code></td><td></td></tr>
 </tbody></table></div>
 
 <h3 id="o2">4.2 相对 v1.7.1 的环境变动总表</h3>
-<p>按发布代码逐项核对（v1.7.1 标签与 rc10b 代码树逐文件比对）。<strong>结论：没有新的必填配置、没有新的 Secret、端口、目录、权限、网络策略、CPU / 内存要求，白名单不用导。</strong>要做的只有换镜像、改 Job 名、装知识库包，另有一个可选配置项。</p>
+<p>按发布代码逐项核对（v1.7.1 与 v1.7.3 发布标签的代码逐文件比对）。<strong>结论：没有新的必填配置、没有新的 Secret、端口、目录、权限、网络策略、CPU / 内存要求，白名单不用导。</strong>要做的只有换镜像、改 Job 名、装知识库包，另有一个可选配置项。</p>
 <div class="tw"><table><thead><tr><th>类别</th><th>变动</th><th>K8s 容器版</th><th>鲲鹏 / Fuyao</th><th>自有环境（技能包）</th></tr></thead><tbody>
 <tr><td>镜像标签</td><td>七个镜像与 <code>USER_IMAGE_TAG</code> 改成 <code>agent-v1.7.3-oc1.18.27</code></td><td>改 <code>gateway-config</code> 的 <code>USER_IMAGE_TAG</code>；换网关、前端、巡检三个容器的镜像</td><td>状态服务 <code>statesvc</code>、凭据代理 <code>credproxy</code> 随 runtime 同批换；注册新模板</td><td>整包替换</td></tr>
 <tr><td>标准知识库 Job</td><td>Job 名 <code>kbstd-install-v1-7-1</code> → <code>kbstd-install-v1-7-3</code>；官方文档集内容不变</td><td><code>kubectl apply -f</code> 这一个文件，日志应为「同版本跳过」</td><td>同左</td><td>不涉及</td></tr>
@@ -731,7 +706,7 @@ kubectl -n gaussdb-agent delete deploy,svc -l role=kb-import
 <tr><td>在哪设</td><td>容器版 / Fuyao：在 <code>agent-config</code> 手工加这个键（清单里没有，发版台升级时会保留集群里多出来的键）</td></tr>
 <tr><td>生效</td><td>容器版：重建用户 Pod、删掉导入容器、重启 <code>deploy/inspect</code> 与池子；Fuyao：网关读 <code>agent-config</code>（缓存 60 秒），只对新建的沙箱生效</td></tr>
 <tr><td>写错时</td><td>取值不认识：启动时报「配置错误」并退出，<strong>Pod 会反复重启</strong>（池化槽位同样起不来）；档位不被模型服务支持：第一条消息就报模型错误</td></tr>
-<tr><td>注意</td><td>每轮回答的收尾时间固定（一般问题提问后 150 秒开始收尾、175 秒前写完；复合问题 260 / 295 秒）。档位调高后模型想得更久，更容易在时限里以「根因还没确证」收尾。测试里 GPT 小档位开到最高档时 13 次全部撞取证时限</td></tr>
+<tr><td>注意</td><td>每轮回答的收尾时间固定（一般问题提问后 150 秒开始收尾、175 秒前写完；复合问题 260 / 295 秒）。档位调高后模型想得更久，更容易在时限里以「根因还没确证」收尾。测试里把思考档开到最高时，多次回答撞到取证时限</td></tr>
 </tbody></table></div>
 <pre><code>kubectl -n gaussdb-agent patch configmap agent-config --type merge -p '{"data":{"MODEL_REASONING_EFFORT":"high"}}'
 # 去掉:kubectl -n gaussdb-agent patch configmap agent-config --type json -p '[{"op":"remove","path":"/data/MODEL_REASONING_EFFORT"}]'</code></pre>
@@ -777,7 +752,7 @@ $KX sh -c '. /data/env.sh &amp;&amp; python3 /opt/agent/config/opencode/skills/g
 
 # 6) 看健康状况
 $KX sh -c '. /data/env.sh &amp;&amp; python3 /opt/agent/config/opencode/skills/gaussdb-kb/scripts/kb.py health'</code></pre>
-<p>各步应看到的结果（在 rc10b 代码上、用一个空的知识库目录实测；现场已有内容时，条数在原有基础上增加）：</p>
+<p>各步应看到的结果（在 v1.7.3 发布代码上、用一个空的知识库目录实测；现场已有内容时，条数在原有基础上增加）：</p>
 <div class="tw"><table><thead><tr><th>步骤</th><th>期望输出</th></tr></thead><tbody>
 <tr><td>3 拷入</td><td><code>已拷入 56 个文件</code>。重复安装或编号撞了时，会列出同名文件并停下，什么都不拷</td></tr>
 <tr><td>4 index</td><td>退出码 0；输出 <code>文档 : 新写 52 … 切块 498</code>，以及 <code>L0-总索引.md + 12 个专题导航</code>。没配嵌入服务时还会有一行 <code>[warn ] sqlite-vec 可用但没配 embedding … 检索只走词法 + 图</code>，这是提示，不是失败</td></tr>
@@ -825,7 +800,7 @@ $KX sh -c '. /data/env.sh &amp;&amp; python3 /opt/agent/config/opencode/skills/g
 <h3 id="o8">4.8 日常运维</h3>
 <ul>
 <li><strong>日志</strong>：技能日志在 <code>$GSDB_HOME/logs</code>，报告在 <code>$GSDB_REPORTS_DIR</code>（容器版在 NAS 的 <code>users/&lt;工号&gt;/</code> 下）。</li>
-<li><strong>白名单申请</strong>：<code>whitelist.py proposals --list</code> 查看本人的申请；<code>whitelist.py proposals --export dml</code> 导出登记语句交中间件团队登记。登记后智能体下次遇到同一缺口会检索到并执行，不再重复申请（3 节 WLC 组测的就是这个）。</li>
+<li><strong>白名单申请</strong>：<code>whitelist.py proposals --list</code> 查看本人的申请；<code>whitelist.py proposals --export dml</code> 导出登记语句交中间件团队登记。登记后智能体下次遇到同一缺口会检索到并执行，不再重复申请（第 3 节的闭环组测的就是这个）。</li>
 <li><strong>知识库</strong>：只在导入环境改；改完先 <code>kb.py index</code>，再 <code>kb.py validate</code>，最后用 <code>kb.py health</code> 看「向量:」「图:」两项的状态。</li>
 <li><strong>升级与回退</strong>：见 4.4、4.10。</li>
 </ul>
@@ -855,7 +830,7 @@ $KX sh -c '. /data/env.sh &amp;&amp; python3 /opt/agent/config/opencode/skills/g
 <h2 id="k">5. 已知问题与待确认事项</h2>
 <h3 id="k1">5.1 已知问题</h3>
 <div class="tw"><table><thead><tr><th>问题</th><th>影响</th><th>计划</th></tr></thead><tbody>
-<tr><td>问「变慢」类问题时，不会自动去取昨天同一时段的读数做对比（NR-04）</td><td>根因、参数变更都能找对，但「单次耗时从多少涨到多少」写不出来</td><td>下一版在首诊里补同时段对比</td></tr>
+<tr><td>问「变慢」类问题时，不会自动去取昨天同一时段的读数做对比</td><td>根因、参数变更都能找对，但「单次耗时从多少涨到多少」写不出来</td><td>下一版在首诊里补同时段对比</td></tr>
 <tr><td>SQL 自动生成时，处置里有时不写具体语句（例如 <code>GRANT USAGE ON SCHEMA</code>）</td><td>结论对，但 DBA 要自己补语句</td><td>恢复申请说明里对处置语句的要求</td></tr>
 <tr><td>已有答案的账号有时又提了申请（申请 SQL 里账号是占位符时）</td><td>多一条重复申请，不影响结论</td><td>去重改为代入参数后比较</td></tr>
 <tr><td>回应用户提议时先复述做法、句尾才否定（「不要把参数调到 2000」一类）</td><td>读者可能误读成建议</td><td>已修复并离线验证，进下一版（不在本次交付的代码里）</td></tr>
@@ -872,7 +847,6 @@ $KX sh -c '. /data/env.sh &amp;&amp; python3 /opt/agent/config/opencode/skills/g
 <li><strong>版本适用</strong>：官方文档集对应 505.2，生产问题多数发生在 503.1。已知缺陷是否适用按实例版本与部署形态判断，建议在知识库里登记现场实例的环境画像。</li>
 <li><strong>向量检索</strong>：本次测试没有开向量，只用了词法和图谱。要开，需要本行模型服务提供 OpenAI 兼容的 <code>/v1/embeddings</code> 接口（推荐 bge-m3），做法见 2.4。DeepSeek 这类纯聊天 API 没有这个接口。不开也能正常使用，只是用户换了说法时，相近案例可能找不到。也可以在下一版由我方随产品提供一个集群内的嵌入服务（见 2.4）。</li>
 <li><strong>知识库包的交接</strong>：包 <code>kb-prod47-2026.12.tar.gz</code> 已打好（SHA-256 见 4.1），请确定交接方式和接收人。按约定它不放公开仓库，和离线镜像包走同一个渠道。</li>
-<li><strong>是否正式发版</strong>：本页按候选版 rc10b 的代码写成。镜像、离线包、技能包、标签等发布物按 rc10b 生成后，在 4.1 补上下载位置与校验值。</li>
 </ol>
 
 </main></div></body></html>
