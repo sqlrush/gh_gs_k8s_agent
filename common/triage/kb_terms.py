@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+import re
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from ..kb import defect_path as kbdpath
 from ..kb import query as kbquery
 from .candidates import case_action_material, kb_action_conditions, runbook_action_material
 from .dispatch import _SYS_OBJ_PREFIXES, _extract_sql_objects
@@ -19,6 +21,39 @@ if TYPE_CHECKING:
     from .lock_chain import LockChainSummary
 
 DEFAULT_TEXT = "数据库 性能 慢 阻塞"
+DEFECT_ITEM_MAX = 160          # 首诊包里每条鉴别条件最多留几个字(全文在缺陷条目里,证据门按条目全文核对)
+
+
+def defect_criteria(criteria: Mapping[str, Any]) -> List[str]:
+    """缺陷路径的鉴别依据 → 逐条的鉴别条件(条目没写「鉴别条件」时用「复现条件」);条目只限某种部署形态而本实例
+    没登记时,部署形态也算一条。"""
+    text = criteria.get("鉴别条件") or criteria.get("复现条件") or ""
+    items = [x if len(x) <= DEFECT_ITEM_MAX else x[:DEFECT_ITEM_MAX] + "…" for x in kbdpath.criteria_items(text)]
+    deploy = criteria.get(kbdpath.DEPLOYMENT_CRITERION)
+    return items + ([f"{kbdpath.DEPLOYMENT_CRITERION}{deploy}"] if deploy else [])
+
+
+def _defect_record(d: Mapping[str, Any]) -> Dict[str, Any]:
+    """一条走到已知缺陷的路径(defect_path.DefectFinding.to_dict())→ 首诊包 kb_hits["defects"] 的一条:
+    适用性三态、鉴别条件原文(逐条)、规避措施与按产品口径排好的三句结论。"""
+    return {"id": d["id"], "title": d.get("title") or "", "verdict": d.get("verdict") or "",
+            "applicability": d.get("applicability") or "", "label": d.get("label") or "",
+            "fixed_in": d.get("fixed_in") or "", "rootcause": d.get("rootcause") or "",
+            "criteria": defect_criteria(d.get("criteria") or {}), "workarounds": list(d.get("workarounds") or ()),
+            "conclusion": list(d.get("conclusion") or ()), "source": "graph"}
+
+
+def _merge_defects(typed: List[Dict[str, Any]], items: Sequence[Any]) -> List[Dict[str, Any]]:
+    """检索命中的缺陷条目与走到已知缺陷的图路径合并(同一编号合成一条,图路径的判定在前);
+    产品系列 / 部署形态不适用本实例的不进首诊包(不出结论)。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    for item in items:
+        for d in kbdpath.findings_of(item):
+            if d.get("id") and d.get("applicability") != kbdpath.NOT_APPLICABLE and d["id"] not in out:
+                out[d["id"]] = _defect_record(d)
+    for row in typed:
+        out[row["id"]] = {**row, **out[row["id"]]} if row["id"] in out else row
+    return list(out.values())
 
 
 def hits_from_result(res: kbquery.QueryResult, kb_dir=None) -> Dict[str, List[Dict[str, Any]]]:
@@ -37,7 +72,45 @@ def hits_from_result(res: kbquery.QueryResult, kb_dir=None) -> Dict[str, List[Di
             out["defects"].append({"id": r.short_id, "title": r.title, "verdict": r.meta.get("_applies", ""), "score": r.score})
         elif r.kind == "product":
             out["docs"].append({"id": r.short_id, "title": r.title, "score": r.score})
+    out["defects"] = _merge_defects(out["defects"], res.items)
     return out
+
+
+# ---------------------------------------------------------------- 函数体里的表达式被逐行求值(v1.7.3 rc8)
+# 起因(通用):首诊特征常常只有业务表名,先例只能按原话里的现象词排,讲同一现象的先例排不上来。PL 函数体里的
+# 表达式以「SELECT 函数(变量, …)」的形式单独进语句统计:不带 FROM,参数全是标识符(函数的变量,不是 $n、常量)。
+# 它的调用次数是同账号带 FROM 的语句最高调用次数的若干倍时,说明外层语句在对每一行调用这个函数。
+# 这两个词只当知识库检索的特征(检索词与先例信号比对),不进首诊正文与写作素材。
+ROW_EVAL_RATIO = 5                       # 调用次数至少是同账号带 FROM 语句最高调用次数的几倍
+ROW_EVAL_MIN_ARGS = 1                    # 至少几个参数(无参函数 now() 这类不算)
+ROW_EVAL_SIGNALS = ("自定义函数", "按行求值")
+_EXPR_ONLY = re.compile(r"^\s*select\s+[a-z_][\w$]*(?:\.[a-z_][\w$]*)?\s*\(([^()]*)\)\s*;?\s*$", re.I)
+_IDENT_ARG = re.compile(r"^[a-z_][\w$]*(?:\.[a-z_][\w$]*)?$", re.I)
+_LITERAL_WORDS = frozenset({"null", "true", "false", "default", "current_date", "current_time", "current_timestamp",
+                            "localtime", "localtimestamp", "current_user", "session_user", "user"})
+_FROM = re.compile(r"\bfrom\b", re.I)
+
+
+def _expr_only_call(sample: str) -> bool:
+    """语句是不是只对标识符参数求一个函数值(没有 FROM、参数至少 ROW_EVAL_MIN_ARGS 个、全是标识符)。"""
+    m = _EXPR_ONLY.match(sample or "")
+    args = [a.strip() for a in m.group(1).split(",")] if m else []
+    return len(args) >= ROW_EVAL_MIN_ARGS and all(
+        _IDENT_ARG.match(a) and a.lower() not in _LITERAL_WORDS for a in args)
+
+
+def row_eval_signals(sqls: Sequence[tsql.SqlDeltaItem]) -> Tuple[str, ...]:
+    """语句榜里有函数体表达式、调用次数又是同账号带 FROM 语句的 ROW_EVAL_RATIO 倍以上时,给知识库检索的特征词。"""
+    for s in sqls:
+        user = str(s.user_name or "").strip()
+        if not user or not _expr_only_call(s.query_sample):
+            continue
+        peers = [int(p.cur_calls or 0) for p in sqls if p is not s and str(p.user_name or "").strip() == user
+                 and _FROM.search(p.query_sample or "")]
+        top = max(peers, default=0)
+        if top > 0 and int(s.cur_calls or 0) >= ROW_EVAL_RATIO * top:
+            return ROW_EVAL_SIGNALS
+    return ()
 
 
 def _lock_features(locks: "LockChainSummary") -> Tuple[List[str], List[str]]:
@@ -89,6 +162,8 @@ def extract_features(
             _add(signals, "计划跳变")
         for obj in _extract_sql_objects(s.query_sample):
             _add(objects, obj)
+    for sig in row_eval_signals(biz_sqls):
+        _add(signals, sig)
 
     if chg and chg.ddl_items:
         for row in chg.ddl_items[:3]:

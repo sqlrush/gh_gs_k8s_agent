@@ -287,6 +287,8 @@ def explain_by_pid(runner, pid: int, analyze: bool, schema: str = "", conn: str 
     qs = sess.query_start if sess is not None else ""
     now = runsession.db_now(runner, runsession.instance_of(conn)) if str(qs or "").strip() else ""
     session = runsession.fields(pid, qs, now)
+    if sess is not None and sess.sql_id:     # 当前语句的 unique_sql_id:记账时对象带上语句号(v1.7.3 rc6)
+        session = dict(session, sql_id=sess.sql_id)
 
     if probe.has_explain:
         try:

@@ -16,7 +16,8 @@ propose 的检查(编号在本问题台账里;没有台账的问答按申请台�
   登记语句时只还原这两个代码块(区块里多出来的代码块照常查复述)。
 
 用法(运行时插件 docker/opencode-plugins/wl-exit.js 调用;回答正文从标准输入给):
-    python3 -I common/evidence/wl_answer.py [--ledger <本轮台账>]
+    python3 -I common/evidence/wl_answer.py [--ledger <本轮台账> ...] [--append-missing]
+一题几个实例合并写作时 --ledger 给本问题全部台账(每份一次),申请编号按这几份台账一起核对。
 输出一行 JSON:{"ok": bool, "problems": [...], "text": "<清理后的正文>"}。
 """
 from __future__ import annotations
@@ -302,6 +303,15 @@ def ledger_proposals(ledger_file: str) -> Dict[str, Dict[str, object]]:
     return {str(p.get("proposal_id")): dict(p) for p in ledger.wl_proposals if p.get("proposal_id")}
 
 
+def ledgers_proposals(ledger_files: Sequence[str]) -> Dict[str, Dict[str, object]]:
+    """一题几个实例合并写作时按本问题全部台账核对:各台账的申请并在一起(同一编号以先给的台账为准)。"""
+    known: Dict[str, Dict[str, object]] = {}
+    for path in ledger_files:
+        for pid, record in ledger_proposals(path).items():
+            known.setdefault(pid, record)
+    return known
+
+
 def _store_roots() -> List[pathlib.Path]:
     import os
     from ..config import state_dir
@@ -337,14 +347,15 @@ def append_missing(text: str, known: Mapping[str, Mapping[str, object]]) -> Tupl
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="回答出口检查:白名单正文不得复述、申请编号须已登记")
-    ap.add_argument("--ledger", default="", help="本轮诊断台账(有时按台账核对申请编号,没有时按申请台账目录)")
+    ap.add_argument("--ledger", action="append", default=[],
+                    help="本轮诊断台账(有时按台账核对申请编号,没有时按申请台账目录);一题几个实例时可给多次")
     ap.add_argument("--append-missing", action="store_true",
                     help="这是诊断轮写好的最终回答:台账里有、回答里漏掉的申请区块补在末尾(只和 --ledger 一起用)")
     args = ap.parse_args(argv)
     text = sys.stdin.read()
     from_ledger = bool(args.ledger)
     try:
-        known = ledger_proposals(args.ledger) if from_ledger else store_proposals()
+        known = ledgers_proposals(args.ledger) if from_ledger else store_proposals()
     except (OSError, ValueError) as exc:
         print("error: 台账读不到(%s)" % exc, file=sys.stderr)
         known, from_ledger = store_proposals(), False

@@ -5,19 +5,22 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .. import access, config, session
 from ..grmp import routing
-from . import budget, catalog as cat, clock, match, proposals, render, runcache, runflow, sqlparse
+from . import budget, catalog as cat, clock, match, proposals, render, runcache, runflow, sqlparse, symptoms, syscols
 from .doctor import summarize_catalog
 from .localsql import LocalSqlError
 from .params import ParamProblem, parse_pairs, validate
 from .propose import ProposalInput, ProposalRejected, submit
 from .propose_check import parse_json_input, parse_param
 from .settings import WlSettings
+
+logger = logging.getLogger(__name__)
 
 Result = Tuple[Dict[str, Any], str, int]
 NEED_MAX = 500
@@ -92,16 +95,61 @@ def cmd_search(args: Any, settings: WlSettings) -> Result:
     b = budget.reserve(b, "search")                 # 查次数与记一次一步完成(并发的几条命令不会都放过)
     res = match.search_full(catalog.entries, need, draft_sql, args.top)
     draft, cands, has_draft = res.draft, res.candidates, bool(draft_sql.strip())
-    uncovered = match.uncovered_sources(catalog.entries, draft)
+    related = match.related_readers(catalog.entries, res.related, need) if res.by_symptom else ()
+    uncovered = (match.uncovered_related(catalog.entries, res.related) if res.by_symptom
+                 else match.uncovered_sources(catalog.entries, draft))
+    gaps = match.proposal_views(related)
+    gap_view = next((v for v in res.related if v.view in gaps), None)
+    by_view = symptoms.draft_sql(gap_view) if gap_view is not None else ""
+    template_sql = draft_sql if has_draft else by_view        # 没给草稿时按第一个没有条目能读的主视图拟一条
+    wanted = match.wants_proposal(cands, uncovered, has_draft, need, related)
+    gap = match.proposal_gap(match.blocked_cover(cands))
     out = {"need": need, "draft": draft.to_summary() if draft else {"sources": [], "columns": [], "filters": []},
            "candidates": [c.to_dict() for c in cands], "catalog": catalog.meta(), "budget": b.left(),
            "uncovered_sources": uncovered, "column_notes": list(res.notes),
-           "next": match.next_step(cands, uncovered, has_draft),
-           "propose_template": (propose_template(draft_sql)
-                                if match.wants_proposal(cands, uncovered, has_draft) else "")}
+           "related_views": [{**v.to_dict(), "entries": match.readers(catalog.entries, v.view)} for v in res.related],
+           "next": match.proposed_note(cands) + match.next_step(cands, uncovered, has_draft, need, related),
+           "propose_template": propose_template(template_sql, gap) if wanted else "",
+           "propose_notes": template_notes(template_sql, gap) if wanted else []}
     if any(clock.has_time_params(c.entry.user_params) for c in cands):
         out = {**out, "db_now": clock.db_now_info(conn)}
+    if args.ledger and match.blocked_cover(cands) is not None:
+        out = _attach_blocked(args.ledger, out)
+    unreadable = unreadable_views(out, res.by_symptom)
+    unreadable += [] if res.by_symptom else [v for v in match.unreadable_column_views(catalog.entries, draft)
+                                             if v not in unreadable]       # 视图能读、要的列取不到
+    if args.ledger and unreadable:
+        out = _attach_unreadable(args.ledger, out, unreadable)
     return out, render.search(out), 0
+
+
+def unreadable_views(out: Dict[str, Any], by_symptom: bool) -> List[str]:
+    """这次检索确认没有可执行条目能读的视图:列出的相关系统视图里没有条目的;带草稿时再加草稿里没有条目读的数据来源。"""
+    related = [str(v["view"]) for v in out.get("related_views") or () if not v.get("entries")]
+    return list(dict.fromkeys(related + ([] if by_symptom else [str(s) for s in out.get("uncovered_sources") or ()])))
+
+
+def _attach_unreadable(ledger: str, out: Dict[str, Any], views: Sequence[str]) -> Dict[str, Any]:
+    """读不到的视图记进本轮台账(render 据此核对「还差什么」里点名、却没申请的数据)。
+    这是内部记录:记不上只少一次 render 时的提醒,检索结果与退出码不变;原因写日志,不占 ledger_error
+    (那一项向模型说明的是不予执行条目的记账)。"""
+    try:
+        from . import missing_hold
+        missing_hold.attach_unreadable(ledger, views)
+    except Exception as exc:  # noqa: BLE001 —— 台账读写或模块问题都照样返回检索结果
+        logger.warning("读不到的视图没记进台账 %s: %s: %s", ledger, type(exc).__name__, exc)
+    return out
+
+
+def _attach_blocked(ledger: str, out: Dict[str, Any]) -> Dict[str, Any]:
+    """覆盖所需数据、但不予执行的候选记进本轮台账(写作素材据此带出「有这条条目、为什么不执行」)。
+    台账写不上不影响检索结果与退出码,原因写进输出(ledger_error)。"""
+    try:
+        from ..evidence import wl_proposals
+        wl_proposals.attach_blocked(ledger, out["candidates"])
+    except Exception as exc:  # noqa: BLE001 —— 台账读写或模块问题都照样返回检索结果
+        return {**out, "ledger_error": "%s: %s" % (type(exc).__name__, exc)}
+    return out
 
 
 def _instance_key(conn: Any) -> str:
@@ -114,21 +162,38 @@ def _instance_key(conn: Any) -> str:
 
 
 NO_DRAFT_SQL = "<只读 SQL：写明列名与过滤条件；不聚合时限行>"
+GAP_HINT = "现在缺什么、要分清哪几种可能、为什么缺它就下不了结论（没取到的写「本次未核对」，不写成「无」）"
+IMPACT_HINT = "对结论的影响（能确认或排除什么；拿到后还有什么不能确定）"
+GAP_KEPT_NOTE = "「现在缺什么」开头已写好白名单里不予执行的现成条目（编号、名称、原因）：保留这一句，接着写现在缺什么"
+UNCHECKED_NOTE = ("列名未核对：数据来源 %s 不在系统视图列字典里，草稿里的列名没有核对过；"
+                  "提交前按产品文档或 show 看到的条目输出列核对列名")
 
 
-def propose_template(draft_sql: str) -> str:
-    """把草稿填进 propose 的 JSON 输入块(四项说明留给模型写;常量该换成 {{参数}} 的自己改)。
-    草稿没聚合又没限行时补上 LIMIT {{limit}} 与 limit 参数(申请检查要求输出有界)。没给草稿时 SQL 留给模型写。"""
+def propose_template(draft_sql: str, gap: str = "") -> str:
+    """把草稿填进 propose 的 JSON 输入块(四项说明留给模型写;常量该换成 {{参数}} 的自己改;remedy 预填空串,可选)。
+    草稿没聚合又没限行时补上 LIMIT {{limit}} 与 limit 参数(申请检查要求输出有界)。没给草稿时 SQL 留给模型写。
+    gap:检索里有不予执行的现成条目时预填在「现在缺什么」开头的一句(match.proposal_gap)。"""
     sql = draft_sql.strip().rstrip(";").strip() or NO_DRAFT_SQL
     parsed = sqlparse.parse(sql)
     params: List[str] = []
     if parsed.ok and not parsed.limited and not parsed.aggregated:
         sql, params = sql + " LIMIT {{limit}}", ["limit:Integer:返回行数上限:200"]
     body = json.dumps({"sql": sql, "purpose": "这条 SQL 能拿到什么（写列名）",
-                       "gap": "现在缺什么、为什么缺它就下不了结论", "decides": "拿到后怎么判断（引用输出列名与取值）",
-                       "impact": "对结论的影响（能确认或排除什么）", "params": params}, ensure_ascii=False)
+                       "gap": gap + GAP_HINT, "decides": "拿到后怎么判断（引用输出列名与取值）",
+                       "impact": IMPACT_HINT, "params": params, "remedy": ""}, ensure_ascii=False)
     return ("python3 $GSDB_SKILLS_DIR/gaussdb-whitelist/scripts/whitelist.py propose --session <句柄> "
             "--ledger <本轮台账> --json-stdin <<'JSON'\n%s\nJSON" % body)
+
+
+def template_notes(draft_sql: str, gap: str = "") -> List[str]:
+    """申请写法前面的提示:gap 已预填时说明保留它;草稿的数据来源不在列字典里时标明「列名未核对」。"""
+    notes = [GAP_KEPT_NOTE] if gap else []
+    parsed = sqlparse.parse(draft_sql) if draft_sql.strip() else None
+    if parsed is None or not parsed.ok or not parsed.sources:
+        return notes
+    dic = syscols.load()
+    unknown = [s for s in parsed.sources if dic.columns_of(s) is None]
+    return notes + ([UNCHECKED_NOTE % "、".join(unknown)] if unknown else [])
 
 
 def cmd_show(args: Any, settings: WlSettings) -> Result:
@@ -205,7 +270,7 @@ def _fetch(args: Any, settings: WlSettings, client: Any, plan: runflow.RunPlan, 
 
 # ---------------------------------------------------------------- propose / proposals / doctor
 
-_TEXT_FIELDS = ("purpose", "gap", "decides", "impact")
+_TEXT_FIELDS = ("purpose", "gap", "decides", "impact", "remedy")
 
 
 def _fields_from_args(args: Any) -> Dict[str, Any]:
@@ -243,7 +308,9 @@ def _proposal_input(args: Any, conn: Any) -> ProposalInput:
                          decides=fields.get("decides") or "", impact=fields.get("impact") or "",
                          params=tuple(fields.get("params") or ()), exec_db=fields.get("exec_db") or "",
                          ledger=args.ledger, instance=instance, session=_handle(),
-                         question=os.environ.get("GSDB_ENV_QUESTION", ""), clock_text=clock.now(conn)[0])
+                         question=os.environ.get("GSDB_ENV_QUESTION", ""), clock_text=clock.now(conn)[0],
+                         columns_checked=bool(fields.get("columns_checked") or getattr(args, "columns_checked", False)),
+                         remedy=fields.get("remedy") or "")
 
 
 def _attach(ledger: str, out: Dict[str, Any]) -> Optional[str]:
@@ -263,7 +330,8 @@ def cmd_propose(args: Any, settings: WlSettings) -> Result:
     budget.check(b, "propose")
     catalog = _catalog(client, settings) if client is not None else None
     try:
-        out = submit(inp, settings, catalog, client, target_db=getattr(conn, "route_db", "") or "")
+        out = submit(inp, settings, catalog, client, target_db=getattr(conn, "route_db", "") or "",
+                     runs_left=b.remaining("run"))
     except ProposalRejected as exc:
         extra = {"status": "redirect", "redirect": exc.redirect} if exc.redirect else None
         raise Refused(exc.error, exc.problems, extra)

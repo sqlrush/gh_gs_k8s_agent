@@ -62,6 +62,7 @@ from evidence import (  # noqa: E402
 from hypoindex import MIN_SPEEDUP, IndexCandidate, verify_indexes  # noqa: E402
 import placeholder  # noqa: E402
 import planrules  # noqa: E402
+import genericskew  # noqa: E402
 import samplevals  # noqa: E402
 import sqlidfind  # noqa: E402
 import tunemd  # noqa: E402
@@ -312,8 +313,8 @@ def _explain_failure(exc, sub: SubstituteResult, first: SubstituteResult):
 
 
 def _with_root_causes(ev, original_sql: str):
-    """证据包里补上根因规则的发现(planrules);一条都没有就原样返回。"""
-    causes = planrules.root_causes(ev, original_sql=original_sql)
+    """证据包里补上根因规则的发现(planrules;v1.7.3 rc5 起含通用计划遇上倾斜列,genericskew);一条都没有就原样返回。"""
+    causes = planrules.root_causes(ev, original_sql=original_sql) + genericskew.findings(ev, original_sql)
     return replace(ev, findings=list(causes) + list(ev.findings)) if causes else ev
 
 
@@ -569,6 +570,8 @@ def _to_jsonable(tr: TuneResult) -> dict:
             "indexes": [i.__dict__ for i in tr.evidence.indexes],
             "columns": [c.__dict__ for c in tr.evidence.columns],
             "gucs": [g.__dict__ for g in tr.evidence.gucs],
+            # 统计新鲜度(v1.7.3 rc8):最近一次手工 / 自动 ANALYZE 的时刻要能记进台账,和计划变化的小时对得上
+            "freshness": [f.__dict__ for f in getattr(tr.evidence, "freshness", ()) or ()],
         },
         "verified_indexes": [c.__dict__ for c in tr.verified_indexes],
         "index_verify_note": tr.index_verify_note,
@@ -588,6 +591,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="sqltune.py",
                                  description="One-shot SQL tuning evidence + hypopg index verification")
     ap.add_argument("sql_id", nargs="?", help="unique_sql_id (integer, may be negative)")
+    # v1.7.3 rc5:常见的写法 --sql-id <id> 也认(原先报 unrecognized arguments,整次调优没做)
+    ap.add_argument("--sql-id", dest="sql_id_flag", default=None, help=argparse.SUPPRESS)
     ap.add_argument("-c", "--conn", default="", help="连接名（省略则用 gaussdb-login 建立的会话）")
     cli.add_session_arg(ap)
     ap.add_argument("--ledger", help="将本次计划与索引实测记入同实例的主诊台账")
@@ -611,6 +616,10 @@ def main(argv: Optional[list[str]] = None) -> int:
               file=sys.stderr)
         return 2
 
+    if args.sql_id_flag is not None:
+        if args.sql_id is not None and str(args.sql_id) != str(args.sql_id_flag):
+            ap.error("sql_id given twice with different values (%s / --sql-id %s)" % (args.sql_id, args.sql_id_flag))
+        args.sql_id = args.sql_id_flag
     has_id = args.sql_id is not None
     if not has_id and not args.sql_stdin:
         ap.error("provide a <sql_id> positional arg or --sql-stdin")

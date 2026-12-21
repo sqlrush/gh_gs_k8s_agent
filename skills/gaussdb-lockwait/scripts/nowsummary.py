@@ -21,6 +21,7 @@ from common import lockholder
 from common.reentry_guard import stop_text
 from common.grmp.values import as_int, is_null
 
+import hotqueue
 import recovery
 import render
 
@@ -201,7 +202,9 @@ def conclusion(rep, root_groups: dict) -> list:
     lines = ["## 结论\n"]
     roots = [(r, b) for r, b in root_groups.items() if r not in mutual]
     for root, blocked in roots[:ROOTS_SHOWN]:
-        lines.extend(root_line(root, _holder_row(rep, root), len(blocked)))
+        holder = _holder_row(rep, root)
+        lines.extend(root_line(root, holder, len(blocked)))
+        lines.extend(hotqueue.lines(rep, holder, blocked))   # 高频短事务排队、按应用汇总、自治事务(v1.7.3)
     if len(roots) > ROOTS_SHOWN:
         lines.append("- 另有 %d 个根，见下面「阻塞链与根」。" % (len(roots) - ROOTS_SHOWN))
     lines.extend(intermediate_lines(rep))
@@ -212,6 +215,11 @@ def conclusion(rep, root_groups: dict) -> list:
     if len(lines) == 1:
         return []
     return lines + [""]
+
+
+def hot_recovery_note(rep, root_groups: dict) -> str:
+    """快速恢复操作前的提醒:根是高频短事务排队里排在最前的那个时,列出的根会话操作不是止血(v1.7.3)。"""
+    return hotqueue.recovery_note(rep, root_groups, _holder_row)
 
 
 def root_entry(root: int, blocked: list, mutual: set) -> str:

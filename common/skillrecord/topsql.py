@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from .base import (DETAIL_ROW_LIMIT, INSTANCE, RecordError, Scope, as_detail, excluded_sql_item, is_blank, item,
@@ -69,12 +70,31 @@ def _extra(row: Mapping[str, Any], notes: Sequence[str] = ()) -> str:
     return "（%s）" % "，".join(bits) if bits else ""
 
 
+# 窗口差值相除得到的浮点(平均耗时等)带着十几位二进制尾数(如 6.650000078194749):照抄进摘要,回答里写出来的数
+# 既难读,也和「约 6.65 毫秒」对不上(v1.7.3 rc6)。只处理小数位超过 RAW_DECIMALS 的(取数 SQL 自己 ROUND 过的原样):
+# ≥1 的保留 3 位小数,<1 的保留 4 位有效数字;整数与文字原样。
+RAW_DECIMALS = 6
+FLOAT_DECIMALS = 3
+SMALL_SIG_DIGITS = 4
+
+
+def shown(value: Any) -> Any:
+    if not isinstance(value, float) or not math.isfinite(value):
+        return value
+    text = repr(value)
+    if "e" in text.lower() or len(text.split(".")[-1]) <= RAW_DECIMALS:
+        return value if "e" not in text.lower() or abs(value) >= 1 else float("%.*g" % (SMALL_SIG_DIGITS, value))
+    if value == 0 or abs(value) >= 1:
+        return round(value, FLOAT_DECIMALS)
+    return float("%.*g" % (SMALL_SIG_DIGITS, value))
+
+
 def _metric_items(row: Mapping[str, Any], metrics: Sequence[Tuple[str, str]], category: str, scope: Scope,
                   source: str, notes: Sequence[str] = ()) -> List[Dict[str, Any]]:
     objects, extra = _objects(row), _extra(row, notes)
     out = []
     for key, label in metrics:
-        value = row.get(key)
+        value = shown(row.get(key))
         if is_blank(value):
             continue
         summary = "%s，%s：%s 的 %s（%s）= %s%s" % (scope.label, category, objects[0], key, label, value, extra)

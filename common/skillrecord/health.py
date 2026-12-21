@@ -18,6 +18,7 @@ ROW_LIMIT = dims.FALLBACK_ROW_LIMIT   # 长清单(长事务、写入来源、对
 CURRENT_MARK = "【当前值"            # 时段体检里不是时段内的维度,抬头以它开头
 ASP_DIM = "Window Active Sessions by App"
 APPS_DIM = "Connections by App"
+IIT_METRICS = ("会话数", "最长空闲(s)", "近10分钟新开")
 
 SPECS: Dict[str, TableSpec] = {
     "Overview": TableSpec(),
@@ -27,6 +28,13 @@ SPECS: Dict[str, TableSpec] = {
                         texts=("最早一条已连多久", "最晚一条多久前建立"), limit=ROW_LIMIT),
     "Long & Idle Transactions": TableSpec(keys=("pid",), metrics=("时长(s)",), texts=("user", "state", "query"),
                                           limit=ROW_LIMIT),
+    # 事务中空闲按语句归并(v1.7.2):语句(常量换成 ?)是对象,会话数、最长空闲、近 10 分钟新开几个是读数;
+    # 最早 / 最近一条事务多久前开始是写成时长的文字(与 Connections by App 的两列同一写法),进摘要。
+    # 每条读数的摘要带上同一类的其余几项(v1.7.3):一类的读数写在一起,引哪一条都不会把别的类的读数算到它头上
+    # 回执一律是「维：对象 的 列 = N」(base._summary),下游按它解析、一级替代也靠它判定,不给哪一列换句式
+    "Idle-in-Transaction by Statement": TableSpec(keys=("语句",), metrics=IIT_METRICS,
+                                                  texts=(*IIT_METRICS, "最早一条事务开始于", "最近一条事务开始于", "用户"),
+                                                  limit=ROW_LIMIT),
     "Slow SQL": TableSpec(keys=("sql_id",), metrics=("calls", "avg_ms", "total_s", "cpu_s"), texts=("query",)),
     "Checkpoint / WAL / Archiving": TableSpec(kv=True),
     "WAL / Write Sources": TableSpec(keys=("对象",), qualifiers=("来源",), metrics=("写入", "大字段(TOAST)"),

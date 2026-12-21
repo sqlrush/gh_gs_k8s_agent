@@ -58,8 +58,18 @@ def _case_line(r: Ref) -> str:
     return head + (f":处置 = {action}" if action else f":{r.snippet[:100]}")
 
 
+_DEFECT_GATE = "版本适用不等于命中,鉴别条件逐条有实测读数才可这样写——"
+
+
 def _path_line(p) -> str:
     support = f"({p.support} 案例支持:{'、'.join(p.cases[:3])})" if p.cases else "(无案例佐证)"
+    d = getattr(p, "defect", None) or {}
+    if d:                             # 根因落到登记过的已知缺陷:版本判定 + 规避 → 点名 → 修复版本(defect_path.py)
+        verdict = f"{d.get('label')}:{d.get('verdict')}" if d.get("verdict") else str(d.get("label") or "")
+        said = "。".join(d.get("conclusion") or ()) or "不适用本实例,不出结论"
+        gate = _DEFECT_GATE if d.get("applicability") == "confirmed" else ""
+        return (f"- **本行历史路径** {p.symptom} → {p.rootcause} → 已知缺陷 {d.get('id')}〔{verdict}〕:"
+                f"{gate}{said} {support}")
     return f"- **本行历史路径** {p.symptom} → {p.rootcause} → {p.action} {support}"
 
 

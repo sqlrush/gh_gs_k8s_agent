@@ -70,14 +70,20 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--sql", default=None, help="申请的只读 SQL({{参数名}} 为参数,一行写完时用)")
     g.add_argument("--sql-stdin", action="store_true", help="申请的 SQL 从标准输入读(<<'SQL' 输入块)")
     g.add_argument("--json-stdin", action="store_true",
-                   help="整份申请从标准输入读一个 JSON(<<'JSON' 输入块):sql、purpose、gap、decides、impact、params、exec_db;"
+                   help="整份申请从标准输入读一个 JSON(<<'JSON' 输入块):sql、purpose、gap、decides、impact、params、exec_db、columns_checked;"
                         "说明长、含斜杠或引号时用它,命令行只剩 --session / --ledger")
     for name, what in (("purpose", "这条 SQL 能拿到什么"), ("gap", "现在缺什么"), ("decides", "拿到后怎么判断(引用输出列名)"),
                        ("impact", "对结论的影响")):
         s.add_argument("--%s" % name, default="", help=what)
     s.add_argument("--param", action="extend", nargs="+", default=[], metavar="名:类型:说明:示例",
                    help="参数(可多次,或一次跟几个)")
+    s.add_argument("--remedy", default="", help="可选:判读确认后由 DBA 经审批人工执行的一条处置语句"
+                   "(只收授权、推进序列、启停触发器、重建或新建索引;没有合适的就不填)")
     s.add_argument("--exec-db", choices=("postgres", "business"), default=None, help="执行库(默认按数据来源推断)")
+    s.add_argument("--columns-checked", action="store_true",
+                   help="声明 SQL 里本地列字典查不到的列确实存在:只有这一列在本轮技能输出或白名单结果里出现过、"
+                        "或 GaussDB 文档明确有时才加;预检没做成时申请区块写「列名由提交方声明」并记进台账,"
+                        "预检报列不存在时照样退回")
     s.add_argument("--ledger", default="", help="证据台账:申请编号记进待补证据")
     s = sub.add_parser("proposals", help="运维:列出或导出申请清单(不要求会话)")
     _add_common(s)

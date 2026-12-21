@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Mapping, Optional, Tuple
 
@@ -231,6 +232,14 @@ class KbAdoption:
     defect_verdict: str = ""
     rejected_precedent_evidence_ids: Tuple[str, ...] = ()
     adopted_precedent_ids: Tuple[str, ...] = ()
+    # 已知缺陷归因的鉴别读数(v1.7.3):鉴别条件条号 → 本次实测编号,如 (("1", ("E3",)), ("2", ("E5", "E6")))
+    defect_evidence: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+    # 修正机会用完仍没说清区别的高分先例(v1.7.3 rc5):只由收口程序设置(submission.precedent_waiver),
+    # 不从提交的 JSON 读、也不写回 JSON —— 模型不能自己声明「关系尚未核清」来绕过先例核对
+    unresolved_precedent_ids: Tuple[str, ...] = ()
+
+    def defect_evidence_map(self) -> Dict[str, Tuple[str, ...]]:
+        return {k: ids for k, ids in self.defect_evidence}
 
     def matched_ids(self) -> Tuple[str, ...]:
         if not self.precedent_matched:
@@ -247,6 +256,7 @@ class KbAdoption:
             "defect_verdict": self.defect_verdict,
             "rejected_precedent_evidence_ids": list(self.rejected_precedent_evidence_ids),
             **({"adopted_precedent_ids": list(self.adopted_precedent_ids)} if self.adopted_precedent_ids else {}),
+            **({"defect_evidence": {k: list(ids) for k, ids in self.defect_evidence}} if self.defect_evidence else {}),
         }
 
     @classmethod
@@ -261,7 +271,17 @@ class KbAdoption:
             defect_verdict=str(d.get("defect_verdict") or "").strip(),
             rejected_precedent_evidence_ids=_str_tuple(d.get("rejected_precedent_evidence_ids")),
             adopted_precedent_ids=_str_tuple(d.get("adopted_precedent_ids")),
+            defect_evidence=_evidence_pairs(d.get("defect_evidence")),
         )
+
+
+def _evidence_pairs(value: Any) -> Tuple[Tuple[str, Tuple[str, ...]], ...]:
+    """{"1": ["E3"], "2": "E5"} → (("1", ("E3",)), ("2", ("E5",)));认不出的写法当没填。"""
+    if not isinstance(value, Mapping):
+        return ()
+    pairs = ((str(k).strip(), _str_tuple(re.split(r"[,，、;；\s]+", v) if isinstance(v, str) else v))
+             for k, v in value.items())
+    return tuple((k, ids) for k, ids in pairs if k and ids)
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,11 @@
 3. 截止兜底:到截止线仍缺证时,降级文本里也带上申请编号与 SQL(区块按部署开关生成,开关为只进台账时只有编号与用途)。
 
 attach 由 wl-core 的 propose 在给了 --ledger 时调用;写不进去抛错,由调用方如实报,不吞。
+
+**不予执行的现成条目(v1.7.2)。** 检索结果里有覆盖所需数据、但不予执行的条目时(正文未知、属于禁止的类别等),
+回答要如实写明「有这条条目、为什么不能执行」—— 光写「取不到」会让用户以为白名单里没有。检索输出到不了写作,
+所以 search 带 --ledger 时由 wl-core 调 attach_blocked 记进台账(`wl_blocked`),写作素材单列一节、降级兜底也带上。
+只按名称看可能覆盖的(正文未知、未核实,basis=by_name)与已核实能取到的分开写,不说成能取到(v1.7.2 rc7)。
 """
 from __future__ import annotations
 
@@ -30,7 +35,25 @@ _TEXT_FIELDS = ("status", "script_name", "sql", "purpose", "gap", "decides", "im
                 "answer_block", "ledger_file")
 MATERIAL_TITLE = "### 本轮提交的白名单申请（在正文末尾原样附上，不改编号、SQL 与登记语句）"
 MATERIAL_RULE = "正文末尾原样附上素材里的「建议加入白名单的 SQL」区块；正文里说明哪一点因为缺这项数据还不能确定。"
+# 申请 SQL 里的时间范围、判读规则里的时刻是申请时估的,正文另行复述容易和实测时刻对不上(v1.7.2 rc7 复盘)
+CITE_RULE = "正文里提到申请时只写申请编号和要取什么，不复述申请 SQL 的时间范围和判读规则里的时刻，这些以区块原文为准。"
 FALLBACK_NOTE = "以下数据目前取不到，已按规定提交白名单申请；导入白名单后再问同一问题即可补上这项证据。"
+NOT_RUNNABLE = "not_runnable"         # 检索候选的结论:不予执行(common/wl/match.py)
+MAX_BLOCKED = 6
+BLOCKED_TITLE = "### 白名单里能取到所需数据、但不予执行的现成条目（正文如实说明）"
+BY_NAME = "by_name"                   # 台账条目的 basis:按名称看可能覆盖(正文未知、未核实);缺省为已核实能取到
+BY_NAME_TITLE = "### 白名单里按名称看可能取得到所需数据（正文未知、未核实）、不予执行的现成条目（正文如实说明，不写成能取到）"
+BLOCKED_RULE = ("正文如实写明白名单里有素材所列的现成条目（编号、名称）、因为什么不予执行：列在「能取到所需数据」一节的，"
+                "写明它能取到这项数据；列在「按名称看可能取得到」一节的，只写按名称看可能取得到、正文未知未核实，不写成能取到。"
+                "本轮已提交申请的，接着说明已提交申请。不要只写「取不到」或「白名单里没有」。")
+BLOCKED_FALLBACK = "白名单里有能取到这项数据的现成条目，但不予执行："
+BY_NAME_FALLBACK = "白名单里有按名称看可能取得到这项数据的现成条目（正文未知、未核实），不予执行："
+# 预检没通过的申请(v1.7.2 rc7):区块照原样附上,正文要如实交代,不能写成「导入后就能判断」
+PRECHECK_FAILED = "failed"
+PRECHECK_FAILED_RULE = ("申请 %s 的预检没通过（%s）：正文如实说明这条 SQL 预检没过、要按报错改好后重新申请，"
+                        "不要写成导入后就能判断。")
+PRECHECK_DETAIL_MAX = 120
+COLUMN_NOTE_KEYS = ("unchecked_columns", "declared_columns")    # 与 common/wl/propose.column_note 记下的列一致
 
 
 def _clip(value: Any) -> str:
@@ -53,6 +76,10 @@ def entry_of(proposal: Mapping[str, Any], now: float = 0.0) -> Dict[str, Any]:
     entry["params"] = [dict(p) for p in proposal.get("params") or () if isinstance(p, Mapping)]
     pre = proposal.get("precheck")
     entry["precheck"] = dict(pre) if isinstance(pre, Mapping) else {}
+    for key in COLUMN_NOTE_KEYS:                    # v1.7.2 rc7:预检没做成时字典里找不到的列 / 提交方声明的列
+        names = [_clip(c)[:64] for c in entry["precheck"].get(key) or () if _clip(c)]
+        if names:
+            entry[key] = names
     entry["attached_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now or time.time()))
     return entry
 
@@ -133,15 +160,95 @@ def material_section(ledger: Any) -> str:
     return "\n\n".join([MATERIAL_TITLE, *blocks]) if blocks else ""
 
 
+def precheck_rules(ledger: Any) -> List[str]:
+    """写作要求里追加的几句:台账里预检没通过的申请各一句;都通过或没有申请时为空列表(素材与 rc6 逐字一致)。"""
+    out = []
+    for entry in getattr(ledger, "wl_proposals", ()) or ():
+        pre = entry.get("precheck") if isinstance(entry.get("precheck"), Mapping) else {}
+        if pre.get("status") == PRECHECK_FAILED:
+            detail = " ".join(str(pre.get("detail") or "").split())[:PRECHECK_DETAIL_MAX] or "原因未写明"
+            out.append(PRECHECK_FAILED_RULE % (entry.get("proposal_id"), detail))
+    return out
+
+
 def fallback_lines(ledger: Any) -> List[str]:
-    """截止兜底(降级文本)末尾追加的几行;没有申请时为空列表。"""
+    """截止兜底(降级文本)末尾追加的几行:不予执行的现成条目(有的话)、申请区块(有的话);都没有时为空列表。"""
+    blocked = blocked_sentence(ledger)
+    head = ["", blocked] if blocked else []
     blocks = answer_blocks(ledger)
     if not blocks:
-        return []
-    out: List[str] = ["", FALLBACK_NOTE]
+        return head
+    out: List[str] = head + ["", FALLBACK_NOTE]
     for block in blocks:
         out.extend(["", block])
     return out
+
+
+def blocked_of(candidates: Iterable[Any]) -> List[Dict[str, str]]:
+    """检索候选 → 覆盖所需数据、但不予执行的条目 [{id, name, reason}](按编号去重,保持顺序)。
+    v1.7.2 rc7:正文未知、按名称看可能覆盖的(may_cover,见 common/wl/match.mark_possible)同样记,另带 basis=by_name,
+    素材、兜底分开写成「按名称看可能取得到(正文未知、未核实)」,不和已核实能取到的混在一起。"""
+    out: Dict[str, Dict[str, str]] = {}
+    for c in candidates or ():
+        if (not isinstance(c, Mapping) or c.get("verdict") != NOT_RUNNABLE
+                or not (c.get("covered") or c.get("may_cover"))):
+            continue
+        eid = str(c.get("id") or "").strip()
+        if eid and eid not in out:
+            item = {"id": eid, "name": _clip(c.get("name"))[:200], "reason": _clip(c.get("reason"))[:400]}
+            out[eid] = item if c.get("covered") else {**item, "basis": BY_NAME}
+    return list(out.values())
+
+
+def merged_blocked(existing: Sequence[Mapping[str, Any]], found: Sequence[Mapping[str, Any]]) -> Tuple[Dict[str, Any], ...]:
+    """按编号去重合并(同一编号以新的为准),最多 MAX_BLOCKED 条(先记的优先)。"""
+    by_id: Dict[str, Dict[str, Any]] = {str(b.get("id")): dict(b) for b in existing if b.get("id")}
+    for b in found:
+        by_id[str(b["id"])] = dict(b)
+    return tuple(list(by_id.values())[:MAX_BLOCKED])
+
+
+def attach_blocked(ledger_path: str, candidates: Iterable[Any]) -> int:
+    """search 带 --ledger 时调用:把覆盖所需数据、但不予执行的候选记进台账。返回记下的条数;没有时不写台账。
+    台账读写失败抛错,不吞(调用方在检索输出里如实说明,检索本身照常返回)。"""
+    found = blocked_of(candidates)
+    if not found:
+        return 0
+    from .ledger import load_ledger, update_ledger
+    path = str(ledger_path or "").strip()
+    if not path:
+        raise ValueError("没有给台账路径")
+    original = load_ledger(path)
+    update_ledger(path, original, lambda cur: replace(cur, wl_blocked=merged_blocked(cur.wl_blocked, found)))
+    return len(found)
+
+
+def by_name(entry: Mapping[str, Any]) -> bool:
+    """台账里这条只是按名称看可能覆盖(正文未知、未核实);没有 basis 的旧条目按已核实算。"""
+    return entry.get("basis") == BY_NAME
+
+
+def _blocked_line(entry: Mapping[str, Any]) -> str:
+    reason = str(entry.get("reason") or "").strip().rstrip("。；; ") or "原因未写明"
+    guess = "按名称看可能取得到，正文未知、未核实；" if by_name(entry) else ""
+    return "- 条目 #%s（%s）：%s不予执行，原因「%s」" % (entry.get("id"), entry.get("name") or "未命名", guess, reason)
+
+
+def _blocked_parts(ledger: Any, verified_head: str, by_name_head: str) -> str:
+    entries = getattr(ledger, "wl_blocked", ()) or ()
+    groups = ((verified_head, [e for e in entries if not by_name(e)]), (by_name_head, [e for e in entries if by_name(e)]))
+    return "\n".join(line for head, group in groups if group for line in [head, *(_blocked_line(e) for e in group)])
+
+
+def blocked_section(ledger: Any) -> str:
+    """写作素材里的「不予执行的现成条目」一节:已核实能取到的、按名称看可能取得到的各列一段;
+    台账里没有时为空串(素材与 1.7.1 逐字一致)。"""
+    return _blocked_parts(ledger, BLOCKED_TITLE, BY_NAME_TITLE)
+
+
+def blocked_sentence(ledger: Any) -> str:
+    """不经写作的回答(直接成文、截止兜底)里的一段(两类分开写);台账里没有时为空串。"""
+    return _blocked_parts(ledger, BLOCKED_FALLBACK, BY_NAME_FALLBACK)
 
 
 def store_entries(paths: Iterable[Any]) -> Dict[str, Dict[str, Any]]:

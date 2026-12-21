@@ -441,8 +441,16 @@ def render_markdown(rep: LockReport) -> str:
 
     out.extend(_pair_details(rep))
     out.extend(_root_sections(rep, root_groups))
-    out.append("\n" + _render_recovery_section(rep))
+    out.append("\n" + _with_note(_render_recovery_section(rep), nowsummary.hot_recovery_note(rep, root_groups)))
     return "\n".join(out)
+
+
+def _with_note(section: str, note: str) -> str:
+    """把提醒放在「快速恢复操作」标题之后、根会话操作之前(v1.7.3:高频短事务排队时结束根会话不是止血)。"""
+    if not note:
+        return section
+    head, sep, rest = section.partition("\n\n")
+    return head + "\n\n" + note + ("\n" + rest if sep else "")
 
 
 def _truncation_notes(rep: LockReport) -> list:

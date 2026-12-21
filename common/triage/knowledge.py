@@ -30,9 +30,13 @@ def current_source(row, ledger):
 
 
 def _case_state(row):
+    """先例根会话的状态。区分证据只看说本案的分句(v1.7.3 rc5):对照别案的「那一案……根会话 idle in transaction」
+    不是本案的状态,原先整段扫会把热点行、自治事务这类先例误标成空闲事务,与本次 active 的实测「相反」。"""
+    from ..evidence import kb_policy
+
     sections = row.get("sections") if isinstance(row.get("sections"), Mapping) else {}
-    for condition in (row.get("distinguishing_evidence"), row.get("title"), row.get("historical_observation"),
-                      sections.get("现场")):
+    own = "。".join(kb_policy._own_clauses(row.get("distinguishing_evidence")))
+    for condition in (own, row.get("title"), row.get("historical_observation"), sections.get("现场")):
         if not isinstance(condition, str) or not condition:
             continue
         idle = re.search(r"idle in transaction|事务内空闲|空闲事务", condition, re.I)
@@ -235,9 +239,13 @@ def knowledge_guidance(judgment, ledger, catalog=None):
 # 知识库条文禁止断开会话、本次已采用知识库给的后备、或判断里已有结束该会话的处置时也不给。
 MANUAL_CONDITION = "联系不上负责人，或确认这笔事务可以回滚"
 MANUAL_OPERATION = "人工结束该会话"
-MANUAL_CONSEQUENCE = "未提交的改动会回滚"
+# 结束会话的后果(v1.7.2 rc9 补作业重跑):写作素材里另有 playbook.SESSION_END 写全三件代价,这里只短提一句
+# (素材离输出预算很近,这句在素材与回执里各出现一次);写作服务没出正文时的交付段落没有那一条,靠这一句交代
+MANUAL_CONSEQUENCE = "未提交的改动会回滚，作业要重跑并核对重复入账"
 MANUAL_APPROVAL = "须取得针对此会话的审批"
 MANUAL_HINT = "（另有条件后备：DBA 人工结束该会话，提交后自动交代，不单列）"   # 首诊摘要里跟在止血处置后面
+# 写作素材里这条后备的条目名(v1.7.2 rc7):原来的「条件后备」被原样抄成正文标签,改成写给写作者的说明
+MANUAL_TITLE = "P0 止血没奏效时的下一步（紧跟止血写成「若……，再由……」；条件满足时才做，不是已批准的操作）"
 
 
 def manual_fallback(item, rows):
@@ -295,13 +303,17 @@ def manual_split(act, options, evidence_ids=()):
 
 
 def manual_brief(options):
-    """写作素材「建议要素」里的条目(紧跟已通过的处置)。"""
+    """写作素材「建议要素」里的条目(紧跟已通过的处置)。执行方并进「实施方式=由……经审批后人工执行」那句(v1.7.3 rc8,
+    与已通过的处置同一写法);后备都要先取得针对这个会话的审批。"""
+    from ..evidence.action_writing import manual_line
+
     lines = []
     for o in options:
-        lines.append("- P0 止血的条件后备（随止血一并交代；条件满足时才做，不是已批准的操作）")
+        lines.append("- " + MANUAL_TITLE)
         lines.extend("  " + part for part in (
-            "动作要点=" + manual_text(o), "针对根因=" + o["cause"] if o.get("cause") else "", "执行人=" + o["executor"],
-            "目标对象=" + o["target"], "前置要求=" + o["approval"], "实施方式=需人工执行", "所据记录=" + o["evidence_id"]) if part)
+            "动作要点=" + manual_text(o), "针对根因=" + o["cause"] if o.get("cause") else "",
+            "目标对象=" + o["target"], "前置要求=" + o["approval"], manual_line(o["executor"], True),
+            "所据记录=" + o["evidence_id"]) if part)
     return lines
 
 

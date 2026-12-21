@@ -66,6 +66,15 @@ _CODES = {
     "R4": "VACUUM_XMIN_BLOCKED",
 }
 
+# 报告里给人看的规则名(与 SKILL.md 各条的小标题一致)。R1~R4 只在判定与发现里内部使用,
+# 不写进报告正文——读的人不知道编号指什么,写回答时照抄过去也是一串看不懂的代号。
+RULE_NAMES = {
+    "R1": "autovacuum 没追上",
+    "R2": "autovacuum 在这张表上被关掉了",
+    "R3": "死元组比例高",
+    "R4": "有更老的事务挡着回收",
+}
+
 _BLOCK_NOTE_TEMPLATE = (
     "注意：%s卡住了回收，现在跑 VACUUM 也回收不掉，先处理该事务/复制槽再说。"
 )
@@ -381,6 +390,9 @@ def _r3_finding(table: dict, th: Thresholds, note: str) -> Finding:
 
 
 R4_TABLES_SHOWN = 5     # R4 合并成一条后,证据里点名的表数上限
+# 读数的口径(v1.7.3):这个数把挡着回收的事务和复制槽合在一起数,事务不论会话处在什么状态。写在依据开头(摘要截断时也留得住),
+# 免得拿它当事务中空闲的会话数(两者常常接近,却不是同一个数)
+R4_COUNT_BASIS = "挡着回收的事务和复制槽合计 %d 个，事务不论会话状态，不等于事务中空闲的会话数"
 
 
 def _r4_finding(oldest_xmin: list, tables: tuple = ()) -> Finding:
@@ -392,9 +404,9 @@ def _r4_finding(oldest_xmin: list, tables: tuple = ()) -> Finding:
     if len(shown) < len(oldest_xmin):
         detail += "；共 %d 个（事务只列 xmin 最老的 %d 个，完整清单见 gaussdb-vacuum 的「回收阻塞源」一节）" % (
             len(oldest_xmin), BLOCKERS_SHOWN)
-    evidence = ("存在更老的事务/复制槽挡着回收：%s。这些快照可能还用得到这些"
+    evidence = ("存在更老的事务/复制槽挡着回收（%s）：%s。这些快照可能还用得到这些"
                 "死元组，回收不掉——现在跑 VACUUM 也没用，先处理这些事务/"
-                "复制槽。" % detail)
+                "复制槽。" % (R4_COUNT_BASIS % len(oldest_xmin), detail))
     if tables:
         names = "、".join(tables[:R4_TABLES_SHOWN])
         evidence += "受影响的表 %d 张：%s%s。" % (

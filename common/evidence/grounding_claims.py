@@ -4,15 +4,24 @@ grounding.py 用模块级 __getattr__ 转发这里的名字,原来的 `grounding
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 from decimal import Decimal
-from typing import Mapping
+from typing import Mapping, Tuple
 
 from ..kb.text import normalize
 from ..triage.lock_chain import estimated_lock_seconds
+from ..wl import sqlparse, syscols
 from . import paramchange
 from .grounding import (_AMOUNT, _DURATION, _KB_CODE, _NUMBER, _REFERENCE, _amount, _missing_mechanism, _named_facts,
                         entries, item_text, mentions, root_ids, strings)
+
+
+# 计数类的列名(v1.7.2 rc7):白名单取数按列名记 metric(cnt = 91),「91 个会话」要认得出;按「_」分隔的整词配,不用短子串
+COUNT_COLUMNS = ("cnt", "count", "conns", "connections", "numbackends")
+_KD_CODE = re.compile(r"KD-\d{4}")
+FLOAT_NOISE = Decimal("1e-6")      # 浮点表示误差的相对上限(_rounded)
+_COUNT_COLUMN = re.compile(r"(?:^|_)(?:%s)(?:_|$)" % "|".join(COUNT_COLUMNS))
 
 
 def _metric_amounts(it):
@@ -29,7 +38,7 @@ def _metric_amounts(it):
         unit = "页"
     elif "calls" in metric:
         unit = "次"
-    elif re.search(r"waiter|count|sessions|locks", metric):
+    elif re.search(r"waiter|count|sessions|locks", metric) or _COUNT_COLUMN.search(metric):
         unit = "个"
     else:
         return set()
@@ -65,7 +74,7 @@ def ungrounded_number(text, rows, context=""):
         amounts.update(paramchange.amounts(it))      # 参数变更记录:65536 kB 与 64MB 同一个量
     for m in _AMOUNT.finditer(text):
         kind, value = _amount(*m.groups())
-        if (kind, value) in amounts:
+        if (kind, value) in amounts or _rounded(value, (n for k, n in amounts if k == kind)):
             continue
         if kind == "时间" and any(hit.start(1) == m.start(1) and _supported_wait(hit, text, rows)
                                 for hit in _WAIT_DURATION.finditer(text)):
@@ -79,7 +88,15 @@ def ungrounded_number(text, rows, context=""):
         return m.group()
     rest = _AMOUNT.sub("", text)
     numbers = {Decimal(x.replace(",", "")) for x in _NUMBER.findall(facts)}
-    return next((n for n in _NUMBER.findall(rest) if Decimal(n.replace(",", "")) not in numbers), "")
+    return next((n for n in _NUMBER.findall(rest) if Decimal(n.replace(",", "")) not in numbers
+                 and not _rounded(Decimal(n.replace(",", "")), numbers)), "")
+
+
+def _rounded(value, measured):
+    """value 与某个实测读数只差浮点表示误差(v1.7.3):中间件返回的 2.419999992948824 写成 2.42。
+    只认相对误差在 FLOAT_NOISE 以内的;真正的四舍五入(62.5 写成 63)不算,照旧要带「约」(见上面百分比那条)。"""
+    bound = abs(value) * FLOAT_NOISE if value else FLOAT_NOISE
+    return any(abs(n - value) <= bound for n in measured if n != value)
 
 
 def _kb_context(ids, ledger, catalog):
@@ -91,7 +108,8 @@ def _kb_context(ids, ledger, catalog):
             entry = catalog.find(rid)
             if entry:
                 records.append({**entry.meta, "title": entry.title, "summary": entry.summary})
-    fields = ("title", "summary", "rule", "sections", "distinguishing_evidence", "action_conditions", "action", "anti_patterns")
+    fields = ("title", "summary", "rule", "sections", "distinguishing_evidence", "action_conditions", "action", "anti_patterns",
+              "fixed_in", "affected_versions", "verdict", "criteria", "workarounds", "conclusion")
     return " ".join(s for row in records for k in fields for _, s in strings(row.get(k)))
 
 
@@ -148,7 +166,132 @@ def sampled_wait_clause(text, rows):
             and _supported_wait(hit, text, rows))
 
 
-def _root_claim_errors(root, ledger, common):
+# 潜在根因的待取证对象(v1.7.2 rc8):本问题白名单申请要读的对象。潜在根因本来就在等这份数据,说法里点名它们不算
+# 「所引实测没有涉及的对象」。只用于对象核对:不算实测、不进数字核对,也不顶「至少引一条实测」(门 1)。
+# 「要读的对象」按 SQL 结构取,不按原文里出现过就算:
+#   · 数据来源(FROM / JOIN 的表和视图);
+#   · 和名称列用 = 或 IN 比较的字符串常量(WHERE / ON 里的 relname = 'x' 这类)。名称列不写死清单:列名以 name 结尾
+#     (模式名列另认 _schema 结尾),来源都在本地列字典(wl/syscols)里时还要是这些来源的列;
+#   · 转成 reg* 类型的字符串常量(c.oid = 'sch.tbl'::regclass 这类),按点拆出模式名;
+#   · {{占位}} 先按申请参数的示例值代入再认。
+# 在输出列、LIKE 模式、注释里出现的名字不算。
+NAME_SUFFIX = "name"
+SCHEMA_SUFFIXES = ("nspname", "schemaname", "_schema")
+SCHEMA_REG_TYPE = "regnamespace"
+_QUOTED = r"'(?:[^']|'')*'"
+_NAME_LITERAL = re.compile(r"(?<![\w$])(?:[a-z_][\w$]*\.)?(?P<col>[a-z_][\w$]*)\s*(?:=\s*(?P<one>%s)|in\s*\((?P<many>\s*%s(?:\s*,\s*%s)*)\s*\))"
+                           % (_QUOTED, _QUOTED, _QUOTED), re.I)
+_REG_LITERAL = re.compile(r"(?P<value>%s)\s*::\s*(?P<kind>reg[a-z]+)\b" % _QUOTED, re.I)
+_SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.S)
+POTENTIAL_OBJECT_NOTE = "潜在根因照这条改写或补引实测即可，不用换状态："
+
+
+@dataclasses.dataclass(frozen=True)
+class PendingRead:
+    """一条申请要读的对象(都已小写):数据来源(可能带模式名)、带模式名的对象常量、名称列常量、模式名常量。"""
+    sources: Tuple[str, ...] = ()
+    names: Tuple[str, ...] = ()
+    schemas: Tuple[str, ...] = ()
+    qualified: Tuple[str, ...] = ()
+
+    def reads(self, obj: str) -> bool:
+        """申请读到这个对象:来源或带模式名的常量全名相同;或表名是不带模式的来源、名称列常量,且(带模式名时)模式对得上。"""
+        low = obj.strip().lower()
+        if low in self.sources or low in self.qualified:
+            return True
+        schema, _, table = low.rpartition(".")
+        bare = {s for s in self.sources if "." not in s}
+        if table not in self.names and table not in bare:
+            return False
+        return not schema or not self.schemas or schema in self.schemas
+
+
+def _unquote(literal: str) -> str:
+    return literal[1:-1].replace("''", "'").strip()
+
+
+def _with_examples(sql: str, params) -> str:
+    """{{占位}} 换成申请参数的示例值(字符串里的单引号按 SQL 写法双写);没有示例的占位原样留着。"""
+    for param in params or ():
+        name = str(param.get("name") or "").strip() if isinstance(param, Mapping) else ""
+        example = param.get("example") if name else None
+        if example is not None and str(example).strip():
+            sql = sql.replace("{{%s}}" % name, str(example).strip().replace("'", "''"))
+    return sql
+
+
+def _is_schema_column(col: str) -> bool:
+    return col.endswith(SCHEMA_SUFFIXES)
+
+
+def _name_column_test(sources: Tuple[str, ...]):
+    """名称列的判断:列名以 name 结尾或是模式名列;来源都在本地列字典里时还要是这些来源的列,有查不到的来源时只按列名认。"""
+    known = syscols.load().columns_of_all(sources) if sources else None
+    return lambda col: (col.endswith(NAME_SUFFIX) or _is_schema_column(col)) and (known is None or col in known)
+
+
+def _name_literals(sql: str, sources: Tuple[str, ...]) -> Tuple[Tuple[str, str], ...]:
+    """和名称列用 = 或 IN 比较的字符串常量:((列名, 常量), ...),都小写。"""
+    is_name = _name_column_test(sources)
+    pairs = []
+    for hit in _NAME_LITERAL.finditer(sql):
+        col = hit.group("col").lower()
+        if is_name(col):
+            values = re.findall(_QUOTED, hit.group("one") or hit.group("many") or "")
+            pairs.extend((col, _unquote(v).lower()) for v in values)
+    return tuple(pair for pair in pairs if pair[1])
+
+
+def _reg_literals(sql: str) -> Tuple[Tuple[str, str], ...]:
+    """转成 reg* 类型的字符串常量:((模式名, 对象名), ...);函数签名的参数表去掉,带引号的标识符去掉引号。"""
+    out = []
+    for hit in _REG_LITERAL.finditer(sql):
+        name = re.sub(r"\(.*\)$", "", _unquote(hit.group("value"))).replace('"', "").strip().lower()
+        if hit.group("kind").lower() == SCHEMA_REG_TYPE:
+            out.append((name, ""))
+        elif name:
+            schema, _, obj = name.rpartition(".")
+            out.append((schema, obj))
+    return tuple(out)
+
+
+def pending_read(sql: str, params=()) -> PendingRead:
+    """一条申请 SQL 要读的对象;解析不出数据来源时只按常量认。"""
+    text = _SQL_COMMENT.sub(" ", _with_examples(sql or "", params))
+    sources = tuple(sqlparse.parse(text).sources)
+    literals = _name_literals(text, sources)
+    regs = _reg_literals(text)
+    return PendingRead(sources=sources,
+                       names=tuple(v for col, v in literals if not _is_schema_column(col)) + tuple(o for s, o in regs if o and not s),
+                       schemas=tuple(v for col, v in literals if _is_schema_column(col)) + tuple(s for s, o in regs if s and not o),
+                       qualified=tuple("%s.%s" % (s, o) for s, o in regs if s and o))
+
+
+def pending_reads(ledger) -> Tuple[PendingRead, ...]:
+    """本问题每条白名单申请要读的对象;没有申请时为空。"""
+    proposals = [p for p in getattr(ledger, "wl_proposals", ()) or () if isinstance(p, Mapping)]
+    return tuple(pending_read(str(p.get("sql") or ""), p.get("params") or ()) for p in proposals
+                 if str(p.get("sql") or "").strip())
+
+
+def _pending_names(obj, pending):
+    """待取证对象:某一条申请按结构读到这个对象。"""
+    return any(read.reads(obj) for read in pending)
+
+
+def _foreign_object(value, rows, common, pending):
+    """说法里第一个所引实测没有涉及、也不是待取证对象的对象名;都涉及到时为空串。"""
+    checked = set()
+    foreign = _named_facts(value, rows, common)
+    while foreign and foreign not in checked and _pending_names(foreign, pending):
+        checked.add(foreign)
+        value = re.sub(re.escape(foreign), " ", value, flags=re.I)
+        foreign = _named_facts(value, rows, common)
+    return foreign
+
+
+def _root_claim_errors(root, ledger, common, pending=(), potential=False):
+    """pending:潜在根因的待取证对象(pending_reads);potential 时退回说明写明照改即可、不用换状态(前缀不改动末尾的对象名)。"""
     ids = root_ids(root)
     values = (root.title, root.impact, root.app_view, root.db_mechanism, root.mechanism, *root.evidence_points)
     direct = entries(ids, ledger)
@@ -156,9 +299,10 @@ def _root_claim_errors(root, ledger, common):
         for hit in _WAIT_DURATION.finditer(value):
             if not _supported_wait(hit, value, direct):
                 yield "root_causes", "gate2.unsupported_number", "所引记录没有测得该锁等待时长"
-        foreign = _named_facts(value, direct, common)
+        foreign = _foreign_object(value, direct, common, pending)
         if foreign:
-            yield "root_causes", "gate2.unsupported_object", f"所引实测记录没有涉及对象 {foreign}"
+            note = POTENTIAL_OBJECT_NOTE if potential else ""
+            yield "root_causes", "gate2.unsupported_object", f"{note}所引实测记录没有涉及对象 {foreign}"
     yield from _check_numbers(values, "root_causes", direct, common)
 
 
@@ -167,10 +311,12 @@ def claim_errors(judgment, ledger, catalog):
     adoption = judgment.kb_adoption
     kb_ids = set(adoption.adopted_rule_ids + adoption.matched_ids())
     roots = judgment.confirmed_root_causes()
+    potential = judgment.status == "potential"
+    pending = pending_reads(ledger) if potential else ()
     used = set()
     for root in roots:
         used.update(root_ids(root))
-        yield from _root_claim_errors(root, ledger, common)
+        yield from _root_claim_errors(root, ledger, common, pending, potential)
     secondary = judgment.secondary_cause
     if secondary and secondary.contribution_pct is not None:
         measured = entries(secondary.evidence_ids + secondary.confirm_check.magnitude_ids, ledger)
@@ -201,12 +347,13 @@ def claim_errors(judgment, ledger, catalog):
         used.update(ledger.measured_confirmed_ids())
     rows = entries(used, ledger)
     case_ids = kb_ids | {row["id"] for row in ledger.kb_hits.get("precedents", ()) if isinstance(row, Mapping) and row.get("id")}
+    case_ids |= set(_KD_CODE.findall(adoption.defect_verdict))       # 归因的已知缺陷(v1.7.3):名称、版本按条目原文核对
     kb_notes = (adoption.precedent_note, adoption.not_adopted_reason, adoption.defect_verdict)
     yield from _check_numbers(kb_notes, "kb_adoption", rows + entries(adoption.rejected_precedent_evidence_ids, ledger),
                               common + " " + _kb_context(case_ids, ledger, catalog))
     if roots:
         for text in rest:
-            foreign = _named_facts(text, rows) or _missing_mechanism(text, rows)
+            foreign = _foreign_object(text, rows, "", pending) or _missing_mechanism(text, rows)
             if foreign:
                 yield "judgment", "gate2.unsupported_object", f"补充解读超出已确证根因的证据范围：{foreign}"
     yield from _check_numbers(rest, "judgment", rows, common)

@@ -17,7 +17,7 @@ import json
 import re
 import time
 from dataclasses import replace
-from typing import Dict, List, Mapping, Optional, Sequence, Union
+from typing import Dict, List, Mapping, Optional, Sequence, Set, Union
 
 from ..action_risk import assess_terminate_session
 from ..reports import metric_text
@@ -30,7 +30,7 @@ from ..triage import potential as tpotential
 from ..triage import obs_clock
 from ..kb import catalog as kbcatalog
 from ..kb import citestyle
-from . import asked, brief_prose, inspect_writing, kb_policy, param_rollback, relayed_facts, wl_proposals
+from . import action_writing, asked, audit_text, bool_columns, asked_readings, brief_prose, defect_claim, defect_writing, degraded, dim_names, excluded_named, idle_timeouts, inspect_writing, kb_policy, key_readings, param_rollback, playbook, public_gaps, readings, relayed_facts, wl_proposals
 from .corrections import _verbatim, change_coverage
 from .submission import Submission, prepare_submission
 from .gate import GateViolation, _condition_parts, _declared_conditions, _extract_kernel_version_str, _today_str
@@ -132,6 +132,7 @@ def _sample_summary(item):
 def _format_evidence_detail(ev_ids: Sequence[str], ev_map: Dict[str, EvidenceItem]) -> List[str]:
     seen = set()
     lines: List[str] = []
+    reset, _ids = readings.stats_reset(ev_map.values())      # 累计计数带上起算时刻(v1.7.2 rc7)
     for eid in ev_ids:
         if eid in seen:
             continue
@@ -139,7 +140,7 @@ def _format_evidence_detail(ev_ids: Sequence[str], ev_map: Dict[str, EvidenceIte
         it = ev_map.get(eid)
         if it is None:
             continue
-        summary = metric_text(_sample_summary(it))
+        summary = dim_names.plain(metric_text(_sample_summary(it)))      # 英文维度名换成简称(只在素材里,v1.7.2 rc8)
         details = []
         if it.value is not None and it.value != "":
             details.append(f"实测值={it.value}")
@@ -151,8 +152,10 @@ def _format_evidence_detail(ev_ids: Sequence[str], ev_map: Dict[str, EvidenceIte
             details.append(("采集时间（%s）=%s" % (obs_clock.DB_TIME_LABEL, it.ts)) if obs_clock.is_db_time(it.ts)
                            else f"采集时间={it.ts}")
         if it.objects:
-            details.append("对象=" + "、".join(it.objects))
-        lines.append(f"  - {it.id}：{summary}" + ("（" + "，".join(details) + "）" if details else ""))
+            details.append("对象=" + "、".join(degraded.plain_object(o) for o in it.objects))   # 列=值写成中文(v1.7.3)
+        lines.append(f"  - {it.id}：{summary}" + ("（" + "，".join(details) + "）" if details else "")
+                     + readings.counter_note(it, reset)
+                     + (bool_columns.bool_note(it.summary) if readings.is_wl(it) else ""))   # t / f 不读反(v1.7.3)
         if ("推断" in summary or "粗估" in summary) and "非实测" not in summary:
             lines[-1] += "（含推断/估算值，正文引用该数值或结论时须写明「推断」或「估算」）"
     return lines
@@ -175,12 +178,12 @@ def _format_action_brief(act: ActionItem, ledger: EvidenceLedger, *, cause_title
     if act.kind != "未知":
         details.append("处置类别=%s" % act.kind)
     who = act.executor if act.executor != "未知" else _OWNER_LABEL.get(act.owner, "")
-    if who:
+    if who and not act.manual:          # 人工执行的执行方并进「实施方式=由……人工执行」那一句(v1.7.3 rc8)
         details.append("执行人=%s" % who)
     if act.target:
         details.append("目标对象=%s" % act.target)
     if act.approval != "未知":
-        details.append("审批状态=%s" % act.approval)
+        details.append("审批=%s" % brief_prose.APPROVAL_TEXT.get(act.approval, act.approval))
     if act.why:
         details.append("选择理由=%s" % _action_elements(act.why))
     if act.verify:
@@ -204,7 +207,10 @@ def _format_action_brief(act: ActionItem, ledger: EvidenceLedger, *, cause_title
     if act.rollback:
         details.append("回退=%s" % act.rollback)
     if act.manual:
-        details.append("实施方式=需人工执行")
+        details.append(action_writing.manual_line(who, act.approval in action_writing.NEEDS_APPROVAL))
+    statement = action_writing.statement_hint(act)
+    if statement:
+        details.append(statement)
     if act.evidence_ids:
         details.append("所据记录=" + "、".join(act.evidence_ids))
     if act.kb_ref_id and (cite := _format_kb_cite(act.kb_ref_id, ledger, catalog)):
@@ -225,6 +231,58 @@ def _has_unflushed_asp_gap(ledger: EvidenceLedger) -> bool:
 
 
 # 写作要求共用一句(v1.6.2):用户自述的现象不当实测;排除项按实测量级写,不写成绝对
+# 处置写成「谁 + 做什么 + 代价」(v1.7.2,rc5 R4;rc7 补:参数的现值、方向与代价,断开会话的副作用,防再发的做法)
+# (v1.7.2 rc9)人工执行写成整句(曾被并成「经审批、需人工执行地取消」);参数现值本次任何一处读到过就照写(曾把档案、
+# 读数里已有的值写成「本次未核对」);会话副作用补「重复入账」;「素材里没有的」改成「没有依据的」(曾被照抄成「素材中没有」)
+# 排除的参数只报实测余量、不谈调它(曾写成「不去调实例级上限：调高……」「是否需要调大……」,读的人会看成要调);
+# 会话代价那半句挪到 playbook.SESSION_END(凡要结束会话或根因是长事务时都出),这里不再重复
+DISPOSAL_RULE = ("- 处置写成「谁 + 做什么 + 代价」：写清动作和执行方（用建议要素里的执行人，没有的按归属写 DBA / 运维 / "
+                 "应用方），需要审批的写成「由……经审批后人工执行」，不写「需人工执行地……」。调参数的写当前值（本次哪里读到过就照写，都"
+                 "没有才写「当前值本次未核对」）、往哪个方向调和代价，排除的参数只报实测余量、不谈调它。止血之外配一条防再发的做法（超时、"
+                 "连接池、变更前检查这类），没依据的只写方向、不给数值。「核对 / 确认 / 排查」这类取证不是处置，放进 **下一步**"
+                 "。")
+# 一问多件事(v1.7.2,rc5 Q2):素材没覆盖到的那件也要正面交代
+# 还不能确定、但本问题提交了白名单申请时(v1.7.2 rc8):按申请的判读结果各写一句附条件的处置方向,不只写取证;
+# 没有申请时与之前逐字一致(不写处置)。(v1.7.3)授权与维护类可写语句,破坏性动作仍只写方向
+# (v1.7.3 rc8)例外单独成条、排在「不写具体语句」之前,给照抄句式:藏在后半句时语句常被漏写
+INCONCLUSIVE_STATEMENT_RULE = ("- 判读确认后的授权、推进序列、启停触发器、重建索引这类处置照抄「若……，由 DBA 经审批后人工执行：`语句`」，"
+                               "对象照申请区块或读数原样写，不写「人工补授」这类；结束会话、删除、DROP、TRUNCATE、REVOKE、调参只写方向。")
+INCONCLUSIVE_PROPOSAL_RULE = ("- 本问题提交了白名单申请：按申请区块的判读结果，各写一句附条件的处置方向（「若……，由……经审批后人工执行……」），"
+                              "写明由谁经审批后人工执行；其余不写具体语句，不写成已确定的处置。")
+ALL_ASKED_RULE = ("- 用户一次问了几件事（几个现象、几个实例），每一件都在正文里正面回答；这份素材没覆盖到的那件，"
+                  "写明还没查到、还差什么，不能略过。")
+# 有据(v1.7.2 rc7):口径写在素材「读数口径」一节和累计计数的注记里,这里只立规矩
+# (v1.7.2 rc9)计数和它的语句写在同一分句(曾写成「停在 `UPDATE …` 之后，共 N 个会话」,数和语句对不上);
+# 为不增加素材长度,同时压缩了「只看到名字」「数据库机制」两句的措辞
+GROUNDING_RULE = ("- 有据：读数带上素材里的时刻，不同时刻的读数不拼进一句；计数和它的语句或对象写在同一分句（「`UPDATE …` 这类"
+                  "会话有 N 个」，中间不用逗号断开）；只列了前几行的不相加当合计；累计计数写明从何时起算；一次采样只说明那一刻，不推成常态；没有时刻记录的"
+                  "不写时间吻合；只看到名字的作业、应用、会话不推断它在做什么、是不是用户说的那个；「您说的」「您提到」只接用户原话；出处只"
+                  "写素材里的检查、知识库条目和执行过的白名单条目，「没有某类条目」只限本轮查过的；素材没有的机制不写成确定的断言。")
+# 用词(v1.7.2 rc9):「实例」曾被用来指应用(「滚动重启实例」);劝阻放在句尾(「……也不行」)读的人容易看成建议。
+# (v1.7.3 rc9)劝阻改成开头就写「不要对 X 做 Y」、理由另起一句用「它」指代(曾先讲理由句尾才否定、中间插条件);字节不增
+# 实测查到的时刻曾被写成「您还提到……」:GROUNDING_RULE 里「您说的」一句补上「您提到」
+WORDING_RULE = ("- 用词：「实例」只指数据库实例，应用侧写「应用节点」「服务副本」；"
+                "劝阻开头写「不要对 X 做 Y」，理由另起一句、用「它」指代。")
+# 白名单读数的写法(v1.7.2 rc8):读数摘要后面括注的「整行」是取数结果原文(列名=值),曾被原样抄进正文。
+# 只在台账里有白名单读数时紧跟 GROUNDING_RULE 出现;有的回答要同时认列名和中文说法,列名不要求删掉。
+# (v1.7.2 rc9)原来让列名放进中文说法后面的括号,被写成「库级连接上限（列名）为 N」,列名和值隔开了:改成列名紧挨着值、不加括号;
+# 示例只写「中文说法 列名 为 值」,不放具体列名和数字(具体数字可能被当读数照搬);
+# 另曾把列名单独写进括注(「（failed，列名 时刻、列名 时刻）」),补一句列名不单独出现
+WL_ROW_RULE = ("- 白名单读数后面括注的「整行」是取数结果原文，引用时把用到的列写成中文说法放进句子；列名不单独出现，要带时写成「中文说"
+               "法 列名 为 值」，紧挨着值、不加括号，不照抄「列名=值」的写法。")
+# 确定程度跟着实测走(v1.7.2 rc7):白名单读数已能区分方向时,潜在根因的写法不能还停在「只能缩小、尚未确证」;
+# 实测分不开时也要给倾向,但倾向只能引素材里的依据(读数或参数、时长、时刻这类条件),一点依据都没有时不凭空排序。
+# 对用户说「还不能确定」(v1.7.2 rc9):「确证」是证据门的说法,给用户的正文用平常话
+CERTAINTY_RULE = ("- 确定程度跟着实测走：实测（含白名单条目读数、「读数口径」里的分项对比）已经把几个方向分开的，开头直接写「从……看，主要是……」，"
+                  "被实测排除的方向一句话交代排除依据，不再当潜在根因展开；方向已明确、只差逐次对应或闭环记录的，「还差」只写这一环。"
+                  "实测还分不开时，仍按可能性排序：开头写更可能的那一个和素材里的依据（读数，或参数、时长、时刻对不对得上这类条件），"
+                  "再写要确认还差哪一项；「还不能确定」可以说，但不能代替倾向。素材里确实没有能分出主次的依据时，不凭空排序，"
+                  "写清靠哪份数据能把这几个方向分开。")
+# 已确证且因果闭环就是分项对比时(v1.7.2 rc7 复盘):确定程度写足,不停在「主要是」;排除依据是结论的一部分
+CONFIRMED_CERTAINTY_RULE = ("- 确定程度：根因已由「读数口径」里的分项对比确证，开头直接写「确认是……」，不写「主要是」「倾向于」；"
+                            "其余各项紧跟一句「可以排除……」，带上这组对比里的原值（这一句是结论的一部分，其余排除项照旧留给"
+                            "「看排查过程」）；哪一次现象对应哪一次计数没有取到的，放进 **下一步**，不写成结论还没确证。")
+_LABELS = "「怎么做：」「为什么是它：」「做完看：」「做完后复查：」「复查：」「风险：」「实测：」「还差证据：」"
 _REPORTED_AND_EXCLUDED = ("- 现象与排除项：用户报告的现象（使用率、耗时、落后量等）没有本次实测读数的，写成「您反馈的……」，"
                           "不写成已确证；排除项按实测量级写「占比小、不是主要来源」，不写「完全不占」「停了毫无作用」。")
 
@@ -247,6 +305,13 @@ def _env_brief_lines(ledger: EvidenceLedger, status_label: str, headline: str = 
     return lines
 
 
+# 升级路径(知识库或内置的后备做法)的条目名(v1.7.2 rc7):原来的「条件后备」被原样抄成正文标签,改成写给写作者的说明
+FALLBACK_TITLE = "前面的处置没奏效时的升级做法（只说明升级路径，正文写成「若……，再由……」）"
+# 收口时与高分先例的关系仍没核清(v1.7.3 rc5):写给写作者的说明,不让它把这几条先例写成已排除或已采用
+UNRESOLVED_PRECEDENT_TITLE = ("与以下知识库先例的异同尚未核实（回答里如实写一句「与先例……的异同尚未核实」，"
+                              "不要写成已排除，也不要说成已采用）")
+
+
 def _format_kb_brief(judgment: StructuredJudgment, ledger: EvidenceLedger, *, catalog: Optional[kbcatalog.Catalog] = None) -> List[str]:
     from ..triage.knowledge import knowledge_guidance
 
@@ -263,8 +328,8 @@ def _format_kb_brief(judgment: StructuredJudgment, ledger: EvidenceLedger, *, ca
         rules = "；".join(filter(None, (_format_kb_cite(rid, ledger, catalog) for rid in kb_ad.adopted_rule_ids)))
         if rules:
             lines.append("- 遵循规范（请保留上色出处并讲清来由）：%s" % rules)
-    if kb_ad.defect_verdict:
-        lines.append("- 已知缺陷核对：%s" % kb_ad.defect_verdict)
+    # 已知缺陷(v1.7.3):只在归因过了证据门时出(规避 → 点名 → 修复版本);命中而没归因的不出缺陷的话
+    lines.extend(defect_writing.brief_lines(judgment, ledger, catalog))
     lines.extend(_selected_kb_text(judgment, ledger, catalog))
     if kb_ad.not_adopted_reason or kb_ad.rejected_precedent_evidence_ids:
         refs = entries(kb_ad.rejected_precedent_evidence_ids, ledger)
@@ -274,16 +339,20 @@ def _format_kb_brief(judgment: StructuredJudgment, ledger: EvidenceLedger, *, ca
                    and kb_policy._refuted(kb_policy._source(p, catalog), refs, difference, roots)]
         citations = "、".join(filter(None, (_format_kb_cite(pid, ledger, catalog) for pid in sources)))
         comparisons = guidance["comparisons"]
-        for row in comparisons:
+        for row in comparisons:          # 每个先例压成一行(v1.7.3):旧案区分特征只留首句,实测读数不被淹没
             cite = _format_kb_cite(row["case_id"], ledger, catalog)
             lines.append(f"- 需讲清未采用的先例对照｜出处={cite}｜相似现象={row['similarity']}"
-                         f"｜旧案区分特征={row['expected']}｜本次实测（{row['evidence_id']}）={row['observed']}")
+                         f"｜旧案区分特征={action_writing.first_sentence(row['expected'])}"
+                         f"｜本次实测（{row['evidence_id']}）={action_writing.first_sentence(row['observed'])}")
         if not comparisons or any(pid not in {c["case_id"] for c in comparisons} for pid in sources):
             lines.append("- 未采用先例/规范说明：%s %s" % (kb_ad.not_adopted_reason, citations))
+    if kb_ad.unresolved_precedent_ids:      # 收口时仍没说清区别的高分先例(v1.7.3 rc5,submission.precedent_waiver)
+        cites = "、".join(filter(None, (_format_kb_cite(pid, ledger, catalog) or pid for pid in kb_ad.unresolved_precedent_ids)))
+        lines.append("- " + UNRESOLVED_PRECEDENT_TITLE + "：" + cites)
     for row in guidance["fallbacks"]:
         cite = _format_kb_cite(row["source_id"], ledger, catalog)
         pool = f"｜配套处置={row['pool_action']}（{row['pool_basis']}）" if row["pool_action"] else ""
-        lines.append(f"- 需交代的条件后备（仅说明升级路径）｜依据={cite}｜触发条件={row['condition']}"
+        lines.append(f"- {FALLBACK_TITLE}｜依据={cite}｜触发条件={row['condition']}"
                      f"｜前置要求={row['approval']}（{row['approval_basis']}）｜执行人={row['executor']}｜动作={row['operation']}"
                      f"｜目标={row['target']}{pool}｜来源原文={row['source_text']}")
     return lines
@@ -355,7 +424,8 @@ def _case_comparison(judgment, ledger, catalog):
     return positive, archive
 
 
-def _partition_timeline(ledger, cited):
+def _partition_timeline(ledger, cited, released=lambda event: False):
+    """released:没关联上、但也不进禁提的事件(excluded_named.released_event),两边都不列。"""
     selected = [it for it in ledger.items if it.id in cited]
     related, other = [], []
     for event in ledger.timeline:
@@ -363,7 +433,7 @@ def _partition_timeline(ledger, cited):
         summary = str(event.get("summary") or event.get("event") or "")
         linked = eid in cited if eid else bool(summary and any(summary in it.summary for it in selected))
         description = " ".join(str(v) for v in (event.get("ts"), summary) if v)
-        if description:
+        if description and (linked or not released(event)):
             (related if linked else other).append(description)
     return related, other
 
@@ -401,6 +471,8 @@ def _active_object_sets(ledger, judgment, cited):
         if it.id in cited:
             for obj in it.objects:
                 _add(obj)
+    for sql in _running_sqls(ledger, set(pids)):     # 被引用会话正在执行的那条语句,号不进禁提(v1.7.3)
+        _add(sql)
     for rc in judgment.confirmed_root_causes():
         for part in re.split(r"[/、，,|]", rc.primary_object or ""):
             _add(part)
@@ -408,6 +480,21 @@ def _active_object_sets(ledger, judgment, cited):
         for part in re.split(r"[/、，,|]", act.target or ""):
             _add(part)
     return exact, bare_tables, pids, sqls
+
+
+_SESSION_IN_TEXT = re.compile(r"(?:pid|sessionid|会话号?|进程号)\s*[=:：]?\s*(\d+)", re.I)
+
+
+def _running_sqls(ledger, pids):
+    """同一条记录里点了某个被引用会话、又带语句号的,这个语句号就是该会话正在执行的那条(按会话取计划时记账对象
+    可能只有「会话 N」,语句号记在会话清单等别处)。"""
+    out = []
+    for it in ledger.items if pids else ():
+        own = {m[1] for m in _SESSION_IN_TEXT.finditer(" ".join((*map(str, it.objects), it.summary or "")))}
+        if own & pids:
+            out.extend(o for o in it.objects if _SQL_OBJ.fullmatch(str(o).strip().lower())
+                       or re.fullmatch(r"\d{6,}", str(o).strip()))
+    return out
 
 
 def _is_active_obj(obj: str, exact, bare_tables, pids, sqls) -> bool:
@@ -449,12 +536,13 @@ def _excluded_brief(ledger, judgment, cited, unrelated_events):
     exact, bare_tables, pids, sqls = _active_object_sets(ledger, judgment, cited)
     # 所引实测原文里点了名的对象(如对照证据里的另一条语句)不能同时列进禁提。
     cited_text = " ".join(it.summary for it in ledger.items if it.id in cited)
-    readings = asked.readings(cited_text)
+    cited_readings = asked.readings(cited_text)     # 局部名不用 readings,免得遮住同名模块
+    said = excluded_named.judgment_text(judgment)   # 根因文字与转述的关键事实点了名的实测对象不进禁提(v1.7.3 rc8)
 
     def free(o):   # 可以列进禁提:不是根因 / 所引证据的对象,不是口径(快照号),也不是复述已引用读数的另一种写法(v1.6.2)
         o = str(o).strip()
         return not (o in _GENERIC_OBJECTS or _is_active_obj(o, exact, bare_tables, pids, sqls) or _cited_name(o, cited_text)
-                    or asked.scope_text(o) or asked.restates(o, readings))
+                    or asked.scope_text(o) or asked.restates(o, cited_readings) or excluded_named.named(o, said))
     names, stated = [], asked.stated_sql_ids(ledger.items, cited, free)   # 已有「不要把 SQL N 写成原因」的语句号不再单列
     for it in ledger.items:
         statement = asked.unadopted_statement(it) if it.id not in cited else None
@@ -469,7 +557,9 @@ def _excluded_brief(ledger, judgment, cited, unrelated_events):
         elif it.summary and free(it.summary):
             names.append(it.summary)
     names.extend(e for e in unrelated_events if free(e))
-    names.extend(f"已排除 {ex.hypothesis}" for ex in judgment.investigation_trace.excluded if ex.hypothesis)
+    # 排除的假设点到用户问到的参数时不进禁提(v1.7.3 rc8):用户问「要不要调大」,回答要能写「不建议调大」
+    names.extend(f"已排除 {ex.hypothesis}" for ex in judgment.investigation_trace.excluded
+                 if ex.hypothesis and not asked_readings.asks_param(ex.hypothesis, ledger.query_text))
     if not names:
         return []
     return ["- " + n for n in dict.fromkeys(names)]
@@ -489,7 +579,7 @@ def _root_brief(rc, ev_map):
     title = root_label(rc, ev_map)
     lines = ["- " + title]
     if rc.primary_object:
-        lines.append("  对象=" + rc.primary_object)
+        lines.append("  对象=" + degraded.plain_object(rc.primary_object))
     if rc.impact:
         lines.append("  影响=" + rc.impact)
     if rc.app_view and rc.app_view != rc.title:
@@ -506,13 +596,14 @@ def _root_brief(rc, ev_map):
     return lines
 
 
-def _sample_wording(ledger, judgment):
+def _sample_wording(ledger, judgment, room=0):
+    """room:素材里另要腾出的字节(已知缺陷结论,v1.7.3),等待方逐条说明相应少列几条;没有时为 0,与原来逐字相同。"""
     lines = []
     for root in judgment.confirmed_root_causes():
         rows = entries(root.evidence_ids + root.confirm_check.all_ids(), ledger)
         measured_wait = bool(_wait_times(rows))
         for item in rows:
-            lines.extend(lock_sample_material(item, measured_wait=measured_wait))
+            lines.extend(lock_sample_material(item, measured_wait=measured_wait, room=room))
     return list(dict.fromkeys(lines))
 
 
@@ -540,7 +631,7 @@ def _render_confirmed_brief(
     potential = judgment.status == "potential"
     if potential:
         lines = _env_brief_lines(ledger, "潜在根因（共 %d 个，尚未确证）" % len(roots))
-        lines.extend(["", "### 潜在根因（按可能性排序，最多 3 个；白名单脚本取到的证据还不足以确证）"])
+        lines.extend(["", POTENTIAL_TITLE])
         for n, rc in enumerate(roots, 1):
             lines.extend(_potential_brief(rc, n, ev_map, ledger))
     else:
@@ -561,29 +652,36 @@ def _render_confirmed_brief(
     if judgment.actions:
         lines.extend(["", "### 建议要素（写成连贯自然段，不要逐项填表）"])
         manual = manual_fallbacks(judgment, ledger, catalog)   # 事务内空闲的根会话:DBA 人工结束的后备,紧跟同一根会话的止血
+        single = len(roots) == 1
         for act in sorted(judgment.actions, key=lambda a: _PRIORITY_ORDER.get(a.priority, len(_PRIORITY_ORDER))):
             root = resolve_action_root(act, roots, ledger)
             bound_ids = act.evidence_ids or (root.evidence_ids if root else ())
             lines.extend(_format_action_brief(replace(act, evidence_ids=bound_ids), ledger,
-                                               cause_title=(root.title or root.primary_object) if root else "",
-                                               catalog=catalog))
+                                               cause_title=_cause_title(root, single), catalog=catalog))
             here, manual = manual_split(act, manual, bound_ids)
-            lines.extend(manual_brief(here))
-        lines.extend(manual_brief(manual))
+            lines.extend(manual_brief(_without_cause(here, single)))
+        lines.extend(manual_brief(_without_cause(manual, single)))
     covered = {r.id for a in judgment.actions if (r := resolve_action_root(a, roots, ledger))}
-    uncovered = ("先补齐确证所缺的证据；同时写出附条件的处置方向「若确认是这个原因，则由 DBA / 运维 / 应用方（按对象归属）"
-                 "经审批后……（需人工执行）」，以及不依赖确证的防复发措施，不写成已确定的处置。" if potential
-                 else "本次没有能落地的处置建议，需要人工判断。")
+    # 潜在根因下还没有通过的处置(v1.7.2 rc8):不写「没有通过」(会被改写成「未通过校验」照搬给用户),只说还没有能确定的处置
+    uncovered = ("还没有能确定的处置。回答里写处置方向（谁来做、做什么、代价）和不依赖确证的防复发做法，用「建议先……」「可以考虑……」的口气。"
+                 if potential else "本次没有能落地的处置建议，需要人工判断。")
     for root in roots:
         if root.id not in covered:
-            lines.append(f"- {root.title or root.primary_object}：{uncovered}")
+            lines.append(f"- {root.title or degraded.plain_object(root.primary_object)}：{uncovered}")
 
     root_evidence = {eid for rc in roots for eid in root_ids(rc)}
     cited = root_evidence | {eid for act in judgment.actions for eid in act.evidence_ids}
     cited.update(judgment.kb_adoption.rejected_precedent_evidence_ids)
+    cited.update(defect_claim.evidence_ids(judgment))      # 已知缺陷的鉴别读数(v1.7.3):列进依据,不落进禁提
+    cited.update(playbook.cited_ids(ledger))      # 领域要点点了编号的参数读数(v1.7.2 rc9):列进依据,不落进禁提
     additional = [it.id for it in ledger.items if it.id in cited - root_evidence]
     if additional:
         lines.extend(["", "### 建议的补充实测依据", *_format_evidence_detail(additional, ev_map)])
+    lines.extend(_readings_section(ledger, cited, judgment))
+    reset, reset_ids = readings.stats_reset(ledger.items)
+    counters = any(readings.uses_instance_reset(it, reset) for it in ledger.items if it.id in cited)
+    if counters:          # 注记用到的起算时刻是读数口径的一部分,不能列进禁提(v1.7.2 rc7;语句统计这类不用它,照旧)
+        cited.update(reset_ids)
     coverage, fields, missing = change_review(ledger, cited)
     if coverage:
         cited.add(coverage.id)
@@ -595,28 +693,90 @@ def _render_confirmed_brief(
     grain, grain_ids = asked.grain_lines(ledger, cited)
     outside, outside_ids = asked.outside_db_lines(ledger, roots, cited)   # 根因在库外:库内变更读数是排除依据
     cited.update(change_ids | mix_ids | grain_ids | outside_ids)
+    timeouts, timeout_ids = idle_timeouts.timeout_lines(ledger, judgment, cited)   # 根因涉及事务内空闲:超时现值写进正文(v1.7.2 rc9)
+    cited.update(timeout_ids)
+    named, named_ids = asked_readings.asked_lines(ledger, cited)   # 用户点名问到、根因读数没涉及的(v1.7.2 rc9):写进正文,不进禁提
+    # 与根因同一对象或同一现象、讲清机制的读数(v1.7.3 rc5):估算与实际的偏差、通用计划倾斜、作业 / 自治事务等,写进正文
+    keys, key_ids = key_readings.key_lines(ledger, judgment, cited | named_ids)
+    named_ids = named_ids | key_ids
     lines.extend(attribution + asked.change_notes(ledger, roots) + param_rollback.rollback_lines(judgment, ledger) + symptoms + grain + outside
-                 + asked.sub_question_lines(ledger.query_text, potential))
-    related, other = _partition_timeline(ledger, cited)
+                 + timeouts + named + keys + asked.sub_question_lines(ledger.query_text, potential))
+    # 被判断点了名、或同一对象同一时刻已在所引读数里的时间线事件,不进禁提(v1.7.3 rc8)
+    quoted = [it for it in ledger.items if it.id in cited | named_ids]
+    said = excluded_named.judgment_text(judgment)
+    related, other = _partition_timeline(
+        ledger, cited, released=lambda event: excluded_named.released_event(event, quoted, said))
     other = [e for e in other if not any(name in e for name in changed)]      # 变更归因核对已点名的 DDL 不进禁提
+    if counters:
+        other = [e for e in other if reset[:16] not in e]
     if related:
         lines.extend(["", "### 与根因相关的时间线", *("- " + v for v in related)])
-    instructions = _potential_instructions(judgment) if potential else _confirmed_instructions(judgment)
-    return lines, _excluded_brief(ledger, judgment, cited, other), instructions
+    instructions = (_potential_instructions(judgment) if potential
+                    else _confirmed_instructions(judgment, _confirmed_by_breakdown(ledger, judgment)))
+    return lines, _excluded_brief(ledger, judgment, cited | named_ids, other), _with_row_rule(instructions, ledger)
 
 
-_CONDITION_LABELS = (("exists_ids", "存在性"), ("time_match_ids", "时间吻合"),
-                     ("magnitude_ids", "量级贡献"), ("chain_closed_ids", "因果闭环"))
+def _cause_title(root: Optional[RootCause], single: bool) -> str:
+    """处置的「针对根因」:只有一个根因时每条处置都针对它,不再逐条写(v1.7.3,素材字节预算);多个根因时照写标题。"""
+    return (root.title or root.primary_object) if root and not single else ""
+
+
+def _without_cause(options: Sequence[Mapping], single: bool) -> List[Mapping]:
+    """人工结束的后备条目:只有一个根因时同样不写「针对根因」(返回新字典,不改原条目)。"""
+    return [dict(o, cause="") for o in options] if single else list(options)
+
+
+def _with_row_rule(instructions: List[str], ledger: EvidenceLedger) -> List[str]:
+    """台账里有白名单读数时,在 GROUNDING_RULE 后面紧跟 WL_ROW_RULE(返回新列表);否则原样返回。"""
+    if GROUNDING_RULE not in instructions or not any(readings.is_wl(it) for it in ledger.items):
+        return instructions
+    at = instructions.index(GROUNDING_RULE) + 1
+    return [*instructions[:at], WL_ROW_RULE, *instructions[at:]]
+
+
+def _confirmed_chain_ids(judgment: StructuredJudgment) -> Set[str]:
+    """已确证根因因果闭环引用的条目编号;潜在根因时为空。"""
+    if judgment.status != "confirmed":
+        return set()
+    return {eid for rc in judgment.confirmed_root_causes() for eid in rc.confirm_check.chain_closed_ids}
+
+
+def _confirmed_by_breakdown(ledger: EvidenceLedger, judgment: StructuredJudgment) -> bool:
+    """已确证根因的因果闭环引用了分项悬殊的白名单读数(readings.separates)。"""
+    ids = _confirmed_chain_ids(judgment)
+    return any(readings.separates(it) for it in ledger.items if it.id in ids)
+
+
+def _readings_section(ledger: EvidenceLedger, cited, judgment: StructuredJudgment) -> List[str]:
+    """「读数与出处的口径」一节(v1.7.2 rc7):分项对比、同一读数的多个时刻、只列了前几行、只有名字的定时作业、
+    本轮执行过的白名单条目、知识库出处只写素材列出的。"""
+    rows = [it for it in ledger.items if it.id in cited]
+    involved = bool(ledger.wl_proposals or ledger.wl_blocked or readings.executed_entries(ledger.items))
+    texts = [it.summary for it in rows] + list(judgment.facts)
+    adoption = judgment.kb_adoption       # 模型本轮另用 kb.py 查到并采纳的条目只在判断里,首诊的 kb_hits 里没有
+    kb_cited = bool(adoption.adopted_rule_ids or adoption.matched_ids() or judgment.investigation_trace.kb_hits
+                    or any(act.kb_ref_id for act in judgment.actions))
+    return readings.section_lines(rows, ledger.items, involved, texts=texts, kb_hits=ledger.kb_hits, kb_cited=kb_cited,
+                                  confirmed_ids=_confirmed_chain_ids(judgment))
+
+
+# 潜在根因离「已确认」还差的实测(v1.7.2 rc7):用写作者能直接讲给用户的话,不用证据门四条件的名称
+# (「存在性、时间吻合、量级贡献、因果闭环」曾被原样抄进正文)。
+# 小标题逐字不改:下游的数字出处核对按这行原文认潜在根因块(改了会认不出块里的实测行);确定程度靠写作要求里的 CERTAINTY_RULE
+POTENTIAL_TITLE = "### 潜在根因（按可能性排序，最多 3 个；白名单脚本取到的证据还不足以确证）"
+GAPS_TITLE = "  要说成已确认还差的实测（用自己的话讲）："
+_CONDITION_LABELS = (("exists_ids", "这个对象确实出现这一现象的读数"), ("time_match_ids", "现象发生时间与故障时段对得上的读数"),
+                     ("magnitude_ids", "它在问题里占多大分量的读数"), ("chain_closed_ids", "把它和用户看到的现象直接连起来的读数"))
 
 
 def confirm_gaps(rc: RootCause, ledger: EvidenceLedger) -> List[str]:
     """潜在根因离确证还差哪几条:没填或没有真实实测支撑的确证条件,外加四条件核对给出的缺口说明。"""
     measured = set(ledger.measured_confirmed_ids())
-    gaps = ["缺「%s」的实测记录" % label for key, label in _CONDITION_LABELS
+    gaps = ["缺%s" % label for key, label in _CONDITION_LABELS
             if not measured.intersection(getattr(rc.confirm_check, key))]
-    if not gaps:
-        gaps = [detail for _, detail in proof_errors(rc, ledger)]
-    return list(dict.fromkeys(gaps))[:4]
+    if not gaps:     # 退回原话里写给提交者的内部用语不进素材(public_gaps,v1.7.3 rc9)
+        gaps = [public_gaps.public(detail) for _, detail in proof_errors(rc, ledger)]
+    return list(dict.fromkeys(gap for gap in gaps if gap))[:4]
 
 
 def _potential_brief(rc, index, ev_map, ledger):
@@ -626,31 +786,30 @@ def _potential_brief(rc, index, ev_map, ledger):
         lines.append("  还差什么才能确证（提交者）：%s" % rc.missing)
     gaps = confirm_gaps(rc, ledger)
     if gaps:
-        lines.append("  证据门核对未齐的确证条件：%s" % "；".join(gaps))
+        lines.append(GAPS_TITLE + "；".join(gaps))
     return lines
 
 
 def _potential_instructions(judgment):
     lines = ["### 写作要求（不要照抄本素材）"]
-    lines.append("- 骨架：`**潜在根因**` 独占一行作小标题，先用一句话说明白名单脚本取到的证据只能缩小到这几个方向、还不能确证；"
-                 "再按可能性每个潜在根因写成一条顶层编号条目（1. 2. 3.，最多 3 条），点名对象，实测依据与还差哪项证据才能确证"
-                 "写成这一条下缩进的子项，不另起编号。简洁，不铺陈。")
-    lines.append("- 潜在根因块写完后，必须另起一行接独占一行的小标题（**止血（P0）** / **处置建议（P1）** / **处置方向** / **下一步**），"
-                 "「可能是 / 疑似」只许出现在潜在根因块里。")
+    lines.append("- 骨架：`**潜在根因**` 独占一行作小标题，开头一句交代确定程度；再按可能性每个潜在根因写成一条顶层编号条目"
+                 "（1. 2. 3.，最多 3 条），条目里用连贯的话点名对象、讲清实测依据和还差哪项证据，不拆成「实测依据：」「还差：」"
+                 "「配置依据：」这类标签子项。块后另起一行接独占一行的小标题（**止血（P0）** / **处置建议（P1）** / **处置方向** / "
+                 "**下一步**），「可能是 / 疑似」只许出现在潜在根因块里。")
+    lines.append(CERTAINTY_RULE)
     priorities = sorted({act.priority for act in judgment.actions if act.priority in _PRIORITY_ORDER},
                         key=_PRIORITY_ORDER.get)
     if priorities:
         lines.append("- 处置：本次通过的处置优先级为 %s，用 **止血（P0）** / **处置建议（P1）** 写，说明针对哪一个潜在根因、"
                      "做完看什么既能验证效果也能顺带确认或排除这个原因；审批、执行人和风险只用上面有依据的要素。" % "、".join(priorities))
     else:
-        lines.append("- 处置：本次没有通过的处置建议，不写 P0/P1 编号；但不能只写取证 —— 先用 **处置方向** 写清若确认是可能性最高的"
-                     "那个潜在根因，该做什么、由谁执行（DBA / 运维 / 应用方，按对象归属，经审批后人工执行）、做完看什么，"
-                     "写成附条件的方向，不写成已确定的处置；再用 **下一步** 给出最能区分这几个潜在根因的一项取证。")
-    lines.append("- 口吻：每个都要明说是「潜在根因」、尚未确证，不写成「根因是」；像资深 DBA 跟同事讲明白，"
-                 "严禁「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签。")
-    lines.append("- 严禁：超出上面列出的潜在根因（最多 3 个）；写没有实测依据的原因；提与本次问题无关的发现或全景表；"
-                 "写系统 SQL（如 pg_terminate_backend / pg_* / gs_*）；"
-                 "用「候选原因」「可能原因1 / 可能原因一」「可能有以下」「以下几种可能」这类候选列表措辞。")
+        lines.append("- 处置：还没有能确定的处置建议，不写 P0/P1 编号；但不能只写取证 —— 先用 **处置方向** 写可能性最高的那个潜在根因"
+                     "该怎么处理、由谁执行（DBA / 运维 / 应用方，按对象归属）、做完看什么：方向已由实测指明的直接写，还分不开的写成"
+                     "「若确认是……」的附条件方向；再用 **下一步** 给出最能区分这几个潜在根因的一项取证。")
+    lines.extend([DISPOSAL_RULE, *_order_rule(judgment), ALL_ASKED_RULE, GROUNDING_RULE, WORDING_RULE])
+    lines.append("- 口吻与禁区：像资深 DBA 跟同事讲明白，块内称「潜在根因」、不写「根因是」；严禁%s这类短词加冒号起句的逐项标签；不超出上面列出的"
+                 "潜在根因（最多 3 个），不写没有实测依据的原因，不提与本次问题无关的发现或全景表，不写系统 SQL（如 pg_terminate_backend / "
+                 "pg_* / gs_*），不用「候选原因」「可能原因1 / 可能原因一」「可能有以下」「以下几种可能」这类候选列表措辞。" % _LABELS)
     lines.append(_REPORTED_AND_EXCLUDED)
     if judgment.followup_prompt:
         followup = re.sub(r"[，,]?\s*(?:大约|约需|预计|约)\s*\d+(?:\.\d+)?\s*(?:分钟|秒)", "", judgment.followup_prompt)
@@ -658,16 +817,34 @@ def _potential_instructions(judgment):
     return lines
 
 
-def _confirmed_instructions(judgment):
+def _order_rule(judgment) -> List[str]:
+    """同一根因挂了两条及以上处置、其中有对具体对象的维护操作时,要求按列出的先后写「先……，再……」(v1.7.3);
+    否则为空,写作要求与之前逐字一致。"""
+    roots = judgment.confirmed_root_causes()
+    by_id = {rc.id: rc.id for rc in roots if rc.id}
+    single = roots[0].id if len(roots) == 1 else None
+    return ([action_writing.ORDER_RULE]
+            if action_writing.needs_order_rule(judgment.actions, lambda a: by_id.get(a.root_cause_id) or single) else [])
+
+
+# 审批与执行人的配对(v1.7.2 rc9):原来「每项审批只适用于这一动作、执行人和目标」是一句陈述,被改写成
+# 「三者的审批只适用于各自的动作、执行人和目标」照搬进正文;改成写法上的要求
+APPROVAL_PAIRING = "本次通过的处置优先级为 %s。审批和执行人照建议要素逐项配对写，不挪到另一项上。"
+
+
+def _confirmed_instructions(judgment, by_breakdown=False):
+    """by_breakdown:因果闭环是分项对比(_confirmed_by_breakdown),加一句确定程度的写法;否则与之前逐字一致。"""
     lines = []
     lines.append("### 写作要求（不要照抄本素材）")
+    if by_breakdown:
+        lines.append(CONFIRMED_CERTAINTY_RULE)
     priorities = sorted({act.priority for act in judgment.actions if act.priority in _PRIORITY_ORDER},
                         key=_PRIORITY_ORDER.get)
     lines.append("逐个根因交代实际通过的建议。同一根因有止血和根治时，两者都写清。")
     if priorities:
-        lines.append("本次通过的处置优先级为 %s。每项审批只适用于这一动作、执行人和目标。"
-                     "正文沿用原配对，另一个执行人或操作须有自己通过的记录。" % "、".join(priorities))
-    lines.append("- 口吻：像资深 DBA 跟同事讲明白，每块内写连贯的自然段落；严禁出现「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签。")
+        lines.append(APPROVAL_PAIRING % "、".join(priorities))
+    lines.extend([DISPOSAL_RULE, *_order_rule(judgment), ALL_ASKED_RULE, GROUNDING_RULE, WORDING_RULE])
+    lines.append("- 口吻：像资深 DBA 跟同事讲明白，每块内写连贯的自然段落；严禁出现%s这类短词加冒号起句的逐项标签。" % _LABELS)
     lines.append("- 内容：把上面实测数字、基线/预期对比、因果链与机制讲透；按通过的建议顺序写，理由、复查和风险仅使用上面有依据的要素。数字多需对比可用小表，合法维护语句用代码块。")
     lines.append("- 严禁：不写未确证猜测（「可能是」/候选列表）；排除项留给「看排查过程」，不提与本次问题无关的其他发现或全景表；严禁写系统 SQL（如 pg_terminate_backend / pg_* / gs_*）。")
     lines.append(_REPORTED_AND_EXCLUDED)
@@ -710,6 +887,8 @@ def _render_inconclusive_brief(ledger: EvidenceLedger, judgment: StructuredJudgm
     instructions = [
         "### 写作要求",
         "- 用 **结论** 和 **下一步** 轻量小标题自然说清「现在还不能确定根因」，仅采用已核对的事实和已提交的取证方向；严禁猜列「可能是 A、可能是 B」候选原因，严禁输出 P0/P1 处置。",
+        *([INCONCLUSIVE_STATEMENT_RULE, INCONCLUSIVE_PROPOSAL_RULE, DISPOSAL_RULE] if ledger.wl_proposals else []),
+        ALL_ASKED_RULE,
     ]
     seeds = tpotential.anomalies(ledger.items)
     if seeds:
@@ -823,22 +1002,40 @@ def render_writing_views(
         audit.extend(["", "### 提交者的补充说明（留供查证）", *("- " + json.dumps(n, ensure_ascii=False) for n in notes)])
     if history:
         audit.extend(["", "### 旧案原文（保留供查证）", *history])
-    instructions.extend(_sample_wording(ledger, judgment))
+    instructions.extend(_sample_wording(ledger, judgment, defect_writing.material_bytes(judgment, ledger, catalog)))
     instructions.extend(relayed_facts.rules(judgment))
+    instructions.extend(defect_writing.writing_rules(judgment))   # 归因了已知缺陷时的写法(v1.7.3),没归因为空
     if ledger.is_inspect:   # 巡检档的五处写作微调(v1.7.0);诊断台账不经过这里
         facts.extend(inspect_writing.fact_lines(ledger, judgment))
         instructions.extend(inspect_writing.instructions(ledger, judgment))
         facts[:], instructions[:] = brief_prose.naturalize(facts), brief_prose.rules(instructions)   # 字段写成句子
     if ledger_environment(ledger):
-        instructions.append("第一句话带出素材首项的实例与环境，可和结论合写。")
+        instructions.append("第一句话带出素材首项的实例与环境，可和结论合写；全文只交代这一次，后文不再写「本次核对的是……」。")
     instructions.append("取证已结束，直接用自己的话讲给用户。把同一处置的审批、执行人、实施方式、风险和复查融入做法；"
                         "保留实测数字、条件与知识出处。只输出正文。")
     proposals = wl_proposals.material_section(ledger)     # 本轮白名单申请(v1.7.1):SQL 原样,不过 metric_text
     if proposals:
-        instructions.append(wl_proposals.MATERIAL_RULE)
-    trusted = [metric_text("\n".join(part).strip()) for part in (facts, instructions)] + ([proposals] if proposals else [])
+        instructions.extend([wl_proposals.MATERIAL_RULE, wl_proposals.CITE_RULE])
+        instructions.extend(wl_proposals.precheck_rules(ledger))     # 预检没通过的如实交代(v1.7.2 rc7)
+    instructions.extend(asked.act_request_rules(ledger.query_text))   # 用户要直接动手:说明只读、写清由谁怎么做(rc7)
+    instructions.extend(playbook.rules(ledger))     # 处置有固定套路的现象:领域写作要点(v1.7.2 rc8,认不出时为空)
+    if judgment.status in ("confirmed", "potential"):     # 按根因与处置认出的固定套路(v1.7.2 rc9,认不出时为空)
+        instructions.extend(playbook.disposal_rules(ledger, judgment, _submitted_roots(edits)))
+    blocked = wl_proposals.blocked_section(ledger)        # 不予执行的现成条目(v1.7.2):回答里如实说明有这条、为什么不执行
+    if blocked:
+        instructions.append(wl_proposals.BLOCKED_RULE)
+    extra = [part for part in (blocked, proposals) if part]
+    trusted = [metric_text("\n".join(part).strip()) for part in (facts, instructions)] + extra
     audit_text = metric_text("\n".join(audit)) if audit else ""        # 没有禁提、也没有留查的内容:整段不出
     return "\n\n".join(part for part in (trusted[0], audit_text, *trusted[1:]) if part) + "\n", trusted
+
+
+_ROOT_WORDING = re.compile(r"^root_causes\[\d+\]\.(?:title|db_mechanism|mechanism)$")
+
+
+def _submitted_roots(edits) -> str:
+    """证据门改写前的根因原文(标题、机制):维护对象只在原文里点到时,也要提示写出维护语句(v1.7.3)。"""
+    return "\n".join(str(c.original) for c in edits if _ROOT_WORDING.match(c.field or "") and c.original)
 
 
 def _audit_lines(excluded, edits):
@@ -847,8 +1044,8 @@ def _audit_lines(excluded, edits):
         return []                                  # 条目为空时不打出空的禁提标题
     lines = ["### 正文禁提的无关、未采用或已排除项", *excluded]
     if omitted:
-        lines.extend(["", "以下提交原文未作为写作依据。回答里不要写这些内容。只引用上方实测、知识原文和有依据的建议。"])
-        lines.extend("- " + json.dumps(c.original, ensure_ascii=False) + "（" + c.reason + "）" for c in omitted)
+        lines.extend(["", "以下提交原文未作为写作依据。不要照写这些说法，其中的读数以上方实测为准。只引用上方实测、知识原文和有依据的建议。"])
+        lines.extend(audit_text.audit_line(c.field, c.original, c.reason) for c in omitted)   # 原文是 JSON 时不照抄(v1.7.3 rc9)
     return lines
 
 
@@ -887,25 +1084,38 @@ def _requested_plan_observation(question, measured):
     return matched[0] if len(matched) == 1 else ""
 
 
-def _confirmed_progress(ledger, measured):
-    if not measured:
-        return "本次没有可用于确证根因的实测记录"
-    progress = f"本次已取得 {len(measured)} 条实测记录"
+def _asked_now(ledger) -> bool:
+    """问的是此刻(评估时段是当前采样、问题不是问过去)。"""
     current_window = all(str(ledger.eval_window.get(key) or "now").lower() == "now" for key in ("begin", "end"))
-    if ledger.query_text and current_window and not historical_question(ledger.query_text):
-        groups = candidate_causes(measured, query_text=ledger.query_text, eval_window=ledger.eval_window,
-                                  topics=ledger.topics)
-        selected = {group["candidate_id"] for group in groups}
-        chains = [it for it in measured if it.id in selected and it.source == "triage.lock_chain"
-                  and it.metric == "root_waiters" and isinstance(it.value, (int, float))
-                  and it.value > 0 and it.objects]
-        if len(chains) == 1:
-            observation = chains[0].summary.partition("，持锁方语句")[0].strip()
-            if observation:
-                progress += "。当前阻塞采样记录为“" + observation + "”"
-        if plan := _requested_plan_observation(ledger.query_text, measured):
-            progress += "。" + plan
-    return progress
+    return bool(ledger.query_text) and current_window and not historical_question(ledger.query_text)
+
+
+def _live_clues(ledger, measured):
+    """问的是此刻时降级正文用的线索素材:(首诊候选, 只有一条锁链时的当前阻塞采样, 所问语句的计划形状);
+    不是此刻的问题时都为空(候选与阻塞采样都只说明此刻)。"""
+    if not (measured and _asked_now(ledger)):
+        return [], "", ""
+    groups = candidate_causes(measured, query_text=ledger.query_text, eval_window=ledger.eval_window,
+                              topics=ledger.topics)
+    selected = {group["candidate_id"] for group in groups}
+    chains = [it for it in measured if it.id in selected and it.source == "triage.lock_chain"
+              and it.metric == "root_waiters" and isinstance(it.value, (int, float))
+              and it.value > 0 and it.objects]
+    lock = chains[0].summary.partition("，持锁方语句")[0].strip() if len(chains) == 1 else ""
+    return groups, lock, _requested_plan_observation(ledger.query_text, measured)
+
+
+def cited_ids(judgment) -> tuple:
+    """判断里根因所引的实测编号(直接引用在前、确证条件在后,去重、保持顺序);不是判断或没有根因时为空。"""
+    roots = judgment.confirmed_root_causes() if isinstance(judgment, StructuredJudgment) else ()
+    return tuple(dict.fromkeys(eid for rc in roots for eid in (*rc.evidence_ids, *rc.confirm_check.all_ids())))
+
+
+def primary_objects(judgment) -> tuple:
+    """判断里各根因的 primary_object(多个对象按「/、，,|」拆开,去重、保持顺序);收口时线索先取它们的读数(v1.7.3 rc9)。"""
+    roots = judgment.confirmed_root_causes() if isinstance(judgment, StructuredJudgment) else ()
+    parts = (p.strip() for rc in roots for p in re.split(r"[/、，,|]", rc.primary_object or ""))
+    return tuple(dict.fromkeys(p for p in parts if p))
 
 
 def render_degraded_inconclusive(
@@ -913,36 +1123,24 @@ def render_degraded_inconclusive(
     violations: Sequence[GateViolation] = (),
     *,
     reason: str = "",
+    cited: Sequence[str] = (),
+    primary: Sequence[str] = (),
 ) -> str:
     """D3 硬降级输出:第 3 次校验仍不过或到截止线仍未证实、且按潜在根因也收不了口时使用。
 
-    以轻量小标题「结论 / 下一步」自然表达「还不能确定根因 + 已确认到哪一步 + 还差哪一样 + 一个下一步」,
-    绝不罗列候选列表、绝不堆砌原始事实清单、绝不编造 P0/P1 结论。
+    以轻量小标题「结论 / 下一步」写两段人话:还不能确定根因、目前最强的线索(带读数,只作方向)、还差哪一环,
+    再给一个具体的下一步(写法见 degraded.py)。绝不罗列候选列表、绝不编造 P0/P1 结论。cited:最后一次提交所引的
+    实测编号(cited_ids),没有更强的线索时从这几条里取读数作线索(1.7.2 rc7:原先降级后回答里一个读数都没有);
+    primary:最后一次提交的根因对象(primary_objects),这些对象的读数先取(v1.7.3 rc9)。
     """
     measured = [it for it in ledger.items if it.kind == "measured" and it.confirmed]
-    confirmed_so_far = _confirmed_progress(ledger, measured)
-    families = {v.rule.split(".")[0] for v in violations}
-    if families.intersection(("gate4", "gate5")):
-        missing = "还需要核对知识库原文及其适用条件"
-        next_step = "请核对相关规范或案例的适用条件，再与本次实测对照。"
-    elif "gate3" in families:
-        missing = "现有证据不足以支持针对故障对象的处置"
-        next_step = "请先复核故障对象与拟采取措施之间的关系。"
-    else:
-        missing = "还缺少能将具体对象与故障时段、影响联系起来的实测依据"
-        next_step = "请补充故障时段对应对象的运行记录，以便核对因果关系。"
-
+    candidates, lock, plan = _live_clues(ledger, measured)
     environment = ledger_environment(ledger)
     observed = environment.get("sentence", "").removeprefix("本次核对的是").rstrip("。") or "实例环境未记录"
-    lines = [
-        "**结论**",
-        "",
-        "当前还不能确定根因（%s，评估时段 %s）。已确认到这一步：%s；目前还差关键证据：%s。"
-        % (metric_text(observed), environment_window(ledger), confirmed_so_far, missing),
-        "",
-        "**下一步**",
-        "",
-        next_step,
-        *wl_proposals.fallback_lines(ledger),       # 本问题提交过白名单申请时带上编号与 SQL(v1.7.1)
-    ]
-    return "\n".join(lines).rstrip() + "\n"
+    lines = degraded.conclusion_lines(
+        (metric_text(observed), environment_window(ledger)), measured,
+        cited=[it for it in entries(cited, ledger) if it.kind == "measured" and it.confirmed],
+        candidates=candidates, lock=lock, plan=plan, live=_asked_now(ledger),
+        family=degraded.violation_family([v.rule for v in violations]), primary=primary)
+    proposals = wl_proposals.fallback_lines(ledger)       # 本问题提交过白名单申请时带上编号与 SQL(v1.7.1)
+    return "\n".join([*lines, *proposals]).rstrip() + "\n"

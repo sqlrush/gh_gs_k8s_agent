@@ -79,6 +79,7 @@ class Session:
     pid: int
     query: str
     query_start: str = ""
+    sql_id: str = ""        # 该会话当前语句的 unique_sql_id(session_by_pid 取回的;取不到或为 0 时为空串)
 
 
 def _engine_of(version: str) -> str:
@@ -211,8 +212,10 @@ def _session_from(rows: Sequence[Dict[str, Any]]) -> Optional[Session]:
         if not pid:
             continue
         try:
+            sql_id = _first_value(row, "unique_sql_id").strip()
             return Session(pid=int(pid), query=_first_value(row, "query"),
-                           query_start=_first_value(row, "query_start"))
+                           query_start=_first_value(row, "query_start"),
+                           sql_id="" if sql_id in ("", "0") else sql_id)
         except ValueError:
             continue
     return None

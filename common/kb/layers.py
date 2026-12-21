@@ -40,7 +40,7 @@ class Cause:
     rootcause: str
     cases: Tuple[str, ...]
     discriminator: str = ""
-    disc_from: str = ""            # 区分证据 / 复发标志 / ""
+    disc_from: str = ""            # 区分证据 / 复发标志 / 鉴别条件 / 判断边界(落到已知缺陷的根因) / ""
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,30 @@ def _confirmed_causes(triples: Sequence[gf.Triple]) -> Dict[Tuple[str, str], Dic
     return out
 
 
+# 根因经 identified_as 落到已知缺陷时(v1.7.3):缺陷条目的「鉴别条件」「判断边界」就是区分它与相似现象的依据
+DEFECT_DISC_SECTIONS = ("鉴别条件", "判断边界")
+DISC_SOURCES = ("区分证据", *DEFECT_DISC_SECTIONS)      # 算写了区分依据的来源(validate 不再提醒)
+
+
+def _defect_links(triples: Sequence[gf.Triple]) -> Dict[str, Tuple[str, ...]]:
+    """根因节点 → 它落到的已知缺陷编号(只看进了路径的 identified_as 边)。"""
+    out: Dict[str, List[str]] = {}
+    for t in triples:
+        if t.rel == "identified_as" and t.src.kind == "rootcause" and t.in_path:
+            out.setdefault(t.src.id, []).append(t.dst.id.split(":", 1)[-1])
+    return {k: tuple(dict.fromkeys(v)) for k, v in out.items()}
+
+
+def _defect_discriminator(defect_ids: Sequence[str], by_id: Dict[str, kbcat.Entry]) -> Tuple[str, str]:
+    for kd in defect_ids:
+        e = by_id.get(kd)
+        sec = (e.meta.get("sections") or {}) if e else {}
+        for name in DEFECT_DISC_SECTIONS:
+            if str(sec.get(name) or "").strip():
+                return kbcat.first_sentence(sec[name], 70), name
+    return "", ""
+
+
 def _discriminator(case_ids: Sequence[str], by_id: Dict[str, kbcat.Entry]) -> Tuple[str, str]:
     for cid in case_ids:
         e = by_id.get(cid)
@@ -88,12 +112,16 @@ def topic_view(cat: kbcat.Catalog, triples: Sequence[gf.Triple], slug: str) -> T
     in_topic_cases = {e.id for e in entries if e.type == kbtypes.CASE}
     by_id = cat.by_id()
     causes: List[Cause] = []
-    for (_sid, _rid), v in _confirmed_causes(triples).items():
+    defects = _defect_links(triples)
+    for (_sid, rid), v in _confirmed_causes(triples).items():
         cases = [c for c in v["cases"] if c in in_topic_cases]
         text = f"{v['s']} {v['r']}"
         if not cases and slug not in kbtopics.infer_topics(text, cat.topics):
             continue
         disc, src = _discriminator(cases or v["cases"], by_id)
+        if src != "区分证据" and rid in defects:
+            found = _defect_discriminator(defects[rid], by_id)
+            disc, src = found if found[0] else (disc, src)
         causes.append(Cause(str(v["s"]), str(v["r"]), tuple(cases or v["cases"]), disc, src))
     per_symptom: Dict[str, set] = {}
     for c in causes:
@@ -177,7 +205,8 @@ def render_l1(view: TopicView, version: str, show_all: bool = False) -> str:
     if view.causes:
         cause_lines += ["## 候选原因(本行确认过的因果链,按案例数)", "", "| 现象 | 候选根因 | 案例 | 区分证据 |", "|---|---|---|---|"]
         for c in view.causes[:8 if not show_all else None]:
-            disc = c.discriminator if c.disc_from == "区分证据" else (f"(复发标志){c.discriminator}" if c.discriminator else "")
+            disc = (c.discriminator if c.disc_from == "区分证据"
+                    else f"({c.disc_from}){c.discriminator}" if c.discriminator else "")
             if not disc and c.symptom in view.lookalikes:
                 disc = "⚠ 未写区分证据"
             cause_lines.append(f"| {c.symptom} | {c.rootcause} | {len(c.cases)} | {disc} |")

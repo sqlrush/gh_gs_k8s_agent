@@ -19,10 +19,12 @@
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..grmp.safe_call import format_unavailable, safe_run
+from .. import jobstop
 from . import running_sql
 from .dispatch import _extract_sql_objects
 from .winprobe import MEM_SCRIPT as INSTANCE_SCRIPT
@@ -55,8 +57,18 @@ ROOTFIX_RISK = "设了内存上限后，超限的查询会报错退出，需要�
 def cancel_text(item: Any) -> str:
     """止血:确认可以中断后,由应用侧先取消这条查询(断开会话是人工后备,不写进这里)。"""
     sid = item.objects[1] if len(item.objects) > 1 and str(item.objects[1]).isdigit() else ""
+    if jobstop.is_job_session(running_sql.app_name(item)):   # 定时作业:先停作业、再取消,两步都要做(v1.7.3)
+        return jobstop.steps_text("pid=%s%s" % (item.objects[0], "，语句 " + sid if sid else ""),
+                                  _query(item), canceller="应用侧") + "。"
     return "请%s确认这次执行可以中断后，由应用侧先取消会话 pid=%s 正在执行的%s。" % (
         running_sql.owner(item), item.objects[0], "语句 " + sid if sid else "这条查询")
+
+
+def _query(item: Any) -> str:
+    """证据摘要里会话正在执行的语句(取被调用的过程名用);没有就空串。"""
+    summary = str(getattr(item, "summary", "") or "")
+    found = re.search(r"(?:call|exec(?:ute)?)\s+[a-z_][\w$]*(?:\.[a-z_][\w$]*){1,2}\s*\(", summary, re.I)
+    return found.group(0) if found else ""
 
 
 def rootfix_text(item: Any) -> str:

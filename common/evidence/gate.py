@@ -26,7 +26,11 @@ from .. import guc_policy
 from ..kb import catalog as kbcatalog
 from ..kb import supersede as kbsup
 from ..kb import versions as kbversions
-from . import action_policy, grounding, health_disposal, kb_policy, param_rollback, platform_action, wl_proposals
+from . import action_policy, defect_claim, grounding, health_disposal, kb_policy, param_rollback, platform_action, wl_proposals
+# 退回提示里的现成确证组合、还差哪一条与台账摘录顺序(v1.7.2 rc7 起在这里,rc9 搬到 proof_combo 并推广),照旧从 gate 导出
+from .proof_combo import (  # noqa: F401
+    PROOF_HINT, ProofGap, ReadyProof, breakdown_proof, excerpt_items, gap_hint_lines, proof_gap, proof_hint_lines, ready_proof,
+)
 from .ledger import EvidenceItem, EvidenceLedger
 from .schema import (
     MAX_POTENTIAL_CAUSES,
@@ -106,17 +110,12 @@ def _today_str(today: str = "") -> str:
 
 
 def _extract_kernel_version_str(raw: str) -> str:
-    """从 version() 原文优先提取 GaussDB/openGauss 版本号,避免误取前导 PostgreSQL 9.2.4。"""
+    """从 version() 原文优先提取 GaussDB/openGauss 版本号,避免误取前导 PostgreSQL 9.2.4。
+    写法与知识库版本比较同一套(kb/versions.kernel_release):SPC 不分大小写、字母后缀(SPC2000b)保留。"""
     text = str(raw or "").strip()
     if not text:
         return ""
-    m = re.search(
-        r"(?:GaussDB\s+Kernel|GaussDB|openGauss-lite|openGauss|MogDB)\s+"
-        r"([0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9]+)?(?:\.SPC[0-9]+)?)",
-        text,
-        re.I,
-    )
-    return m.group(1) if m else text
+    return kbversions.kernel_release(text) or text
 
 
 def _extract_env_version(env_profile: Any) -> str:
@@ -559,7 +558,8 @@ def _check_action_support(act, field, roots, status, ledger, violations, kb_sour
         violations.append(GateViolation(field + ".evidence_ids", "gate3.high_evidence",
                                         "建议须引用真实且已确证的实测证据"))
     if root is not None:
-        error = grounding.action_scope_error(act, root, ledger, kb_sources=kb_sources)
+        # 已确证根因只放在 evidence_ids 的别的对象的读数,处置不能借它的对象(v1.7.2 rc9,见 grounding._scope_ids)
+        error = grounding.action_scope_error(act, root, ledger, kb_sources=kb_sources, confirmed=status == "confirmed")
         if error:
             violations.append(GateViolation(field, "gate3.action_scope", error))
     if binding or act.priority in ("P0", "P1"):
@@ -709,6 +709,9 @@ def validate(
     _check_gate2_confirm_four(ledger, judgment, violations)
     _check_gate3_actions_and_guc(ledger, judgment, cat, env_ver, day, violations)
     violations.extend(GateViolation(*v) for v in kb_policy.adoption_errors(ledger, judgment, cat, env_ver, day))
+    # 已知缺陷归因(v1.7.3):登记且命中、版本在受影响范围、鉴别条件逐条有实测,才放「确认是已知缺陷」
+    violations.extend(GateViolation(*v) for v in defect_claim.gate_errors(ledger, judgment, cat, env_profile=env_profile,
+                                                                          env_version=env_ver))
     violations.extend(GateViolation(*v) for v in grounding.prose_errors(judgment, ledger))
     violations.extend(GateViolation(*v) for v in grounding.claim_errors(judgment, ledger, cat))
     roots = judgment.confirmed_root_causes()

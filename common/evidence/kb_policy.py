@@ -10,6 +10,8 @@ from ..kb.text import normalize, query_tokens
 from .grounding import _in_window, app_target_matches_session, entries, item_text, resolve_action_issue, resolve_action_root
 
 HIGH_SCORE_PRECEDENT = 0.45
+# 先例没写能逐项核对的鉴别特征时,区别说明至少要与先例标题 / 主因有这么多个相同的二字片段,才算针对这条先例写的
+MIN_SHARED_BIGRAMS = 3
 _NEG = r"(?:不应该?|不要|不宜|不可|不能|不得|不必|不建议|禁止|严禁|切勿|避免|无需|无须|拒绝|没有?|未曾|并未|勿|未|不)"
 _SPLIT = re.compile(r"[。，；,;！!？?\n]|但(?:是)?|然而|而是|随后|然后|改为")
 _VERBS = {
@@ -196,16 +198,45 @@ def _required_operations(body):
 
 
 # 在区分条件与实测值之间检查方向；只复述先例的适用条件是正证。
+# v1.7.3 rc5:会话状态两侧补同义写法(「事务中空闲」「active 会话」「状态为 active」),说明里不必非写成 state=active
+_IDLE = r"idle in transaction|事务[内中]空闲|空闲事务"
+_ACTIVE = (r"state\s*=\s*active|活跃执行|正在执行|会话活跃|(?<![a-z_])active(?![a-z_])\s*(?:的\s*)?(?:会话|状态|事务)"
+           r"|(?:状态|处于)\s*(?:为|是)?\s*active(?![a-z_])")
 _OPPOSITES = (
-    (r"idle in transaction|事务内空闲|空闲事务", r"state\s*=\s*active|活跃执行|正在执行|会话活跃"),
+    (_IDLE, _ACTIVE),
     (r"业务高峰|业务峰值|高峰期", r"停机(?:维护)?窗|维护时段|业务低峰|非业务高峰"),
     (r"主库|primary", r"备库|standby"),
     (r"全表扫描|seq scan", r"索引扫描|index scan"),
 )
+# 实例级的两侧读数(v1.7.3 rc5):先例本案写了一侧(「阻塞链三层」「等 DDL」「对象锁」),本次台账里有另一侧的实测
+# (「等锁会话 0 个」「近 24 小时 DDL 0 项」「tuple 锁」),说明里也写了另一侧,就算反证。这几组只作反证途径,
+# 不让先例变成「可核对」(不据此要求相反实测)。(甲, 乙, 乙优先):乙优先的组,同一分句先认乙(否定写法里含甲的名词)。
+_NONE = r"(?:没有|并无|无|未见|未发现|未出现|不存在|不涉及)"
+_LEDGER_DIMS = (
+    (r"阻塞链|锁等待|等锁|锁排队|等待会话|acquire lock|block_sessionid",
+     _NONE + r"[^,;。]{0,8}?(?:锁等待|等锁|阻塞)|(?:锁等待|等锁)(?:的)?(?:会话)?(?:数)?\s*(?:为|是|=|:)?\s*0(?![\d.])"
+     r"|waiters\s*=\s*0(?![\d.])", True),
+    (r"(?<![a-z])ddl(?![a-z])|accessexclusivelock|create or replace",
+     _NONE + r"[^,;。]{0,8}?(?<![a-z])ddl(?![a-z])"
+     r"|(?<![a-z])ddl(?![a-z])\s*(?:条数|变更|操作|语句)?\s*(?:为|是|=|:)?\s*0(?![\d.])", True),
+    (r"transactionid|(?<![a-z])tuple(?![a-z])|行锁|行级锁",
+     r"accessexclusivelock|对象锁|表级锁|表锁|8 级锁|event\s*(?:=|为)\s*object", False),
+    # 有没有事务中空闲(「无长事务/空闲事务」「IIT 0」);与上面 _OPPOSITES 的空闲 / 活跃是两回事
+    (_IDLE,
+     _NONE + r"[^,;。]{0,8}?(?:" + _IDLE + r")"
+     r"|(?:(?<![a-z])iit(?![a-z])|" + _IDLE + r")(?:的)?(?:会话)?(?:数)?\s*(?:为|是|=|:)?\s*0(?![\d.])", True),
+)
+_CLAUSE = re.compile(r"[。;,!?\n|]")
+_HYPOTHETICAL = re.compile(r"^\s*(?:若|如果|假如|倘若|如)")
 _PROPERTY = re.compile(r"(?<![a-z0-9_])([a-z][a-z0-9_.]*)\s*=\s*([a-z0-9_.-]+)")
+# 区分证据常写成对照(「与「某案」(S3-…)区分:那一案……;本案……」),分句点到别的案例就转到「别案」,点到本案转回来
+_OTHER_CASE = re.compile(r"那一?[案例]|另一[案例]|[「『][^」』]+[」』]|(?<![a-z0-9])s[1-4]-\d{8}|与[^,:;。]{0,60}区分")
+_THIS_CASE = re.compile(r"本案|本例|这一案|此案")
+_SENTENCE = re.compile(r"[。;]")
+_SUBCLAUSE = re.compile(r"[,:、]")
 
 
-def _contradicts(condition, fact, reason):
+def _contradicts(condition, fact, reason, own_sides=None):
     for pair in _OPPOSITES:
         for expected, actual in (pair, pair[::-1]):
             if re.search(expected, condition) and re.search(actual, fact) and re.search(actual, reason):
@@ -215,23 +246,158 @@ def _contradicts(condition, fact, reason):
         actual = observed.get(key)
         if actual and actual != expected and (key, actual) in _PROPERTY.findall(reason):
             return True
-    return False
+    # 实例级两侧读数只给案例先例用(own_sides 由 _case_refuted 传入);规范条目与对照写法照旧不按它比
+    return any(_opposite_side(dim, side, fact) and _opposite_side(dim, side, reason)
+               for dim, side in (own_sides or {}).items())
 
 
-def _refuted(record, rows, reason, roots):
-    if not rows or not reason:
-        return False
+def _clause_side(clause, dim):
+    """一个分句落在第 dim 组的哪一侧(0 甲 / 1 乙 / None 没说或两侧都说)。"""
+    first, second, second_first = _LEDGER_DIMS[dim]
+    hit_second = bool(re.search(second, clause))
+    if second_first and hit_second:
+        return 1
+    hit_first = bool(re.search(first, clause))
+    if hit_first and hit_second:
+        return None
+    return 0 if hit_first else 1 if hit_second else None
+
+
+def _sides_of(clauses, dim):
+    return {s for c in clauses if not _HYPOTHETICAL.match(c) for s in [_clause_side(c, dim)] if s is not None}
+
+
+def _own_sides(record):
+    """先例本案在各组上的一侧。先看区分证据开头说本案关键读数的段落(不是「- 与……区分」的列表项),
+    那里只说了一侧就按它;没说的再按列表项里说本案的分句(假设句不算)多数定,两侧一样多就不按这一组比。
+    没写区分证据的按标题。"""
+    text = str(record.get("distinguishing_evidence") or "")
+    lead = [normalize(line) for line in text.splitlines() if line.strip() and not line.lstrip().startswith(("-", "*"))]
+    lead_clauses = [c for line in lead for c in _CLAUSE.split(line)] or _CLAUSE.split(normalize(str(record.get("title") or "")))
+    listed = [c for line in text.splitlines() if line.lstrip().startswith(("-", "*")) for c in _own_clauses(line)]
+    out = {}
+    for dim in range(len(_LEDGER_DIMS)):
+        sides = _sides_of(lead_clauses, dim)
+        if len(sides) == 1:
+            out[dim] = sides.pop()
+        elif not sides:
+            votes = [s for c in listed if not _HYPOTHETICAL.match(c) for s in [_clause_side(c, dim)] if s is not None]
+            if votes and votes.count(0) != votes.count(1):
+                out[dim] = 0 if votes.count(0) > votes.count(1) else 1
+    return out
+
+
+def _opposite_side(dim, side, text):
+    return (1 - side) in _sides_of(_CLAUSE.split(text), dim)
+
+
+def _condition(record):
     notes = [record.get(k) for k in ("distinguishing_evidence", "title", "rule", "historical_observation")]
     notes.extend(_parts(record.get("anti_patterns")))
-    condition = normalize(" ".join(str(n) for n in notes if n))
+    return normalize(" ".join(str(n) for n in notes if n))
+
+
+def _related(rows, roots):
+    """引用的实测里与根因对象有关的(实测或根因没标对象的照收)。"""
     objects = {o for it in roots for o in it.objects}
-    for row in rows:
-        if row.objects and objects and not objects.intersection(row.objects):
-            continue
-        fact = normalize(f"{item_text(row)} {row.metric}={row.value}")
-        if _contradicts(condition, fact, normalize(reason)):
+    return [row for row in rows if not (row.objects and objects and not objects.intersection(row.objects))]
+
+
+def _fact(row):
+    return normalize(f"{item_text(row)} {row.metric}={row.value}")
+
+
+def _refuted(record, rows, reason, roots, own_sides=None):
+    if not rows or not reason:
+        return False
+    condition = _condition(record)
+    for row in _related(rows, roots):
+        if _contradicts(condition, _fact(row), normalize(reason), own_sides):
             return True
     return False
+
+
+def _own_clauses(text):
+    """区分证据里说本案的分句(已归一)。逐行看:分句点了别的案例(那一案、「标题」、案例号、与…区分)就转到别案,
+    点了本案转回来,都没点的承接同一行上一个分句。归属拿不准的不算本案的,宁可走放宽,也不让反证无从下手。"""
+    own = []
+    for line in str(text or "").splitlines():
+        about_this = True
+        for sentence in _SENTENCE.split(normalize(line)):
+            for clause in _SUBCLAUSE.split(sentence):
+                if _OTHER_CASE.search(clause):
+                    about_this = False
+                elif _THIS_CASE.search(clause):
+                    about_this = True
+                if about_this:
+                    own.append(clause)
+    return own
+
+
+def _checkable(record):
+    """先例的区分证据里有没有本案能逐项核对的特征:四组对立状态词之一,或「参数=值」。
+    只看 distinguishing_evidence(区分证据):标题、原案现场里顺带出现的「业务高峰」「空闲事务」这类词不是鉴别条件,
+    按它们要求相反实测就没法反证(v1.7.3 rc2 小批量)。区分证据里描述被对照的别案的分句也不算:那一案是空闲事务、
+    本次实测也是空闲事务,恰好说明本次不是这条先例,却拿不出与之相反的实测(v1.7.3 rc3 小批量)。"""
+    return any(_PROPERTY.search(c) or any(re.search(p, c) for pair in _OPPOSITES for p in pair)
+               for c in _own_clauses(record.get("distinguishing_evidence")))
+
+
+def _bigrams(text):
+    s = re.sub(r"[\W_]+", "", normalize(str(text or "")))
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
+def _addresses(record, reason):
+    """区别说明确实是针对这条先例写的(防「先例不适用」这类空话和照抄的占位符):与先例标题 / 主因有足够多相同的二字片段。"""
+    names = " ".join(str(record.get(k) or "") for k in ("title", "primary_factor", "summary"))
+    return len(_bigrams(names) & _bigrams(reason)) >= MIN_SHARED_BIGRAMS
+
+
+def _ledger_refuted(record, rows, reason, roots):
+    """只按实例级两侧读数(_LEDGER_DIMS)在整本台账里找反证:这几组是实例层面的事实(有没有锁等待、有没有 DDL、
+    等的是行锁还是对象锁),哪条实测说的都算;会话状态这类针对具体会话的,仍只认所引的实测。"""
+    sides = _own_sides(record)
+    if not sides:
+        return False
+    said = normalize(reason)
+    return any(_opposite_side(dim, side, _fact(row)) and _opposite_side(dim, side, said)
+               for row in _related(rows, roots) for dim, side in sides.items())
+
+
+def _dimension_measured(record, rows):
+    """区分证据里本案可核对的那一项(对立状态词的那一组、「参数=值」的参数),本次台账里有没有同类实测(哪一侧都算)。"""
+    facts = [_fact(row) for row in rows]
+    for clause in _own_clauses(record.get("distinguishing_evidence")):
+        for pair in _OPPOSITES:
+            if any(re.search(p, clause) for p in pair) and any(re.search(p, f) for f in facts for p in pair):
+                return True
+        keys = {key for key, _ in _PROPERTY.findall(clause)}
+        if keys and any(key in keys for f in facts for key, _ in _PROPERTY.findall(f)):
+            return True
+    return False
+
+
+def _case_refuted(case, kb, refs, roots, measured=(), anchored=False):
+    """案例先例是否已被本次实测反证。
+
+    1. 有与先例条件相反的实测(原规则):实测取 rejected_precedent_evidence_ids,没单列就取根因所引的实测;
+       区别写在 not_adopted_reason 或 precedent_note 都认(v1.7.3 rc5)。
+    2. 实例级的两侧读数(v1.7.3 rc5,_LEDGER_DIMS):先例本案是「有阻塞链 / 有 DDL / 对象锁」一侧,
+       本次台账里任一实测是另一侧(等锁会话 0、DDL 0 项、tuple 锁),说明里也写了,就算反证。
+    3. 其余按「针对这条先例写的区别说明 + 与根因相关的实测」放行(_addresses),以下情形除外:
+       区分证据里写了可核对特征(对立状态词或「参数=值」)、本次台账里又确有同类实测、而且这次没有采用任何先例 ——
+       这时只认 1、2。可核对特征本次根本没取数(锁冲突场景里复制槽的 active = f)时无从反证,按 3;
+       已采用了一条先例(anchored)的,其余先例按 3(v1.7.3 rc5 小批量:采用了对的案例,仍被同类先例卡住)。
+    规范条目不走这里。"""
+    reason = "；".join(filter(None, (kb.not_adopted_reason, kb.precedent_note)))
+    if _refuted(case, refs or roots, reason, roots, own_sides=_own_sides(case)):
+        return True
+    if reason and _ledger_refuted(case, measured, reason, roots):
+        return True
+    if _checkable(case) and not anchored and _dimension_measured(case, measured):
+        return False
+    return bool(reason) and bool(_related(refs or roots, roots)) and _addresses(case, reason)
 
 
 def resolve_reference(ref_id, ledger, catalog, group=None):
@@ -393,6 +559,34 @@ def action_sources(action, kb_adoption, ledger, catalog, env_version="", today="
     return tuple(dict.fromkeys(out))
 
 
+NOT_ADOPTED_RULE = "gate4.precedent_not_adopted"
+NOT_ADOPTED_MESSAGE = ("请采用先例 %s，或在 not_adopted_reason 说明区别并在 rejected_precedent_evidence_ids 引用实测编号"
+                       "（几条先例都不采用时逐条写「先例编号：先例是……；本次实测……（E 编号）」）")
+_NOT_ADOPTED_ID = re.compile(r"^请采用先例 (\S+?)，")
+KEY_READING_HINT = "；该先例的关键读数：%s——说明里写本次对应读数的另一侧（E 编号）"
+KEY_READING_MAX = 90
+
+
+def _key_reading(case):
+    """先例区分证据开头说本案关键读数的那一段(不是「- 与……区分」列表项),退回时提示模型核对哪条读数。"""
+    for line in str(case.get("distinguishing_evidence") or "").splitlines():
+        text = re.sub(r"^\s*关键读数(?:是)?\s*[:：]\s*", "", line.strip())
+        if text and not line.lstrip().startswith(("-", "*")):
+            return text if len(text) <= KEY_READING_MAX else text[:KEY_READING_MAX] + "…"
+    return ""
+
+
+def not_adopted_message(pid, case):
+    key = _key_reading(case)
+    return NOT_ADOPTED_MESSAGE % pid + (KEY_READING_HINT % key if key else "")
+
+
+def pending_precedents(violations):
+    """退回项里还要求采用或反证的先例编号(收口时据此把它们记成「关系尚未核清」,见 submission.precedent_waiver)。"""
+    return tuple(dict.fromkeys(m.group(1) for v in violations if v.rule == NOT_ADOPTED_RULE
+                               for m in [_NOT_ADOPTED_ID.match(v.message)] if m))
+
+
 def _high_score(case):
     try:
         return case.get("conclusion") == "已确认" and float(case.get("score") or 0) >= HIGH_SCORE_PRECEDENT
@@ -457,6 +651,9 @@ def _case_errors(ledger, judgment, cat, env_version, today, refs, roots):
     contradicted = {row["case_id"] for row in lock_comparisons(direct, cases.values(), ledger, cat)}
     if refs and matched and not (set(cases) - matched):
         yield "kb_adoption.rejected_precedent_evidence_ids", "gate4.refutation", "同一先例不能同时采用和证伪"
+    measured = [row for row in ledger.items if row.kind == "measured" and row.confirmed]
+    anchored = bool(matched)
+    waived = {canonical_id(pid, ledger, cat, "precedents") or pid for pid in kb.unresolved_precedent_ids}
     for pid, hit in cases.items():
         case = _source(hit, cat)
         adopted = canonical_id(pid, ledger, cat, "precedents") in matched
@@ -468,10 +665,9 @@ def _case_errors(ledger, judgment, cat, env_version, today, refs, roots):
             yield "kb_adoption.precedent_matched", "gate4.refutation", f"先例 {pid} 的根会话状态与本次实测相反，请作为对照"
         if not adopted and not _high_score(case):
             continue
-        refuted = not adopted and _refuted(case, refs, kb.not_adopted_reason, roots)
-        if not adopted and not refuted:
-            yield "kb_adoption.not_adopted_reason", "gate4.precedent_not_adopted", (
-                f"请采用先例 {pid}，或在 not_adopted_reason 说明区别并在 rejected_precedent_evidence_ids 引用实测编号")
+        refuted = not adopted and _case_refuted(case, kb, refs, roots, measured, anchored)
+        if not adopted and not refuted and pid not in waived:
+            yield "kb_adoption.not_adopted_reason", "gate4.precedent_not_adopted", not_adopted_message(pid, case)
         for i, act in enumerate(judgment.actions):
             if refuted:
                 continue

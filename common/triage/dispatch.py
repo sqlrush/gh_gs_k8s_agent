@@ -207,6 +207,9 @@ def _has_lock_conflict_signals(*, locks, biz_sqls, chg, rel, query_text, wdr_req
     return related_change(locks=locks, biz_sqls=biz_sqls, chg=chg, rel=rel, query_text=query_text)
 
 
+_IDENT = re.compile(r"[a-z_][a-z0-9_$]*(?:\.[a-z_][a-z0-9_$]*){1,2}", re.I | re.ASCII)
+
+
 def infer_candidate_branches(
     *,
     session_handle: str = "",
@@ -225,8 +228,11 @@ def infer_candidate_branches(
     begin_time: str = "",
     end_time: str = "",
     health_focus: AbstractSet[str] = frozenset(),
+    called_procs: Sequence[str] = (),
 ) -> Tuple[DispatchBranch, ...]:
-    """根据首诊信号自动推断互相独立的候选验证分支(按优先级降序,参数与各技能 CLI 严格对齐)。"""
+    """根据首诊信号自动推断互相独立的候选验证分支(按优先级降序,参数与各技能 CLI 严格对齐)。
+    called_procs(v1.7.3):锁链上排队的是自治事务会话、同次采样里认出了候选调用方正在调用的过程时,
+    取第一个过程的定义(B_PROC),核对过程体里的自治事务声明与加锁的表。"""
     sess_arg = ("--session", session_handle) if session_handle else ()
     branches: List[DispatchBranch] = []
 
@@ -267,6 +273,15 @@ def infer_candidate_branches(
             args=sess_arg + (("--from", begin_time, "--to", end_time) if begin_time and end_time else ()),
             question="阻塞链指向哪些根会话，各挡住哪些对象、多少等待者？",
             est_seconds=22.0, priority=1,
+        ))
+
+    if called_procs and has_blocking_chain and _IDENT.fullmatch(str(called_procs[0])):
+        branches.append(DispatchBranch(
+            id="B_PROC", hypothesis="取被调用过程的定义，核对自治事务声明与加锁的表、行",
+            skill="gaussdb-procinfo", command="$GSDB_SKILLS_DIR/gaussdb-procinfo/scripts/procinfo.py",
+            args=sess_arg + (str(called_procs[0]),),
+            question="过程体里有没有 PRAGMA AUTONOMOUS_TRANSACTION，在哪张表的哪一行上加锁？",
+            est_seconds=15.0, priority=2,
         ))
 
     if explicit:

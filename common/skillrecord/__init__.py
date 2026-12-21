@@ -15,10 +15,11 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from . import changes, explain, findings_env, health, lockwait, memanalyze, procinfo, slowsql, sqltune, topsql, wdr, whitelist
+from . import changes, config, explain, findings_env, health, lockwait, memanalyze, procinfo, slowsql, sqltune, topsql, wdr
+from . import whitelist
 from .base import DETAIL_KEY, RecordError, as_background
 
-__all__ = ["ALL_DIMS", "RecordError", "convert", "detail_dims", "supported"]
+__all__ = ["ALL_DIMS", "RecordError", "UnknownDimsError", "convert", "detail_dims", "names_dim", "supported"]
 
 ALL_DIMS = "*"
 ConvertFn = Callable[[Any], List[Dict[str, Any]]]
@@ -39,6 +40,7 @@ _CONVERTERS: Dict[str, tuple] = {
     findings_env.VACUUM_SKILL: (findings_env.convert_vacuum, (dict,)),
     findings_env.WAITEVENT_SKILL: (findings_env.convert_waitevent, (dict,)),
     whitelist.SKILL: (whitelist.convert, (dict,)),           # v1.7.1:白名单通用取数(只记 run)
+    config.SKILL: (config.convert, (dict,)),                 # v1.7.2:参数体检与 --show 点名参数的现值
 }
 
 
@@ -75,6 +77,15 @@ def _held_back(items: Sequence[Dict[str, Any]]) -> List[str]:
     return out
 
 
+class UnknownDimsError(RecordError):
+    """--dims 点了这次输出里没有逐行明细的维度。unknown:点了却没有的那几个名字(record 据此在技能参数带
+    --include / --exclude 时补一句,见 evidence/skillrec.py 的 NARROWED_DIMS_NOTE)。"""
+
+    def __init__(self, message: str, unknown: Sequence[str] = ()):
+        super().__init__(message)
+        self.unknown = tuple(unknown)
+
+
 def _selected(items: Sequence[Dict[str, Any]], dims: Sequence[str]) -> set:
     """dims → 要记明细的维度(category);点了没有明细的维度就报错,列出能点的。"""
     available = _held_back(items)
@@ -83,9 +94,16 @@ def _selected(items: Sequence[Dict[str, Any]], dims: Sequence[str]) -> set:
         return set(available)
     unknown = [d for d in wanted if not any(_norm(d) in _names(c) for c in available)]
     if unknown:
-        raise RecordError("没有这些维度的逐行明细:%s(能点的:%s)"
-                          % ("、".join(unknown), "、".join(available) or "这次输出没有逐行明细"))
+        raise UnknownDimsError("没有这些维度的逐行明细:%s(能点的:%s)"
+                               % ("、".join(unknown), "、".join(available) or "这次输出没有逐行明细"), unknown)
     return {c for c in available if any(_norm(d) in _names(c) for d in wanted)}
+
+
+def names_dim(category: str, dims: Sequence[str]) -> bool:
+    """category 是不是 dims 点名的某一维(写法与 --dims 同一规则:不分大小写,可省掉括号里的限定)。
+    「*」是全部明细,不算点名某一维。record 回执据此把点名维度的条目排在前面。"""
+    names = _names(str(category or ""))
+    return any(_norm(d) in names for d in (str(x).strip() for x in dims) if d and d != ALL_DIMS)
 
 
 def _public(item: Dict[str, Any]) -> Dict[str, Any]:

@@ -37,6 +37,7 @@ from util import HINT_MARK
 
 from common import limits
 from common.reports import metric_text
+from common.wl import cuthint
 from common.grmp.hints import ITEM_SCOPE
 
 UNAVAILABLE_TITLE = "无法查询的部分"
@@ -228,12 +229,18 @@ def _dim_text(d, *, compact: bool = False) -> str:
         word = d.headline if d.headline in _UNAVAILABLE_WORDS else "不可用"
         return out + "> " + word + UNAVAILABLE_REF + "\n\n"
     if compact and not d.findings:
-        return out + f"{_compact_dim_detail(d)}\n\n"
+        return out + f"{_compact_dim_detail(d)}\n\n" + _cut_line(d)
     if d.headline:
         out += f"{metric_text(d.headline)}\n\n"
     if d.headers and d.rows:
         out += render.table(d.headers, d.rows) + "\n"
-    return out
+    return out + _cut_line(d)
+
+
+def _cut_line(d) -> str:
+    """明细只列了前几条、汇总数更大时的一句说明(措辞统一在 common/wl/cuthint.py);没有截断时空串。"""
+    text = cuthint.note_of(getattr(d, "cut", None))
+    return f"{text}\n\n" if text else ""
 
 
 def _env_section(dims) -> str:

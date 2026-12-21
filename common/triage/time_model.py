@@ -514,6 +514,37 @@ def add_lock_timeout(add, profile, *, include_statement_timeout: bool = False):
         add_statement_timeout(add, profile)
 
 
+# 空闲事务超时与会话超时(v1.7.2 rc9):照 lockwait_timeout 的写法记进台账,值为 0 也记(0 表示没开),写作时就知道
+# 这两个值本次读到了,不写「本次未核对」。(参数名, 值没带单位时的默认单位),与 env_profile.sampled_timeouts 同一口径
+SESSION_TIMEOUTS = (("idle_in_transaction_session_timeout", "ms"), ("session_timeout", "s"))
+# 台账里记超时配置上限的几项(env.profile 来源):证据门把它们当配置上限,不当别的对象的读数
+TIMEOUT_METRICS = ("lockwait_timeout_seconds", "statement_timeout_seconds",
+                   *("%s_seconds" % name for name, _unit in SESSION_TIMEOUTS))
+
+
+def add_session_timeouts(add, profile):
+    """保留以实际建档时间采得的空闲事务超时、会话超时;读不到(参数层没有这一项)的不写,0 照写。"""
+    from ..env_profile.expectations import connection_setting, parse_timeout_sec, timeout_setting
+    from .obs_clock import db_ts
+    params = getattr(profile, "param_layer", None)
+    if params is None:
+        return
+    built_at = db_ts(getattr(profile, "built_at", ""), profile)
+    for name, unit in SESSION_TIMEOUTS:
+        seconds = parse_timeout_sec(params.get(name), unit)
+        if seconds is None:
+            continue
+        summary = timeout_setting(name, seconds, connection=connection_setting(params, name))
+        add("env.profile", "configuration", summary,
+            metric="%s_seconds" % name, value=seconds, objects=(name,), ts=built_at)
+
+
+def session_timeout_items(rows):
+    """台账里 add_session_timeouts 记下的那两项(空闲事务超时、会话超时)。"""
+    metrics = {"%s_seconds" % name for name, _unit in SESSION_TIMEOUTS}
+    return [it for it in rows if it.source == "env.profile" and it.metric in metrics]
+
+
 def add_statement_timeout(add, profile):
     """保留非零 statement_timeout 配置上限供慢查询/锁等待解读引用。"""
     from ..env_profile.expectations import connection_setting, parse_timeout_sec, timeout_setting

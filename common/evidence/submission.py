@@ -10,7 +10,7 @@ from .. import guc_policy
 from ..kb.catalog import Catalog
 
 from ..triage.candidates import candidate_causes
-from . import action_policy, grounding, health_disposal, kb_policy, param_rollback, platform_action
+from . import action_policy, defect_claim, grounding, health_disposal, kb_policy, param_rollback, platform_action
 from .corrections import Correction, detachable_asides, normalize_material
 from .gate import (GateResult, GateViolation, MAX_RETRIES, _SYS_SQL_RE, _check_action_parameters,
                    _extract_env_version, _today_str, validate)
@@ -374,7 +374,8 @@ def _fill_uncovered(j, ledger, pool, context):
     return j
 
 
-def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_corrections=()):
+def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_corrections=(), waived_precedents=()):
+    """waived_precedents:收口时记成「关系尚未核清」的先例(只由 precedent_waiver 传,提交的 JSON 里写了也不认)。"""
     from ..triage.candidates import action_candidates
 
     changes = list(initial_corrections)
@@ -386,6 +387,8 @@ def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_c
         raw = {}
     data = _expand(_shape(raw, changes), ledger, changes, errors)
     j = StructuredJudgment.from_dict(data)
+    if waived_precedents:
+        j = replace(j, kb_adoption=replace(j.kb_adoption, unresolved_precedent_ids=tuple(waived_precedents)))
     pool = {row["candidate_id"]: row for row in action_candidates(ledger)} if (
         j.status in ROOTED_STATUSES or any(a.candidate_id for a in j.actions)) else {}
     records = [x for x in data.get("actions") or () if isinstance(x, Mapping)]
@@ -423,27 +426,208 @@ def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_c
                       bool(violations) and ledger.retry_count >= MAX_RETRIES), tuple(changes), ledger, catalog)
 
 
+MAX_TITLE_FIXES = 5          # 兜底标题里最多去掉几处核对不了的数字
+_TITLE_SPACES = re.compile(r"\s{2,}")
+_TITLE_PUNCT = re.compile(r"\s+(?=[，。；、,;])|(?<=[，。；、,;])\s+")
+
+
+# 数字边界:紧挨着数字、小数点、千分位逗号的,或隔着冒号、横线、斜线紧挨着数字的(「10:30」的分钟、「12-17」的日),
+# 是更大的数(时刻、日期)的一截
+_NUM_BEFORE = r"(?<![\d.,])(?<!\d[:：/-])"
+_NUM_AFTER = r"(?![\d.,])(?![:：/-]\d)"
+# 去掉数字时连带去掉的半截词(v1.7.3 rc9):紧挨在前面的比较词、等号,紧跟在后面的单位与量词。只去数字会留下
+# 「单次执行超 被……的 statement_timeout= 取消」「起 个会话」这类断句;连同它们一起去,剩下的仍是完整的说法
+_LEAD_LINK = re.compile(r"(?:超过|超出|超|达到|达|高于|低于|大于|小于|多于|少于|不足|将近|接近|约|近|升至|降至|涨到|涨至|增至"
+                        r"|>=|<=|[=＝≥≤><~～])\s*$")
+_TAIL_UNIT = re.compile(r"^\s*(?:(?:ms|sec|min|[KMGT]i?B|s|h)(?![A-Za-z])|毫秒|秒钟|秒|分钟|小时|天|倍|核|[%％个次条行项笔张])?"
+                        r"(?:\s*(?:以上|以下|左右|上下|多|余))?")
+
+
+def drop_number(title: str, bad: str) -> str:
+    """去掉标题里核对不了的那个数字(按数字边界找:「130 个……其中 30 个」里去的是「30」那处,不是「130」里的一截,
+    「10:30 起 30 个会话」里去的也不是时刻里的分钟);找不到独立出现的那一处时原样返回。"""
+    tail = _NUM_AFTER if bad[-1:].isdigit() else ""
+    m = re.search(_NUM_BEFORE + re.escape(bad) + tail, title)
+    if not m:
+        return title
+    head, rest = title[:m.start()], title[m.end():]
+    head = head[:len(head) - len(lead.group(0))] if (lead := _LEAD_LINK.search(head)) else head
+    rest = rest[unit.end():] if bad[-1:].isdigit() and (unit := _TAIL_UNIT.match(rest)) and unit.group(0).strip() else rest
+    return _TITLE_PUNCT.sub("", _TITLE_SPACES.sub(" ", head + rest)).strip()
+
+
+def _cited(rc):
+    """根因所引的全部实测编号(直接引用在前、确证条件在后,去重、保持顺序)。"""
+    return tuple(dict.fromkeys((*rc.evidence_ids, *rc.confirm_check.all_ids())))
+
+
+def _fallback_title(rc, ledger):
+    """兜底标题用提交里的 title(1.7.2 rc7):标题被写作投影清空时,素材会拿台账摘要原文当标题。标题仍要过数字与
+    对象核对:先去掉其中核对不了的数字(至多 MAX_TITLE_FIXES 处),还过不了就用所指对象名。"""
+    from .corrections import Material
+    check = Material(ledger, None, "", "")
+    rows = grounding.entries(_cited(rc), ledger)
+    environment = " ".join(check.environment)
+    title = rc.title
+    for _ in range(MAX_TITLE_FIXES):
+        bad = grounding.ungrounded_number(title, rows, environment)
+        fixed = drop_number(title, bad) if bad else title
+        if fixed == title:
+            break
+        title = fixed
+    return title if title and check.hypothesis(title, rows) else (rc.primary_object or rc.title)
+
+
+def _fallback_root(rc, ledger):
+    """确证根因 → 潜在根因:所引的全部编号都作直接引用(对象核对看得到确证条件里的记录),标题用提交里的。"""
+    return replace(rc, evidence_ids=_cited(rc), title=_fallback_title(rc, ledger) if rc.title else rc.title)
+
+
+def _object_in(rc, ledger):
+    """所引实测的对象里被 primary_object 包含的那个标识(「列=值」串拆开后再配,拆法见 lock_scope.object_names,
+    r7-wlmatch 约定的接口)。只是写法不符时才归一:被包含的标识恰好一个;没有或有几个不同的(指向哪个说不准)返回空串。"""
+    from .lock_scope import object_names
+    names = {name for row in grounding.entries(_cited(rc), ledger) for name in object_names(row.objects)
+             if name and "=" not in name and name != rc.primary_object and grounding.mentions(rc.primary_object, name)}
+    return names.pop() if len(names) == 1 else ""
+
+
+def _unsettled_objects(candidate, retried):
+    """对象没落定的根因序号:证据门报了对象核对,或写作投影把提交里写了的对象清空了(所引记录未证实完整的对象名称)。"""
+    roots = candidate.root_causes
+    projected = retried.judgment.root_causes if isinstance(retried.judgment, StructuredJudgment) else ()
+    flagged = {i for i in range(len(roots))
+               if any(v.field == "root_causes[%d].primary_object" % i for v in retried.result.violations)}
+    cleared = {i for i in range(len(roots)) if len(projected) == len(roots)
+               and roots[i].primary_object and not projected[i].primary_object}
+    return flagged | cleared
+
+
+def _object_retry(ledger, candidate, retried, context, corrections):
+    """潜在根因的对象没落定时(见 _unsettled_objects),把这些根因的 primary_object 归一成所引实测里的标识,
+    再过一次证据门;归一不了返回 None。用交给证据门之前的根因(写作投影可能已把核对不了的对象清空)。"""
+    failed = _unsettled_objects(candidate, retried)
+    if not failed:
+        return None
+    roots = list(candidate.root_causes)
+    notes = list(corrections)
+    for i in sorted(failed):
+        name = _object_in(roots[i], ledger)
+        if not name:
+            return None
+        notes.append(_note("root_causes[%d].primary_object" % i, roots[i].primary_object, name,
+                           "按所引实测里的对象标识归一", _cited(roots[i])))
+        roots[i] = replace(roots[i], primary_object=name)
+    return prepare_submission(ledger, replace(candidate, root_causes=tuple(roots)), initial_corrections=tuple(notes),
+                              **context)
+
+
 def potential_fallback(ledger, submission, *, env_profile=None, catalog=None):
     """已确证根因过不了证据门时，改按潜在根因收口(v1.6.1)。
 
     白名单脚本取不到能把对象、时段与影响连起来的证据时，确证四条件凑不齐，但每个根因本身仍有本次实测支撑。
     此时保留按影响排序的前 3 个作潜在根因，连同挂在它们身上的处置重新过一遍证据门(对象、实测引用与处置规则照旧)；
     仍不过的返回 None，由调用方按「还不能确定根因」收口。
+
+    1.7.2 rc7:所引的全部编号(直接引用与确证条件)都保留为直接引用;标题用提交里的 title(见 _fallback_title),
+    不让素材拿台账摘要原文当标题;对象核对没过或被写作投影清空时,用所引实测里被 primary_object 包含的那个标识归一后再试一次
+    (白名单取数的对象是「列=值」串,判断里常写成「<库名> 库」「<应用名> 的事务会话」)。
     """
     j = submission.judgment if isinstance(submission, Submission) else submission
+    candidate = _as_potential(j, ledger)
+    if candidate is None:
+        return None
+    previous = submission.corrections if isinstance(submission, Submission) else ()
+    note = _note("status", "confirmed", "potential", "确证四条件未齐，按潜在根因收口")
+    context = dict(env_profile=env_profile, catalog=catalog)
+    retried = prepare_submission(ledger, candidate, initial_corrections=(*previous, note), **context)
+    again = _object_retry(ledger, candidate, retried, context, (*previous, note))
+    if again is not None and again.result.ok:
+        return again
+    return retried if retried.result.ok else None
+
+
+def _as_potential(j, ledger):
+    """已确证的判断改成潜在根因(按影响排序的前 3 个,处置只留挂在它们身上的);不是已确证的返回 None。"""
     if not isinstance(j, StructuredJudgment) or j.status != "confirmed":
         return None
-    roots = j.confirmed_root_causes()[:MAX_POTENTIAL_CAUSES]
+    roots = tuple(_fallback_root(rc, ledger) for rc in j.confirmed_root_causes()[:MAX_POTENTIAL_CAUSES])
     if not roots:
         return None
     kept = {r.id for r in roots}
     actions = tuple(a for a in j.actions if not a.root_cause_id or a.root_cause_id in kept)
-    candidate = replace(j, status="potential", root_causes=roots, root_cause=None, secondary_cause=None, actions=actions)
+    return replace(j, status="potential", root_causes=roots, root_cause=None, secondary_cause=None, actions=actions)
+
+
+PRECEDENT_WAIVER_NOTE = "修正机会用完仍未说清与这些先例的区别，按「与先例的关系尚未核清」写明后收口"
+
+
+def precedent_waiver(ledger, submission, *, env_profile=None, catalog=None):
+    """修正机会用完、只剩「请采用先例或说明区别」没过时(v1.7.3 rc5):不再把整份分析换成「还不能确定根因」。
+
+    先原样、再(已确证的)按潜在根因各试一次:确证条件已齐的不因先例没说清降级,处置优先级照旧;
+    退回项全是先例没采用(gate4.precedent_not_adopted)时,把这几条先例
+    记成「关系尚未核清」(KbAdoption.unresolved_precedent_ids)再过一次证据门,其余规则(实测引用、处置、禁忌)照旧核对。
+    写作素材里写明与这几条先例的异同尚未核实。都不过返回 None(调用方按「还不能确定根因」收口)。"""
+    j = submission.judgment if isinstance(submission, Submission) else submission
+    if not isinstance(j, StructuredJudgment) or j.status not in ROOTED_STATUSES:
+        return None
     previous = submission.corrections if isinstance(submission, Submission) else ()
-    note = _note("status", "confirmed", "potential", "确证四条件未齐，按潜在根因收口")
-    retried = prepare_submission(ledger, candidate, env_profile=env_profile, catalog=catalog,
-                                 initial_corrections=(*previous, note))
-    return retried if retried.result.ok else None
+    context = dict(env_profile=env_profile, catalog=catalog)
+    potential = _as_potential(j, ledger)
+    tries = [(j, tuple(previous))]
+    if potential is not None:
+        tries.append((potential, (*previous, _note("status", "confirmed", "potential", "与先例的关系尚未核清，按潜在根因收口"))))
+    for candidate, notes in tries:
+        first = prepare_submission(ledger, candidate, initial_corrections=notes, **context)
+        if first.result.ok:
+            return first
+        pids = kb_policy.pending_precedents(first.result.violations)
+        if not pids or any(v.rule != kb_policy.NOT_ADOPTED_RULE for v in first.result.violations):
+            continue
+        waived = prepare_submission(ledger, candidate, waived_precedents=pids, **context, initial_corrections=(
+            *notes, _note("kb_adoption.unresolved_precedent_ids", "", "、".join(pids), PRECEDENT_WAIVER_NOTE)))
+        if waived.result.ok:
+            return waived
+    return None
+
+
+DEFECT_CLOSE_NOTE = "已知缺陷归因的证据未齐，已去掉缺陷归因后收口：%s。"
+
+
+@dataclass(frozen=True)
+class DefectCloseOut:
+    """修正机会用完 / 时间不够时的收口回调(v1.7.3,诊断脚本 _close_out 调它、读 close_note)。
+
+    退回项里有已知缺陷归因(gate4.defect_*)的:去掉缺陷归因(defect_claim.strip)再过一次证据门,过了按一般原因收口;
+    仍不过的,已确证根因再按潜在根因收口(potential_fallback),都不过返回 None(调用方按「还不能确定根因」收口)。
+    没有缺陷退回项时与 potential_fallback 相同。"""
+    ledger: EvidenceLedger
+    submission: Submission
+    env_profile: object = None
+    catalog: Optional[Catalog] = None
+
+    @property
+    def stripping(self) -> bool:
+        return defect_claim.has_defect_violation(self.submission.result.violations)
+
+    @property
+    def close_note(self) -> str:
+        return DEFECT_CLOSE_NOTE if self.stripping else ""
+
+    def __call__(self):
+        """先去掉没证据的缺陷归因(有的话),再按潜在根因收口;仍不过、只差先例没说清时按「关系尚未核清」收口(v1.7.3 rc5)。"""
+        context = dict(env_profile=self.env_profile, catalog=self.catalog)
+        j = self.submission.judgment
+        base = self.submission
+        if self.stripping and isinstance(j, StructuredJudgment):
+            note = _note("kb_adoption.defect_verdict", j.kb_adoption.defect_verdict, "", "已知缺陷归因的证据未齐，去掉缺陷归因")
+            base = prepare_submission(self.ledger, defect_claim.strip(j),
+                                      initial_corrections=(*self.submission.corrections, note), **context)
+            if base.result.ok:
+                return base
+        return (potential_fallback(self.ledger, base, **context)
+                or precedent_waiver(self.ledger, base, **context))
 
 
 DROPPED_PARAMETER = ("调参建议的正文里没有可采用的做法：参数名要出现在所挂根因的实测里，写出的取值要能在所引实测"

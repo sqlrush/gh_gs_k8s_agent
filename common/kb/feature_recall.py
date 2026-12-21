@@ -41,6 +41,9 @@ class PathRef:
     action: str
     cases: Tuple[str, ...]
     sources: Tuple[str, ...]
+    # 走到已知缺陷的路径(根因 -identified_as-> 缺陷):命中缺陷、版本适用性、规避措施、修复版本,
+    # 形状见 defect_path.DefectFinding.to_dict();普通 现象→根因→处置 路径为空
+    defect: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def support(self) -> int:

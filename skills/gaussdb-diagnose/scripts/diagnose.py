@@ -4,12 +4,14 @@
 只读。核心约束:
   - 响应纪律: 以台账 started_at 为起点, 到本类截止线(分析类 150s, 首轮多线索的复合题自动延长到 260s / 搜索类 45s)仍未确证时先按潜在根因收口, 不成立再按 D3 模板收敛;
   - 五道硬门: render 强制过 common.evidence.gate.validate(), 失败最多退回 2 次(exit 2), 第 3 次走 D3 降级模板;
+    离本轮收尾不到 30 秒(截止线短的按五分之一)时不再退回、当场收口(先按潜在根因, v1.7.2 rc9);
   - 应急模式: 一次并发完成先留证(<state_dir>/incidents/)与止血三查(阻塞链/Top SQL/近期 DDL);
   - 零连库回放: trace 仅读本地 ConclusionPack, 不触发任何数据库访问。
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -43,7 +45,6 @@ from common.evidence import (  # noqa: E402
     load_ledger,
     merge_branch_results,
     needs_peer_review,
-    potential_fallback,
     prepare_submission,
     render_deadline_s,
     render_degraded_inconclusive,
@@ -55,26 +56,34 @@ from common.evidence import (  # noqa: E402
 )
 from common.grmp.safe_call import SafeResult, format_unavailable, safe_run  # noqa: E402
 from common.evidence.corrections import Correction  # noqa: E402
-from common.evidence.gate import mechanism_only_hint  # noqa: E402
+from common.evidence.submission import DefectCloseOut  # noqa: E402
+from common.evidence.gate import (  # noqa: E402
+    excerpt_items, gap_hint_lines, mechanism_only_hint, proof_gap, proof_hint_lines, ready_proof,
+)
 from common.evidence import renderer  # noqa: E402
 from common.evidence import skillrec  # noqa: E402
 from common.evidence.public_answer import render_public_answer  # noqa: E402
+from common.wl import missing_hold  # noqa: E402
+from common.evidence import magnitude_hint, plan_gap, sqltune_gap  # noqa: E402
+from common.evidence import upgrade_hold  # noqa: E402
 from common.kb import catalog as kbcatalog  # noqa: E402
 from common.kb import config as kbconfig  # noqa: E402
 from common.memory import store as mem_store  # noqa: E402
 from common.triage.candidates import action_candidates, candidate_causes, fact_question  # noqa: E402
 from common.triage.assessment import relative_window  # noqa: E402
-from common.triage.reltime import absolute_times  # noqa: E402
+from common.triage.reltime import absolute_times, future_begin, window_drift  # noqa: E402
 from common import emergency as gemergency  # noqa: E402
 from common import dbclock  # noqa: E402
 from common.triage import compare as tcompare  # noqa: E402
 from common.triage import emergency_hot  # noqa: E402
+from common.triage import nextrec as tnextrec  # noqa: E402
 from common.triage import vacuum_root as tvacuum  # noqa: E402
 from common.triage import detail as tdetail  # noqa: E402
 from common.triage import pack as tpack  # noqa: E402
 from common.triage import summary as tsummary  # noqa: E402
 from common.triage import pending as tpending  # noqa: E402
 from common.triage import runtime_plan as truntime  # noqa: E402
+from common.triage import kb_requery  # noqa: E402
 from common.triage import waiter_digest  # noqa: E402
 
 
@@ -142,6 +151,34 @@ def _load_kb_catalog(kb_arg: Optional[str]) -> Optional[kbcatalog.Catalog]:
         return None
 
 
+def _db_clock_now(profile: Any):
+    """库此刻的钟点(登录建档时测得的偏移推算,不连库);档案里没有偏移时 None(不拿本机时间冒充库时刻)。"""
+    if profile is None:
+        return None
+    try:
+        at, basis = dbclock.db_now(profile)
+    except (TypeError, ValueError, OverflowError):   # 档案里的偏移形状不对:当作取不到,不拦
+        return None
+    return at if basis == dbclock.LABEL_DB else None
+
+
+def _window_on_db_clock(args: argparse.Namespace, profile: Any, db_timezone: str) -> bool:
+    """所给时段按库钟核对(1.7.2 rc7,模型常拿容器的 date 换算时段):起点晚于库此刻时报错、返回 False;
+    问题原文能换算出时段、而所给时段与它差得多时只提醒。库此刻取不到(档案里没有测得的偏移)时两条都不做。"""
+    db_now = _db_clock_now(profile)
+    if db_now is None or not (args.begin_time or args.end_time):
+        return True
+    future = future_begin(args.begin_time or "", db_now)
+    if future:
+        print("error: %s" % future, file=sys.stderr)
+        return False
+    drift = window_drift(args.begin_time or "", args.end_time or "", relative_window(args.query or "", db_timezone),
+                         db_now)
+    if drift:
+        print("warn: %s" % drift, file=sys.stderr)
+    return True
+
+
 def _cmd_triage(args: argparse.Namespace) -> int:
     try:
         runner, inst_key, profile = _resolve_runner_and_key(args.conn, timeout=args.timeout)
@@ -155,6 +192,8 @@ def _cmd_triage(args: argparse.Namespace) -> int:
         args.begin_time, args.end_time = absolute_times(args.begin_time or "", args.end_time or "", db_timezone)
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
+        return 2
+    if not _window_on_db_clock(args, profile, db_timezone):
         return 2
     if not (args.begin_time or args.end_time or args.begin_snap is not None or args.end_snap is not None):
         args.begin_time, args.end_time = relative_window(args.query or "", db_timezone)
@@ -187,6 +226,12 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     ledger_path = save_ledger(ledger).resolve()
     stdout, submission = tsummary.triage_stdout_parts(
         pack, str(ledger_path), session_handle=handle, script_path=os.path.abspath(__file__))
+    # 白名单检索提示(v1.7.2):一句短话,放在提交块之前,不计入首诊输出的字节上限(摘要与提交块一字不动);
+    # 只在证据不足、且没有核实候选(摘要里没有「已核实证据组」)时给
+    hint = wl_search_hint(pack.stop_decision.code, args.query or "", str(ledger_path),
+                          verified=bool(pack.candidate_causes))
+    # 参数变化没取数、问题拿平时作对照时点名补取(v1.7.3 rc8,common/triage/nextrec.py):同样不计入字节上限
+    hint += tnextrec.guc_tail(pack, "python3 " + os.path.abspath(__file__), handle, str(ledger_path))
     if args.format == "json":
         print(json.dumps({
             "ledger_file": str(ledger_path),
@@ -194,13 +239,15 @@ def _cmd_triage(args: argparse.Namespace) -> int:
             "judgment_template": tsummary.build_judgment_template(pack),
         }, ensure_ascii=False, indent=2))
     else:
-        print(stdout, end="")
+        print(with_wl_hint(stdout, submission, hint), end="")
     call = os.environ.get("GSDB_RENDER_CALL")
     if call:
         clock = {"call": call, "ledger_id": ledger.ledger_id, "deadline_ms": _deadline_ms(ledger, render_deadline_s(ledger)),
                  "require_submission": not fact_question(args.query or "") and pack.stop_decision.code != "STOP_HEALTH_NO_DRILLDOWN",
                  "ledger_file": str(ledger_path), "compound": bool(ledger.compound_leads),
                  "session": gsession.current_handle() or "",
+                 # 实例指纹(实例 + 诊断库的键名取哈希,不带地址):一题问到几个实例时,插件按它分清是不是同一实例重跑的首诊
+                 "instance": hashlib.sha256(str(inst_key).encode()).hexdigest(),
                  # 首诊回包末尾那段提交块的原文(逐字相同),插件把它附在「还没通过证据门」的提醒里
                  "submission": submission}
         # 单一已确证原因、无需分支和知识库取舍时，可把首诊自己的模板原样交给证据门。
@@ -210,6 +257,45 @@ def _cmd_triage(args: argparse.Namespace) -> int:
             clock["direct_judgment"] = tsummary.build_judgment_template(pack)
         print("GSDB_TRIAGE_CLOCK " + json.dumps(clock, separators=(",", ":")), flush=True)
     return 0
+
+
+# 首诊没有直接解释所报现象时的白名单检索提示(v1.7.2,rc5 R8)。1.7.2 rc7 改成不带整条命令的一句短话(不超过
+# WL_HINT_MAX_BYTES 字节),也不计入首诊输出的字节上限:原先连同整条命令约 470 字节,首诊摘要大多已用满上限,
+# 放得下才给的写法让它几乎不出现。台账路径就在提示上面一行(「台账文件：…」),检索后怎么做看检索输出的「下一步」。
+# 首诊的字节上限(summary.stdout_budget)是给模型看的摘要预算(v1.6.0「≤2 KB 摘要、明细落盘」),下游插件不按它截断
+# 工具输出(多候选时上限本就放宽到 MAX_MULTI_BYTES);提示单独受 WL_HINT_MAX_BYTES 约束,摘要与提交块仍守上限
+# 措辞与 AGENTS.md「何时用」、白名单 SKILL.md 一致:能写出要读的视图就带草稿,写不出才只给现象原文作 --need
+WL_SEARCH_HINT = "白名单：所报现象还没解释时检索一次（search --ledger 上面的台账；能写出视图就带草稿，写不出才用现象原文作 --need）"
+WL_HINT_MAX_BYTES = 160
+# 只在首诊证据不足、且候选里没有一条带实测支撑的方向时给(1.7.2 rc7 收窄)。去掉字节预算的限制后,原来的条件
+# (停止码不是已解释 / 库正常 / 体检收敛)把 CONTINUE(首诊已有核实候选、正在派分支)也算作没解释:技能已经找到
+# 方向的普通诊断也会被引去执行白名单条目或提交申请,违背「技能能解决的在技能里解决」。只说现象、技能取不到数据的
+# 首诊(证据不足、没有核实候选)照样给
+WL_HINT_STOP = "STOP_EVIDENCE_INSUFFICIENT"
+
+
+def wl_search_hint(stop_code: str, query: str, ledger_path: str, env: Optional[Mapping[str, str]] = None, *,
+                   verified: bool = False) -> str:
+    """首诊证据不足(WL_HINT_STOP)、候选里没有一条带实测支撑的方向(verified 为假:首诊没列出已核实证据组)、
+    不是事实问答、本环境允许白名单检索时给一行提示;否则空串。"""
+    if stop_code != WL_HINT_STOP or verified or fact_question(query or "") or not ledger_path:
+        return ""
+    try:
+        from common.wl import settings as wl_settings
+        if not wl_settings.load(env).allowed("search"):
+            return ""
+    except Exception:  # noqa: BLE001 —— 开关模块读不了时不给提示,首诊照常
+        return ""
+    return WL_SEARCH_HINT + "\n"
+
+
+def with_wl_hint(stdout: str, submission: str, hint: str) -> str:
+    """提示放在末尾提交块之前(提交块仍是最后一段、逐字不变);没有提示时原样返回。"""
+    if not hint:
+        return stdout
+    if submission and stdout.endswith(submission):
+        return stdout[:len(stdout) - len(submission)] + hint + submission
+    return stdout + ("" if stdout.endswith("\n") else "\n") + hint
 
 
 def _record_runtime_plan(args) -> int:
@@ -443,18 +529,30 @@ def _cmd_render(args: argparse.Namespace) -> int:
     judgment, res = submission.judgment, submission.result
 
     if res.ok:
-        past_deadline = is_past_render_deadline(ledger, deadline_s=float(args.deadline))
+        past_deadline = _past_deadline(ledger, args.deadline)
+        # 潜在根因的「还差什么」点名了检索已确认读不到、还没申请的数据:先提醒申请一次(不出素材、不计修正次数)
+        held = "" if past_deadline else missing_hold.hold(args.ledger, ledger, judgment)
+        # 放行的是潜在根因、台账里却有现成确证组合:先提示升级一次(不出素材、不计修正次数);剩的不够再交一次时不拦
+        if not held and not past_deadline and _seconds_left(ledger, args.deadline) >= _retry_window_s(ledger, args.deadline):
+            held = upgrade_hold.hold(args.ledger, ledger, judgment)
+        if held:
+            print(held, end="")
+            return 3
         if (not args.peer_reviewed) and (not past_deadline) and needs_peer_review(judgment, force=args.peer_review):
             checklist = build_critic_checklist(ledger, judgment, force=args.peer_review)
             print(checklist.render_markdown(), file=sys.stderr, end="")
             return 3
         return _emit_writing(ledger, submission, cat)
 
-    fallback = lambda: potential_fallback(ledger, submission, env_profile=profile, catalog=cat)  # noqa: E731
+    # 收口回调:已知缺陷归因证据未齐时先去掉归因再核对(v1.7.3),其余同 potential_fallback
+    fallback = DefectCloseOut(ledger, submission, env_profile=profile, catalog=cat)
     if ledger.is_inspect:     # 巡检档:修正机会用完 / 采集时间已到时先按台账预填的提交块收尾,诊断档不经过
         from common.inspect import close_out as inspect_close
         fallback = inspect_close.chained(ledger, fallback, env_profile=profile, catalog=cat)
-    return _return_judgment(args, ledger, res.violations, fallback=fallback, catalog=cat)
+    return _return_judgment(args, ledger, res.violations, fallback=fallback, catalog=cat,
+                            cited=renderer.cited_ids(judgment), status=judgment.status,
+                            primary=renderer.primary_objects(judgment),
+                            hints=magnitude_hint.magnitude_hints(judgment, ledger))
 
 
 def _emit_writing(ledger, submission, cat):
@@ -478,8 +576,10 @@ def _print_render_receipt(prefix, conclusion, **data):
         print(prefix + json.dumps(receipt, ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
-def _degrade(ledger, violations, reason):
-    md = render_degraded_inconclusive(ledger, violations, reason=reason)
+def _degrade(ledger, violations, reason, cited=(), primary=()):
+    """按「还不能确定根因」收口。cited:最后一次提交所引的实测编号,降级输出附上其中前几条的摘要;
+    primary:最后一次提交的根因对象,这些对象的读数先当线索(v1.7.3 rc9)。"""
+    md = render_degraded_inconclusive(ledger, violations, reason=reason, cited=cited, primary=primary)
     pack = build_pack(ledger, md, degraded=True, degrade_reason=reason)
     save_pack(pack)
     mem_store.record_conclusion(ledger.instance_key, pack)
@@ -495,7 +595,48 @@ def _deadline_ms(ledger, limit):
     return int((started + min(float(limit), render_deadline_s(ledger))) * 1000)
 
 
-def _close_out(ledger, violations, reason, fallback, cat):
+# 退回后模型改一次、再提交一次至少要留的时间(v1.7.2 rc9):模型接口慢的时候这一来一回实测 10–35 秒。
+# 剩的不够时不再退回,由 _close_out 当场收口(已确证凑不齐四条件的按潜在根因),
+# 免得改好的判断赶在截止之后才到、被插件按截止时的「还不能确定根因」备选包收口,已取到的读数和处置全丢。
+# 截止线短的问题(搜索类 45 秒)按截止线的五分之一算,不让一次退回都给不出来。
+RETRY_MIN_WINDOW_S = 30.0
+RETRY_MIN_WINDOW_SHARE = 0.2
+TURN_UNTIL_ENV = "GSDB_RENDER_UNTIL_MS"   # 插件传来的本轮收尾时刻(毫秒,以提问时刻封顶,见 turn-closing.js turnCap)
+
+
+def _turn_until_s(ledger, limit) -> Optional[float]:
+    """插件传来的本轮收尾时刻(秒);没有或不是正整数毫秒时为 None。调用方 --deadline 只收紧、不放宽,顺延也不越过它。
+    单实例时它从提问时刻算,不晚于台账截止线;一题多实例时插件按复合档顺延,会晚于各份台账的单题截止线(v1.7.3 rc8)。"""
+    raw = os.environ.get(TURN_UNTIL_ENV, "").strip()
+    if not raw.isdigit():
+        return None
+    now = time.time()
+    started = min(now, ledger.started_at) if ledger.started_at > 0 else now
+    return min(int(raw) / 1000.0, started + float(limit))
+
+
+def _past_deadline(ledger, limit, now: Optional[float] = None) -> bool:
+    """是否已过截止:台账截止线与插件收尾时刻取晚的那个 —— 单实例照旧按台账(不比原先更早收口),
+    多实例顺延时按插件。过了插件时刻、还没到台账截止线时,剩余时间已是负数,照样当场收口,不会拖过插件时刻。"""
+    now = time.time() if now is None else now
+    ledger_at = _deadline_ms(ledger, limit) / 1000.0
+    until = _turn_until_s(ledger, limit)
+    return now >= (ledger_at if until is None else max(ledger_at, until))
+
+
+def _seconds_left(ledger, limit, now: Optional[float] = None) -> float:
+    """离本轮收尾还剩几秒:有插件收尾时刻时以它为准(单实例时它不晚于台账截止线,与原先取早的结果相同;
+    多实例顺延时晚于台账),没有时按台账截止线。"""
+    now = time.time() if now is None else now
+    until = _turn_until_s(ledger, limit)
+    return (_deadline_ms(ledger, limit) / 1000.0 if until is None else until) - now
+
+
+def _retry_window_s(ledger, limit) -> float:
+    return min(RETRY_MIN_WINDOW_S, RETRY_MIN_WINDOW_SHARE * min(float(limit), render_deadline_s(ledger)))
+
+
+def _close_out(ledger, violations, reason, fallback, cat, cited=(), primary=()):
     """最后一次机会:已确证根因凑不齐四条件但各有实测支撑时按潜在根因收口(v1.6.1),否则按「还不能确定根因」。"""
     accepted = fallback() if fallback else None
     if accepted is not None:
@@ -504,9 +645,28 @@ def _close_out(ledger, violations, reason, fallback, cat):
         print(note % reason, file=sys.stderr)
         # 用提交所绑定的那份台账渲染(退回计数加过一次后台账对象已换,渲染器会核对两者是同一份)
         return _emit_writing(accepted.ledger or ledger, accepted, cat)
-    return _degrade(ledger, violations, reason)
+    return _degrade(ledger, violations, reason, cited, primary)
 
 
+# 只剩一次修正机会时的说明(1.7.2 rc7):原先只写「还剩 1 次修正机会」,模型以为这次不过还能再改交 potential。
+# 收口的先后与 _close_out 一致:交的是已确证根因时先按潜在根因(potential_fallback)再核对一次,仍不过才按「还不能确定根因」
+LAST_RETRY_NOTE = ("下一次提交是最后一次：再不过就不再退回、直接收口 —— 交的是已确证根因时，先改按潜在根因（最多 3 个）"
+                   "再核对一次，过了按潜在根因收口，仍不过才收口为「还不能确定根因」。拿不到能把对象和症状连起来的实测时，"
+                   "这次就主动改交 status=potential：按可能性列 1–3 个潜在根因，每个点名对象、引本次实测编号，"
+                   "并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
+# 台账里有现成确证组合时最后一次的说明(v1.7.2 rc9):照组合按已确证提交,不再劝改交潜在根因(收口时 _close_out 照旧兜底)
+LAST_RETRY_PROOF_NOTE = ("下一次提交是最后一次：再不过就不再退回、直接收口。台账里已有按证据门核对过的现成确证组合（见下一段），"
+                         "这次照它按已确证提交，不要改交潜在根因；处置照常挂 root_cause_id。")
+# 还差一条、退回提示点名了下一步时最后一次的说明(v1.7.2 rc9):排在下一步之后,先照做取数、取到按已确证提交;
+# 改交潜在根因写成条件句(照做后仍取不到才改交),免得排在前面把模型劝去降级
+LAST_RETRY_GAP_NOTE = ("下一次提交是最后一次：再不过就不再退回、直接收口。先照上面的下一步把缺的那条读数取到，取到后按已确证提交；"
+                       "只有照做后仍取不到能把对象和症状连起来的实测时，才改交 status=potential：按可能性列 1–3 个潜在根因，"
+                       "每个点名对象、引本次实测编号，并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
+GAP_POTENTIAL_HINT = ("照上面的下一步仍取不到能确证的证据时，才改交 status=potential：按可能性列 1–3 个潜在根因，"
+                      "每个点名对象、引本次实测编号，并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
+POTENTIAL_HINT = ("白名单脚本取不到能确证的证据时，可改交 status=potential：按可能性列 1–3 个潜在根因，"
+                  "每个点名对象、引本次实测编号，并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
+UNSUPPORTED_OBJECT = "gate2.unsupported_object"      # 点名的对象所引实测没涉及(grounding_claims);潜在根因照改即可,不用换状态
 RETRY_TEMPLATE_HINT = "也可以直接照抄下面这份按本次台账现算的判断模板重新提交（编号照抄；有 db_mechanism 的可按实测改写）："
 
 
@@ -526,23 +686,49 @@ def _retry_template(args, ledger, roots, choices) -> List[str]:
     return [RETRY_TEMPLATE_HINT, *block.rstrip("\n").splitlines()]
 
 
-def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
-    if is_past_render_deadline(ledger, deadline_s=float(args.deadline)):
-        return _close_out(ledger, violations, "采集时间已到", fallback, catalog)
+def _potential_hint(ledger, violations, remaining: int, proven: bool = False, submitted: str = "",
+                    gap: bool = False) -> List[str]:
+    """退回提示里关于改交 potential 的那句。只剩一次机会时(巡检台账除外:它按预填的提交块收尾)写明下一次是最后一次、
+    不过就收口(有现成组合时改说照组合提交,v1.7.2 rc9);否则只在实测引用没过(gate2)、台账里没有现成确证组合(proven,见 gate.ready_proof)、
+    且不是「交了潜在根因、又因点名的对象没依据被退回」(submitted,v1.7.2 rc8:这时还提示改交 potential 会来回循环;
+    交了潜在根因、因别的 gate2 规则被退回时照旧提示,与之前一致)时提示可改交 potential。
+    退回提示点名了下一步(gap,v1.7.2 rc9)时这句排在下一步之后,写成「照做后仍取不到才改交」的条件句。"""
+    if remaining == 1 and not ledger.is_inspect:
+        return [LAST_RETRY_PROOF_NOTE if proven else LAST_RETRY_GAP_NOTE if gap else LAST_RETRY_NOTE]
+    looping = submitted == "potential" and any(v.rule == UNSUPPORTED_OBJECT for v in violations)
+    if any(v.rule.startswith("gate2.") for v in violations) and not proven and not looping:
+        return [GAP_POTENTIAL_HINT if gap else POTENTIAL_HINT]
+    return []
+
+
+def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None, cited=(), status="", primary=(),
+                     hints=()):
+    if _past_deadline(ledger, args.deadline):
+        return _close_out(ledger, violations, "采集时间已到", fallback, catalog, cited, primary)
+    if _seconds_left(ledger, args.deadline) < _retry_window_s(ledger, args.deadline):
+        return _close_out(ledger, violations, "剩下的时间不够再修正一次", fallback, catalog, cited, primary)
     attempts = MAX_RETRIES + 1
     bumped, _ = update_ledger(args.ledger, ledger, lambda current: with_retry_count(
         current, min(attempts, current.retry_count + 1)))
     if bumped.retry_count >= attempts:
-        return _close_out(bumped, violations, "已用完修正机会", fallback, catalog)
+        return _close_out(bumped, violations, "已用完修正机会", fallback, catalog, cited, primary)
     lines = ["证据门校验未通过（第 %d 次退回，还剩 %d 次修正机会）：" % (
         bumped.retry_count, attempts - bumped.retry_count)]
     for v in violations:
         lines.append("- [%s] %s: %s" % (v.rule, v.field, v.message))
     if mechanism_only_hint(violations):   # 只退回机制表述:写明处置可原样保留,免得把写对的处置一起丢掉
         lines.append(mechanism_only_hint(violations))
-    if any(v.rule.startswith("gate2.") for v in violations):
-        lines.append("白名单脚本取不到能确证的证据时，可改交 status=potential：按可能性列 1–3 个潜在根因，"
-                     "每个点名对象、引本次实测编号，并在 missing 写明还差什么证据；处置照常挂 root_cause_id。")
+    lines.extend(hints)               # 量级只引了文字状态行时点名同一次取数的计数读数(v1.7.3 rc9)
+    proof = ready_proof(bumped)       # 台账里有现成确证组合时照填(v1.7.2 rc7 分项读数,rc9 加上限用满)
+    gap = None if proof else proof_gap(bumped)     # 还差一条时点名下一步(v1.7.2 rc9)
+    if not proof and gap is None:   # 根因是语句时点名先跑调优;落在索引 / 约束状态上时点名先取现象语句的计划(v1.7.3 rc9)
+        left, window = _seconds_left(bumped, args.deadline), _retry_window_s(bumped, args.deadline)
+        gap = (sqltune_gap.gap(bumped, primary, left, window)
+               or plan_gap.gap(bumped, primary, cited, violations, left, window))
+    hint = _potential_hint(bumped, violations, attempts - bumped.retry_count, proven=bool(proof), submitted=status,
+                           gap=bool(gap))
+    # 有缺口时先给下一步、再给改交潜在根因的条件句;否则照旧先说明、再给现成组合(v1.7.2 rc9)
+    lines.extend([*gap_hint_lines(gap), *hint] if gap else [*hint, *proof_hint_lines(proof)])
     roots = candidate_causes(bumped.items, query_text=bumped.query_text, eval_window=bumped.eval_window,
                              topics=bumped.topics)
     choices = action_candidates(bumped)
@@ -552,9 +738,8 @@ def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
         for c in choices) or "当前没有可选处置，需要人工判断"))
     lines.extend(_retry_template(args, bumped, roots, choices))
     lines.append("按退回项核对适用规定和本次证据。再次提交时，可直接选上列编号。台账原文：")
-    for item in bumped.items:
-        if item.kind == "measured" and item.confirmed:
-            lines.append(f"[{item.id}] {item.summary[:210]}")
+    for item in excerpt_items(bumped.items, proof or gap):   # 现成组合 / 缺口用到的、白名单读数排在前面
+        lines.append(f"[{item.id}] {item.summary[:210]}")
         if sum(len(line) for line in lines) >= 1350:
             break
     repair = "\n".join(lines)
@@ -564,7 +749,7 @@ def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None):
         reason = "首诊采集时间已到"
         # 备选包只能是已核验的缺证结论(common/evidence/deferred.py 只发布 degraded+inconclusive);
         # 按潜在根因收口要模型在截止前重新提交,由 _close_out 处理。
-        md = render_degraded_inconclusive(bumped, violations, reason=reason)
+        md = render_degraded_inconclusive(bumped, violations, reason=reason, cited=cited, primary=primary)
         snapshot = build_pack(bumped, md, degraded=True, degrade_reason=reason)
         # 每个工具调用单独命名，避免同秒内的其他有效结论与备选包共用物理文件。
         from dataclasses import replace
@@ -652,12 +837,18 @@ def _cmd_record(args: argparse.Namespace) -> int:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     budget = _collection_budget(ledger, args.timeout if args.timeout is not None else skillrec.MAX_TIMEOUT_S + 10)
+    session = args.session or gsession.current_handle() or ""
+    # 新现象的下一步附可照抄的 record 命令(v1.7.3 rc8,common/triage/kb_requery.proc_command_lines)
+    enrich = kb_requery.record_hook(kbconfig.resolve_kb_dir(None), entry="python3 " + os.path.abspath(__file__),
+                                    ledger_path=str(args.ledger), session_handle=session,
+                                    available=tnextrec.available_skills)
     return skillrec.cli(
         args.skill_argv, ledger=ledger, ledger_ref=args.ledger, budget_s=budget,
         update=lambda fn: update_ledger(args.ledger, ledger, fn),
         skills_dir=pathlib.Path(os.path.abspath(__file__)).parents[2],
-        session=args.session or gsession.current_handle() or "",
-        dims=[d.strip() for d in args.dims.split(",") if d.strip()], script_path=os.path.abspath(__file__))
+        session=session,
+        dims=[d.strip() for d in args.dims.split(",") if d.strip()], script_path=os.path.abspath(__file__),
+        enrich=enrich)
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
@@ -730,6 +921,9 @@ def _cmd_emergency(args: argparse.Namespace) -> int:
         "recent_ddl_rows": list(results["ddl"].rows),
     }
     inc_path = _persist_incident(inst_key, incident_payload)
+    # 停在提交上等同步备的另一拨(v1.7.2,common/emergency.py commit_report):这一拨明显时才补取一次复制状态,
+    # 时限用快报剩下的时间;平时不多调用、不加行,最后一句照旧
+    commit = gemergency.commit_report(runner, snap, results["lockwait"], profile, timeout_s - (time.monotonic() - t0))
     elapsed = time.monotonic() - t0
 
     skipped = format_unavailable(list(results.values()))
@@ -738,6 +932,7 @@ def _cmd_emergency(args: argparse.Namespace) -> int:
         "- **留证文件**：`%s`（%s）" % (inc_path, ("保全活跃/等锁会话 %d 条" % len(snap.rows)) if snap.ok else "会话采样未取到"),
     ]
     lines.extend(gemergency.blocker_lines(results["lockwait"], snap))
+    lines.extend(commit.lines)
     lines.extend(gemergency.snapshot_lines(snap))
     # 此刻热点从会话采样里算;累计榜第一去掉事务控制后只作背景(v1.6.2,common/triage/emergency_hot.py)
     lines.extend(emergency_hot.hot_lines(snap.rows if snap.ok else (), results["topsql"].rows))
@@ -745,7 +940,7 @@ def _cmd_emergency(args: argparse.Namespace) -> int:
         lines.append("- **近 4h 近期 DDL**：命中 %d 条变更，请核对是否与止血对象重合" % len(results["ddl"].rows))
     if skipped:
         lines.append("- **单项降级**：%s" % "；".join(skipped[:2]))
-    lines.append("应急快查结束，按以上留证和止血条件直接答复。")
+    lines.append(commit.closing)
     print("\n".join(lines))
     return 0
 

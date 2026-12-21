@@ -1,6 +1,7 @@
 """「维度表 + 发现」形状的技能输出(health / memanalyze / wdr 共用)→ 台账条目的通用流程。
 
-每个维度:一句话概况一条(技能原话)、表格按各技能的 TableSpec 逐格转、表后附注一条(有的话)、发现逐条转。
+每个维度:一句话概况一条(技能原话)、表格按各技能的 TableSpec 逐格转、表后附注一条(有的话)、
+明细截断说明一条(维度带 cut 时,v1.7.1 rc6)、发现逐条转。
 技能各自只给四样:
 - spec_of(dim) → TableSpec(没登记的维度用 fallback_spec);
 - scope_of(dim) → 这个维度的时间口径;
@@ -12,8 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
-from .base import (RowScope, Scope, TableSpec, finding_item, footer_item, headline_item, is_blank, is_rollup, rows_of,
-                   table_items)
+from .base import (RowScope, Scope, TableSpec, cut_item, finding_item, footer_item, headline_item, is_blank, is_rollup,
+                   rows_of, table_items)
 
 FALLBACK_ROW_LIMIT = 10
 
@@ -42,7 +43,8 @@ def _dim_items(dim: Mapping[str, Any], rules: DimsRules) -> List[Dict[str, Any]]
     scope = rules.scope_of(dim)
     head, foot = headline_item(dim, scope, rules.source), footer_item(dim, scope, rules.source)
     table = table_items(dim, rules.spec_of(dim), scope, rules.source, rules.row_scope_of(dim))
-    return ([head] if head else []) + table + ([foot] if foot else [])
+    cut = cut_item(dim, scope, rules.source)
+    return ([head] if head else []) + table + ([foot] if foot else []) + ([cut] if cut else [])
 
 
 def _candidates(dim: Mapping[str, Any], rules: DimsRules) -> List[str]:

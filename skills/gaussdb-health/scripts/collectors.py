@@ -290,6 +290,7 @@ def collect_conn(runner, th: Thresholds, _top: int) -> DimResult:
                         f">{th.active_conc_pct:.0f}%", "pg_stat_activity active client SQL"))
     _thread_pool(runner, th, d, active)
     d.headline = f"共 {total}：active {active}、idle {idle}、IIT {iit}"
+    d.raw["iit"] = iit      # 事务中空闲总数:长事务明细只列了其中一部分时据此给截断说明(listcut.py)
     return d
 
 

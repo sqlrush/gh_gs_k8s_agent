@@ -42,6 +42,12 @@ class Parsed:
     explain_target: str = ""
     clauses: Tuple[Tuple[str, str], ...] = ()
     note: str = ""
+    # 主查询各输出项取自哪些原始列(v1.7.3 rc6):(输出列名, ((原始列, 包着它的函数), …), 是否原样取一列——只改名或转类型)。
+    # 「包着它的函数」为空表示这一列在表达式里直接出现(CASE、运算等);*、聚合、子查询、窗口函数的输出项不记
+    origins: Tuple[Tuple[str, Tuple[Tuple[str, Tuple[str, ...]], ...], bool], ...] = ()
+    # 只在函数调用里出现的列 → 包着它的函数(v1.7.3 rc6):f(c.oid, …) 里的 oid 要的是函数结果,不是这一列
+    wrapped: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+    single_row: bool = False              # 主查询没有 FROM、也不是合并查询:只出一行(v1.7.3 rc7)
 
     @property
     def whole_aggregate(self) -> bool:
@@ -156,13 +162,15 @@ def _skip_ctes(items: Sequence[st.Token]) -> Tuple[int, Tuple[str, ...]]:
 
 
 _MARKS = ("from", "where", "having", "limit", "offset", "fetch", "window")
+_COMPOUND_TAIL = ("limit", "offset", "fetch")     # 合并查询末尾管整个结果的子句
 
 
 def _clause_bounds(items: Sequence[st.Token], d: Sequence[int], start: int) -> Dict[str, Tuple[int, int]]:
-    """主查询(从 start 的 SELECT 起、同一深度)各子句的 [起, 止) 下标;关键字本身含在内。"""
+    """主查询(从 start 的 SELECT 起、同一深度)各子句的 [起, 止) 下标;关键字本身含在内。
+    UNION / INTERSECT / EXCEPT 之后只再认最末尾的 LIMIT / OFFSET / FETCH:它们管整个合并结果(v1.7.3 rc7)。"""
     base = d[start]
     marks: List[Tuple[str, int]] = [("select", start)]
-    end = len(items)
+    end, compound = len(items), False
     for j in range(start + 1, len(items)):
         tok = items[j]
         if d[j] < base:
@@ -171,13 +179,17 @@ def _clause_bounds(items: Sequence[st.Token], d: Sequence[int], start: int) -> D
         if d[j] != base or tok.kind != st.WORD:
             continue
         low = tok.text.lower()
+        if compound:
+            if low in _COMPOUND_TAIL:
+                marks.append((low, j))
+            continue
         if low in _MARKS and not (low == "from" and j > 0 and items[j - 1].is_word("distinct")):
             marks.append((low, j))
         elif low in ("group", "order") and j + 1 < len(items) and items[j + 1].is_word("by"):
             marks.append((low, j))
         elif low in ("union", "intersect", "except"):
             marks.append(("union", j))
-            break
+            compound = True
     out: Dict[str, Tuple[int, int]] = {}
     stops = [m[1] for m in marks[1:]] + [end]
     for (name, pos), stop in zip(marks, stops):
@@ -276,12 +288,84 @@ def _parse_explain(items: Sequence[st.Token], base: dict, funcs: Tuple[str, ...]
                   keywords=_keywords(["explain", "plan"], inner.sources), **base)
 
 
-def _item_refs(item: Sequence[st.Token]) -> List[str]:
+def _item_body(item: Sequence[st.Token]) -> List[st.Token]:
+    """输出项去掉别名后的表达式记号。"""
     toks = list(item)
     alias = sp._explicit_alias(toks)
     if alias is not None:
         toks = toks[:-2] if (len(toks) >= 2 and toks[-2].is_word("as")) else toks[:-1]
-    return sp.column_refs(toks)
+    return toks
+
+
+def _item_refs(item: Sequence[st.Token]) -> List[str]:
+    return sp.column_refs(_item_body(item))
+
+
+def _plain_column(item: Sequence[st.Token]) -> bool:
+    """输出项是不是原样取一列(a.b、a.b::text,可带别名)。"""
+    toks = sp._strip_casts(_item_body(item))
+    return bool(toks) and toks[0].kind in (st.WORD, st.QIDENT) and all(
+        t.kind in (st.WORD, st.QIDENT) or (t.kind == st.PUNCT and t.text == ".") for t in toks)
+
+
+def _calls(toks: Sequence[st.Token]) -> List[Tuple[str, int, int]]:
+    """记号里的函数调用(含嵌套的):(函数名小写短名, 名字起点, 右括号下标)。"""
+    out: List[Tuple[str, int, int]] = []
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok.kind not in (st.WORD, st.QIDENT):
+            i += 1
+            continue
+        name, nxt = sp.qualified(toks, i)
+        single_kw = nxt == i + 1 and tok.kind == st.WORD and tok.text.lower() in sp._NOT_FUNC_WORDS
+        if nxt < len(toks) and toks[nxt].kind == st.PUNCT and toks[nxt].text == "(" and not single_kw \
+                and not sp._alias_position(toks, i):
+            out.append((name.split(".")[-1].lower(), i, sp.matching(toks, nxt)))
+        i = nxt
+    return out
+
+
+Uses = Dict[str, Optional[Tuple[str, ...]]]       # 列 → None(直接出现过)或包着它的函数
+
+
+def _ref_uses(toks: Sequence[st.Token]) -> Uses:
+    """一段记号里每个列引用的用法:在函数调用外直接出现过的记 None,只在函数调用里出现的记包着它的函数。"""
+    calls = _calls(toks)
+    inner: Dict[str, Tuple[str, ...]] = {}
+    for fname, start, end in calls:
+        for ref in sp.column_refs(toks[start + 1:end]):
+            inner = {**inner, ref.lower(): tuple(dict.fromkeys(inner.get(ref.lower(), ()) + (fname,)))}
+    inside = {k for _f, start, end in calls for k in range(start, end + 1)}
+    bare = {r.lower() for r in sp.column_refs([t for k, t in enumerate(toks) if k not in inside])}
+    return {ref: (None if ref in bare else inner.get(ref, ())) for ref in list(bare) + list(inner)}
+
+
+def _merge_uses(parts: Sequence[Uses]) -> Uses:
+    out: Uses = {}
+    for part in parts:
+        for ref, funcs in part.items():
+            had = out.get(ref, ())
+            out = {**out, ref: None if (funcs is None or had is None) else tuple(dict.fromkeys(had + funcs))}
+    return out
+
+
+def _origin(item: Sequence[st.Token]) -> Optional[Tuple[str, Tuple[Tuple[str, Tuple[str, ...]], ...], bool]]:
+    """一个输出项 → (输出列名, ((原始列, 包着它的函数), …), 是否原样取一列);*、聚合、子查询、窗口函数、认不出列名的不记。"""
+    name, star = sp.item_name(item)
+    if star or name == UNNAMED or sp.has_aggregate(item) or any(t.is_word("select", "over") for t in item):
+        return None
+    refs = _uniq([r.lower() for r in _item_refs(item)])
+    uses = _ref_uses(_item_body(item))
+    pairs = tuple((r, uses.get(r) or ()) for r in refs)
+    return (name, pairs, len(refs) == 1 and _plain_column(item)) if refs else None
+
+
+def _wrapped(segments: Sequence[Sequence[st.Token]], refs: Sequence[str]) -> Tuple[Tuple[str, Tuple[str, ...]], ...]:
+    """refs 里只在函数调用里出现的列 → 包着它的函数。"""
+    uses = _merge_uses([_ref_uses(seg) for seg in segments])
+    return tuple((r.lower(), uses[r.lower()] or ()) for r in refs
+                 if r.lower() in uses and uses[r.lower()] is not None)
 
 
 def _span_tokens(items: Sequence[st.Token], bounds: Dict[str, Tuple[int, int]], name: str,
@@ -290,6 +374,42 @@ def _span_tokens(items: Sequence[st.Token], bounds: Dict[str, Tuple[int, int]], 
         return ()
     a, b = bounds[name]
     return tuple(items[a + skip:b])
+
+
+def select_outputs(sql: str) -> Tuple[Tuple[str, Tuple[str, ...]], ...]:
+    """主查询(UNION 取第一段)每个输出项:(列名, 表达式里引用的原始列,小写;含聚合、子查询里的)。
+    * 不算;不是查询或认不出结构时为空。同名的输出项合并。(v1.7.3 rc6,申请检查「判读规则逐列写到」用)"""
+    stmts = st.statements(st.tokenize(sql or ""))
+    if not stmts or stmts[0][0].kind != st.WORD or stmts[0][0].text.lower() not in ("select", "with"):
+        return ()
+    items = stmts[0]
+    start, _ctes = (0, ()) if items[0].is_word("select") else _skip_ctes(items)
+    if start < 0 or start >= len(items) or not items[start].is_word("select"):
+        return ()
+    found: Dict[str, Tuple[str, ...]] = {}
+    for it in _select_items(items, _clause_bounds(items, st.depths(items), start)["select"]):
+        name, star = sp.item_name(it)
+        if not star:
+            found = {**found, name: _uniq(list(found.get(name, ())) + [r.lower() for r in _item_refs(it)])}
+    return tuple(found.items())
+
+
+def select_calls(sql: str) -> Dict[str, Tuple[str, ...]]:
+    """主查询(UNION 取第一段)每个输出项里调用的函数短名(小写,含子查询里的):{列名: (函数, …)}。* 不算;
+    认不出结构时为空。(v1.7.3 rc7,申请检查「聚合算出的列写明怎么算」用)"""
+    stmts = st.statements(st.tokenize(sql or ""))
+    if not stmts or stmts[0][0].kind != st.WORD or stmts[0][0].text.lower() not in ("select", "with"):
+        return {}
+    items = stmts[0]
+    start, _ctes = (0, ()) if items[0].is_word("select") else _skip_ctes(items)
+    if start < 0 or start >= len(items) or not items[start].is_word("select"):
+        return {}
+    found: Dict[str, Tuple[str, ...]] = {}
+    for it in _select_items(items, _clause_bounds(items, st.depths(items), start)["select"]):
+        name, star = sp.item_name(it)
+        if not star:
+            found = {**found, name: _uniq(list(found.get(name, ())) + [n for n, _a, _b in _calls(list(it))])}
+    return found
 
 
 def _parse_query(items: Sequence[st.Token], kind: str, base: dict, funcs: Tuple[str, ...]) -> Parsed:
@@ -321,10 +441,12 @@ def _parse_query(items: Sequence[st.Token], kind: str, base: dict, funcs: Tuple[
         filters=_uniq([c for span in where_spans for c in sp.column_refs(span)]),
         param_filters=tuple(sorted(sp.param_filters(where_spans).items())),
         refs=_uniq(refs), functions=funcs,
-        limited="limit" in bounds or "fetch" in bounds,
+        limited="limit" in bounds or "fetch" in bounds, single_row="from" not in bounds and "union" not in bounds,
         aggregated="group" in bounds or any(sp.has_aggregate(it) for it in sel),
         grouped="group" in bounds, ordered="order" in bounds,
         joined=any(t.is_word("join") for t in from_span) or len(sp.split_top(from_span)) > 1,
         nested=bool(ctes) or any(t.is_word("select") for t in items[start + 1:]),
         keywords=_keywords(srcs, columns, funcs), clauses=clauses,
+        origins=tuple(o for o in (_origin(it) for it in sel) if o is not None),
+        wrapped=_wrapped([_item_body(it) for it in sel] + [main_where, tail], _uniq(refs)),
         note="" if ok else ("正文不完整" if not base["complete"] else "没认出输出列或数据来源"), **base)

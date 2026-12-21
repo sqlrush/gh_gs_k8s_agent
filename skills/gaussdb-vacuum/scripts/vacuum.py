@@ -69,6 +69,7 @@ import inflight  # noqa: E402
 import render  # noqa: E402
 import rules  # noqa: E402
 import table_freeze as table_freeze_mod  # noqa: E402
+import xidspan  # noqa: E402
 from rules import default_thresholds  # noqa: E402
 
 SKILL = "gaussdb-vacuum"
@@ -230,14 +231,16 @@ def collect(runner, limit: int, th) -> VacuumReport:
     freeze_findings = freeze_mod.judge(freeze_rows)
     if not tf_unrouted:
         freeze_findings = table_freeze_mod.enrich(freeze_findings, tf_rows, freeze_mod.metric_of)
+    xid_lag = _xid_lag(runner)
     return VacuumReport(tables=tables, settings=settings, workers=workers,
                         oldest_xmin=xmin, lazy_vacuum=rules.lazy_vacuum_holders(holders, th),
                         waiting_holders=waiting,
                         findings=(rules.judge_tables(raw, settings, xmin, th)
                                   + freeze_findings
-                                  + bloat_mod.judge(bloat_rows)),
+                                  + bloat_mod.judge(bloat_rows)
+                                  + xidspan.findings(xmin, xid_lag)),     # 事务号跨度越过 2^31(v1.7.3)
                         holder_note=holder_note, xmin_shown=max(int(limit), 1), holders_capped=capped,
-                        xid_lag=_xid_lag(runner),
+                        xid_lag=xid_lag,
                         freeze=freeze_rows, freeze_note=freeze_note,
                         table_freeze=tf_rows, table_freeze_note=tf_note, table_freeze_unrouted=tf_unrouted,
                         bloat=bloat_rows, bloat_note=bloat_note,
@@ -251,13 +254,17 @@ def collect(runner, limit: int, th) -> VacuumReport:
 # ---------------------------------------------------------------------------
 
 _RULE_MEANINGS = {
-    "R1": "autovacuum 没追上：死元组已过触发线，且这张表从未被 autovacuum "
-          "服务过，或距上次服务已经很久",
-    "R2": "autovacuum 在这张表上被关掉了（reloptions 里 "
-          "autovacuum_enabled=false），不管死元组堆多少都不会被处理",
-    "R3": "死元组比例高，且这张表大到值得管",
-    "R4": "有更老的事务/复制槽挡着回收，现在跑 VACUUM 也回收不掉",
+    "R1": "死元组已过触发线，且这张表从未被 autovacuum 服务过，或距上次服务已经很久",
+    "R2": "reloptions 里 autovacuum_enabled=false，不管死元组堆多少都不会被处理",
+    "R3": "死元组比例到了门槛，且这张表大到值得管",
+    "R4": "更老的事务/复制槽还在，现在跑 VACUUM 也回收不掉",
 }
+_BLOCKED = rules.RULE_NAMES["R4"]
+
+
+def _rule_names(codes) -> str:
+    """报告里只写规则名,不写 R1~R4 编号(编号只在内部判定用)。"""
+    return "、".join(rules.RULE_NAMES.get(c, c) for c in codes)
 
 # 逐表判定用得到的 GUC 之外，报告里还要单独摆出来的「关键 GUC」——
 # 名字来自 pg_settings 实测（见 SKILL.md）。有的名字在个别内核上可能不
@@ -311,7 +318,7 @@ def _cleaning_over_line(t: dict) -> bool:
 
 def _hits_cell(t: dict) -> str:
     if t["hits"]:
-        return "、".join(t["hits"]) + _running_display(t)
+        return _rule_names(t["hits"]) + _running_display(t)
     return "无（已超触发线，" + _running_display(t)[1:]
 
 
@@ -407,8 +414,8 @@ def _blocker_cut_notes(rep: VacuumReport, shown: list) -> list:
     out = []
     if len(shown) < len(rep.oldest_xmin):
         out.append("> 持有 xmin 的事务只列 xmin 最老的 %d 个（共 %d 个来源，--limit 调整）；"
-                   "上面的个数和 R4 判定按全部 %d 个算。两阶段事务、复制槽总是全部列出。\n"
-                   % (rep.xmin_shown, len(rep.oldest_xmin), len(rep.oldest_xmin)))
+                   "上面的个数和「%s」的判定按全部 %d 个算。两阶段事务、复制槽总是全部列出。\n"
+                   % (rep.xmin_shown, len(rep.oldest_xmin), _BLOCKED, len(rep.oldest_xmin)))
     if rep.holders_capped:
         out.append("> 持有 xmin 的事务取到了上限 %d 行，可能没取全，个数可能偏少。\n" % HOLDER_FETCH_CAP)
     return out
@@ -448,7 +455,7 @@ def _xmin_blockers_section(rep: VacuumReport) -> str:
         note.rstrip("\n") + ("\n" if note else ""),
         "发现 %d 个可能阻塞死元组回收的来源——只要它们存在，`VACUUM` 就"
         "无法回收这些快照仍可能用到的死元组，与本报告风险表里有没有表"
-        "命中 R4 无关：\n" % len(rep.oldest_xmin),
+        "命中「%s」无关：\n" % (len(rep.oldest_xmin), _BLOCKED),
     ] + _blocker_cut_notes(rep, shown)
     for x in shown:
         source = x.get("source", "?")
@@ -471,18 +478,26 @@ def _xmin_blockers_section(rep: VacuumReport) -> str:
             line += "（%s）" % render.truncate(str(detail), 240)
         if x.get("is_oldest"):
             line += " —— **持有当前最老的 xmin**"
+        if source == "replication_slot" and not is_null(detail):   # 差值对照 2^31 / 2^32(v1.7.3,xidspan.py)
+            span = xidspan.slot_note(identifier, detail, _next_xid(rep))
+            line += "\n  - " + span if span else ""
         lines.append(line)
     lines.append("")
     return "\n".join(lines) + lag
 
 
+def _next_xid(rep: VacuumReport):
+    """下一个事务号(取第一个节点的读数;没取到为 None)。"""
+    return next((b for r in rep.xid_lag or [] if (b := as_float(r.get("next_xid")))), None)
+
+
 def _xid_lag_line(rep: VacuumReport) -> str:
-    """最老 xmin 落后下一个事务号多少:给「xmin 推不动」一个量。"""
+    """最老 xmin 落后下一个事务号多少:给「xmin 推不动」一个量;超过 2^31 / 2^32 时直接写出对照(v1.7.3)。"""
     out = []
     for r in rep.xid_lag or []:
         a, b = as_float(r.get("oldest_xmin")), as_float(r.get("next_xid"))
         if a and b and b >= a:
-            out.append("%s 落后 %s 个" % (r.get("node") or "本节点", "{:,}".format(int(b - a))))
+            out.append("%s 落后 %s 个%s" % (r.get("node") or "本节点", "{:,}".format(int(b - a)), xidspan.lag_note(a, b)))
     if not out:
         return ""
     return "\n最老 xmin 落后下一个事务号:%s(几百、几千是正常并发;持续涨到几十万以上,说明有事务长时间不结束)。\n" % "；".join(out)
@@ -524,6 +539,11 @@ def _freeze_section(rep: VacuumReport) -> str:
             % head + render.table(["库", "水位", "max_age", "占比"], rows))
 
 
+# 有回收阻塞源时膨胀一节补一句(v1.7.2 rc9):先处理阻塞源、等下一轮清理,不拿 VACUUM FULL 当这时的处置
+BLOAT_BLOCKED = ("> 现在有回收阻塞源（见「回收阻塞源」一节）：先处理它、等下一轮清理把死元组清掉再看膨胀，"
+                 "这时不要做 `VACUUM FULL` —— 阻塞源还在时它同样清不掉这些死元组，还要锁表。\n")
+
+
 def _bloat_section(rep: VacuumReport) -> str:
     """膨胀估算。**估不出来的那些也要列出来并说明原因** —— 不列等于让人
     以为所有表都估过了,而恰恰是统计陈旧的那几张表最可能真的在膨胀。
@@ -547,7 +567,7 @@ def _bloat_section(rep: VacuumReport) -> str:
            "推算应占空间，误差来自 fillfactor、已删列、TOAST 外联。\n"
            "> 和死元组比例是**两件事**：死元组高 → `VACUUM` 能回收；"
            "死元组低而这里高 → 空间已经膨出去了，`VACUUM` 不还盘，"
-           "要 `VACUUM FULL` 或重建（**都锁表**，须安排窗口）。\n\n")
+           "要 `VACUUM FULL` 或重建（**都锁表**，须安排窗口）。\n" + (BLOAT_BLOCKED if rep.oldest_xmin else "") + "\n")
     if sized:
         rows = [[e.name, _mb(e.real_bytes), _mb(e.expect_bytes or 0), "%.0f%%" % e.pct]
                 for e in sized[:10]]
@@ -603,6 +623,14 @@ def _freeze_pointer(rep: VacuumReport) -> str:
             % (due, freeze_mod.FREEZE_PCT_WARN))
 
 
+# R4 命中时紧跟的两点(v1.7.2 rc9):曾有回答写成「事务断开后，正在跑的 autovacuum 就能继续回收」(说反了),
+# 或照膨胀一节去评估 VACUUM FULL;另把根治写成一套(持有方及时提交、空闲事务超时、最老事务告警)
+R4_FOLLOWUP = ("> 不要用 `VACUUM FULL` 代替：挡住回收的事务还在时它同样清不掉这些死元组，还要锁表。"
+               "挡住回收的事务结束后，正在跑的这一轮清理也清不掉（能回收到哪儿在这一轮开始时就定下了），"
+               "要等下一轮清理（autovacuum 下一轮或之后手工 VACUUM）才见效，复查放在下一轮之后。"
+               "根治：持有方在业务完成时及时提交或开自动提交，由 DBA 评估设空闲事务超时，巡检加最老事务时长的告警。\n\n")
+
+
 def _manual_cleanup_section(rep: VacuumReport) -> str:
     """逐表列出命中了哪几条规则及各自含义。
 
@@ -617,20 +645,19 @@ def _manual_cleanup_section(rep: VacuumReport) -> str:
                      "**不能据此说业务库没有需要手工介入的表**。\n")
         return "".join(lines)
     if not risk:
-        lines.append("没有表命中死元组规则（R1–R4）—— 不需要为死元组手工 VACUUM。")
+        lines.append("没有表命中死元组规则 —— 不需要为死元组手工 VACUUM。")
         lines.append(_freeze_pointer(rep) or "当前没有需要手工介入的表。\n")
         return "".join(lines)
     if any("R4" in t["hits"] for t in risk):
         lines.append(
-            "> **命中 R4 的表：其死元组回收被更老的事务/复制槽挡住 —— "
-            "先处理该事务，现在跑 VACUUM 不会有效果，再看其余规则。**\n\n")
+            "> **命中「%s」的表：其死元组回收被更老的事务/复制槽挡住 —— "
+            "先处理该事务，现在跑 VACUUM 不会有效果，再看其余规则。**\n" % _BLOCKED)
+        lines.append(R4_FOLLOWUP)
     for t in risk:
         name = "%s.%s" % (t.get("schema"), t.get("table"))
-        codes = t["hits"]
-        detail = "；".join("%s：%s" % (c, _RULE_MEANINGS.get(c, c))
-                           for c in codes)
-        lines.append("- **%s** 命中 %s —— %s\n" % (name, "、".join(codes),
-                                                    detail))
+        detail = "、".join("「%s」（%s）" % (rules.RULE_NAMES.get(c, c), _RULE_MEANINGS.get(c, ""))
+                          for c in t["hits"])
+        lines.append("- **%s** 命中%s\n" % (name, detail))
     pointer = _freeze_pointer(rep)
     return "".join(lines) + ("\n" + pointer if pointer else "")
 

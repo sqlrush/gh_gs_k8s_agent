@@ -10,12 +10,14 @@ from ..env_profile.expectations import timeout_setting
 from ..kb.text import normalize
 from ..timeline import parse_ts
 from ..triage.candidates import historical_question, lock_question_text
-from . import action_policy, config_cause, paramchange
+from ..triage import idle_txn
+from ..triage.time_model import TIMEOUT_METRICS
+from . import action_policy, condition_rows, config_cause, paramchange, period_match, readings, saturation
 from .claim_support import SQL_ID_NAME as _SQL_ID_NAME, pair_modes as _pair_modes, sql_id_named as _sql_id_named
 from .ledger import EvidenceItem, EvidenceLedger
 from .lock_scope import (
     QUALIFIED_TABLE as _TABLE, ROW_LOCK as _ROW_LOCK, TABLE_LOCK as _TABLE_LOCK, TYPED_ID as _TYPED_ID,
-    identities_from_text as _identities_from_text, object_identities as _identities,
+    identities_from_text as _identities_from_text, object_identities as _identities, object_names,
     session_targets as _session_targets, supports_lock_claim, supports_row_lock_claim, unsupported_table_lock_count,
     waiter_review_rows,
 )
@@ -26,7 +28,7 @@ _NUM = r'\d+(?:,\d{3})*(?:\.\d+)?'
 _AMOUNT = re.compile(r'(?<![a-z0-9_.])(' + _NUM + r')\s*(毫秒/秒|ms/s(?![a-z])|毫秒|分钟|小时|秒|ms\b|s(?![a-z])|%|个|条|行|次|页|字节|[kmgt]?b(?![a-z]))', re.I | re.ASCII)
 _NUMBER = re.compile(r'(?<![a-z0-9_])' + _NUM + r'(?![a-z0-9_])', re.I)
 _REFERENCE = re.compile(r'(?<![a-zA-Z0-9_])E[1-9]\d*(?![a-zA-Z0-9_])')
-_KB_CODE = re.compile(r'(?<![a-z0-9_])(?:GS-[A-Z]+-\d+|S[1-4]-\d{8}(?:-[\w-]+)?|P[012])', re.ASCII)
+_KB_CODE = re.compile(r'(?<![a-z0-9_])(?:GS-[A-Z]+-\d+|S[1-4]-\d{8}(?:-[\w-]+)?|KD-\d{4}|P[012])', re.ASCII)
 _DURATION = {"毫秒": 1, "ms": 1, "秒": 1000, "s": 1000, "分钟": 60000, "小时": 3600000}
 _SIZE = {"字节": 1, "b": 1, "kb": 1024, "mb": 1024**2, "gb": 1024**3, "tb": 1024**4}
 _LOCK = re.compile(r'阻塞|持锁|等锁|锁等待|排队|挡住|lock|block|waiter', re.I)
@@ -84,6 +86,8 @@ def prose_errors(judgment, ledger):
         claims = re.sub(r"(?:无法|不能|无需|不再)(?:推测|猜测|判断)(?:根因|原因)?", "", text)
         if potential and field.startswith(("root_causes", "root_cause")):
             claims = ""
+        if field == "kb_adoption.defect_verdict":
+            claims = ""   # 「疑似 KD-xxx」是已知缺陷归因的规定写法,由 defect_claim 按版本与鉴别读数核对(v1.7.3)
         if _SPECULATION.search(claims):
             yield field, "gate1.no_candidate_list", "描述含有未确证原因，请只保留已核实的事实"
         if _PLACEHOLDER.search(text) or _EMPTY_DETAIL.fullmatch(text.strip()):
@@ -95,8 +99,8 @@ def prose_errors(judgment, ledger):
 
 
 def recorded_summary(item):
-    """同一数值字段统一用于核验与写作，兼容旧台账中的建档连接措辞。"""
-    if (item.source == "env.profile" and item.metric in ("lockwait_timeout_seconds", "statement_timeout_seconds")
+    """同一数值字段统一用于核验与写作，兼容旧台账中的建档连接措辞。超时配置几项见 time_model.TIMEOUT_METRICS(v1.7.2 rc9)。"""
+    if (item.source == "env.profile" and item.metric in TIMEOUT_METRICS
             and isinstance(item.value, (int, float))):
         return timeout_setting(item.metric.removesuffix("_seconds"), item.value,
                               connection=item.summary.startswith("当前连接配置"))
@@ -164,12 +168,49 @@ def duration_basis(action, ledger):
     return ""
 
 
-def _anchors(root):
-    text = root.primary_object or root.title
-    explicit = identifiers(text)
+# 对象前后的类别词(v1.7.2 rc7):「<库名> 库」「库 <库名>」「<应用名> 应用」里起区分作用的是名字本身。
+OBJECT_KIND_WORDS = ("数据库", "库", "模式", "表空间", "表", "视图", "物化视图", "索引", "序列", "函数", "存储过程",
+                     "应用", "应用程序", "实例", "账号", "账户", "用户", "角色", "会话", "进程", "连接", "复制槽", "节点")
+_KIND_WORD = "|".join(sorted((re.escape(w) for w in OBJECT_KIND_WORDS), key=len, reverse=True))
+_KIND_AROUND = re.compile(r"^\s*(?:" + _KIND_WORD + r")?\s*[`「'\"]?(.*?)[`」'\"]?\s*(?:" + _KIND_WORD + r")?\s*$")
+ANCHOR_MIN_CHARS = 2              # 去掉类别词后短于这个就不用(不放宽成任意匹配)
+_BARE_ANCHOR = re.compile(r"[a-z0-9_$][a-z0-9_$.\-]*", re.I)
+
+
+def _bare_anchor(part):
+    """去掉前后类别词与引号后的名字;剩下的不是一个标识符形状的名字(空、过短、带空白或中文)时返回空串。"""
+    bare = _KIND_AROUND.match(part)[1].strip()
+    if bare == part or len(bare) < ANCHOR_MIN_CHARS or not _BARE_ANCHOR.fullmatch(bare):
+        return ""
+    return bare
+
+
+def anchor_names(text):
+    """根因所指对象 → 比对用的锚点(元组)。有 pid / sql_id / 模式.表 这类明确标识时只用它们;
+    否则按「/、，,|」分段,每段原样一个,去掉前后类别词后是标识符形状的名字时再加一个(「<库名> 库」→ <库名>)。"""
+    explicit = identifiers(text or "")
     if explicit:
-        return explicit
-    return [p.strip() for p in re.split(r'[/、，,|]', text) if p.strip()]
+        return tuple(explicit)
+    out = []
+    for part in (p.strip() for p in re.split(r'[/、，,|]', text or "") if p.strip()):
+        out += [part, _bare_anchor(part)]
+    return tuple(dict.fromkeys(a for a in out if a))
+
+
+def _anchors(root):
+    return list(anchor_names(root.primary_object or root.title))
+
+
+def object_values(objects):
+    """对象里「列=值」串拆出的值(不含列名,不含原串);供对象核对拿值来配。"""
+    originals = {str(o) for o in objects or ()}
+    return tuple(n for n in object_names(objects) if "=" not in n and n not in originals)
+
+
+def _value_matches(anchor, objects):
+    """锚点与「列=值」对象的值相配:值与锚点相同,或值在锚点里按标识符边界出现(名字只是另一个名字的前缀时不算)。"""
+    key = normalize(anchor)
+    return any(normalize(v) == key or mentions(anchor, v) for v in object_values(objects))
 
 
 def _bare_table(name, rows):
@@ -302,9 +343,9 @@ def _supports_object(root, rows):
     for obj in _anchors(root):
         if names_object(obj, facts) or _bare_table(obj, rows):
             return True
-        # 首诊锁链以纯数字保存会话号，以原始应用名、表名保存其他对象。
+        # 首诊锁链以纯数字保存会话号，以原始应用名、表名保存其他对象；白名单取数的「列=值」串拆开后拿值再配。
         for it in rows:
-            if any(mentions(obj, name) for name in it.objects if name):
+            if _value_matches(obj, it.objects) or any(mentions(obj, name) for name in object_names(it.objects) if name):
                 return True
     return False
 
@@ -339,7 +380,7 @@ def _named_facts(text, rows, environment=""):
                      r"(?![a-z0-9_.])", environment, re.I):
             continue
         number = re.fullmatch(r"(?:pid|会话号?|进程号)\s*[=:：]?\s*(\d+)", obj)
-        if number and any(number[1] in it.objects for it in rows):
+        if number and any(number[1] in object_names(it.objects) for it in rows):
             continue
         return obj
     for obj in re.findall(r"(?:应用(?:名)?|application_name|app_name)\s*[=：:]?\s*[`「]?([a-z][\w.-]*[-_][\w.-]+)", text, re.I | re.ASCII):
@@ -348,12 +389,23 @@ def _named_facts(text, rows, environment=""):
     return ""
 
 
+_IDENTITY_METRIC = re.compile(r"(?:^|_)(?:pid|oid|id|sessionid)$|^root_session$", re.I)
+# 发现类条目的读数按字符串记账:整体是一个数(千分位、科学计数也算)时按数字认量级(v1.7.3)
+_NUMERIC_TEXT = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:e[+-]?\d+)?", re.I)
+
+
+def _text_number(value):
+    text = value.strip() if isinstance(value, str) else ""
+    return float(text.replace(",", "")) if _NUMERIC_TEXT.fullmatch(text) else 0.0
+
+
 def _size_proof(it):
     if it.contribution_pct is not None:
         return 0 < it.contribution_pct <= 100
     if isinstance(it.value, (int, float)):
-        identity = re.search(r"(?:^|_)(?:pid|oid|id|sessionid)$|^root_session$", it.metric, re.I)
-        return it.value > 0 and not identity
+        return it.value > 0 and not _IDENTITY_METRIC.search(it.metric)
+    if _text_number(it.value) > 0 and not _IDENTITY_METRIC.search(it.metric):
+        return True
     return any(_amount(*m.groups())[1] > 0 for m in _AMOUNT.finditer(normalize(it.summary)))
 
 
@@ -386,8 +438,8 @@ def _timely(item, ledger):
                       r"(?:直到|晚至)\s*(\d\d?:\d\d).{0,8}才", item.summary)
     if times and clock_time.fromisoformat(times[1].zfill(5)) < clock_time.fromisoformat(times[2].zfill(5)):
         return False
-    if item.ts:
-        return _in_window(item.ts, ledger.eval_window)
+    if item.ts:     # 写明起止的时段读数按与窗口重叠判(v1.7.3 rc9,period_match)
+        return _in_window(item.ts, ledger.eval_window) or period_match.overlaps(item, ledger.eval_window)
     times = [e["ts"] for e in ledger.timeline if e.get("evidence_id") == item.id and e.get("ts")]
     times.extend(re.findall(r"\b\d{1,2}:\d{2}(?::\d{2})?\b", item.summary))
     if times:
@@ -429,6 +481,84 @@ def _question_matches(rows, question):
     return True
 
 
+CROSS_OBJECT = "条件引用了另一个对象的记录"     # 退回说明的开头(v1.7.2 rc7 起后面点名是哪条、对象是什么)
+# 退回说明的后半句(v1.7.2 rc9 分开写):确证条件引了别的对象;只在 evidence_ids 里、根因文字又没点到它的对象(混进来的无关记录)
+CROSS_CONDITION = "确证条件只引用与根因同一对象的读数，别的对象的读数放进 evidence_ids"
+CROSS_CONTEXT = "evidence_ids 里别的对象的读数只放根因文字点到其对象的那几条（参数现值、概况这类出处），与根因无关的去掉"
+
+# 白名单分项悬殊可作因果闭环(v1.7.2 rc7)。关掉时这一条与 rc6 逐字一致;认哪几族、下限多少见 readings.CHAIN_*
+SEPARATES_CLOSES_CHAIN = True
+CHAIN_MISSING = "需要将该对象和实际症状连起来的实测记录"
+# 统计区间覆盖那条路不写进这句(这句会进潜在根因的「还差什么」):台账里真有能确证的分项读数时,退回提示另给现成组合
+SEPARATES_MISSING = CHAIN_MISSING + ("（或白名单同一行按原因分项的计数里远多于其余各项、且故障时段内确实主要是它在增长的那一项"
+                                     "——同一行前后两次读数之间主要是它在增加，或统计重置就在故障前后——另配一条时间吻合的其他实测）")
+SATURATION_CLOSES_CHAIN = True     # 连接上限用满作因果闭环(v1.7.2 rc9,口径见 saturation.py;关掉时与 rc8 一致)
+# 事务中空闲按语句归并里占大头、还在新开的那一类作因果闭环(v1.7.3,口径见 triage/idle_txn.py;关掉时与 v1.7.2 一致)
+IDLE_LEAD_CLOSES_CHAIN = True
+
+
+def _separating_link(item, timed, ledger):
+    """白名单同一行按原因分项的计数里远多于其余各项的读数,两条路之一算连上了现象:
+    统计区间覆盖故障时期(_covered_link),或故障时段内确实主要是它在增长(_grown_link)。"""
+    if not (SEPARATES_CLOSES_CHAIN and readings.separates(item)):
+        return False
+    return _covered_link(item, timed, ledger) or _grown_link(item, timed, ledger)
+
+
+def _grown_link(item, timed, ledger):
+    """故障时段内确实主要是它在增长,另有一条不出自同一次取数、时间吻合的实测。只有一次累计读数(可能是旧账)不算。"""
+    window = ledger.eval_window
+    return (readings.grew_in_window(item, ledger.items, lambda ts: _in_window(ts, window),
+                                    str(window.get("begin") or ""), str(window.get("end") or ""))
+            and any(not readings.same_run(item, other) and _timely(other, ledger) for other in timed))
+
+
+def _covers(item, ledger):
+    """统计区间覆盖故障时期、其余各项少到解释不了现象(readings.covers_fault_period)。"""
+    return SEPARATES_CLOSES_CHAIN and readings.covers_fault_period(
+        item, ledger.items, str(ledger.eval_window.get("begin") or ""), ledger.query_text)
+
+
+def _covered_link(item, timed, ledger):
+    """统计区间覆盖故障时期:时间吻合由另一条记录承担 —— 统计重置时刻那条记录(说明统计区间从哪天起),
+    或另一次取数的时间吻合实测。一条读数照样包办不了四个条件。"""
+    return _covers(item, ledger) and any(
+        readings.is_reset_record(other) or (not readings.same_run(item, other) and _timely(other, ledger))
+        for other in timed)
+
+
+def _saturated_link(item, chain, ledger):
+    """上限用满(v1.7.2 rc9):同一对象、同一口径的上限与此刻合计两条都在因果闭环里,合计时间吻合、不小于上限。"""
+    return SATURATION_CLOSES_CHAIN and saturation.closes(item, chain, ledger.items, lambda usage: _timely(usage, ledger))
+
+
+def _idle_lead_link(item, chain, ledger):
+    """事务中空闲按语句归并(v1.7.3):主次分明那一类的会话数与近 10 分钟新开两条都在因果闭环里(只有概况时是概况那一条)。"""
+    return IDLE_LEAD_CLOSES_CHAIN and idle_txn.closes(item, chain, ledger.items)
+
+
+def _chain_missing(ledger):
+    """因果闭环没过时的说明:台账里真有分项悬殊的白名单读数时,才提「分项读数也能连上现象」这条路。"""
+    if SEPARATES_CLOSES_CHAIN and any(readings.separates(it) for it in ledger.items):
+        return SEPARATES_MISSING
+    if SATURATION_CLOSES_CHAIN and saturation.limit_readings(ledger.items):     # 台账里有上限读数时才提(v1.7.2 rc9)
+        return CHAIN_MISSING + saturation.LIMIT_MISSING
+    return CHAIN_MISSING
+
+
+def _foreign(root, item, witnesses):
+    """别的对象的读数(超时配置另有规矩,不算);确证条件与处置范围(_scope_ids)共用(v1.7.2 rc9 抽出)。"""
+    timeout = item.source == "env.profile" and item.metric in TIMEOUT_METRICS
+    return (bool(item.objects) and not timeout and not _associated(root, item, witnesses)
+            and item.category not in ("time_model", "wait_event"))
+
+
+def _context_reading(root, item, conditions):
+    """只在 evidence_ids 里、根因文字点到了它的对象(参数现值、概况这类出处),不是混进来的无关记录(v1.7.2 rc9)。"""
+    text = " ".join((root.title, root.app_view, root.db_mechanism, root.impact, root.mechanism, *root.evidence_points))
+    return item not in conditions and any(names_object(name, text) for name in object_names(item.objects) if name)
+
+
 def proof_errors(root: RootCause, ledger: EvidenceLedger):
     cc = root.confirm_check
     exists = entries(cc.exists_ids, ledger)
@@ -450,10 +580,15 @@ def proof_errors(root: RootCause, ledger: EvidenceLedger):
             yield "confirm_check.chain_closed_ids", "当前锁链或当前计划不能证明过去故障时段的根因"
     if not any(_size_proof(it) for it in magnitude):
         yield "confirm_check.magnitude_ids", "所引实测记录不能证明该原因对问题有量级贡献"
-    if not any(_associated(root, it, direct + exists) and _positive_link(it.summary) for it in chain):
-        yield "confirm_check.chain_closed_ids", "需要将该对象和实际症状连起来的实测记录"
     timed = entries(cc.time_match_ids, ledger)
-    if not any(_timely(it, ledger) for it in timed):
+    if not any(_associated(root, it, direct + exists) and (_positive_link(it.summary) or _separating_link(it, timed, ledger)
+                                                           or _saturated_link(it, chain, ledger)
+                                                           or _idle_lead_link(it, chain, ledger))
+               for it in chain):
+        yield "confirm_check.chain_closed_ids", _chain_missing(ledger)
+    # 统计区间覆盖故障时期的分项读数:统计重置时刻那条记录说明区间从哪天起,替它承担时间吻合(时刻本身早于故障时段)
+    covered = any(_associated(root, it, direct + exists) and _covered_link(it, timed, ledger) for it in chain)
+    if not (covered or any(_timely(it, ledger) for it in timed)):
         yield "confirm_check.time_match_ids", "需要表明该现象发生时间或持续区间的实测记录"
     missing = _missing_mechanism("。".join((root.title, root.app_view, root.db_mechanism, root.impact,
                                          *root.evidence_points)), direct + chain)
@@ -463,15 +598,21 @@ def proof_errors(root: RootCause, ledger: EvidenceLedger):
     change = config_cause.link(root, ledger)
     if change.cited and not change.ok:
         yield "confirm_check", change.reason()
-    for it in direct + exists + magnitude + chain + timed:
-        if it.source == "env.profile" and it.metric in ("lockwait_timeout_seconds", "statement_timeout_seconds"):
-            if it in exists + magnitude + chain + timed:
+    conditions = exists + magnitude + chain + timed
+    for it in direct + conditions:
+        if it.source == "env.profile" and it.metric in TIMEOUT_METRICS:
+            if it in conditions:
                 yield "confirm_check", f"{it.id} 是配置上限；存在性、时段、量级和因果链请引用现象本身的实测记录"
             continue
-        if it.id in change.allowed:
+        if it in conditions and condition_rows.is_overview(it):     # 取数概况不是读数(v1.7.3 rc9)
+            yield "confirm_check", condition_rows.overview_message(it)
+            break
+        if (it.id in change.allowed or (covered and readings.is_reset_record(it) and it in timed)
+                or _context_reading(root, it, conditions)):       # 根因文字用到的别的对象的读数照退回说明放行(v1.7.2 rc9)
             continue
-        if it.objects and not _associated(root, it, direct + exists + chain) and it.category not in ("time_model", "wait_event"):
-            yield "confirm_check", "条件引用了另一个对象的记录"
+        if _foreign(root, it, direct + exists + chain):
+            yield "confirm_check", "%s（%s 的对象是 %s）：%s" % (
+                CROSS_OBJECT, it.id, it.objects[0], CROSS_CONDITION if it in conditions else CROSS_CONTEXT)
             break
 
 
@@ -541,8 +682,9 @@ def _action_mechanism_error(action, rows, kb_sources):
     facts = " ".join(f"{it.source} {it.metric} {it.summary}" for it in rows)
     cited = " ".join(kb_sources) if action.kb_ref_id else ""
     kinds = action_policy.advice_operations(action) | {action.kind}
+    # 索引目录的取数(白名单逐行读数里的索引名列、pg_index 的 indis* 状态列)也算索引证据(v1.7.3)
     plan = re.search(r"全表扫描|顺序扫描|seq\s*scan|index\s*scan|索引|执行计划|sqltune.plan|"
-                     r"排序|扫描|过滤列|慢查询", facts, re.I)
+                     r"排序|扫描|过滤列|慢查询|\bindex_?(?:name|relname|relid)\b|\bindis[a-z]+\b", facts, re.I)
     stats = re.search(r"统计信息.{0,6}(?:过期|陈旧|失真|缺失|没有)|(?:过期|陈旧|未收集).{0,4}统计|"
                       r"估算.{0,8}偏差|last_analyze|reltuples|stale", facts, re.I)
     if "建索引" in kinds and not plan:
@@ -579,10 +721,20 @@ def _parameter_scope(param, rows, sources):
     return any(re.search(p, facts, re.I) and re.search(p, knowledge, re.I) for p in groups)
 
 
-def action_scope_error(action: ActionItem, root: RootCause, ledger: EvidenceLedger, *, kb_sources=()):
-    sources = entries(root_ids(root), ledger)
-    extra = entries(action.evidence_ids or root.evidence_ids, ledger)
-    foreign = [it for it in extra if it.id not in root_ids(root) and not _associated(root, it, sources)]
+def _scope_ids(root, ledger):
+    """处置能借用的根因证据(v1.7.2 rc9):已确证根因只在 evidence_ids 里的别的对象的读数(参数变更记录除外)不算。"""
+    cc = root.confirm_check
+    only = entries([i for i in root.evidence_ids if i not in cc.all_ids()], ledger)
+    allowed = config_cause.link(root, ledger).allowed if only else ()
+    witnesses = entries(root.evidence_ids + cc.exists_ids + cc.chain_closed_ids, ledger)
+    return root_ids(root) - {it.id for it in only if it.id not in allowed and _foreign(root, it, witnesses)}
+
+
+def action_scope_error(action: ActionItem, root: RootCause, ledger: EvidenceLedger, *, kb_sources=(), confirmed=False):
+    own = _scope_ids(root, ledger) if confirmed else root_ids(root)
+    sources = entries(own, ledger)
+    extra = entries(action.evidence_ids or [i for i in root.evidence_ids if i in own], ledger)
+    foreign = [it for it in extra if it.id not in own and not _associated(root, it, sources)]
     if not extra or foreign:
         record = next((it.id for it in foreign if paramchange.is_change_record(it)), "")
         return ("建议未引用与所挂根因对应的实测记录" + (
@@ -660,4 +812,7 @@ def __getattr__(name):
     if name in _MOVED:
         from . import grounding_claims
         return getattr(grounding_claims, name)
+    if name == "breakdown_proof":      # 现成组合搬到 proof_combo(v1.7.2 rc9),外部仍按 grounding.breakdown_proof 取用
+        from . import proof_combo
+        return proof_combo.find_breakdown
     raise AttributeError("module %r has no attribute %r" % (__name__, name))
