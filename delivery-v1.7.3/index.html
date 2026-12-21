@@ -352,8 +352,79 @@ action_conditions: [...]          anti_patterns: [...]
 <tr><td>别名表 <code>canonical.yaml</code></td><td>格式是 <code>&lt;节点 id&gt;: [别名, …]</code>，例如 <code>object:accessexclusivelock: [八级锁, AccessExclusiveLock, …]</code>。同一个东西的不同叫法必须归到同一个节点，否则在图里成了孤岛</td></tr>
 <tr><td>哪些边会进路径</td><td>只走 <code>status: accepted</code>、置信度 ≥ 1.0、仍在有效期内的边。候选边即使手工把置信度改成 1.0 也不会进路径，必须经人确认、把状态改成 <code>accepted</code></td></tr>
 <tr><td>运行时的规模</td><td><code>kb.py index</code> 还会从案例头部（现象、对象等字段）自动生成边。装好后共 380 个节点、495 条已确认边（yaml 里的 298 条加上自动生成的）</td></tr>
+<tr><td>覆盖范围</td><td>yaml 里的 298 条边，按出处分：案例 208 条（25 个案例都有）、缺陷 87 条（22 条缺陷都有）、处置手册 3 条。Wiki 不进图谱，只能被检索到。官方产品文档集没有图谱，见下一小节</td></tr>
 <tr><td>Neo4j（可选）</td><td>在 <code>kb.yaml</code> 配 <code>store.graph</code>（地址、用户、凭据名）后，<code>kb.py index</code> 把边写进 Neo4j，这只是派生副本。没配或连不上时自动改读 yaml 文件，两种模式的路径查询口径一致。本次测试没有配 Neo4j</td></tr>
 </tbody></table></div>
+
+<h4>官方产品文档集（G25132C）：没有图谱，自带建好的索引</h4>
+<p>官方文档集对应 GaussDB 25.1.32 集中式（内核 505.2），由 kbstd-install Job 装到 <code>kb/docsets/G25132C/</code>，不在生产问题知识库包里。它<strong>没有图谱</strong>：图谱记录的是「现象 → 根因 → 处置」这类经验因果链，按设计每条边都要人逐条确认；官方文档是参数说明、视图定义、错误码这类参考资料，本身不写这种因果关系。</p>
+<div class="tw"><table><thead><tr><th>组成</th><th>内容</th></tr></thead><tbody>
+<tr><td><code>items/</code></td><td>6023 个 md 条目，编号 <code>PD-G25132C-NNNNN</code>。按类型分：普通页面 4741、参数 1113（一个参数一条）、错误码 169</td></tr>
+<tr><td><code>pages/</code></td><td>5826 个原文页，从 CHM 原书转成 md</td></tr>
+<tr><td><code>catalog.json</code></td><td>原书目录树。每个条目都带完整目录路径，<code>kb.py doc</code> 按它逐级下钻</td></tr>
+<tr><td>专题映射</td><td>条目归到 12 个专题，与生产问题知识库共用同一套专题，例如参数 1249 条、SQL 551 条、锁 124 条</td></tr>
+<tr><td><code>index.sqlite</code></td><td>自带建好的索引，共 59,079 块：
+<ul>
+<li>42,919 块已经用 bge-m3 算好向量；</li>
+<li>16,160 块只做关键词检索，主要是按错误码切的块。</li>
+</ul>
+本行的嵌入服务也用 bge-m3 时，这些向量<strong>直接就能用，不用重算</strong>；换成别的嵌入模型时，<code>kb.py index</code> 会按新模型重算</td></tr>
+<tr><td>检索时</td><td>与生产问题知识库分开打分，结果在回答里用青色标注，编号形如 <code>PD-G25132C-NNNNN</code>。两边说法冲突时，以本地知识为准</td></tr>
+</tbody></table></div>
+
+<h4 id="c3i">索引怎么建、怎么分块</h4>
+<p><code>kb.py index</code>（<code>common/kb/indexer.py</code>）依次做下面几件事。<strong>建向量库也在这一步里</strong>：向量直接存进 <code>index/store.sqlite</code>，不需要另外部署向量数据库；只有「把文字算成向量」要调外部的嵌入服务。</p>
+<ol>
+<li><strong>读事实来源</strong>：<code>cases/</code>、<code>defects/</code>、<code>runbooks/</code>、<code>wiki/</code>、<code>rules/</code>、<code>guides/</code>、<code>errata/</code>、<code>inbox/</code> 里还没整理的原始工单，以及 <code>graph/*.yaml</code>。</li>
+<li><strong>切块</strong>：切法见下表。</li>
+<li><strong>分词，建词法倒排表</strong>：记下每个词出现在哪些块、出现几次，词法检索（BM25）就查这张表。</li>
+<li><strong>算向量</strong>：只在配了嵌入服务时做。每块正文发给嵌入服务，拿回 1024 维向量，和这块存在同一行；没配时这一列留空。</li>
+<li><strong>重建图谱</strong>：每次整体重建。另外，现象、根因、处置三类节点的名字也会算向量（本库 160 个），用来把用户的说法对上图谱节点。</li>
+<li><strong>增量与替换</strong>：
+<ul>
+<li>每个条目按内容哈希比较，没变的不重切、不重算；文件删了，库里也删。</li>
+<li>没有向量的块，每次 <code>index</code> 都会自动补算。</li>
+<li>换了嵌入模型却没加 <code>--rebuild</code> 时，<code>index</code> 会直接拒绝，防止库里混进两套向量。</li>
+<li>先在临时副本上写完，再原子替换，诊断侧始终读到完整的一份。</li>
+</ul></li>
+</ol>
+<p><strong>一块</strong>就是 <code>index/store.sqlite</code> 里 <code>kb_chunks</code> 表的一行，字段有：块编号（如 <code>case:&lt;案例编号&gt;#3</code>）、所属条目、小节名、正文、内容哈希、向量（1024 个 float32）。正文开头都带「标题 › 小节」，单独拿出一块也能看出它属于哪个条目的哪一节。</p>
+<p><strong>切法：按条目的小节切，不按固定长度切。</strong>小节本身是一个意思完整的单元，命中后能直接告诉模型「这是某案例的『处置』」；按固定长度切，会把「判断」和「处置」混在一块里。</p>
+<div class="tw"><table><thead><tr><th>条目类型</th><th>怎么切</th></tr></thead><tbody>
+<tr><td>案例</td><td>1 个<strong>摘要块</strong>，加上 9 个小节每节一块。摘要块是建索引时拼出来的，包含标题、系统、发生时间、结论强度、主要因素、涉及对象、复发标志。现象读数和复发标志作为加权词，附在摘要、现场、复发标志三块上，算分时按 3 倍词频计</td></tr>
+<tr><td>缺陷 / 手册 / Wiki</td><td>1 个摘要块（同义说法作为加权词），加上其余每个小节一块</td></tr>
+<tr><td>规范条款 <code>rules/</code></td><td>一条一块：条款、理由、判定依据、关键词合在一起</td></tr>
+<tr><td>指南 / 勘误</td><td>按 markdown 标题切</td></tr>
+<tr><td>原始工单（<code>inbox/</code>）</td><td>先去掉「问题描述」「处理过程」这类泛泛的小标题，再整篇按长度切</td></tr>
+<tr><td>超长的小节</td><td>超过 800 字时按长度切成几片：每片 800 字，相邻两片重叠 100 字，避免一句话被切断后两边都找不到。摘要块不切</td></tr>
+</tbody></table></div>
+<p>本包装好后，实际建出的索引如下（空知识库目录实测）：</p>
+<div class="tw"><table><thead><tr><th>类型</th><th class=n>条目</th><th class=n>块</th><th class=n>平均每块字数</th></tr></thead><tbody>
+<tr><td>案例</td><td class=n>25</td><td class=n>264</td><td class=n>418</td></tr>
+<tr><td>缺陷</td><td class=n>22</td><td class=n>158</td><td class=n>375</td></tr>
+<tr><td>处置手册</td><td class=n>2</td><td class=n>20</td><td class=n>511</td></tr>
+<tr><td>Wiki</td><td class=n>3</td><td class=n>56</td><td class=n>577</td></tr>
+<tr><td><b>合计</b></td><td class=n><b>52</b></td><td class=n><b>498</b></td><td class=n></td></tr>
+</tbody></table></div>
+<ul>
+<li>有 30 个小节超过 800 字，被切成了多块。</li>
+<li>块长分布：200 字以下 87 块，200–399 字 189 块，400–599 字 96 块，600–800 字 58 块，超过 800 字 68 块。超过 800 的是 800 字的整片再加上开头的「标题 › 小节」，或者是不切的摘要块。</li>
+<li>800 字远在 bge-m3 的长度上限（8192 token）以内，算向量时不会被截断。</li>
+<li>词法倒排表 83,008 行，共 18,293 个不同的词；整个索引文件 5.5 MB。</li>
+<li>向量 0/498，因为没配嵌入服务。</li>
+</ul>
+<p><strong>分词</strong>（<code>common/kb/text.py</code>）：</p>
+<ul>
+<li>中文按相邻两个字切，例如「锁等待」切成「锁等」「等待」。</li>
+<li>对象名、参数名保留整词，同时拆出碎片，例如 <code>async_task_dtl</code> 切成 <code>async_task_dtl</code>、<code>async</code>、<code>task</code>、<code>dtl</code>。</li>
+<li>全角转半角，统一小写。</li>
+<li>查询时去掉「怎么」「处理」「问题」这类和什么都沾边的泛词。</li>
+</ul>
+<p>两路检索各自打分后，再和图谱路径一起用 RRF 合并排序：</p>
+<ul>
+<li><strong>词法</strong>：用 BM25 打分（k1 = 1.2，b = 0.75）。</li>
+<li><strong>向量</strong>：问题转成向量后，用 sqlite-vec 和每块的向量逐一算余弦距离。几万块以内逐一比较就够快，不需要近似索引。</li>
+</ul>
 
 <h4 id="c3v">检索用了哪些工具，向量检索有没有用</h4>
 <p><strong>本次测试没有启用向量检索。</strong>测试用的知识库 <code>kb.yaml</code> 写的是 <code>embeddings: {source: none}</code>，实际只走了<strong>词法</strong>和<strong>图</strong>两路。第 3 节的分数都是在没有向量的条件下得到的。</p>
@@ -366,6 +437,23 @@ action_conditions: [...]          anti_patterns: [...]
 <tr><td>引用核对</td><td><code>kb.py cite-check</code>：交稿前核对回答里引用的编号</td><td>用了</td></tr>
 </tbody></table></div>
 <p><code>kb.py health</code> 的状态行里，「模式:向量库」只说明检索索引 <code>index/store.sqlite</code> 已经建好（不是文件模式），<strong>不说明向量在用</strong>。向量是否在用，看同一行的「向量:」一项：本次是「向量:未启用(kb.yaml 未配 embeddings)」。官方文档集自带 bge-m3 向量，本次测试同样没用上，只用了它的关键词检索。</p>
+<h4 id="c3e">嵌入服务：是什么、什么时候要用、不部署有什么影响</h4>
+<div class="tw"><table><thead><tr><th>问题</th><th>说明</th></tr></thead><tbody>
+<tr><td>是什么</td><td>把一段文字转成一串数字（向量）的服务。意思相近的两段话，向量也相近，所以用户换了说法也能找到相近的案例，例如问「表被锁死了」，能找到写着「等锁超时」的案例。<br>推荐的模型是 bge-m3，由北京智源研究院开源：中英文效果都好，5.67 亿参数，模型文件约 1.2 GB，输出 1024 维向量，MIT 许可证。<br>它只能把文字转成向量，不能对话，和 DeepSeek 这类聊天模型是两种东西，接口也不同（<code>/v1/embeddings</code>）</td></tr>
+<tr><td>什么时候用</td><td><strong>建索引和每次查询都要用</strong>。
+<ul>
+<li>建索引：导入容器跑 <code>kb.py index</code> 时，把每块算成向量。一次要算几百到几万块，但只在导入或更新知识库时发生。</li>
+<li>查询：用户的问题事先无法预知，每次都要当场用<strong>同一个模型</strong>把问题算成向量，才能和库里的向量比较（<code>common/kb/query.py</code>，超时 1.5 秒）。每次只算一句话，很轻，但每个用户的每次检索都会用到，所以服务要常驻。</li>
+</ul>
+因此诊断 Pod 和导入 Pod 都要能连到它</td></tr>
+<tr><td>不部署的影响</td><td><strong>只是没有向量这一路，其他都照常</strong>：词法检索、图谱路径、已知缺陷判定、先例证据门、引用核对、官方文档集的关键词检索、诊断技能、白名单取数都不受影响。本次测试就是这个配置。<br>少的是「按意思找」：说法和条目字面差得远时，可能找不到相近案例。别名表和条目里的同义说法能弥补一部分。<br>不部署时，<code>kb/kb.yaml</code> 要写 <code>embeddings: {source: none}</code>，<strong>不要指向一个不存在的地址</strong>，否则：
+<ul>
+<li>每次查询都要先等嵌入服务超时，最多多等 1.5 秒；</li>
+<li><code>kb.py index</code> 会因为向量没补满返回退出码 2。</li>
+</ul></td></tr>
+<tr><td>查询时它不可用</td><td>不报错，也不中断。那一次只用词法和图，<code>kb.py health</code> 会注明向量没用上</td></tr>
+<tr><td>能不能换模型</td><td>查询和建索引必须用同一个模型。换了模型或改了维度，要用 <code>kb.py index --rebuild</code> 重算全部向量</td></tr>
+</tbody></table></div>
 <h4>本行要启用向量检索时</h4>
 <ol>
 <li>请模型服务团队提供 OpenAI 兼容的 <code>/v1/embeddings</code> 接口，挂一个嵌入模型。推荐 bge-m3（1024 维），这样官方文档集自带的向量能直接用上。<strong>DeepSeek 这类纯聊天 API 没有这个接口，调用会返回 404</strong>，不能拿来做向量。</li>
@@ -374,6 +462,12 @@ action_conditions: [...]          anti_patterns: [...]
 <li>在导入容器里跑 <code>kb.py index</code> 补算向量（嵌入服务不稳时加 <code>--fill-missing</code>），然后看 <code>kb.py health</code> 的「向量:」一项，应显示覆盖 N/N。</li>
 </ol>
 <p>开向量只是多了一路召回：用户换了说法时也能找到相近的案例。输出格式、证据门、引用要求都不变。开了以后建议抽几道题复测。</p>
+<p><strong>下一版可以由我方提供嵌入服务</strong>（可选，本版不含）：</p>
+<ul>
+<li>做法是单独做一个镜像（推理程序加 bge-m3 模型，只用 CPU），在集群里起一个常驻服务，诊断 Pod 和导入 Pod 都连它。不放进诊断镜像，是因为每个诊断 Pod 各加载一份 1.2 GB 的模型，内存撑不住（诊断容器上限 2Gi）。</li>
+<li>好处：不用本行另找模型团队；知识库内容不出集群；x86 和鲲鹏都能用。</li>
+<li>代价：多一个镜像和一个 Deployment；网络策略要放行到这个服务；要在本行的 CPU 上实测时延，开了以后还要重跑一轮测试。</li>
+</ul>
 
 <h3 id="c4">2.5 其他改动</h3>
 <div class="tw"><table><thead><tr><th>方面</th><th>改动</th></tr></thead><tbody>
@@ -776,7 +870,7 @@ $KX sh -c '. /data/env.sh &amp;&amp; python3 /opt/agent/config/opencode/skills/g
 <li><strong>默认实例</strong>：用户没指明实例时，自动登录说明带「默认」的别名；只登记一个别名时它自动就是默认。生产上是否可以接受。</li>
 <li><strong>生产问题知识库条目的复核</strong>：本版的 52 条按「已确认」录入、图谱的边置信度都按 1.0；严重级别目前统一是占位的 S3；有 17 条缺陷的修复版本、7 条的现场版本待核实。建议本行 DBA 按条复核后再作为正式知识使用，复核时按 4.6 的更新流程改。</li>
 <li><strong>版本适用</strong>：官方文档集对应 505.2，生产问题多数发生在 503.1。已知缺陷是否适用按实例版本与部署形态判断，建议在知识库里登记现场实例的环境画像。</li>
-<li><strong>向量检索</strong>：本次测试没有开向量，只用了词法和图谱。要开，需要本行模型服务提供 OpenAI 兼容的 <code>/v1/embeddings</code> 接口（推荐 bge-m3），做法见 2.4。DeepSeek 这类纯聊天 API 没有这个接口。不开也能正常使用，只是用户换了说法时，相近案例可能找不到。</li>
+<li><strong>向量检索</strong>：本次测试没有开向量，只用了词法和图谱。要开，需要本行模型服务提供 OpenAI 兼容的 <code>/v1/embeddings</code> 接口（推荐 bge-m3），做法见 2.4。DeepSeek 这类纯聊天 API 没有这个接口。不开也能正常使用，只是用户换了说法时，相近案例可能找不到。也可以在下一版由我方随产品提供一个集群内的嵌入服务（见 2.4）。</li>
 <li><strong>知识库包的交接</strong>：包 <code>kb-prod47-2026.12.tar.gz</code> 已打好（SHA-256 见 4.1），请确定交接方式和接收人。按约定它不放公开仓库，和离线镜像包走同一个渠道。</li>
 <li><strong>是否正式发版</strong>：本页按候选版 rc10b 的代码写成。镜像、离线包、技能包、标签等发布物按 rc10b 生成后，在 4.1 补上下载位置与校验值。</li>
 </ol>
