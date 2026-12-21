@@ -109,7 +109,7 @@ def test_both_relief_candidates_pass_the_gate_in_order():
     result = _submit(ledger, ["A-E1-DDL", "A-E1-APP"])
     assert result.result.ok, result.result.violations
     facts = render_writing_brief(ledger, result).split("### 正文禁提")[0]
-    order = [facts.index(s) for s in ("由 DBA 取消（或由发起方撤回）", "核对持锁会话 pid=7", "P0 止血的条件后备")]
+    order = [facts.index(s) for s in ("由 DBA 取消（或由发起方撤回）", "核对持锁会话 pid=7", "P0 止血没奏效时的下一步")]
     assert order == sorted(order)
     answer = render_public_answer(result)
     assert answer.index("这条排队中的 DDL") < answer.index("核对持锁会话 pid=7")

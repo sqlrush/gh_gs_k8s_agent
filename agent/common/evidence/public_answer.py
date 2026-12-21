@@ -5,9 +5,11 @@ from ..kb import citestyle
 from ..reports import metric_text
 from ..triage.knowledge import knowledge_guidance, manual_fallbacks, manual_paragraphs, manual_split
 from ..triage.history import SOURCE as HISTORICAL_LOCK
+from ..triage import lock_hot
+from . import defect_writing
 from .grounding import entries
 from .lock_scope import session_lock_total
-from .wl_proposals import answer_blocks as wl_answer_blocks
+from .wl_proposals import answer_blocks as wl_answer_blocks, blocked_sentence as wl_blocked_sentence
 from .renderer import (_format_kb_cite, _requested_plan_observation, change_review, environment_window, ledger_environment,
                        root_label)
 
@@ -39,6 +41,32 @@ def _lock_finding(row):
     return _sentence(observation) + _sentence(age)
 
 
+# 根会话持锁一类的标题:结论句就用锁链观察本身(「这次阻塞来自……」)
+_HOLDER_TITLES = ("空闲事务持锁阻塞后续请求", "根会话持锁阻塞后续请求")
+_SESSION_OBJ = re.compile(r"(?:(?:pid|sessionid|会话)\s*[=:：]?\s*)?\d+", re.I)
+_QUEUE_READING = "这是采样那一刻的读数：持锁事务很短、持锁者在轮换，排在最前的会话随时在换，不是它长时间持锁。"
+
+
+def _hot_queue(root, item):
+    """高频短事务排队(triage/lock_hot,v1.7.3):标题是排队的两种说法,或标题写着排队、锁链读数也符合轮换判据。"""
+    return root.title in (lock_hot.TITLE, lock_hot.TITLE_AUTONOMOUS) or (
+        "排队" in (root.title or "") and lock_hot.rotating(item))
+
+
+def _queue_finding(row):
+    """排队的锁链只作读数写出:排在最前的会话、后面排着几个,再交代持锁者在轮换;不写「这次阻塞来自」。"""
+    observed = row.summary.partition("，持锁方语句")[0]
+    sample = re.fullmatch(r"阻塞根会话 (\d+)\(([^,()]+), state=([^，)]+)([^)]*)\) 挡住 (\d+) 个等待会话"
+                          r"(?:（(等待方语句[^）]*)）)?(?:，等待方 (.+))?", observed)
+    if not sample:
+        return _sentence(observed.replace("阻塞根会话", "采样那一刻排在最前的会话")) + _QUEUE_READING
+    pid, app, state, detail, count, age, _waiting = sample.groups()
+    subject = f"{app} 的会话" if app != "-" else "会话"
+    detail = detail.replace("，对象 ", "，涉及 ")
+    reading = f"采样那一刻锁链最前面的是 {subject} pid={pid}（{state}{detail}），后面排着 {count} 个会话"
+    return _sentence(reading) + _sentence(age) + _QUEUE_READING
+
+
 def _root_paragraph(root, ledger):
     subject = "（%s）" % root.primary_object if root.primary_object and root.title else ""
     rows = entries(root.evidence_ids + root.confirm_check.all_ids(), ledger)
@@ -48,8 +76,13 @@ def _root_paragraph(root, ledger):
             finding = _sentence(item.summary)
             break
         if item.source == "triage.lock_chain" and item.metric == "root_waiters":
+            if _hot_queue(root, item):           # 结论用排队的说法,锁链只作读数(v1.7.3);会话号不当对象写进结论句
+                obj = root.primary_object if not _SESSION_OBJ.fullmatch(root.primary_object or "") else ""
+                finding = _sentence(root_label(root, ledger.by_id()) + ("（%s）" % obj if obj and root.title else ""))
+                finding += _queue_finding(item)
+                break
             observation = _lock_finding(item)
-            finding = observation if root.title in ("空闲事务持锁阻塞后续请求", "根会话持锁阻塞后续请求") else finding + observation
+            finding = observation if root.title in _HOLDER_TITLES else finding + observation
             pid = item.objects[0] if item.objects else ""
             for row in rows:
                 total = session_lock_total(row)
@@ -153,6 +186,10 @@ def _potential_paragraphs(ledger, judgment):
     return lines
 
 
+# 确证了却没有通过的处置、也没有人工止血时(v1.7.2 rc9):照写作素材的说法交代一句,后备正文不缺处置这一节
+NO_DISPOSAL = "本次没有能落地的处置建议，需要人工判断。"
+
+
 def render_public_answer(submission):
     """仅接收与台账绑定、通过证据门的提交，不采用自由说明或被丢弃的判断。"""
     if not submission.result.ok:
@@ -180,12 +217,18 @@ def render_public_answer(submission):
         lines.extend(_sentence(" ".join((issue.severity, issue.title))) + _sentence(issue.impact) +
                      _sentence(issue.action) for issue in judgment.health_issues)
     manual = manual_fallbacks(judgment, ledger, submission.catalog)   # 事务内空闲的根会话:紧跟同一根会话的止血
+    if judgment.status == "confirmed" and not judgment.actions and not manual:
+        lines.append(NO_DISPOSAL)
     for action in judgment.actions:
         here, manual = manual_split(action, manual)
         lines.extend([_action_paragraph(action, ledger, submission.catalog), *manual_paragraphs(here)])
     lines.extend(manual_paragraphs(manual))
+    # 归因了已知缺陷时(v1.7.3):规避措施 → 点名缺陷 → 修复版本,没归因不出
+    lines.extend(defect_writing.public_lines(judgment, ledger, submission.catalog))
     if judgment.status == "confirmed":
         lines.extend(_knowledge_paragraphs(submission))
     body = metric_text("\n\n".join(filter(None, (_setting(ledger), *lines))))
     proposals = wl_answer_blocks(ledger)       # 白名单申请区块(v1.7.1)原样附在末尾,SQL 不经 metric_text
-    return "\n\n".join([body, *proposals]) if proposals else body
+    blocked = wl_blocked_sentence(ledger)      # 不予执行的现成条目(v1.7.2):如实说明有这条、为什么不执行
+    tail = ([blocked] if blocked else []) + proposals
+    return "\n\n".join([body, *tail]) if tail else body

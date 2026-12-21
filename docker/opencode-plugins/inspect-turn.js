@@ -1,4 +1,5 @@
-// 巡检会话插件(v1.7.0,只对 agent=inspector 的会话生效;别的会话一律不动)。放在 tool-scope.js 之前加载。
+// 巡检会话插件(v1.7.0,只对 agent=inspector 的会话生效;别的会话一律不动)。排在 tool-scope.js 之后加载
+// (docker/inspectrole.py 把 EXTRA_PLUGINS 追加在入口插件后面):时限封顶与正文改正最后执行。
 //
 // 1. 会话环境:给 bash 注入 INSPECT_SESSION_ID / INSPECT_SESSION_TITLE / INSPECT_SESSION_CREATED_MS,以及触发原文
 //    INSPECT_TRIGGER_TEXT(inspect.py start 以它为准,模型抄写走样也不影响 trigger.json)。
@@ -22,11 +23,18 @@
 //    (最后一段括号 / 引号 / 粗体没配对、代码块没收口、停在逗号顿号冒号上,或最后一行不是列表 / 表格 / 标题却没有句末标点)。
 //    误判:模型忘贴注释、又恰好以无标点的普通段落收尾时会被当成截断,交出的是兜底正文(级别、问题项、处置、待人工确认齐全,
 //    少了模型的展开);截断恰好停在句末、列表项或表格行上时认不出来,照旧补注释发布。
+// 4c. 内网地址(v1.7.2):本插件在 tool-scope.js 的回答出口之后跑,它换上的正文(补注释、兜底正文)不再经过那里。
+//    兜底正文会原样引用台账摘要(发现依据里的客户端地址、退回 client_addr 的备库名),交出前按同一规则
+//    (answer-tone.js 的 maskPrivateAddresses)再掩一次:触发原文里出现过的、出口记下的本会话不掩的地址
+//    (answer-tone.js 的 keptAddresses:用户原话里的、本会话登录过的实例)不掩;状态注释不动;
+//    别的 HTML 注释、代码块里的照掩,代码块前补一句「地址已隐去」的提示。
 //
 // 不依赖 npm 包;只导出一个插件函数(opencode 把每个导出都当插件加载)。
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { addressesIn } from "./answer-address.js"
+import { keptAddresses, maskPrivateAddresses } from "./answer-tone.js"
 
 const AGENT = "inspector"
 const PYTHON = "/usr/local/bin/python3"
@@ -284,8 +292,10 @@ export const GsdbInspectTurn = async () => {
     "experimental.text.complete": async (input, output) => {
       if (!mine(input.sessionID) || typeof output?.text !== "string") return
       if (state.get(input.sessionID).compactions.has(input.messageID)) return
-      const fixed = finalText(state, state.get(input.sessionID), output.text)
-      if (typeof fixed === "string" && fixed.trim()) output.text = fixed
+      const s = state.get(input.sessionID)
+      const fixed = finalText(state, s, output.text)
+      if (typeof fixed !== "string" || !fixed.trim()) return
+      output.text = maskPrivateAddresses(fixed, new Set([...addressesIn(s.trigger), ...keptAddresses(input.sessionID)]))
     },
   }
 }

@@ -333,7 +333,7 @@ def test_run_by_id_with_string_param(fresh):
     before = len(fresh.calls())
     code, out, _raw, err = fresh.wl("run", "--id", "601", "--param", "db_name=orders")
     assert code == 0, err
-    assert out["entry"] == {"id": "601", "name": "查看备库冲突", "origin": "site"}
+    assert out["entry"] == {"id": "601", "name": "查看备库冲突", "origin": "site", "sources": ["pg_stat_database_conflicts"]}
     assert out["columns"][2:4] == ["confl_lock", "confl_snapshot"]
     assert out["rows"] == [["orders", "0", "3", "412", "0", "0"]]
     assert out["raw_rows"] == 1 and out["truncated"] is False and out["saved_to"] is None
@@ -489,7 +489,7 @@ PROPOSAL = ("SELECT rolname, rolconnlimit, rolvaliduntil FROM pg_roles WHERE rol
 def _propose(m, sql=PROPOSAL, *extra, **env):
     return m.wl("propose", "--sql", sql, "--purpose", "账号级连接上限与有效期（rolconnlimit、rolvaliduntil）",
                 "--gap", "已排除库级连接上限，还不知道报错账号自己的连接上限是多少",
-                "--decides", "rolconnlimit 等于当前该账号的连接数时，就是账号级上限触发；-1 表示不限，排除这一方向",
+                "--decides", "rolconnlimit 等于当前该账号的连接数时，就是账号级上限触发；-1 表示不限，排除这一方向；rolvaliduntil 已过则账号失效",
                 "--impact", "能把根因从「可能是账号上限」确认为账号级连接上限，或排除它",
                 "--param", "role:String:账号名:app_user", *extra, **env)
 
@@ -555,3 +555,23 @@ def test_time_parameter_entries_show_db_clock(fresh):
     assert "库当前时刻" in md and "不要用容器的 date" in md
     code, out, _raw, _err = fresh.wl("run", "--id", "603", "--fresh")
     assert code == 0 and "db_now" not in out and out["clock_basis"] in ("数据库时间", "本机时间")
+
+
+def test_propose_remedy_refused_without_quota_then_written_as_one_line(fresh):
+    """可选的 remedy(v1.7.3 rc8):不收时退回、不登记、不占申请次数;收下时区块里单独一行、在登记语句之前。"""
+    body = {"sql": PROPOSAL + " AND rolcreatedb",
+            "purpose": "账号级连接上限与有效期（rolconnlimit、rolvaliduntil）",
+            "gap": "报表账号连库 orders 被拒，已排除库级连接上限，还不知道账号自己的连接上限是多少",
+            "decides": "rolconnlimit 等于当前该账号的连接数就是账号级上限触发；-1 表示不限；rolvaliduntil 已过则账号失效",
+            "impact": "能确认或排除账号级连接上限这一方向",
+            "params": [{"name": "role", "type": "String", "description": "账号名", "example": "app_user"}]}
+    code, out, _raw, _err = fresh.wl("propose", "--json-stdin",
+                                     stdin=json.dumps({**body, "remedy": "DROP DATABASE orders"}, ensure_ascii=False))
+    assert code == 3 and out["error"] == "处置语句（remedy）不收" and "DROP" in "\n".join(out["problems"])
+    left = fresh.wl("search", "--need", "账号连接上限")[1]["budget"]["propose_left"]
+    assert left == 2
+    good = {**body, "remedy": "GRANT CONNECT ON DATABASE orders TO app_user;"}
+    code, out, _raw, err = fresh.wl("propose", "--json-stdin", stdin=json.dumps(good, ensure_ascii=False))
+    assert code == 0, (out, err)
+    line = "判读确认后的处置（由 DBA 经审批后人工执行）：`GRANT CONNECT ON DATABASE orders TO app_user`"
+    assert "\n\n%s\n\n**登记语句**" % line in out["answer_block"] and len(line.encode("utf-8")) <= 200

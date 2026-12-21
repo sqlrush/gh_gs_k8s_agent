@@ -98,3 +98,17 @@ def _nest_loop(node: PNode, kids, end: float, rows: float) -> Tuple[ANode, ...]:
     per_loop = max((end * 0.98 - outer_end) / max(outer_rows, 1.0), 0.001)
     inner_rows = float(round(rows / max(outer_rows, 1.0)))
     return (_walk(outer, outer_end, outer_rows, 1.0), _walk(inner, per_loop, inner_rows, max(outer_rows, 1.0)))
+
+
+def inherit_hash_actual(node: PNode) -> PNode:
+    """扩展 hash_actual_from_child(默认关闭):Hash 节点把子节点里世界写死的 actual rows 原样接过来
+    (Hash 不过滤,实际行数与子节点相同);子节点没写 actual rows 的不动。返回新树,不改原树。"""
+    from dataclasses import replace
+    kids = tuple(inherit_hash_actual(c) for c in node.children)
+    out = replace(node, children=kids) if kids != node.children else node
+    if out.kind == "Hash" and kids and out.actual_of("rows") is None:
+        rows = kids[0].actual_of("rows")
+        if rows is not None:
+            out = replace(out, actual=out.actual + (("rows", rows),))
+    return out
+

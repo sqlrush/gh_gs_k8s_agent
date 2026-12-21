@@ -45,6 +45,8 @@ class Qual:
     rhs_alias: str = ""
     rhs_column: str = ""
     custom: bool = False     # 绑定参数按「执行时已知、但不在高频值里的取值」估(custom plan);EXPLAIN 里的 $n 不设
+    in_consts: bool = False  # 扩展 in_list_const_sel:IN (常量, …) 按各常量的等值选择率相加(scalararraysel)
+    func: bool = False       # 扩展 plan_cond_funcs:右侧是函数调用(易变函数,规划时不知道取值,逐行调用)
 
     @property
     def is_join(self) -> bool:
@@ -128,7 +130,7 @@ def eq_sel(stat: Optional[ColStat], rows: float, q: Qual) -> float:
     if stat.n_distinct == -1.0:
         return 1.0 / max(rows, 1.0)
     nd = stat.distinct(rows)
-    if q.is_const or q.custom:
+    if not q.func and (q.is_const or q.custom):
         val = literal_text(q.rhs)
         if val in stat.mcv:
             return stat.mcf[stat.mcv.index(val)]
@@ -142,7 +144,7 @@ def eq_sel(stat: Optional[ColStat], rows: float, q: Qual) -> float:
 
 def ineq_sel(stat: Optional[ColStat], typ: str, q: Qual) -> float:
     """单边不等:返回满足条件的比例。"""
-    if stat is None or not q.is_const:
+    if stat is None or not q.is_const or q.func:
         return DEFAULT_INEQ_SEL
     val = literal_text(q.rhs)
     hist_part = 1.0 - stat.null_frac - sum(stat.mcf)
@@ -161,9 +163,22 @@ def qual_sel(stat: Optional[ColStat], typ: str, rows: float, q: Qual) -> float:
     if q.op == "isnull":
         return stat.null_frac if stat else DEFAULT_EQ_SEL
     if q.op == "in":
+        consts = _in_consts(q) if q.in_consts else ()
+        if consts:
+            return min(1.0, sum(eq_sel(stat, rows, Qual(q.alias, q.column, "=", c)) for c in consts))
         n = max(1, q.rhs.count(",") + 1) if q.rhs.startswith("(") else 1
         return min(1.0, n * eq_sel(stat, rows, Qual(q.alias, q.column, "=", "$1")))
     return DEFAULT_MATCH_SEL
+
+
+def _in_consts(q: Qual) -> Tuple[str, ...]:
+    """IN 列表里的元素都是常量时返回它们(去掉引号的写法交给 eq_sel 的 literal_text);有参数或认不出时返回空。"""
+    if not q.rhs.startswith("("):
+        return ()
+    items = tuple(x.strip() for x in q.rhs.strip().strip("()").split(",") if x.strip())
+    if not items or any(x.startswith("$") or x == "?" for x in items):
+        return ()
+    return items
 
 
 def clause_sel(stats: Dict[str, Optional[ColStat]], types: Dict[str, str], rows: float, quals: Sequence[Qual]) -> float:
@@ -239,12 +254,63 @@ def _lhs(col: str, typ: str, prefix: str) -> str:
 
 
 def _rhs(q: Qual, typ: str, rhs_typ: str, masked: bool) -> str:
+    if q.func:
+        return func_text(q.rhs, typ, masked)
     if q.is_join:
         ref = "%s.%s" % (q.rhs_alias, q.rhs_column) if q.rhs_alias else q.rhs_column
         return "(%s)::text" % ref if base_type(rhs_typ or typ) in _TEXTLIKE else ref
     if q.is_param and not masked:
         return "(%s)::text" % q.rhs if base_type(typ) in _TEXTLIKE else q.rhs
     return _const(typ, q.rhs, masked)
+
+
+# ---------------------------------------------------------------- 扩展 plan_cond_funcs:条件右侧是函数调用
+
+FUNC_RHS = re.compile(r"^\s*([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?)\s*\((.*)\)\s*$", re.S)
+FUNC_PROCOST = 100.0         # PL 函数的 procost 默认 100:每调用一次按 100 个 cpu_operator_cost 计
+
+
+def is_func_rhs(rhs: str) -> bool:
+    return bool(FUNC_RHS.match(rhs or ""))
+
+
+def _func_args(body: str) -> List[str]:
+    """按顶层逗号切参数(引号里的逗号不切)。"""
+    out, cur, quoted = [], [], False
+    for ch in body:
+        if ch == "'":
+            quoted = not quoted
+        if ch == "," and not quoted:
+            out.append("".join(cur).strip())
+            cur = []
+            continue
+        cur.append(ch)
+    tail = "".join(cur).strip()
+    return out + [tail] if tail or out else out
+
+
+def _func_arg(arg: str, masked: bool) -> str:
+    if arg.startswith("'"):
+        return "%s::character varying" % (MASK if masked else arg)
+    if masked and not arg.startswith("$"):
+        return MASK
+    return MASK if masked else arg
+
+
+def func_text(rhs: str, typ: str, masked: bool = False) -> str:
+    """函数调用在计划里的写法:字符串实参带 ::character varying,varchar 列比较时整个调用转成 text(待核实)。"""
+    m = FUNC_RHS.match(rhs)
+    if not m:
+        return rhs
+    call = "%s(%s)" % (m.group(1), ", ".join(_func_arg(a, masked) for a in _func_args(m.group(2))))
+    return "(%s)::text" % call if base_type(typ) in _TEXTLIKE else call
+
+
+def qual_ops(quals: Sequence[Qual]):
+    """一行上算这些条件的 cpu_operator_cost 个数:每个条件 1 个,右侧是函数调用的再加 procost。
+    没有函数条件时原样返回 len(quals)(整数,代价算式与原来逐位相同)。"""
+    n_func = sum(1 for q in quals if q.func)
+    return len(quals) if not n_func else len(quals) + n_func * FUNC_PROCOST
 
 
 _OPNAME = {"like": "~~", "=": "=", "<>": "<>", "<": "<", "<=": "<=", ">": ">", ">=": ">="}

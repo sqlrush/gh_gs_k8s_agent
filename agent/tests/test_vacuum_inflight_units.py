@@ -99,6 +99,6 @@ def test_report_marks_running_tables_and_explains_skipped_lazy_vacuums():
     table = dict(inflight.mark(_tbl("t_busy", n_live_tup=400), running), trigger_line=250.0, hits=["R3"])
     rep = vacuum.VacuumReport(tables=[table], workers=WORKERS, lazy_vacuum=["会话 21（应用 AutoVacWorker）的事务"])
     risk = vacuum._risk_table_section(rep)
-    assert "R3（autovacuum 清理中，已运行 480 秒）" in risk
+    assert "死元组比例高（autovacuum 清理中，已运行 480 秒）" in risk
     blockers = vacuum._xmin_blockers_section(rep)
     assert "当前没有发现阻塞死元组回收" in blockers and "只是在做 lazy VACUUM" in blockers and "会话 21" in blockers

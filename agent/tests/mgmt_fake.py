@@ -3,6 +3,11 @@
 假取数器每次调用都用仓库里的真实登记(scripts/registry/api)校验参数名与类型(api_entry.parse_values / check_window)
 —— 适配层传错一个参数名,单测当场炸,等于把「我用到的每个 API 与参数名」逐一和登记核对了一遍。
 响应默认按登记的 response.keep/drop 过滤(模拟 GRMP);grmp_filter=False 时原样返回,用来单测适配层自己那道敏感字段兜底。
+
+**「此刻」固定(session() 用 FixedClock)。** 下面的平台响应样例,时刻都写死在 2026-12-08 ~ 12-11 10:00(库钟);
+适配层的缺省时间窗(巡检 7 天、备份 3 天、告警与变更 24 小时……)从「此刻」往回推,有的还在本地按时间窗筛记录。
+用真实当前时间时,日子一长记录就滑出窗口,断言跟着日期失效(到 2026-12-18 巡检两条记录都出了 7 天窗,
+检查项接口不再被调到)。所以测试里的此刻固定在样例之后不久的 NOW_DB,只改测试侧,产品的时间窗语义不动。
 """
 from __future__ import annotations
 
@@ -14,6 +19,7 @@ from common.grmp import api_entry
 from common.grmp.api_registry import ApiRegistry
 from common.grmp.errors import ApiNotEnabled
 from common.mgmt import MgmtSession, apis
+from common.mgmt.clock import Clock
 
 REGISTRY = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "registry"
 REG = ApiRegistry(REGISTRY)
@@ -21,6 +27,19 @@ DATA_IP = "10.0.0.9"
 INSTANCE_ID = "inst-9in14"
 OFFSET = _dt.timedelta(hours=8)          # 库在东八区
 EPOCH = _dt.datetime(1970, 1, 1)
+NOW_DB = "2026-12-11 12:00:00"           # 测试里的「此刻」(库钟):最晚一条样例(12-11 10:00)之后不久
+
+
+class FixedClock(Clock):
+    """库钟固定在 NOW_DB;显式给 utc 时照常按偏移换算。"""
+
+    def now(self, utc: Optional[_dt.datetime] = None) -> _dt.datetime:
+        if utc is not None:
+            return super().now(utc)
+        return _dt.datetime.strptime(NOW_DB, "%Y-%m-%d %H:%M:%S")
+
+
+CLOCK = FixedClock(OFFSET)
 
 
 def ms(db_text: str) -> int:
@@ -69,7 +88,7 @@ class FakeRunner:
 def session(responses: Mapping[str, Any], enabled: Optional[Iterable[str]] = None, **kw: Any) -> MgmtSession:
     runner = FakeRunner({**PLATFORM, **responses} if kw.pop("with_platform", True) else responses,
                         enabled=enabled, grmp_filter=kw.pop("grmp_filter", True))
-    return MgmtSession(runner, kw.pop("data_ip", DATA_IP), db_clock=OFFSET, registry=REG)
+    return MgmtSession(runner, kw.pop("data_ip", DATA_IP), db_clock=CLOCK, registry=REG)
 
 
 # ---------------------------------------------------------------- 平台响应样例(字段名照 catalog)

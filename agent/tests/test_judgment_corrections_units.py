@@ -500,9 +500,11 @@ def test_writing_view_keeps_the_chosen_actor_approval_and_priority_together(ledg
     result = prepare_submission(ledger, raw)
     assert result.result.ok
     _, (facts, instructions) = render_writing_views(ledger, result)
-    assert "执行人=应用侧\n  目标对象=pid=139871\n  审批状态=不需要" in facts
+    block = facts.split("  目标对象=pid=139871\n  审批=不需要审批", 1)
+    assert len(block) == 2 and "实施方式=由应用方人工执行" in block[1].split("\n- ", 1)[0], "执行方并进同一条的整句(rc8)"
     assert priority in instructions and unused not in instructions
-    assert "每项审批只适用于这一动作、执行人和目标" in instructions
+    assert "审批和执行人照建议要素逐项配对写" in instructions          # (v1.7.2 rc9)改成写法上的要求
+    assert "每项审批只适用于" not in instructions                        # 旧的陈述句曾被改写后照搬进正文
 
 
 def test_writing_separates_idle_duration_and_trend_from_a_point_in_time(ledger):
@@ -532,7 +534,7 @@ def test_approved_facts_and_public_fallback_have_different_readers(ledger):
         assert value in facts and value in fallback
     assert all(s in facts for s in ("DDL 5 项", "统计/回收更新 2 表", "GUC 参数变化未取数"))
     assert all(s in fallback for s in ("5 项 DDL", "2 张表更新了统计信息或做过回收", "尚未取得 GUC 参数变化的记录"))
-    assert "用自己的话讲" in writing and "审批状态=需要且待审批" in facts and "没采到等待方语句" in writing
+    assert "用自己的话讲" in writing and "审批=执行前要经审批" in facts and "没采到等待方语句" in writing
     assert "审批通过后" in fallback and "人工" in fallback and "复查" in fallback
     assert all(text not in fallback for text in (facts, "这项建议仍待审批", "由应用侧人工执行。", " ｜ ", "动作要点="))
     assert all(text not in facts for text in (sample.env_summary, coverage.summary, fallback, "已被驳回"))
@@ -554,7 +556,7 @@ def test_degraded_result_keeps_only_plan_nodes_from_the_requested_statement(ledg
     question = f"下单更新卡住，另一个查询 `{asked}` 也很慢"
     sample = replace(ledger, query_text=question, eval_window={}, items=ledger.items + (evidence,))
     answer = render_degraded_inconclusive(sample)
-    assert "已取得 6 条实测记录" in answer
+    assert "实测记录" not in answer, "v1.7.3:不写取得多少条记录这类流程话"
     assert "当前阻塞采样" in answer
     if observed:
         assert "查询的" + observed in answer

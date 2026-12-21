@@ -1,0 +1,40 @@
+- src:
+    kind: symptom
+    name: 新建连接高峰时 ProcArrayLock 等待冲高
+  rel: caused_by
+  dst:
+    kind: rootcause
+    name: 高频新建连接放大 ProcArrayLock 争用
+  source: defects/KD-0002.md#现象
+  confidence: 1.0
+  status: accepted
+- src:
+    kind: rootcause
+    name: 高频新建连接放大 ProcArrayLock 争用
+  rel: identified_as
+  dst:
+    kind: defect
+    name: KD-0002
+  source: defects/KD-0002.md#鉴别条件
+  confidence: 1.0
+  status: accepted
+- src:
+    kind: defect
+    name: KD-0002
+  rel: handled_by
+  dst:
+    kind: action
+    name: 应用侧启用连接池并保持最小空闲连接
+  source: defects/KD-0002.md#规避办法
+  confidence: 1.0
+  status: accepted
+- src:
+    kind: defect
+    name: KD-0002
+  rel: handled_by
+  dst:
+    kind: action
+    name: 运维侧按应用账号限制新建连接速率
+  source: defects/KD-0002.md#规避办法
+  confidence: 1.0
+  status: accepted

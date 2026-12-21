@@ -105,6 +105,7 @@ def kb(tmp_path):
     shutil.copytree(_SAMPLE, d)
     for sub in ("profiles", "runbooks", "defects", "baselines", "product", "wiki"):   # 样例自带的类型化条目换成本文件的
         shutil.rmtree(d / sub, ignore_errors=True)
+    (d / "graph" / "defects.yaml").unlink(missing_ok=True)      # 样例的缺陷链连着样例自带的 KD-0002,随条目一并换掉
     for rel, text in TYPED.items():
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
         (d / rel).write_text(text, encoding="utf-8")

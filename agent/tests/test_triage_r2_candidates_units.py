@@ -96,9 +96,9 @@ def test_connection_mix_sums_by_app_and_names_the_idle_hoarder():
         "此刻客户端连接共 431 个（不含内核后台线程），连接使用率 86.2%（431 / max_connections = 500），"
         "按状态：空闲 310、活跃 120、事务中空闲 1；按应用：" + app_conns.app_text(app_conns.by_app(CONN_ROWS)[0]))
     assert mix["breakdown"] == (("idle", 310), ("active", 120), ("idle in transaction", 1))
-    assert idle["objects"] == ("app-idle",) and idle["value"] == 300 and idle["contribution_pct"] == 69.6
+    assert idle["objects"] == ("app-idle", "u") and idle["value"] == 300 and idle["contribution_pct"] == 69.6
     assert idle["summary"].startswith("应用 app-idle 取走的连接没有归还：连接几乎全部空闲却还在新建，疑似连接泄漏；"
-                                      "它占着 300 个空闲连接（该应用共 300 个连接；空闲连接占此刻全部 431 个"
+                                      "它（数据库账号 u）占着 300 个空闲连接（该应用共 300 个连接；空闲连接占此刻全部 431 个"
                                       "客户端连接的 69.6%，上限 max_connections = 500），导致连接数逼近上限；"
                                       "空闲连接最早一条已连 2.0 小时、最晚一条 20 秒前建立、空闲最长 1.9 小时")
     assert idle["summary"].endswith(conn_mix.LEAK_TAIL) and idle["breakdown"] == (("idle", 300),)   # 疑似泄漏的写法见 test_triage_conn_leak_units
@@ -110,7 +110,7 @@ def test_the_mix_uses_the_shared_by_app_totals():
     rows += [{**_conn("WDRSnapshot", "idle", 1), "client_ip": "local"}]
     mix, idle = conn_mix.evidence(rows, "270")
     assert mix["value"] == 240 and "WDRSnapshot" not in mix["summary"] and "连接使用率 88.9%" in mix["summary"]
-    assert idle["objects"] == (app_conns.UNSET_APP,) and "来自 2 个客户端地址" in mix["summary"]
+    assert idle["objects"] == (app_conns.UNSET_APP, "u") and "来自 2 个客户端地址" in mix["summary"]
     assert conn_mix.owner(type("I", (), {"objects": idle["objects"]})()) == "应用负责人"
 
 

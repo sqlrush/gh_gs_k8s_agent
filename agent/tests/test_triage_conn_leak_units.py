@@ -39,16 +39,16 @@ def test_all_three_conditions_name_the_app_and_the_leak_in_one_clause():
     rows = [_row(n=290), _row(state="active", n=5, oldest=7200, newest=20, idle=0), _row("app-b", "active", 100)]
     fact = _idle(rows)
     summary = fact["summary"]
-    assert summary.startswith(conn_mix.LEAK_HEAD % "app-a" + "；它占着 290 个空闲连接（该应用共 295 个连接；")
+    assert summary.startswith(conn_mix.LEAK_HEAD % "app-a" + "；它（数据库账号 u）占着 290 个空闲连接（该应用共 295 个连接；")
     assert _same_clause(summary, "app-a", "疑似连接泄漏", "没有归还")
     assert summary.endswith("；" + conn_mix.LEAK_TAIL)
     assert "空闲连接最早一条已连 2.0 小时、最晚一条 20 秒前建立" in summary
     assert "空闲连接还在新增" not in summary and "没有归还或连接池上限过大" not in summary
-    assert (fact["objects"], fact["value"], fact["metric"]) == (("app-a",), 290, conn_mix.IDLE_METRIC)
+    assert (fact["objects"], fact["value"], fact["metric"]) == (("app-a", "u"), 290, conn_mix.IDLE_METRIC)  # 账号跟在后面(rc9)
 
 
 def _old_wording(fact, name="app-a"):
-    return fact["summary"].startswith("应用 %s 占着 " % name) and "疑似连接泄漏" not in fact["summary"]
+    return fact["summary"].startswith("应用 %s（数据库账号 u）占着 " % name) and "疑似连接泄漏" not in fact["summary"]
 
 
 @pytest.mark.parametrize("rows, growing", [

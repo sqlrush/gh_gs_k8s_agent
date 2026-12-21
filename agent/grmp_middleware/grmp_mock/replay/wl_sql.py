@@ -19,7 +19,9 @@ import re
 from typing import List, Optional, Sequence, Tuple
 
 EPOCH0 = _dt.datetime(1970, 1, 1)
-SCHEMAS = ("pg_catalog", "dbe_perf")
+SCHEMAS = ("pg_catalog", "dbe_perf", "snapshot")
+# snapshot 模式下只有 WDR 快照表(snapshot、snap_*);别名恰好叫 snapshot 时「snapshot.snapshot_id」是取列,不剥
+_SCHEMA_TABLES = {"snapshot": re.compile(r"^(?:snapshot|snap_\w+)$")}
 NOW_WORDS = frozenset({"current_timestamp", "localtimestamp", "sysdate", "current_time"})
 NOW_CALLS = frozenset({"now", "clock_timestamp", "statement_timestamp", "transaction_timestamp", "localtimestamp"})
 _TS_LIT = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?)?$")
@@ -209,13 +211,21 @@ def _estrings(toks: List[Tok]) -> List[Tok]:
     return out
 
 
+def _schema_prefix(toks: Sequence[Tok], i: int) -> bool:
+    t = toks[i]
+    if not (t.kind == "word" and t.low in SCHEMAS and i + 2 < len(toks) and toks[i + 1].text == "."
+            and toks[i + 2].kind == "word"):
+        return False
+    tables = _SCHEMA_TABLES.get(t.low)
+    return tables is None or bool(tables.match(toks[i + 2].low))
+
+
 def _schemas(toks: List[Tok]) -> List[Tok]:
     out: List[Tok] = []
     i = 0
     while i < len(toks):
         t = toks[i]
-        if t.kind == "word" and t.low in SCHEMAS and i + 2 < len(toks) and toks[i + 1].text == "." \
-                and toks[i + 2].kind == "word":
+        if _schema_prefix(toks, i):
             i += 2
             continue
         out.append(t)

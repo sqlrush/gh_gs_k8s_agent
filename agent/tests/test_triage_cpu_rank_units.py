@@ -137,7 +137,7 @@ def test_the_cpu_candidate_offers_throttling_and_passes_the_gate(tmp_path):
     checked = prepare_submission(ledger, sample)
     assert checked.result.ok, checked.result.violations
     brief = render_writing_brief(ledger, checked)
-    assert "分别占它自身累计耗时的 93.0% / 7.0%" in brief and "实施方式=需人工执行" in brief
+    assert "分别占它自身累计耗时的 93.0% / 7.0%" in brief and "实施方式=由应用方经审批后人工执行" in brief
 
 
 def test_too_few_sessions_on_cpu_give_no_attribution(tmp_path):

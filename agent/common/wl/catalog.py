@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import pathlib
+import re
 import time
 from collections import Counter
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -22,6 +23,18 @@ from .params import ParamSpec
 from .settings import WlSettings
 
 OURS, ADHOC, SITE = "ours", "adhoc", "site"
+# 按三级申请登记的条目(v1.7.3 rc5):登记语句里的名字是「ext.<来源>_<指纹前 6 位>」(propose 生成,见 proposed_script_name)。
+# 再次诊断同类问题时,这类条目就是上次为这个缺口拟的 SQL:检索里同分时排前面、标明出处,下一步先执行它。
+PROPOSED_PREFIX = "ext."
+_PROPOSED_NAME = re.compile(r"^ext\.[a-z0-9_]+_[0-9a-f]{6}$")
+
+
+def proposed_script_name(slug: str, fingerprint: str) -> str:
+    return "%s%s_%s" % (PROPOSED_PREFIX, slug, fingerprint[:6])
+
+
+def from_proposal(name: str) -> bool:
+    return bool(_PROPOSED_NAME.match(str(name or "").strip()))
 POSTGRES_DB, BUSINESS_DB = "postgres", "business"
 NON_SQL, NO_BODY, TRUNCATED, WRITE, DOUBTFUL, EXPLAIN = (
     "非 SQL 条目", "正文未知", "正文不完整", "非只读", "有疑问", "执行计划条目")
@@ -54,6 +67,10 @@ class WlEntry:
     def user_params(self) -> Tuple[ParamSpec, ...]:
         """要模型填的参数(dbName 由技能自动填,不在其列)。"""
         return tuple(p for p in self.params if p.name != routing.PARAM)
+
+    @property
+    def from_proposal(self) -> bool:
+        return from_proposal(self.name)
 
     @property
     def is_explain(self) -> bool:

@@ -232,3 +232,20 @@ def test_cli_appends_only_with_a_ledger(tmp_path, monkeypatch):
     out = json.loads(_cli("结论：还不能确定。", "--ledger", path, "--append-missing", env=env).stdout)
     assert out["ok"] is False and out["text"].endswith(_block().strip("\n") + "\n")
     assert json.loads(_cli("结论：还不能确定。", "--append-missing", env=env).stdout)["ok"] is True, "没有台账不补"
+
+
+def test_cli_checks_and_appends_against_every_ledger_of_a_multi_instance_question(tmp_path, monkeypatch):
+    """一题两实例合并写作:--ledger 给两次,两份台账里的申请都认、漏掉的都补;只给一份时另一份的申请不认。"""
+    env = {"GSDB_HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    monkeypatch.setenv("GSDB_HOME", str(tmp_path))
+    other = "P-20261216-000002"
+    paths = []
+    for lid, key, pid in (("20261216-140500-aaaaaaaaaaaa", "inst_a__db", PID), ("20261216-140600-bbbbbbbbbbbb", "inst_b__db", other)):
+        path = str(save_ledger(EvidenceLedger(ledger_id=lid, instance_key=key, env_summary="x")))
+        wl_proposals.attach(path, {"proposal_id": pid, "sql": NEW_SQL, "dml": DML, "answer_block": _block(pid=pid)})
+        paths.append(path)
+    both = "结论。\n\n" + _block() + "\n" + _block(pid=other)
+    assert json.loads(_cli(both, "--ledger", paths[0], env=env).stdout)["ok"] is False
+    assert json.loads(_cli(both, "--ledger", paths[0], "--ledger", paths[1], env=env).stdout)["ok"] is True
+    out = json.loads(_cli("结论。", "--ledger", paths[0], "--ledger", paths[1], "--append-missing", env=env).stdout)
+    assert out["text"].count("### 建议加入白名单的 SQL") == 2 and PID in out["text"] and other in out["text"]

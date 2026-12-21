@@ -96,6 +96,27 @@ def input_modalities(env: Mapping[str, str]) -> Optional[list]:
     return list(dict.fromkeys(["text"] + items))      # text 总要有;去重保序
 
 
+# 模型思考强度(2026-12-21,v1.7.3):带思考模式的模型服务按请求体里的 reasoning_effort 决定想多深,
+# 不传就用服务端默认(DeepSeek 默认 high,另有 max;有的服务最高是 xhigh)。多跳推理的诊断(锁等待链、
+# 自治事务、计划跳变)在默认强度下每步只想一两百 token,现场可按模型服务支持的档位调高。
+_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def reasoning_effort(env: Mapping[str, str]) -> Optional[str]:
+    """MODEL_REASONING_EFFORT → opencode 模型配置 options.reasoningEffort(发给模型服务的 reasoning_effort)。
+
+    不设 = None(不传,用模型服务默认)。写错当场报错并列出可选值;具体支持哪几档看模型服务,
+    服务不认的档位会在第一次请求时由服务端报错。
+    """
+    raw = (env.get("MODEL_REASONING_EFFORT") or "").strip().lower()
+    if not raw:
+        return None
+    if raw not in _REASONING_EFFORTS:
+        raise ConfigError("MODEL_REASONING_EFFORT=%r 不认识;可选 %s(以模型服务实际支持的为准)"
+                          % (raw, "、".join(_REASONING_EFFORTS)))
+    return raw
+
+
 # 模型的上下文 / 输出上限(2026-12-01,v1.5.5)。
 # 现场:同一会话里某次之后每条消息都报模型服务的「业务处理失败(HTTP 200 但正文是错误)」。opencode 1.18.27 只在
 # 知道模型上限时才会在快满前自动压缩历史(源码:`if(e.model.limit.context===0)return!1`);自定义接入的模型不在它的
@@ -294,6 +315,9 @@ def render_opencode_config(env: Mapping[str, str]) -> dict:
     mods = input_modalities(env)
     if mods:
         model_def["modalities"] = {"input": mods, "output": ["text"]}
+    effort = reasoning_effort(env)
+    if effort:
+        model_def["options"] = {"reasoningEffort": effort}
     options = {"baseURL": proxy or "http://127.0.0.1:4099/model", "apiKey": "credproxy"}
     cfg = {
         "$schema": "https://opencode.ai/config.json",

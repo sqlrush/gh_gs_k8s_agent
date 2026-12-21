@@ -18,7 +18,8 @@ from common.triage import pack, summary
 from common.triage.candidates import action_candidates
 from common.triage.knowledge import MANUAL_HINT, manual_fallback, manual_fallbacks, manual_split, manual_text
 
-SENTENCE = "联系不上负责人，或确认这笔事务可以回滚时，由 DBA 人工结束该会话（未提交的改动会回滚）"
+SENTENCE = ("联系不上负责人，或确认这笔事务可以回滚时，由 DBA 人工结束该会话"
+            "（未提交的改动会回滚，作业要重跑并核对重复入账）")   # v1.7.2 rc9 补作业重跑
 CASE = {"id": "S2-20240109", "title": "空闲事务持锁阻塞更新", "conclusion": "已确认", "score": 0.85,
         "versions": ["5.0.*", "7.0.*"], "anti_patterns": ["禁止首选直接断开数据库会话"],
         "action_conditions": ["先经应用侧释放连接池或回滚异常事务，仅应用无响应时由 DBA 人工断开"]}
@@ -62,11 +63,12 @@ def test_submission_brief_and_public_answer_explain_the_fallback():
     option, = manual_fallbacks(result.judgment, ledger)
     assert option["cause"] and option["evidence_id"] == "E1"
     facts = render_writing_brief(ledger, result).split("### 正文禁提")[0]
-    block = facts.split("P0 止血的条件后备", 1)[1]
+    block = facts.split("P0 止血没奏效时的下一步", 1)[1]
     assert block.startswith("（") and "动作要点=" + SENTENCE in block
-    assert all(part in block for part in ("执行人=DBA", "目标对象=pid=731", "前置要求=须取得针对此会话的审批",
-                                          "实施方式=需人工执行", "所据记录=E1"))
-    assert "- P1 根治" not in facts.split("- P0 止血\n", 1)[1].split("P0 止血的条件后备", 1)[0]   # 紧跟同一会话的止血
+    assert all(part in block for part in ("目标对象=pid=731", "前置要求=须取得针对此会话的审批",
+                                          "实施方式=由 DBA 经审批后人工执行", "所据记录=E1"))
+    assert "执行人=" not in block.split("\n- ", 1)[0], "执行方并进「实施方式=」那句(v1.7.3 rc8,与已通过的处置同一写法)"
+    assert "- P1 根治" not in facts.split("- P0 止血\n", 1)[1].split("P0 止血没奏效时的下一步", 1)[0]   # 紧跟同一会话的止血
     answer = render_public_answer(result)
     assert SENTENCE + "，需人工执行" in answer and "pid=731" in answer.split("的后备", 1)[1]
     assert answer.index("**止血（P0）**") < answer.index("**止血（P0）的后备**") < answer.index("**根治（P1）**")
@@ -110,7 +112,7 @@ def test_kb_ban_or_adopted_kb_fallback_suppresses_the_builtin():
     adopted = _submit(ledger, {"precedent_matched": True, "precedent_id": CASE["id"]})
     assert adopted.result.ok, adopted.result.violations
     assert manual_fallbacks(adopted.judgment, ledger) == []
-    assert "P0 止血的条件后备" not in render_writing_brief(ledger, adopted)
+    assert "P0 止血没奏效时的下一步" not in render_writing_brief(ledger, adopted)
 
 
 def test_kb_rule_fallback_taken_through_its_action_replaces_the_builtin():
@@ -122,7 +124,7 @@ def test_kb_rule_fallback_taken_through_its_action_replaces_the_builtin():
     assert result.result.ok, result.result.violations
     assert manual_fallbacks(result.judgment, ledger) == []
     facts = render_writing_brief(ledger, result).split("### 正文禁提")[0]
-    assert facts.count("条件后备") == 1 and "应用侧回收失败" in facts
+    assert facts.count("没奏效时的升级做法") == 1 and "应用侧回收失败" in facts
 
 
 def test_existing_end_session_action_or_unconfirmed_judgment_gets_no_builtin():

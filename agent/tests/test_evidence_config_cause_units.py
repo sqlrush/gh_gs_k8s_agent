@@ -38,7 +38,7 @@ def test_the_change_record_alone_used_to_be_another_object():
     ledger = fx.ledger(fx.standard_items())
     messages = _causal(ledger, fx.judgment(fx.root(time_match=("E1", "E4"))))
     assert any("缺变更之前同一机理的实测" in m for m in messages), messages
-    assert not any(m == "条件引用了另一个对象的记录" for m in messages)
+    assert not any(m.startswith("条件引用了另一个对象的记录") for m in messages)
 
 
 def test_missing_mechanism_is_rejected():
@@ -68,7 +68,8 @@ def test_victim_reading_that_overlaps_the_change_does_not_count_as_after():
     data["root_causes"][0]["confirm_check"] = {"exists_ids": ["E3"], "time_match_ids": ["E1", "E5", "E4"],
                                                "magnitude_ids": ["E4"], "chain_closed_ids": ["E4"]}
     messages = _causal(fx.ledger(items), data)
-    assert any("在变更之后变慢或出现该机理的实测" in m for m in messages), messages
+    # (rc10)跨在变更区间上的读数单独写成「先后定不了」,不再报「缺变更之后」
+    assert any("分不出在变更前还是变更后" in m and "E4" in m for m in messages), messages
 
 
 def test_snapshot_change_counts_from_the_later_snapshot():
@@ -78,7 +79,7 @@ def test_snapshot_change_counts_from_the_later_snapshot():
                      "5000.00MiB（发现 WDR_TEMP_SPILL）", "2030-01-02 13:00:00")
     items = [fx.guc_record(), fx.avg_ms(), fx.calls(), inside, fx.spill_before()]
     messages = _causal(fx.ledger(items), fx.judgment())
-    assert any("在变更之后变慢或出现该机理的实测" in m for m in messages), messages
+    assert any("分不出在变更前还是变更后" in m for m in messages), messages      # (rc10)不算之后,写成先后定不了
     assert _causal(fx.ledger(fx.standard_items()), fx.judgment()) == []
 
 
@@ -92,7 +93,7 @@ def test_parameter_without_registered_mechanism_is_not_a_cross_object_cause():
 def test_parameter_override_state_is_not_a_change_record():
     items = [fx.override_record(), fx.avg_ms(), fx.calls(), fx.spill_after(), fx.spill_before()]
     messages = _causal(fx.ledger(items), fx.judgment())
-    assert "条件引用了另一个对象的记录" in messages, messages
+    assert any(m.startswith("条件引用了另一个对象的记录（") for m in messages), messages
 
 
 def test_title_must_name_the_parameter_and_primary_object_stays_the_victim():

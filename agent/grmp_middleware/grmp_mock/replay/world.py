@@ -300,6 +300,8 @@ def _check_db(doc: WorldDoc) -> None:
     health_repl.slot_specs(doc)
     archive.spec_of(doc)
     wl_world.spec_of(doc)          # 白名单取数(v1.7.1)的新键:冲突分项、账号、审计、库连接上限、夹带文字
+    from .model import replay_ext_check
+    replay_ext_check.validate(doc)  # 扩展开关 replay_ext(默认关闭)与各扩展的新键:只校验,不改任何派生量
 
 
 def _check_platform(doc: WorldDoc) -> None:

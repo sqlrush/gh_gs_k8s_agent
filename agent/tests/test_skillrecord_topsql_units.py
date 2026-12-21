@@ -94,7 +94,7 @@ def test_live_sample_rows_and_endpoint_observations():
     items = skillrecord.convert(SKILL, DELTA, dims=ALL)
     _common_checks(items)
     avg = _by(items, "avg_ms", "2001")
-    assert avg["value"] == 1309.2559479905435 and avg["ts"] == "" and avg["category"] == "Top SQL（增量）"
+    assert avg["value"] == 1309.256 and avg["ts"] == "" and avg["category"] == "Top SQL（增量）"
     assert "新出现" in avg["summary"] and avg["source"] == "gaussdb-topsql delta"
     assert all(i.get("confirmed", True) is True for i in items)            # 增量不受累计榜那条底线影响
     assert _by(items, "self_sec", "2001")["value"] == 521.727801

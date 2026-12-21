@@ -45,12 +45,24 @@ function hasEnvironment(text, {kernel, identifiers}) {
   return knownKernel && (!identifiers.length || identifiers.some(name => mentions(first, name, "A-Za-z0-9_.-")))
 }
 
+// 结论放第一句、环境放第二句是常见写法(「**结论：……。** 本次核对的是……」,v1.7.2 rc8):开头整段加粗的结论
+// 最多跳过一段,第一段正文的前两句里交代了环境也算,不再另补一句(补了回答里就有两句环境)。第三段以后的照旧不算。
+const BOLD_PARAGRAPH = /^\*\*(?:(?!\*\*)[^\n])+\*\*[ \t]*\n[ \t]*\n\s*/u
+const LITERAL_BLOCK = /^(?:```|~~~|\||<)/u
+
+function opensWithEnvironment(prose, environment) {
+  const paragraph = prose.replace(BOLD_PARAGRAPH, "").split(/\n\s*\n/u, 1)[0]
+  if (LITERAL_BLOCK.test(paragraph)) return false
+  return paragraph.split(/[。！？!?]|\.(?=\s|$)/u).slice(0, 2).some(sentence => hasEnvironment(sentence, environment))
+}
+
 function finishEnvironment(raw, response, stream, result, environment) {
   if (!environment || !result.valid) return nativeResponse(raw, response)
-  // 跳过标题，核对首句。后面段落的版本或另一条历史记录不能代替本次环境。
+  // 跳过标题，核对首句（以及上面说的开头两句）。后面段落的版本或另一条历史记录不能代替本次环境。
   const text = result.text.trim()
   const prose = text.replace(/^(?:(?:#{1,6}\s+[^\n]+|\*\*[^*\n]{1,24}\*\*)\s*\n)+/u, "")
-  if (hasEnvironment(text, environment) || (prose !== text && hasEnvironment(prose, environment))) {
+  if (hasEnvironment(text, environment) || (prose !== text && hasEnvironment(prose, environment)) ||
+      opensWithEnvironment(prose.trimStart(), environment)) {
     return nativeResponse(raw, response)
   }
   for (const packet of result.packets) {

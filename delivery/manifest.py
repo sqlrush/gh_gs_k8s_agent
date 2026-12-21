@@ -99,7 +99,8 @@ COMMON = {
         "backends/__init__.py", "backends/base.py", "backends/gsql_backend.py", "backends/gsql_protocol.py",
         "backends/psycopg2_backend.py",
         "kb/__init__.py", "kb/atomic.py", "kb/bm25.py", "kb/cases.py", "kb/catalog.py", "kb/chmdoc.py",
-        "kb/citestyle.py", "kb/config.py", "kb/defect_match.py", "kb/docindex.py", "kb/docnav.py", "kb/docset.py",
+        "kb/citestyle.py", "kb/config.py", "kb/defect_match.py", "kb/defect_path.py", "kb/docindex.py", "kb/docnav.py",
+        "kb/docset.py",
         "kb/docsplit.py", "kb/embed.py", "kb/env_weight.py", "kb/extract.py", "kb/feature_recall.py", "kb/graphfiles.py", "kb/htmldoc.py",
         "kb/inbox.py", "kb/indexer.py",
         "kb/layers.py", "kb/lock.py", "kb/query.py", "kb/redact.py", "kb/render.py", "kb/rulesfile.py", "kb/store.py", "kb/store_files.py",
@@ -139,12 +140,60 @@ COMMON = {
         # 证据门(v1.7.0):数字核对拆出的 grounding_claims、参数变更作根因、参数回退核对、变更归因的参数结论
         "evidence/grounding_claims.py", "evidence/paramchange.py", "evidence/config_cause.py", "evidence/param_rollback.py",
         "evidence/config_attribution.py", "evidence/health_disposal.py", "evidence/status_material.py",
-        "evidence/platform_action.py", "evidence/brief_prose.py",
+        "evidence/platform_action.py", "evidence/brief_prose.py", "evidence/dim_names.py",
         # 白名单取数(v1.7.1):申请记进台账与证据门核对、回答出口检查;白名单索引、匹配、只读判定、申请等在 wl/
         "evidence/wl_proposals.py", "evidence/wl_answer.py", "wl/*",
+        # 读数口径(v1.7.2):写作素材里累计计数的起算时刻、分项对比等;累计计数列定义与白名单申请检查共用
+        "evidence/readings.py", "cumulative.py",
+        # 布尔取值就地译文(v1.7.3 rc9):白名单行摘要(skillrecord)与 run 回包表格(wl/render)共用
+        "boolflag.py",
         # 首诊候选规则(v1.7.0):窗口对比里按天定时跑的语句不算新增;动态内存冲高时按会话内存认长语句;
         # 时段短于快照间隔时按分钟级序列找时段内的主导语句(已恢复的冲高)
         "triage/recurring.py", "triage/running_mem.py", "triage/window_sql.py",
+        # 备库查询被恢复冲突取消(v1.7.2):首诊读相关参数记成实测;写作素材里这类现象的领域要点
+        "triage/standby_cancel.py", "evidence/playbook.py",
+        # 此刻安静不能说明对象、数据、计划、报错类现象正常(v1.7.2):按原话现象分类
+        "triage/quiet_scope.py",
+        # 按本次实测补查知识库(v1.7.3 rc5):record 记完实测后,新出现的现象词带上原话再查一次,补进讲这个现象的先例
+        "triage/kb_requery.py",
+        # 实测里的现象词与下一步(v1.7.3 rc5):自治事务 / 定时作业 / 存储过程 / 条件里的自定义函数 → 取过程或函数体
+        "triage/phenomena.py",
+        # 参数差异缩到相邻两次快照(v1.7.3 rc10):gaussdb-changes 逐段比对 WDR 快照,记账按缩到的那一段对时间
+        "triage/guc_narrow.py",
+        # 执行计划条件里调用的自定义函数(v1.7.3 rc5):sqltune 的确定性发现与按实测补查共用
+        "plan_udf.py",
+        # 证据门的现成确证组合与缺口提示、上限用满的口径配对(v1.7.2 rc9);放行潜在根因前的一次升级提示(v1.7.3 rc8)
+        "evidence/proof_combo.py", "evidence/saturation.py", "evidence/upgrade_hold.py",
+        # 根因是语句、台账里还没有它的计划或调优记录时,退回提示点名先跑调优(v1.7.3 rc9)
+        "evidence/sqltune_gap.py",
+        # 写明起止的时段读数按「与所问窗口有重叠」判时间吻合(v1.7.3 rc9)
+        "evidence/period_match.py",
+        # 确证条件引了取数概况行时说它不是读数;量级只引文字状态行时点名同一次取数的计数读数(v1.7.3 rc9)
+        "evidence/condition_rows.py", "evidence/magnitude_hint.py",
+        # 根因落在索引 / 约束状态上、台账里还没有现象语句的计划时,退回提示点名先取计划(v1.7.3 rc9)
+        "evidence/plan_gap.py",
+        # 单次类指标在两个不重叠时段各一条时,读数口径给前后并列对比和倍数(v1.7.3 rc9)
+        "evidence/per_run.py",
+        # 潜在根因「还差」一行去掉退回原话里写给提交者的内部用语(v1.7.3 rc9)
+        "evidence/public_gaps.py",
+        # 舍弃的处置没有正文时,素材不照抄序列化的原文(v1.7.3 rc9)
+        "evidence/audit_text.py",
+        # 确证根因的标题、应用视角与机理:不必逐字,数字对象出自所引实测、没说反即留,机理逐句核(v1.7.3 rc10)
+        "evidence/root_wording.py",
+        # 用户点名问到的读数单列进正文、事务内空闲相关参数现值;首诊见到事务中空闲就记两个超时(v1.7.2 rc10)
+        "evidence/asked_readings.py", "evidence/idle_timeouts.py", "triage/idle_txn.py",
+        # 与根因同一对象或同一现象、讲清机制的关键读数单列进正文(v1.7.3 rc5)
+        "evidence/key_readings.py",
+        # 判断点了名、或同一对象同一时刻已在所引读数里的实测不进「正文禁提」(v1.7.3 rc8)
+        "evidence/excluded_named.py",
+        # 「还不能确定根因」的兜底正文写成人话:最强的线索、方向与具体的下一步(v1.7.3,从 renderer 拆出)
+        "evidence/degraded.py",
+        # 已知缺陷归因的证据门与写法:登记且命中、版本在受影响范围、鉴别条件逐条有实测才放「确认是已知缺陷」(v1.7.3)
+        "evidence/defect_claim.py", "evidence/defect_writing.py",
+        # 高频短事务排队与自治事务的首诊判读、定时作业会话的两步止血、绑定参数的通用计划提示、
+        # 处置写法(具体语句 / 人工执行 / 先后顺序)与布尔列读法、重建索引的处置句按原句采用(v1.7.3)
+        "triage/lock_hot.py", "triage/autonomous.py", "jobstop.py", "bindplan.py",
+        "evidence/action_writing.py", "evidence/bool_columns.py", "evidence/index_rebuild.py",
         # 巡检编排与分析库(v1.7.0):与 runtime 共用(镜像里 runtime 也带,只是技能入口 gaussdb-inspect 只在巡检镜像)
         "inspect/*",
         # 管控 API 适配层(v1.7.0):库外数据(实例、拓扑、告警、监控、变更、备份……)按登记名经中间件取,两个诊断类包共用
@@ -257,6 +306,7 @@ ENV = {
     "GSDB_WL_USER_ID": (("diag",), "否", "申请生成的登记语句里填的工号;不设时写占位 <工号>"),
     "GRMP_API_CONCURRENCY": (("diag",), "否", "管控 API 同时在途的调用数(默认 2;中间件转发管控接口限流时可调低)(v1.7.0)"),
     "GSDB_RENDER_CALL": (("diag",), "运行时注入", "关联本次主诊工具调用与结论包。运行时为每次调用临时提供，普通命令行可省略"),
+    "GSDB_RENDER_UNTIL_MS": (("diag",), "运行时注入", "本轮收尾时刻(毫秒时间戳):离它不够再修正一次时，结论包当场收口、不再退回。运行时为每次调用临时提供，普通命令行可省略"),
     "GSDB_ENV_QUESTION": (("diag",), "运行时注入", "变更追溯以本次问题核对可公开的实例名称"),
     "GSDB_ENV_NAMES": (("diag",), "运行时注入", "在当前对话按实例及数据库复用此前已确认公开的名称"),
     "KB_CLIP_ORIGINS": (("kbimport",), "否", "允许剪藏的网站来源(逗号分隔);空 = 网页剪藏关闭"),

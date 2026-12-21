@@ -276,6 +276,7 @@ _STRUCT_LABELS = {
     "loop_sql": "循环里跑 SQL",
     "per_row_dml": "循环内逐行 DML",
     "exception_in_loop": "循环内 EXCEPTION 块",
+    "swallowed_exception_in_loop": "循环内 WHEN OTHERS 吞掉异常后接着循环",
     "dynamic_sql": "动态 SQL(EXECUTE)",
 }
 _KB_TABLES_MAX = 8          # 检索文本里最多带几张表:够对上案例里的对象名,又不把查询词稀释掉

@@ -75,6 +75,8 @@ def _default_exec(text: str) -> Tuple[SqlCtx, ...]:
 
 def _exec_specs(st, sm: SessionMem) -> Sequence[SqlCtx]:
     v = sm.view
+    if v.tags.get("mem_ctx"):                             # 扩展 job_session_memory:作业会话写明的拆法
+        return v.tags["mem_ctx"]
     return cfg_of(st).sql_mem.get(v.sql_id) or _default_exec(v.query)
 
 

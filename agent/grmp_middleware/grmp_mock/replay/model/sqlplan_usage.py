@@ -139,7 +139,7 @@ def _planned(st, sql, table: Table, at: float) -> Optional[str]:
     from . import sqlplan_engine as eng          # 引擎经 health 间接 import 本模块,这里晚一点导入免得成环
     if sql.kind not in eng.PLANNABLE:
         return None
-    req = eng.Request(text=sql.text, sql_id=sql.id, t=at, user=sql.user, db=sql.db, custom=True)
+    req = eng.exec_request(st, sql, sql.text, at, sql.user, sql.db)
     try:
         root = eng.plan_tree(st, req)
     except (PlanError, KeyError, ValueError):     # 规划不了的语句退回按条件列认

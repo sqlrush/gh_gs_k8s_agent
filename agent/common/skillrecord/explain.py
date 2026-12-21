@@ -16,7 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from .. import plankind
+from .. import bindplan, plankind
+from . import udfcond
 from .base import (INSTANCE, RecordError, Scope, TableSpec, full_ts, is_blank, item, looks_like_address, mentioned,
                    object_metric, table_items, truncate)
 
@@ -161,12 +162,46 @@ def plan_block(plan: Any, kind_text: str, source: Any, objects: Sequence[str], s
     bits = (["来源：%s" % src] if src else []) + (["语句：%s" % truncate(sql, 60)] if not is_blank(sql) else [])
     extra = "（%s）" % "；".join(bits) if bits else ""
     head = [note(category, KIND_METRIC, kind_text, objects, scope, skill, extra)] if kind_text else []
-    return head + plan_items(plan, objects, scope, skill, category) + source_items(source, objects, scope, category, skill)
+    return (head + plan_items(plan, objects, scope, skill, category) + source_items(source, objects, scope, category, skill)
+            + misestimate_items(plan, objects, scope, skill, category, sql=sql))
+
+
+MISESTIMATE_RATIO = 10.0        # 实际与估算差到这个倍数才记
+MISESTIMATE_MIN_ROWS = 1000     # 两边都很小(估 1 行、实际 20 行)不记
+MISESTIMATE_LIMIT = 3
+MISESTIMATE_METRIC = "估算行数偏差(倍)"
+
+
+def misestimate_items(plan: Any, objects: Sequence[str], scope: Scope, skill: str = SKILL,
+                      category: str = CATEGORY_PLAN, sql: Any = "") -> List[Dict[str, Any]]:
+    """带实际值的计划里,估算行数与实际行数差 MISESTIMATE_RATIO 倍以上的节点(v1.7.3 rc5,最多 MISESTIMATE_LIMIT 个,
+    偏差大的在前):估算、实际两个数写进同一条。通用计划、统计失真时这对数是关键读数,原先只在逐行明细里、
+    风险提示又截在 actual 之前,两个数从没同时出现过。两个数都是每次循环的行数(计划原值)。"""
+    found = []
+    for n in plan_nodes(plan):
+        if not n["actual"]:
+            continue
+        est, real = int(n["cost"]["rows"]), int(n["actual"]["rows"])
+        ratio = max(est, real) / max(1, min(est, real))
+        if max(est, real) >= MISESTIMATE_MIN_ROWS and ratio >= MISESTIMATE_RATIO:
+            found.append((ratio, n, est, real))
+    out = []
+    for ratio, n, est, real in sorted(found, key=lambda f: -f[0])[:MISESTIMATE_LIMIT]:
+        who = ([n["rel"]] if n["rel"] else []) + [o for o in objects if o != n["rel"]]
+        bound = "；" + bindplan.MISESTIMATE_NOTE if real > est and bindplan.has_bind(sql) else ""
+        extra = "（%s：估算 %d 行、实际 %d 行，%s %.1f 倍%s）" % (truncate(n["op"], 40), est, real,
+                                                        "低估" if real > est else "高估", ratio, bound)
+        out.append(note(category, MISESTIMATE_METRIC, round(ratio, 1), who, scope, skill, extra))
+    return out
 
 
 def subject(source: Any, session: Optional[Mapping[str, Any]] = None) -> List[str]:
+    """对象:来源里的 sql_id;--pid 时再加「会话 N」,来源没写 sql_id 而会话块带了当前语句的 unique_sql_id 时也写上
+    (v1.7.3 rc6:按会话看的计划原来只记「会话 N」,和这条语句在 Top SQL 等处的读数对不上)。"""
     m = _SQL_ID_RE.search(str(source or ""))
     out = [m.group(1)] if m else []
+    if not out and session and not is_blank(session.get("sql_id")):
+        out.append(str(session["sql_id"]).strip())
     if session and not is_blank(session.get("pid")):
         out.append("会话 %s" % session["pid"])
     return out or [INSTANCE]
@@ -228,6 +263,6 @@ def convert(payload: Mapping[str, Any]) -> List[Dict[str, Any]]:
     scope = _scope(kind, payload.get("source"), session)
     kind_text = payload.get("plan_kind_text") or plankind.TEXT.get(kind, "")
     return (plan_block(plan, kind_text, payload.get("source"), objects, scope, CATEGORY_PLAN, payload.get("sql"))
-            + risk_items(payload.get("findings"), objects, scope)
+            + risk_items(payload.get("findings"), objects, scope) + udfcond.items(plan, objects, scope, SKILL)
             + _session_items(session, scope) + _history_items(payload.get("history"))
             + note_items(payload.get("notes"), objects, scope) + node_items(plan, scope))

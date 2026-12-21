@@ -5,7 +5,11 @@ import {
   diagnosisQuestion, directCommand, MISSING_MATERIAL, recordCommand, submitCommand, submitTool, triageCommand,
 } from "./diagnosis-submission.js"
 import { digestDenials } from "./denial-digest.js"
+import { pendingHint, triageQuestion } from "./question-split.js"
 import { trimSkillBody } from "./skill-trim.js"
+import {
+  closingFallback, closingFiles, closingSections, mergeSubmission, multi, packState, roundTargets,
+} from "./round-merge.js"
 import {
   ANALYSIS_DEADLINE_MS, COMPOUND_DEADLINE_MS, appendNote, closingAnswer, closingMaterial, closingRequest,
   ledgerCloseout, ledgerRecorded, noteTitle, turnCap, writeUntil,
@@ -26,7 +30,8 @@ const LEDGER_REQUIRED = {
 }
 // 诊断题属分析类:首诊回执到达前先按分析类截止线计(v1.6.1:上限 180 秒、150 秒截止渲染,与 common/triage/budget.py 一致)。
 // 首轮发现不止一条独立线索的复合题自动延长到 300 秒、260 秒截止(budget.py COMPOUND_RENDER_DEADLINE_S),
-// 首诊回执带 compound=true;同一轮只延长一次。两档都以提问时刻封顶(turn-closing.js turnCap)。
+// 首诊回执带 compound=true;同一轮只延长一次。一题问到两个及以上实例、各自首诊时也按复合档(v1.7.3)。
+// 两档都以提问时刻封顶(turn-closing.js turnCap)。
 
 // 本地交付已校验的原文，只有实际发起过写作请求且收到用量时才回传用量。
 function localReply(markdown, request, usage) {
@@ -93,6 +98,7 @@ function verifiedResult(result, call) {
         deadline: receipt.deadline_ms, ledger: receipt.ledger_id, require: receipt.require_submission === true,
         file: receipt.ledger_file, direct: receipt.require_submission === true ? directCommand(receipt) : undefined,
         compound: receipt.compound === true, submit, record: recordCommand(receipt),
+        instance: typeof receipt.instance === "string" && receipt.instance ? receipt.instance : undefined,
       }
     }
     if (!receipt.pack_id) return
@@ -183,6 +189,20 @@ function writingRequest(request, final, provider) {
   return { ...rest, messages: [...system, question, material] }
 }
 
+// 写作那一步偶发回了空的、没写完的或带工具协议的正文(v1.7.2 rc9):很快就失败的,按同一份素材再写一次,两次都不行
+// 才交后备正文;写了很久才失败的不再重写,免得拖过收尾时限。被取消的照旧往上抛,不重写。
+// attempt(reply) 发一次写作请求,失败时用 reply 交后备正文;第一次失败先记下后备,不交。
+export const WRITING_RETRY_WITHIN_MS = 30000
+
+export async function writeOnceMore(attempt, localReply) {
+  const started = Date.now()
+  let failed
+  const first = await attempt((...reply) => { failed = reply })
+  if (!failed) return first
+  if (Date.now() - started > WRITING_RETRY_WITHIN_MS) return localReply(...failed)
+  return attempt(localReply)
+}
+
 function publishFallback(pack) {
   const script = "/opt/agent/config/opencode/skills/common/evidence/deferred.py"
   execFileSync("/usr/local/bin/python3", ["-I", script], { input: JSON.stringify(pack), timeout: 5000 })
@@ -204,7 +224,7 @@ export class DiagnosisTurns {
     if (!id || output.message.role !== "user" || !output.parts?.some(part => !part.synthetic)) return
     const session = this.sessions.get(sessionID) || { calls: new Map(), closed: new Map(), pending: new Map(),
       environments: new Map(), knownNames: new Map(), tickets: new Map(), users: 0,
-      starts: new Map(), notes: new Map(), tracked: new Map() }
+      starts: new Map(), notes: new Map(), tracked: new Map(), asked: new Map(), hinted: new Map() }
     if (session.user !== id) session.users += 1
     session.user = id
     session.agent = output.message.agent || agent
@@ -220,7 +240,8 @@ export class DiagnosisTurns {
     session.tracked.clear()
     for (const ticket of session.tickets.values()) this.replies.delete(ticket)
     session.tickets.clear()
-    for (const map of [session.closed, session.pending, session.environments, session.starts, session.notes]) {
+    for (const map of [session.closed, session.pending, session.environments, session.starts, session.notes,
+      session.asked, session.hinted].filter(Boolean)) {
       for (const user of map.keys()) if (user !== session.user) map.delete(user)
     }
     if (!session.closed.size && !session.pending.size && !session.environments.size && !session.knownNames.size) this.sessions.delete(id)
@@ -231,9 +252,29 @@ export class DiagnosisTurns {
     this.sessions.delete(id)
   }
 
-  render({ sessionID, callID }, kind = "diagnose-render") {
+  // 首诊命令在执行前登记交给首诊的问题:同一步并行的几个首诊,先跑完的那个也算上其余几个(question-split.js)
+  render({ sessionID, callID }, kind = "diagnose-render", command) {
     const s = this.sessions.get(sessionID)
-    if (s && callID) s.calls.set(callID, { user: s.user, agent: s.agent, nonce: randomUUID(), kind })
+    if (!s || !callID) return
+    s.calls.set(callID, { user: s.user, agent: s.agent, nonce: randomUUID(), kind })
+    const asked = kind === "diagnose-triage" ? triageQuestion(command) : undefined
+    if (asked && s.asked) s.asked.set(s.user, new Map([...(s.asked.get(s.user) || []), [callID, asked]]))
+  }
+
+  // 原话是编号的几问、本轮首诊只交了其中一部分时,首诊输出末尾提示一次还没交的那几条;首诊失败的问题不算交过
+  splitNote(s, call, callID, user, question, result) {
+    const asked = s.asked?.get(call.user)
+    if (!result) {
+      if (asked?.has(callID)) s.asked.set(call.user, new Map([...asked].filter(([id]) => id !== callID)))
+      return
+    }
+    if (call.user !== user || !asked) return
+    const text = question.filter(part => part.type === "text").map(part => part.text).join("\n")
+    const hint = pendingHint(text, [...asked.values()], s.hinted.get(user) || [])
+    if (!hint) return
+    s.hinted.set(user, [...(s.hinted.get(user) || []), ...hint.shown])
+    result.output += "\n" + hint.note
+    if (typeof result.metadata?.output === "string") result.metadata.output += "\n" + hint.note
   }
 
   async changes(input) {
@@ -287,6 +328,9 @@ export class DiagnosisTurns {
     if (call && ["diagnose-render", "changes-environment"].includes(call.kind) && session.knownNames.size) {
       env.GSDB_ENV_NAMES = JSON.stringify(Object.fromEntries(session.knownNames))
     }
+    // 本轮收尾时刻(以提问时刻封顶,比台账的首诊起点早)交给 render:退回后剩的时间不够再改一次时由它当场收口(v1.7.2 rc9)
+    const until = call?.kind === "diagnose-render" ? session.pending.get(call.user)?.deadline : undefined
+    if (Number.isFinite(until)) env.GSDB_RENDER_UNTIL_MS = String(Math.trunc(until))
   }
 
   transport(config) {
@@ -324,8 +368,8 @@ export class DiagnosisTurns {
         return awaitingSubmission(send, request, localReply, final, close)
       }
       const writing = writingRequest(request, final, id)
-      return writingResponse(() => upstream(url, { ...init, headers, body: JSON.stringify(writing) }),
-        writing, final.fallback, localReply, init?.signal || url?.signal, final.environment)
+      return writeOnceMore(reply => writingResponse(() => upstream(url, { ...init, headers, body: JSON.stringify(writing) }),
+        writing, final.fallback, reply, init?.signal || url?.signal, final.environment), localReply)
     }
   }
 
@@ -354,6 +398,7 @@ export class DiagnosisTurns {
     if (!call) return
     s.calls.delete(callID)
     const final = verifiedResult(result, call)
+    if (!final && call.kind === "diagnose-triage") this.splitNote(s, call, callID)
     if (!final && !["diagnose-triage", "changes-environment"].includes(call.kind)) return
     // 同会话可能已排入下一条用户消息，工具 part 所属助手的 parentID 才是实际发起回合。
     const messages = await this.history(sessionID)
@@ -387,27 +432,46 @@ export class DiagnosisTurns {
       return
     }
     rememberNames(s, final.environment)
-    if (final.deadline !== undefined) return this.extendPending(s, turn, prev, final)
-    s.pending.delete(user)
-    if (final.sections && !question.length) throw new Error("无法关联本次写作素材与原用户问题")
+    if (final.deadline !== undefined) {
+      this.extendPending(s, turn, prev, final)
+      if (call.kind === "diagnose-triage") this.splitNote(s, call, callID, user, question, result)
+      return
+    }
     // 记下这次提交的那份台账(一题多实例时不一定是最后一次首诊的那份):出口按它核对申请区块
     const file = prev?.ledgers?.[final.ledger] || prev?.file
-    if (!s.closed.has(user)) s.closed.set(user, { ...final, question, agent, file })
+    // 一题几个实例:还有实例没交判断时本轮继续(提示交下一份),都交齐了按全部台账合并收口;单实例为 undefined
+    const merged = mergeSubmission(prev, final, file)
+    if (merged?.pending) {
+      s.pending.set(user, merged.pending)
+      result.output += merged.note
+      if (typeof result.metadata?.output === "string") result.metadata.output += merged.note
+      return
+    }
+    s.pending.delete(user)
+    if ((final.sections || merged) && !question.length) throw new Error("无法关联本次写作素材与原用户问题")
+    if (!s.closed.has(user)) s.closed.set(user, merged ? { ...merged.closed, question, agent } : { ...final, question, agent, file })
   }
 
   // 复合题把本轮已有截止点顺延到复合档(与新回执取早者),再跑首诊不能二次顺延;两档都以提问时刻封顶。
+  // 一题问到两个及以上不同实例、每份首诊都要交判断时也按复合档(v1.7.3):各份首诊只拿到自己那一问,
+  // 回执按单题算截止,这时新回执的截止点同样顺延一档再取早者。
   extendPending(s, turn, prev, final) {
-    const compound = Boolean(prev?.compound || final.compound)
-    const extend = final.compound && !prev?.compound ? COMPOUND_DEADLINE_MS - ANALYSIS_DEADLINE_MS : 0
-    const deadline = Math.min((prev?.deadline ?? Infinity) + extend, final.deadline, turnCap(turn.started, compound))
+    const targets = roundTargets(prev, final)
+    const spread = multi(targets) && !final.compound
+    const compound = Boolean(prev?.compound || final.compound || spread)
+    const grow = COMPOUND_DEADLINE_MS - ANALYSIS_DEADLINE_MS
+    const extend = compound && !prev?.compound ? grow : 0
+    const receipt = spread ? final.deadline + grow : final.deadline
+    const deadline = Math.min((prev?.deadline ?? Infinity) + extend, receipt, turnCap(turn.started, compound))
     const require = prev?.require || final.require
     const pack = final.pack || (!require || prev?.ledger === final.ledger ? prev?.pack : undefined)
     const same = prev?.ledger === final.ledger
     // 本轮做过首诊的台账都记下(v1.7.1:一题问到两个实例时各自首诊,record / render 用哪一份都认)
     const ledgers = {...(prev?.ledgers || {}), ...(final.file && final.ledger ? {[final.ledger]: final.file} : {})}
     s.pending.set(turn.user, {...turn, deadline, pack, require, direct: final.direct, ledger: final.ledger,
-      file: final.file || prev?.file, ledgers, compound, submit: final.submit || (same ? prev?.submit : undefined),
-      record: final.record || (same ? prev?.record : undefined)})
+      file: final.file || prev?.ledgers?.[final.ledger] || prev?.file, ledgers, compound,
+      submit: final.submit || (same ? prev?.submit : undefined),
+      record: final.record || (same ? prev?.record : undefined), ...targets, rendered: prev?.rendered})
     this.active(s, turn.user)
   }
 
@@ -418,13 +482,14 @@ export class DiagnosisTurns {
 
   // 本轮首诊台账文件(回答出口核对白名单申请编号用);不是诊断轮时为 undefined
   async ledgerFile({ sessionID, messageID, callID }) {
-    return (await this.final({sessionID, messageID, callID}, true))?.file
+    const state = await this.final({sessionID, messageID, callID}, true)
+    return state?.files || state?.file
   }
 
   // 这段文字是诊断轮按写作素材写好的最终回答(含截止收尾时模型写的那份)时,给出本轮台账文件(出口补齐漏掉的申请区块);否则 undefined
   async writtenLedger({ sessionID, messageID, callID }) {
     const state = await this.final({sessionID, messageID, callID})
-    return state?.sections || state?.written ? state.file : undefined
+    return state?.sections || state?.written ? state.files || state.file : undefined
   }
 
   async turn({ sessionID, messageID, callID }) {
@@ -492,7 +557,9 @@ export class DiagnosisTurns {
     if (s && pending.user && !s.closed.has(pending.user)) {
       s.pending.delete(pending.user)
       // 截止收尾的正文也是模型按素材写的:记下台账,回答出口照样补齐 / 还原申请区块(v1.7.1)
-      s.closed.set(pending.user, { answer: result.text, agent: pending.agent, file: pending.file, written: true })
+      const files = closingFiles(pending)
+      s.closed.set(pending.user, { answer: result.text, agent: pending.agent, file: pending.file, written: true,
+        ...(files ? { files } : {}) })
     }
     return localReply(result.text, request, result.usage)
   }
@@ -503,8 +570,8 @@ export class DiagnosisTurns {
     const notes = this.sessions.get(pending.sessionID)?.notes.get(pending.user)
     const question = pending.question?.length ? pending.question : request.messages?.find(m => m.role === "user")?.content || ""
     const material = closingMaterial(closeout.markdown, notes, closeout.recorded)
-    const writing = writingRequest(request, { question, sections: [material] }, provider)
-    return closingAnswer(send, closingRequest(writing), closeout.markdown, writeUntil(pending), signal)
+    const writing = writingRequest(request, { question, sections: closingSections(pending, material) }, provider)
+    return closingAnswer(send, closingRequest(writing), closingFallback(pending, closeout.markdown), writeUntil(pending), signal)
   }
 
   // 台账降级渲染（兜底文本）与本轮台账里 record 记下的实测（收尾素材单列）。
@@ -524,7 +591,8 @@ export class DiagnosisTurns {
     const pending = s.pending.get(user)
     if (pending?.pack && Date.now() >= pending.deadline) {
       this.publish(pending.pack)
-      s.closed.set(user, { answer: pending.pack.rendered_markdown, agent: pending.agent })
+      const merged = packState(pending)
+      s.closed.set(user, merged ? { ...merged, agent: pending.agent } : { answer: pending.pack.rendered_markdown, agent: pending.agent })
       s.pending.delete(user)
     }
     return s.closed.get(user)

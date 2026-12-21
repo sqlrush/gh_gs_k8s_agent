@@ -168,6 +168,26 @@ def test_unknown_modality_fails_loudly_with_the_choices():
     assert "images" in str(exc.value) and "image" in str(exc.value) and "text,image" in str(exc.value)
 
 
+# ---- 模型思考强度(2026-12-21,v1.7.3:默认强度下多跳推理每步只想一两百 token) --------
+
+def test_reasoning_effort_is_not_sent_unless_declared():
+    m = podctl.render_opencode_config(_ENV)["provider"]["model-service"]["models"]["deepseek-flash"]
+    assert "options" not in m                                   # 不设 = 不传,用模型服务默认
+
+
+@pytest.mark.parametrize("raw,want", [("max", "max"), (" XHigh ", "xhigh"), ("low", "low")])
+def test_declared_reasoning_effort_reaches_the_model_options(raw, want):
+    """opencode 把模型 options.reasoningEffort 发成请求体的 reasoning_effort(rc5 镜像里实测抓包确认)。"""
+    m = podctl.render_opencode_config(dict(_ENV, MODEL_REASONING_EFFORT=raw))["provider"]["model-service"]["models"]
+    assert m["deepseek-flash"]["options"] == {"reasoningEffort": want}
+
+
+def test_unknown_reasoning_effort_fails_loudly_with_the_choices():
+    with pytest.raises(podctl.ConfigError) as exc:
+        podctl.render_opencode_config(dict(_ENV, MODEL_REASONING_EFFORT="ultra"))
+    assert "ultra" in str(exc.value) and "xhigh" in str(exc.value)
+
+
 def test_render_opencode_config_matches_template_keys():
     """docker/opencode.jsonc.tmpl 是给人看的;它的顶层键必须和真正渲染出来的一致,否则文档骗人。"""
     tmpl = json.loads(podctl.strip_jsonc((_ROOT / "docker" / "opencode.jsonc.tmpl").read_text(encoding="utf-8")))

@@ -172,7 +172,7 @@ def _db(pct):
 def test_manual_cleanup_does_not_say_nothing_to_do_when_freeze_is_due():
     quiet = vacuum.VacuumReport(tables=[], settings=SETTINGS, freeze=[_db(10)])
     text = vacuum._manual_cleanup_section(quiet)
-    assert "没有表命中死元组规则（R1–R4）" in text and "当前没有需要手工介入的表" in text
+    assert "没有表命中死元组规则 —— " in text and "R1" not in text and "当前没有需要手工介入的表" in text
     due = vacuum.VacuumReport(tables=[], settings=SETTINGS, freeze=[_db(100)])
     text = vacuum._manual_cleanup_section(due)
     assert "当前没有需要手工介入的表" not in text and "VACUUM FREEZE" in text and "100.0%" in text

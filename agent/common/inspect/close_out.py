@@ -83,6 +83,8 @@ class Chained:
             return mine
         theirs = self._fallback() if self._fallback else None
         if theirs is not None or mine is None:
+            # 原兜底自带说法(如去掉已知缺陷归因后收口,evidence/submission.DefectCloseOut)时照它说
+            self.close_note = getattr(self._fallback, "close_note", "") if theirs is not None else ""
             return theirs
         self.close_note = NOTE
         return mine

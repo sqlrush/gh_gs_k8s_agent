@@ -94,7 +94,8 @@ def shape(plan: RunPlan, rows: Sequence[Dict[str, Any]], fetched_at: str = "",
         notes.append("这个会话没有核实过切库，业务库条目按 postgres 执行")
     limit_note = limit_hit_note(entry, plan.values, raw)
     notes += [limit_note] if limit_note else []
-    return {"entry": {"id": entry.id, "name": entry.name, "origin": entry.origin},
+    return {"entry": {"id": entry.id, "name": entry.name, "origin": entry.origin,
+                      "sources": list(entry.parsed.sources)},     # 查询目标:结果没有名称列时台账拿它当对象
             "params": dict(plan.values), "exec_db": entry.exec_db, "raw_rows": raw, "truncated": raw > plan.max_rows,
             "limit_hit": bool(limit_note), "local_sql": plan.local_sql or None, "columns": out_cols,
             "rows": out_rows[:DISPLAY_ROWS], "row_count": len(out_rows), "saved_to": saved,

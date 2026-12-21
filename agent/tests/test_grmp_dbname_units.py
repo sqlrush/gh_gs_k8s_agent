@@ -80,7 +80,8 @@ def _ids(app):
 def test_interface_one_lists_db_name_first_and_optional_for_business_scripts(mock):
     make, _, _ = mock
     ids = _ids(make())
-    assert ids["sqltune.plan_text"]["param"][0] == {**routing.API_PARAM}
+    # 清单 param 只回规范字段、说明为空(GRMP 规范审计 R2):dbName 的说明是我方写给人看的,现场清单里没有
+    assert ids["sqltune.plan_text"]["param"][0] == {**routing.API_PARAM, "description": ""}
     assert [p["param_name"] for p in ids["topsql.snap_statement"]["param"]] == []
 
 

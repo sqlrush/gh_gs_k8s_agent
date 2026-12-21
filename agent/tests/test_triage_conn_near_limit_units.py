@@ -90,8 +90,8 @@ def test_no_note_when_no_app_hoards_idle_connections():
 def test_a_measured_near_limit_keeps_the_hoarder_and_its_wording():
     mix, idle = conn_mix.evidence(POOL_ROWS, "220")                     # 90.9%
     assert "只作观察" not in mix["summary"]
-    assert idle["source"] == conn_mix.IDLE_SOURCE and idle["objects"] == ("trade-svc",)
-    assert idle["summary"].startswith("应用 trade-svc 占着 150 个空闲连接（该应用共 150 个连接；")
+    assert idle["source"] == conn_mix.IDLE_SOURCE and idle["objects"] == ("trade-svc", "u")
+    assert idle["summary"].startswith("应用 trade-svc（数据库账号 u）占着 150 个空闲连接（该应用共 150 个连接；")
     assert "上限 max_connections = 220），导致连接数逼近上限" in idle["summary"]
 
 

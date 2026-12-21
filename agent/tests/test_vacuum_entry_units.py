@@ -7,6 +7,7 @@ gaussdb-vacuum/scripts 到 sys.path 最前面，避免整套件一起跑时拿�
 """
 import json
 import pathlib
+import re
 import sys
 
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -19,6 +20,8 @@ sys.path.insert(0, str(_ROOT))
 
 import vacuum  # noqa: E402
 from common.finding import Severity  # noqa: E402
+
+_RULE_ID = re.compile(r"(?<![0-9A-Za-z_])R[1-4](?![0-9A-Za-z_])")
 
 MB = 1024 * 1024
 
@@ -163,8 +166,10 @@ def test_risk_row_shows_which_rules_it_hit():
     rep = vacuum.collect(_Runner(dead=[row]), limit=20, th=_th())
     md = vacuum.render_markdown(rep)
     assert "plan_data" in md
-    assert "R1" in md
-    assert "R3" in md
+    assert "autovacuum 没追上、死元组比例高" in md                          # 风险表「命中规则」列
+    assert "命中「autovacuum 没追上」（死元组已过触发线" in md and "、「死元组比例高」（" in md
+    # 规则编号只在内部判定用,报告正文不写(读的人不知道 R1 指什么,写回答时还会被照抄)
+    assert not _RULE_ID.search(md), _RULE_ID.search(md)
 
 
 def test_risk_row_includes_the_computed_trigger_line():
@@ -186,8 +191,9 @@ def test_r4_hit_produces_the_handle_the_transaction_first_wording():
     rep = vacuum.collect(_Runner(dead=[row], xmin=[_xmin_row()]),
                          limit=20, th=_th())
     md = vacuum.render_markdown(rep)
-    assert "R4" in md
+    assert "命中「有更老的事务挡着回收」的表" in md
     assert "先处理该事务" in md
+    assert not _RULE_ID.search(md), _RULE_ID.search(md)
 
 
 # ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..config import Connection
 from ..grmp.safe_call import SafeResult
+from ..kb import versions as kbversions
 from . import apps as app_conns
 from . import jobs as env_jobs
 from . import standby_map
@@ -81,15 +82,11 @@ def to_bool(val: Any) -> bool:
 def parse_version_meta(raw: str) -> Tuple[str, str, str]:
     """把 version() 原始串解析为 (product, major, patch)。"""
     text = " ".join(str(raw or "").split())
-    m = re.search(
-        r"(GaussDB\s+Kernel|GaussDB|openGauss-lite|openGauss|MogDB)\s+"
-        r"([0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9]+)?(?:\.SPC[0-9]+)?)",
-        text,
-        re.I,
-    )
+    # 发布号的写法与知识库版本比较同一套(kb/versions.py):SPC 不分大小写、字母后缀(SPC2000b)保留
+    m = re.search(r"(GaussDB\s+Kernel|GaussDB|openGauss-lite|openGauss|MogDB)\s+(%s)" % kbversions.RELEASE, text, re.I)
     if not m:
         return ("PostgreSQL", "", text[:60]) if "postgresql" in text.lower() else ("", "", text[:60])
-    prod_raw, patch = m.group(1), m.group(2)
+    prod_raw, patch = m.group(1), kbversions.kernel_release(m.group(0))
     low = prod_raw.lower()
     product = "GaussDB" if "gaussdb" in low else ("openGauss" if "opengauss" in low else prod_raw)
     nums = re.findall(r"\d+", patch)
@@ -383,7 +380,7 @@ def build_summary_line(
 def _public_profile(raw: str) -> tuple[str, str]:
     """只复用已知的内核、版本、兼容模式和角色字段，旧摘要的自由文字不上屏。"""
     fields = [part.strip() for part in re.split(r"[,，]", raw)]
-    release = r"\d+(?:\.\d+)*(?:-[A-Za-z0-9]+)?(?:\.SPC\d+)?"
+    release = kbversions.RELEASE
     kernel = re.match(r"(?:GaussDB(?: Kernel)?|openGauss(?:-lite)?|MogDB|PostgreSQL)"
                       rf"(?:\s+({release}))?(?=$|[\s（(])", fields[0], re.I)
     facts = [kernel[0]] if kernel else []
@@ -398,8 +395,12 @@ def _public_profile(raw: str) -> tuple[str, str]:
     return ("，".join(facts), version or facts[0]) if facts else ("", "")
 
 
-def answer_environment(summary: str, instance_key: str, question: str, *, previous_names: Sequence[str] = ()) -> dict:
-    """公开资料只引用建档环境和本题已经指明的目标，不把内部存储键当实例名。"""
+def answer_environment(summary: str, instance_key: str, question: str, *, previous_names: Sequence[str] = (),
+                       registered_names: Sequence[str] = ()) -> dict:
+    """公开资料只引用建档环境和本题已经指明的目标，不把内部存储键当实例名。
+
+    registered_names 是部署时登记的、指向同一实例 IP 的别名(api 模式):题面用别名点了实例时用它称呼实例,
+    同一题问了几个实例时各段的环境句才分得开(v1.7.3,不然几段都是「该实例」,模型只好自己改写)。"""
     parts = re.split(r"[｜|]", summary, maxsplit=1)
     alias, profile = parts if len(parts) == 2 else ("", parts[0])
     if profile.strip() == instance_key:
@@ -411,7 +412,7 @@ def answer_environment(summary: str, instance_key: str, question: str, *, previo
     # 直连的键另带端口；只识别原样出现在题面里的 IP，不从键名还原主机名。
     address = re.fullmatch(r"((?:\d{1,3}\.){3}\d{1,3})(?:-\d+)?", target)
     identifiers = []
-    for name in (alias.strip(), address[1] if address else "", database if target else ""):
+    for name in (alias.strip(), *registered_names, address[1] if address else "", database if target else ""):
         if name and name not in identifiers and (name in previous_names or
                 re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", question, re.ASCII)):
             identifiers.append(name)

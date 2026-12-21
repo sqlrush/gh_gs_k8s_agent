@@ -12,6 +12,21 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.7.3
+    mixed_with: [agent-v1.7.1, agent-v1.7.0, agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端、K8s 清单与池子管家 / 槽位 / 同步代码相对 v1.7.1 都没改(协议不变);会话文件格式不变;podctl 只多读一个可选变量
+    required: []                  # 只新增可选的 MODEL_REASONING_EFFORT(不设 = 模型服务默认档)
+    steps: [rebuild_kb_import]    # 导入镜像里的根提示词红线块、知识库图谱校验与公共代码随本版更新
+    whitelist: []                 # 白名单不变(183 条),管控 API 登记仍 104 条
+    notes:
+      - "白名单不变(183 条),从 v1.7.1 升级不用导;还在 v1.7.0 的按需导 scripts-delta-20261216.sql;拿不准导到了哪一份,执行交付目录里的 scripts-align.sql(第一部分整段执行,第二部分只补部署自检报缺的那几条)"
+      - "白名单 SQL 自动生成增强:按现象检索、覆盖判定更准、申请检查加严,申请可附一条待人工执行的处置语句(授权 / 推进序列 / 启停触发器 / 建或重建索引);登记后的申请条目下次优先执行、不再重复申请(闭环)。闭环要求 GRMP 命令清单返回 SQL 正文,部署后跑 whitelist.py doctor 确认"
+      - "取数顺序:本会话还没成功跑过诊断技能时,白名单的检索 / 执行 / 申请在工具层拒绝(插件 wl-order,只在镜像形态)"
+      - "生产问题知识库包 kb-prod47-2026.12.tar.gz 单独交付(不在离线包里):在导入容器里预检同名文件后拷进知识库目录 → kb.py index → kb.py validate → kb.py health;图谱新增「认定为已知缺陷」边,缺陷没在 defects/ 登记的连线报错、不入图"
+      - "可选 MODEL_REASONING_EFFORT:agent-config 手工加(清单里没有,升级时保留集群现值);不设 = 模型服务默认档(推荐);写错 Pod 起不来;改了要重建用户 Pod"
+      - "安全红线改写(须本行安全侧确认):知识库登记过、鉴别读数齐全的已知缺陷可以点名并写修复版本,禁提热补丁;回答写出待人工执行的授权 / 序列 / 索引语句"
+      - "没指明实例时自动登录 GRMP_INSTANCE_ALIASES 里说明带「默认」的别名(只登记一个别名时就是它),回答里写明用的是哪个实例"
+      - "回滚到 v1.7.1:镜像与模板换回即可;MODEL_REASONING_EFFORT 旧版不读;知识库不用回退(旧版读到「认定为已知缺陷」的边报非法并跳过)"
+      - "Fuyao 模式:状态服务(statesvc)与凭据代理(credproxy)随 runtime 镜像同批换成本版;用本版模板包注册 gsdb-runtime-v1-7-3 / gsdb-import-v1-7-3"
   - version: agent-v1.7.1
     mixed_with: [agent-v1.7.0, agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端与池子管家 / 槽位 / 同步代码都没改(协议不变);会话文件格式不变,台账新键 wl_proposals 旧版按键读取、忽略
     required: []                  # 新开关 GSDB_WL_* 都有默认值(agent-config);巡检默认不启用

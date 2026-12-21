@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
-export const MISSING_MATERIAL = "本轮尚未取得通过校验的诊断素材，暂时无法给出根因和处置。"
+// 用户可见的兜底答复(v1.7.2 rc9 二轮):不用「素材」这个内部词
+export const MISSING_MATERIAL = "本轮尚未取得通过校验的诊断结果，暂时无法给出根因和处置。"
 
 // 仅纠正把明确的查因请求误送到应急快报的调用。普通提速用语不等同于先留证、先止血。
 export function diagnosisQuestion(parts) {

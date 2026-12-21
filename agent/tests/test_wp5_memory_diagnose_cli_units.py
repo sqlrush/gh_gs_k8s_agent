@@ -568,7 +568,9 @@ def test_gate3_high_action_without_measured_evidence_is_blocked():
 
 
 def test_diagnose_cli_triage_creates_ledger_and_compact_summary(tmp_path, monkeypatch, capsys):
-    """M7 硬约束验证：diagnose.py triage 完整 stdout 严格 <= 2048 字节。"""
+    """M7 硬约束验证：diagnose.py triage 的摘要与提交块严格 <= 2048 字节。
+
+    1.7.2 rc7 起白名单检索提示(一句短话,不超过 WL_HINT_MAX_BYTES)放在提交块之前、不计入这个上限。"""
     monkeypatch.setenv("GSDB_HOME", str(tmp_path))
     cli_mod = _load_diagnose_module()
     fake_runner = _FakeRunner({
@@ -587,7 +589,9 @@ def test_diagnose_cli_triage_creates_ledger_and_compact_summary(tmp_path, monkey
     assert "台账文件：" in out and "判断模板" in out and "已核实证据组" in out
     short = json.loads(out.splitlines()[-2])
     assert short["root_causes"] == [{"candidate_id": "E2", "db_mechanism": "空闲事务持锁阻塞后续请求"}]
-    assert len(out.encode("utf-8")) <= 2048
+    hint = cli_mod.WL_SEARCH_HINT + "\n"
+    assert out.count(hint) <= 1 and len(hint.encode("utf-8")) <= cli_mod.WL_HINT_MAX_BYTES + 1
+    assert len(out.replace(hint, "", 1).encode("utf-8")) <= 2048
 
 
 def test_plan_branch_returns_observed_plan_actions_in_same_call(tmp_path, monkeypatch, capsys):

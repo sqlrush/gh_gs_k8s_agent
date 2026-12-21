@@ -37,6 +37,13 @@ syncBuiltinESMExports()
 let now = params.start
 Date.now = () => now
 const mod = await import(moduleUrl)
+if (params.login) {      // 出口(tool-scope.js 的 AnswerTone,同一个 answer-tone.js 模块)记下本会话登录过的实例
+  const {AnswerTone} = await import(new URL("./answer-tone.js", moduleUrl).href)
+  const tone = new AnswerTone(() => {})
+  const call = {tool: "bash", sessionID: params.login.sessionID, callID: "login-1"}
+  tone.toolStarted(call, {command: params.login.command})
+  tone.toolFinished(call, {output: params.login.output})
+}
 const hooks = await mod.GsdbInspectTurn({})
 const results = []
 for (const step of params.steps) {
@@ -49,11 +56,11 @@ console.log(JSON.stringify({results, calls, exports: Object.keys(mod)}))
 """
 
 
-def _run(steps, tmp_path, fallback_text=""):
+def _run(steps, tmp_path, fallback_text="", login=None):
     script = tmp_path / "harness.mjs"
     script.write_text(HARNESS, encoding="utf-8")
     env = {**os.environ, "INSPECT_WORK": str(tmp_path / "work")}
-    params = {"start": T0, "steps": steps, "fallbackText": fallback_text}
+    params = {"start": T0, "steps": steps, "fallbackText": fallback_text, "login": login}
     proc = subprocess.run(["node", str(script), PLUGIN.as_uri()], input=json.dumps(params), capture_output=True,
                           text=True, env=env, timeout=60)
     assert proc.returncode == 0, proc.stderr
@@ -342,3 +349,56 @@ def test_fallback_failure_or_already_fallback_keeps_the_old_behaviour(tmp_path):
     done = _write_status(tmp_path, {**STATUS, "fallback": True})
     out = _run(_open() + [_final(CUT_BODY)], tmp_path, fallback_text=CANNED)
     assert out["results"][-1]["output"]["text"].rstrip("\n").endswith(done) and _fallback_calls(out) == []
+
+
+# ---------------------------------------------------------------- 4c. 换上的正文也掩内网地址
+# 本插件排在 tool-scope.js 之后,补注释与兜底换上的正文不再经过回答出口;交出前按 answer-tone.js 的同一规则掩地址。
+ADDR_TRIGGER = json.dumps({"instance": "10.0.0.1", "text": "10.8.8.8 上的应用报连不上", "deadline_s": 100},
+                          ensure_ascii=False)
+ADDR_STATUS = {**STATUS, "fallback": True, "unchecked": ["10.31.16.97 来源的告警记录"]}   # 注释里的字段不掩
+ADDR_LINE = "会话 4242（应用 app-x，客户端 10.31.16.99）空闲事务持锁；10.8.8.8 上的应用已恢复。"
+ADDR_MASKED = "会话 4242（应用 app-x，客户端 x.x.x.99）空闲事务持锁；10.8.8.8 上的应用已恢复。"
+ADDR_CODE = "\n\n```\nhost 10.31.16.98\n```"
+ADDR_CODE_MASKED = "\n\n（下面这段里的内网地址已隐去，写成 x.x.x.N 的地方请按实际地址填写。）\n\n```\nhost x.x.x.98\n```"
+
+
+def _addr_canned():
+    return "兜底正文：" + ADDR_LINE + ADDR_CODE + "\n\n" + naming.render_status_comment(ADDR_STATUS) + "\n"
+
+
+def test_fallback_text_is_masked_but_trigger_addresses_and_the_comment_are_kept(tmp_path):
+    want = "兜底正文：" + ADDR_MASKED + ADDR_CODE_MASKED + "\n\n" + naming.render_status_comment(ADDR_STATUS) + "\n"
+    # 没有 status.json 却贴了注释 → 兜底
+    out = _run(_open(trigger=ADDR_TRIGGER) + [_final(BODY + "\n" + naming.render_status_comment(STATUS))],
+               tmp_path, fallback_text=_addr_canned())
+    assert out["results"][-1]["output"]["text"] == want and len(_fallback_calls(out)) == 1
+    # 正文被截断 → 兜底
+    _write_status(tmp_path)
+    out = _run(_open(trigger=ADDR_TRIGGER) + [_final(CUT_BODY)], tmp_path, fallback_text=_addr_canned())
+    assert out["results"][-1]["output"]["text"] == want and len(_fallback_calls(out)) == 1
+
+
+def test_comment_correction_masks_the_body_and_intact_text_is_left_to_tool_scope(tmp_path):
+    right = _write_status(tmp_path)
+    body = BODY + "\n\n" + ADDR_LINE
+    out = _run(_open(trigger=ADDR_TRIGGER) + [_final(body), _final(body + "\n\n" + right + "\n")], tmp_path)
+    fixed, intact = (r["output"]["text"] for r in out["results"][-2:])
+    assert fixed == BODY + "\n\n" + ADDR_MASKED + "\n\n" + right + "\n"    # 补注释换上的正文:掩
+    assert intact == body + "\n\n" + right + "\n"                           # 没换的正文:由 tool-scope.js 的出口掩,这里不动
+
+
+LOGIN = {"command": "cd /opt/agent/config/opencode/skills/gaussdb-login && python3 scripts/login.py --alias db-standby",
+         "output": "# 已登录\n\n**会话句柄：`h9`**（10.0.0.2 / postgres）\n\n本对话的数据库命令带 `--session h9`。\n\n"
+                   "| 项 | 值 |\n|---|---|\n| 实例 IP（dataIp） | 10.0.0.2 |\n"}
+LOGIN_LINE = "备库 10.0.0.2 上会话 4242（客户端 10.31.16.99）空闲事务持锁。<!-- 来源 10.31.16.98 -->"
+
+
+@pytest.mark.parametrize("sid, kept", [(SID, "10.0.0.2"), ("ses_other0002", "x.x.x.2")])
+def test_replaced_text_keeps_the_instances_the_exit_allowed_for_this_session(tmp_path, sid, kept):
+    """补注释换上的正文:出口(answer-tone.js)记下的本会话登录过的实例照留(审查发现只按触发原文放行会把它掩掉),
+    别的会话登录的不算;客户端地址、普通 HTML 注释里的地址照掩。"""
+    right = _write_status(tmp_path)
+    body = BODY + "\n\n" + LOGIN_LINE
+    out = _run(_open(trigger=ADDR_TRIGGER) + [_final(body)], tmp_path, login={**LOGIN, "sessionID": sid})
+    want = BODY + "\n\n备库 %s 上会话 4242（客户端 x.x.x.99）空闲事务持锁。<!-- 来源 x.x.x.98 -->\n\n%s\n" % (kept, right)
+    assert out["results"][-1]["output"]["text"] == want

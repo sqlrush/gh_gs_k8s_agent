@@ -58,6 +58,8 @@ from common import output_split  # noqa: E402
 from common import reports  # noqa: E402
 from common.grmp import stale  # noqa: E402
 import collectors  # noqa: E402
+import listcut  # noqa: E402
+import iitgroup  # noqa: E402
 import counters as counters_mod  # noqa: E402
 import hostcpu  # noqa: E402
 import replnext  # noqa: E402
@@ -127,6 +129,8 @@ def collect_local(runner, include: list[str], exclude: list[str], top: int, th: 
     local_at = _clock()
     # 一个采集器可以出几维(连接:按状态 + 按应用),按顺序摊平
     dims = [d for key, fn in selected for d in _as_dims(_collect_one(key, fn, runner, th, top))]
+    dims = listcut.with_cuts(dims, top)         # 明细只列了前几条、汇总数更大的维度标上 cut(v1.7.1 rc6)
+    dims = iitgroup.with_grouping(runner, dims)  # 事务中空闲明细不全时按语句归并(v1.7.2);取全了截断说明改指向归并
     checked_at, checked_clock = checked_time(dims, local_at)
     return with_sub_results(HealthEvidence(dims=dims, checked_at=checked_at, checked_clock=checked_clock), ())
 

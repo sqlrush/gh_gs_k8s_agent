@@ -16,6 +16,7 @@ from ..grmp.safe_call import SafeResult, collect_stale_findings, format_unavaila
 from ..kb import env_weight as kbenv
 from ..kb import query as kbquery
 from . import assessment, budget as tbudget, history
+from . import autonomous as tauto
 from .candidates import action_candidates, candidate_causes, case_action_material, fact_question, historical_question, kb_action_conditions, runbook_action_material
 from .dispatch import _CHANGE_CORROBORATION_RE, _SYS_OBJ_PREFIXES, _extract_sql_objects, _has_lock_conflict_signals
 from . import changes as tchanges
@@ -30,6 +31,7 @@ from . import runtime_plan as truntime
 from . import conn_mix as tconn
 from . import cpu_rank as tcpu
 from . import session_mix as tmix
+from . import standby_cancel as tcancel
 from . import stats_skew as tstats
 from . import switches as tswitch
 from . import kb_terms as tkb
@@ -41,6 +43,7 @@ from . import winprobe as twin
 from . import winsnap as twinsnap
 from . import vacuum_root as tvacuum
 from . import obs_clock
+from . import idle_txn as tidle
 from .lock_chain import LockChainSummary, analyze_lock_chain, lock_evidence_fields
 
 if TYPE_CHECKING:
@@ -254,6 +257,7 @@ def _build_evidence(
     running: Sequence[Mapping[str, Any]] = (), replication: Sequence[Mapping[str, Any]] = (),
     running_plans: Sequence[Mapping[str, Any]] = (), cpu_sessions: Sequence[Mapping[str, Any]] = (),
     cpu_contrast: Sequence[Mapping[str, Any]] = (), window: bool = False, extra: Sequence[Mapping[str, Any]] = (),
+    idle_txn: bool = False,
 ) -> Tuple[TriageEvidence, ...]:
     items: List[TriageEvidence] = []
     add = lambda source, category, summary, **kw: items.append(
@@ -278,6 +282,9 @@ def _build_evidence(
             add(trunning.SOURCE, "sql", **fields)
     for fields in (*running_plans, *replication, *cpu_sessions, *cpu_contrast, *extra):
         add(**fields)
+    # 空闲事务超时、会话超时(v1.7.2 rc9):有锁链根会话、或任何来源出现事务中空闲的会话时记;排在最后,原有证据编号不变
+    if locks.root_sessions or idle_txn:
+        tmodel.add_session_timeouts(add, env_profile)
     return tuple(items)
 
 
@@ -518,6 +525,15 @@ def _param(env_profile, name):
     return str(params.get(name) or "") if params is not None else ""
 
 
+def _cpu_exclude(series):
+    """按 CPU 归属数会话时不计入的:拼常量的那一拨(已单列候选);在过程调用里等自治事务返回的候选调用方
+    (没有等待事件但不在吃 CPU,v1.7.3,见 autonomous.py)。"""
+    checks = [f for f in (tmix.cohort_filter(series), tauto.caller_filter(series)) if f is not None]
+    if not checks:
+        return None
+    return lambda row: any(f(row) for f in checks)
+
+
 def _session_mix(runner, raw, rows, series, env_profile, deadline, skipped):
     """此刻会话 / 连接的构成(v1.6.2)。有一拨停在提交上等同步备、复制分段又还没取时,补取一次 health.replication 作佐证。"""
     found = [*tmix.observe(series, _param(env_profile, "synchronous_commit")),
@@ -526,6 +542,7 @@ def _session_mix(runner, raw, rows, series, env_profile, deadline, skipped):
     parsed = raw.get(tparse.SOURCE)
     if isinstance(parsed, tuple):
         found.extend(parsed)
+    found.extend(tauto.evidence(series[0] if series else ()))   # 自治事务会话与候选调用方(v1.7.3),排在最后
     if (any(f["source"] == tmix.COMMIT_SOURCE for f in found) and not rows(trepl.PRIMARY_SCRIPT)
             and deadline - time.monotonic() > 1.0):
         lag = safe_run(runner, trepl.PRIMARY_SCRIPT)
@@ -573,7 +590,9 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
             series = [sessions] if io_question else tcpu.sample_series(sessions, resample, deadline=deadline)
         elif sw.slow and current:   # 「变慢」:只用首轮那次采样,不为它补采(v1.6.2)
             series = [sessions]
-    cpu_sessions = tcpu.session_evidence(series, exclude=tmix.cohort_filter(series))
+    cpu_sessions = tcpu.session_evidence(series, exclude=_cpu_exclude(series),
+                                         skipped_label=(tcpu.SKIPPED_CALLERS if tauto.caller_filter(series)
+                                                        else tcpu.SKIPPED_COHORT))
     mix = _session_mix(runner, raw, rows, series or ([sessions] if sessions is not None else []), env_profile,
                        deadline, skipped)
     statements = [f for f in running if f.get("objects")]     # 动态内存那条上下文没有会话,不取计划
@@ -607,9 +626,19 @@ def _collect_observations(runner, request, raw, skipped, env_profile, kb_dir, de
         window_facts=twin.facts_of(raw),
         session_mix=mix,
         wait_delta=twed.evidence(window_base, model),
+        standby_cancel=tcancel.observe(raw, trepl.role(env_profile)),
+        idle_txn=tidle.seen((*(sessions or ()), *rows("health.long_xact"), *locks.root_sessions), mix),
         live_queries_ok=all(isinstance(raw.get(key), SafeResult) and raw[key].ok
                             for key in ("lockwait.chain", "topsql.top_sql")),
     )
+
+
+def _with_stats_reset(evidence, changes):
+    """统计重置时刻那一条(v1.7.2 rc9,见 tchanges.reset_fields)排在全部证据之后:原有编号不变,不参与候选、调度与复合档判断。"""
+    fields = tchanges.reset_fields(changes)
+    if not fields:
+        return evidence
+    return (*evidence, TriageEvidence("E%d" % (len(evidence) + 1), **fields))
 
 
 def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profile, detail_dir,
@@ -619,7 +648,7 @@ def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profi
                                running=obs.running_sql, replication=obs.replication, running_plans=obs.running_plans,
                                cpu_sessions=obs.cpu_sessions, cpu_contrast=obs.cpu_contrast,
                                window=request.eval_window()["mode"] == "window",
-                               extra=(*obs.session_mix, *obs.wait_delta))
+                               extra=(*obs.session_mix, *obs.wait_delta, *obs.standby_cancel), idle_txn=obs.idle_txn)
     if obs.historical_locks:
         evidence = (*evidence, *(TriageEvidence(f"E{i}", history.SOURCE, "lock", **fields)
                                  for i, fields in enumerate(obs.historical_locks, len(evidence) + 1)))
@@ -654,6 +683,7 @@ def _finish_triage(runner, request, obs, *, instance_key, env_summary, env_profi
     # 分析类首轮发现不止一条独立线索时自动延长到复合档(300s / 260s 截止),调度计划的截止线同步改
     compound = tcompound.assess_compound(query_text=request.query_text, candidates=roots, evidence=evidence,
                                          plan=plan, stop=stop, inspection=request.inspection)
+    evidence = _with_stats_reset(evidence, obs.changes)
     pack_id = obs_clock.file_stamp(env_profile) + "-" + uuid.uuid4().hex[:12]     # 与采集时刻同一钟(库钟点)
     pack = TriagePack(
         pack_id=pack_id, instance_key=instance_key, env_summary=env_summary, eval_window=eval_window,
@@ -735,6 +765,7 @@ def collect_triage(
     )
     if request.eval_window()["mode"] == "now" and not request.past():
         tasks.update(trepl.tasks(runner, query_text, env_profile, asked=sw.replication))
+    tasks.update(tcancel.tasks(runner, query_text))   # 认出备库查询被恢复冲突取消时读一次参数,并进首轮,不另占时限
     kb_text = query_text if topics is None else " ".join(dict.fromkeys(w for w in (query_text.strip(), *kb_terms) if w))
     raw, skipped = _initial_queries(tasks, workers, timeout_s, kb_text, env_profile, kb_dir)
     obs = _collect_observations(

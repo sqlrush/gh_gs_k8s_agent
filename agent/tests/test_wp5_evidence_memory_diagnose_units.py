@@ -732,7 +732,8 @@ def test_d3_retry_escalation_and_degraded_template():
 
     md = render_degraded_inconclusive(_make_ledger(retry_count=2), r2.violations)
     assert "还不能确定根因" in md
-    assert "已确认到这一步" in md and "还差关键证据" in md and "**下一步**" in md
+    assert "还缺少" in md and "**下一步**" in md
+    assert "已确认到这一步" not in md and "实测记录" not in md, "v1.7.3:写成人话,不写流程话"
     assert "可能原因 1" not in md and "P0" not in md
 
 

@@ -12,7 +12,7 @@ import datetime as _dt
 import re
 import shlex
 from dataclasses import dataclass
-from typing import Mapping, Optional, Sequence, Tuple
+from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 from .. import timewin
 
@@ -129,3 +129,77 @@ def available_skills() -> Tuple[str, ...]:
         return tuple(skillrec.recordable(skillrecord.supported()))
     except (ImportError, AttributeError):
         return ()
+
+# ---------------------------------------------------------------- 参数变化没取数时点名补取(v1.7.3 rc8)
+# 起因(通用):首诊的变更概况只有给了快照区间才比两次快照间的参数差异(changes.collect_changes),没给时回包只写
+# 「GUC 参数变化未取数」,没有下一步,模型也就不去取;参数「前一晚被改了」只看此刻的参数值看不出来。
+# gaussdb-changes 没给快照区间时会自己挑最近一次快照和回溯若干小时前的一次来比(changes.auto_diff_range)。
+# 所以:问题里拿平时 / 之前作对照(或说没发版、没改过),而参数差异没取到时,给一条照抄即可执行的 record 命令补取。
+# 不点名任何参数,也不在首诊里多取数(首诊耗时不变)。提示与白名单检索提示一样放在提交块之前、不计入首诊摘要的
+# 字节上限(diagnose.py triage):首诊摘要大多已用满上限,放进摘要会挤掉知识库前置与实测行,或者自己被裁掉。
+GUC_SKILL = "gaussdb-changes"
+GUC_COUNT_NAME = "GUC 参数变化"         # changes.ChangesReport.count 的名字:没取数时返回 None
+GUC_HINT = "参数变化本次没有取数（首诊不比快照间的参数差异）；问题拿平时作对照，要排除参数被改过，照抄执行下面这条补取近期参数变化："
+# 拿平时 / 之前作对照,或说没发版、没改过:这时「参数有没有被改过」是要排除的一项
+_BASELINE = re.compile(r"平时|平常|往常|以往|以前|之前|昨天|前天|上周|上次|同一时间|同期|"
+                       r"没(?:有)?(?:发版|上线|改过|变更|动过)|未(?:发版|上线|变更)")
+
+
+def asks_against_baseline(query_text: str) -> bool:
+    """问题里有没有拿平时 / 之前作对照的说法。"""
+    return bool(_BASELINE.search(str(query_text or "")))
+
+
+def guc_unmeasured(changes: Any) -> bool:
+    """变更概况取了、但参数差异没取数。"""
+    return changes is not None and changes.count(GUC_COUNT_NAME) is None
+
+
+def guc_lines(pack: Any, entry: str, session_handle: str = "", ledger_path: str = "",
+              available: Sequence[str] = ()) -> List[str]:
+    """回包里补取参数变化的提示与命令;参数差异已取到、问题没有对照的说法、或 record 用不了该技能时为空。"""
+    if not (guc_unmeasured(getattr(pack, "changes", None)) and asks_against_baseline(getattr(pack, "query_text", ""))):
+        return []
+    if GUC_SKILL not in (available or available_skills()):
+        return []
+    sug = Suggestion((GUC_SKILL,), "近期参数变化")
+    return [GUC_HINT, command(sug, entry, ledger_path, session_handle)]
+
+
+def guc_tail(pack: Any, entry: str, session_handle: str = "", ledger_path: str = "",
+             available: Sequence[str] = ()) -> str:
+    """接在提交块之前的那一段(以换行结尾);没有提示时空串。"""
+    got = guc_lines(pack, entry, session_handle, ledger_path, available)
+    return "\n".join(got) + "\n" if got else ""
+
+
+# ---------------------------------------------------------------- 参数变化的区间没缩成时接着缩(v1.7.3 rc10)
+# gaussdb-changes 会把参数差异缩到相邻两次快照(triage/guc_narrow.py);查询次数或时长到上限时只缩了一部分,记账摘要里
+# 写「可再比 WDR 快照 A → B」(skillrecord/changes.py)。区间宽到盖住变更前后的读数时段,先后就定不了,所以 record 回包给
+# 照抄即可执行的命令,照这一段再取一次接着缩。不点名参数;record 用不了该技能时不给。
+NARROW_HINT = "参数变化的时间区间还没缩到相邻两次快照；要对变更前后的先后，照抄执行下面这条接着缩："
+
+
+def narrow_pairs(items: Sequence[Any]) -> List[Tuple[str, str]]:
+    """本次记下的参数差异里「可再比」的快照段(去重保序)。"""
+    from ..skillrecord import changes as change_record
+
+    out: List[Tuple[str, str]] = []
+    for it in items:
+        if getattr(it, "category", "") != change_record.CAT_GUC:
+            continue
+        found = change_record.LEFT_RE.search(str(getattr(it, "summary", "") or ""))
+        if found and found.groups() not in out:
+            out.append(found.groups())
+    return out
+
+
+def narrow_lines(items: Sequence[Any], entry: str, session_handle: str = "", ledger_path: str = "",
+                 available: Sequence[str] = ()) -> List[str]:
+    """提示一行 + 每段一条 record 命令(最多 MAX_COMMANDS 条);没有可再比的段、没给入口或 record 用不了该技能时为空。"""
+    pairs = narrow_pairs(items) if entry else []
+    if not pairs or GUC_SKILL not in (available or available_skills()):
+        return []
+    sugs = [Suggestion((GUC_SKILL, "--begin-snap", begin, "--end-snap", end), "参数变化的时间区间")
+            for begin, end in pairs[:MAX_COMMANDS]]
+    return [NARROW_HINT] + [command(sug, entry, ledger_path, session_handle) for sug in sugs]

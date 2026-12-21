@@ -100,6 +100,9 @@ assert(material.includes(FALLBACK.trim()) && material.includes("40.0 倍") && ma
 assert(material.includes("首诊摘要") && !material.includes("登录输出") && !material.includes("不是技能脚本"))
 assert.equal(body.messages[3].content, closing.CLOSING_RULES)
 assert(closing.CLOSING_RULES.includes("不写任何会改动数据库的语句") && closing.CLOSING_RULES.includes("不得把任何原因写成已确证的根因"))
+// v1.7.2 rc8:可以写一句附条件的处置方向(若确认是什么、由谁经审批后人工执行),仍不写语句、不给细节、不举重启这类例子
+assert(closing.CLOSING_RULES.includes("可以再写一句附条件的处置方向（「若确认是……，由谁经审批后人工执行……」）"))
+assert(closing.CLOSING_RULES.includes("不写语句，不给处置方案的细节，也不写成已确定的处置") && !closing.CLOSING_RULES.includes("重启"))
 assert.equal(body.messages.length, 4)
 assert.equal(await turns.answer(call), written)
 assert.equal(await step(), written)
@@ -294,4 +297,22 @@ assert.deepEqual(closing.ledgerRecorded(write("ok.json", JSON.stringify({items})
   ["[E2] 语句 A 增量 12.0 s（record:gaussdb-topsql）", "[E7] conn_used = 480（record:gaussdb-health）"],
   "只列已证实的实测:推断、未证实的不列;摘要为空退回口径与读数")
 fs.rmSync(dir, {recursive: true})
+""")
+
+
+def test_render_gets_this_turns_closing_time_so_it_can_close_out_when_no_retry_fits():
+    """v1.7.2 rc9:提交判断时把本轮收尾时刻(以提问时刻封顶)交给 render;首诊、普通命令不带。"""
+    _run(r"""
+ask()
+await triage()
+assert.deepEqual(await turns.gate(call), {until: 151000})
+turns.render(call)
+const env = {}; turns.shell(call, {env})
+assert.equal(env.GSDB_RENDER_UNTIL_MS, "151000")
+assert(env.GSDB_RENDER_CALL)
+turns.render(call, "diagnose-triage")
+const triageEnv = {}; turns.shell(call, {env: triageEnv})
+assert.equal(triageEnv.GSDB_RENDER_UNTIL_MS, undefined, "首诊不带收尾时刻")
+const plain = {}; turns.shell({sessionID: "s", callID: "other"}, {env: plain})
+assert.deepEqual(plain, {}, "不是提交命令的调用什么都不加")
 """)

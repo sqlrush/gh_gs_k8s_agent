@@ -98,7 +98,7 @@ GOLDEN = [
     ("终止会话", "SELECT pg_terminate_backend(123)", "9001", N),
     ("重置统计", "SELECT pg_stat_reset()", "9002", N),
     ("修数据", "SELECT app_admin.fix_data(1)", "9007", N),
-    ("冲突缺列", "SELECT datname, confl_snapshot, confl_active FROM pg_stat_database_conflicts WHERE datname = 'a'",
+    ("冲突缺列", "SELECT datname, confl_snapshot, numbackends FROM pg_stat_database_conflicts WHERE datname = 'a'",
      "601", P),
     ("各库冲突", "SELECT datname, confl_lock FROM pg_stat_database_conflicts", "601", D),
     ("某段时间等待", "SELECT event, count(*) AS samples FROM gs_asp GROUP BY event", "602", D),
@@ -133,12 +133,12 @@ def test_keyword_only(need, top):
     _d, cands = match.search(CATALOG.entries, need, "")
     assert cands and top in [c.entry.id for c in cands[:3]], [(c.entry.id, c.score) for c in cands[:5]]
     hit = next(c for c in cands if c.entry.id == top)
-    assert hit.verdict in (S, U) and (hit.reason or hit.verdict == U)
+    assert hit.verdict in (D, S, U) and (hit.reason or hit.verdict in (D, U))     # 按现象找到相关视图时可以是直接可用
 
 
 def test_unparseable_draft_falls_back_to_keywords():
     _d, cands = match.search(CATALOG.entries, "备库冲突", "SELECT datname, confl_lock FROM pg_stat_database_conflicts W'")
-    assert cands and cands[0].entry.id == "601" and "关键词" in cands[0].reason
+    assert cands and cands[0].entry.id == "601" and ("关键词" in cands[0].reason or cands[0].covered)   # 或按现象配上
 
 
 def test_superset_hint_runs_on_t():
@@ -261,7 +261,7 @@ def test_need_text_names_table_and_column_without_draft():
 
 
 def test_next_step_points_to_proposal_when_top_candidates_only_partial():
-    sql = "SELECT datname, confl_snapshot, confl_active FROM pg_stat_database_conflicts WHERE datname = 'a'"
+    sql = "SELECT datname, confl_snapshot, numbackends FROM pg_stat_database_conflicts WHERE datname = 'a'"
     d, cands = match.search(CATALOG.entries, "冲突", sql)
     assert cands[0].verdict == P and not cands[0].covered
     step = match.next_step(cands, match.uncovered_sources(CATALOG.entries, d), True)

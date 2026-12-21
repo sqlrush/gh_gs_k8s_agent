@@ -14,16 +14,16 @@ import functools
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from . import env_params, health_cfg
+from . import env_params, health_cfg, replay_ext
 from . import sqlplan_cost as C
 from . import sqlplan_render as R
-from .sqlplan_actual import annotate
+from .sqlplan_actual import annotate, inherit_hash_actual
 from .sqlplan_auto import PlanError, auto_plan, needed_map
 from .sqlplan_nodes import Ctx, PNode
-from .sqlplan_spec import build_variant, choose, entries
+from .sqlplan_spec import build_variant, choose, choose_all, entries
 from .sqlplan_sqltext import binds as bind_values, normalize, placeholders, shape
 from .sqlplan_stats import find_table
-from . import sqlplan_colcheck, sqlplan_loose, sqlplan_textparse
+from . import sqlplan_colcheck, sqlplan_loose, sqlplan_mode, sqlplan_textparse
 
 PLANNABLE = ("select", "insert", "update", "delete")
 
@@ -39,6 +39,7 @@ class Request:
     custom: bool = False            # 绑定参数按执行时的取值估
     binds: Tuple[Tuple[str, str], ...] = ()
     loose: bool = False             # 按 plans 的 match 宽松认出的(见 sqlplan_loose):没有成立的 variant 就自动规划
+    mode: str = ""                  # 扩展 generic_plan:generic / custom / 空串(原口径),见 sqlplan_mode
 
 
 def parts_of(st):
@@ -88,7 +89,8 @@ def _base_ctx(st, req: Request, gucs: Mapping[str, str]) -> Ctx:
         if tb is not None:
             pages += max(1.0, tb.heap_bytes(req.t) / C.BLCKSZ)
     from dataclasses import replace
-    return Ctx(st, req.t, replace(cp, total_pages=max(pages, 1.0)), req.masked, len(sh.tables) > 1, req.custom)
+    return Ctx(st, req.t, replace(cp, total_pages=max(pages, 1.0)), req.masked, len(sh.tables) > 1, req.custom,
+               req.mode)
 
 
 def _world_tree(st, req: Request, ctx: Ctx, gucs: Mapping[str, str]) -> Optional[PNode]:
@@ -96,7 +98,13 @@ def _world_tree(st, req: Request, ctx: Ctx, gucs: Mapping[str, str]) -> Optional
     if sql is None:
         return None
     entry = entries(st.model.doc).get(sql.id)
-    var = choose(st, entry, req.t, gucs) if entry else None
+    if entry and sqlplan_mode.enabled(st) and sqlplan_mode.pick_of(entry) == "cheapest":
+        node = _cheapest(st, req, ctx, gucs, sql, entry)
+        if node is not None:
+            return _query_part(node, req.text)
+        var = None
+    else:
+        var = choose(st, entry, req.t, gucs, req.mode) if entry else None
     if var is not None:
         sh = shape(sql.text)
         needed = needed_map(st, sh, sql.text, req.db)
@@ -106,6 +114,19 @@ def _world_tree(st, req: Request, ctx: Ctx, gucs: Mapping[str, str]) -> Optional
         return None
     given = _text_plan(st, sql, req.t)
     return sqlplan_textparse.parse(given) if given else None
+
+
+def _cheapest(st, req: Request, ctx: Ctx, gucs: Mapping[str, str], sql, entry) -> Optional[PNode]:
+    """扩展 generic_plan 的 pick: cheapest:条件成立的 variant 各建一棵树,取总代价最小的(同代价取先写的)。"""
+    holding = choose_all(st, entry, req.t, gucs, req.mode)
+    if not holding:
+        return None
+    sh = shape(sql.text)
+    needed = needed_map(st, sh, sql.text, req.db)
+    trees = [build_variant(ctx, var, req.db, dict(req.binds), sh.limit, sh.aggregates, parts_of(st), needed)
+             for var in holding]
+    trees = [t for t in trees if t is not None]
+    return min(trees, key=lambda n: n.cost.total) if trees else None
 
 
 def _query_part(node: Optional[PNode], text: str) -> Optional[PNode]:
@@ -147,7 +168,7 @@ def explain(st, sql_text: str, fmt: str = "text") -> List[Dict[str, Any]]:
     if loose is not None:
         sql, binds = st.sql_by_id(loose[0]), tuple(sorted(loose[1].items()))
     req = Request(text=text, sql_id=sql.id if sql is not None else 0, t=st.t, user=st.model.identity.grmp_user,
-                  db=st.db, binds=binds, loose=loose is not None)
+                  db=st.db, binds=binds, loose=loose is not None, mode=sqlplan_mode.explain_mode(st, sql))
     root = R.plain(plan_tree(st, req))
     if fmt == "json":
         return [{"QUERY PLAN": R.json_doc(root)}]
@@ -162,8 +183,15 @@ def history_request(st, rec) -> Optional[Request]:
     kind = sql.kind if sql is not None else (text.strip().split(None, 1) or [""])[0].lower()
     if kind not in PLANNABLE or not text:
         return None
-    return Request(text=text, sql_id=sql.id if sql is not None else 0, t=rec.start, user=rec.user or "",
-                   db=rec.db or st.db, masked=True, custom=True)
+    return exec_request(st, sql, text, rec.start, rec.user or "", rec.db or st.db, masked=True)
+
+
+def exec_request(st, sql, text: str, t: float, user: str, db: str, masked: bool = False) -> Request:
+    """一次执行(执行历史、运行态、索引用量)的规划请求:绑定参数按执行时取值估(custom);
+    扩展 generic_plan 打开且这条 SQL 写了 plan_cache: generic 时按通用计划估(sqlplan_mode)。"""
+    mode = sqlplan_mode.exec_mode(st, sql)
+    return Request(text=text, sql_id=sql.id if sql is not None else 0, t=t, user=user, db=db, masked=masked,
+                   custom=not mode, mode=mode)
 
 
 def history_annotated(st, rec) -> Optional[R.ANode]:
@@ -177,6 +205,8 @@ def history_annotated(st, rec) -> Optional[R.ANode]:
     if req is not None:
         try:
             node = plan_tree(st, req)
+            if replay_ext.on(st, "hash_actual_from_child"):      # 扩展(默认关闭):Hash 的 actual rows 跟子节点
+                node = inherit_hash_actual(node)
             out = annotate(node, rec.duration_ms, rec.rows, rec.sql_id, rec.pid, round(rec.start, 3))
         except PlanError:
             out = None
@@ -202,8 +232,7 @@ def runtime_plan(st, view) -> Optional[str]:
     sql = st.sql_by_id(view.sql_id)
     if sql is None or sql.kind not in PLANNABLE:
         return None
-    req = Request(text=sql.text, sql_id=sql.id, t=view.query_start if view.query_start is not None else st.t,
-                  user=view.user, db=view.db, custom=True)
+    req = exec_request(st, sql, sql.text, view.query_start if view.query_start is not None else st.t, view.user, view.db)
     try:
         return "\n".join(R.text_lines(R.plain(plan_tree(st, req))))
     except PlanError:

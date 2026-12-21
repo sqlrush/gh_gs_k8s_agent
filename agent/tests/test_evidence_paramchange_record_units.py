@@ -76,7 +76,39 @@ def test_changes_skill_reports_the_snapshot_times_it_compared():
     spec.loader.exec_module(mod)
     runner = _Runner([{"snapshot_id": 102, "start_ts": "2030-01-02 11:00:00", "end_ts": "2030-01-02 11:00:05"},
                       {"snapshot_id": 101, "start_ts": "2030-01-02 10:00:00", "end_ts": "2030-01-02 10:00:05"}])
-    snaps = mod._diff_snapshots(runner, 101, 102)
+    points = mod.windata.snapshot_points(runner)
+    snaps = mod._diff_snapshots(points, 101, 102)
     assert snaps == {"begin_snap": 101, "end_snap": 102, "begin_at": "2030-01-02 10:00:00", "end_at": "2030-01-02 11:00:00"}
-    assert "WDR 快照 101 → 102" in mod._snapshot_line(snaps)
-    assert mod._diff_snapshots(runner, None, 102) == {} and mod._diff_snapshots(runner, 102, 101) == {}
+    assert "WDR 快照 101 → 102" in mod._snapshot_line(snaps) and mod.AUTO_NOTE not in mod._snapshot_line(snaps)
+    assert mod._diff_snapshots(points, None, 102) == {} and mod._diff_snapshots(points, 102, 101) == {}
+
+
+def _changes_module():
+    script = _ROOT / "skills" / "gaussdb-changes" / "scripts" / "changes.py"
+    spec = importlib.util.spec_from_file_location("changes_auto_cli", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _hourly(first_id, first_ts, n):
+    import datetime as dt
+    start = dt.datetime.strptime(first_ts, "%Y-%m-%d %H:%M:%S")
+    return [{"snapshot_id": first_id + i, "start_ts": (start + dt.timedelta(hours=i)).strftime("%Y-%m-%d %H:%M:%S")}
+            for i in range(n)]
+
+
+def test_changes_skill_picks_snapshots_when_none_given():
+    """v1.7.3 rc5:没给快照区间时参数差异原先根本不比,「前一晚改了参数」只看现值看不出来。
+    按回溯小时数自动取最近一次与窗口起点前最近的一次;保留不够长时取最早的一次;给了就用给的。"""
+    from argparse import Namespace
+    mod = _changes_module()
+    points = mod.windata.snapshot_points(_Runner(_hourly(200, "2030-01-01 08:00:00", 30)))   # 01-01 08:00 起每小时一次
+    begin, end, auto = mod._diff_range(Namespace(begin_snap=None, end_snap=None, hours=24), points)
+    assert (begin, end, auto) == (205, 229, True)                    # 01-02 13:00 往前 24 小时 → 01-01 13:00
+    line = mod._snapshot_line(mod._diff_snapshots(points, begin, end, auto))
+    assert "WDR 快照 205 → 229（2030-01-01 13:00:00 → 2030-01-02 13:00:00）" + mod.AUTO_NOTE in line
+    assert mod._diff_range(Namespace(begin_snap=None, end_snap=None, hours=72), points)[:2] == (200, 229)
+    assert mod._diff_range(Namespace(begin_snap=210, end_snap=212, hours=24), points) == (210, 212, False)
+    one = mod.windata.snapshot_points(_Runner(_hourly(1, "2030-01-01 08:00:00", 1)))
+    assert mod._diff_range(Namespace(begin_snap=None, end_snap=None, hours=24), one) == (None, None, False)

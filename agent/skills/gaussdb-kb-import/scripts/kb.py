@@ -704,9 +704,11 @@ def validate_rules_listing(kb: pathlib.Path, findings: list) -> None:
 
 
 def validate_cases_and_graph(kb: pathlib.Path, findings: list) -> None:
-    """案例文件与三元组文件:schema、结论强度、出处、ID 唯一、边的端点/置信度/状态。"""
+    """案例文件与三元组文件:schema、结论强度、出处、ID 唯一、边的端点/置信度/状态;
+    已知缺陷节点对得上登记过的缺陷条目(对不上是 error,load_triples 报),缺规避措施 / 鉴别依据提醒。"""
     from common.kb import cases as kbcases
     from common.kb import graphfiles as gf
+    from common.kb import types as kbtypes
 
     cases, case_findings = kbcases.load_cases(kb)
     findings.extend(case_findings)
@@ -715,6 +717,8 @@ def validate_cases_and_graph(kb: pathlib.Path, findings: list) -> None:
     validate_symptom_reachability(triples, findings)
     from common.kb import supersede as kbsup
     findings.extend(kbsup.graph_findings(triples, {c.id for c in cases}))
+    defects, _ = kbtypes.load_items(kb, ["defect"])
+    findings.extend(gf.defect_link_findings(triples, {d.id: dict(d.sections) for d in defects}))
 
 
 def validate_typed(kb: pathlib.Path, findings: list) -> None:
@@ -756,7 +760,8 @@ def validate_typed(kb: pathlib.Path, findings: list) -> None:
         view = kblayers.topic_view(cat, triples, t.slug)
         for c in view.causes:
             key = (c.symptom, c.rootcause)
-            if c.symptom in view.lookalikes and c.disc_from != "区分证据" and key not in reported:
+            # 落到已知缺陷的根因,缺陷条目写了「鉴别条件」「判断边界」也算写了区分依据(v1.7.3)
+            if c.symptom in view.lookalikes and c.disc_from not in kblayers.DISC_SOURCES and key not in reported:
                 reported.add(key)
                 findings.append(("warn", f"现象「{c.symptom}」在本行有多种根因,根因「{c.rootcause}」的案例"
                                          f" {', '.join(c.cases[:2])} 没写「区分证据」——看起来相同、根因不同的反例要记下区分它们的证据"))

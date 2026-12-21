@@ -355,6 +355,29 @@ def _line_text(s: str, idx: int) -> str:
     return s[start:end].strip()
 
 
+# 循环里的 WHEN OTHERS 分支捕获后不再抛出(分支里没有 RAISE / RETURN / EXIT):出错的那一轮被吞掉、循环接着跑,
+# 每一轮的异常块还各起一个子事务。片段带上分支的第一条语句,台账里直接看得到「捕获后做了什么」(v1.7.3 rc6)。
+_RE_WHEN_OTHERS = re.compile(r"(?i)\bwhen\s+others\s+then\b")
+_RE_BRANCH_END = re.compile(r"(?i)\bwhen\s+[\w.]+(?:\s+or\s+[\w.]+)*\s+then\b|\bend\b")
+_RE_RERAISE = re.compile(r"(?i)\b(?:raise|return|exit)\b")
+SWALLOWED = "swallowed_exception_in_loop"
+
+
+def _swallowed(body: str, spans: list[tuple[int, int]]) -> list[StructuralFinding]:
+    out: list[StructuralFinding] = []
+    for m in _RE_WHEN_OTHERS.finditer(body):
+        if not _in_loop(m.start(), spans):
+            continue
+        end = _RE_BRANCH_END.search(body, m.end())
+        branch = body[m.end():end.start() if end else len(body)]
+        if _RE_RERAISE.search(branch):
+            continue
+        first = next((x.strip() for x in branch.split(";") if x.strip()), "")
+        snippet = " ".join(("WHEN OTHERS THEN " + (first + ";" if first else "")).split())
+        out.append(StructuralFinding(line=_line_of(body, m.start()), kind=SWALLOWED, snippet=snippet))
+    return out
+
+
 def scan_structure(body: str) -> list[StructuralFinding]:
     spans = _loop_spans(body)
     seen: set[str] = set()
@@ -382,6 +405,7 @@ def scan_structure(body: str) -> list[StructuralFinding]:
     for m in _RE_EXC_KW.finditer(body):
         if _in_loop(m.start(), spans):
             add("exception_in_loop", m.start())
+    fs.extend(_swallowed(body, spans))
 
     fs.sort(key=lambda f: (f.line, f.kind))
     return fs

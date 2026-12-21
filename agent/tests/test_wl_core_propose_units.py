@@ -29,7 +29,7 @@ ROLE = ProposedParam("role", "String", "账号名", "app_user")
 def _inp(sql=SQL, params=(ROLE,), **kw):
     base = dict(purpose="账号级连接上限与有效期（rolconnlimit、rolvaliduntil）",
                 gap="已排除库级连接上限，还不知道报错账号自己的连接上限",
-                decides="rolconnlimit 等于该账号当前连接数时就是账号级上限触发；-1 表示不限，排除",
+                decides="rolconnlimit 等于该账号当前连接数时就是账号级上限触发；-1 表示不限，排除；rolvaliduntil 早于现在说明账号已过期",
                 impact="根因可从可能是账号级上限确认或排除，处置随之确定")
     base.update(kw)
     return propose.ProposalInput(sql=sql, params=tuple(params), instance="10.0.0.1", session="s1", **base)
@@ -110,7 +110,8 @@ def test_structure(sql, params, word):
 ])
 def test_bounded_forms(sql):
     params = (ProposedParam("limit", "Integer", "行数上限", "100"),) if "{{limit}}" in sql else ()
-    out = propose.submit(_inp(sql=sql, params=params, decides="n_tables、n_live_tup、confl_lock 超过阈值即成立，否则排除"),
+    out = propose.submit(_inp(sql=sql, params=params,
+                              decides="n_tables（表的个数）、n_live_tup、confl_lock 超过阈值即成立，否则排除"),
                          S)
     assert out["status"] == "new"
 
@@ -135,7 +136,8 @@ def test_empty_talk_rejected(field, value):
 
 
 def test_decides_must_cite_output_columns():
-    assert "输出列名" in _problems(_inp(decides="账号上限等于当前连接数时就是上限触发；不限则排除这一方向"))
+    found = _problems(_inp(decides="账号上限等于当前连接数时就是上限触发；不限则排除这一方向"))
+    assert "逐列写到" in found and "还缺：rolconnlimit、rolvaliduntil" in found   # rolname 是筛选的键,不要求
 
 
 @pytest.mark.parametrize("text,ok", [("rolconnlimit 等于当前连接数即触发", True), ("为了更好地分析问题", False),
@@ -328,7 +330,7 @@ def _values(stmt):
 
 def test_export_dml_dedupes_fingerprints():
     a = propose.submit(_inp(), S)
-    propose.submit(_inp(sql=SQL + " AND rolcanlogin", decides="rolconnlimit 大于 0 且 rolcanlogin 为真即上限生效，否则排除"),
+    propose.submit(_inp(sql=SQL + " AND rolcanlogin", decides="rolconnlimit 大于 0 且 rolcanlogin 为真即上限生效，否则排除；rolvaliduntil 已过则账号失效"),
                    S)
     text = proposals.export_dml(proposals.load_all() + proposals.load_all())
     assert text.count("INSERT INTO grmp.script_config") == 2 and a["proposal_id"] in text
@@ -396,7 +398,7 @@ def test_import_hint_when_registered_entry_not_on_instance():
     out = propose.submit(inp, S, cat.build([], S, local={}, owners={}))
     assert "能覆盖这条申请" in out["import_hint"] and "- 也可以：" in out["answer_block"]
     assert propose.submit(_inp(sql=SQL + " AND rolcanlogin",
-                               decides="rolconnlimit 大于 0 即上限生效，否则排除这一方向"), S,
+                               decides="rolconnlimit 大于 0 即上限生效，否则排除这一方向；rolvaliduntil 已过则账号失效"), S,
                           cat.build([], S, local={}, owners={}))["import_hint"] == ""
 
 

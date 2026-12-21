@@ -31,13 +31,14 @@ Sort / 分组写 key(["txn_time DESC"]);Limit 写 count(不写取 SQL 的 LIMIT)
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import sqlplan_upper as U
 from .sqlplan_nodes import Ctx, IndexChoice, PNode, bitmap_scan, index_scan, make_rel, seq_scan
-from .sqlplan_quals import Qual, parse_cond
+from .sqlplan_quals import Qual, is_func_rhs, parse_cond
 from .sqlplan_stats import analyzed_at, find_table
-from . import sqlplan_textparse
+from . import replay_ext, sqlplan_mode, sqlplan_textparse
 
 _SCAN_KINDS = ("Seq Scan", "Index Scan", "Index Only Scan", "Bitmap Heap Scan")
 _AGG_KINDS = {"Aggregate": "", "HashAggregate": "Hashed", "GroupAggregate": "Sorted"}
@@ -67,8 +68,10 @@ def _index_alive(st, name: str, t: float) -> bool:
     return ix is not None and ix.exists(t)
 
 
-def holds(st, when: Mapping[str, Any], t: float, gucs: Mapping[str, str]) -> bool:
+def holds(st, when: Mapping[str, Any], t: float, gucs: Mapping[str, str], mode: str = "") -> bool:
     doc = st.model.doc
+    if "plan_mode" in when and str(when["plan_mode"]).lower() != mode:     # 扩展 generic_plan(sqlplan_mode)
+        return False
     if "from" in when and t < doc.at(when["from"]):
         return False
     if "until" in when and t >= doc.at(when["until"]):
@@ -91,11 +94,16 @@ def holds(st, when: Mapping[str, Any], t: float, gucs: Mapping[str, str]) -> boo
     return True
 
 
-def choose(st, entry: Mapping[str, Any], t: float, gucs: Mapping[str, str]) -> Optional[Mapping[str, Any]]:
+def choose(st, entry: Mapping[str, Any], t: float, gucs: Mapping[str, str], mode: str = "") -> Optional[Mapping[str, Any]]:
     for var in entry.get("variants") or []:
-        if holds(st, var.get("when") or {}, t, gucs):
+        if holds(st, var.get("when") or {}, t, gucs, mode):
             return var
     return None
+
+
+def choose_all(st, entry: Mapping[str, Any], t: float, gucs: Mapping[str, str], mode: str = "") -> List[Mapping[str, Any]]:
+    """条件成立的全部 variant(按书写顺序);pick: cheapest 时由引擎按代价取最小的(扩展 generic_plan)。"""
+    return [var for var in entry.get("variants") or [] if holds(st, var.get("when") or {}, t, gucs, mode)]
 
 
 # ---------------------------------------------------------------- 建树
@@ -170,12 +178,24 @@ class Builder:
         from dataclasses import replace
         fields: Dict[str, Any] = {}
         if "rows" in spec:
-            fields["rows"] = float(spec["rows"])
+            rows = spec["rows"]
+            if isinstance(rows, Mapping):      # 按计划方式分开写(扩展 generic_plan;载入时已校验)
+                rows = sqlplan_mode.rows_override(rows, self.ctx.plan_mode)
+            if rows is not None:
+                fields["rows"] = float(rows)
         if "width" in spec:
             fields["width"] = int(spec["width"])
         if spec.get("actual"):
             fields["actual"] = node.actual + tuple((str(k), v) for k, v in dict(spec["actual"]).items())
         return replace(node, **fields) if fields else node
+
+    def _rows(self, spec: Mapping[str, Any], default: float) -> float:
+        """连接 / 分组节点的估算行数:写了用写的(映射按计划方式取,没写到的方式用 default)。"""
+        if "rows" not in spec:
+            return float(default)
+        raw = spec["rows"]
+        val = sqlplan_mode.rows_override(raw, self.ctx.plan_mode) if isinstance(raw, Mapping) else float(raw)
+        return float(default) if val is None else val
 
     def _table(self, spec: Mapping[str, Any]):
         table = find_table(self.ctx.st, str(spec.get("table", "")), self.db)
@@ -186,7 +206,8 @@ class Builder:
     def _scan(self, spec: Mapping[str, Any], kind: str, loop_count: float) -> PNode:
         table = self._table(spec)
         alias = str(spec.get("alias", table.name))
-        cond, filt = _quals(spec.get("cond"), alias, self.binds), _quals(spec.get("filter"), alias, self.binds)
+        cond, filt = self._funcs(_quals(spec.get("cond"), alias, self.binds)), \
+            self._funcs(_quals(spec.get("filter"), alias, self.binds))
         restrict = [q for q in cond + filt if not q.is_join]
         default = [c for c, _t in table.columns]
         needed = self.needed[alias] if alias in self.needed else self.needed.get(table.name, default)
@@ -203,11 +224,17 @@ class Builder:
         return index_scan(self.ctx, rel, choice, backward=bool(spec.get("backward")), loop_count=loop_count,
                           peer_types=self.types)
 
+    def _funcs(self, quals: List[Qual]) -> List[Qual]:
+        """扩展 plan_cond_funcs:右侧是函数调用的条件标上 func(选择率不看取值、逐行调用计代价、按函数写法渲染)。"""
+        if not replay_ext.on(self.ctx.st, "plan_cond_funcs"):
+            return quals
+        return [replace(q, func=True) if not q.is_join and is_func_rhs(q.rhs) else q for q in quals]
+
     def _join(self, spec: Mapping[str, Any], kind: str) -> PNode:
         outer = self.build(spec["outer"])
         inner = self.build(spec["inner"], loop_count=max(outer.rows, 1.0) if kind == "Nested Loop" else 1.0)
         jtype = str(spec.get("join", "Inner"))
-        rows = float(spec.get("rows", max(outer.rows, inner.rows)))
+        rows = self._rows(spec, max(outer.rows, inner.rows))
         width = outer.width + inner.width
         if kind == "Nested Loop":
             jf = " AND ".join(str(x) for x in spec.get("join_filter") or [])
@@ -220,7 +247,7 @@ class Builder:
     def _agg(self, spec: Mapping[str, Any], kind: str) -> PNode:
         child = self.build(spec["input"])
         keys = [(a, c) for a, c, _d in _keys(spec.get("key"))]
-        groups = float(spec.get("rows", max(1.0, child.rows / 10.0)))
+        groups = self._rows(spec, max(1.0, child.rows / 10.0))
         width = int(spec.get("width", 8 * (len(keys) + max(self.n_aggs, 1))))
         return U.agg_node(self.ctx, child, keys, self.n_aggs, groups, width, _AGG_KINDS[kind] or "")
 

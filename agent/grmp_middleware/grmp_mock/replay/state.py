@@ -19,7 +19,7 @@ from . import noise, world
 from .model import actors as actors_mod
 from .model import catalog as catalog_mod
 from .model import aggregates, dropped_scans, history, job_body, load, pools, relay, tablestats
-from .model import wl_world
+from .model import replay_ext, wl_world
 from .model.activity import Activity, holds_or_runs
 from .model.instance import InstanceModel
 from .model.locks import LockGraph, rows_for
@@ -241,7 +241,14 @@ class State:
 
     def sql_cpu_cores(self, t: Optional[float] = None) -> float:
         tt = self.t if t is None else t
-        return sum(s.rate(tt) * s.per_call(tt, "cpu_ms") / 1000.0 for s in self.sqls)
+        return sum(s.rate(tt) * s.per_call(tt, "cpu_ms") / 1000.0 for s in self._host_cpu_sqls())
+
+    def _host_cpu_sqls(self) -> Sequence:
+        """算主机忙核数的 SQL:扩展 nested_host_cpu 打开时去掉 nested_in 的(它的 CPU 已含在外层语句里,与时间模型同一口径);
+        没开时照旧全部 SQL。"""
+        if not replay_ext.on(self, "nested_host_cpu"):
+            return self.sqls
+        return aggregates.top_level(self.sqls)
 
     def actor_cpu_cores(self, t: Optional[float] = None) -> float:
         """人群、明确会话、作业此刻在 CPU 上的核数(与时间模型 CPU_TIME 同一口径,aggregates.actor_cpu_cores)。"""

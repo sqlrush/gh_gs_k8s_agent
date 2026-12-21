@@ -101,7 +101,7 @@ def test_template_picks_the_cancel_and_passes_the_gate(tmp_path):
     checked = prepare_submission(ledger, sample)
     assert checked.result.ok, checked.result.violations
     brief = render_writing_brief(ledger, checked)
-    assert "P0 止血" in brief and "实施方式=需人工执行" in brief and "审批状态=需要且待审批" in brief
+    assert "P0 止血" in brief and "实施方式=由应用方经审批后人工执行" in brief and "审批=执行前要经审批" in brief
 
 
 def test_the_sort_spill_mechanism_is_now_backed_by_the_plan(tmp_path):

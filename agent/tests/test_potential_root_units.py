@@ -46,7 +46,7 @@ def test_potential_roots_pass_with_measured_evidence_and_keep_missing():
     assert "潜在根因（共 2 个，尚未确证）" in brief
     assert "1. app.orders 上 pid=139871 持锁阻塞更新" in brief
     assert "还差什么才能确证（提交者）：还差这条语句在 9 点后的等待事件" in brief
-    assert "证据门核对未齐的确证条件" in brief
+    assert "要说成已确认还差的实测" in brief and "因果闭环" not in brief
     assert "**潜在根因**" in brief
     assert "不写未确证猜测" not in brief       # 已确证出口的禁令不能出现在潜在根因素材里
     answer = render_public_answer(sub)
@@ -62,7 +62,7 @@ def test_potential_writing_brief_follows_eval_block_rules():
     ledger = _ledger()
     sub = prepare_submission(ledger, _potential(_root("app.orders", "E1", "app.orders 上 pid=139871 持锁阻塞更新")))
     brief = render_writing_brief(ledger, sub)
-    for phrase in ("`**潜在根因**` 独占一行", "顶层编号条目", "缩进的子项", "独占一行的小标题",
+    for phrase in ("`**潜在根因**` 独占一行", "顶层编号条目", "不拆成「实测依据：」「还差：」", "独占一行的小标题",
                    "「可能是 / 疑似」只许出现在潜在根因块里", "「候选原因」", "「以下几种可能」"):
         assert phrase in brief, phrase
 
@@ -134,7 +134,7 @@ def test_confirmed_without_four_conditions_falls_back_to_potential():
     assert accepted.judgment.status == "potential"
     assert any(c.field == "status" and c.original == "confirmed" for c in accepted.corrections)
     brief = render_writing_brief(ledger, accepted)
-    assert "缺「时间吻合」的实测记录" in brief and "缺「因果闭环」的实测记录" in brief
+    assert "缺现象发生时间与故障时段对得上的读数" in brief and "缺把它和用户看到的现象直接连起来的读数" in brief
 
 
 def test_fallback_refuses_without_measured_support():

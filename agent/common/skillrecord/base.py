@@ -24,9 +24,12 @@ DETAIL_KEY = "detail"              # 内部标记:表格逐行明细(不带 --di
 DETAIL_ROW_LIMIT = 10             # 点了 --dims 时每个维度最多记几行
 EXCLUDED_METRIC = "未列入的系统 SQL 合计耗时(s)"
 FOOTER_METRIC = "附注"
+HEADLINE_METRIC = "概况"           # 维度的一句话概况(headline_item)
+# 明细截断(v1.7.1 rc6):技能 JSON 的维度带 cut(明细只列前 N 条、共 M 条)时记一条说明,措辞见 common/wl/cuthint.py
+CUT_METRIC = "明细截断"
 # 说明类条目:技能交代取不到什么、做不到什么(不可用、限制说明、验证说明),不是读数。只作背景(confirmed=False),
 # 不能当确证或潜在根因依据。表格脚注(附注)常带实测数字,不在此列;计划附注在 explain.note_items 里单独标。
-NOTE_METRICS = frozenset({"不可用", "限制说明", "说明"})
+NOTE_METRICS = frozenset({"不可用", "限制说明", "说明", CUT_METRIC})
 NOTE_CATEGORIES = frozenset({"限制说明"})
 # 不进台账的列:客户端地址(报告与回答里不出现内网地址)
 SENSITIVE_COLUMNS = frozenset({"client", "client_addr", "client_ip", "客户端", "客户端地址", "ip", "host"})
@@ -111,7 +114,8 @@ class TableSpec:
     """一张维度表怎么转。
 
     keys:对象列(值作为对象);qualifiers:限定列(值写进指标名,如会话状态);metrics:指标列(空 = 其余全部);
-    texts:只进摘要的文字列(语句等);kv:「指标 / 值」两列表(第一列是指标名);kv_object:kv 表里的对象列;
+    texts:只进摘要的文字列(语句等;也可以列指标列,同一行别的读数的摘要里就带上它,本条自己那一列不重复写);
+    kv:「指标 / 值」两列表(第一列是指标名);kv_object:kv 表里的对象列;
     inferred:技能自己标明是推断(不是实测)的列,记成 kind=inferred;limit:最多取前几行(0 或超过
     DETAIL_ROW_LIMIT 都按 DETAIL_ROW_LIMIT);rank_by:按时间排的序列(逐分钟活跃会话)行数超限时,
     取这一列数值最大的 limit 行(仍按原来的先后),免得只剩开头几分钟、漏掉峰值。"""
@@ -238,7 +242,6 @@ def _metric_cols(headers: Sequence[str], spec: TableSpec) -> List[str]:
 def _row_items(row, cat: str, cols: Sequence[str], spec: TableSpec, scope: Scope, source: str) -> List[Dict[str, Any]]:
     objects = [str(row[k]) for k in spec.keys if not is_blank(row.get(k))] or [INSTANCE]
     qual = "、".join(str(row[q]) for q in spec.qualifiers if not is_blank(row.get(q)))
-    extra = _extra_text(row, spec.texts)
     out = []
     for col in cols:
         value = row.get(col)
@@ -246,6 +249,7 @@ def _row_items(row, cat: str, cols: Sequence[str], spec: TableSpec, scope: Scope
             continue
         metric = "%s（%s）" % (col, qual) if qual else col
         kind = "inferred" if col in spec.inferred or INFERRED_MARK in col else KIND
+        extra = _extra_text(row, [c for c in spec.texts if c != col])
         out.append(item(source, cat, metric, value, objects, scope,
                         _summary(scope, cat, objects, metric, value, extra), kind=kind))
     return out
@@ -312,13 +316,22 @@ def footer_item(dim: Mapping[str, Any], scope: Scope, source: str) -> Optional[D
     return item(source, cat, FOOTER_METRIC, text, [INSTANCE], scope, "%s，%s %s：%s" % (scope.label, cat, FOOTER_METRIC, text))
 
 
+def cut_item(dim: Mapping[str, Any], scope: Scope, source: str) -> Optional[Dict[str, Any]]:
+    """维度明细只列了前 N 条、汇总数更大(dim 带 cut)时记一条说明:只作背景,告诉模型明细不全、全量怎么取。"""
+    from ..wl import cuthint
+    cat, text = str(dim.get("dimension") or ""), cuthint.note_of(dim.get("cut"))
+    if not cat or not text:
+        return None
+    return item(source, cat, CUT_METRIC, text, [INSTANCE], scope, "%s，%s %s：%s" % (scope.label, cat, CUT_METRIC, text))
+
+
 def headline_item(dim: Mapping[str, Any], scope: Scope, source: str) -> Optional[Dict[str, Any]]:
     """维度的一句话概况(技能自己写的,原样记下);不可用的维度记「不可用」及原因,不当成没问题。"""
     cat = str(dim.get("dimension") or "")
     text = str(dim.get("headline") or "").strip()
     if not cat or not text:
         return None
-    metric = "概况" if dim.get("available", True) is not False else "不可用"
+    metric = HEADLINE_METRIC if dim.get("available", True) is not False else "不可用"
     return item(source, cat, metric, text, [INSTANCE], scope, "%s，%s %s：%s" % (scope.label, cat, metric, text))
 
 
@@ -344,6 +357,8 @@ _FINDING_OBJECTS = (
     (("WAL_SLOT_INACTIVE", "WAL_SLOT_LAG"), "metric", re.compile(r"^复制槽\s+(\S+?)(?:\s+落后)?$")),
     (("SYNC_COMMIT_NO_STANDBY",), "value", re.compile(r"standby_names=([^，、;；]+)")),
     (("ARCHIVE_LAG", "ARCHIVE_FORCE_RECYCLE"), "evidence", re.compile(r"归档节点\s*([^\s()（）,，:：]+)")),
+    # gaussdb-vacuum 事务号跨度(经 health 汇总记账时):依据里点名的复制槽(槽自己那条,或最老 xmin 与之相同的节点那条)
+    (("xid_span",), "evidence", re.compile(r"复制槽\s+([A-Za-z_][\w$.-]*)")),
 )
 _NOT_NAMES = {"ANY", "FIRST", "未知", "未命名"}
 

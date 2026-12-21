@@ -1,4 +1,5 @@
-"""巡检台账的条目一览(inspect.py detail --section evidence):台账里全部条目,分页、可按编号 / 来源筛。
+"""台账的条目一览(inspect.py detail --section evidence / ledger;diagnose.py detail --section ledger 同一份列法):
+台账里全部条目,分页、可按编号 / 来源筛。
 
 **为什么要有。** detail 原来转交诊断脚本,只读首诊明细包,只看得到首诊那几条;巡检台账里还有健康检查、平台探查、
 record 补采、程序合成的归因与估算 —— 回执写着「另有 N 条，见台账」,模型却看不到,只好去 cat 台账 JSON 或读源码。
@@ -19,6 +20,7 @@ LINE_CHARS = 160
 FULL_CHARS = 1500
 GROUPS: Dict[str, str] = {"health": "健康检查", "platform": "管控平台", "record": "record 补采", "triage": "首诊与编排"}
 EVIDENCE = "evidence"
+LEDGER = "ledger"          # 诊断的 detail 也有这个区块(1.7.2 rc7,common/triage/detail.py):巡检台账同样在这里回答
 _RANGE = re.compile(r"^E(\d+)(?:-E?(\d+))?$", re.I)
 
 
@@ -38,8 +40,8 @@ def group_of(item: Any) -> str:
 
 
 def wanted(section: str) -> bool:
-    """detail 的这个区块由本模块回答(证据区块;其余区块照旧交诊断脚本)。"""
-    return (section or EVIDENCE) == EVIDENCE
+    """detail 的这个区块由本模块回答(证据区块与台账区块;其余区块照旧交诊断脚本)。"""
+    return (section or EVIDENCE) in (EVIDENCE, LEDGER)
 
 
 def parse_ids(text: str) -> Tuple[str, ...]:
@@ -106,4 +108,4 @@ def from_argv(ledger: Any, page: str, ids: str, source: str) -> str:
     return render(ledger, page=number, ids=parse_ids(ids), source=(source or "").strip().lower())
 
 
-__all__ = ["EVIDENCE", "GROUPS", "PAGE_SIZE", "ViewError", "from_argv", "group_of", "parse_ids", "render", "wanted"]
+__all__ = ["EVIDENCE", "GROUPS", "LEDGER", "PAGE_SIZE", "ViewError", "from_argv", "group_of", "parse_ids", "render", "wanted"]

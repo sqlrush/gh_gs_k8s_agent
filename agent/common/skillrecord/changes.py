@@ -7,16 +7,17 @@ DDL 对象目录、统计 / 回收更新、两次 WDR 快照之间的 GUC 参数
 - 口径:回溯窗口「近 N 小时」—— 输出里没有检查时刻,ts 留空不编;行里自带时刻的(DDL 修改时刻、统计 / 回收时刻)
   按行给口径(ts 取那一刻);GUC 差异是所给两次快照之间 —— 输出带 config_diff_snapshots(快照号与两次快照的时刻,
   v1.7.0)时口径写成「WDR 快照 A → B（起 – 止）之间」、ts 取后一次快照的时刻,参数变更作根因时据此对时间;
-  老输出没有这一项时写「输出里没有快照号与时刻」;参数覆盖是此刻的状态
+  老输出没有这一项时写「输出里没有快照号与时刻」;参数行自带 snapshots(rc10,缩到相邻两次快照)时按行取口径;参数覆盖是此刻的状态
   (系统表里没有设置时间);新建索引的扫描次数是自统计重置以来的累计。
 - 各类变更条数直接记,0 也记(回溯窗口内没有这类变更,是实测);条数为 null(没取到)记「不可用」,不当成 0。
-- DDL、统计 / 回收、GUC 差异、参数覆盖各取前 DEFAULT_ROWS 行直接记,其后到 DETAIL_ROW_LIMIT 行是逐行明细
+- DDL、GUC 差异、统计 / 回收、参数覆盖(按这个先后)各取前 DEFAULT_ROWS 行直接记,其后到 DETAIL_ROW_LIMIT 行是逐行明细
   (--dims <类别名>)。
 - 对象:DDL 是「模式.对象名」,统计 / 回收是「模式.表名」,GUC 差异与参数覆盖是参数名;建对象的账号、覆盖所属的
   库名 / 账号只进摘要,不当对象。数字与时刻原样照抄,不换算。解读提示(hints)不是实测,不记。
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from .base import (DETAIL_ROW_LIMIT, INSTANCE, RecordError, Scope, as_detail, at_scope, finding_item, full_ts, is_blank,
@@ -41,6 +42,13 @@ STATS_METRICS = STATS_TIMES + ("n_live_tup", "n_dead_tup", "reltuples", "relpage
 GUC_SCOPE = Scope("所给两次 WDR 快照之间（输出里没有快照号与时刻）")
 OVERRIDE_SCOPE = Scope("此刻的覆盖设置（系统表里没有设置时间，不能据此判断是不是回溯窗口内设的）")
 INDEX_SCOPE = Scope("此刻（自统计重置以来的累计；输出里没有检查时刻）")
+# 参数差异缩到相邻两次快照(v1.7.3 rc10,common/triage/guc_narrow.py):行里带 snapshots 时按行记口径,摘要末尾注明
+# 从哪一段缩来的,或没缩成的原因与可再比的一段(只写快照号、不写时刻,免得被当成变更区间);nextrec 据「可再比」给命令
+SNAP_PAIR = "WDR 快照 %s → %s"
+NARROWED_NOTE = "（由 %s 逐段比对缩小）"
+NOT_NARROWED_NOTE = "（没缩到相邻两次快照：%s%s）"
+LEFT_NOTE = "；可再比 %s"
+LEFT_RE = re.compile(r"可再比 WDR 快照 (\d+) → (\d+)")
 
 
 def _window(payload: Mapping[str, Any]) -> Scope:
@@ -129,19 +137,33 @@ def _guc_scope(payload: Mapping[str, Any]) -> Scope:
     snaps = payload.get("config_diff_snapshots")
     if not isinstance(snaps, Mapping) or is_blank(snaps.get("begin_snap")) or is_blank(snaps.get("end_snap")):
         return GUC_SCOPE
-    ids = "WDR 快照 %s → %s" % (snaps.get("begin_snap"), snaps.get("end_snap"))
+    ids = SNAP_PAIR % (snaps.get("begin_snap"), snaps.get("end_snap"))
     begin, end = full_ts(snaps.get("begin_at")), full_ts(snaps.get("end_at"))
     if begin and end:
         return Scope("%s（%s – %s）之间" % (ids, begin, end), ts=end, begin=begin, end=end)
     return Scope("%s 之间（输出里没有这两次快照的时刻）" % ids)
 
 
+def narrow_note(snaps: Any) -> str:
+    """缩过的参数行跟在摘要末尾的一句;没缩过(没有 snapshots 或里面没有这两项)为空。"""
+    if not isinstance(snaps, Mapping):
+        return ""
+    if snaps.get("narrowed_from"):
+        return NARROWED_NOTE % snaps["narrowed_from"]
+    if snaps.get("not_narrowed"):
+        left = snaps.get("left")
+        return NOT_NARROWED_NOTE % (snaps["not_narrowed"], LEFT_NOTE % left if left else "")
+    return ""
+
+
 def _guc_row(row: Mapping[str, Any], scope: Scope = GUC_SCOPE) -> List[Dict[str, Any]]:
     name = str(row.get("param_name") or "").strip()
     if not name or is_blank(row.get("new_val")):
         return []
-    extra = _extra(row, (("old_val", "旧值"), ("unit", "单位"), ("context", "生效方式")))
-    return [_note(CAT_GUC, "新值", row.get("new_val"), [name], scope, extra)]
+    snaps = row.get("snapshots")
+    own = _guc_scope({"config_diff_snapshots": snaps}) if isinstance(snaps, Mapping) else scope
+    extra = _extra(row, (("old_val", "旧值"), ("unit", "单位"), ("context", "生效方式"))) + narrow_note(snaps)
+    return [_note(CAT_GUC, "新值", row.get("new_val"), [name], own, extra)]
 
 
 def _override_row(row: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -172,8 +194,9 @@ def convert(payload: Any) -> List[Dict[str, Any]]:
     scope = _window(payload)
     out = _count_items(payload, scope) + _moment_items(payload, scope) + _skipped_items(payload, scope)
     out += _limited([_ddl_row(r, scope) for r in _rows(payload, "ddl_items")])
-    out += _limited([_stats_row(r, scope) for r in _rows(payload, "stats_items")])
+    # 参数差异排在统计 / 回收之前(v1.7.3 rc10):统计每表最多 10 个指标,排在后面时 record 回显只列前 12 条,参数行被挤掉
     guc_scope = _guc_scope(payload)
     out += _limited([_guc_row(r, guc_scope) for r in _rows(payload, "config_diffs")])
+    out += _limited([_stats_row(r, scope) for r in _rows(payload, "stats_items")])
     out += _limited([_override_row(r) for r in _rows(payload, "db_role_overrides")])   # 没取覆盖时没有这个键
     return out + _index_items(payload) + _finding_items(payload, scope)

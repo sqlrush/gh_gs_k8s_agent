@@ -61,6 +61,9 @@
 - q: 存储过程 EXCEPTION 块 LockMgrLock 争用 是不是已知缺陷
   expect:
   - defect:KD-0001
+- q: 新建连接高峰时 ProcArrayLock 等待冲高 是不是已知缺陷
+  expect:
+  - defect:KD-0002
 - q: WAL 归档失败 archive_command 报错怎么办
   expect: []
 - q: 备机复制延迟 REPL_LAG 30 秒

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from .. import noise
 from ..identity import oid_for
-from . import health_index
+from . import health_index, proc_catalog
 from .catalog import PAGE
 from .env_tablestats import tables_of
 from .wl_views_acct import role_oid
@@ -125,7 +125,8 @@ def class_rows(st, _ctx=None) -> List[Dict[str, Any]]:
 
 def namespace_rows(st, _ctx=None) -> List[Dict[str, Any]]:
     owner = role_oid(st, st.model.identity.initial_user)
-    schemas = sorted({t.schema for t in tables_of(st)} | {"public"})
+    procs = {p.schema for p in proc_catalog.procs_in(st)}          # pg_proc.pronamespace 也要连得上
+    schemas = sorted({t.schema for t in tables_of(st)} | procs | {"public"})
     out = [{"oid": CATALOG_NS, "nspname": "pg_catalog", "nspowner": owner}]
     return out + [{"oid": ns_oid(s), "nspname": s, "nspowner": owner} for s in schemas]
 

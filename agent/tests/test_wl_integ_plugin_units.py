@@ -102,3 +102,11 @@ console.log(JSON.stringify([roundLedger(pending, "L1"), roundLedger(pending, "/s
     assert json.loads(proc.stdout) == [True, True, True, False, True, False]
     turn = (_PLUGINS / "diagnosis-turn.js").read_text(encoding="utf-8")
     assert "const file = prev?.ledgers?.[final.ledger] || prev?.file" in turn, "按这次提交的那份台账核对申请区块"
+
+
+def test_every_ledger_of_a_merged_answer_is_passed(tmp_path):
+    """一题两实例合并写作:出口按本问题全部台账核对,逐个带 --ledger;重复与不合格的路径不传。"""
+    files = ["/state/evidence/a/LA.json", "/state/evidence/b/LB.json", "/state/evidence/a/LA.json", "relative.json"]
+    got = _node(tmp_path, "结论：两个实例分别如下。", ledger=files, fake='{"ok": true}', append=True)
+    assert got["calls"][0][1][2:] == ["--ledger", files[0], "--ledger", files[1], "--append-missing"]
+    assert _node(tmp_path, "结论。", ledger=["relative.json"], fake='{"ok": true}', append=True)["calls"] == []

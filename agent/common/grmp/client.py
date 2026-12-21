@@ -77,7 +77,65 @@ def user_error(shown: str, raw: Optional[str] = None) -> str:
 
 DEFAULT_TIMEOUT = 120
 LIST_PAGE_SIZE = 1000  # 协议上限；脚本数不多，一次拉完
+# 接口一翻页上限(每页 LIST_PAGE_SIZE 条,够 5 万条):中间件分页字段不对时防死循环;到上限还没翻完就报错,不缓存半份清单
+LIST_MAX_PAGES = 50
 _STALE_SCRIPT_ERR = re.compile(r"HTTP 404|脚本.*不存在|未找到.*脚本|script.*not found", re.I)
+
+
+def _count(value: Any) -> Optional[int]:
+    """分页计数字段(total):整数或数字串 → int;缺失、空串、非数字、布尔 → None(当作没给)。"""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(str(value).strip())
+    except ValueError:
+        return None
+
+
+def _flag(value: Any) -> bool:
+    """hasNextPage:真布尔照用;字符串按字面("true" 才算有下一页,"false" 不能因为非空被当成真)。"""
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+
+def has_next_page(result: Mapping[str, Any], page_count: int, fetched: int, limit: int) -> bool:
+    """接口一取完一页后还要不要翻下一页。page_count:本页条数;fetched:累计已取条数;limit:请求的每页条数。
+
+    有 hasNextPage(本行响应示例里有)就照它;没有时按规范 PageHelper 定义的 total:本页为空就停,
+    否则已取条数 < total 就继续(中间件把每页静默压到 limit 以下时也不会少取)。
+    total 缺失或不是数字时,本页条数 < limit 就停。
+    """
+    if result.get("hasNextPage") is not None:
+        return _flag(result["hasNextPage"])
+    if page_count == 0:
+        return False
+    total = _count(result.get("total"))
+    if total is not None:
+        return fetched < total
+    return page_count >= limit
+
+
+def _item_id(item: Any) -> Optional[str]:
+    """清单条目的 id(规范里是字符串;数字也认)。没有 id 的条目返回 None,不参与去重。"""
+    if not isinstance(item, Mapping):
+        return None
+    value = item.get("id")
+    return None if value is None or value == "" else str(value)
+
+
+def new_items(items: List[Any], seen: frozenset) -> List[Any]:
+    """本页里 id 没见过的条目(本页内同 id 的只留第一条);没有 id 的照收。不改入参。"""
+    out: List[Any] = []
+    taken: frozenset = frozenset(seen)
+    for item in items:
+        key = _item_id(item)
+        if key is None:
+            out = out + [item]
+        elif key not in taken:
+            out = out + [item]
+            taken = taken | {key}
+    return out
 
 
 def _error_body(exc: urllib.error.HTTPError) -> str:
@@ -325,10 +383,12 @@ class GrmpClient:
         return self._ids
 
     def list_operations(self) -> List[Dict[str, Any]]:
-        """拉全量命令清单。翻页按原始分页走，不做客户端过滤后的计数；成功后刷新跨进程磁盘缓存。"""
+        """拉全量命令清单。翻页按原始分页走，不做客户端过滤后的计数；成功后刷新跨进程磁盘缓存。
+        何时停见 has_next_page(hasNextPage 优先,没有时按 total);翻到 LIST_MAX_PAGES 页还没完就报错。
+        按条目 id 去重:中间件不认 offset、每页都回同一批时,新的一页没有新条目就停,不把同一批重复收进清单。"""
         details: List[Dict[str, Any]] = []
-        page = 1
-        while True:
+        seen: frozenset = frozenset()
+        for page in range(1, LIST_MAX_PAGES + 1):
             body = timing.call(lambda: self._post(
                 self.list_path,
                 {"dataIp": self.data_ip, "offset": page, "limit": LIST_PAGE_SIZE},
@@ -336,12 +396,17 @@ class GrmpClient:
             if body.get("code") != "0":
                 raise GrmpError(user_error("查询命令清单失败：%s" % body.get("msg", body)))
             result = body.get("result") or {}
-            details.extend(result.get("list") or [])
-            if not result.get("hasNextPage"):
-                break
-            page += 1
-        ops_cache.save(self.base_url, self._proxy, self.list_path, self.data_ip, details)
-        return details
+            items = list(result.get("list") or [])
+            fresh = new_items(items, seen)
+            details = details + fresh
+            seen = seen | frozenset(_item_id(d) for d in fresh if _item_id(d) is not None)
+            repeated = bool(items) and not fresh
+            if repeated or not has_next_page(result, len(items), len(details), LIST_PAGE_SIZE):
+                ops_cache.save(self.base_url, self._proxy, self.list_path, self.data_ip, details)
+                return details
+        raise GrmpError(user_error(
+            "查询命令清单翻了 %d 页（已取 %d 条）还没到最后一页，已停止：中间件返回的分页字段（hasNextPage / total）"
+            "可能不对，请把这句话转给中间件维护方" % (LIST_MAX_PAGES, len(details))))
 
     def _id_map(self) -> Dict[str, str]:
         with self._lock:

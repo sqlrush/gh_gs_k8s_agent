@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import datetime as _dt
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -134,6 +136,27 @@ def _ddl_kind(row: Mapping[str, Any]) -> str:
     return "i，索引，主键属性未知"
 
 
+# 统计重置时刻记成首诊台账里可引用的一条(v1.7.2 rc9):原先只进时间线,引用不了,证据门的现成组合(分项读数配统计重置时刻
+# 作时间吻合)因此出不来。写法与 gaussdb-changes 记的那条(skillrecord/changes.py)相同,指标名与 evidence/readings.RESET_METRIC
+# 一致;来源另起名字,不与「triage.changes」那条(写作素材按它列变更核查范围)混在一起。时刻取库给出的钟点到秒,认不出不猜。
+RESET_SOURCE = "triage.stats_reset"
+RESET_CATEGORY = "变更概况"
+RESET_METRIC = "统计重置时刻"
+RESET_OBJECT = "实例"
+_WALL_CLOCK = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?")
+
+
+def reset_fields(report: Optional[ChangesReport]) -> Optional[Dict[str, Any]]:
+    """首诊台账里统计重置时刻那一条的字段(TriageEvidence 除编号外的各项);没取到、格式认不出时为 None。"""
+    found = _WALL_CLOCK.search(str(getattr(report, "stats_reset", "") or ""))
+    if not found:
+        return None
+    ts = "%s %s%s" % (found.group(1), found.group(2), found.group(3) or ":00")
+    return {"source": RESET_SOURCE, "category": RESET_CATEGORY, "metric": RESET_METRIC, "value": ts,
+            "objects": (RESET_OBJECT,), "ts": ts,
+            "summary": "统计重置那一刻，%s：%s 的 %s = %s" % (RESET_CATEGORY, RESET_OBJECT, RESET_METRIC, ts)}
+
+
 def _build_change_timeline(
     start_time: str,
     stats_reset: str,
@@ -211,6 +234,20 @@ def build_changes_report(
         stale_findings=stales,
         role_overrides=overrides,
     )
+
+
+def auto_diff_range(points: Sequence[Any], hours: int) -> Optional[Tuple[int, int]]:
+    """没给快照区间时 GUC 差异比哪两次快照(v1.7.3 rc5):最近一次快照,与回溯 hours 小时之前最近的一次
+    (快照保留不到那么久时取最早的一次)。points 是 windata.snapshot_points 的端点(ref 是快照号);
+    不足两次或不成区间返回 None。参数「前一晚被改了」这类变化,只看此刻的参数值是看不出来的。"""
+    pts = sorted((p for p in points if getattr(p, "ref", None) is not None), key=lambda p: p.at)
+    if len(pts) < 2:
+        return None
+    end = pts[-1]
+    cutoff = end.at - _dt.timedelta(hours=max(1, int(hours)))
+    older = [p for p in pts[:-1] if p.at <= cutoff]
+    begin = older[-1] if older else pts[0]
+    return (int(begin.ref), int(end.ref)) if int(begin.ref) < int(end.ref) else None
 
 
 def collect_changes(

@@ -38,7 +38,7 @@ def test_agents_md_has_the_fetch_order_section_before_the_working_principles():
                  "不用行尾 `\\` 续行", "一次检索一项事实", "**马上**用 `propose`", "`render`）**之前**申请",
                  "够确证条件就按已确证交", "不予执行", "`facts`", "全量的计数或分布",
                  # rc4 归因后补(Q7、Q3)
-                 "结论已经由实测确证时，不再为其他方向提交白名单申请", "申请只用于会改变当前结论的缺项",
+                 "**实测已足以下结论就停**：已取得的实测", "申请只用于会改变当前结论的缺项",
                  "申请的「现在缺什么」里写明这条条目的编号、名称和不予执行的原因", "再说明已提交申请"):
         assert must in body, must
     assert len(body) < 2600, "规则要短:详细用法在技能自己的 SKILL.md"
@@ -52,9 +52,12 @@ def test_agents_md_no_longer_stops_at_the_first_uncovered_fact():
 def test_answer_template_describes_the_proposal_block():
     common = at.part("common")
     for must in ("### 建议加入白名单的 SQL（申请编号 P-YYYYMMDD-xxxxxx）", "为什么需要", "现在缺什么", "这条 SQL 能拿到",
-                 "拿到后怎么判断", "对结论的影响", "登记语句", "编号只能来自申请输出", "白名单条目 #527 实测", "不写条目的 SQL 正文"):
+                 "拿到后怎么判断", "对结论的影响", "登记语句", "编号只能来自申请输出", "不写条目的 SQL 正文",
+                 # v1.7.2 rc7:示例不带具体编号(rc5 有回答照抄示例把体检读数写成某条目),只许用本轮执行过的条目
+                 "白名单条目 #编号（名称）取到", "编号只用本轮实际执行过的条目", "不写台账编号", "预检没通过的如实说明"):
         assert must in common, must
     assert "common" in at.AGENTS_PARTS and "gaussdb-whitelist" in at.UNTEMPLATED
+    assert "#527" not in common and "E7（" not in common
 
 
 def test_red_lines_carry_the_three_rewrites_in_the_original_voice():
@@ -86,8 +89,8 @@ def test_prompts_keep_the_product_wording_rules():
 # ---------------------------------------------------------------- rc3 归因后的补充(v1.7.1,R2–R5)
 
 def test_root_prompt_covers_multi_question_connection_order_and_full_distributions():
-    for must in ("一题多件事、多个实例都要答完", "逐一答完再收尾", "各自首诊、各自 record", "只提交一份判断",
-                 "写进这份判断的 `facts`", "都带这份台账（`--ledger`）提交",
+    for must in ("一题多件事、多个实例都要答完", "逐一答完再收尾", "各自首诊、各自 record", "各自提交判断",
+                 "白名单申请带对应实例的台账（`--ledger`）", "都提交判断后才进入写作", "回答逐个实例写清结论与处置",
                  "连接被拒的排查次序", "`max_connections`", "`datconnlimit`", "`rolconnlimit`", "不跳级下结论",
                  "汇总数与明细条数对不上", "用宽口径条目取全量，再用本地 SQL 汇总"):
         assert must in AGENTS, must
@@ -101,3 +104,14 @@ def test_potential_material_requires_a_disposal_direction_with_an_executor():
     assert "**处置方向**" in text and "由谁执行（DBA / 运维 / 应用方" in text and "经审批后人工执行" in text
     assert "不能只写取证" in text and "**下一步**" in text
     assert "接 `**处置方向**`" in at.part("fault")
+
+
+# ---------------------------------------------------------------- rc6(v1.7.1):现象原文检索、一题几个实例各自提交
+
+def test_unexplained_symptoms_get_one_search_with_the_symptom_text():
+    when = _section(AGENTS, "**先用诊断技能。**")[:1200]
+    assert "用户报的现象（报错原文、症状描述）还没有被已取得的实测直接解释" in when
+    # rc7:会写草稿的照常带草稿,只给现象原文是写不出视图时的退路(rc6 那句让会写草稿的模型也不写了)
+    assert "能写出要读的视图就照常带草稿；写不出时才只给现象原文作 `--need`" in when
+    assert "这一次不必先写 SQL 草稿" not in AGENTS
+    assert "只提交一份判断" not in AGENTS, "一题几个实例各自提交判断,写作合并全部台账"

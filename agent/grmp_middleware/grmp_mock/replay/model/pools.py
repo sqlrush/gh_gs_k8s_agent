@@ -13,6 +13,8 @@
       - {name: new, count: [[D0 12:02:05, 0], [D0 12:03:05, 1400]], mem_mb: 6.1}
     since: D-5 08:12:00       # 长连接的建立时刻(连接数从未掉下去过的槽);不写按实例启动后不久
     mem_mb: 5                 # 每个空闲连接的会话内存
+    client: 127.0.0.1         # 可选(扩展 app_identity,默认关闭):全部连接固定用这个客户端地址(本机回环连上来的,
+                              # 如自治事务另起的本地连接),写了就不按 subnet / hosts 编号;application_name 即应用名(键)
 第 j 个槽在连接数 ≥ j+1 时存在;建立时刻 = 最近一次连接数从 j 以下涨到 j+1 的时刻(重建的连接是新线程号)。
 """
 from __future__ import annotations
@@ -50,6 +52,7 @@ class App:
     subnet: str
     hosts: int
     cohorts: Tuple[Cohort, ...]
+    client: str = ""          # 扩展 app_identity:固定客户端地址;空 = 按 subnet / hosts 编号
 
     def conns(self, t: float) -> int:
         return sum(int(c.count.value(t) + EPS) for c in self.cohorts)
@@ -110,7 +113,8 @@ def _app(name: str, spec: Mapping[str, Any], doc: WorldDoc, default_db: str) -> 
     return App(name=name, user=str(spec.get("user", name.replace("-", "_"))), db=str(spec.get("db", default_db)),
                instance=str(spec.get("instance", doc.primary().name)), pool_max=int(spec.get("pool_max", 0)),
                subnet=str(spec.get("subnet", "10.31.%d" % (20 + int(noise.unit("subnet", name) * 60)))),
-               hosts=max(1, int(spec.get("hosts", 4))), cohorts=_cohorts(name, spec, doc, since))
+               hosts=max(1, int(spec.get("hosts", 4))), cohorts=_cohorts(name, spec, doc, since),
+               client=str(spec.get("client") or ""))
 
 
 def build(doc: WorldDoc, default_db: str) -> Tuple[App, ...]:
@@ -148,7 +152,7 @@ def make_slot(app: App, c: Cohort, j: int, since: float, t: float) -> Slot:
     host = int(noise.unit("host", app.name, c.name, j) * app.hosts)
     return Slot(app=app.name, cohort=c.name, index=j, pid=thread_id(app.instance, app.name, c.name, j, bucket),
                 lwtid=lw_thread_id(app.instance, app.name, c.name, j, bucket), since=since,
-                client_addr=host_ip(app.subnet, host), client_port=client_port(app.name, c.name, j, bucket),
+                client_addr=app.client or host_ip(app.subnet, host), client_port=client_port(app.name, c.name, j, bucket),
                 mem_mb=noise.jitter(c.mem_mb.value(t), 0.18, "mem", app.name, c.name, j, bucket))
 
 

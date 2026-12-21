@@ -9,7 +9,8 @@ from __future__ import annotations
 import dataclasses
 from typing import Any, Callable, Dict, List, Tuple
 
-from . import wl_columns, wl_views_acct as acct, wl_views_sess as sess, wl_views_stat as stat, wl_views_tbl as tbl
+from . import wl_columns, wl_views_acct as acct, wl_views_cat as cat, wl_views_sess as sess, wl_views_stat as stat
+from . import wl_views_tbl as tbl
 
 DEFAULT_WINDOW_S = 2 * 3600.0
 MAX_WINDOW_ROWS = 200000
@@ -48,12 +49,19 @@ VIEWS: Dict[str, Provider] = {
     "pg_roles": acct.role_rows,
     "pg_database": acct.database_rows,
     "pg_query_audit": acct.audit_rows,
+    "pg_stats": cat.stats_rows,
+    "pg_proc": cat.proc_rows,
+    "pg_job": cat.job_rows,
+    "pg_job_proc": cat.job_proc_rows,
+    "snapshot": cat.snapshot_rows,
+    "snap_global_config_settings": cat.config_rows,
 }
 WINDOWED = frozenset({"gs_asp", "statement_history", "pg_query_audit"})
-# 视图在库里的模式前缀(正文里写 pg_catalog.x / dbe_perf.x 都认)
-SCHEMAS = ("pg_catalog", "dbe_perf")
-# 只能在 postgres 库查到数据的(GaussDB 官方文档:STATEMENT_HISTORY、GS_ASP 其它库中不存数据)
-POSTGRES_ONLY = frozenset({"gs_asp", "statement_history"})
+# 视图在库里的模式前缀(正文里写 pg_catalog.x / dbe_perf.x / snapshot.x 都认)
+SCHEMAS = ("pg_catalog", "dbe_perf", "snapshot")
+# 只能在 postgres 库查到数据的(GaussDB 官方文档:STATEMENT_HISTORY、GS_ASP 其它库中不存数据;
+# WDR 快照表是 postgres 库 snapshot 模式下的普通表)
+POSTGRES_ONLY = frozenset({"gs_asp", "statement_history", "snapshot", "snap_global_config_settings"})
 
 missing = sorted(set(VIEWS) - set(wl_columns.COLUMNS))
 if missing:

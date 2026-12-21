@@ -210,7 +210,7 @@ class Activity:
             view = self._crowd_member(crowd, j, arrive, t, taken)
             if view is not None:
                 out.append(view)
-        return crowd_queue.apply(crowd.wait, out)      # 排在同一行上(wait.behind):队首改成持 tuple 锁、等持有方
+        return crowd_queue.apply(crowd.wait, out, t)   # 排在同一行上(wait.behind):队首改成持 tuple 锁、等持有方
 
     def _crowd_member(self, crowd: Crowd, j: int, arrive: float, t: float, taken) -> Optional[SessionView]:
         start = crowd_request_start(crowd, j, arrive, t)
@@ -248,7 +248,7 @@ class Activity:
         return dict(key="crowd:%s:%d" % (crowd.id, j), kind="crowd", instance=crowd.instance,
                     pid=thread_id("crowd", crowd.id, j, bucket), lwtid=lw_thread_id("crowd", crowd.id, j, bucket),
                     app=crowd.app, user=crowd.user, db=crowd.db,
-                    client_addr="%s.%d" % (crowd.subnet, 11 + int(noise.unit("ch", crowd.id, j) * 10)),
+                    client_addr=crowd.client or "%s.%d" % (crowd.subnet, 11 + int(noise.unit("ch", crowd.id, j) * 10)),
                     client_port=client_port("crowd", crowd.id, j, bucket), backend_start=start)
 
     # -- 明确会话 -------------------------------------------------------------

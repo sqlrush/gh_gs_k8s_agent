@@ -83,7 +83,7 @@ def test_fallback_is_available_as_a_conditional_candidate_without_granting_sessi
     assert result.result.ok, result.result.violations
     assert knowledge_guidance(result.judgment, ledger)["fallbacks"] == [fallback]
     facts = render_writing_brief(ledger, result).split("### 正文禁提")[0]
-    assert all(term in facts for term in ("条件后备", "应用无响应", "针对此会话的审批", "重置连接池中的失效连接"))
+    assert all(term in facts for term in ("没奏效时的升级做法", "应用无响应", "针对此会话的审批", "重置连接池中的失效连接"))
     raw = result.judgment.to_dict()
     raw["actions"].append(dict(kind="结束会话", target="pid=731", executor="DBA", approval="需要且待审批",
                                root_cause_id="RC1", evidence_ids=["E1"], text="由 DBA 结束会话"))

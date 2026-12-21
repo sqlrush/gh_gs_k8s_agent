@@ -4,6 +4,7 @@
 
 - `views`：视图或表 → 列名（按列序）；`pg_catalog` 下的写不带模式的名字，`information_schema`、`dbe_perf` 下的写成「模式.名字」。
 - `columns`：列名 → 含这一列的视图或表。
+- `functions`：返回结果集的系统函数（审计类：`pg_query_audit`、`login_audit_messages`、`login_audit_messages_pid`）→ 输出列（按列序）。它们不在 `pg_class` 里，按 GaussDB 产品文档「安全函数」一节手工登记在 `gen_catalog_columns.py` 的 `FUNCTIONS`；加载时并进视图与列名反查，用于列名核对（「可能写错」的提示）与反查，不进「与现象相关的系统视图」。
 - `source`：来源版本与生成信息。
 
 来源：openGauss-lite 5.0.3（build 89d144c2）实例中 `pg_catalog`、`information_schema`、`dbe_perf` 三个模式下全部视图与表（relkind r、v）的列，共 487 个视图或表、1793 个列名，生成于 2026-12-17。

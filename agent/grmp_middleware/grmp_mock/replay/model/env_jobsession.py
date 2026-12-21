@@ -20,7 +20,7 @@ from typing import List, Tuple
 
 from .. import noise
 from ..state import SESSION_SOURCES
-from . import env_jobs
+from . import env_jobs, job_memory
 from .session_types import CPU, SessionView, lw_thread_id, thread_id, wait_for_event
 
 APP = "JobWorker"
@@ -45,13 +45,17 @@ def _wait(job: env_jobs.JobDef, run: env_jobs.Run, t: float):
 
 def view_of(job: env_jobs.JobDef, run: env_jobs.Run, instance: str, t: float) -> SessionView:
     start = run.start
+    mem = noise.jitter(9.5, 0.2, "pgjob-mem", job.name)
+    tags = {"pg_job": job.job_id, "job_name": job.name, "backend_type": BACKEND_TYPE}
+    if job_memory.applies(job.mem, run.start, run.end):         # 扩展 job_session_memory:这次运行的内存曲线
+        mem, extra = job_memory.session_fields(job.mem, run.start, t, mem)
+        tags.update(extra)
     return SessionView(key="pgjob:%s:%.3f" % (job.name, start), kind="job", instance=instance,
                        pid=thread_id("pgjob", instance, job.name, round(start, 3)),
                        lwtid=lw_thread_id("pgjob", instance, job.name, round(start, 3)), app=APP, user=job.user,
                        db=job.db, client_addr="", client_port=-1, backend_start=start, state="active",
                        query=job.what, sql_id=0, query_start=start, state_change=start, xact_start=start,
-                       wait=_wait(job, run, t), mem_mb=noise.jitter(9.5, 0.2, "pgjob-mem", job.name),
-                       tags={"pg_job": job.job_id, "job_name": job.name, "backend_type": BACKEND_TYPE})
+                       wait=_wait(job, run, t), mem_mb=mem, tags=tags)
 
 
 def job_sessions(model, instance: str, t: float) -> List[SessionView]:

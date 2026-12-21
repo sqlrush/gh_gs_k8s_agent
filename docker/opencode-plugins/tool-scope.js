@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process"
 import { resolve } from "node:path"
 import { DiagnosisTurns } from "./diagnosis-turn.js"
 import { wlExitText, wlSuspect } from "./wl-exit.js"
+import { AnswerTone } from "./answer-tone.js"
+import { WlOrder } from "./wl-order.js"
 
 const GUARD = "/opt/agent/toolscope.py"
 const PYTHON = "/usr/local/bin/python3"
@@ -116,6 +118,8 @@ export const GsdbToolScope = async ({ client, directory }) => {
   const maxSteps = Number.isInteger(cfgSteps) && cfgSteps > 0 ? Math.min(cfgSteps, DEFAULT_MAX_STEPS) : DEFAULT_MAX_STEPS
   const { timers, clear, start, resume } = workerSessions(client, directory, limit)
   const turns = new DiagnosisTurns(client, directory)
+  const tone = new AnswerTone()
+  const order = new WlOrder()   // 取数顺序:诊断技能先于白名单(wl-order.js)
 
   async function checkCommand(input, args, branch, until) {
     let [kind, detail] = checkShell(directory, args, branch, limit).split("\n")
@@ -125,6 +129,7 @@ export const GsdbToolScope = async ({ client, directory }) => {
       args.command = command
       kind = checkShell(directory, args, branch, limit)
     }
+    order.before(input, args, branch)
     // 诊断轮的查证命令到本轮收尾时刻为止(提交命令 render 自己按截止线收口,不截断)。记账命令 record 也截:
     // 它自己按台账截止线收口,插件收尾时刻更早时(以提问时刻封顶)不能跑过收尾时刻,两者取较早的。
     // render、record 都只能用本轮首诊的台账;截止之后同样由 gate 拒绝。
@@ -134,13 +139,14 @@ export const GsdbToolScope = async ({ client, directory }) => {
     if (kind === "diagnose-triage") await turns.required(input)
     if (LEDGER_BOUND.has(kind)) await turns.checkLedger(input, detail, kind)
     if (kind === "changes-environment") return turns.changes(input)
-    if (kind && kind !== "diagnose-record") turns.render(input, kind)
+    if (kind && kind !== "diagnose-record") turns.render(input, kind, args.command)
   }
 
   return {
     config: async config => turns.transport(config),
     "chat.headers": async (input, output) => turns.headers(input, output),
     event: async ({ event }) => {
+      tone.event(event)
       const p = event.properties
       if (event.type === "session.created" && p.info.parentID && p.info.agent === "gsdb-worker") {
         start(p.info.id, p.info.time.created)
@@ -152,15 +158,19 @@ export const GsdbToolScope = async ({ client, directory }) => {
       if (event.type === "session.deleted") {
         clear(p.info.id)
         turns.deleted(p.info.id)
+        order.deleted(p.info.id)
       }
     },
     "chat.message": async (input, output) => {
+      tone.user(input, output)
       turns.user(input, output)
       if (input.agent === "gsdb-worker") await resume(input.sessionID)
     },
     "shell.env": async (input, output) => turns.shell(input, output),
     "tool.execute.after": async (input, output) => {
+      tone.toolFinished(input, output)
       if (input.tool === "skill") return turns.skillLoaded(input, output)
+      if (input.tool === "bash" || input.tool === "shell") order.after(input, output)
       await turns.completed(input, output)
       await turns.note(input, output)
     },
@@ -170,8 +180,10 @@ export const GsdbToolScope = async ({ client, directory }) => {
       // 回答出口(v1.7.1):白名单条目正文不得复述、申请编号须已登记;本轮有首诊台账时按台账核对。
       // 诊断轮写好的最终回答(含截止收尾)一律过一遍:申请区块按台账原文还原,漏掉的由代码补上
       const written = await turns.writtenLedger(input)
-      output.text = written || wlSuspect(text) ?
+      const checked = written || wlSuspect(text) ?
         wlExitText(text, written || await turns.ledgerFile(input), {append: Boolean(written)}) : text
+      // 口吻清理(v1.7.2):交给用户的正文一律过一遍,去掉台账编号、台账字段、内部流程词(申请区块与代码块不动)
+      output.text = tone.text(input, checked)
     },
     "tool.execute.before": async (input, { args }) => {
       const { tool, sessionID } = input
@@ -179,6 +191,7 @@ export const GsdbToolScope = async ({ client, directory }) => {
       if (gate.error) throw new Error(gate.error)
       const branch = timers.get(sessionID)
       checkWorkerStep(branch, tool, maxSteps)
+      tone.toolStarted(input, args)
       if (tool === "skill" && args.name === "gaussdb-diagnose") await turns.required(input)
       if (tool === "bash" || tool === "shell") return checkCommand(input, args, branch, gate.until)
       if (tool === "task") turns.track(input, tool, args)

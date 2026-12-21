@@ -10,10 +10,11 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 from . import sqlplan_cost as C
+from . import replay_ext
 from . import sqlplan_partprune as PP
 from .catalog import Index, Table
 from .sqlplan_colstats import ColStat, table_stats
-from .sqlplan_quals import Qual, clause_sel, deparse, joined
+from .sqlplan_quals import Qual, clause_sel, deparse, joined, qual_ops
 from .sqlplan_stats import PIndex, PTable, avg_width, planner_index, planner_table, tree_height
 
 PART_KEY_HINTS = ("time", "date", "month", "_dt")
@@ -53,6 +54,7 @@ class Ctx:
     masked: bool = False            # 执行历史里的计划:常量打码
     multi: bool = False             # 多表:排序键、分组键带别名前缀
     custom: bool = False            # 绑定参数按执行时的具体取值估(执行历史、运行态)
+    plan_mode: str = ""             # 扩展 generic_plan:generic / custom / 空串(原口径),见 sqlplan_mode
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,8 @@ def make_rel(ctx: Ctx, table: Table, alias: str, quals: Sequence[Qual], needed: 
     keep = tuple(dict.fromkeys(c for c in needed if c in types))
     if ctx.custom:
         quals = [replace(q, custom=True) if q.is_param else q for q in quals]
+    if replay_ext.on(ctx.st, "in_list_const_sel"):      # 扩展:IN (常量, …) 逐个常量取高频值(默认关闭)
+        quals = [replace(q, in_consts=True) if q.op == "in" else q for q in quals]
     bounds = tuple(p.bound for p in table.partitions) if parts and len(table.partitions) == parts else ()
     return Rel(alias=alias, table=table, pt=planner_table(ctx.st, table, ctx.t), stats=stats, types=types,
                quals=tuple(quals), needed=keep, parts=parts, part_key=key if parts else "", bounds=bounds)
@@ -179,7 +183,7 @@ def _parts_scanned(ctx: Ctx, rel: Rel, scale: float) -> int:
 def seq_scan(ctx: Ctx, rel: Rel, width: Optional[int] = None, rows: Optional[float] = None) -> PNode:
     scale = _part_scale(ctx, rel)
     pages, tuples = rel.pt.curpages * scale, rel.pt.rows * scale
-    cost = C.seq_scan(ctx.cp, pages, tuples, ctx.cp.cpu_operator * len(rel.quals))
+    cost = C.seq_scan(ctx.cp, pages, tuples, ctx.cp.cpu_operator * qual_ops(rel.quals))
     est = rows if rows is not None else C.clamp_rows(rel.rows * (1.0 if rel.parts else 1.0))
     node = PNode("Seq Scan", cost, est, width or rel.width, relation=rel.table.name, alias=rel.label_alias,
                  props=_props(("Filter", cond_text(ctx, rel, rel.quals))), fetched=tuples)
@@ -239,7 +243,7 @@ def index_scan(ctx: Ctx, rel: Rel, ch: IndexChoice, backward: bool = False, loop
     icost = C.Cost(icost.startup, icost.total + (parts - 1) * (height + 1) * 50.0 * ctx.cp.cpu_operator)
     corr = _leading_corr(rel, ch.index)
     cost = C.index_scan(ctx.cp, rel.pt.curpages * scale, tuples, icost, idx_pages, sel_i, corr,
-                        ctx.cp.cpu_operator * len(ch.filters), loop_count)
+                        ctx.cp.cpu_operator * qual_ops(ch.filters), loop_count)
     est = rows if rows is not None else C.clamp_rows(tuples * sel_i * rel.sel(ch.filters))
     node = PNode("Index Scan", cost, est, width or rel.width, relation=rel.table.name, alias=rel.label_alias,
                  index=ch.index.name, backward=backward,
@@ -257,7 +261,7 @@ def bitmap_scan(ctx: Ctx, rel: Rel, ch: IndexChoice, rows: Optional[float] = Non
     sel_b, sel_i = rel.sel(ch.boundary), rel.sel(ch.index_quals)
     icost, _n = C.btree(ctx.cp, idx_pages, tuples, sel_b, len(ch.index_quals), tree_height(pix.pages, rel.pt.rows))
     heap = C.bitmap_heap(ctx.cp, rel.pt.curpages * scale, tuples, icost.total, sel_i,
-                         ctx.cp.cpu_operator * len(rel.quals))
+                         ctx.cp.cpu_operator * qual_ops(rel.quals))
     idx_rows = C.clamp_rows(tuples * sel_i)
     child = PNode("Bitmap Index Scan", icost, idx_rows, 0, index=ch.index.name,
                   props=_props(("Index Cond", cond_text(ctx, rel, ch.index_quals))))

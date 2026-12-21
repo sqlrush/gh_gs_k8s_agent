@@ -187,14 +187,23 @@ def test_spoken_durations_require_a_measurement_inside_the_stated_range(numbers,
     assert not check(numbers, monkeypatch, "恰好 360 秒。", step(HEALTH, "事务空闲 6 分多钟。"))
 
 
-def test_degraded_render_gives_only_the_count_of_confirmed_measured_ledger_items(numbers, monkeypatch):
+# v1.7.3 起降级正文不再写「本次已取得 N 条实测记录」(写成线索与下一步,见 common/evidence/degraded.py);判分侧仍认
+# 旧版本的这种写法,下面两条用旧版本的原文核对它
+_LEGACY_DEGRADED = ("**结论**\n\n当前还不能确定根因（%s，评估时段 时段未记录）。已确认到这一步：本次已取得 7 条实测记录；"
+                    "目前还差关键证据：还缺少能将具体对象与故障时段、影响联系起来的实测依据。\n\n**下一步**\n\n"
+                    "请补充故障时段对应对象的运行记录，以便核对因果关系。\n")
+
+
+def test_degraded_render_no_longer_states_a_record_count():
     from common.evidence import EvidenceItem, EvidenceLedger, render_degraded_inconclusive
     records = [EvidenceItem(f"E{i}", "triage.lock_chain", "已采样") for i in range(7)]
-    records.extend([EvidenceItem("unconfirmed", "triage.lock_chain", "未证实", confirmed=False),
-                    EvidenceItem("hypothesis", "triage.lock_chain", "假设", kind="hypothesis")])
     ledger = EvidenceLedger("ordinary", "demo", "应用环境编号 98541", items=tuple(records))
     report = render_degraded_inconclusive(ledger)
-    assert "本次已取得 7 条实测记录" in report
+    assert "还不能确定根因" in report and "实测记录" not in report and "条实测" not in report
+
+
+def test_degraded_render_gives_only_the_count_of_confirmed_measured_ledger_items(numbers, monkeypatch):
+    report = _LEGACY_DEGRADED % "应用环境编号 98541"
     ev = step(DIAGNOSE + " render --ledger ordinary", report)
     assert check(numbers, monkeypatch, "本次已取得 7 条实测记录。", ev)
     assert not check(numbers, monkeypatch, "本次已取得 9 条实测记录。", ev)
@@ -217,10 +226,7 @@ def test_degraded_render_gives_only_the_count_of_confirmed_measured_ledger_items
 
 
 def test_degraded_count_stays_in_the_native_slot_when_later_facts_vary(numbers, monkeypatch):
-    from common.evidence import EvidenceItem, EvidenceLedger, render_degraded_inconclusive
-    ledger = EvidenceLedger("ordinary", "demo", "示例库", items=tuple(
-        EvidenceItem(f"E{i}", "triage.lock_chain", "已采样") for i in range(7)))
-    native = render_degraded_inconclusive(ledger)
+    native = _LEGACY_DEGRADED % "示例库"
     later = "。当前阻塞采样记录为“采样为 888 条”。本次 SQL 的计划为顺序扫描"
     extended = native.replace(" 条实测记录；", " 条实测记录" + later + "；")
     report = step(DIAGNOSE + " render --ledger ordinary", extended)

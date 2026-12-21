@@ -173,6 +173,9 @@ def _crowd_waits(acc: _Acc, crowd: Crowd, origin: float, t: float) -> None:
 def _queue_waits(acc: _Acc, crowd: Crowd, origin: float, t: float, count: float, longest: float) -> None:
     """排在同一行上的人群:队首那一份记在 behind 的锁(事务号)上,其余记在 tuple 上。
     每次请求先排 tuple(来时队空的除外)、轮到队首再等事务号;不轮换时只有第一个到的当过队首。"""
+    if crowd_queue.holder_mode(crowd.wait):
+        _holder_waits(acc, crowd, origin, t, count, longest)
+        return
     head_s, queue_s = crowd_queue.split_seconds(crowd.count, origin, t)
     first = min(1.0, arrivals(crowd.count, origin, t))
     head_n = first + (head_s / crowd.cycle if crowd.cycle > 0 else 0.0)
@@ -180,6 +183,22 @@ def _queue_waits(acc: _Acc, crowd: Crowd, origin: float, t: float, count: float,
         acc.add("transactionid", head_n, head_s, longest)
     if queue_s > 0:
         acc.add("tuple", max(0.0, count - first), queue_s, longest)
+
+
+def _holder_waits(acc: _Acc, crowd: Crowd, origin: float, t: float, count: float, longest: float) -> None:
+    """持行者也在人群里(扩展 crowd_queue_holder):持行者那一份记在它的 event 上(CPU 不记),等它事务号的那一个记在事务号上,
+    其余记在 tuple 上;与 crowd_queue._apply_holder 给出的此刻会话同一口径。"""
+    hold_s, head_s, queue_s = crowd_queue.split_seconds_holder(crowd.count, origin, t)
+    arr = arrivals(crowd.count, origin, t)
+    per = (lambda s: s / crowd.cycle) if crowd.cycle > 0 else (lambda s: 0.0)
+    first, second = min(1.0, arr), min(1.0, max(0.0, arr - 1.0))
+    event = str(crowd.wait[crowd_queue.KEY].get("event", "none"))
+    if hold_s > 0 and event not in ("none", "cpu", "CPU", ""):
+        acc.add(event, first + per(hold_s), hold_s, longest)
+    if head_s > 0:
+        acc.add("transactionid", second + per(head_s), head_s, longest)
+    if queue_s > 0:
+        acc.add("tuple", max(0.0, count - first - second), queue_s, longest)
 
 
 def _crowd_event(crowd: Crowd) -> Optional[str]:

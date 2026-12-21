@@ -144,6 +144,27 @@ def test_paths_respect_validity_window(graph):
     assert graph.paths(["symptom:update_slow"], today="2020-06-01")
 
 
+
+def test_defect_paths_reach_known_defect_with_workarounds(graph):
+    """根因 -identified_as-> defect:KD-NNNN,缺陷 -handled_by-> 规避处置;候选边不进,与文件图同一口径。"""
+    _seed(graph)
+    graph.upsert_nodes([sg.NodeRow(id="defect:KD-0002", kind="defect", name="KD-0002"),
+                        sg.NodeRow(id="action:pool", kind="action", name="应用侧启用连接池"),
+                        sg.NodeRow(id="action:guess", kind="action", name="候选规避")], kb_version="2026.09")
+    graph.upsert_edges([
+        sg.EdgeRow("rootcause:autovac_lock", "identified_as", "defect:KD-0002", 1.0, "defects/KD-0002.md#鉴别条件",
+                   status=OK),
+        sg.EdgeRow("defect:KD-0002", "handled_by", "action:pool", 1.0, "defects/KD-0002.md#规避办法", status=OK),
+        sg.EdgeRow("defect:KD-0002", "handled_by", "action:guess", 1.0, "defects/KD-0002.md#规避办法",
+                   status="candidate"),
+    ])
+    hit, = graph.defect_paths(["symptom:update_slow"], today="2026-09-02")
+    assert hit.defect_id == "defect:KD-0002" and hit.rootcause_id == "rootcause:autovac_lock"
+    assert hit.actions == (("action:pool", "应用侧启用连接池"),) and set(hit.cases) == {"S1-A", "S1-B"}
+    assert "defects/KD-0002.md#规避办法" in hit.sources
+    graph.run("MATCH ()-[e:IDENTIFIED_AS]->() SET e.status = 'candidate'")
+    assert graph.defect_paths(["symptom:update_slow"], today="2026-09-02") == []
+
 def test_neighbors_bounded_hops(graph):
     _seed(graph)
     one = {n.id for n in graph.neighbors(["symptom:update_slow"], hops=1)}

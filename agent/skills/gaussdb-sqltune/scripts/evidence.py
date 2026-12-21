@@ -40,6 +40,7 @@ from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
 from common import explain_actual as ea  # noqa: E402
 from common import search_path as sp  # noqa: E402
 from common import rewrite_cost  # noqa: E402
+from common import plan_udf  # noqa: E402
 from common import plankind  # noqa: E402
 from common import catalog_scope as cs  # noqa: E402
 from common import compat  # noqa: E402
@@ -192,7 +193,16 @@ def scan_plan(plan_text: str) -> list[Finding]:
         out.append(Finding("hash_join", "info", "Hash Join present",
             "Usually fine for large joins; if the hash spills, reduce the rows feeding the join first "
             "(session-level work_mem for this SQL only if needed)."))
+    out.extend(Finding("condition_udf", "warn", line, UDF_ADVICE % name)
+               for name, line in plan_udf.condition_calls(plan_text))
     return out
+
+
+# v1.7.3 rc5:计划条件里的自定义函数(common/plan_udf)
+# rc8 改成中文短句、取函数的技能名放在最前:record 回执把建议截到 80 字(skillrecord.base.TEXT_MAX),原先的英文长句
+# 截断后只剩开头,取函数体那一步就没了
+UDF_ADVICE = ("用 gaussdb-procinfo %s 看函数的声明与函数体：没声明易变性的按 VOLATILE 处理，节点每处理一行就求值一次；"
+              "参数是常量或绑定参数时，可在语句外先算一次")
 
 
 # --- schema probes (port of schema.go) ---------------------------------------

@@ -3,6 +3,7 @@
 // 把正文从标准输入交过去,命中就换成它清理后的正文(复述的那段换成一句说明、编号没登记的申请区块删去)。
 // 检查本身跑不成(超时、输出不是 JSON)时原样放行并记一行日志:出口检查不能让整条回答发不出去。
 // 诊断轮写好的最终回答(append):不论像不像 SQL 都查一遍,台账里有、回答里漏掉的申请区块由代码原样补在末尾。
+// 一题几个实例合并写作时给的是本问题全部台账(数组),逐个带 --ledger;只有一份台账时参数与原来一致。
 import { execFileSync } from "node:child_process"
 
 const PYTHON = "/usr/local/bin/python3"
@@ -17,11 +18,14 @@ export function wlSuspect(text) {
   return typeof text === "string" && text.length <= MAX_CHARS && SUSPECT.test(text)
 }
 
+const ledgerPath = file => typeof file === "string" && LEDGER.test(file) && !file.split("/").includes("..")
+
 export function wlExitText(text, ledgerFile, {run = execFileSync, python = PYTHON, script = CHECK, append = false} = {}) {
-  const ledger = typeof ledgerFile === "string" && LEDGER.test(ledgerFile) && !ledgerFile.split("/").includes("..")
+  const files = [...new Set((Array.isArray(ledgerFile) ? ledgerFile : [ledgerFile]).filter(ledgerPath))]
+  const ledger = files.length > 0
   const written = append && ledger && typeof text === "string" && text.length <= MAX_CHARS
   if (!written && !wlSuspect(text)) return text
-  const args = ["-I", script, ...(ledger ? ["--ledger", ledgerFile] : []), ...(written ? ["--append-missing"] : [])]
+  const args = ["-I", script, ...files.flatMap(file => ["--ledger", file]), ...(written ? ["--append-missing"] : [])]
   try {
     const out = run(python, args, { input: text, encoding: "utf8", timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"] })
     const result = JSON.parse(String(out).trim().split("\n").at(-1))

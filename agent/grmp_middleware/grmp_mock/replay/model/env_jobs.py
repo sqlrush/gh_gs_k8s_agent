@@ -17,6 +17,7 @@
       interval: "sysdate + 1"              # pg_job.interval 原文;不写按 every 生成 sysdate + N 的写法
       since: D-300 10:00:00                # 作业建立时刻(start_date);不写取实例启动前一段时间
       enabled: true                        # false = 已停用(job_status d)
+      session_memory: {...}                # 可选(扩展 job_session_memory,默认关闭):运行会话的内存曲线与上下文,见 model/job_memory.py
 世界没给 question_clock 时 clock 按「提问时刻是正午 12:00」换算(与整点相位为 0 一致)。
 时刻按剧本钟点写,但回放的数据库时间是真实钟点(只保留时长与先后),所以 interval 不要写死钟点
 (trunc(sysdate)+2/24 这种),用 sysdate + N 的相对写法,与推算出来的运行时刻才对得上。
@@ -30,6 +31,7 @@ from typing import Any, List, Mapping, Optional, Tuple
 
 from .. import noise, timespec
 from ..world import WorldError
+from . import job_memory
 
 # 停用作业的 next_run_date 在 openGauss 里是 4000-01-01(待核实)
 DISABLED_NEXT_TEXT = "4000-01-01 00:00:00"
@@ -58,6 +60,7 @@ class JobDef:
     interval_expr: str
     since: float
     enabled: bool
+    mem: Optional[job_memory.JobMem] = None     # 扩展 job_session_memory;None = 原来的固定常驻内存
 
     def periodic(self, i: int) -> Run:
         start = self.first + i * self.every
@@ -138,7 +141,7 @@ def _job(doc, spec: Mapping[str, Any]) -> JobDef:
                   user=str(spec.get("user", "dba_job")), db=str(spec.get("db", doc.raw.get("business_db", "postgres"))),
                   what=str(spec.get("what", "")), first=first, every=every, durations=durs, dur_range=rng,
                   explicit=runs, interval_expr=str(spec.get("interval") or _interval_text(every)), since=since,
-                  enabled=bool(spec.get("enabled", True)))
+                  enabled=bool(spec.get("enabled", True)), mem=job_memory.parse(doc, spec.get(job_memory.KEY), name))
 
 
 def jobs(doc) -> List[JobDef]:

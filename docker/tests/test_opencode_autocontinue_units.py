@@ -312,6 +312,22 @@ upstream = complete(text)
 const updated = JSON.parse(await deliver(user,false))
 assert.equal(updated.choices[0].message.content,environment.sentence+"\n\n"+text)
 assert.equal(updated.usage.completion_tokens,8)
+// 结论在第一句、环境在第二句(同一段里,或跳过一段整段加粗的结论之后):不再补,补了就有两句环境(v1.7.2 rc8)
+for (const opening of ["**结论：先处理持锁会话。** 本次核对的是 inventory 库（openGauss 7.0.0-RC3，A 兼容，主库），当前 3 个等待。",
+  "**结论：先处理持锁会话。**\n\n本次是事务阻塞。本次核对的是 inventory 库（openGauss 7.0.0-RC3，A 兼容，主库）。\n\n其余。",
+  "**结论：inventory（openGauss 7.0.0-RC3）上是事务阻塞。**\n\n后文。"]) {          // 加粗结论段本身就带环境
+  upstream = complete(opening)
+  assert.equal(await deliver(user,false),upstream)
+}
+// 照旧要补:第三句才交代、只跳一段加粗(不连跳)、第二段以后才交代
+for (const late of ["本次是事务阻塞。等待 3 个。inventory 运行 openGauss 7.0.0-RC3。",
+  // 两段加粗都超过小标题的长度(短的加粗行本来就当小标题跳过)
+  "**结论：先处理持锁会话，再看排在后面的那条加字段语句。**\n\n**补充：后面排着三个业务会话，都在等同一张表上的锁。**\n\n"
+    + "inventory 运行 openGauss 7.0.0-RC3。",
+  "**结论：先处理持锁会话，再看排在后面的那条加字段语句。**\n\n本次是事务阻塞。\n\ninventory 运行 openGauss 7.0.0-RC3。"]) {
+  upstream = complete(late)
+  assert.equal(JSON.parse(await deliver(user,false)).choices[0].message.content,environment.sentence+"\n\n"+late)
+}
 const event = data => "data: "+JSON.stringify(data)+"\n\n"
 upstream = event({choices:[{delta:{role:"assistant"}}]}) + event({choices:[{delta:{content:"会话"}}]}) +
   event({choices:[{delta:{content:"等待。"},finish_reason:"stop"}]}) + event({choices:[],usage:{completion_tokens:3}})+"data: [DONE]\n\n"
@@ -564,14 +580,15 @@ for (const stream of [false,true]) {
     }
   }
 }
-for (const response of [Response.json({choices:[{message:{content:"",tool_calls:[{}]},finish_reason:"tool_calls"}]}),
-                         new Response("中断的数据"), new Response(null, {status:503})]) {
-  getResponse = () => response
+// 写作失败按同一份素材再写一次(v1.7.2 rc9):每次请求都要新的应答体;两次都不行才交后备正文
+for (const make of [() => Response.json({choices:[{message:{content:"",tool_calls:[{}]},finish_reason:"tool_calls"}]}),
+                    () => new Response("中断的数据"), () => new Response(null, {status:503})]) {
+  getResponse = make
   assert.equal((await (await request(false)).json()).choices[0].message.content, fallback)
 }
 getResponse = () => {throw new DOMException("取消", "AbortError")}
 await assert.rejects(request(true), {name:"AbortError"})
-assert.equal(count, 14)
+assert.equal(count, 27)
 """
     result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
                             input=source, text=True, capture_output=True, timeout=8)

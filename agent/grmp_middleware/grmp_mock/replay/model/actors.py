@@ -127,6 +127,7 @@ class Crowd:
     mem_mb: Curve
     subnet: str
     cycle: float = 0.0          # >0:每个成员每 cycle 秒重发一次请求(应用超时取消再补进),相位按成员错开
+    client: str = ""            # 扩展 app_identity:应用写了 client 时,不借连接池的成员也固定用这个地址
 
 
 @dataclass(frozen=True)
@@ -271,7 +272,8 @@ def _crowd(spec: Mapping[str, Any], doc: WorldDoc, apps: Mapping[str, Any], prim
                  on_pool=str(spec.get("on_pool", "")), count=series.parse(spec.get("count", 0), doc.question_clock),
                  sqls=tuple(sqls), wait=dict(spec.get("wait") or {}), state=str(spec.get("state", "active")),
                  xact=bool(spec.get("xact", False)), mem_mb=series.parse(spec.get("mem_mb", 6.0), doc.question_clock),
-                 subnet=str(app_spec.get("subnet", "10.31.40")), cycle=_crowd_cycle(spec))
+                 subnet=str(app_spec.get("subnet", "10.31.40")), cycle=_crowd_cycle(spec),
+                 client=str(app_spec.get("client") or ""))
 
 
 def _crowd_cycle(spec: Mapping[str, Any]) -> float:

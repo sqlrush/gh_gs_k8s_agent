@@ -11,6 +11,7 @@ from ..grmp.safe_call import SafeResult, safe_run
 from . import budget, dispatch, history, reltime
 from . import replication
 from . import potential as tpotential
+from . import quiet_scope as tquiet
 from . import switches as tswitch
 from . import window_sql
 from .candidates import asked_past, candidate_causes, fact_question
@@ -96,6 +97,8 @@ class Observations:
     window_facts: tuple = ()    # 所问时段那几分钟留下的实测(winprobe.Fact:活跃会话、快照对计数、峰值)
     session_mix: tuple = ()     # 此刻会话 / 连接的构成(session_mix、conn_mix,v1.6.2):等待分布、提交等同步备、拼常量、空闲连接大户
     wait_delta: tuple = ()      # 窗口模式有基线时:IO 类等待事件两段的次数与单次耗时(wait_event_delta.evidence)
+    standby_cancel: tuple = ()  # 备库查询被恢复冲突取消时:相关参数此刻的取值(standby_cancel.observe,v1.7.2)
+    idle_txn: bool = False      # 首诊里看到了事务中空闲的会话(idle_txn.seen,v1.7.2 rc9):记空闲事务超时、会话超时
 
 
 WINDOW_EVIDENCE_GAP = "本次未取得能够解释该时段故障的历史负载记录"
@@ -126,6 +129,10 @@ def relative_window(query, db_timezone, now=None):
             and not re.search(day + r"|上周|\d+[年月日]|\d[-:]\d|仍在|一直到现在", query)):
         end = reltime.local_now(db_timezone, now)
         return str(end - dt.timedelta(minutes=10)), str(end)
+    if not matches:   # 「从今天早上上班起」这类相对起点:终点取此刻(只用于实例级资源曲线,见 reltime.since_window)
+        since = reltime.since_window(query, reltime.local_now(db_timezone, now))
+        if since[0]:
+            return since
     if not matches and not re.search(day, query):
         return reltime.ago_window(query, reltime.local_now(db_timezone, now))
     # 恰好一处「日期词 钟点 到 钟点」才取;句里别的日期词(如「昨晚上线」说的是变更)不参与判断
@@ -332,7 +339,16 @@ def _candidate_branches(request, obs, business_sqls, abnormal, roots, past, quie
         wdr_requested=request.wdr_requested, memory_pressure=request.memory_pressure,
         begin_snap=request.begin_snap, end_snap=request.end_snap, begin_time=begin, end_time=end,
         health_focus=getattr(request, "health_focus", frozenset()),
+        called_procs=_called_procs(obs),
     )
+
+
+def _called_procs(obs):
+    """自治事务证据里候选调用方正在调用的过程(带模式的名字,v1.7.3,见 autonomous.py)。"""
+    from . import autonomous
+    return tuple(str(o) for f in (getattr(obs, "session_mix", ()) or ())
+                 if isinstance(f, dict) and f.get("source") == autonomous.SOURCE
+                 for o in tuple(f.get("objects") or ())[1:] if "." in str(o))
 
 
 def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, *, past, elapsed_s, started_at, env):
@@ -352,7 +368,10 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
     quiet_now = (model.realtime_active_sessions == 0 and model.realtime_waiting_sessions == 0
                  and not obs.locks.edge_count and obs.live_queries_ok)
     branches = _candidate_branches(request, obs, business_sqls, abnormal, roots, past, quiet_now)
-    normal = (model.db_normal_signal or quiet_now) and not abnormal and not roots and not branches and not stuck
+    # 此刻安静只说明此刻没有在跑的压力:原话点名对象、数据、权限、计划、报错这类现象时不算正常的依据(quiet_scope)
+    unexplained = tquiet.named(request.query_text) if quiet_now and not model.db_normal_signal else ()
+    normal = ((model.db_normal_signal or (quiet_now and not unexplained))
+              and not abnormal and not roots and not branches and not stuck)
     gap = ""
     shifted = window_sql.lead_sql(obs.window_facts)     # 有换了计划的线索语句:去查它的计划,不停在「确证不到对象」
     if (past or eval_window["mode"] == "window") and not (model.db_time_ms is not None or compared or roots or shifted):
@@ -364,7 +383,8 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
         else:
             gap = WINDOW_EVIDENCE_GAP if obs.history_gap else "首诊未取得覆盖所问故障时段的快照或语句记录，当前采样不能用于追溯"
     elif not (normal or branches or roots or stuck):
-        gap = tpotential.gap_reason(evidence) or "本次采样不足以将报告的现象与数据库对象建立因果联系"
+        gap = (tpotential.gap_reason(evidence) or tquiet.gap_text(unexplained)
+               or "本次采样不足以将报告的现象与数据库对象建立因果联系")
     stop = budget.evaluate_stop_rules(
         tier=request.tier, mode=request.intent, top_cause_share_pct=share, share_measure=measure,
         historical_lock_confirmed=bool(obs.historical_locks and roots and not branches and
@@ -372,6 +392,8 @@ def plan_next(request: TriageRequest, obs: Observations, evidence, eval_window, 
         top_cause_confirmed=supported, db_normal_signal=normal, evidence_gap=gap,
         dominant_wait_class=model.dominant_wait_class, steps_used=1, elapsed_s=elapsed_s, skipped_items=obs.skipped,
     )
+    if unexplained and stop.code == budget.STOP_EVIDENCE_INSUFFICIENT and stop.reason == tquiet.gap_text(unexplained):
+        stop = replace(stop, triggered_rules=(*stop.triggered_rules, tquiet.RULE))   # 摘要据此引导先按现象取证
     if stuck is not None and not stop.should_stop:
         step = replication.stuck_next_step(stuck)
         stop = replace(stop, reason=step if not (roots or branches) else "%s；%s" % (stop.reason, step),

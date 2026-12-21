@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from common.evidence.brief_prose import APPROVAL_TEXT
 from common.evidence.ledger import EvidenceItem
 from common.triage import assessment, budget, compare, dispatch, pack, summary
 from common.triage.candidates import action_candidates, candidate_causes
@@ -262,7 +263,7 @@ def test_idle_blocker_keeps_both_application_actions_in_writing_material(tmp_pat
     for section, option in zip((first, second), options):
         action = option["action"]
         assert "所据记录=" + "、".join(action["evidence_ids"]) in section
-        assert "目标对象=" + action["target"] in section and "审批状态=" + action["approval"] in section
+        assert "目标对象=" + action["target"] in section and "审批=" + APPROVAL_TEXT[action["approval"]] in section
         assert action["text"] not in section
         assert all(clause in section for clause in action["text"].rstrip("。").split("，"))
     assert "用自己的话讲" in instructions and "没采到等待方语句" in instructions

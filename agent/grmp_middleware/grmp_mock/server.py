@@ -421,9 +421,27 @@ def mark_standby(result: Dict[str, Any]) -> Dict[str, Any]:
         for row in data]}
 
 
+# OperationParam 的字段(接口文档 §2 参数表):参数名称、数据类型、是否必填、描述说明。清单的 param 只回这四个
+OPERATION_PARAM_KEYS = ("param_name", "data_type", "required", "description")
+
+
+def spec_param(param: Mapping[str, Any]) -> Dict[str, Any]:
+    """清单里一个参数按规范的样子回:只留 OperationParam 的字段,description 一律为空串(返回新字典,不改入参)。
+
+    为什么说明是空的:现场的数据来源是 script_config.parameter_config,只有 key / value / type / autoAcquire,
+    没有说明这一项(接口文档 §1 的 DML 样例);OperationParam.description 取自哪里文档没写,规范说明 §3.2 推断
+    是 value,样例与我方交付 DML 里 value 一律为空串。mock 若把登记 YAML 或额外条目组里写给人看的说明带出去,
+    检索与填参就会依赖现场拿不到的信息(2026-12-17 GRMP 规范审计 R2)。我方条目的说明由产品从本地登记读取。
+    """
+    kept = {key: param[key] for key in OPERATION_PARAM_KEYS if key in param}
+    return {**kept, "description": ""}
+
+
 def _detail_of(rec) -> Dict[str, Any]:
-    """接口一的一条详情:管控 API 条目的 param.required 取登记,SQL / PYTHON 条目用公共的 to_api_detail。"""
-    return api_invoke.api_detail(rec) if is_api_record(rec) else rec.to_api_detail()
+    """接口一的一条详情(CommonOmOperationDetail):管控 API 条目的 param.required 取登记,SQL / PYTHON 条目用公共的
+    to_api_detail;任何来源的条目,param 都按 spec_param 只回规范字段、不带说明。"""
+    detail = api_invoke.api_detail(rec) if is_api_record(rec) else rec.to_api_detail()
+    return {**detail, "param": [spec_param(p) for p in detail.get("param") or [] if isinstance(p, Mapping)]}
 
 
 def _log_name(parsed: Mapping[str, Any]) -> str:

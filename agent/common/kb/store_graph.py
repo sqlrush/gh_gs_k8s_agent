@@ -6,6 +6,10 @@
 边的身份是 (src, rel, dst, source):同一条因果由两份材料各自佐证时是两条边,
 "N 案例支持"数的就是它。
 
+已知缺陷(v1.7.3):节点 Defect(id = defect:KD-NNNN,指向 defects/ 里同编号的条目),
+rootcause -IDENTIFIED_AS-> defect 表示「这一机制是已知缺陷 X」,defect -HANDLED_BY-> action 是它的规避处置。
+受影响 / 修复版本只在缺陷条目里(affected_versions / fixed_in),不放在边上;见 defect_paths()。
+
 真相在 <kb>/graph/*.yaml;这里是可重建的派生索引。不可达时抛 GraphStoreError,
 由 query.py 降级(状态行标"图:不可用"),不阻塞 skill。
 """
@@ -18,10 +22,11 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+DEFECT, IDENTIFIED_AS = "defect", "identified_as"
 NODE_KINDS = ("object", "symptom", "rootcause", "action", "clause", "case",
-              "error", "wait_event", "guc", "component")
+              "error", "wait_event", "guc", "component", DEFECT)
 REL_TYPES = ("exhibits", "caused_by", "handled_by", "involves", "constrains",
-             "references", "depends_on")
+             "references", "depends_on", IDENTIFIED_AS)
 
 # kind → 标签;rel → 关系类型。Cypher 的标签/类型不能参数化,只能白名单拼接。
 LABELS = {k: "".join(p.capitalize() for p in k.split("_")) for k in NODE_KINDS}
@@ -92,6 +97,50 @@ class PathHit:
     cases: Tuple[str, ...]
     sources: Tuple[str, ...]
     min_confidence: float
+
+
+@dataclass(frozen=True)
+class DefectPathHit:
+    """现象 → 根因 → 已知缺陷(→ 规避处置):根因经 identified_as 落到登记过的缺陷。actions 是 defect -handled_by-> action
+    的 (id, 名字),可以为空(没连规避处置边时,规避措施取缺陷条目的「规避办法」小节)。"""
+    symptom_id: str
+    symptom: str
+    rootcause_id: str
+    rootcause: str
+    defect_id: str                      # defect:KD-NNNN
+    defect: str                         # 图里的节点名;标题以缺陷条目为准
+    actions: Tuple[Tuple[str, str], ...]
+    cases: Tuple[str, ...]
+    sources: Tuple[str, ...]
+    min_confidence: float
+
+
+def chain_cases(c1: Sequence[str], c2: Sequence[str]) -> List[str]:
+    """「N 案例支持」:同一个案例自己的 现象→根因 与 根因→处置 都在,才算支持这条链(两边案例取交集)。
+    同一根因下几种处置,各自只算自己那几单——并集会让每种处置都显示「全部案例支持」(2026-11-02 实测:
+    参数调 100 / 改 50 / 换参数三单,三条路径都写「3 案例支持」)。交集为空(手写的边没有案例、
+    跨案例拼出的链)时退回并集,保持原样。"""
+    first = set(c1)
+    both = [c for c in c2 if c in first]
+    return both or list(dict.fromkeys(list(c1) + list(c2)))
+
+
+def compose_defect_paths(chains: Sequence[Dict[str, Any]], actions: Dict[str, List[Dict[str, Any]]],
+                         limit: int = 20) -> List[DefectPathHit]:
+    """两种图模式共用:chains 是按 (现象, 根因, 缺陷) 聚合好的行(sid/sname/rid/rname/did/dname/c1/c2/sources/minc),
+    actions 是 缺陷 id → [{aid, aname, sources, minc}]。案例支持数按 chain_cases;规避处置的出处并进 sources。"""
+    out: List[DefectPathHit] = []
+    for c in chains:
+        acts = actions.get(c["did"], [])
+        srcs = list(c["sources"]) + [x for a in acts for x in a["sources"]]
+        minc = min([float(c["minc"])] + [float(a["minc"]) for a in acts])
+        out.append(DefectPathHit(
+            symptom_id=c["sid"], symptom=c["sname"], rootcause_id=c["rid"], rootcause=c["rname"],
+            defect_id=c["did"], defect=c["dname"], actions=tuple((a["aid"], a["aname"]) for a in acts),
+            cases=tuple(dict.fromkeys(x for x in chain_cases(c["c1"], c["c2"]) if x)),
+            sources=tuple(dict.fromkeys(srcs)), min_confidence=minc))
+    out.sort(key=lambda h: (-len(h.cases), h.symptom_id, h.rootcause_id, h.defect_id))
+    return out[:int(limit)]
 
 
 @dataclass(frozen=True)
@@ -278,6 +327,38 @@ class GraphStore:
                         cases=tuple(dict.fromkeys(c for c in (r["cases"] or []) if c)),
                         sources=tuple(r["sources"] or []), min_confidence=float(r["minc"]))
                 for r in rows]
+
+    def defect_paths(self, symptom_ids: Sequence[str], today: str, min_confidence: float = 1.0,
+                     limit: int = 20) -> List[DefectPathHit]:
+        """现象 → 根因 → 已知缺陷 的链(+ 缺陷的规避处置),边的口径与 paths() 相同。根因没有直接处置也走得到。"""
+        if not symptom_ids:
+            return []
+        valid = (_CONFIRMED + " AND ({e}.valid_to IS NULL OR {e}.valid_to > $today) "
+                 "AND ({e}.valid_from IS NULL OR {e}.valid_from <= $today)")
+        base = {"min": float(min_confidence), "today": today, "accepted": PATH_STATUS}
+        rows = self.run(
+            "MATCH (s:Symptom)-[e1:CAUSED_BY]->(r:RootCause)-[e2:IDENTIFIED_AS]->(d:Defect) "
+            "WHERE s.id IN $ids AND " + valid.format(e="e1") + " AND " + valid.format(e="e2") + " "
+            "RETURN s.id AS sid, s.name AS sname, r.id AS rid, r.name AS rname, d.id AS did, d.name AS dname, "
+            "       [c IN collect(DISTINCT e1.case_id) WHERE c IS NOT NULL AND c <> ''] AS c1, "
+            "       [c IN collect(DISTINCT e2.case_id) WHERE c IS NOT NULL AND c <> ''] AS c2, "
+            "       collect(DISTINCT e1.source) + collect(DISTINCT e2.source) AS sources, "
+            "       min(CASE WHEN e1.confidence < e2.confidence THEN e1.confidence ELSE e2.confidence END) AS minc "
+            "ORDER BY sid, rid, did LIMIT $limit",
+            {**base, "ids": list(symptom_ids), "limit": int(limit)})
+        chains = [{**r, "c1": list(r.get("c1") or []), "c2": list(r.get("c2") or []),
+                   "sources": list(r.get("sources") or [])} for r in rows]
+        if not chains:
+            return []
+        acts = self.run(
+            "MATCH (d:Defect)-[e:HANDLED_BY]->(a:Action) WHERE d.id IN $ids AND " + valid.format(e="e") + " "
+            "RETURN d.id AS did, a.id AS aid, a.name AS aname, collect(DISTINCT e.source) AS sources, "
+            "       min(e.confidence) AS minc ORDER BY did, aid",
+            {**base, "ids": sorted({c["did"] for c in chains})})
+        by_defect: Dict[str, List[Dict[str, Any]]] = {}
+        for a in acts:
+            by_defect.setdefault(a["did"], []).append({**a, "sources": list(a.get("sources") or [])})
+        return compose_defect_paths(chains, by_defect, limit)
 
     def neighbors(self, node_ids: Sequence[str], hops: int = 2, min_confidence: float = 1.0,
                   limit: int = 50) -> List[Neighbor]:

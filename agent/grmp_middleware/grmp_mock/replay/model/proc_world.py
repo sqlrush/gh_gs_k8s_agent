@@ -12,6 +12,7 @@
       instance: db-primary                # 可选,默认主库:调用统计记在哪个实例
       created: T-400d                     # 可选:建过程的时刻(之前查不到)
       modified: T-35d                     # 可选:最后一次 CREATE OR REPLACE
+      volatility: stable                  # 可选:immutable / stable / volatile(pg_proc.provolatile);不写按 VOLATILE
       body: |                             # AS 之后的源码(声明区 + BEGIN … END;),照生产写法;不要写 unique_sql_id
         v_cnt integer := 0;
       BEGIN

@@ -3,6 +3,8 @@
 类别:int(整数类 / oid / xid)、float(double precision)、bool、ts(timestamptz)、text(其余,含 name / inet / 数组)。
 pg_database 另带 GaussDB 现场报文里有的 dattimezone、dattype 与隐藏列 oid(health.db_info 与这里同一组列)。
 pg_class / pg_namespace 只列「按表汇总空间」用得到的几列;pg_query_audit 是集合返回函数,列是它的 OUT 参数。
+pg_stats、pg_proc、pg_job、pg_job_proc 按 GaussDB 数据字典;snapshot.snapshot、snapshot.snap_global_config_settings
+按 openGauss WDR 快照表(后者是 pg_settings 的列加 snap_ 前缀,再加快照号与节点名)。
 """
 from __future__ import annotations
 
@@ -88,6 +90,24 @@ _SPEC = {
     "pg_namespace": "oid:int nspname nspowner:int",
     "pg_query_audit": "time:ts type result userid username database client_conninfo object_name detail_info "
                       "node_name thread_id local_port remote_port",
+    "pg_stats": "schemaname tablename attname inherited:bool null_frac:float avg_width:int n_distinct:float "
+                "n_dndistinct:float most_common_vals most_common_freqs histogram_bounds correlation:float "
+                "most_common_elems most_common_elem_freqs elem_count_histogram",
+    "pg_proc": "oid:int proname pronamespace:int proowner:int prolang:int procost:float prorows:float "
+               "provariadic:int protransform proisagg:bool proiswindow:bool prosecdef:bool proleakproof:bool "
+               "proisstrict:bool proretset:bool provolatile pronargs:int pronargdefaults:int prorettype:int "
+               "proargtypes proallargtypes proargmodes proargnames proargdefaults prosrc probin proconfig proacl "
+               "prodefaultargpos fencedmode:bool proshippable:bool propackage:bool prokind proargsrc "
+               "propackageid:int proisprivate:bool proargtypesext prodefaultargposext allargtypes allargtypesext",
+    "pg_job": "job_id:int current_postgres_pid:int log_user priv_user dbname node_name job_status start_date:ts "
+              "next_run_date:ts failure_count:int interval last_start_date:ts last_end_date:ts last_suc_date:ts "
+              "this_run_date:ts nspname job_name end_date:ts enable:bool failure_msg",
+    "pg_job_proc": "job_id:int what job_name",
+    "snapshot": "snapshot_id:int start_ts:ts end_ts:ts",
+    "snap_global_config_settings": "snapshot_id:int snap_node_name snap_name snap_setting snap_unit snap_category "
+                                   "snap_short_desc snap_extra_desc snap_context snap_vartype snap_source "
+                                   "snap_min_val snap_max_val snap_enumvals snap_boot_val snap_reset_val "
+                                   "snap_sourcefile snap_sourceline:int",
 }
 
 

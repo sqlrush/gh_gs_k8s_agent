@@ -283,7 +283,8 @@ def test_runtime_plan_json_has_a_session_block(monkeypatch, capsys):
                            "--format", "json"))
     assert data["session"] == dict(pid=PID, query_start=QS_TZ8, db_now=DB_NOW, running_seconds=3724,
                                    running_text="1 小时 2 分 4 秒",
-                                   running_note=explain_mod.runsession.RUNNING_NOTE)
+                                   running_note=explain_mod.runsession.RUNNING_NOTE,
+                                   sql_id="1")                 # 当前语句的 unique_sql_id(v1.7.3 rc6,记账对象用)
 
 
 def test_running_time_uses_the_database_clock_not_the_local_one(monkeypatch, capsys):

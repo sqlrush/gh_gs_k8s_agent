@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """生成示例知识库 sample-kb/:27 份案例 + 12 条规范条款 + 六类类型化条目 + 三元组 + 别名表 + 黄金查询集。
+已知缺陷 KD-0002 带图谱边(现象 → 根因 -identified_as-> 缺陷 -handled_by-> 规避处置),版本写法用 SPC 补丁号。
 
 这是「导入前 / 导入后 / 删库回退」三态对照的语料,也是客户试用时的样板。全部虚构,
 但现象、code、对象名对准各诊断 skill 真会报出来的东西(INDEX_UNUSED / CACHE_LOW /
@@ -344,6 +345,15 @@ TYPED = [
       "现象": "LockMgrLock 等待占比高,集中在调用某几个存储过程的时段。",
       "复现条件": "循环内每次迭代都进入带 EXCEPTION 的 BEGIN 块。",
       "规避办法": "把 EXCEPTION 块移出循环;升级到 505.2.1。"}),
+    ("defects/KD-0002.md",
+     dict(id="KD-0002", type="defect", title="505.2.0–505.2.1.SPC0700 新建连接高峰时 ProcArrayLock 争用放大",
+          topics=["conn", "wait"], source="厂商通告 2026-06 第 3 号", affected_versions="505.2.0–505.2.1.SPC0700",
+          fixed_in="505.2.1.SPC0800", vendor_status="已确认", applies={"product": "GaussDB 集中式"}),
+     {"摘要": "505.2.0 至 505.2.1.SPC0700 在应用每秒新建上百个连接时 ProcArrayLock 等待成倍放大,505.2.1.SPC0800 修复。",
+      "现象": "ProcArrayLock 等待占比明显升高,与新建连接速率同步起落;单条 SQL 本身不慢。",
+      "复现条件": "应用不用连接池或连接池最小空闲为 0,高峰时每秒新建连接上百次。",
+      "鉴别条件": "新建连接速率高(每秒上百次)且 ProcArrayLock 等待随之起落;连接速率降下来后等待随即回落。",
+      "规避办法": "应用侧启用连接池并保持最小空闲连接;运维侧按应用账号限制新建连接速率。"}),
     ("baselines/BL-DEMOA-ACTIVE_SESSIONS.md",
      dict(id="BL-DEMOA-ACTIVE_SESSIONS", type="baseline", title="DEMOA 活跃会话数", topics=["conn"], system="DEMOA",
           metric="active_sessions", unit="个", metric_source="gaussdb-health 连接维度(ACTIVE_HIGH)", window="5 分钟",
@@ -392,8 +402,25 @@ EVAL = [
     dict(q="阻塞链根会话要不要直接终止 需要谁审批", expect=["runbook:RB-LCK-001"]),
     dict(q="DEMOA 活跃会话数平时多少算正常", expect=["baseline:BL-DEMOA-ACTIVE_SESSIONS"]),
     dict(q="存储过程 EXCEPTION 块 LockMgrLock 争用 是不是已知缺陷", expect=["defect:KD-0001"]),
+    dict(q="新建连接高峰时 ProcArrayLock 等待冲高 是不是已知缺陷", expect=["defect:KD-0002"]),
     dict(q="WAL 归档失败 archive_command 报错怎么办", expect=[]),
     dict(q="备机复制延迟 REPL_LAG 30 秒", expect=[]),
+]
+
+
+# 已知缺陷进图谱:根因 -identified_as-> defect:KD-NNNN(条目必须已登记),缺陷 -handled_by-> 规避处置。出处是缺陷条目本身。
+# 单放 graph/defects.yaml:缺陷链只依赖缺陷条目,和案例三元组分开好维护(换掉 defects/ 的库可以整文件去掉)。
+DEFECT_SYMPTOM = "新建连接高峰时 ProcArrayLock 等待冲高"
+DEFECT_ROOT = "高频新建连接放大 ProcArrayLock 争用"
+DEFECT_TRIPLES = [
+    {"src": {"kind": "symptom", "name": DEFECT_SYMPTOM}, "rel": "caused_by",
+     "dst": {"kind": "rootcause", "name": DEFECT_ROOT}, "source": "defects/KD-0002.md#现象"},
+    {"src": {"kind": "rootcause", "name": DEFECT_ROOT}, "rel": "identified_as",
+     "dst": {"kind": "defect", "name": "KD-0002"}, "source": "defects/KD-0002.md#鉴别条件"},
+    {"src": {"kind": "defect", "name": "KD-0002"}, "rel": "handled_by",
+     "dst": {"kind": "action", "name": "应用侧启用连接池并保持最小空闲连接"}, "source": "defects/KD-0002.md#规避办法"},
+    {"src": {"kind": "defect", "name": "KD-0002"}, "rel": "handled_by",
+     "dst": {"kind": "action", "name": "运维侧按应用账号限制新建连接速率"}, "source": "defects/KD-0002.md#规避办法"},
 ]
 
 
@@ -442,7 +469,10 @@ def build(out: pathlib.Path) -> None:
     for c in CASES:
         cid = write_case(out, c)
         triples += triples_for(c, cid)
+    defect_triples = [{**t, "confidence": 1.0, "status": "accepted"} for t in DEFECT_TRIPLES]
     (out / "graph" / "sample.yaml").write_text(yaml.safe_dump(triples, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    (out / "graph" / "defects.yaml").write_text(yaml.safe_dump(defect_triples, allow_unicode=True, sort_keys=False),
+                                                encoding="utf-8")
     (out / "graph" / "canonical.yaml").write_text(yaml.safe_dump(CANONICAL, allow_unicode=True, sort_keys=True), encoding="utf-8")
     for fname, (comment, entries) in RULES.items():
         (out / "rules" / fname).write_text(f"# {comment}\n" + yaml.safe_dump(entries, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -451,7 +481,8 @@ def build(out: pathlib.Path) -> None:
     (out / "VERSION").write_text("2026.09\n", encoding="utf-8")
     (out / "README.md").write_text(
         "# 示例知识库(全部虚构)\n\n由 build_sample.py 生成:27 案例(含 5 个金丝雀、3 组现象相同根因不同的反例,带区分证据)、"
-        "12 条规范条款、六类类型化条目各一两条(画像 / 手册 / 缺陷 / 基线 / 产品文档 / Wiki)、三元组与别名表、黄金查询集。\n\n用法:复制本目录为 `<kb>/`,按需写 `kb.yaml`(embeddings、可选的 Neo4j),"
+        "12 条规范条款、六类类型化条目各一两条(画像 / 手册 / 缺陷 / 基线 / 产品文档 / Wiki)、三元组与别名表、黄金查询集;"
+        "已知缺陷 KD-0002 连进图谱(`graph/defects.yaml`:根因 -identified_as-> 缺陷 -handled_by-> 规避处置)。\n\n用法:复制本目录为 `<kb>/`,按需写 `kb.yaml`(embeddings、可选的 Neo4j),"
         "然后 `kb.py setup && kb.py index && kb.py eval`。\n", encoding="utf-8")
     canaries = [case_id(c) for c in CASES if c.get("canary")]
     print(f"已生成 {out}:案例 {len(CASES)}(金丝雀 {len(canaries)}) · 三元组 {len(triples)} · "

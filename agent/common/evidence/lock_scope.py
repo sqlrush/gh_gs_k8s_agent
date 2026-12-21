@@ -27,10 +27,44 @@ _TABLE_LOCK_COUNTS = tuple(re.compile(pattern, re.I | re.ASCII) for pattern in (
 TYPED_ID = re.compile(r"(?<![\w$])(?:根会话|会话号?|pid|sessionid|进程号|unique_sql_id|sql(?:_id|_)?)\s*[=:：]?\s*(\d+)(?![\d.])", re.I | re.ASCII)
 
 
+_PAIR = re.compile(r"^\s*([a-z_][a-z0-9_]*)\s*=\s*(\S.*?)\s*$", re.I)
+_NAME_COLUMN = re.compile(r"(?:name|user|role|db|database|app|application|owner|table|relation|schema|slot|job|node)$",
+                          re.I)
+_BARE_VALUE = re.compile(r"[^\s=，,…]{2,64}")
+_NUMERIC_VALUE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def object_names(objects):
+    """对象名,连同「列=值」串拆出的部分(v1.7.2 rc7)。白名单取数把一行的对象记成
+    「usename=<账号>，application_name=<应用名>，state=idle in transaction」:整串跟判断里写的 <应用名> 对不上。
+    拆法:按「，」分段,每段「列=值」——编号列(pid / sessionid / unique_sql_id …)给出「列=值」与值本身,
+    名称类的列(应用、账号、库、表、复制槽…)给出值本身(不含空白、不超过 64 字、没被截断的);状态、语句这类不算对象。
+    原串排在最前;不是「列=值」串的对象原样返回。不改入参,返回新元组。"""
+    out = []
+    for obj in objects or ():
+        text = str(obj)
+        out.append(text)
+        if "=" not in text:
+            continue
+        for part in text.split("，"):
+            m = _PAIR.match(part)
+            if not m:
+                continue
+            col, value = m.group(1), m.group(2)
+            pair = "%s=%s" % (col, value)
+            if TYPED_ID.fullmatch(pair):
+                out += [pair, value]
+            elif (_NAME_COLUMN.search(col) and _BARE_VALUE.fullmatch(value)
+                  and not _NUMERIC_VALUE.fullmatch(value)):
+                out.append(value)
+    return tuple(dict.fromkeys(out))
+
+
 def object_identities(row):
-    """关联独立采集的同一会话/语句。数量、时长和无类型的其他对象不能作连接键。"""
+    """关联独立采集的同一会话/语句。数量、时长和无类型的其他对象不能作连接键。
+    「列=值」串(白名单取数的对象)按 object_names 拆开后再认编号列。"""
     keys = set()
-    for value in row.objects:
+    for value in object_names(row.objects):
         match = TYPED_ID.fullmatch(value.strip())
         if match:
             kind = "sql" if "sql" in value.lower() else "pid"
@@ -263,19 +297,25 @@ def _sample_lines(row, shown, merged, measured_wait):
     return list(dict.fromkeys(lines))
 
 
-def lock_sample_material(row, *, measured_wait=False):
+def lock_sample_material(row, *, measured_wait=False, room=0):
     """逐边说明计时与更新目标；锁模式始终归属于采得它的锁对象。
     等待方多时逐条只列前几个(直接被根会话挡住的优先)，其余按应用、阻塞方和语句归并，总数照实写；
-    台账仍是全量，证据门按全量核对。"""
+    台账仍是全量，证据门按全量核对。
+    room(v1.7.3):素材里另有一段要腾出的字节(如已知缺陷结论)时，等待方逐条再少列几条，让这段说明比原来至少短 room 字节；
+    为 0 时与原来逐字相同。"""
     if row.source != "triage.lock_chain" or row.metric != "root_waiters":
         return []
     roots = set(row.objects)
     limit = waiter_digest.WAITER_SHOWN
+    cap = waiter_digest.MATERIAL_MAX_BYTES
     while True:
         shown, merged = waiter_digest.pick(row.waiter_statements, limit=limit, key=waiter_digest.waiter_key,
                                            first=lambda s: s.get("holder_sessionid") in roots)
         lines = _sample_lines(row, shown, merged, measured_wait)
-        if not merged or limit <= 1 or waiter_digest.text_bytes(lines) <= waiter_digest.MATERIAL_MAX_BYTES:
+        size = waiter_digest.text_bytes(lines)
+        if room > 0 and limit == waiter_digest.WAITER_SHOWN:
+            cap = min(cap, size - room)
+        if not merged or limit <= 1 or size <= cap:
             return lines
         limit -= 1
 

@@ -33,6 +33,7 @@ for parent in _HERE.parents:
 
 import common  # noqa: E402
 from common import access  # noqa: E402
+from common import bindplan  # noqa: E402
 from common import cli  # noqa: E402
 from common import sqlnotfound  # noqa: E402
 import render  # noqa: E402
@@ -190,6 +191,8 @@ def fetch_report(r: FetchResult) -> str:
     if r.normalized:
         out += (f"- ⚠️ Normalized SQL with {r.placeholders} placeholder(s): "
                 f"replace them with real values before EXPLAIN/collect.\n")
+    if bindplan.has_bind(r.sql):   # 带 $n 的预编译语句:计划变了时要把通用计划与定制计划都核对(v1.7.3)
+        out += "- " + bindplan.HINT + "\n"
     out += "\n" + render.code_block("sql", r.sql)
     # 现场(09-09 早):模型按这里的提示走 explain --sql-stdin 贴文本,schema 在这一步丢了 → 400。
     # 下一步要指向按 id 的入口(它们自己取 SQL 并带 schema);非要贴文本,Schema 行必须带成 --schema,不许猜。

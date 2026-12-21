@@ -8,7 +8,8 @@
 模板靠提示词执行,模型偶尔会漏段、并段、把出处写回旧格式 —— 这里在回归评估里把它们抓出来。只看格式,
 不判断内容对不对(内容由人评审);引用编号在不在库里交给 `kb.py cite-check`。有 ✗ 退出 1。
 
-另有三条「视角」检查(2026-11-05 行方要求站在应用 / 运维 DBA 角度):不出现「数据库缺陷、打补丁、找厂商」这类说法;
+另有三条「视角」检查(2026-11-05 行方要求站在应用 / 运维 DBA 角度):不出现「数据库缺陷、打补丁、找厂商」这类说法
+(v1.7.3 起同一句点名了知识库已知缺陷编号 KD-NNNN 的,归为缺陷不算违规,见 common/red_lines.md「已知缺陷」);
 诊断类回答里建议修改的参数都在允许清单里、按本类写法写(common/guc_policy.py);根因段落到业务对象
 (sql_id、pid、sessionid、应用、表),或明说「尚未定位到引起它的业务」。
 """
@@ -48,7 +49,11 @@ _INSIDE = re.compile(r"[(（]\s*引用自\s*([^)）]*?)\s+([A-Z][^\s,，;;:：�
 _HEADING = re.compile(r"^\s*(#{1,6}\s|\*\*|[①②③④⑤])")
 # 站在数据库产品开发人员角度的说法:归为数据库缺陷、打补丁、升级版本、找厂商改、讲源码
 PERSPECTIVE_BANNED = ("内核缺陷", "数据库缺陷", "产品缺陷", "内核bug", "内核 bug", "数据库bug", "数据库 bug", "打补丁",
-                      "升级内核", "升级数据库版本", "联系厂商", "找厂商", "内核源码", "源码实现")
+                      "热补丁", "升级内核", "升级数据库版本", "联系厂商", "找厂商", "内核源码", "源码实现")
+# 已知缺陷例外:同一句里点名了知识库缺陷编号,归为缺陷的说法不算违规(补丁、找厂商仍算)
+_DEFECT_WORDS = ("内核缺陷", "数据库缺陷", "产品缺陷")
+_KD_ID = re.compile(r"KD-\d{4}")
+_SENTENCE_END = re.compile(r"[。！？!?;；\n]")
 DIAGNOSIS = ("health", "fault", "sqltune", "proctune", "explain", "ranking", "wdr")
 ROOT_SECTION = {"health": ("根因和证据链", "根因与证据链"), "fault": ("根因",), "wdr": ("问题与元凶",)}
 # 「应用视角:」是段内标签,不算业务对象;应用要带名字(应用 xxx、应用「xxx」、application_name)
@@ -164,12 +169,20 @@ def _section(text: str, names: Sequence[str]) -> str:
 _DENIED = re.compile(r"(不是|并非|也不是|不属于|而非|排除|不建议|不要|无需|不必|没有必要)[^。;；\n]{0,10}$")
 
 
+def _sentence(text: str, i: int) -> str:
+    starts = [m.end() for m in _SENTENCE_END.finditer(text, 0, i)]
+    end = _SENTENCE_END.search(text, i)
+    return text[(starts[-1] if starts else 0):(end.start() if end else len(text))]
+
+
 def _said(text: str, phrase: str) -> bool:
-    """说了这个说法(否定的不算:「不是内核 bug」「不建议据此打补丁」恰恰是对的说法)。"""
+    """说了这个说法(否定的不算:「不是内核 bug」「不建议据此打补丁」恰恰是对的说法;
+    归为缺陷的说法同一句点名了 KD-NNNN 也不算——那是知识库登记过的已知缺陷)。"""
     low, p = text.lower(), phrase.lower()
     i = low.find(p)
     while i >= 0:
-        if not _DENIED.search(low[max(0, i - 16):i]):
+        named = phrase in _DEFECT_WORDS and _KD_ID.search(_sentence(text, i))
+        if not named and not _DENIED.search(low[max(0, i - 16):i]):
             return True
         i = low.find(p, i + 1)
     return False

@@ -90,6 +90,8 @@ def _planned_mb(st, v: SessionView) -> float:
     """世界写明的执行内存:连接池会话在执行的 SQL 的 mem_mb;明确会话步骤 mem_mb 超出会话基线的部分。"""
     if not v.active or v.kind == "background":
         return 0.0
+    if v.kind == "job" and "mem_base" in v.tags:          # 扩展 job_session_memory:超出常驻的部分都在执行里
+        return max(0.0, v.mem_mb - float(v.tags["mem_base"]))
     if v.kind == "pool":
         sql = st.sql_by_id(v.sql_id)
         return min(v.mem_mb, sql.per_call(st.t, "mem_mb")) if sql else 0.0
@@ -182,6 +184,8 @@ def _peak_float(st, v: SessionView) -> float:
         return v.mem_mb * (1.2 + 0.4 * noise.unit("bg-peak", v.pid))
     if v.kind == "job" and "job" in v.tags:
         return _job_peak(st, v)
+    if v.kind == "job" and "mem_peak" in v.tags:          # 扩展 job_session_memory:本次运行以来曲线的最大值
+        return max(v.mem_mb, float(v.tags["mem_peak"]))
     by_kind = {"pool": _pool_peak, "explicit": _explicit_peak, "crowd": _crowd_peak}
     fn = by_kind.get(v.kind)
     return fn(st, v) if fn else v.mem_mb * 1.3

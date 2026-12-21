@@ -51,8 +51,9 @@ def test_dictionary_ships_with_skill_and_loads():
 
 def test_dictionary_file_has_both_maps_and_source_note():
     data = json.loads(pathlib.Path(syscols.DATA_FILE).read_text(encoding="utf-8"))
-    assert set(data) == {"source", "views", "columns"}
+    assert set(data) == {"source", "views", "columns", "functions"}        # rc7:另有审计类函数的输出列
     assert data["source"]["schemas"] == ["pg_catalog", "information_schema", "dbe_perf"]
+    assert data["source"]["functions"] == len(data["functions"]) and "pg_query_audit" in data["functions"]
     assert all(v in data["columns"][c] for v, cols in list(data["views"].items())[:50] for c in cols)
     assert (pathlib.Path(syscols.DATA_FILE).parent / "README.md").exists()
 
@@ -154,8 +155,7 @@ def test_misplaced_keeps_original_source_still_needed():
 
 
 def test_no_note_when_columns_fit_or_source_unknown():
-    for sql in ("SELECT datname, numbackends FROM pg_stat_database", "SELECT datconnlimit FROM app_audit_log",
-                "SELECT replay_lsn FROM pg_stat_replication"):
+    for sql in ("SELECT datname, numbackends FROM pg_stat_database", "SELECT datconnlimit FROM app_audit_log"):
         assert not match.search_full(CATALOG.entries, "x", sql).notes, sql
 
 

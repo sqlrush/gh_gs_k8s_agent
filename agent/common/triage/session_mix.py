@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 WAIT_SOURCE = "triage.wait_mix"
@@ -115,30 +116,74 @@ def commit_waiters(sessions: Optional[Sequence[Mapping[str, Any]]]) -> List[Mapp
             and str(r.get("block_sessionid") or "0").strip() in ("", "0")]
 
 
+# 停在提交上的那一拨有多大:一个都没有 / 有但不够一拨(同步提交的常态) / 够一拨(COMMIT_MIN 个且占 COMMIT_SHARE_PCT)
+NONE, BACKGROUND, WAVE = "none", "background", "wave"
+
+
+@dataclass(frozen=True)
+class CommitWave:
+    """停在日志同步上、不在阻塞链上的活跃前台会话。首诊(commit_evidence)与应急快报(common/emergency.py
+    commit_report)共用这一套判据和取数,门槛只在这里定。"""
+    waiters: Tuple[Mapping[str, Any], ...] = ()
+    active: int = 0          # 同次采样的活跃前台会话数
+    share: float = 0.0       # waiters 占 active 的百分比(一位小数)
+    level: str = NONE
+
+    @property
+    def count(self) -> int:
+        return len(self.waiters)
+
+    @property
+    def strong(self) -> bool:
+        """够一拨,且占比明显高于同步提交的常态(COMMIT_CANDIDATE_SHARE_PCT)。"""
+        return self.level == WAVE and self.share >= COMMIT_CANDIDATE_SHARE_PCT
+
+    def statuses(self) -> str:
+        return "、".join(sorted({str(r.get("wait_status")).strip() for r in self.waiters}))
+
+    def apps(self, limit: int = 3) -> Tuple[str, ...]:
+        return tuple(app for app, _ in Counter(_app(r) for r in self.waiters).most_common(limit))
+
+    def apps_text(self, limit: int = 3) -> str:
+        return _apps_text(self.waiters, limit)
+
+    def top_statement(self) -> Tuple[str, int, str]:
+        """(语句号, 会话数, 语句样本):这一拨里会话最多的那条语句;语句号都没取到时为 ("", 0, "")。"""
+        counts = Counter(_sid(r) for r in self.waiters if _sid(r) not in ("", "0"))
+        if not counts:
+            return "", 0, ""
+        top_sql, hits = counts.most_common(1)[0]
+        sample = next((str(r.get("query_sample") or "").strip() for r in self.waiters if _sid(r) == top_sql), "")
+        return top_sql, hits, sample
+
+
+def commit_wave(sessions: Optional[Sequence[Mapping[str, Any]]]) -> CommitWave:
+    """从一次会话采样里量出停在提交上的那一拨。"""
+    active = _foreground(sessions or ())
+    waiting = tuple(commit_waiters(sessions))
+    if not active or not waiting:
+        return CommitWave(waiters=waiting, active=len(active))
+    share = round(len(waiting) * 100.0 / len(active), 1)
+    level = WAVE if len(waiting) >= COMMIT_MIN and share >= COMMIT_SHARE_PCT else BACKGROUND
+    return CommitWave(waiters=waiting, active=len(active), share=share, level=level)
+
+
 def commit_evidence(sessions: Optional[Sequence[Mapping[str, Any]]],
                     sync_setting: str = "") -> Tuple[Dict[str, Any], ...]:
-    """停在日志同步上的会话够多时,给一条证据(objects:应用名与它们最多的语句号)。"""
-    active = _foreground(sessions or ())
-    waiting = commit_waiters(sessions)
-    if not active or len(waiting) < COMMIT_MIN:
+    """停在日志同步上的会话够一拨时,给一条证据(objects:应用名与它们最多的语句号)。"""
+    wave = commit_wave(sessions)
+    if wave.level != WAVE:
         return ()
-    share = round(len(waiting) * 100.0 / len(active), 1)
-    if share < COMMIT_SHARE_PCT:
-        return ()
-    statuses = "、".join(sorted({str(r.get("wait_status")).strip() for r in waiting}))
-    sql_counts = Counter(_sid(r) for r in waiting if _sid(r) not in ("", "0"))
-    top_sql, top_hits = sql_counts.most_common(1)[0] if sql_counts else ("", 0)
-    sample = next((str(r.get("query_sample") or "").strip() for r in waiting if _sid(r) == top_sql), "")
+    top_sql, top_hits, sample = wave.top_statement()
     statement = ("；其中 %d 个的当前语句是 %s（%s）" % (top_hits, top_sql, " ".join(sample.split())[:60])
                  if top_sql else "")
     setting = "；主库提交方式 synchronous_commit = %s" % sync_setting if sync_setting else ""
     summary = ("同次会话采样中 %d/%d 个活跃前台会话（占 %.1f%%）在等待日志同步到备机确认（等待状态 %s），"
                "不在任何阻塞链上：%s%s%s") % (
-        len(waiting), len(active), share, statuses, _apps_text(waiting, 3), statement, setting)
-    apps = tuple(app for app, _ in Counter(_app(r) for r in waiting).most_common(3))
-    return ({"source": COMMIT_SOURCE, "category": "wait_event", "metric": COMMIT_METRIC, "value": len(waiting),
-             "contribution_pct": share, "summary": summary,
-             "objects": (COMMIT_OBJECT, *apps, *((top_sql,) if top_sql else ()))},)
+        wave.count, wave.active, wave.share, wave.statuses(), wave.apps_text(3), statement, setting)
+    return ({"source": COMMIT_SOURCE, "category": "wait_event", "metric": COMMIT_METRIC, "value": wave.count,
+             "contribution_pct": wave.share, "summary": summary,
+             "objects": (COMMIT_OBJECT, *wave.apps(3), *((top_sql,) if top_sql else ()))},)
 
 
 def write_symptom(query_text: str) -> bool:
