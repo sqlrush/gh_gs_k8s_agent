@@ -34,6 +34,8 @@ SCOPED: Dict[str, str] = {         # B
     "work_mem": "只对某条处理大量数据的 SQL 在会话级设置",
     "lockwait_timeout": "在执行 DDL 的会话上设锁等待上限",
     "autovacuum_enabled": "表级存储参数(表上关了 autovacuum 时改回)",
+    # v1.7.3 rc8:计划突变且通用计划在倾斜列上低估时的止血,只对执行那条语句的应用账号设(ALTER USER … SET),新连接生效
+    "plan_cache_mode": "只对应用账号设 force_custom_plan(通用计划在倾斜列上低估、计划已突变时的止血)",
 }
 OBSERVABILITY: Dict[str, str] = {  # C
     "enable_stmt_track": "全量 SQL 采集", "track_stmt_parameter": "SQL 参数采集", "track_stmt_stat_level": "SQL 统计级别",
@@ -54,7 +56,7 @@ BASELINE: Dict[str, str] = {       # D
 NOT_ADVISED = (
     "random_page_cost", "seq_page_cost", "cpu_tuple_cost", "effective_cache_size", "shared_buffers", "wal_buffers",
     "checkpoint_segments", "checkpoint_timeout", "checkpoint_completion_target", "max_wal_size", "wal_keep_segments",
-    "max_process_memory", "maintenance_work_mem", "temp_buffers", "plan_cache_mode", "from_collapse_limit",
+    "max_process_memory", "maintenance_work_mem", "temp_buffers", "from_collapse_limit",
     "join_collapse_limit", "default_statistics_target", "query_dop", "max_parallel_workers_per_gather",
     "effective_io_concurrency", "bgwriter_delay", "bgwriter_lru_maxpages", "wal_writer_delay", "commit_delay",
     "deadlock_timeout", "update_lockwait_timeout", "ddl_lockwait_timeout", "session_timeout", "enable_seqscan",

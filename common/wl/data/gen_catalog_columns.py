@@ -26,6 +26,15 @@ SQL = ("SELECT n.nspname, c.relname, a.attname, a.attnum FROM pg_class c "
        "AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, 2, 4;")
 VERSION_SQL = "SELECT version();"
 Row = Tuple[str, str, str, int]
+# 返回结果集的系统函数(审计类):不在 pg_class 里,按 GaussDB 产品文档「安全函数」一节的输出列手工登记(按列序)。
+# 只用于列名核对(草稿里的列在不在这个来源里、可能写错的提示)与列名反查,不进「与现象相关的系统视图」。
+FUNCTIONS: Dict[str, Tuple[str, ...]] = {
+    "pg_query_audit": ("time", "type", "result", "userid", "username", "database", "client_conninfo", "object_name",
+                       "detail_info", "node_name", "thread_id", "local_port", "remote_port"),
+    "login_audit_messages": ("username", "database", "logintime", "mytype", "result", "client_conninfo"),
+    "login_audit_messages_pid": ("username", "database", "logintime", "mytype", "result", "client_conninfo",
+                                 "backendid"),
+}
 
 
 def _gsql(container: str, sql: str) -> str:
@@ -68,8 +77,9 @@ def build(rows: Iterable[Row], product: str) -> Dict[str, object]:
             columns[col] = columns.get(col, []) + [name]
     source = {"product": product, "schemas": list(SCHEMAS), "relkinds": "视图与表(r、v)",
               "generated_at": datetime.date.today().isoformat(), "generator": "gen_catalog_columns.py",
-              "views": len(views), "columns": len(columns)}
-    return {"source": source, "views": dict(sorted(views.items())), "columns": dict(sorted(columns.items()))}
+              "views": len(views), "columns": len(columns), "functions": len(FUNCTIONS)}
+    return {"source": source, "views": dict(sorted(views.items())), "columns": dict(sorted(columns.items())),
+            "functions": {name: list(cols) for name, cols in sorted(FUNCTIONS.items())}}
 
 
 def _args(argv: Sequence[str]) -> argparse.Namespace:

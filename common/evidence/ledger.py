@@ -268,6 +268,16 @@ class EvidenceLedger:
     # 待补证据节(v1.7.1):本问题提交的白名单申请(类型 whitelist_proposal,common/evidence/wl_proposals.py 写入)。
     # 为空时不落盘这个键,没有申请的台账与 1.7.0 逐字节一致。
     wl_proposals: Tuple[Dict[str, Any], ...] = ()
+    # 不予执行的现成条目(v1.7.2):检索带 --ledger 时,覆盖所需数据、但不予执行的白名单条目(编号、名称、原因),
+    # 写作素材与截止兜底据此如实说明(wl_proposals.attach_blocked 写入)。为空时不落盘这个键。
+    wl_blocked: Tuple[Dict[str, Any], ...] = ()
+    # 读不到的视图(v1.7.2 rc7):检索带 --ledger 时,确认没有可执行条目能读的系统视图(按族去重,wl/missing_hold.py 写入);
+    # 已提醒的视图:render 已为它拦过一次「先申请,再交判断」的族(同一族只拦一次)。为空时都不落盘。
+    wl_unreadable: Tuple[str, ...] = ()
+    wl_held: Tuple[str, ...] = ()
+    # 已提示升级(v1.7.3 rc8):render 曾因台账里有现成确证组合,把放行的潜在根因退回过一次(evidence/upgrade_hold.py)。
+    # 为假时不落盘
+    upgrade_held: bool = False
 
     @property
     def is_inspect(self) -> bool:
@@ -330,6 +340,10 @@ class EvidenceLedger:
             "compound_leads": list(self.compound_leads),
             **({"inspect": dict(self.inspect)} if self.inspect else {}),
             **({"wl_proposals": [dict(p) for p in self.wl_proposals]} if self.wl_proposals else {}),
+            **({"wl_blocked": [dict(b) for b in self.wl_blocked]} if self.wl_blocked else {}),
+            **({"wl_unreadable": list(self.wl_unreadable)} if self.wl_unreadable else {}),
+            **({"wl_held": list(self.wl_held)} if self.wl_held else {}),
+            **({"upgrade_held": True} if self.upgrade_held else {}),
         }
 
     @classmethod
@@ -364,6 +378,10 @@ class EvidenceLedger:
             compound_leads=_str_tuple(data.get("compound_leads")),
             inspect=dict(data.get("inspect")) if isinstance(data.get("inspect"), Mapping) else {},
             wl_proposals=tuple(dict(p) for p in data.get("wl_proposals") or () if isinstance(p, Mapping)),
+            wl_blocked=tuple(dict(b) for b in data.get("wl_blocked") or () if isinstance(b, Mapping)),
+            wl_unreadable=_str_tuple(data.get("wl_unreadable")),
+            wl_held=_str_tuple(data.get("wl_held")),
+            upgrade_held=data.get("upgrade_held") is True,
         )
 
 
@@ -492,8 +510,8 @@ def _read_native_record(path: pathlib.Path) -> dict:
     return data
 
 
-def load_triage_detail(ledger_path: str, *, instance_key: str, session_handle: str) -> dict:
-    """只读本会话首诊登记的原始明细，台账与明细须属于同一轮。"""
+def load_session_ledger(ledger_path: str, *, instance_key: str, session_handle: str) -> EvidenceLedger:
+    """只读本会话首诊建的台账：路径须是本实例台账目录里的首诊台账，会话须是建台账的那个(detail 用)。"""
     path = pathlib.Path(ledger_path)
     ledger_dir = _ledger_dir(instance_key)
     state = gconfig.state_dir()
@@ -507,6 +525,12 @@ def load_triage_detail(ledger_path: str, *, instance_key: str, session_handle: s
     if (ledger.instance_key != instance_key or ledger.ledger_id != path.stem
             or ledger.session_digest != _session_digest(session_handle)):
         raise ValueError("这份台账不属于本次首诊会话")
+    return ledger
+
+
+def load_triage_detail(ledger_path: str, *, instance_key: str, session_handle: str) -> dict:
+    """只读本会话首诊登记的原始明细，台账与明细须属于同一轮。"""
+    ledger = load_session_ledger(ledger_path, instance_key=instance_key, session_handle=session_handle)
     expected = gconfig.state_dir() / "details" / "triage" / f"{ledger.ledger_id}-{instance_key}.json"
     if pathlib.Path(ledger.pack_detail_file) != expected:
         raise ValueError("台账没有登记本轮的首诊明细")

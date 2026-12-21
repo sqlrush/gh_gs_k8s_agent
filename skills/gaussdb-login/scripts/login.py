@@ -31,7 +31,7 @@ for _anc in _HERE.parents:
 import render  # noqa: E402
 from wlview import by_skill as _by_skill, whitelist_summary as _whitelist_summary  # noqa: E402
 import sessinfo  # noqa: E402
-from common import access, compat, config, env_profile, session  # noqa: E402
+from common import access, compat, config, dbclock, env_profile, session  # noqa: E402
 from common.config import MODE_API, MODE_GSQL, ConfigError, Connection  # noqa: E402
 from common.env_profile.standby_map import alias_context  # noqa: E402
 from common.env_profile.tables import fetched_database  # noqa: E402
@@ -95,7 +95,7 @@ def _api_connection(ip: str, database: str, endpoint) -> Connection:
     """按用户给的「实例 IP + 数据库名」构造一条走中间件的连接。
 
     **IP 进 data_ip，库名进 database。** 接口一的报文里只有 `dataIp` 一个
-    定位字段（文档写明是单 IP，mock 也拒绝逗号/空格分隔的多值），没有库名的
+    定位字段（接口文档写明是单 IP，不接受逗号/空格分隔的多值），没有库名的
     位置 —— 所以中间件是按 IP 找到实例，库名不参与路由。
 
     库名仍然必须收：它决定后续取数落在哪个库上，也要写进报告的抬头，
@@ -118,6 +118,26 @@ def _find_alias(name: str):
     return next((a for a in config.instance_aliases() if a.name.lower() == want), None)
 
 
+# 用户没指明实例(v1.7.3 rc10):单轮作答没人回答「连哪个」,看到「本对话未登录」就停下来问用户,整题就挂了。
+# 清单里说明带「默认」的(只有一个别名时就是它)直接登录往下查,回答里写明用的是哪个;没有默认又分不出来才问。
+DEFAULT_MARK = "默认"
+
+
+def _default_alias(aliases):
+    """说明里标「默认」的第一个别名;只登记了一个别名时就是它;都没有返回 None。"""
+    marked = next((a for a in aliases if DEFAULT_MARK in (a.note or "")), None)
+    return marked or (aliases[0] if len(aliases) == 1 else None)
+
+
+def _unnamed_pick(aliases) -> str:
+    """用户没指明实例时怎么办的那一句。"""
+    default = _default_alias(aliases)
+    if default is None:
+        return "用户没指明实例、清单里又没有标默认的，才问用户要连哪个。"
+    return ("用户没指明实例时，直接用 `--alias %s` 登录默认实例往下查，回答里写一句用的是哪个实例；"
+            "不要停下来问用户选哪个。" % default.name)
+
+
 def _render_aliases(aliases, errors) -> str:
     """--list 的 api 部分。**不列实例 IP**:红线只放行用户自己给的、或已连上的实例 IP,
     别名清单里的 IP 两者都不是;登录时 --alias 在脚本里换成 IP,模型不需要看到它。"""
@@ -126,6 +146,7 @@ def _render_aliases(aliases, errors) -> str:
         out += render.table(["别名", "库名", "说明"], [[a.name, a.database, a.note or "—"] for a in aliases])
         out += ("\n\n用户说的是清单里的别名时，用 `--alias <别名>` 登录；"
                 "不在清单里的库，照样用 `--ip <实例IP> --database <库名>`。")
+        out += "\n" + _unnamed_pick(aliases)
     else:
         out = ("api 模式没有预置的连接清单（部署时也没有登记实例别名）—— 目标由你指定。\n"
                "用 `--ip <实例IP> --database <库名>` 登录。")
@@ -424,13 +445,34 @@ def _whitelist_note(conn: Connection, names: List[str], body: Optional["stale.Fi
     return "**没对齐**:%s。%s" % ("。".join(parts), stale.fix(found + now + old))
 
 
+# 只是登录那一刻的值:会话复用时拿它当「现在」换算,时段会整段偏向过去(起点晚于库此刻的拦截挡不住这个方向)。
+# 标签写明「登录时」;换算时段以首诊每次运行按库钟重算的此刻为准(见 gaussdb-diagnose SKILL.md 的时间指引)
+DB_CLOCK_ROW = "登录时数据库时间"
+DB_CLOCK_VALUE = "%s（库时区%s）"
+
+
+def _db_clock_rows(profile: Optional["env_profile.EnvProfile"]) -> List[List[str]]:
+    """登录表格里的「登录时数据库时间」(1.7.2 rc7):按建档时测得的库钟偏移推算的库钟点,让模型知道库钟与容器的 date
+    差多少 —— 容器的 date 常与库差几个小时,拿它换算时段会取到错的时段。档案里没有测得的偏移时不出这一行(不拿本机时间冒充)。"""
+    if profile is None:
+        return []
+    try:
+        at, basis = dbclock.db_now(profile)
+    except (TypeError, ValueError, OverflowError):      # 档案里的偏移形状不对:当作取不到
+        return []
+    if basis != dbclock.LABEL_DB:
+        return []
+    zone = str(getattr(profile.version_layer, "db_timezone", "") or "").strip()
+    return [[DB_CLOCK_ROW, DB_CLOCK_VALUE % (at.strftime(dbclock.TEXT_FORMAT), (" " + zone) if zone else "")]]
+
+
 def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "",
               db_note: str = "", facts: Optional["sessinfo.Facts"] = None,
               names: Optional[List[str]] = None, wl_note: str = "",
               profile: Optional["env_profile.EnvProfile"] = None,
               profile_cached: bool = False) -> str:
     # 数据库版本、登录账号两种模式同样的两行(v1.5.9,2026-12-03 现场:问版本 / 账号时模型没处取,翻了十几轮源码)
-    basics = sessinfo.rows(facts or sessinfo.Facts())
+    basics = sessinfo.rows(facts or sessinfo.Facts()) + _db_clock_rows(profile)
     priv_rows = (
         [["账号权限", profile.version_layer.privs.brief_label()]]
         if profile is not None and profile.version_layer.privs.rolname
@@ -605,6 +647,9 @@ def _status(handle: str) -> int:
     handle = handle or session.selected() or ""
     if not handle:
         print("本对话未登录。运行 gaussdb-login 选一个数据库；登录后每条命令带上它输出的 `--session <句柄>`。")
+        aliases = config.instance_aliases()
+        if aliases:
+            print(_unnamed_pick(aliases))
         return 0
     info = next((s for s in session.list_sessions() if s.handle == handle), None)
     if info is None:

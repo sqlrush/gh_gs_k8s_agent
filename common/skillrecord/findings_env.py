@@ -106,15 +106,26 @@ def _none_item(rules: _Rules, scope: Scope) -> Dict[str, Any]:
     return item(rules.skill, rules.category, NONE_METRIC, NONE_VALUE, [INSTANCE], scope, summary)
 
 
-def convert_for(skill: str, payload: Any) -> List[Dict[str, Any]]:
-    rules = _RULES.get(skill)
-    if rules is None:
-        raise RecordError("不认识的技能 %s(这里只转:%s)" % (skill, "、".join(sorted(_RULES))))
-    found = _findings(skill, payload)
+def _envelope(rules: _Rules, payload: Any) -> List[Dict[str, Any]]:
+    found = _findings(rules.skill, payload)
     scope = rules.scope_of(payload)
     wl = _whitelist_item(payload, rules, scope)
     tail = [wl] if wl else ([] if found else [_none_item(rules, scope)])
     return [_finding(f, rules, scope) for f in found] + tail
+
+
+def convert_for(skill: str, payload: Any) -> List[Dict[str, Any]]:
+    rules = _RULES.get(skill)
+    if rules is None:
+        raise RecordError("不认识的技能 %s(这里只转:%s)" % (skill, "、".join(sorted(_RULES))))
+    return _envelope(rules, payload)
+
+
+def envelope_items(skill: str, category: str, payload: Any,
+                   scope_of: Callable[[Mapping[str, Any]], Scope]) -> List[Dict[str, Any]]:
+    """别的技能的 JSON 里同样有发现信封时(gaussdb-config)共用这套规则:发现逐条照抄,没有发现记「发现 = 无」,
+    白名单没对齐记一条说明。category 是「发现 = 无」与白名单说明那一条的类别。"""
+    return _envelope(_Rules(skill, category, scope_of), payload)
 
 
 def convert_vacuum(payload: Any) -> List[Dict[str, Any]]:

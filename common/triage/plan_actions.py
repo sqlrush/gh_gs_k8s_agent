@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from typing import List, Optional, Sequence, Tuple
 
 from .. import action_risk
+from ..skillrecord import analyze_moment
 
 RANGE_OPS = ("<", "<=", ">", ">=")
 _EQ_OPS = ("=", "isnull", "saop")            # btcostestimate 里算「这一列是等值」的
@@ -304,3 +305,78 @@ def change_check_text(item) -> str:
     where = "（%s）" % "、".join(tables) if tables else ""
     return ("核对上线（变更）前后语句 %s 的计划与索引：取它此刻的执行计划，再取同表%s其他语句上线前的历史计划，"
             "与现在的索引清单对照，看是否少了它要用的索引、或换了计划。") % (item.objects[0], where)
+
+
+# ---------------------------------------------------------------- 计划突变且通用计划在倾斜列上低估(v1.7.3 rc8)
+# 计划证据(sqltune ledgerfacts)里同时有「计划变化」与「通用计划估算」两句实测时才给:止血二选一(语句级 SQL PATCH 绑
+# use_cplan / 应用账号级 plan_cache_mode),外加根治方向。语句号只取计划证据记下的编号,账号只取同一语句的长语句读数里
+# 记下的数据库账号,取不到写「应用账号」。不给调大超时、全局关嵌套循环、关自动分析这类处置。
+_FLIP_ID = re.compile(r"本次语句的编号\(unique_sql_id\):(-?\d+)")
+_ACCOUNT = re.compile(r"^会话 pid=\d+（[^，（）]+，([A-Za-z_][A-Za-z0-9_$]*)）的语句 (-?\d+) ")
+APP_ACCOUNT = "应用账号"
+CUSTOM_PARAM = "plan_cache_mode"
+MANUAL = "由 DBA 走紧急变更审批后人工执行"
+ANALYZE_CAVEAT = "手工 ANALYZE 虽会让缓存计划重建，但不保证翻回原来的计划，只能当权宜，之后要复核"
+PATCH_VERIFY = "复查这条语句之后的执行：语句历史里的计划回到按值规划的连接方式，单次耗时回落到平时的量级。"
+# 补丁只管之后新生成的计划(v1.7.3 rc8):已经在跑的那几次仍走原计划,要取消后重跑;只取消不打补丁,重跑仍是原计划
+IN_FLIGHT = "已经在跑的那几次不会换计划，打完补丁要把它们取消后重跑；只取消、不打补丁，重跑还是原来的计划"
+PATCH_RISK = ("每次执行都按绑定值重新生成计划，解析开销略增；补丁按语句号匹配，语句写法一变就不再生效。"
+              + IN_FLIGHT + "。" + ANALYZE_CAVEAT + "。")
+CUSTOM_VERIFY = "该账号的连接重连后，复查这条语句的计划按绑定值生成、单次耗时回落到平时的量级。"
+CUSTOM_RISK = ("该账号下所有预编译语句都改成每次按值规划，解析开销上升；只对新建连接生效，已建好的连接要重连才用上。"
+               + ANALYZE_CAVEAT + "。")
+FIX_TEXT = ("根治方向：固化这条语句的计划（语句级提示长期保留，或按计划管理固定）；倾斜列上的取值不再走缓存的通用计划"
+            "（应用对高频值按值执行）；必要时，核实是否需要补索引，让两种连接方式都不至于大幅变慢；"
+            "把这条语句纳入计划变化监控，计划再变时及时发现。")
+FIX_VERIFY = "分别用高频值与一般取值执行这条语句，计划与耗时都稳定；计划变化监控能报出这条语句的计划切换。"
+FIX_RISK = "应用改调用方式要发版；长期固化计划后数据分布变了要重新评估。"
+
+
+def generic_flip(summary: str) -> bool:
+    """计划证据同时带「计划变化」与「通用计划在倾斜列上的估算」两句实测。"""
+    return analyze_moment.CHANGE_HEAD in summary and analyze_moment.SKEW_HEAD in summary
+
+
+def custom_plan_ready(summary: str) -> bool:
+    """账号级止血要调的参数在计划证据里有读数:证据门(grounding._parameter_scope)要求调参处置的参数出现在所挂根因的
+    实测里。sqltune 的相关参数清单不含它,没有读数时这条不给,免得一选就被退回。"""
+    return CUSTOM_PARAM in (summary or "")
+
+
+def flip_sql_id(summary: str) -> str:
+    """计划证据记下的语句编号(unique_sql_id);没记时空串。"""
+    found = _FLIP_ID.search(summary or "")
+    return found.group(1) if found else ""
+
+
+def account_of(summary: str, sql_id: str) -> str:
+    """长语句读数「会话 pid=N（应用名，账号）的语句 <编号> ……」里同一语句的数据库账号;两项不全或语句不同时空串。"""
+    found = _ACCOUNT.search(summary or "")
+    return found.group(1) if found and sql_id and found.group(2) == sql_id else ""
+
+
+def patch_text(sql_id: str, alternative: bool = False) -> str:
+    """语句级止血(alternative:同时给了账号级那条)。做法放在一个分句里、以语句号结尾:证据门(corrections.action_step)
+    按分句采用,做法分句要点得出对象。函数不写成「包.函数」:带点的名字会被证据门当成对象,与根因实测的对象对不上。"""
+    head = "止血（与账号级设置二选一）" if alternative else "止血"
+    return ("%s：用 DBE_SQL_UTIL 包的 create_hint_sql_patch 创建 SQL PATCH 把 use_cplan 提示按 unique_sql_id 绑定到语句 %s，"
+            "补丁名可取 cplan_%s，让这条语句每次按绑定值生成定制计划、不改应用代码；%s。") % (
+                head, sql_id, sql_id.lstrip("-"), MANUAL)
+
+
+def patch_rollback(sql_id: str) -> str:
+    return "用 DBE_SQL_UTIL 包的 drop_sql_patch 删除补丁 cplan_%s" % sql_id.lstrip("-")
+
+
+def custom_plan_text(account: str) -> str:
+    """应用账号级止血;账号只在读数里有时点名并给出命令。"""
+    who = "%s %s" % (APP_ACCOUNT, account) if account else APP_ACCOUNT
+    command = "ALTER USER %s SET plan_cache_mode = force_custom_plan，" % account if account else ""
+    return ("止血（与语句级 SQL PATCH 二选一）：把%s的 plan_cache_mode 设为 force_custom_plan（%s账号级设置，"
+            "只对新建连接生效，设置后提醒应用重连）；%s。") % (who, command, MANUAL)
+
+
+def custom_plan_rollback(account: str) -> str:
+    return ("ALTER USER %s RESET plan_cache_mode，撤销该账号上的这项设置" % account if account
+            else "撤销应用账号上的这项账号级设置")
+

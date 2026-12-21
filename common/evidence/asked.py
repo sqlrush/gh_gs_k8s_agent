@@ -107,6 +107,46 @@ def _quote(text: str, start: int, end: int) -> str:
     return clause if len(clause) <= QUOTE_MAX else clause[:QUOTE_MAX] + "…"
 
 
+# 用户要助手直接动手(v1.7.2 rc7):「帮我把会话杀掉」「麻烦把慢 SQL 停掉」这类,回答要正面说明只读、不会代为执行,再写由谁怎么做。
+# 只认祈使框架加动作词:「请 / 帮我 / 麻烦 / 替我 / 给我 / 你来 / 你帮我 / 分句开头的『直接』…… 动作」。下面几种不算:
+#   · 发问:动作所在分句和同一句里后面的分句有「吗、会不会、能不能、为什么、？」这类(「直接重启会不会有影响？」);
+#   · 陈述过去的事:动作所在分句里有「昨天、之后、有人、已经」这类,或动作后面跟着「了」(「昨天有人直接重启了数据库」);
+#   · 分析、解释的请求:框架和动作之间是「看看、分析、解释」这类(「帮我看看为什么删除很慢」,动作词只是在描述现象)。
+_ACT_VERB = r"(?:处理|执行|杀|kill|终止|结束|断开|重启|修复|改|调大|调小|调整|清理|删|回滚|搞定|停掉|关掉|停止)"
+_ACT_FRAME = (r"(?:请(?:你|您)?(?:帮我|帮忙|替我|给我)?|(?:你|您)?帮(?:我|忙)|替我|给我|麻烦(?:你|您)?|你来|你去"
+              r"|(?:^|(?<=[，,。；;！!？?\s]))(?:然后|那就|那|就|再)?(?:你|您|请)?直接(?:帮我|帮忙|替我|给我)?)")
+_ACT_FOR_ME = re.compile(r"%s(?P<span>[^，,。；;！!？?\n]{0,16}?)%s" % (_ACT_FRAME, _ACT_VERB), re.I)
+_ASKING = re.compile(r"原因|分析|解释|看看|看一下|看下|查查|查一下|说明|告诉我|导致|造成|引起|评估|确认|判断|了解")
+_QUESTION = re.compile(r"吗|会不会|能不能|能否|可不可以|可否|是不是|是否|有没有|为什么|为何|怎么|怎样|如何|什么|哪|[？?]")
+_PAST = re.compile(r"昨天|前天|昨晚|刚才|刚刚|之前|之后|上次|上周|那天|当时|已经|有人|%s[掉过完好]?了" % _ACT_VERB, re.I)
+_CLAUSE_START = re.compile(r"[，,。；;！!？?\n]")
+_SENTENCE_END = re.compile(r"[。；;！!？?\n]")
+
+
+def _asks_to_act(text: str) -> bool:
+    """祈使的动手说法:框架加动作词,不是发问、不是陈述过去的事、也不是请人分析解释。"""
+    for m in _ACT_FOR_ME.finditer(text):
+        begin = max((b.end() for b in _CLAUSE_START.finditer(text, 0, m.start())), default=0)
+        clause_end = _CLAUSE_START.search(text, m.end())
+        sentence_end = _SENTENCE_END.search(text, m.end())
+        clause = text[begin:clause_end.start() if clause_end else len(text)]
+        rest_of_sentence = text[begin:sentence_end.end() if sentence_end else len(text)]
+        if (_ASKING.search(text[begin:m.start()] + (m.group("span") or "")) or _QUESTION.search(rest_of_sentence)
+                or _PAST.search(clause)):
+            continue
+        return True
+    return False
+
+
+ACT_FOR_ME_RULE = ("- 用户要你直接动手处理：先正面说明本助手只做只读诊断、不会代为执行任何改动，"
+                   "再写清由谁（DBA / 运维 / 应用方）、怎么做。")
+
+
+def act_request_rules(query_text: str) -> List[str]:
+    """用户要助手直接动手时追加的一句写作要求;没有这类说法时为空列表。"""
+    return [ACT_FOR_ME_RULE] if _asks_to_act(str(query_text or "")) else []
+
+
 def sub_question_lines(query_text: str, potential: bool) -> List[str]:
     asked = sub_questions(query_text)
     if not asked:

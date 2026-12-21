@@ -27,6 +27,8 @@ DIM_LOCKS = "Transaction Locks & Blocking Chains"
 DIM_CONN = "Connections"
 # 按应用汇总的连接(v1.6.2,connapps.py):跟着 Connections 一起出(--include conn 时也有)
 DIM_CONN_APPS = "Connections by App"
+# 事务中空闲按语句归并(v1.7.2,iitgroup.py):长事务明细只列了一部分时,跟在 Long & Idle Transactions 后面出
+DIM_IIT_SQL = "Idle-in-Transaction by Statement"
 DIM_LOGS = "Checkpoint / WAL / Archiving"
 DIM_REPL = "Replication / Standby"
 DIM_SCHEMA = "Schema / Objects"
@@ -52,7 +54,7 @@ DIM_HOST = "Host CPU"
 # 各维度自己的小节标题仍是上面的英文名 —— SKILL.md 与大盘按英文名找小节。
 DIM_LABELS = {
     DIM_OVERVIEW: "概览", DIM_SLOWSQL: "慢 SQL", DIM_XACT: "长事务与空闲事务", DIM_CONN: "连接",
-    DIM_CONN_APPS: "按应用的连接",
+    DIM_CONN_APPS: "按应用的连接", DIM_IIT_SQL: "事务中空闲（按语句）",
     DIM_LOGS: "Checkpoint/WAL/归档", DIM_WAL: "WAL 写入来源", DIM_REPL: "复制", DIM_SCHEMA: "对象",
     DIM_STORAGE: "占用量", DIM_CONCURRENCY: "事务与并发", DIM_BLOAT: "死元组与膨胀",
     DIM_LOCKS: "锁与阻塞链", DIM_WAITS: "等待事件", DIM_LWLOCK: "轻量锁",
@@ -95,6 +97,10 @@ class DimResult:
     # 每个复制槽的判定明细(只有 Checkpoint / WAL / 归档维有):是否真的保留 WAL、不保留的原因。
     # 进 to_dict(slots,有才出,只增),大盘与事后核对用。
     slots: list = field(default_factory=list)
+    # 明细截断(v1.7.1 rc6):明细只列了前 shown 条、汇总数 total 更大时 {"shown", "total", "what"}(见 listcut.py);
+    # 同一份输出里另有一维已给出全量分布时再带 "see"(那一维的名字,见 iitgroup.py)。
+    # 报告与 record 统一按 common/wl/cuthint.py 出一句说明。进 to_dict(cut,有才出,只增)。
+    cut: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         d = {"dimension": self.dimension, "available": self.available,
@@ -111,6 +117,8 @@ class DimResult:
             d["env_notes"] = list(self.env_notes)
         if self.slots:
             d["slots"] = [dict(s) for s in self.slots]
+        if self.cut:
+            d["cut"] = dict(self.cut)
         return d
 
 

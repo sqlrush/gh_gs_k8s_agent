@@ -18,10 +18,11 @@ from .dispatch import branch_command
 from .knowledge import MANUAL_HINT, lock_comparisons
 from .lock_chain import estimated_lock_seconds
 from .pack import TriagePack
-from . import conn_mix, cpu_rank, parse_time, replication, session_mix, stats_skew
+from . import conn_mix, cpu_rank, parse_time, replication, session_mix, standby_cancel, stats_skew
 from . import normal_metrics
 from . import switches as tswitch
 from . import potential as tpotential
+from . import quiet_scope as tquiet
 from . import nextrec, vacuum_root, window_sql, winprobe
 from . import budget as tbudget
 from . import pending as tpending
@@ -156,12 +157,13 @@ def _evidence_lines(pack: TriagePack) -> List[str]:
     if not pack.candidate_causes:
         sources = ("triage.time_model", "triage.top_sql", "triage.sql_delta", "triage.sql_window_current", *HISTORY_COVERAGE_SOURCES,
                    *replication.SOURCES, cpu_rank.CONTRAST_SOURCE, *winprobe.SOURCES, *session_mix.SOURCES, *conn_mix.SOURCES,
-                   *stats_skew.SOURCES, parse_time.SOURCE, window_sql.SOURCE)
+                   *stats_skew.SOURCES, parse_time.SOURCE, window_sql.SOURCE, *standby_cancel.SOURCES)
         rows = [ev for ev in pack.evidence if ev.source in sources and ev.confirmed and ev.kind == "measured"]
         # 停止评估里点名的证据(如下一步要登录的备库别名)排最前,其次是 potential 模板引用的实测:裁剪时不先丢(v1.6.2)
         cited = [*_stop_refs(pack), *tpotential.cited(pack.evidence)]
         rows = sorted(rows, key=lambda ev: cited.index(ev.id) if ev.id in cited else len(cited))
-        return ["- [%s] %s" % (ev.id, ev.summary) for ev in rows]
+        return (["- [%s] %s" % (ev.id, ev.summary) for ev in rows]
+                + standby_cancel.summary_lines(pack.evidence, [ev.id for ev in rows]))
     lines = []
     shown = set()
     by_id = {ev.id: ev for ev in pack.evidence}
@@ -196,9 +198,26 @@ def _evidence_lines(pack: TriagePack) -> List[str]:
     # 活跃会话按等待状态的分布(v1.6.2):不挂在哪个候选上时也列出,卡在锁以外的那一拨才看得见
     lines.extend("- [%s] %s" % (ev.id, ev.summary) for ev in pack.evidence
                  if ev.source == session_mix.WAIT_SOURCE and ev.id not in shown)
+    # 备库查询被恢复冲突取消时读到的参数(v1.7.2):不挂在候选上也列,处置要写这几项的现值;再提一句分项计数
+    lines.extend(standby_cancel.summary_lines(pack.evidence, shown))
     if any(group["primary_object"] == replication.STANDBY_OBJECT for group in pack.candidate_causes):
         lines.append(replication.NEXT_STEP)
     return lines
+
+
+# 首诊命中已知缺陷时的提醒(v1.7.3):只在有缺陷命中时出现,不占没有缺陷的摘要字节(stdout_budget 补上这几个字节)
+DEFECT_HINT = ("版本适用不等于命中，鉴别条件逐条有实测读数前不得归为该缺陷，不归因就不提；要归因在 kb_adoption.defect_verdict "
+               "写结论、defect_evidence 按条号填实测编号（如 {\"1\":[\"E3\"]}）")
+DEFECT_SHOWN = 3
+
+
+def defect_hint(defects) -> str:
+    """缺陷命中 → 「缺陷 KD-0005(确认适用)、KD-0012(疑似)：版本适用不等于命中……」。"""
+    rows = [d for d in defects if isinstance(d, Mapping) and d.get("id")][:DEFECT_SHOWN]
+    if not rows:
+        return ""
+    names = "、".join("%s(%s)" % (d["id"], d.get("label") or d.get("verdict") or "受影响") for d in rows)
+    return "缺陷 %s：%s" % (names, DEFECT_HINT)
 
 
 def _knowledge_line(hits: dict) -> str:
@@ -215,8 +234,7 @@ def _knowledge_line(hits: dict) -> str:
         parts.append("先例 %s(%s)%s%s%s" % (entry["id"], entry.get("conclusion") or "?", anti, dist,
                                          (" 条件:" + conditions) if conditions else ""))
     if hits.get("defects"):
-        defect = hits["defects"][0]
-        parts.append("缺陷 %s(%s)" % (defect["id"], defect.get("verdict") or "受影响"))
+        parts.append(defect_hint(hits["defects"]))
     if hits.get("rules"):
         rule = hits["rules"][0]
         rule_text = _brief(rule.get("rule") or rule.get("title") or "", 240)
@@ -297,6 +315,7 @@ def render_triage_summary(
         lines.extend(short or ["下一步直接 render --judgment=-。"])
     else:
         lines.append("停止评估：%s — %s" % (stop.code or "CONTINUE", stop.reason))
+        lines.extend(tquiet.summary_lines(stop, pack.query_text))   # 此刻安静说明不了所问现象:先按现象取证
         records = (_record_lines(pack, ledger_path, session_handle, script_path)
                    if stop.code == "STOP_EVIDENCE_INSUFFICIENT" else [])
         if records or short:
@@ -486,13 +505,16 @@ def _has_sql(items: Sequence) -> bool:
 
 def _wait_title(pack: TriagePack) -> str:
     """首诊模板还不该直接交时的标题:调度计划还有待跑分支(停止评估是 CONTINUE),停止评估写着必须先做的下一步
-    (登录备库再首诊等,v1.6.2),或问连接数时所选候选解释的连接不到一半。可以直接交时返回空串(用原标题)。"""
+    (登录备库再首诊等,v1.6.2),此刻安静说明不了原话点名的对象、数据、计划、报错类现象(quiet_scope,v1.7.2),
+    或问连接数时所选候选解释的连接不到一半。可以直接交时返回空串(用原标题)。"""
     plan, stop = pack.dispatch_plan, pack.stop_decision
     if plan is not None and plan.branches and not stop.should_stop:
         planned = any(br.skill == tpending.PLAN_SKILL for br in plan.branches)
         return PLAN_PENDING_TITLE if planned else BRANCH_PENDING_TITLE
     if not stop.should_stop and tbudget.RULE_NEXT_STEP_FIRST in stop.triggered_rules:
         return NEXT_STEP_TITLE
+    if tquiet.title(stop):
+        return tquiet.title(stop)
     return CONN_SHORT_TITLE if _conn_short(pack) is not None else ""
 
 
@@ -669,6 +691,12 @@ def stdout_budget(pack: TriagePack) -> int:
     extra = max(0, len(kinds) - 1, max(0, len(cited) - 1) + len(named)) * EXTRA_PER_CANDIDATE_BYTES
     # 自动清理根候选写了两种机制(v1.6.2):标题在候选行与判断模板里各出现一次,多出的字节补上,不挤掉证据行
     extra += 2 * sum(vacuum_root.widened_bytes(str(c.get("title") or "")) for c in pack.candidate_causes)
+    # 此刻安静说明不了所问现象时(quiet_scope,v1.7.2):多出的那句下一步与换过的标题补上字节,不挤掉证据行
+    stop = getattr(pack, "stop_decision", None)
+    quiet = (*tquiet.summary_lines(stop, getattr(pack, "query_text", "")), tquiet.title(stop))
+    extra += sum(len(line.encode("utf-8")) for line in quiet)
+    # 命中已知缺陷时知识库前置行多出的那句提醒(v1.7.3):补上字节,不挤掉证据行
+    extra += len(defect_hint((getattr(pack, "kb_hits", None) or {}).get("defects") or ()).encode("utf-8"))
     return min(MAX_MULTI_BYTES, MAX_SUMMARY_BYTES + extra)
 
 

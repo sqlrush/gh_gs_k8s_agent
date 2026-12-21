@@ -5,6 +5,9 @@
 - 计划风险与根因规则的提示逐条(warn / info 记 2 / 1),对象先取提示里的表;
 - 索引验证(hypopg 虚拟索引):每个候选的原代价、加虚拟索引后代价、代价比(原/后)、计划是否用上,最多 VERIFY_LIMIT 个;
 - 统计前提(要先 ANALYZE 的表)、限制说明、运行态计划(会话 N);
+- 统计收集时刻(v1.7.3 rc8):这条语句用到的表最近一次自动 / 手工 ANALYZE 的时刻(pg_stat_user_tables 只留最近一次),
+  落在计划变化的那一小时内、或在变化前后两份计划之间时,摘要写明是哪一次变化(小时粒度,先后取不到);变化前按同一计划指纹
+  在语句历史里最后记下的那一小时算(rc9);
 - 现状与趋势:自统计清零以来的累计值(不对应此刻,只作背景,confirmed=False)、突然变慢 / 持续变慢(口径照报告写起点那一段的
   快照区间,没记快照时刻时退回小时 / 时段;耗时与倍数按报告正文取 1 位小数)、计划变化(脚本判定的那个小时)。
 逐行明细(--dims):表统计、现有索引、列统计、相关参数、按小时趋势、执行历史（按小时）、计划节点。
@@ -16,7 +19,9 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from .. import plankind
+from . import analyze_moment
 from . import explain as ex
+from . import udfcond
 from .base import (INSTANCE, RecordError, Scope, TableSpec, at_scope, is_blank, limit_lines, table_items, truncate,
                    window_scope)
 
@@ -32,6 +37,8 @@ CATEGORY_CUM = "语句累计统计"
 CATEGORY_JUMP = "突然变慢"
 CATEGORY_SHIFT = "持续变慢"
 CATEGORY_CHANGE = "计划变化"
+CATEGORY_ANALYZE = "统计收集时刻"
+ANALYZE_SCOPE = Scope("此刻（pg_stat_user_tables 只留最近一次收集的时刻）")
 VERIFY_SCOPE = Scope("此刻（hypopg 虚拟索引下的 EXPLAIN 估算，未建真索引）")
 # 累计值不对应此刻或所问时段:只作背景,条目 confirmed=False(与 slowsql / procinfo / topsql 累计榜同一处理)
 CUM_SCOPE = Scope("累计（自统计清零以来的累计值，不对应此刻 / 所问时段，只作背景；输出里没有取数时刻）")
@@ -168,7 +175,38 @@ def _shift_scope(trend: Mapping[str, Any], shift: Mapping[str, Any]) -> Scope:
     return _relabel(base, "%s，%s" % (onset, tail))
 
 
-def _trend_items(trend: Any, objects: Sequence[str]) -> List[Dict[str, Any]]:
+CHANGE_SIDES = (("after_plan", "hour", "变化后"), ("before_plan", "before_hour", "变化前"))
+
+
+def _change_misestimates(ch: Mapping[str, Any], objects: Sequence[str], sql: Any) -> List[Dict[str, Any]]:
+    """计划变化前后两份计划(语句历史里实际执行过的,带实际行数)各自估算与实际差得多的节点(v1.7.3 rc6):
+    原来只记变化所在的小时,「变化后估 N 行、实际 M 行」只在报告正文里,台账里没有。"""
+    out: List[Dict[str, Any]] = []
+    for plan_key, hour_key, side in CHANGE_SIDES:
+        if is_blank(ch.get(plan_key)):
+            continue
+        out += ex.misestimate_items(ch[plan_key], objects, _hour_scope(ch.get(hour_key)), SKILL,
+                                    "%s（%s的计划）" % (CATEGORY_CHANGE, side), sql)
+    return out
+
+
+def _analyze_items(evidence: Mapping[str, Any], trend: Any, objects: Sequence[str]) -> List[Dict[str, Any]]:
+    """这条语句用到的表最近一次自动 / 手工 ANALYZE 的时刻(从未收集过的不记);口径是收集那一刻(analyze_moment.py)。"""
+    # 变化前按同一计划指纹在语句历史里最后记下的那一小时算(v1.7.3 rc9,analyze_moment.old_until)
+    changes = analyze_moment.spans((trend.get("changes") or [])[:CHANGE_LIMIT], trend.get("history") or []) \
+        if isinstance(trend, Mapping) else []
+    out: List[Dict[str, Any]] = []
+    for row in [r for r in evidence.get("freshness") or [] if isinstance(r, Mapping)]:
+        table = "%s.%s" % (row.get("schema"), row.get("table"))
+        for key, metric in analyze_moment.FIELDS:
+            ts = analyze_moment.collected(row.get(key))
+            if ts:
+                out.append(ex.note(CATEGORY_ANALYZE, metric, ts, [table] + list(objects), at_scope(ts) or ANALYZE_SCOPE,
+                                   SKILL, analyze_moment.relation(ts, changes)))
+    return out
+
+
+def _trend_items(trend: Any, objects: Sequence[str], sql: Any = "") -> List[Dict[str, Any]]:
     if not isinstance(trend, Mapping):
         return []
     out: List[Dict[str, Any]] = []
@@ -183,6 +221,7 @@ def _trend_items(trend: Any, objects: Sequence[str]) -> List[Dict[str, Any]]:
     for ch in [c for c in trend.get("changes") or [] if isinstance(c, Mapping)][:CHANGE_LIMIT]:
         out += _fields(ch, (("hour", "计划变化所在小时"), ("before_hour", "变化前那份计划所在小时")),
                        CATEGORY_CHANGE, objects, _hour_scope(ch.get("hour")))
+        out += _change_misestimates(ch, objects, sql)
     return out + _trend_detail(trend, objects)
 
 
@@ -215,7 +254,8 @@ def _no_plan(payload: Mapping[str, Any], objects: Sequence[str]) -> List[Dict[st
                         ex.NO_PLAN_SCOPE, SKILL)]
     extra = "（%s）" % truncate(payload["next_step"]) if not is_blank(payload.get("next_step")) else ""
     return [ex.note(ex.CATEGORY_PLAN, ex.NO_PLAN_METRIC, truncate(payload.get("reason") or payload.get("plan_skipped"), 120),
-                    objects, ex.NO_PLAN_SCOPE, SKILL, extra)] + _trend_items(payload.get("trend"), objects)
+                    objects, ex.NO_PLAN_SCOPE, SKILL, extra)] + _trend_items(payload.get("trend"), objects,
+                                                                             payload.get("original_sql"))
 
 
 def _tuned(payload: Mapping[str, Any], objects: Sequence[str]) -> List[Dict[str, Any]]:
@@ -225,10 +265,11 @@ def _tuned(payload: Mapping[str, Any], objects: Sequence[str]) -> List[Dict[str,
     plan = ev.get("plan")
     return (ex.plan_block(plan, plankind.TEXT[kind], payload.get("source"), objects, scope, ex.CATEGORY_PLAN,
                           payload.get("original_sql"), SKILL)
-            + ex.risk_items(ev.get("findings"), objects, scope, SKILL, tables)
+            + ex.risk_items(ev.get("findings"), objects, scope, SKILL, tables) + udfcond.items(plan, objects, scope, SKILL)
             + _verify_items(payload, objects) + _stats_items(payload.get("stats_prerequisite"), tables, objects, scope)
             + _limit_items(payload.get("limits"), objects, scope) + _runtime_items(payload, objects)
-            + _trend_items(payload.get("trend"), objects) + _detail_items(ev, scope)
+            + _trend_items(payload.get("trend"), objects, payload.get("original_sql"))
+            + _analyze_items(ev, payload.get("trend"), objects) + _detail_items(ev, scope)
             + ex.node_items(plan, scope, SKILL, tables))
 
 

@@ -123,8 +123,13 @@ def _brief(query: str) -> str:
     return query[:QUERY_BRIEF_CHARS] + "…" if len(query) > QUERY_BRIEF_CHARS else query
 
 
+SKIPPED_COHORT = "是拼常量的那一拨，已单列"
+SKIPPED_CALLERS = "是拼常量的那一拨或在过程调用里等自治事务返回的调用方（没有等待事件，但不在吃 CPU），已单列"
+
+
 def session_evidence(series: Sequence[Sequence[Mapping[str, Any]]],
-                     exclude: Optional[Callable[[Mapping[str, Any]], bool]] = None) -> Tuple[Dict[str, Any], ...]:
+                     exclude: Optional[Callable[[Mapping[str, Any]], bool]] = None,
+                     skipped_label: str = SKIPPED_COHORT) -> Tuple[Dict[str, Any], ...]:
     """在 CPU 上的会话集中在一条语句时,返回它的证据字段(objects 首项是语句号)。
     exclude(v1.6.2):拼常量那一拨(session_mix.cohort_filter)每个会话一条语句,不计入分母 —— 它已单列候选,
     算进来会把真正集中的那条语句的占比摊薄到门槛以下。"""
@@ -142,7 +147,7 @@ def session_evidence(series: Sequence[Sequence[Mapping[str, Any]]],
     who = " / ".join(str(row.get(k)) for k in ("app_name", "usename") if str(row.get(k) or "").strip())
     summary = ("此刻 %d 次会话采样里，在 CPU 上运行（没有等待事件）的前台会话共 %d 个次%s，其中 %d 个次（%.1f%%）在执行语句 %s%s，"
                "CPU 耗时集中在这条语句；语句 %s") % (
-        len(series), len(on_cpu), "（另有 %d 个次是拼常量的那一拨，已单列，不计入）" % skipped if skipped else "",
+        len(series), len(on_cpu), "（另有 %d 个次%s，不计入）" % (skipped, skipped_label) if skipped else "",
         hits, share, sid, "（%s）" % who if who else "", _brief(row.get("query_sample")))
     apps = tuple(dict.fromkeys(str(row.get(k)) for k in ("app_name", "usename") if str(row.get(k) or "").strip()))
     return ({"source": SESSION_SOURCE, "category": "sql", "metric": SESSION_METRIC, "value": share,

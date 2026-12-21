@@ -9,6 +9,7 @@ if __name__ == "__main__":  # 内部模块,不单独运行:说明该用哪个入
     import notentry
     raise SystemExit(notentry.refuse(__file__))
 
+import bindcontrast
 import render
 import samplevals
 import sqlidfind
@@ -117,7 +118,12 @@ def _substitution_banner(sub) -> str:
 
 def runtime_section(tr) -> str:
     """运行态计划紧跟估算计划:两者不一致时以运行态为准,这是 gs_get_explain 存在的全部意义。
-    getattr:别的测试用 SimpleNamespace 造 TuneResult 的替身,没有这三个字段也不能炸。"""
+    带绑定参数占位的计划与估算计划连接方式不同时,后面接一段通用计划与按取值规划之差的说明(bindcontrast.py,v1.7.3 rc8)。"""
+    return _runtime_plan(tr) + bindcontrast.markdown(tr)
+
+
+def _runtime_plan(tr) -> str:
+    """getattr:别的测试用 SimpleNamespace 造 TuneResult 的替身,没有这三个字段也不能炸。"""
     plan = getattr(tr, "runtime_plan", "")
     note = getattr(tr, "runtime_note", "")
     if plan and sqlinflight.foreign(tr):

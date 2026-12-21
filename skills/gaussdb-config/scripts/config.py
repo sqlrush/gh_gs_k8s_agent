@@ -69,11 +69,14 @@ def _self_affected(st) -> list:
     return sorted(n for n, s in st.items() if s.source.strip().lower() in ("database", "user", "database user"))
 
 
-def _json(findings, overrides, note: str, found) -> str:
+def _json(findings, overrides, note: str, found, shown=()) -> str:
+    """shown:`--show` 点名参数的现值(render.shown_items);没点名时不出这个键(只增,原有键不变)。"""
     payload = json.loads(findings_to_json(findings, skill=SKILL))
     payload["db_role_overrides"] = ({"unavailable": note} if note else
                                     {"items": role_settings.to_dicts(overrides),
                                      "limit": role_settings.SESSION_LIMIT})
+    if shown:
+        payload["shown"] = list(shown)
     return stale.json_with(json.dumps(payload, ensure_ascii=False, indent=2), found)
 
 
@@ -107,10 +110,10 @@ def main(argv: Optional[list] = None) -> int:
     stale.record(runner, args.conn)
     try:
         conn_name = common.config.resolved_name(args.conn)
-        if args.format == "json":
-            print(_json(findings, overrides, overrides_note, runner.found))
+        wanted = [x.strip() for x in args.show.split(",") if x.strip()]
+        if args.format == "json":   # --show 点名的现值也进 json(diagnose.py record 据此把参数现值记进台账)
+            print(_json(findings, overrides, overrides_note, runner.found, render.shown_items(st, wanted)))
         else:
-            wanted = [x.strip() for x in args.show.split(",") if x.strip()]
             text = render.report(st, findings, wanted, overrides=overrides,
                                  overrides_note=overrides_note, self_affected=_self_affected(st))
             print(stale.prepend(text, runner.found, "参数体检"), end="")

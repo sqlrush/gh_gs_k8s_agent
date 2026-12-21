@@ -9,7 +9,7 @@ import pathlib
 import re
 from typing import Optional
 
-from .. import io_util, session
+from .. import config, io_util, session
 from ..config import Connection, state_dir
 from .parsers import answer_environment
 from .schema import SCHEMA_VERSION, EnvFingerprint, EnvProfile
@@ -48,8 +48,19 @@ def public_environment(summary: str, instance_key: str, question: str) -> dict:
         history = {}
     previous = history.get(target) if isinstance(history, dict) else None
     environment = answer_environment(summary, instance_key, question,
-                                     previous_names=previous if isinstance(previous, list) else ())
+                                     previous_names=previous if isinstance(previous, list) else (),
+                                     registered_names=registered_names(instance_key))
     return {**environment, "target": target} if environment else {}
+
+
+def registered_names(instance_key: str) -> tuple:
+    """部署时登记的、指向这个实例 IP 的别名(api 模式的 instance_aliases);读不到配置或没有登记时为空。"""
+    address = instance_key.rpartition("__")[0]
+    try:
+        aliases = config.instance_aliases()
+    except (config.ConfigError, OSError, ValueError):
+        return ()
+    return tuple(dict.fromkeys(a.name for a in aliases if address and a.ip == address))
 
 
 def profile_path(instance_key: str) -> pathlib.Path:

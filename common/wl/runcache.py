@@ -52,9 +52,37 @@ def save(session: str, entry_id: str, entry_name: str, values: Mapping[str, str]
     path = _path(session, entry_id, entry_name, values)
     try:
         io_util.atomic_write_0600(path, json.dumps({"at": now, "fetched_at": fetched_at, "entry_id": entry_id,
+                                                    "values": {str(k): str(v) for k, v in values.items()},
                                                     "rows": rows}, ensure_ascii=False))
         for old in path.parent.glob("*.json"):
             if now - old.stat().st_mtime > STALE_SECONDS:
                 old.unlink()
     except OSError:
         pass
+
+
+def runs(session: str, now: Optional[float] = None) -> Tuple[Tuple[str, Dict[str, str]], ...]:
+    """本会话一天内成功取过数的 (条目编号, 参数),按缓存文件认;读不了的跳过,早先没记参数的文件参数为空。
+    v1.7.3 rc9:申请前查「覆盖同一对象的登记条目执行过没有」用(propose_ext.executed_same)。"""
+    now = time.time() if now is None else now
+    folder = state_dir() / SUBDIR
+    prefix = "%s-" % _SAFE.sub("_", session or "nosession")[:40]
+    found: List[Tuple[str, Dict[str, str]]] = []
+    try:
+        paths = sorted(folder.glob(prefix + "*.json"))
+    except OSError:
+        return ()
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(data, dict) and now - float(data.get("at") or 0) < STALE_SECONDS and data.get("entry_id"):
+            values = data.get("values") if isinstance(data.get("values"), dict) else {}
+            found.append((str(data["entry_id"]), {str(k): str(v) for k, v in values.items()}))
+    return tuple(found)
+
+
+def entries_run(session: str, now: Optional[float] = None) -> Tuple[str, ...]:
+    """本会话一天内取过数的条目编号(按缓存文件认;读不了的跳过)。v1.7.3 rc7,申请前查「登记条目执行过没有」用。"""
+    return tuple(dict.fromkeys(entry for entry, _values in runs(session, now)))

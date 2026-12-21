@@ -6,7 +6,8 @@
   · 词法打分是 BM25(信号 token 加权),归一到 0..1,与 SQLite 索引同一套算式(bm25.py),
     query.py 的绝对/相对门槛照常生效;
   · 图用 indexer.build_graph 组出的节点与边(案例自带的 involves/references + graph/*.yaml 三元组),
-    路径推理与 GraphStore.paths 的 Cypher 逐条对应:只走 accepted、confidence ≥ min 且在有效期内的边。
+    路径推理与 GraphStore.paths 的 Cypher 逐条对应:只走 accepted、confidence ≥ min 且在有效期内的边;
+    走到已知缺陷的链(根因 -identified_as-> 缺陷)与 GraphStore.defect_paths 逐条对应。
 没有向量:capabilities().vector=False,向量检索恒空,状态行会写「向量:未启用(文件模式)」。
 对外只暴露 SqliteStore / GraphStore 在检索侧用到的那一小截接口,KbSession 不感知差别。
 """
@@ -57,14 +58,7 @@ def _edge_valid(e: sg.EdgeRow, today: str, min_confidence: float) -> bool:
             and (not e.valid_from or e.valid_from <= today))
 
 
-def chain_cases(c1: Sequence[str], c2: Sequence[str]) -> List[str]:
-    """「N 案例支持」:同一个案例自己的 现象→根因 与 根因→处置 都在,才算支持这条链(两边案例取交集)。
-    同一根因下几种处置,各自只算自己那几单——并集会让每种处置都显示「全部案例支持」(2026-11-02 实测:
-    参数调 100 / 改 50 / 换参数三单,三条路径都写「3 案例支持」)。交集为空(手写的边没有案例、
-    跨案例拼出的链)时退回并集,保持原样。"""
-    first = set(c1)
-    both = [c for c in c2 if c in first]
-    return both or list(dict.fromkeys(list(c1) + list(c2)))
+chain_cases = sg.chain_cases          # 「N 案例支持」的口径,两种图模式共用(定义在 store_graph)
 
 
 class FileGraph:
@@ -126,6 +120,44 @@ class FileGraph:
                            action_id=v["a"].id, action=v["a"].name, cases=tuple(v["cases"]),
                            sources=tuple(v["s1"] + v["s2"]), min_confidence=float(v["minc"]))
                 for _k, v in ranked[:int(limit)]]
+
+    def _hops(self, src: str, rel: str, kind: str, today: str, min_confidence: float):
+        """src 出发、rel 关系、指向 kind 节点的生效边:[(边, 终点节点)]。"""
+        out = []
+        for e in self._by_src.get(src, ()):
+            n = self._nodes.get(e.dst)
+            if e.rel == rel and n is not None and n.kind == kind and _edge_valid(e, today, min_confidence):
+                out.append((e, n))
+        return out
+
+    def defect_paths(self, symptom_ids: Sequence[str], today: str, min_confidence: float = 1.0,
+                     limit: int = 20) -> List[sg.DefectPathHit]:
+        """现象 → 根因 → 已知缺陷(+ 规避处置),与 GraphStore.defect_paths 同一口径、同一组装(sg.compose_defect_paths)。"""
+        agg: Dict[Tuple[str, str, str], dict] = {}
+        for sid in symptom_ids:
+            s = self._nodes.get(sid)
+            if s is None or s.kind != "symptom":
+                continue
+            for e1, r in self._hops(sid, "caused_by", "rootcause", today, min_confidence):
+                for e2, d in self._hops(r.id, sg.IDENTIFIED_AS, sg.DEFECT, today, min_confidence):
+                    cur = agg.get((s.id, r.id, d.id)) or {"sid": s.id, "sname": s.name, "rid": r.id, "rname": r.name,
+                                                          "did": d.id, "dname": d.name, "c1": [], "c2": [],
+                                                          "sources": [], "minc": 1.0}
+                    agg[(s.id, r.id, d.id)] = {
+                        **cur, "c1": list(dict.fromkeys(cur["c1"] + ([e1.case_id] if e1.case_id else []))),
+                        "c2": list(dict.fromkeys(cur["c2"] + ([e2.case_id] if e2.case_id else []))),
+                        "sources": list(dict.fromkeys(cur["sources"] + [e1.source, e2.source])),
+                        "minc": min(cur["minc"], e1.confidence, e2.confidence)}
+        actions: Dict[str, List[dict]] = {}
+        for did in sorted({k[2] for k in agg}):
+            by_action: Dict[str, dict] = {}
+            for e, a in self._hops(did, "handled_by", "action", today, min_confidence):
+                cur = by_action.get(a.id) or {"aid": a.id, "aname": a.name, "sources": [], "minc": 1.0}
+                by_action[a.id] = {**cur, "sources": list(dict.fromkeys(cur["sources"] + [e.source])),
+                                   "minc": min(cur["minc"], e.confidence)}
+            actions[did] = [by_action[k] for k in sorted(by_action)]
+        chains = [agg[k] for k in sorted(agg)]
+        return sg.compose_defect_paths(chains, actions, limit)
 
     def clauses_for(self, node_ids: Sequence[str], min_confidence: float = 1.0) -> Dict[str, List[str]]:
         """对象/GUC → 约束它的条款 id(CONSTRAINS)。"""

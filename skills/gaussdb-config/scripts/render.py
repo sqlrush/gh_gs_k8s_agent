@@ -32,6 +32,10 @@ def table(headers: List[str], rows: List[List[str]]) -> str:
 
 _BYTE_UNITS = ("B", "kB", "8kB", "16kB", "32kB", "MB", "GB")
 _TIME_UNITS = ("ms", "s", "min", "h", "d")
+# 备库回放为查询最多等多久:0 不是「不限制」而是不等,-1 不是时长而是一直等(按原样取值认)
+_STANDBY_WAIT = {"0": "0（不等，冲突时立刻取消查询）", "-1": "-1（一直等，不因冲突取消查询）"}
+_SPECIAL_TIME = {"max_standby_streaming_delay": _STANDBY_WAIT, "max_standby_archive_delay": _STANDBY_WAIT}
+NEGATIVE_TIME = "%s（负值是特殊取值，不是时长）"
 
 
 def human(s: Setting) -> str:
@@ -50,7 +54,12 @@ def human(s: Setting) -> str:
                 return "%.1f%s" % (f, u)
             f /= 1024
     if s.unit in _TIME_UNITS:
+        special = _SPECIAL_TIME.get(s.name, {}).get(s.raw.strip())
+        if special:
+            return special
         ms = float(s.num)
+        if ms < 0:
+            return NEGATIVE_TIME % s.raw.strip()
         if ms == 0:
             return "0（不限制）"
         if ms < 1000:
@@ -83,7 +92,23 @@ def _instance_value(st: Dict[str, Setting], name: str) -> str:
     shown, h = "`%s`" % (s.effective or "(空)"), human(s._replace(raw=s.effective, num=s.effective_num))
     if h == "-":
         return shown
-    return shown + (h[1:] if h.startswith("0（") else "（%s）" % h)   # 0（不限制）不再套一层括号
+    lead = "%s（" % s.effective
+    return shown + (h[len(s.effective):] if h.startswith(lead) else "（%s）" % h)   # 0（不限制）这类自带原值的不再套一层括号
+
+
+def shown_items(st: Dict[str, Setting], show: Sequence[str]) -> List[dict]:
+    """`--show` 点名参数的现值(json 输出用,与「人工核对」表同一套取值:原样值、单位、归一后、是否改过默认值、
+    生效方式);这个实例上没有的写 missing,口令类取值同样隐去。不做判定。"""
+    out = []
+    for name in show:
+        s = st.get(name)
+        if s is None:
+            out.append({"name": name, "missing": True})
+            continue
+        out.append({"name": s.name, "setting": "[已隐去]" if _redacted(s.name) else s.raw, "unit": s.unit,
+                    "human": human(s), "changed_from_default": s.changed_from_default,
+                    "apply": how_to_apply(s), "source": s.source})
+    return out
 
 
 def report(st: Dict[str, Setting], findings: list, show: List[str], *, overrides=None,

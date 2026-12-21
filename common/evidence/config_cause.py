@@ -11,6 +11,8 @@
      根因引用的实测里,受害对象要有变更之后变慢或出现该机理的读数(读数时段在区间终点 / 修改时刻之后),
      也要有变更之前同一机理的读数(受害对象或实例级,读数时段在区间起点 / 修改时刻之前结束);两边都读得出
      这一机理的量时,变更后要大于变更前。
+     统计 / 跟踪 / 采集类参数(v1.7.3 rc9,按参数名里的类别词认,不点具体参数)另要受害对象同一项单次执行读数
+     (平均耗时这类)在变更前、变更后各一段,且变更后更高(_rise_gaps):采集开销摊在每次执行上,总量说明不了。
 成立时,变更记录和变更前的读数可以不属于根因对象。纯函数,不读写文件。
 """
 from __future__ import annotations
@@ -21,7 +23,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
-from . import paramchange
+from . import paramchange, per_run
 from .ledger import EvidenceItem, EvidenceLedger
 from .paramchange import ParamChange
 
@@ -34,6 +36,13 @@ _CACHE = r"命中率|物理读|blks_read|hit\s*ratio|缓存"
 _PLAN = r"执行计划|计划|plan|全表扫描|顺序扫描|seq\s*scan|index\s*scan|索引扫描|nest\s*loop|hash\s*join"
 _COMMIT = r"提交|commit|wal|xlog|日志同步|刷盘"
 _CHECKPOINT = r"checkpoint|检查点|刷脏|脏页|bgwriter"
+# 统计 / 跟踪 / 采集类参数(v1.7.3 rc9):按参数名里以下划线分开的类别词认(track、stat(s)、statistics、instr、trace、
+# collect…、sampl…、monitor…、audit…、timing、timer),不点具体参数;default_statistics_target 是规划器的统计目标,归执行计划。
+# 采集范围扩大后,每条语句(含函数体内语句)都多一份采集,开销摊在每次执行上:实测写法认单次执行类指标
+_COLLECT_PARAMS = (r"(?!default_statistics_target$)(?:\w+_)?(?:track|stats?|statistics|instr|trace|tracing|collect\w*|"
+                   r"sampl\w*|monitor\w*|audit\w*|timing|timer)(?:_\w+)?")
+_PER_RUN_COST = r"平均耗时|平均\s*(?:CPU|执行)|单次|每次|(?<![a-z])(?:avg|mean)_|per_(?:call|exec)"
+COLLECT = (_COLLECT_PARAMS, _PER_RUN_COST, "每条语句（含函数体内语句）多出统计 / 跟踪采集开销、单次执行变慢")
 # (参数名正则, 作用机理在实测里的写法, 写给人看的机理)
 MECHANISMS: Tuple[Tuple[str, str, str], ...] = (
     (r"work_mem|maintenance_work_mem|temp_buffers", _SPILL, "排序 / 哈希放不下、写临时文件"),
@@ -42,6 +51,7 @@ MECHANISMS: Tuple[Tuple[str, str, str], ...] = (
     (r"max_connections|thread_pool_attr", _CONNECTION, "连接数上限"),
     (r"autovacuum\w*", _VACUUM, "清理跟不上、死元组堆积"),
     (r"shared_buffers|effective_cache_size", _CACHE, "缓存命中下降、物理读增多"),
+    COLLECT,
     (r"random_page_cost|seq_page_cost|cpu_\w+_cost|enable_\w+|default_statistics_target|\w+_collapse_limit|"
      r"query_dop|plan_cache_mode|cursor_tuple_fraction|geqo\w*", _PLAN, "执行计划改变"),
     (r"synchronous_commit|commit_delay|wal_buffers|wal_writer_delay|synchronous_standby_names", _COMMIT, "提交 / 日志同步变慢"),
@@ -106,6 +116,22 @@ def _before(item: EvidenceItem, change: ParamChange) -> bool:
     return bool(end) and end <= _floor(change.begin)
 
 
+# (v1.7.3 rc10)读数时段跨在变更区间上(快照间隔长时常见):前一句进素材「还差」,括注只给提交者
+# (public_gaps 按 record gaussdb / --flag 去掉);gaussdb-changes 会尽量自动收窄到相邻快照
+STRADDLE = ("%s 的读数时段和参数变更区间（%s 至 %s）重叠，分不出在变更前还是变更后（%s；重新 record gaussdb-changes "
+            "--begin-snap / --end-snap 缩到紧邻变更的两次快照，或把读数时段切到区间两侧：一段在变更开始前结束、一段在变更结束后开始）")
+
+
+def _straddles(item: EvidenceItem, change: ParamChange) -> bool:
+    """读数时段与变更区间相交:既不在变更之前、也不在变更之后。"""
+    begin, end = window(item)
+    return bool(begin and end and change.begin and change.end) and begin < _floor(change.end) and end > _floor(change.begin)
+
+
+def _clock(moment: Optional[datetime]) -> str:
+    return moment.strftime("%Y-%m-%d %H:%M") if moment else ""
+
+
 def _text(item: EvidenceItem) -> str:
     return " ".join((item.category, item.metric, item.summary, str(item.value if item.value is not None else "")))
 
@@ -143,7 +169,8 @@ def _change_gaps(root, change: ParamChange) -> List[str]:
         gaps.append("根因引用了参数 %s 的变更记录 %s，标题和机制里却没写这个参数" % (change.param, change.evidence_id))
     if str(root.primary_object or "").strip().casefold() == change.param.casefold():
         gaps.append("primary_object 写受害对象（语句号 / 表），参数名写进标题与机制，变更记录编号放进 evidence_ids")
-    if mechanism_of(change.param) is None:
+    if mechanism_of(change.param) is None:     # 前一句可进素材「还差」,后一句只给提交者(public_gaps 去掉,v1.7.3 rc9)
+        gaps.append("参数 %s 的这次变更怎样影响到 %s，还没有能核对的读数" % (change.param, root.primary_object or "受害对象"))
         gaps.append("参数 %s 没有登记可核对的作用机理，不能当跨对象根因" % change.param)
     return gaps
 
@@ -155,16 +182,32 @@ def _timing_gaps(change: ParamChange, victims: Sequence[EvidenceItem], others: S
     seen = [it for it in victims if re.search(pattern, _text(it), re.I) and not _before(it, change)]
     before = [it for it in (*victims, *others) if _before(it, change) and re.search(pattern, _text(it), re.I)
               and (it in victims or _instance_level(it))]
+    straddle = sorted({it.id for it in victims if re.search(pattern, _text(it), re.I) and _straddles(it, change)},
+                      key=lambda eid: (len(eid), eid))         # 编号按 E2、E10 的顺序,输出稳定
     gaps = []
-    if not after:
+    if straddle and not (after and before):     # 先后定不了是因为读数时段跨在变更区间上:单独写出,不再报缺前缺后(rc10)
+        gaps.append(STRADDLE % (primary or "受害对象", _clock(change.begin), _clock(change.end), "、".join(straddle)))
+    if not after and not straddle:
         gaps.append("缺 %s 在变更之后变慢或出现该机理的实测（读数时段要在变更时刻之后；快照差异是在后一次快照之后）"
                     % (primary or "受害对象"))
     if not seen:
         gaps.append("缺机理证据：%s 的实测里没有「%s」的读数" % (primary or "受害对象", label))
-    if not before:
+    if not before and not straddle:
         gaps.append("缺变更之前同一机理的实测（%s 或实例级、在变更开始之前的读数，放进 time_match_ids）" % (primary or "受害对象"))
     gaps.extend(_degraded_gap(after or seen, before, pattern))
     return gaps, [it.id for it in before]
+
+
+def _rise_gaps(change: ParamChange, victims: Sequence[EvidenceItem], primary: str) -> List[str]:
+    """采集类参数:受害对象同一项单次执行读数(同一指标、同一对象),变更前一段、变更后一段,变更后更高;没有这样一对就是缺口。"""
+    runs = [it for it in victims if per_run.is_per_run(it) and per_run.number(it) is not None]
+    for late in (it for it in runs if _after(it, change)):
+        for early in (it for it in runs if _before(it, change)):
+            if (early.metric, tuple(early.objects)) == (late.metric, tuple(late.objects)) \
+                    and per_run.number(late) > per_run.number(early):
+                return []
+    return ["缺 %s 在变更前后同一项单次执行读数的对比（变更前那段在变更开始前结束、变更后那段在变更之后，且变更后更高）"
+            % (primary or "受害对象")]
 
 
 def _degraded_gap(after: Sequence[EvidenceItem], before: Sequence[EvidenceItem], pattern: str) -> List[str]:
@@ -200,6 +243,8 @@ def link(root, ledger: EvidenceLedger) -> Link:
             timing, before = _timing_gaps(change, victims, others, found[0], found[1], root.primary_object)
             gaps.extend(timing)
             context.extend(before)
+            if found == COLLECT[1:]:         # 采集类参数:单次执行读数在变更后上升,缺这一对不放行
+                gaps.extend(_rise_gaps(change, victims, root.primary_object))
         candidate = Link(changes, tuple(dict.fromkeys(gaps)),
                          frozenset({it.id for it in records} | set(context)), found[1] if found else "", change)
         if candidate.ok:

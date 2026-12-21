@@ -29,6 +29,10 @@ SUMMARY_SOFT_LIMIT = 300          # 字;L1 里只显示摘要,太长就失去「
 VERIFY_STATES = ("已验证", "未验证", "已过时")
 VENDOR_STATES = ("已确认", "待确认")
 VALUE_KINDS = ("累计值", "差值", "瞬时值")
+# 已知缺陷进图谱(根因 -identified_as-> defect:KD-NNNN):这几节是「现场读数满足鉴别条件」的原文依据,
+# 规避办法给路径上的规避措施(图上没连 defect -handled_by-> action 时)。见 defect_path.py。
+DEFECT_CRITERIA_SECTIONS = ("鉴别条件", "现象", "复现条件", "判断边界")
+DEFECT_WORKAROUND_SECTION = "规避办法"
 PRODUCT_FAMILIES = ("GaussDB 集中式", "GaussDB 分布式", "openGauss", "PostgreSQL", "通用")
 
 

@@ -8,6 +8,8 @@
     与已结束执行的单次平均比,写明「还没结束,不在上面的统计里」;
   - 运行态计划与最近一次记下的历史计划按节点结构比(只比节点:连接方式、各表的访问路径与索引,
     不比估算数字),写明相同还是不同,不同时把两边的节点并列出来。
+  - (v1.7.3 rc8)相同、而拿来比的那份正是最近一次计划变化之后的计划时,写明变化所在小时与变化前的节点:
+    此刻这一次只是仍走变化后的计划,不能据此说「慢不在计划形状上」,要和变化前的那份比。
 
 **不新增任何调用。** query_start 是取运行态计划时找活跃会话(explain.active_pid)一并取回的(tuneruntime.py);
 数据库此刻只按登录建档时记下的库钟点偏移推算,档案里没有偏移时不去查库,只说「已运行多久算不出」;
@@ -43,6 +45,11 @@ class Inflight:
     before_nodes: Tuple[str, ...] = ()
     now_nodes: Tuple[str, ...] = ()
     foreign: bool = False            # 运行态计划扫的表与这条语句对不上(取计划时会话已在执行下一条):不比
+    # 拿来比的那份就是最近一次计划变化之后的计划时(v1.7.3 rc8):变化所在小时、变化前那份记于哪一小时、变化前的节点。
+    # 此刻这一次与它相同只说明还走变化后的计划,不能据此说慢不在计划形状上 —— 要和变化前的比
+    changed_hour: str = ""
+    prior_hour: str = ""
+    prior_nodes: Tuple[str, ...] = ()
 
     @property
     def ratio(self) -> Optional[float]:
@@ -98,6 +105,11 @@ def _latest_plan(trend) -> Tuple[str, str]:
     return hour, last.plan
 
 
+def latest_plan(trend) -> Tuple[str, str]:
+    """(最近一次记下执行的小时, 那时的计划);bindcontrast 在取不到运行态计划时拿它对照。"""
+    return _latest_plan(trend)
+
+
 def build(trend, pid: int, query_start: str, now_text: str, runtime_plan: str) -> Inflight:
     stats = getattr(trend, "stats", None)
     inf = Inflight(pid=pid, query_start=str(query_start or "").strip()[:19],
@@ -114,7 +126,16 @@ def build(trend, pid: int, query_start: str, now_text: str, runtime_plan: str) -
     before_t, now_t = tables(before_nodes), tables(now_nodes)
     if before_t and now_t and before_t != now_t:
         return replace(inf, foreign=True)
-    return replace(inf, same_plan=_key(before_nodes) == _key(now_nodes))
+    return _after_change(replace(inf, same_plan=_key(before_nodes) == _key(now_nodes)), trend)
+
+
+def _after_change(inf: Inflight, trend) -> Inflight:
+    """此刻与拿来比的那份相同、那份又是最近一次计划变化之后的计划时,记下变化所在小时与变化前的节点;否则原样。"""
+    changes = tuple(getattr(trend, "changes", ()) or ())
+    if not inf.same_plan or not changes or _key(nodes(changes[-1].after_plan)) != _key(inf.before_nodes):
+        return inf
+    last = changes[-1]
+    return replace(inf, changed_hour=last.hour, prior_hour=last.before_hour, prior_nodes=nodes(last.before_plan))
 
 
 def attach(tr, instance=None):
@@ -173,6 +194,10 @@ def plan_line(inf: Optional[Inflight]) -> str:
     if inf is None or inf.same_plan is None:
         return ""
     head = "- **此刻在跑的这一次(pid=%d,运行态计划)与 %s 记下的计划" % (inf.pid, inf.plan_hour)
+    if inf.same_plan and inf.changed_hour:
+        return head + ("节点结构相同**(连接方式与各表的访问路径一致):这份就是 %s 计划变化之后的计划,变化前(%s)记下的是 %s。"
+                       "此刻这一次仍走变化后的计划,要和变化前的计划比,不能据此说慢不在计划形状上。\n"
+                       % (inf.changed_hour, inf.prior_hour, _nodes_text(inf.prior_nodes)))
     if inf.same_plan:
         slow = not _too_early(inf) and inf.ratio is not None and inf.ratio >= SLOW_RATIO
         return head + "节点结构相同**(连接方式与各表的访问路径一致)%s。\n" % (
@@ -193,6 +218,9 @@ def ledger_sentence(trend) -> str:
     if inf.same_plan is not None:
         text += ";运行态计划与 %s 记下的计划节点结构%s" % (inf.plan_hour, "相同" if inf.same_plan else "不同(记下的是 %s,此刻是 %s)" % (
             " / ".join(inf.before_nodes[:NODES_MAX]), " / ".join(inf.now_nodes[:NODES_MAX])))
+        if inf.same_plan and inf.changed_hour:
+            text += "(那份是 %s 计划变化之后的计划,变化前 %s 记下的是 %s)" % (
+                inf.changed_hour, inf.prior_hour, " / ".join(inf.prior_nodes[:NODES_MAX]))
     return text
 
 
@@ -201,5 +229,5 @@ def foreign(tr) -> bool:
     return bool(getattr(getattr(getattr(tr, "trend", None), "inflight", None), "foreign", False))
 
 
-__all__ = ["Inflight", "SLOW_RATIO", "attach", "build", "foreign", "ledger_sentence", "nodes", "plan_line", "tables",
-           "trend_line"]
+__all__ = ["Inflight", "SLOW_RATIO", "attach", "build", "foreign", "latest_plan", "ledger_sentence", "nodes", "plan_line",
+           "tables", "trend_line"]

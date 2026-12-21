@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from ..reentry_guard import DATA_SAFETY, STOP_PAUSE, STOP_PICK
+from . import lock_hot
 
 TITLE = "同一过程（同一语句、同一入参）被重复拉起，两份轮流相互等锁"
 BASIS = "锁链上持锁方与等待方执行的是同一条语句、同一组入参。"
@@ -34,6 +35,8 @@ def holder_statement(item: Any) -> str:
 def duplicate_statement(item: Any) -> str:
     """持锁方与它挡住的某个等待方在跑同一条语句时,返回这条语句;否则空串。"""
     if getattr(item, "source", "") != "triage.lock_chain" or getattr(item, "metric", "") != "root_waiters":
+        return ""
+    if lock_hot.rotating(item):   # 一长队会话排在很短的事务后面:是热点排队,不是两份互等(v1.7.3)
         return ""
     holder = holder_statement(item)
     if not _norm(holder):

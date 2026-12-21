@@ -100,7 +100,8 @@ def running_note(table: Mapping, blocked: bool = False, blocker_age_s: Optional[
     head = "这张表此刻正被 autovacuum 清理（已运行 %.0f 秒）" % as_float(secs)
     if blocked and _blocked_since_last(table, blocker_age_s):
         return (head + "，但回收阻塞源比它上次清理还老 —— 上次清理以来的死元组基本都在阻塞源之后，这一轮回收不了，"
-                "跑完死元组也降不下来（一轮接一轮空跑）；先处理阻塞源，另起手工 VACUUM 同样回收不了。")
+                "跑完死元组也降不下来（一轮接一轮空跑）；先处理阻塞源，它还在时另起手工 VACUUM 同样回收不了；"
+                "它结束后这一轮也清不掉（能回收到哪儿在这一轮开始时就定下了），要等下一轮清理才见效。")   # (v1.7.2 rc9)
     if blocked:
         return (head + "，回收阻塞源才持续约 %.0f 秒：这一轮能回收它开始之前产生的死元组，它开始以来这一段回收不了 —— "
                 "死元组会回落一部分；不要另起手工 VACUUM，阻塞源结束后下一轮再清干净。" % as_float(blocker_age_s))

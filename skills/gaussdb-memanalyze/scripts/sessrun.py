@@ -6,7 +6,8 @@
   · 对内存最高的几个 active 会话,按 pid 取 query_start(白名单已有的 explain.session_by_pid,经 common.kernel_funcs),
     与数据库此刻的钟点(common.windata.clock)相减得已运行时长 —— 不用本机时钟;不新增、不修改白名单 SQL。
     线程池下 pid 会被复用:取回的语句和 pg_stat_activity 里这个会话的语句对不上时不给时长,不猜。
-  · 会话 active 且此刻内存过阈值时给两句:下一步用 gaussdb-explain 的 --pid 看它此刻的执行计划;
+  · 会话 active 且此刻内存过阈值时给两句:下一步用 gaussdb-explain 的 --pid 看它此刻的执行计划(语句是过程调用时改为
+    用 gaussdb-procinfo 取过程体);
     要立即释放内存时,由 DBA 人工取消这条语句(带 pid 与 sessionid,两个号同时对上),只读语句取消不改数据,
     取消后仍不退出再断开会话。按红线不写语句,只写要做的事和参数;本工具只读,不执行这些操作。
 """
@@ -20,7 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, Mapping, Optional
 
-from common import access, kernel_funcs, windata
+from common import access, jobstop, kernel_funcs, windata
 
 LOOKUPS = 5                 # 最多查几个 active 会话的语句开始时刻(每个一次调用)
 CANCEL_GRACE = "1 分钟"     # 取消后等多久仍不退出才断开会话
@@ -130,10 +131,19 @@ PLAN_PENDING = ("为什么走这个算子、哪一侧建了哈希表、行数估
                 "没看到运行态计划之前只写「待看运行态计划确认」，不写成已确认的原因。")
 
 
+# 会话语句是过程调用(CALL / EXEC / SELECT 模式.过程(…))时,内存落在过程体里(SPI 上下文),CALL 本身没有执行计划:
+# 下一步改成取过程体(v1.7.3 rc6:原来一律指向 explain --pid,模型照做后取不到计划,也没去看过程体)。
+PROC_STEP = ("下一步：这个会话执行的是过程调用，CALL 本身没有执行计划，内存落在过程体里；用 gaussdb-procinfo %s 取过程体，"
+             "看循环、循环里的异常处理分支（捕获后不抛出、接着循环）与集合 / 大对象在循环中的累积。")
+
+
 def next_step(info: Mapping) -> str:
     pid = str(info.get("pid") or "")
     if not pid or not is_active(info):
         return ""
+    proc = jobstop.called_proc(info.get("query"))
+    if proc:
+        return PROC_STEP % proc
     return ("下一步：用 gaussdb-explain 的 --pid %s 看它此刻的执行计划，确认内存落在哪个算子上。" % pid) + PLAN_PENDING
 
 
@@ -147,6 +157,10 @@ def disposal(info: Mapping) -> str:
     owner = " %s 的负责人" % info["application_name"] if info.get("application_name") else "应用负责人"
     effect = ("该语句只读，取消不改数据，只是这次执行的结果作废" if read_only(info.get("query"))
               else "取消后该语句已做的修改随之撤销，先确认业务能接受")
+    if jobstop.is_job_session(info.get("application_name")):   # 定时作业:先停作业、再取消,两步都要做(v1.7.3)
+        return ("%s；%s；取消后 %s内会话仍未退出，再由 DBA 人工断开该会话。%s本工具只读，不执行这些操作。"
+                % (jobstop.steps_text(ids, info.get("query"), info.get("job_id")), effect, CANCEL_GRACE,
+                   jobstop.VERIFY))
     return ("需要立即释放内存时，请%s确认这次执行可以中断后，由 DBA 人工取消该会话正在执行的语句（%s）："
             "%s；取消后 %s内会话仍未退出，再由 DBA 人工断开该会话。本工具只读，不执行这些操作。"
             % (owner, ids, effect, CANCEL_GRACE))

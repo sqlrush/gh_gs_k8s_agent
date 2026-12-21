@@ -8,8 +8,8 @@ from difflib import SequenceMatcher
 
 from .. import guc_policy
 from ..kb.text import normalize
-from . import (action_policy, config_cause, grounding, health_disposal, kb_policy, lock_scope, paramchange,
-               platform_action, relayed_facts)
+from . import (action_policy, config_cause, grounding, health_disposal, index_rebuild, kb_policy, lock_scope,
+               paramchange, platform_action, relayed_facts, root_wording)
 from .schema import FollowupItem
 from ..triage.candidates import candidate_causes
 
@@ -73,7 +73,8 @@ class Material:
         if (potential or config_cause.link(rc, self.ledger).ok) and self.hypothesis(rc.title, rows):   # 参数变更因果已核实
             title = rc.title
         else:
-            title = self.fact(path + ".title", rc.title, rows, (candidate.get("title", ""),))
+            title = root_wording.whole(self, path + ".title", rc.title, rows, (candidate.get("title", ""),),
+                                       relaxed=not potential)       # 确证根因不必逐字:数字对象出自实测、没说反(rc10)
         points = tuple(s for i, v in enumerate(rc.evidence_points)
                        if (s := self.fact(f"{path}.evidence_points[{i}]", v, rows, self.environment)))
         ids = list(rc.evidence_ids)
@@ -83,11 +84,12 @@ class Material:
         if obj != candidate.get("primary_object") and not grounding.supports_action_target(obj, rows):
             obj = self.change(path + ".primary_object", obj, "", "所引记录未证实完整的对象名称", rows)
         return replace(rc, title=title, primary_object=obj, evidence_ids=tuple(ids), evidence_points=points,
-                       app_view=self.fact(path + ".app_view", rc.app_view, rows),
+                       app_view=root_wording.whole(self, path + ".app_view", rc.app_view, rows, relaxed=not potential),
                        # 判断模板把候选标题原样填作机制:脚本据实测拟的标题,不算未证实的表述
-                       db_mechanism=self.fact(path + ".db_mechanism", rc.db_mechanism, rows, (candidate.get("title", ""),)),
-                       impact=self.fact(path + ".impact", rc.impact, rows),
-                       mechanism=self.fact(path + ".mechanism", rc.mechanism, rows))
+                       db_mechanism=root_wording.clauses(self, path + ".db_mechanism", rc.db_mechanism, rows,
+                                                         (candidate.get("title", ""),), relaxed=not potential),
+                       impact=root_wording.clauses(self, path + ".impact", rc.impact, rows, relaxed=not potential),
+                       mechanism=root_wording.clauses(self, path + ".mechanism", rc.mechanism, rows, relaxed=not potential))
 
     def followup(self, field, value, rows, sources=()):
         if not value or _verbatim(value, rows, sources):
@@ -193,17 +195,25 @@ def _source_strings(source):
     return (source,) if isinstance(source, str) else tuple(source)
 
 
+# 千分位逗号(v1.7.3 rc9):「51,076」与「51076」是同一个数,逐字比对前两边都去掉;小数点不动
+_GROUPING = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+
+
+def _plain_numbers(text):
+    return _GROUPING.sub("", text)
+
+
 def _verbatim(value, rows, context=()):
     if not value or not grounding.supports_lock_claim(value, rows):
         return False
-    text = normalize(value).strip(" 。；;")
+    text = _plain_numbers(normalize(value).strip(" 。；;"))
     if not text:
         return False
     if grounding.sampled_wait_clause(text, rows):
         return True
     boundary = re.compile(r"(?<![a-z0-9_$])" + re.escape(text) + r"(?![a-z0-9_$])", re.I)
     for source in (*_source_strings(context), *(grounding.item_text(r) for r in rows)):
-        normalized = normalize(source)
+        normalized = _plain_numbers(normalize(source))
         for match in boundary.finditer(normalized):
             prefix = re.split(r"[。；;，,\n]", normalized[:match.start()])[-1]
             if not re.search(r"(?:不|无|没|未|不得|禁止|不能|无法|缺乏|需要|尚待|除非|如果)[^，。；;]{0,12}$", prefix):
@@ -555,12 +565,17 @@ def _kept_sentences(text, rows, sources, granted, action_item):
     # SET 的列赋值列表可含英文逗号。按中文建议分句时保留原 SQL 的后续列。
     parts = re.finditer(r"(?:[^，,。；;\n()（）]|,(?=\s*[a-z_][a-z0-9_$]*\s*=)|[(（][^()（）]*[)）])+[，,。；;\n]*",
                         text, re.I)
-    kept = []
+    kept, rebuilt = [], False
     index_specs = tuple(_selected_index_specs(action_item, rows))
-    for match in parts:
-        clause = match.group()
+    clauses = [match.group() for match in parts]
+    for n, clause in enumerate(clauses):
         value = clause.rstrip("，,。；;\n").strip()
         if not value:
+            continue
+        # 重建所引读数里的索引:执行人、时间与审批限定语不改变动作,按原句保留(v1.7.3)
+        if index_rebuild.rebuild_clause(value, rows) or index_rebuild.leads_rebuild(value, clauses[n + 1:], rows):
+            kept.append(clause)
+            rebuilt = True
             continue
         # UPDATE 后立即提交是业务边界选择。不能把它的目的“缩短事务”摘出当作另一项处置。
         if _unverified_commit_boundary(value, rows):
@@ -594,7 +609,7 @@ def _kept_sentences(text, rows, sources, granted, action_item):
     selected = "".join(kept).strip()
     if not selected or index_specs and not any(spec.group() in selected for spec in index_specs):
         return ""
-    if not (_selected_step(_METHOD.pattern, selected) or _selected_step(_READ.pattern, selected)
+    if not (rebuilt or _selected_step(_METHOD.pattern, selected) or _selected_step(_READ.pattern, selected)
             or _typed_action_clause(selected.rstrip("。"), action_item, rows, index_specs)):
         return ""
     if text.strip() == selected:
@@ -734,6 +749,16 @@ def _submitted_targets(m, targets, rows):
     return tuple(kept)
 
 
+def _defect_verdict(m, judgment):
+    """已知缺陷归因(v1.7.3):证据门已核对过,写作只用规范的点名句(确认 / 疑似带下一步);没有归因的不进素材。"""
+    from . import defect_claim
+    if not judgment.kb_adoption.defect_verdict:
+        return ""
+    # 有归因:同一条补成规范写法(带名称、疑似带下一步),不算舍弃提交原文;没有归因(「不是 KD-xxx」「未命中已知缺陷」):
+    # 不写进素材,也不列进禁提——命中缺陷而不归因时素材里不出缺陷的话
+    return defect_claim.canonical(judgment, m.ledger, m.catalog, m.env_version)
+
+
 def normalize_material(judgment, ledger, catalog=None, *, env_version="", today=""):
     m = Material(ledger, catalog, env_version, today)
     context = " ".join((judgment.data_interpretation, judgment.mechanism_notes,
@@ -754,7 +779,7 @@ def normalize_material(judgment, ledger, catalog=None, *, env_version="", today=
     sources = kb_policy.action_sources(None, kb, ledger, catalog, env_version, today)
     kb = replace(kb, precedent_note=m.fact("kb_adoption.precedent_note", kb.precedent_note, rows, sources),
                  not_adopted_reason=m.fact("kb_adoption.not_adopted_reason", kb.not_adopted_reason, reason_rows),
-                 defect_verdict=m.fact("kb_adoption.defect_verdict", kb.defect_verdict, rows, sources))
+                 defect_verdict=_defect_verdict(m, judgment))
     actions = tuple(a for n, act in enumerate(judgment.actions) if (a := m.action(act, n, roots, judgment)))
     changes = dict(root_causes=roots, root_cause=roots[0] if len(roots) == 1 else None,
                    investigation_trace=_trace_coverage(m, judgment.investigation_trace),

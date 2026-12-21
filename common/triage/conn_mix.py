@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..env_profile import apps as app_conns
 from ..grmp.safe_call import safe_run
-from . import nextrec
+from . import autonomous, lock_hot, nextrec
 
 SCRIPT = app_conns.SCRIPT
 MIX_SOURCE = "triage.conn_mix"
@@ -52,6 +52,10 @@ LEAK_IDLE_SHARE = 0.95
 LEAK_OLDEST_S = 3600
 LEAK_IDLE_S = 3600
 TOP_APPS = 4
+# 行里有 usename 时摘要与 objects 带上数据库账号(v1.7.2 rc9):回答能点名账号,不只写应用名。每个应用最多列这么多个,
+# 连接多的在前。连接构成那条是实例口径的背景、不挂对象(连接上限用满的实例合计由它充当,挂了对象就成了某个账号的读数),
+# 账号只写进摘要;空闲连接大户那条 objects 首项仍是应用名,账号排在后面
+ACCOUNTS_SHOWN = 3
 # 逼近上限:客户端连接数 / max_connections 达到这个百分比。不新造阈值:与登录摘要的活跃连接提示同一常量,
 # 也等于健康检查 CONN_HIGH 的关注档(gaussdb-health thresholds.conn_pct_notice,单测核对三处相等)
 NEAR_LIMIT_PCT = app_conns.BUSY_NEAR_LIMIT_PCT
@@ -140,8 +144,29 @@ def _idle_text(g: Mapping[str, Any]) -> str:
     return "、".join(parts)
 
 
-def _mix_fact(groups: Sequence[Mapping[str, Any]], total: int, fetched: int, max_connections: Any) -> Dict[str, Any]:
-    """连接构成一条(背景,不挂对象):客户端连接数、使用率、按状态、按应用。"""
+def accounts_by_app(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Tuple[str, ...]]:
+    """每个应用连接所用的数据库账号(连接多的在前,最多 ACCOUNTS_SHOWN 个;不含内核后台线程,行里没有 usename 的不算)。"""
+    counts: Dict[str, Dict[str, int]] = {}
+    for a in app_conns.parse_app_rows(rows):
+        user = a["usename"].strip()
+        if user and not app_conns.is_kernel_thread(a):
+            mine = counts.get(a["app_name"], {})
+            counts = {**counts, a["app_name"]: {**mine, user: mine.get(user, 0) + a["conn_cnt"]}}
+    return {app: tuple(u for u, _n in sorted(users.items(), key=lambda kv: (-kv[1], kv[0]))[:ACCOUNTS_SHOWN])
+            for app, users in counts.items()}
+
+
+def _account_text(users: Sequence[str]) -> str:
+    return "数据库账号 " + "、".join(users) if users else ""
+
+
+def _app_line(g: Mapping[str, Any], users: Sequence[str]) -> str:
+    return app_conns.app_text(g) + ("，" + _account_text(users) if users else "")
+
+
+def _mix_fact(groups: Sequence[Mapping[str, Any]], total: int, fetched: int, max_connections: Any,
+              accounts: Optional[Mapping[str, Sequence[str]]] = None) -> Dict[str, Any]:
+    """连接构成一条(背景,不挂对象):客户端连接数、使用率、按状态、按应用(行里有账号时带上账号)。"""
     states = _total_states(groups)
     usage = usage_text(total, max_connections)
     rest = groups[TOP_APPS:]
@@ -149,7 +174,7 @@ def _mix_fact(groups: Sequence[Mapping[str, Any]], total: int, fetched: int, max
     short = "（取回的分组达到上限 %d 组，合计可能偏少）" % app_conns.ROW_LIMIT if fetched >= app_conns.ROW_LIMIT else ""
     summary = "此刻客户端连接共 %d 个（不含内核后台线程）%s%s，按状态：%s；按应用：%s%s" % (
         total, "，" + usage if usage else "", short, _states_text(states),
-        "；".join(app_conns.app_text(g) for g in groups[:TOP_APPS]), more)
+        "；".join(_app_line(g, (accounts or {}).get(g["app_name"], ())) for g in groups[:TOP_APPS]), more)
     return {"source": MIX_SOURCE, "category": "connection", "metric": MIX_METRIC, "value": total,
             "summary": summary, "breakdown": _pairs(states)}
 
@@ -163,23 +188,27 @@ def suspected_leak(g: Mapping[str, Any]) -> bool:
     return newest < FRESH_CONN_S and oldest >= LEAK_OLDEST_S and idled >= LEAK_IDLE_S
 
 
-def _idle_fact(g: Mapping[str, Any], total: int, share: float, max_connections: Any) -> Dict[str, Any]:
-    """空闲连接大户一条(objects 首项是应用名;未设置应用名时写 UNSET_APP)。疑似连接泄漏时以应用名开头、同一小句下判断。"""
+def _idle_fact(g: Mapping[str, Any], total: int, share: float, max_connections: Any,
+               users: Sequence[str] = ()) -> Dict[str, Any]:
+    """空闲连接大户一条(objects 首项是应用名;未设置应用名时写 UNSET_APP;行里有账号时账号跟在后面)。
+    疑似连接泄漏时以应用名开头、同一小句下判断。"""
     name = g.get("app_name") or app_conns.UNSET_APP
+    who = "（%s）" % _account_text(users) if users else ""
     limit = _int(max_connections)
     cap = "，上限 max_connections = %d" % limit if limit > 0 else ""
     detail = "；" + _idle_text(g) if _idle_text(g) else ""
     counts = "%d 个空闲连接（该应用共 %d 个连接；空闲连接占此刻全部 %d 个客户端连接的 %.1f%%%s），导致连接数逼近上限" % (
         g["idle_cnt"], g["conn_cnt"], total, share, cap)
     if suspected_leak(g):
-        summary = "%s；它占着 %s%s；%s" % (LEAK_HEAD % name, counts, detail, LEAK_TAIL)
+        summary = "%s；它%s占着 %s%s；%s" % (LEAK_HEAD % name, who, counts, detail, LEAK_TAIL)
     else:
         newest = g.get("idle_newest_sec")
         growing = ("；最晚一条连接刚建立不久，空闲连接还在新增（连接取走后没有归还或连接池上限过大）"
                    if newest is not None and newest < FRESH_CONN_S else "")
-        summary = "应用 %s 占着 %s%s%s" % (name, counts, detail, growing)
+        summary = "应用 %s%s占着 %s%s%s" % (name, who or " ", counts, detail, growing)
     return {"source": IDLE_SOURCE, "category": "connection", "metric": IDLE_METRIC, "value": g["idle_cnt"],
-            "contribution_pct": share, "summary": summary, "objects": (name,), "breakdown": _pairs(g.get("states") or {})}
+            "contribution_pct": share, "summary": summary, "objects": (name, *users),
+            "breakdown": _pairs(g.get("states") or {})}
 
 
 def evidence(rows: Sequence[Mapping[str, Any]], max_connections: str = "") -> Tuple[Dict[str, Any], ...]:
@@ -189,13 +218,14 @@ def evidence(rows: Sequence[Mapping[str, Any]], max_connections: str = "") -> Tu
     total = sum(g["conn_cnt"] for g in groups)
     if not total:
         return ()
-    mix = _mix_fact(groups, total, len(rows), max_connections)
+    accounts = accounts_by_app(rows)
+    mix = _mix_fact(groups, total, len(rows), max_connections, accounts)
     idle = max(groups, key=lambda g: (g["idle_cnt"], g["app_name"]))
     share = round(idle["idle_cnt"] * 100.0 / total, 1)
     if idle["idle_cnt"] < IDLE_MIN or share < IDLE_SHARE_PCT:
         return (mix,)
     if near_limit(total, max_connections):
-        return mix, _idle_fact(idle, total, share, max_connections)
+        return mix, _idle_fact(idle, total, share, max_connections, accounts.get(idle["app_name"], ()))
     return ({**mix, "summary": mix["summary"] + _observation(idle, total, share, max_connections)},)
 
 
@@ -221,10 +251,16 @@ class Coverage:
         return self.explained < COVER_MIN_SHARE * self.total
 
 
-def _taken(item: Any) -> Dict[str, int]:
-    """一个候选能解释的连接,按状态:锁候选的等待方会话(等锁时是 active),连接候选的点名应用全部连接。"""
+def _taken(item: Any, auto: Any = None) -> Dict[str, int]:
+    """一个候选能解释的连接,按状态:锁候选的等待方会话(等锁时是 active),连接候选的点名应用全部连接。
+    自治事务会话在同一对象上高频排队的锁候选(v1.7.3,lock_hot / autonomous):等待方只是自治事务会话的一部分,
+    排队的另一头是在调用里干等的调用方 —— 按活跃的自治事务会话(不少于等待方)加候选调用方算。"""
     if getattr(item, "source", "") == LOCK_SOURCE and getattr(item, "metric", "") == LOCK_METRIC:
-        return {WAITING_STATE: max(0, _int(item.value))}
+        waiters = max(0, _int(item.value))
+        if auto is not None and lock_hot.rotating(item) and lock_hot.autonomous_queue(item):
+            parts = dict(getattr(auto, "breakdown", ()) or ())
+            waiters = max(waiters, _int(parts.get(autonomous.ACTIVE_KEY, 0))) + _int(parts.get(autonomous.CALLERS_KEY, 0))
+        return {WAITING_STATE: waiters}
     if getattr(item, "source", "") == IDLE_SOURCE:
         return dict(getattr(item, "breakdown", ()) or ()) or {app_conns.IDLE_STATE: max(0, _int(item.value))}
     return {}
@@ -237,7 +273,8 @@ def coverage(evidence_items: Sequence[Any], candidates: Sequence[Mapping[str, An
     if total <= 0 or not candidates:
         return None
     by_id = {getattr(ev, "id", ""): ev for ev in evidence_items}
-    taken = [_taken(by_id[c.get("candidate_id")]) for c in candidates if c.get("candidate_id") in by_id]
+    auto = next((ev for ev in evidence_items if getattr(ev, "source", "") == autonomous.SOURCE), None)
+    taken = [_taken(by_id[c.get("candidate_id")], auto) for c in candidates if c.get("candidate_id") in by_id]
     explained = min(total, sum(sum(t.values()) for t in taken))
     rest = dict(getattr(mix, "breakdown", ()) or ())
     for part in taken:

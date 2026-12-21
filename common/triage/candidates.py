@@ -8,16 +8,19 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 
 from ..kb import types as kbtypes
+from ..skillrecord import analyze_moment
 from ..sqlqualify import comparison_tokens
 from ..timeline import TZ_SHANGHAI, parse_ts
 from .dispatch import explicit_select
-from . import conn_mix, cpu_rank, lock_dup, parse_time, plan_actions, replication, running_sql, runtime_plan, session_mix, stats_skew
+from . import autonomous, conn_mix, cpu_rank, lock_dup, lock_hot, parse_time, plan_actions, replication, running_sql, runtime_plan, session_mix, stats_skew
+from . import idle_txn as tidle
 from . import running_mem
 from .history import SOURCE as HISTORICAL_LOCK
 from .knowledge import QUEUED_DDL_CODE, current_source, fallback_options, manual_fallback, queued_ddl_action, root_state
 from . import vacuum_root
 from . import replay_conflict
 from . import switches as tswitch
+from .time_model import session_timeout_items
 from . import wait_event_delta as twed
 
 
@@ -33,6 +36,12 @@ _CHANGE_EVENT = re.compile(r"上线|发布|发版|变更|升级|部署|割接|�
 _SYMPTOM = re.compile(r"慢|卡|超时|报错|失败|高|满|故障|异常|阻塞|堵|抖")
 _RECOVERED = re.compile(r"好了|恢复|消失|结束了|过去了|停了")
 _CLAUSE = re.compile(r"[，。,；;！？!?\n]")
+# 原话里另有一句在说此刻的现象(v1.7.3 rc8):有现象词,又有「此刻 / N 分钟前开始」这类说法,没有过去的时间词、没说已恢复;
+# 说到过去的几句只是笼统地提一句以前也出过(没有钟点、日期)—— 那是背景,问的是此刻(「上周也出过一次……现在怎么处理」)
+_SENTENCE = re.compile(r"[。！？!?\n]")
+_NOW_ONSET = re.compile(r"(?:\d+|[一二两三四五六七八九十几半])\s*个?\s*多?\s*(?:分钟|小时|刻钟)\s*(?:之|以)?前\s*(?:就)?(?:开始|起)|"
+                        r"一刻钟\s*(?:之|以)?前|现在|此刻|目前|眼下|正在|当前")
+_EXPLICIT_PAST = re.compile(r"\d{1,2}\s*[:：点]|\d{4}[-年]\d{1,2}|\d{1,2}\s*[月号日]")
 _RELATION = r"[a-z_][a-z0-9_$]*\.[a-z_][a-z0-9_$]*"
 _QUALIFIED_TABLE = re.compile(r"\b(?:from|update|into|join|table)\s+(" + _RELATION + ")", re.I | re.ASCII)
 _NAMED_RELATION = re.compile(r"(?<![a-z0-9_$.])" + _RELATION + r"(?![a-z0-9_$.])", re.I | re.ASCII)
@@ -50,9 +59,18 @@ def _prose(query_text):
     return _PASTED_SQL.sub(" ", str(query_text or ""))
 
 
+def _now_with_past_background(text):
+    """每句去掉带过去时间词的分句后,剩下的仍有现象词与此刻 / 刚开始的说法、没说已恢复;过去的分句都没有钟点和日期。"""
+    rests = ["，".join(c for c in _CLAUSE.split(s) if not _PAST_WINDOW.search(c)) for s in _SENTENCE.split(text)]
+    now = any(_SYMPTOM.search(r) and _NOW_ONSET.search(r) and not _RECOVERED.search(r) for r in rests)
+    return now and not any(_EXPLICIT_PAST.search(c) for c in _CLAUSE.split(text) if _PAST_WINDOW.search(c))
+
+
 def historical_question(query_text):
     query_text = _prose(query_text)
     if not _PAST_WINDOW.search(query_text) or _ONGOING.search(query_text):
+        return False
+    if _now_with_past_background(query_text):
         return False
     past = [c for c in _CLAUSE.split(query_text) if _PAST_WINDOW.search(c)]
     change_only = all(_CHANGE_EVENT.search(c) and not _SYMPTOM.search(c) for c in past)
@@ -131,9 +149,15 @@ def _lock_candidate(item, shares, settings, risks, rows=()):
         return _candidate(item, vacuum_root.title(cleanup, context), primary, magnitude=related_shares, context=context)
     related_risks = [r for r in risks if primary in r.objects and isinstance(r.value, dict)
                      and str(r.value.get("pid")) == obj and str(r.value.get("sessionid")) in item.objects]
+    if lock_hot.rotating(item):   # 高频短事务排队(v1.7.3):挂自治事务会话与候选调用方、此刻会话按等待状态的分布
+        mix = [it for it in rows if it.source == session_mix.WAIT_SOURCE][-1:]
+        auto = autonomous.present(rows)[-1:] if lock_hot.autonomous_queue(item) else []
+        return _candidate(item, lock_hot.title(item), primary, magnitude=related_shares, context=[*auto, *mix])
     if lock_dup.duplicate_statement(item):   # 同一过程拉起了两份:锁等待超时参数与根因无关,不挂
         return _candidate(item, lock_dup.TITLE, primary, magnitude=related_shares, context=related_risks[-1:])
-    return _candidate(item, title, primary, magnitude=related_shares, context=[*settings, *related_risks[-1:]])
+    # 事务内空闲的根会话(v1.7.2 rc9):空闲事务超时、会话超时随锁等待超时一并挂上(0 表示没开),写作时照实写现值
+    idle = session_timeout_items(rows) if root_state(item) == "idle in transaction" else []
+    return _candidate(item, title, primary, magnitude=related_shares, context=[*settings, *idle, *related_risks[-1:]])
 
 
 def _cohort_wanted(query_text, topics, sw):
@@ -144,6 +168,12 @@ def _cohort_wanted(query_text, topics, sw):
 def _io_asked(topics, sw):
     """读写这一路是不是问到的:画像全开时只是顺带采(同 switches.cpu_asked),读盘长语句随采样时有时无,只作证据。"""
     return sw.io and (topics is None or frozenset(topics) != tswitch.ALL_TOPICS)
+
+
+def _idle_asked(topics, sw):
+    """按语句归并的事务中空闲(v1.7.3):runtime 首诊照常出;巡检画像只在问到连接或锁、且不是画像全开时出
+    (画像全开时这一维只是顺带采到,同 _io_asked)。"""
+    return topics is None or ((sw.conn or sw.lock) and frozenset(topics) != tswitch.ALL_TOPICS)
 
 
 def _mix_candidate(item, rows, query_text, topics=None):
@@ -190,7 +220,20 @@ def _same_pid_plans(item, evidence):
     return [it for it in evidence if it.source == runtime_plan.PLAN_SOURCE and it.objects[:1] == item.objects[:1]]
 
 
+PLAN_CHANGED_TITLE = "指定查询在语句历史里换了执行计划"
+GENERIC_SKEW_TITLE = "，缓存的通用计划在倾斜列上低估行数"
+BIND_CONTRAST_TITLE = "指定查询在跑的计划不看绑定值，与按取值规划的连接方式不同"
+
+
 def _plan_title(summary):
+    # 计划证据带语句历史里的计划变化(v1.7.3 rc8,sqltune ledgerfacts):现做的估算计划只是此刻按取值重新规划的结果,
+    # 标题按变化说,不按估算计划里的扫描方式说;同时算出通用计划在倾斜列上低估时一并点明
+    skew = GENERIC_SKEW_TITLE if analyze_moment.SKEW_HEAD in summary else ""
+    if analyze_moment.CHANGE_HEAD in summary:
+        return PLAN_CHANGED_TITLE + skew
+    # 在跑的计划带绑定参数占位、与现做的估算计划连接方式不同(bindcontrast):估算计划的扫描方式不是在跑的计划
+    if analyze_moment.CONTRAST_HEAD in summary:
+        return BIND_CONTRAST_TITLE + skew
     # 用户 SQL 或索引定义也可能含有算子名称，只认计划段。
     plan = re.split(r"(?:估算|实际)执行计划[：:]", summary, maxsplit=1)
     if len(plan) != 2:
@@ -201,6 +244,16 @@ def _plan_title(summary):
     if re.search(r"\bSort\b", ops):
         return "指定查询的计划需要排序"
     return plan_actions.TITLE if plan_actions.reorder(summary) else ""
+
+
+def _idle_lead_candidate(lead, rows):
+    """事务中空闲按语句归并里主次分明的那一类(v1.7.3,口径见 idle_txn.py):会话数作存在性与量级,近 10 分钟新开作时间吻合,
+    两条一起作因果闭环(只记了概况时都是概况那一条)。同一次取数的概况(其余各类也在里面,写作拿它们作对照)
+    与空闲事务超时、会话超时现值挂作上下文。"""
+    context = [it for it in (lead.recent, lead.head) if it is not None] + session_timeout_items(rows)
+    found = _candidate(lead.count, tidle.LEAD_TITLE, lead.target, context=context)
+    check = {**found["confirm_check"], "time_match_ids": [lead.recent.id], "chain_closed_ids": list(lead.ids)}
+    return {**found, "confirm_check": check}
 
 
 def _replication_candidate(item, rows, query_text):
@@ -241,11 +294,15 @@ def candidate_causes(items, *, query_text="", eval_window=None, topics=None):
     lock_text = lock_question_text(query_text)
     lock_tables = _question_tables(lock_text)
     query_tables = _question_tables(explicit_select(query_text) or query_text)
+    # 只出最近一次取数的那一类(v1.7.3)
+    idle_lead = next(iter(tidle.leads(rows)), None) if not past and _idle_asked(topics, sw) else None
     found = []
     for item in rows:
         objects = {str(o).lower() for o in item.objects}
         if item.source == "triage.lock_chain":   # 持锁方正在执行的过程 / 表也算问到了(问「某过程为什么慢」)
             objects |= set(_question_tables(lock_dup.holder_statement(item)))
+        if idle_lead and item is idle_lead.count:      # 归并那一类语句里的表也算问到了
+            objects |= set(_question_tables(idle_lead.target))
         requested_tables = lock_tables if item.source in ("triage.lock_chain", HISTORICAL_LOCK) else query_tables
         if requested_tables and not requested_tables.intersection(objects):
             continue
@@ -277,6 +334,8 @@ def candidate_causes(items, *, query_text="", eval_window=None, topics=None):
             candidate = _replication_candidate(item, rows, query_text)
         elif item.source in (*session_mix.SOURCES, *conn_mix.SOURCES, *stats_skew.SOURCES) and not past:
             candidate = _mix_candidate(item, rows, query_text, topics)
+        elif idle_lead and item is idle_lead.count:
+            candidate = _idle_lead_candidate(idle_lead, rows)
         elif item.metric == twed.METRIC_SURGE and item.objects and not any(c["title"] == twed.TITLE for c in found):
             # IO 事件次数持平、单次耗时暴涨(首诊或时段对比):库外原因只能作潜在根因,不给数据库侧处置
             candidate = {**_candidate(item, twed.TITLE, "、".join(item.objects), magnitude=[item, *twed.shift_rows(rows)]),
@@ -321,8 +380,12 @@ def _action_basis(item):
         return extra
     if item.metric == twed.METRIC_SURGE:
         return twed.BASIS
+    if item.category == tidle.GROUP_DIM:
+        return tidle.LEAD_BASIS
     if item.source not in ("triage.lock_chain", HISTORICAL_LOCK):   # 「阻塞链根部」只说锁链来源:别的候选照抄就是没依据的说法
         return GENERIC_BASIS
+    if item.source == "triage.lock_chain" and lock_hot.rotating(item):
+        return lock_hot.basis(item)
     if item.source == "triage.lock_chain" and lock_dup.duplicate_statement(item):
         return lock_dup.BASIS
     return "阻塞链已采到环形等待。" if item.metric == "lock_cycle" else "该会话位于本次实测阻塞链的根部。"
@@ -343,6 +406,10 @@ def _lock_action(item):
     app = item.objects[1] if len(item.objects) > 1 else ""
     owner = (app + " 的应用负责人" if app not in ("lock", "-") and re.fullmatch(r"[a-z][a-z0-9_-]*", app, re.I)
              else "应用负责人")
+    if lock_hot.rotating(item):   # 止血是降低打到这一行的并发,不请应用核对根会话、不结束根会话
+        return _action(item, target, "应用侧处理", lock_hot.relief_text("应用负责人", lock_hot.autonomous_queue(item)),
+                       lock_hot.RELIEF_VERIFY, lock_hot.RELIEF_RISK, executor="应用侧", priority="P0",
+                       approval="需要且待审批")
     if lock_dup.duplicate_statement(item):
         return _action(item, target, "应用侧处理", lock_dup.fix_text(owner), lock_dup.VERIFY, lock_dup.RISK,
                        executor="应用侧", priority="P0", approval="需要且待审批")
@@ -353,6 +420,35 @@ def _lock_action(item):
     return _action(item, target, "应用侧处理", text, "复查该会话的阻塞链是否消失、原先排队的请求能否完成。",
                    "回滚会撤销未提交的修改，须由业务负责人确认事务结果。", executor="应用侧",
                    priority="P0", approval="需要且待审批")
+
+
+def _flip_actions(item, query, evidence=()):
+    """计划证据同时带计划变化与通用计划在倾斜列上的估算(plan_actions.generic_flip,v1.7.3 rc8):止血二选一
+    (语句级 SQL PATCH 绑 use_cplan,要有记下的语句号;应用账号级 plan_cache_mode,要计划证据里有这个参数的读数),
+    外加根治方向。点名的语句不是这条时不给。"""
+    if not plan_actions.generic_flip(item.summary):
+        return []
+    requested = explicit_select(query)
+    sql, sep, _ = item.summary.partition("。")
+    if requested and (not sep or comparison_tokens(sql.removeprefix("本次语句 ")) != comparison_tokens(requested)):
+        return []
+    sql_id = plan_actions.flip_sql_id(item.summary)
+    reading, account = next(((it, name) for it in evidence if it.source == running_sql.SOURCE
+                             and (name := plan_actions.account_of(it.summary, sql_id))), (None, ""))
+    out, ready = [], plan_actions.custom_plan_ready(item.summary)
+    if sql_id:
+        patch = _action(item, sql_id, "改语句", plan_actions.patch_text(sql_id, ready), plan_actions.PATCH_VERIFY,
+                        plan_actions.PATCH_RISK, priority="P0", approval="需要且待审批", role="止血")
+        out.append(replace(patch, rollback=plan_actions.patch_rollback(sql_id)))
+    if ready:
+        custom = _action(item, plan_actions.CUSTOM_PARAM, "调参数", plan_actions.custom_plan_text(account),
+                         plan_actions.CUSTOM_VERIFY, plan_actions.CUSTOM_RISK, priority="P0", approval="需要且待审批",
+                         role="止血")
+        out.append(replace(custom, rollback=plan_actions.custom_plan_rollback(account),
+                           evidence_ids=custom.evidence_ids + ((reading.id,) if reading is not None else ())))
+    out.append(_action(item, sql_id or "、".join(item.objects), "复查观察", plan_actions.FIX_TEXT, plan_actions.FIX_VERIFY,
+                       plan_actions.FIX_RISK, approval="需要且待审批", role="根治"))
+    return out
 
 
 def _plan_action(item, query):
@@ -402,7 +498,8 @@ def _base_action(item, query, evidence=()):
     if item.source == "triage.lock_chain":
         return _lock_action(item)
     if item.source == "sqltune.plan":
-        return _plan_action(item, query)
+        flip = _flip_actions(item, query, evidence)
+        return flip[0] if flip else _plan_action(item, query)
     if item.source == "triage.sql_delta" and item.objects:
         target = item.objects[0]
         return _action(item, target, "复查观察", f"请应用负责人按语句编号 {target} 核对窗口内的调用来源和频次。",
@@ -425,6 +522,10 @@ def _base_action(item, query, evidence=()):
         return _action(item, item.objects[0], "应用侧处理", cpu_rank.throttle_text(item),
                        cpu_rank.THROTTLE_VERIFY, cpu_rank.THROTTLE_RISK, executor="应用侧", priority="P0",
                        approval="需要且待审批")
+    lead = tidle.lead_of(item, evidence)
+    if lead is not None:   # 事务中空闲按语句归并里主次分明的那一类(v1.7.3):应用侧确认后提交或回滚(止血)
+        return _action(item, lead.target, "应用侧处理", tidle.SETTLE_TEXT, tidle.SETTLE_VERIFY, tidle.SETTLE_RISK,
+                       executor="应用侧", priority="P0", approval="需要且待审批")
     if item.metric == twed.METRIC_SURGE and item.objects:   # 存储侧响应变慢:只给核对存储侧的复查
         return _action(item, "、".join(item.objects), "复查观察", twed.REVIEW_TEXT, twed.REVIEW_VERIFY, twed.REVIEW_RISK)
     mixed = _mix_action(item, evidence)
@@ -494,6 +595,18 @@ def _extra_options(item, evidence, query=""):
     限流降为 P1(取计划已并进上线前后的核对);统计失真补取消仍在读该表的长语句(P0);提交等同步备补降级止血(P0)。"""
     if item.source == running_sql.SOURCE:
         return _running_sql_options(item, evidence)
+    if item.source == "sqltune.plan":     # 计划突变且通用计划低估:止血第二选项与根治方向(_flip_actions)
+        return _flip_actions(item, query, evidence)[1:]
+    if lock_hot.rotating(item) and item.objects:   # 高频短事务排队的根治:消除单行串行加锁(P1)
+        auto = lock_hot.autonomous_queue(item)
+        table = next((str(o) for o in item.objects[2:] if "." in str(o)), "pid=" + str(item.objects[0]))
+        return [_action(item, table, "应用侧处理",
+                        lock_hot.FIX_TEXT_AUTONOMOUS if auto else lock_hot.FIX_TEXT, lock_hot.FIX_VERIFY,
+                        lock_hot.FIX_RISK, executor="应用侧", approval="需要且待审批", role="根治")]
+    lead = tidle.lead_of(item, evidence)
+    if lead is not None:   # 根治:执行这一类语句的代码路径收紧事务边界(P1)
+        return [_action(item, lead.target, "应用侧处理", tidle.BOUNDARY_TEXT, tidle.BOUNDARY_VERIFY, tidle.BOUNDARY_RISK,
+                        executor="应用侧", approval="需要且待审批", role="根治")]
     if item.source == running_mem.SOURCE and len(item.objects) > 1:   # 内存挤占的根治:内存上限、改写查询、换到备库(P1)
         return [_action(item, str(item.objects[1]), "改语句", running_mem.rootfix_text(item), running_mem.ROOTFIX_VERIFY,
                         running_mem.ROOTFIX_RISK, executor="应用侧", approval="需要且待审批", role="根治")]
@@ -727,6 +840,10 @@ def _action_options(item, base, rows, extra=()):
         yield base
         yield from cleanup[1:]
         return
+    if lock_hot.rotating(item):   # 高频短事务排队:降并发止血 + 消除热点根治;不补事务边界,不套知识库里释放根会话锁的做法
+        yield base
+        yield from extra
+        return
     bases = [base, *extra]
     state = root_state(item)
     if state in ("active", "idle in transaction") and base.kind == "应用侧处理" and not lock_dup.duplicate_statement(item):
@@ -769,7 +886,8 @@ def action_candidates(ledger):
             continue
         base = _cpu_urgent(item, base, roots, by_id)
         rows = _kb_rows(ledger, item)
-        fallbacks = [] if vacuum_root.kind(item) else fallback_options(item, rows)   # 自动清理不给断开的后备
+        # 自动清理、高频短事务排队不给断开的后备(结束根会话无用)
+        fallbacks = [] if vacuum_root.kind(item) or lock_hot.rotating(item) else fallback_options(item, rows)
         manual = None if fallbacks else manual_fallback(item, rows)   # 事务内空闲的根会话:内置的 DBA 人工结束后备
         codes = {"应用侧处理": "APP", "复查观察": "CHECK", "建索引": "IDX", "收集统计信息": "STATS", "合并小事务": "BATCH",
                  "改语句": "SQL", "调参数": "GUC"}
