@@ -292,7 +292,7 @@ action_conditions: [...]          anti_patterns: [...]
 <li><code>index/</code>（检索索引）和自动生成的索引页（<code>L0-总索引.md</code>、<code>INDEX.md</code>、<code>RULES.md</code>、<code>CASES.md</code>、<code>topics/</code>）：都由 <code>kb.py index</code> 在现场生成。</li>
 <li><code>docsets/</code>（官方文档集）：由 kbstd-install Job 安装。</li>
 </ul></td></tr>
-<tr><td>交付渠道</td><td>内容来自本行生产记录，所以<strong>不放公开仓库（本页所在的仓库也不放），不打进镜像</strong>。和离线镜像包走同一个渠道单独交付，收到后先核对 sha256</td></tr>
+<tr><td>交付渠道</td><td>内容来自本行生产记录，所以<strong>不放公开仓库（本页所在的仓库也不放），不打进镜像</strong>。由我方单独发送，收到后先核对 sha256，再按 4.6 安装</td></tr>
 <tr><td>安装</td><td>见 4.6，顺序是：解到临时目录 → 预检有没有同名文件 → 拷进 NAS 的 <code>kb/</code> → <code>kb.py index</code> → <code>kb.py validate</code> → <code>kb.py health</code></td></tr>
 </tbody></table></div>
 
@@ -595,7 +595,7 @@ action_conditions: [...]          anti_patterns: [...]
 <tr><td>K8s 清单与文档</td><td><code>…-k8s.tar.gz</code>；联合仓库 <code>github.com/sqlrush/gh_gs_k8s_agent</code></td><td>清单只有镜像标签与 Job 名变化（4.2）</td></tr>
 <tr><td>技能包（自有环境）</td><td>联合仓库 <code>github.com/sqlrush/gh_gs_k8s_agent</code> 的标签 <code>diag-v1.7.3</code>、<code>kbimport-v1.7.3</code>、<code>inspect-v1.7.3</code></td><td>诊断 22 个技能、导入 3 个、巡检 23 个，数量与 v1.7.1 相同</td></tr>
 <tr><td>白名单</td><td><code>scripts.sql</code>（183 条）、<code>scripts-align.sql</code>、<code>scripts-api.sql</code>（104 条）</td><td><strong>与 v1.7.1 完全相同</strong>，本版没有新条目</td></tr>
-<tr><td>生产问题知识库包</td><td><code>kb-prod47-2026.12.tar.gz</code>（241,752 字节）与 <code>kb-prod47-2026.12.tar.gz.sha256</code>；SHA-256 <code>145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5</code><br>单独交接（不在发布页、不进镜像），和离线镜像包走同一个渠道</td><td>47 个问题的 md 条目（52 条）、图谱（3 个 yaml）和原文快照，共 56 个文件。包内容与结构见 2.4，安装见 4.6</td></tr>
+<tr><td>生产问题知识库包</td><td><code>kb-prod47-2026.12.tar.gz</code>（241,752 字节）与 <code>kb-prod47-2026.12.tar.gz.sha256</code>；SHA-256 <code>145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5</code><br>由我方单独发送（不在发布页、不进镜像）；安装见 4.6</td><td>47 个问题的 md 条目（52 条）、图谱（3 个 yaml）和原文快照，共 56 个文件。包内容与结构见 2.4，安装见 4.6</td></tr>
 <tr><td>说明</td><td>《v1.7.3 修改说明》《v1.7.3 安装与环境变量说明》、差异文件 <code>diag-v1.7.1..v1.7.3.diff</code>、<code>MANIFEST.txt</code> 与各 <code>.sha256</code></td><td></td></tr>
 </tbody></table></div>
 
@@ -846,7 +846,7 @@ $KX sh -c '. /data/env.sh &amp;&amp; python3 /opt/agent/config/opencode/skills/g
 <li><strong>生产问题知识库条目的复核</strong>：本版的 52 条按「已确认」录入、图谱的边置信度都按 1.0；严重级别目前统一是占位的 S3；有 17 条缺陷的修复版本、7 条的现场版本待核实。建议本行 DBA 按条复核后再作为正式知识使用，复核时按 4.6 的更新流程改。</li>
 <li><strong>版本适用</strong>：官方文档集对应 505.2，生产问题多数发生在 503.1。已知缺陷是否适用按实例版本与部署形态判断，建议在知识库里登记现场实例的环境画像。</li>
 <li><strong>向量检索</strong>：本次测试没有开向量，只用了词法和图谱。要开，需要本行模型服务提供 OpenAI 兼容的 <code>/v1/embeddings</code> 接口（推荐 bge-m3），做法见 2.4。DeepSeek 这类纯聊天 API 没有这个接口。不开也能正常使用，只是用户换了说法时，相近案例可能找不到。也可以在下一版由我方随产品提供一个集群内的嵌入服务（见 2.4）。</li>
-<li><strong>知识库包的交接</strong>：包 <code>kb-prod47-2026.12.tar.gz</code> 已打好（SHA-256 见 4.1），请确定交接方式和接收人。按约定它不放公开仓库，和离线镜像包走同一个渠道。</li>
+<li><strong>知识库包的接收</strong>：包 <code>kb-prod47-2026.12.tar.gz</code> 由我方单独发送（不放公开仓库、不在发布页）。收到后先核对 SHA-256（见 4.1），再按 4.6 安装；请告知接收人。</li>
 </ol>
 
 </main></div></body></html>
