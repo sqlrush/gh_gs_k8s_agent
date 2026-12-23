@@ -116,13 +116,13 @@ def cmd_search(args: Any, settings: WlSettings) -> Result:
     if action:
         out["action"] = action
     # 仅在现有可执行条目无法同时提供外键与索引读数时建议联合查询，不代替用户提交。
-    if ("外键" in need and out["budget"].get("propose_left") and not any(
-            e.runnable and {"pg_constraint", "pg_index"} <= {match.canon(t) for t in e.parsed.sources}
-            for e in catalog.entries)):
-        from . import fk_probe
+    from . import fk_probe
+    if ("外键" in need and out["budget"].get("propose_left")
+            and not any(fk_probe.can_compare(e) for e in catalog.entries)
+            and not any(c.entry.runnable and c.entry.from_proposal and c.covered for c in cands)):
         body = fk_probe.draft(need, settings)
         if body:
-            out["action"] = ("单独的外键清单不能判断前导索引。先核对本次目标是否为被引用的父表。"
+            out["action"] = ("先核对本次目标是否为被引用的父表。表大小和索引数量不能说明外键列的顺序。"
                              "缺少联合读数且获准时，使用本次会话和台账执行一次 propose --json-stdin，"
                              "输入以下通过本地结构检查的申请。尚未取数，不能断言缺索引。\n" + body)
             out["propose_template"] = ""

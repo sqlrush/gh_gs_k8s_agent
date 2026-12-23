@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import time
 import uuid
 from dataclasses import dataclass, field, replace
@@ -446,7 +447,11 @@ def _build_triage_tasks(
         tasks[tcpu.TASK] = tcpu.task(runner)
         if not has_snap and not begin_time:    # 问此刻 CPU:最近两个快照区间的解析 / 计划耗时占比(v1.6.2)
             tasks[tparse.SOURCE] = lambda: tparse.observe(runner)
-    if sw.conn:    # 问连接数:按应用 / 状态的连接构成(含空闲连接)
+    # 写入阻塞与连接耗尽都可能表现为请求卡住，同次首诊保留两类证据供回放。
+    blocked_write = (not begin_time and not has_snap and
+                     re.search(r"(?:写入|插入|更新|删除|提交|update|insert|delete).{0,16}(?:卡住|阻塞|等锁|卡死)",
+                               query_text or "", re.I))
+    if sw.conn or blocked_write:
         tasks[tconn.SCRIPT] = tconn.task(runner)
     if not has_snap and not begin_time and sw.stats:   # 问此刻变慢 / 计划 / 上线后:统计严重失真的大表
         tasks[tstats.SCRIPT] = tstats.task(runner)

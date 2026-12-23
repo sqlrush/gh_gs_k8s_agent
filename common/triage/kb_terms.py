@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..kb import defect_path as kbdpath
@@ -62,6 +63,15 @@ def hits_from_result(res: kbquery.QueryResult, kb_dir=None) -> Dict[str, List[Di
         return out
     item = res.items[0]
     out["precedents"] = [case_action_material(c) for c in item.cases[:3]]
+    # 普通图路径仅供比对。不能把路径包装成已核实先例，或带入处置候选。
+    paths = {}
+    for path in item.paths:
+        if path.defect or not path.cases or not path.symptom or not path.rootcause:
+            continue
+        key = (path.symptom, path.rootcause)
+        paths.setdefault(key, {"symptom": path.symptom, "cause": path.rootcause, "cases": list(path.cases)})
+    if paths:
+        out["graph_paths"] = list(paths.values())[:3]
     for cl in item.clauses:
         out["rules"].append({"id": cl.short_id, "title": cl.title, "score": cl.score,
                              **kb_action_conditions(cl), **kbquery.rule_metadata(cl)})
@@ -73,6 +83,7 @@ def hits_from_result(res: kbquery.QueryResult, kb_dir=None) -> Dict[str, List[Di
         elif r.kind == "product":
             out["docs"].append({"id": r.short_id, "title": r.title, "score": r.score})
     out["defects"] = _merge_defects(out["defects"], res.items)
+    sys.audit("gsdb.kb.candidates", out)
     return out
 
 
@@ -129,6 +140,8 @@ def _lock_features(locks: "LockChainSummary") -> Tuple[List[str], List[str]]:
         app = str(root.get("app_name") or "").strip()
         if app and app != "-":
             objects.append(app)
+            if app.casefold() in {"autonomoustransaction", "autonomous_transaction"}:
+                signals.append("自治事务")
         objects.extend(_extract_sql_objects(str(root.get("query") or "")))
     return list(dict.fromkeys(signals)), list(dict.fromkeys(objects))
 

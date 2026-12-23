@@ -23,6 +23,7 @@ import re
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from .. import boolflag
+from . import index_order, row_context
 from .base import (DETAIL_ROW_LIMIT, INSTANCE, SENSITIVE_COLUMNS, RecordError, Scope, as_detail, is_blank, item,
                    looks_like_address, now_scope, truncate, window_scope)
 
@@ -349,6 +350,10 @@ def _row_items(cols, row, label: str, category: str, scope: Scope, targets: Sequ
     for col in nums[:MAX_METRICS]:
         value = _typed(row[col])
         summary = "%s，%s：%s（整行：%s）" % (scope.label, label, _reading(head, sql, col, row[col]), rest)
+        group = row_context.aggregate_line(row, col, value)
+        if group:
+            summary = f"{scope.label}，{label}：{group}"
+            objects = [*head, group.split("，")[0]]
         out.append(item(SOURCE, category, col, value, objects, scope, summary))
     return out
 
@@ -384,6 +389,15 @@ def convert(payload: Any) -> List[Dict[str, Any]]:
     params = data.get("params") if isinstance(data.get("params"), Mapping) else {}
     named = list(dict.fromkeys(_param_objects(params)))[:MAX_QUALIFIED]
     items = [_overview(data, category, scope)]
+    for sample in (data.get("idle_samples") or [])[:5]:
+        text = sample["text"]
+        items.append(item(SOURCE, category, "sessions", sample["sessions"], [text.split("，")[0]], scope,
+                          f"{scope.label}，{label}：{text}"))
+    for name, target, text in index_order.comparisons(data, cols, rows):
+        hint = item(SOURCE, category, index_order.METRIC, text, [target, name], scope,
+                    f"{scope.label}，{label}列序核对：{text}")
+        hint["confirmed"] = False
+        items.append(hint)
     for rank, row in enumerate(rows[:DETAIL_ROW_LIMIT]):
         found = _row_items(cols, row, label, category, scope, targets, named)
         items += found if rank < DEFAULT_ROWS else as_detail(found)

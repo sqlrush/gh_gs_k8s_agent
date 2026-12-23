@@ -67,6 +67,8 @@ def with_gaps(state: Mapping[str, Any], ledger: Any, pack: Any) -> dict:
         if rec["status"] != "返回数据":
             missing.append("白名单补查 #%s %s，未取得可用读数" % (rec.get("entry", "未知"), rec["status"]))
     gaps.extend(missing)
+    # 推理上的缺口仍列入状态和人工核实，不能再报成接口或权限故障。
+    collection_gaps = tuple(dict.fromkeys(gaps))
     judgment = None if getattr(pack, "degraded", False) else getattr(pack, "judgment", None)
     kind = getattr(judgment, "status", "")
     if kind == "inconclusive":
@@ -74,10 +76,10 @@ def with_gaps(state: Mapping[str, Any], ledger: Any, pack: Any) -> dict:
         gaps.append(" ".join(str(note or "").split())[:160] or "本次巡检结论缺少必要证据")
     elif kind == "potential":
         for cause in judgment.confirmed_root_causes():
-            note = " ".join(str(cause.missing or "").split())[:160]
+            note = " ".join(attention.evidence_gap(cause.missing).split())[:160]
             if note:
                 gaps.append(note)
-    return {**state, "unchecked": list(dict.fromkeys(gaps)), "reading_gaps": missing}
+    return {**state, "unchecked": list(dict.fromkeys(gaps)), "reading_gaps": missing, "collection_gaps": collection_gaps}
 
 
 def persistent_of(ledger: Any, state: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -174,7 +176,7 @@ def status_block(value: st.InspectStatus, human: Tuple[str, ...], graded: Tuple[
                  value.status, value.top_severity, value.alert_verdict, value.needs_human, len(value.unchecked))]
     lines += ["- " + line for line in health_grade.writing_lines(graded)]
     if value.unchecked:
-        lines.append("正文逐项说明未核实的范围及原因，缺数不能当正常：" + "；".join(value.unchecked))
+        lines.append("未核实项与下方待人工确认合并说明，每项只写一次，缺数不能当正常：" + "；".join(value.unchecked))
     lines += ["- " + line for line in severity.cap_lines(graded)]           # 申报 P0/P1 没有依据、封顶为 P2 的原因
     if human:
         lines += ["正文末尾写一段「待人工确认」，下面每一条都要写到（不增不减），可以按上下文写成通顺的话，"

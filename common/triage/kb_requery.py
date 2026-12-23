@@ -117,6 +117,9 @@ def record_hook(kb_dir, *, entry: str = "", ledger_path: str = "", session_handl
         if entry and nextrec.narrow_pairs(added):      # 参数变化的区间没缩成(v1.7.3 rc10):给接着缩的命令
             steps = steps + nextrec.narrow_lines(added, entry, session_handle, ledger_path,
                                                  available() if available else ())
+        if any(nextrec.record_source(it) == "record:gaussdb-whitelist" for it in added):
+            from ..evidence import row_guidance
+            steps += list(row_guidance.guidance(added))
         if not usable:
             return ledger, steps
         updated, found = requery(ledger, added, kb_dir=kb_dir)
