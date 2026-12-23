@@ -23,7 +23,7 @@ from ..skillrecord.base import CUT_METRIC, HEADLINE_METRIC, NOTE_METRICS
 from ..skillrecord.explain import MISESTIMATE_METRIC
 from ..skillrecord.udfcond import CALLS_CAP_METRIC, CALLS_METRIC, VOLATILITY_METRIC
 from ..triage import phenomena
-from . import playbook
+from . import playbook, readings
 from .grounding import root_ids
 from .ledger import EvidenceItem, EvidenceLedger
 from .skillrec import pointed_dims
@@ -78,6 +78,29 @@ def distributions(ledger: EvidenceLedger) -> Set[str]:
     return set(pointed_dims([{"metric": it.metric, "summary": it.summary} for it in ledger.items]))
 
 
+def _index_key(item: EvidenceItem) -> Tuple[str, ...]:
+    if not item.ts or not readings.is_wl(item) or item.metric != "行" or not item.confirmed:
+        return ()
+    parts = [s.partition("=") for s in str(item.value).split("，")]
+    fields = {k: v for k, _, v in parts}
+    if len(fields) != len(parts) or not ("index_usable" in fields or "indisusable" in fields):
+        return ()
+    schema = fields.get("schema_name") or fields.get("nspname")
+    if not schema or fields.get("nspname", schema) != schema:
+        return ()
+    names = (schema, fields.get("table_name", ""), fields.get("index_name", ""))
+    if not all(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_$]{0,62}", n) for n in names):
+        return ()
+    return (item.source, item.ts, item.category, *names)
+
+
+def index_peer(item: EvidenceItem, anchors: Sequence[EvidenceItem]) -> bool:
+    """正常索引也能作为对照，只选同一条目、时刻、模式和表下的另一索引。"""
+    key = _index_key(item)
+    return bool(key and any(k and key[:-1] == k[:-1] and key[-1] != k[-1]
+                            for k in map(_index_key, anchors)))
+
+
 def _sibling(item: EvidenceItem, anchors: Sequence[EvidenceItem], dists: Set[str]) -> bool:
     """全量分布维度里,同一次取数(来源、维度、时刻相同)、同一指标、对象不同的另一行:其余各类。概况与说明不算行。"""
     if item.metric in _NOT_ROWS or not item.objects or not item.ts or item.category not in dists:
@@ -113,7 +136,7 @@ def key_items(ledger: EvidenceLedger, judgment, cited: Set[str]) -> List[Evidenc
             continue
         if (_mechanism(it, objects, anchors)
                 or set(phenomena.evidence_terms([it])) & root_terms & stepped
-                or _sibling(it, anchors, dists)):
+                or index_peer(it, anchors) or _sibling(it, anchors, dists)):
             out.append(it)
     return out
 

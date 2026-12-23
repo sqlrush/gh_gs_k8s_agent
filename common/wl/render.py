@@ -86,6 +86,32 @@ def _related(v: Dict[str, Any]) -> str:
     return "%s（词根 %s；%s）" % (v["view"], "、".join(v["roots"][:4]), readers)
 
 
+def activity_hint(need: str, columns: Sequence[str]) -> str:
+    if not any(s in need.lower() for s in ("空闲事务", "事务中空闲", "idle in transaction")):
+        return ""
+    if not {"application_name", "state", "query", "xact_start", "usename", "datname"} <= set(columns):
+        return ""
+    return ("若目标是按语句归并，核对库、应用和取数范围后在授权结果上用 --local-sql-stdin。"
+            "不加工时也会按库、应用、账号和语句特征展示前五组。下例保留完整语句分组，实际取数应限定所问范围。"
+            "先核对原始行数有无截断，同一快照不能证明增长。每组用语句类别紧接数字和单位（个会话），写清分母。\n"
+            "SELECT datname, application_name, usename, query, COUNT(*) AS sessions, "
+            "MIN(xact_start) AS oldest, MAX(xact_start) AS newest FROM t "
+            "WHERE state = 'idle in transaction' GROUP BY datname, application_name, usename, query "
+            "ORDER BY sessions DESC")
+
+
+def _catalog_hint(need, draft):
+    parts = " ".join([need, _list(draft["sources"]), _list(draft["columns"])]).lower()
+    if any(k in parts for k in ("触发器", "pg_trigger", "tgenabled")):
+        return ("核对写入源表的模式、表名，查询 pg_trigger 的 tgname、tgenabled 及定义。"
+                "只读核实是否启用与触发条件，单次查询不能确定停用时刻。名称未取得时不猜名。")
+    if any(k in parts for k in ("非日志表", "relpersistence", "unlogged", "持久性")):
+        return ("目标表应能返回所有持久性状态。同风险范围只列业务模式中的普通非日志表，"
+                "排除 pg_catalog、information_schema、pg_toast、pg_temp 等系统及临时模式。"
+                "按现场版本核对 relkind 与 relpersistence 语义。u 只能证明类型，还需异常恢复记录才能判断丢数。")
+    return ""
+
+
 def search(out: Dict[str, Any]) -> str:
     d, cat, b = out["draft"], out["catalog"], out["budget"]
     lines = ["## 白名单检索：%s" % out["need"], "",
@@ -107,12 +133,19 @@ def search(out: Dict[str, Any]) -> str:
         lines.append("没有能覆盖的条目。")
     for c in out["candidates"]:
         lines += candidate(c) + [""]
+        if c.get("verdict") in ("direct", "superset"):
+            hint = activity_hint(out["need"], c["summary"]["columns"])
+            if hint and hint not in lines:
+                lines.append(hint)
     if out.get("propose_template") and (not out.get("action") or "propose" in out["action"]):
+        if note := _catalog_hint(out["need"], d):
+            lines.append(note)
         lines += ["申请写法（草稿已填好；把四项说明换成具体内容，常量需要按参数传的改成 {{参数名}} 并在 params 里说明）："]
         lines += ["- %s" % n for n in out.get("propose_notes") or ()]
         lines += [REMEDY_NOTE, "```bash", out["propose_template"], "```"]
     if out.get("action"):
-        lines += ["", "本次检索已结束。" + out["action"]]
+        lines += ["", "本次检索已结束。" + out["action"],
+                  "已查过这些候选，不重复检索相同条件。仅检索不能证明数据库状态，执行后核对实际返回列。"]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -149,6 +182,7 @@ def run(out: Dict[str, Any]) -> str:
     lines += ["- %s" % n for n in out.get("notes") or []]
     if out.get("db_now"):
         lines.append("- " + clock_note(out["db_now"]))
+    lines.extend("- " + sample["text"] for sample in out.get("idle_samples", ()))
     lines += ["", DATA_NOTE % e["id"], "", table(out["columns"], _glossed_rows(out["rows"]))]
     lines.append("记入证据（结论要用这些数字时）：`%s`" % (RECORD % record_args(out)))
     return "\n".join(lines) + "\n"

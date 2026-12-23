@@ -21,7 +21,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
-from . import dim_names, saturation
+from . import catalog_focus, dim_names, saturation
+from ..skillrecord import index_order
 from ..skillrecord.base import EXCLUDED_METRIC, HEADLINE_METRIC, NOTE_METRICS
 from ..skillrecord.whitelist import ROW_METRIC
 from ..triage import idle_txn
@@ -254,6 +255,31 @@ def _instance_connections(measured):
     return ""
 
 
+def _foreign_keys(items, query):
+    """只取最后一批连续对照里属于所问父表的线索，不能当作已确认的缺索引。"""
+    if not re.search(r"删|清理|外键|delete", query, re.I):
+        return None
+    rows = []
+    started = False
+    for it in reversed(items):
+        if it.source != "record:gaussdb-whitelist run" or it.metric != index_order.METRIC:
+            if started:
+                break
+            continue
+        started = True
+        parent = re.search(r" 引用 (\w+\.\w+)，", str(it.value), re.ASCII)
+        if (parent and _mentioned(parent[1], query) and it.kind == "measured" and not it.confirmed
+                and not it.summary.startswith("时段") and "列序核对：" in it.summary):
+            rows.append(str(it.value))
+    if not rows:
+        return None
+    text = "本批定义的列序对照仅供核实" + ("（前八项）" if len(rows) > 8 else "") + "。"
+    return Clue(text + "。".join(rows[::-1][:8]) + "。",
+                "删除父行时要检查子表引用，缺少有效的前导索引可能反复扫描子表，尚需用执行计划和耗时核实",
+                "请 DBA 逐表核对模式、约束列序、索引有效性和实际访问路径。仅对证实缺少覆盖且影响删除的子表，"
+                "评估写入开销、锁风险和回退方案，审批后由 DBA 在维护窗口人工执行补建，以外键列为前导，按相同批量复测计划和耗时。")
+
+
 def _site_clue(measured, query):
     """没有提交引用的截止收尾也保留已核实的对象读数。库限额与实例总连接不能配对。"""
     seen = set()
@@ -263,7 +289,7 @@ def _site_clue(measured, query):
         cap = saturation.limit_reading(it)
         if cap and cap.scope == saturation.DATABASE.name and _mentioned(cap.target, query) and "连接" in query:
             return Clue(f"查到 {cap.target} 库的连接上限 datconnlimit 为 {cap.value}。" + _instance_connections(measured),
-                        "实例总连接数和库级限额统计范围不同，单凭上限无法判定拒绝连接的原因",
+                        "库级限额检查的是新建连接，已有连接可继续使用。实例总连接数和库级限额统计范围不同，单凭上限无法判定拒绝连接的原因",
                         "请 DBA 人工核对报错时同一库的连接总数、角色限额和服务端报错。"
                         "若确认库级限额耗尽，请应用负责人评估后人工执行缩小连接池的操作，或由 DBA 评估容量、审批后调整库级上限。复测新连接，避免直接调大实例参数。")
         if it.metric != ROW_METRIC or "索引" not in query:
@@ -303,7 +329,9 @@ def _lead_clue(measured: Sequence[Any]) -> Optional[Clue]:
             if kind:
                 text += f"另有 {count} 个停在 {kind} 之后。"
     return Clue(text, LEAD_DIRECTION, (LEAD_NEXT % label) +
-                "若确认存在遗漏的事务结束路径，由应用负责人评审修复并人工执行发布，复查两次采样的变化。")
+                "若确认存在遗漏的事务结束路径，由应用负责人评审修复并人工执行发布，复查两次采样的变化。"
+                "逐组确认业务结果，应用无法回收时，经审批由 DBA 人工执行会话清理，未提交的修改会回滚。"
+                "请运维核对 idle_in_transaction_session_timeout 现值与配置基线是否一致，并评估正常长事务的影响。")
 
 
 def _next_for(whos: Sequence[str]) -> str:
@@ -381,16 +409,36 @@ def _gap_and_next(family: str, clue: Optional[Clue]) -> Tuple[str, str]:
 
 def violation_family(rules: Sequence[str]) -> str:
     """退回项卡在哪一类:知识库(gate4 / gate5)、处置(gate3),其余为空。"""
+    if rules and set(rules) == {"gate4.precedent_not_adopted"}:
+        return "precedent"
     families = {str(rule).split(".")[0] for rule in rules}
     return "kb" if families & {"gate4", "gate5"} else "action" if "gate3" in families else ""
 
 
 def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited: Sequence[Any] = (),
                      candidates: Sequence[Any] = (), lock: str = "", plan: str = "", live: bool = False,
-                     family: str = "", primary: Sequence[str] = (), query: str = "") -> List[str]:
+                     family: str = "", primary: Sequence[str] = (), query: str = "", comparisons: Sequence[Any] = (),
+                     selected: Sequence[Any] = ()) -> List[str]:
     """「**结论** / **下一步**」两段。setting:(实例环境的说法, 评估时段)。primary:最后一次提交的根因对象。"""
-    clue = strongest(measured, cited, candidates, lock, live, primary, query) if measured else None
+    topic = catalog_focus.topic(query)
+    if topic:
+        diagnostic, step = catalog_focus.explanation(topic, query, selected, family in ("kb", "action"))
+        if family in ("kb", "action"):
+            step += _gap_and_next(family, None)[1]
+        return ["**结论**", "", HEAD % setting + diagnostic, "", "**下一步**", "", step]
+    if family == "precedent":
+        family = "kb"
+    clue = _foreign_keys(comparisons, query) if live and measured and not family else None
+    if measured and not clue:
+        clue = strongest(measured, cited, candidates, lock, live, primary, query)
+    if selected:
+        extra_rows = "".join(row.text for row in selected)
+        if clue and live and selected[0].metric in ("sessions", "session_count", "cnt") and idle_txn.leads(measured):
+            extra_rows = clue.text + extra_rows
+        clue = Clue(extra_rows, READING_DIRECTION, selected[0].next_step)
     gap, next_step = _gap_and_next(family, clue)
+    if family and selected and selected[0].source in ("sql:sqltune.exec_history", "triage.window_sql"):
+        next_step = selected[0].next_step + next_step
     extra = PLAN_CLUE % plan if plan else ""
     if not measured:
         body = NOTHING_MEASURED + "，" + gap + "。"

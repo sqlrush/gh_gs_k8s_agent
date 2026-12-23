@@ -100,11 +100,20 @@ def _now_plan(found: Sequence[str]) -> Tuple[Suggestion, ...]:
     return tuple(plan)
 
 
+XID_ERROR = re.compile(r"can['’]t fit xid into page|事务号(?:回收|回卷|冻结|跨度)", re.I)
+
+
 def suggestions(query_text: str, eval_window: Mapping, available: Sequence[str]) -> Tuple[Suggestion, ...]:
     """按现象挑 record 命令:只留 available(白名单且有转换规则)里的技能,去重,最多 MAX_COMMANDS 条。"""
+    from ..evidence import catalog_focus
     found = symptoms(query_text)
     win = window_of(eval_window)
     plan = _window_plan(found, win) if win else _now_plan(found)
+    if not win and catalog_focus.topic(query_text or ""):
+        return ((Suggestion(("gaussdb-changes", "--hours", "24"), "对齐最近一天的实例启动时间、对象创建和修改时间"),)
+                if "gaussdb-changes" in available else ())
+    if not win and XID_ERROR.search(query_text or ""):
+        plan = (Suggestion(("gaussdb-vacuum",), "核对事务号跨度、复制槽与现场回收水位"), *plan)
     if win:
         from . import hist_xact
         if hist_xact.requested(query_text or ""):
@@ -217,27 +226,37 @@ def record_source(item):
     return str(getattr(item, "source", "") or "").partition(" ")[0]
 
 
-def call_lines(added, items, entry, session_handle, ledger_path, available):
-    """本批榜内另有高频短语句时先查 CPU 最高者的计划。调用量悬殊只是取证线索。"""
-    if not entry or "gaussdb-sqltune" not in available:
-        return []
+def hot_sql_id(added, items):
+    """同一批榜单中有高频短语句作对照时，返回唯一的 CPU 最高语句。"""
     metrics = {}
     for it in added:
         if (record_source(it) != "record:gaussdb-topsql" or not it.confirmed or
                 it.metric not in ("cpu_sec", "calls") or len(it.objects) != 1 or
-                not re.fullmatch(r"[0-9]+", it.objects[0]) or
+                not re.fullmatch(r"[0-9]{1,20}", it.objects[0]) or
                 type(it.value) not in (int, float) or it.value <= 0):
             continue
         metrics.setdefault(it.objects[0], {})[it.metric] = it.value
     rows = {k: v for k, v in metrics.items() if len(v) == 2}
     if len(rows) < 2:
-        return []
+        return ""
     sid = max(rows, key=lambda k: rows[k]["cpu_sec"])
+    if sum(v["cpu_sec"] == rows[sid]["cpu_sec"] for v in rows.values()) != 1:
+        return ""
     if not any(v["calls"] >= 10 * rows[sid]["calls"] and v["cpu_sec"] >= .1 * rows[sid]["cpu_sec"]
                for v in rows.values()):
-        return []
+        return ""
     if any(record_source(it) in ("record:gaussdb-sqltune", "record:gaussdb-explain")
            and sid in it.objects for it in items):
+        return ""
+    return sid
+
+
+def call_lines(added, items, entry, session_handle, ledger_path, available):
+    """本批榜内另有高频短语句时先查 CPU 最高者的计划。调用量悬殊只是取证线索。"""
+    if not entry or "gaussdb-sqltune" not in available:
+        return []
+    sid = hot_sql_id(added, items)
+    if not sid:
         return []
     sug = Suggestion(("gaussdb-sqltune", sid), "核对高 CPU 语句的计划条件")
     lines = ["同批高 CPU 语句的调用次数相差一个数量级以上。先查 CPU 最高者的计划条件，"
