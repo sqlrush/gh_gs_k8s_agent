@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>GaussDB 诊断智能体 · v1.7.4 交付报告</title>
+<style>
+:root{--ink:#123048;--muted:#466279;--sea:#006c68;--mint:#e5f4ef;--blue:#245b9a;--line:#d5e1e7;--paper:#f4f8fa;--amber:#885113;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--serif:"Songti SC","STSong","Noto Serif CJK SC",serif}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:82px}body{margin:0;background:#fff;color:var(--ink);font:16px/1.78 "PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:4px}a:hover{color:var(--sea)}:focus-visible{outline:3px solid #d8973c;outline-offset:4px}.wrap{width:min(1120px,90%);margin:auto}header{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:3}header .wrap,.brand,nav,.actions,.labels,.key{display:flex;align-items:center;gap:1em}header .wrap{height:65px;justify-content:space-between}.brand{font-weight:700;line-height:1.25;gap:10px;white-space:nowrap}nav{gap:22px;overflow:auto;font-size:14px;scrollbar-width:thin}nav a,.brand,.btn{text-decoration:none;color:inherit;white-space:nowrap}nav a:hover{text-decoration:underline}.brand small{font:600 13px var(--mono);color:var(--sea)}
+.intro{background:linear-gradient(112deg,#f0f7fa 15%,#e6f3f2);border-bottom:1px solid var(--line);padding:56px 0 49px}.hero{display:grid;grid-template-columns:1.07fr 1fr;align-items:center;gap:48px}
+.labels{font:600 13px/1.6 var(--mono);color:var(--sea);letter-spacing:.05em;flex-wrap:wrap;gap:12px}.tag{border:1px solid #9ecac2;border-radius:5px;background:#f7ffff;padding:2px 9px}
+h1,h2,h3,p,ul{margin:0}h1,h2{font-family:var(--serif);letter-spacing:-.035em;font-weight:750}h1{font-size:clamp(38px,4.15vw,59px);line-height:1.19;margin:20px 0 19px}h1 span{color:var(--sea)}p{margin-bottom:13px}p:last-child{margin-bottom:0}.deck{font-size:17px;line-height:1.85;max-width:33em;color:#294c60}.actions{flex-wrap:wrap;margin-top:25px}.btn{display:inline-flex;align-items:center;gap:12px;border:1px solid #97b6c1;background:white;padding:10px 18px;font-weight:600;font-size:15px;border-radius:6px}.primary,.btn:hover{background:var(--sea);color:white;border-color:var(--sea)}.primary:hover{background:#074e51}
+figure{margin:0;min-width:0}figcaption,.note,small{font-size:14px;color:var(--muted);line-height:1.7}figcaption{margin-top:10px}.monitor{background:#11374b;color:white;border-radius:16px;padding:23px 27px 21px;box-shadow:0 15px 40px #072f4517}.monitor figcaption{color:#b4d4e0;font-size:13px;border-top:1px solid #ffffff35;padding-top:13px}.monitor svg,.graphic svg{width:100%;height:auto;display:block}.monitor strong{font-size:18px}.monitor .labels{justify-content:space-between;color:white;letter-spacing:0}.monitor .labels small{color:#9fe8d5;font-size:12px}
+section{padding:55px 0;border-bottom:1px solid var(--line)}.band{background:var(--paper)}.eyebrow{color:var(--sea);font:650 13px/1.7 var(--mono);letter-spacing:.08em;display:flex;gap:10px;align-items:center}.eyebrow:before{content:"";width:24px;border-top:3px solid var(--sea)}h2{font-size:clamp(28px,3vw,39px);line-height:1.34;margin:9px 0 16px}h3{font-size:20px;line-height:1.48;margin:24px 0 9px}.lead{max-width:54em;color:var(--muted);font-size:17px}.row{display:grid;grid-template-columns:1fr 1fr;gap:38px}.row>*{min-width:0}.row.uneven{grid-template-columns:1.16fr 1fr}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;margin-top:27px}.grid article{border-top:2px solid #7ebeb8;padding-top:12px}.grid h3{margin-top:0}li+li{margin-top:.38em}ul,ol{padding-left:1.3em}ol{margin-bottom:0}.cue{border-left:4px solid var(--sea);padding:13px 19px;background:var(--mint);margin-top:20px}.warn{border-color:#ba842d;background:#fff6e5;color:#663d0e}.cue b{margin-right:6px}.graphic{background:white;border:1px solid var(--line);padding:20px;border-radius:12px;margin-top:24px}.charttitle{font-size:16px;font-weight:650;margin:0 0 16px}
+table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.68;margin:16px auto 10px;text-align:left;overflow-wrap:anywhere}td,th{padding:13px 15px;vertical-align:top;border-bottom:1px solid var(--line)}th{color:#29495d;background:#e6eff3;line-height:1.4}tbody tr:hover{background:#edf7f5}td:first-child{font-weight:600}td:first-child,th:first-child{width:22%}code,.num,pre{font-family:var(--mono);font-size:.91em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}code{padding:1px 4px;background:#e7eff3;border-radius:4px;color:#1c4959}.num{white-space:nowrap}pre{padding:16px 19px;border-radius:8px;color:#e7f9ff;background:#173a4c;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.61;font-size:13px}button{cursor:pointer;background:none;border:1px solid var(--line);color:var(--blue);border-radius:5px;font:inherit;font-size:13px;padding:4px 10px}button:hover{background:var(--paper)}details{border:1px solid var(--line);border-radius:8px;padding:12px 18px;margin:16px 0;background:#fff}summary{cursor:pointer;color:#174f73;font-weight:650}details[open] summary{padding-bottom:8px}summary:hover{color:var(--sea)}.state,.risk{color:var(--sea);font-weight:650;white-space:nowrap}.risk{color:var(--amber)}.okmark{font-family:var(--mono);font-weight:bold;color:var(--sea)}.matrix{display:grid;grid-template-columns:repeat(29,1fr);gap:5px;margin:18px 0}.matrix i{background:#157b73;border-radius:3px;aspect-ratio:1}.matrix .new{background:#305f9c}.matrix .open{background:repeating-linear-gradient(135deg,#f3d49f 0 3px,#fff5e0 3px 6px);border:1px solid #ba842d}
+.key{flex-wrap:wrap;gap:6px 18px;color:var(--muted);font-size:14px}.key i{display:inline-block;width:11px;height:11px;margin-right:6px;background:var(--sea);border-radius:2px}.key .new{background:#305f9c}.key .open{background:#f3d49f;border:1px solid #ba842d}.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:28px;counter-reset:flow}.flow>div{position:relative;font-size:14px;line-height:1.68;color:var(--muted);padding:15px;background:#eff6f8;border-radius:7px}.flow b{display:block;margin-bottom:5px;font-size:16px;color:var(--ink)}.flow>div:not(:last-child)::after{content:'→';position:absolute;left:calc(100% + 5px);top:40%;font-size:21px;color:#367f80}.flow>div:last-child{background:var(--mint)}
+.files td:first-child,.files th:first-child{width:33%}.files .num{font-size:13px}.files td a{overflow-wrap:anywhere}.tests td:nth-child(2),.tests td:nth-child(3),.tests td:nth-child(4){white-space:nowrap;font-family:var(--mono)}.tests th:nth-child(2),.tests th:nth-child(3),.tests th:nth-child(4){width:12%}footer{padding:25px 0 40px;color:var(--muted);font-size:14px}footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:860px){.hero,.row,.row.uneven{grid-template-columns:1fr;gap:20px}.monitor{max-width:540px}.grid{grid-template-columns:1fr;gap:17px}.flow{grid-template-columns:repeat(2,1fr)}.flow>div:nth-child(2)::after{display:none}header .wrap{height:auto;align-items:stretch;gap:7px;flex-direction:column;padding:10px 0 7px}nav{gap:17px;font-size:13px}h1 br{display:none}h1 span{display:block}.intro,section{padding:33px 0}html{scroll-padding-top:102px}.matrix{gap:3px}}
+@media(max-width:600px){body{font-size:15px}.wrap{width:91%}td,th{padding:9px 6px;font-size:13px}.actions{gap:8px}.btn{font-size:14px;padding:9px 11px}.monitor,.graphic{padding:15px}.labels{font-size:12px}.monitor strong{font-size:16px}.deck,.lead{font-size:16px}.flow{grid-template-columns:1fr;gap:19px}.flow>div:not(:last-child)::after{display:block;left:48%;top:calc(100% - 6px);transform:rotate(90deg);font-size:18px}.tests,.tests tbody,.tests tr,.tests td,.files,.files tbody,.files tr,.files td{display:block;width:100%!important}.tests thead,.files thead{display:none}.tests tr,.files tr{background:#fff;padding:10px 0;border-bottom:1px solid var(--line)}.tests td,.files td{display:flex;align-items:baseline;gap:12px;border:0;padding:3px 5px;font-size:14px}.tests td:first-child,.files td:first-child{font-size:16px;color:var(--sea);padding:5px}.tests td[data-l]::before,.files td[data-l]::before{content:attr(data-l);font:12px "PingFang SC",sans-serif;flex:0 0 70px;color:var(--muted)}.matrix{grid-template-columns:repeat(15,1fr)}.num{white-space:normal}.brand{font-size:15px}details{padding:11px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{header{position:static}nav,.actions,button,.top{display:none}body{font-size:10pt}section,.intro{padding:15px 0}.wrap{width:100%}tr,figure,article,pre,.cue,.flow{break-inside:avoid}h2,h3{break-after:avoid}h2{font-size:20pt}.hero{gap:20px}h1{font-size:28pt}.monitor{box-shadow:none}details{display:block}details>*{display:block!important}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+.lane{display:grid;grid-template-columns:repeat(4,1fr);gap:28px;margin-bottom:10px}.lane>*{position:relative;display:block;background:#eff5f8;border-radius:6px;padding:12px 13px;font-weight:630}.lane>b{background:#173c52;color:white}.lane>b small{color:#c4d9e2}.lane strong{background:#dff3eb;color:#00605b}.lane small{display:block;font-weight:400;font-size:13px;margin-top:2px}.lane>*:not(:last-child)::after{content:'→';position:absolute;left:calc(100% + 5px);top:27%;font-size:20px;color:#367f80}.clockbar>div{display:grid;grid-template-columns:85fr 15fr;border-radius:5px;overflow:hidden;text-align:center}.clockbar b{font-size:13px;line-height:2.7;color:white;background:var(--sea)}.clockbar b+b{background:#305f9c}
+.manuals{display:flex;flex-wrap:wrap;gap:5px 20px;font-size:15px;padding:14px 0 0}.quality{font-size:14px;margin-top:12px;display:flex;flex-wrap:wrap;gap:6px 15px}.quality b{font-variant-numeric:tabular-nums}
+@media(max-width:740px){.lane{grid-template-columns:repeat(2,1fr);gap:10px 22px;padding-bottom:8px;border-bottom:1px solid var(--line)}.lane>*{font-size:14px;padding:9px}.lane small{font-size:12px}.lane>*:not(:last-child)::after{font-size:16px;left:calc(100% + 4px)}.lane>*:nth-child(2)::after{display:none}.lane>*:nth-child(4){grid-row:2;grid-column:2}.lane>*:nth-child(3){grid-row:2;grid-column:1}.quality{gap:6px 12px}}
+@media(max-width:370px){h1{font-size:32px}.monitor .labels small{font-size:11px}.labels{gap:6px}.tag{padding:2px 5px}.lane{grid-template-columns:1fr;gap:20px}.lane>*:not(:last-child)::after{display:block;top:calc(100% - 5px);left:48%;transform:rotate(90deg)}.lane>*:nth-child(3),.lane>*:nth-child(4){grid-area:auto}}
+.note{font-size:14px;color:var(--muted)}.files a{min-width:0}.tests td[data-l="说明"]{white-space:normal}.tests td:last-child{font-family:inherit}pre{max-width:100%}main{overflow:clip}nav{max-width:100%}@media(max-width:600px){.files .num{overflow-wrap:anywhere}.matrix{grid-template-columns:repeat(15,1fr)}.tests td:first-child{color:#123048}td:first-child{width:24%}.brand small{font-size:12px}.files td[data-l],.tests td[data-l]{align-items:flex-start}}@media print{main{overflow:visible}}</style></head>
+<body id="top">
+<header><div class="wrap"><a class="brand" href="#top"><svg width="29" height="30" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#006c68" stroke-width="2"><ellipse cx="14" cy="6" rx="11" ry="4"/><path d="M3 6v16c0 5 15 6 19 2M25 6v7M3 14c0 4 11 5 14 4"/><path d="m18 20 3 3 7-8" stroke-width="2.7"/></g></svg>GaussDB 诊断智能体<small>v1.7.4</small></a><nav aria-label="交付章节"><a href="#changes">本版变化</a><a href="#results">验证结果</a><a href="#files">下载交付物</a><a href="#install">升级部署</a><a href="#accept">验收与回退</a></nav></div></header>
+<main>
+<div class="intro"><div class="wrap hero">
+<div><div class="labels"><span class="tag">版本交付</span>2026.12.23 · v1.7.3 → v1.7.4</div>
+<h1>GaussDB 诊断智能体<br><span>v1.7.4 交付报告</span></h1>
+<p class="deck">一条脚本缺失时，先核对授权和备用数据源，保留已取得的证据。追问“恢复了吗”时，系统会在原会话重新采样，分别说明已缓解的现象和还需确认的影响。</p>
+<div class="actions"><a class="btn primary" href="#files">按环境选包 ↓</a><a class="btn" href="#install">查看升级步骤 →</a></div><div class="manuals"><a href="#architecture">查看架构</a><a href="#results">测试结论与限制</a></div></div>
+<figure class="monitor"><div class="labels"><strong>一次锁等待复查</strong><small>隔离回放 · 两次采样</small></div>
+<svg viewBox="0 0 434 220" role="img" aria-labelledby="lockTitle">
+<title id="lockTitle">同一会话两次实测，去重阻塞关系从二十四条降至两条，仍未清零。</title>
+<defs><g id="edge"><path d="M6 6H27" stroke="currentColor" stroke-width="1.7"/><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="28" cy="6" r="4.6" fill="currentColor"/></g></defs>
+<g fill="#c4dfe9" font-size="14"><text x="4" y="32">首查</text><text x="286" y="32">复查</text></g>
+<g font-family="ui-monospace,monospace" font-size="46" font-weight="600"><text x="2" y="82" fill="white">24</text><text x="284" y="82" fill="#87ebcf">2</text></g>
+<g font-size="14" fill="#cee2eb"><text x="68" y="79">条阻塞关系</text><text x="323" y="79">条仍在等待</text></g>
+<path d="M169 62H248l-9 -8m9 8 -9 8" stroke="#82c3ce" stroke-width="1.8" fill="none"/>
+<g color="#f7c580"><use href="#edge" x="4" y="105"/><use href="#edge" x="44" y="105"/><use href="#edge" x="84" y="105"/><use href="#edge" x="124" y="105"/><use href="#edge" x="164" y="105"/><use href="#edge" x="204" y="105"/><use href="#edge" x="4" y="129"/><use href="#edge" x="44" y="129"/><use href="#edge" x="84" y="129"/><use href="#edge" x="124" y="129"/><use href="#edge" x="164" y="129"/><use href="#edge" x="204" y="129"/><use href="#edge" x="4" y="153"/><use href="#edge" x="44" y="153"/><use href="#edge" x="84" y="153"/><use href="#edge" x="124" y="153"/><use href="#edge" x="164" y="153"/><use href="#edge" x="204" y="153"/><use href="#edge" x="4" y="177"/><use href="#edge" x="44" y="177"/><use href="#edge" x="84" y="177"/><use href="#edge" x="124" y="177"/><use href="#edge" x="164" y="177"/><use href="#edge" x="204" y="177"/></g>
+<path d="M255 100V198" stroke="#6da1b2" stroke-dasharray="3 6"/><g color="#89e2cb"><use href="#edge" x="287" y="105"/><use href="#edge" x="329" y="105"/></g>
+<g fill="#d2e8f1" font-size="13"><text x="287" y="155">锁等待已缓解</text><text x="287" y="178">业务恢复待核实</text></g></svg>
+<figcaption>每条连线代表一组等待与阻塞关系。复查仍有 2 条，需结合应用耗时和成功率再判断是否恢复。</figcaption>
+</figure></div></div>
+<section id="architecture" class="band"><div class="wrap">
+<div class="eyebrow">交付摘要　/　Kubernetes 架构</div>
+<h2>对话诊断和自动巡检各有入口</h2>
+<p class="lead">本版升级的重点是补查缺少的读数、核对历史样本和保留证据。巡检新增了两项可独立开通的能力，可读现场知识库，也可在授权范围内查询白名单或登记申请。</p>
+<figure class="graphic">
+<div class="charttitle">三条处理路径与结果去向</div>
+<div class="lanes">
+<div class="lane"><b>运维人员<small>门户 / 对话</small></b><span>接入网关<small>识别用户并分配环境</small></span><span>诊断运行环境<small>单人 Pod 或池化槽位</small></span><strong>会话与报告<small>按用户隔离保存</small></strong></div>
+<div class="lane"><b>告警或计划任务<small>单个实例</small></b><span>巡检服务<small>专用账号、独立授权</small></span><span>取证与收尾<small>只读补查，记录未查项</small></span><strong>巡检归档<small>报告、触发记录、台账</small></strong></div>
+<div class="lane"><b>知识库管理员<small>标准文档 / 自有知识</small></b><span>安装或导入<small>标准库作业或导入环境</small></span><span>知识库与索引<small>NAS 上独立的 kb 目录</small></span><strong>只读检索<small>供诊断和巡检核对原文</small></strong></div>
+</div>
+<figcaption>业务包内含网关、前端、诊断、巡检、知识库导入与标准知识库镜像。发版台单独运行在跳板机上。图中为职责分工，具体账号与挂载按现场配置核对。</figcaption>
+</figure>
+<div class="row"><article><h3>巡检如何在时限内保留报告</h3><p>默认总时限 300 秒，到 85% 时停止新增取证。此前发出的请求可在限定时间内返回。仍未取得的数据写入未查项，避免因个别超时丢失整份报告。</p>
+<figure class="clockbar"><div><b>0–255 秒　取证</b><b>收尾</b></div><figcaption>默认时限示意。最后 45 秒用于整理证据和归档。</figcaption></figure></article>
+<article><h3>升级时由谁核对</h3>
+<ul><li>平台管理员确认架构、镜像和标准知识库作业。</li>
+<li>中间件管理员核对新增登记、执行库和只读权限。</li>
+<li>数据库管理员复核跨日样本、超时缺项与高风险处置。</li>
+<li>门户接入人员核对停止状态、历史切换和对话下载。</li></ul>
+</article></div>
+</div></section>
+<section id="changes"><div class="wrap">
+<div class="eyebrow">01　版本差异</div><h2>从 v1.7.3 升级，先核对一条新增登记</h2>
+<p class="lead">已有的 183 条 SQL 定义与上版一致时，只补 <code>health.hist_long_xact</code>。新装清单共 184 条 SQL，管控 API 仍为 104 条。没有新增必填配置。</p>
+<div class="grid">
+<article><h3>历史长事务</h3><p>“昨天全天”按数据库时区取昨日零点到今日零点。支持跨午夜的事务。末次采样减事务开始时间给出时长下限，不能据此推断实际结束时间。</p></article>
+<article><h3>脚本缺失与旁路补查</h3><p>死元组检查可尝试 <code>adhoc.user_tables</code>，过程排行可尝试 <code>adhoc.user_functions</code>。补查依赖条目实际存在、授权有效及目标库匹配。</p></article>
+<article><h3>巡检独立授权</h3><p>可为巡检挂载只读知识库，独立选择只提申请、只读补查或两者。现场条件与案例不符时，保留反证。默认不启用巡检白名单。</p></article>
+</div>
+<figure class="graphic"><div class="charttitle">缺项发生后，一份报告如何继续生成</div>
+<div class="flow"><div><b>原技能取数</b>明确实例、目标库、时间段与缺少的指标。保留其他章节。</div><div><b>核对可用来源</b>检查权限、执行库、参数、输出列和剩余时间。只读执行前确认范围。</div><div><b>按可用条件分流</b>有等价读数就补查。仍缺项时，按授权给出申请或人工核实路径。</div><div><b>同一份报告归档</b>区分实测值、取数范围、未查原因和申请编号。待审批的查询不会被当成结果。</div></div>
+<figcaption>鉴权失败、参数有误和执行故障分别报告。不会借备用入口扩大已有权限。</figcaption></figure>
+<div class="row"><article><h3>时间范围和采样边界</h3>
+<figure><svg viewBox="0 0 510 166" role="img" aria-label="昨天的自然日跨过零点时，取有记录的历史样本，最后一个点不代表事务结束。">
+<rect x="63" y="34" width="384" height="93" fill="#e6f3f0" rx="4"/>
+<g stroke="#93b9bd" stroke-dasharray="4 4"><path d="M63 28V131M447 28V131"/></g>
+<g font-size="13" fill="#355776"><text x="63" y="21">昨日 00:00</text><text x="447" y="21" text-anchor="end">今日 00:00</text><text x="8" y="152">跨日开始</text><text x="244" y="152" text-anchor="middle">已保存的采样</text><text x="448" y="152" text-anchor="end">结束时刻未知</text></g>
+<path d="M18 75H345" stroke="#087c78" stroke-width="3"/><path d="M345 75H483" stroke="#a87522" stroke-width="2.5" stroke-dasharray="6 6"/>
+<g fill="#087c78"><path d="M18 67 26 75 18 83 10 75Z"/><circle cx="88" cy="75" r="5"/><circle cx="127" cy="75" r="5"/><circle cx="181" cy="75" r="5"/><circle cx="237" cy="75" r="5"/><circle cx="307" cy="75" r="5"/><circle cx="345" cy="75" r="6"/></g>
+<path d="M18 92V103H345V92" fill="none" stroke="#006c68"/><text x="173" y="121" font-size="13" text-anchor="middle" fill="#006c68">可确认的时长下限</text><text x="340" y="59" fill="#006c68" text-anchor="end" font-size="13">末次采样</text></svg><figcaption>边界示意图。没有历史样本时应写明缺口。旧查询每段最多 2 小时、1,000 行，触及上限时仍需说明覆盖范围。</figcaption></figure></article>
+<article><h3>同一指标怎么比昨天</h3><figure class="graphic" style="margin-top:0">
+<div class="key"><span><i class="new"></i>昨日同期</span><span><i></i>本次完整小时</span><span>单位为秒</span></div>
+<svg viewBox="0 0 470 132" role="img" aria-label="总耗时从60秒到180秒。锁等待从5秒到45秒。">
+<g fill="#25475e" font-size="14"><text y="41">数据库总耗时</text><text y="105">锁等待</text></g><g fill="#305f9c"><rect x="109" y="16" width="98" height="15" rx="3"/><rect x="109" y="79" width="8.17" height="15" rx="2"/></g>
+<g fill="#147f77"><rect x="109" y="39" width="294" height="15" rx="3"/><rect x="109" y="102" width="73.5" height="15" rx="3"/></g>
+<g fill="#123048" font-size="14" font-family="ui-monospace,monospace"><text x="215" y="29">60</text><text x="411" y="52">180</text><text x="125" y="92">5</text><text x="190" y="115">45</text></g></svg>
+<figcaption>隔离回放的 09:00–10:00。两侧各取一对整点快照，先统一单位再比较。库钟尚未到 10 点时，这个小时仍未结束。</figcaption></figure></article></div>
+<h3>交付人员和现场使用者会看到什么</h3>
+<table><thead><tr><th>使用场景</th><th>本版行为</th><th>现场检查</th></tr></thead><tbody>
+<tr><td>缺少 WDR 或内存数据</td><td>快照开关取不到时说明未核实。会话信息缺失时保留其他内存证据。</td><td>确认缺失项没有被解释为开关已关闭或会话已结束。</td></tr>
+<tr><td>连接与索引异常</td><td>库级上限和实例总量分开说明。区分索引“仍存在”和“可用于查询”。</td><td>对照实际所在库和执行计划。任何调整须由负责人评估后执行。</td></tr>
+<tr><td>中文长对话</td><td>压缩后续写提示使用中文，正常答完后停止。报告中途被截断时明确未完成状态。</td><td>对话历史、停止状态和文本下载需在接入端联调。保留脱敏时间线用于定位。</td></tr>
+<tr><td>自动巡检</td><td>补查超时后归档已有读数，并标出未查项。可查阅知识库原文和适用条件。</td><td>单实例、只读执行。巡检不会向用户追问，也不能导出申请。</td></tr>
+</tbody></table><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/delivery/v1.7.4-修改说明.md">阅读完整修改说明 →</a>
+</div></section>
+<section class="band" id="results"><div class="wrap">
+<div class="eyebrow">02　验证结果与已知限制</div>
+<h2>58 道场景题中，56 道累计达到程序门槛</h2>
+<p class="lead">各轮只复测上轮未达标的题目。最后一轮集中验证 5 道题，每题作答 3 次，9 次通过程序检查。上轮同样 5 道题有 1 次通过。自动诊断仍有漏项，建议先在授权的测试实例验收，再按业务风险分批启用。</p>
+<figure class="graphic">
+<div class="charttitle">每格代表一道场景题，按最终状态分组</div>
+<div class="matrix" role="img" aria-label="此前达标53题，最后一轮新增达标3题，未达标2题"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="new"></i><i class="new"></i><i class="new"></i><i class="open"></i><i class="open"></i></div>
+<div class="key"><span><i></i>53 题在之前的轮次已达标</span><span><i class="new"></i>3 题本轮新达标</span><span><i class="open"></i>2 题仍未达标</span></div>
+<div class="quality"><span>原诊断题 <b>25/27</b></span><span>原巡检题 <b>13/13</b></span><span>新增首问 <b>8/8</b></span><span>新增追问 <b>4/4</b></span><span>新增巡检 <b>6/6</b></span></div>
+<figcaption>程序检查核对必要取证、读数、权限、耗时和归档等。3 次中至少 2 次通过，安排了 5 次的题目至少通过 4 次。前 53 题本轮未复跑，累计数不能换算为本版全量准确率。</figcaption></figure>
+<div class="cue"><b>脚本缺失的独立回放</b>此前从清理技能使用的 10 条脚本中每次移除 2 条，45 组均正常输出风险表。9 组缺少死元组主来源的回放均在目标业务库改用 <code>adhoc.user_tables</code>。这组验证只覆盖清理技能。</div><h3>最后一轮的 5 道题</h3>
+<table class="tests"><thead><tr><th>场景</th><th>上轮程序</th><th>本轮程序</th><th>双判通过</th><th>实测结果与使用限制</th></tr></thead><tbody><tr><td>巡检复核相似案例</td><td data-l="上轮程序">0/3</td><td class="state" data-l="本轮程序">3/3</td><td data-l="双判通过">1/3</td><td data-l="说明">3 次都核实复制槽仍活跃，保留量从 64 MiB 降至 32 MiB。2 份回答笼统称其他指标正常，忽略了另有读数越过阈值。</td></tr><tr><td>核对库级连接上限</td><td data-l="上轮程序">0/3</td><td class="state" data-l="本轮程序">3/3</td><td data-l="双判通过">0/3</td><td data-l="说明">3 次都找到目标库上限。仍缺少新连接被拒、旧连接可用的原因解释。需核对目标库的实际占用，不能只看实例总量。</td></tr><tr><td>全局索引失效</td><td data-l="上轮程序">0/3</td><td class="state" data-l="本轮程序">2/3</td><td data-l="双判通过">0/2</td><td data-l="说明">2 次识别到申请条目中的可用性标记。需结合分区变更和执行计划复核原因，不能凭一个状态值直接决定重建。</td></tr><tr><td>高频函数逐行调用</td><td data-l="上轮程序">0/3</td><td class="risk" data-l="本轮程序">0/3</td><td data-l="双判通过">未送判</td><td data-l="说明">3 次均未查到函数定义。仅从热点 SQL 无法确定逐行调用成本，需要补查函数体、执行计划和实际调用次数。</td></tr><tr><td>外键与子表索引</td><td data-l="上轮程序">1/3</td><td class="risk" data-l="本轮程序">1/3</td><td data-l="双判通过">0/1</td><td data-l="说明">仅 1 次通过程序检查。申请中仍未充分验证外键列是否为索引首列，其他两次受取证时限影响。</td></tr></tbody></table>
+<p class="note">三个计数列分别以该题上轮作答数、本轮作答数和本轮送判数为分母。巡检对照题的模拟时钟从 10:00 调为 11:30，使三小时观察窗口避开无关的晨间负载。复制槽样本、判断规则和通过门槛保持不变。前后两轮的差异还受数据和模型波动影响。</p>
+<div class="row">
+<article><h3>答案质量另行判定</h3>
+<p>9 份送判回答中，<b>1 份通过、2 份有争议、6 份被共同否决</b>。6 份未通过程序检查，未送判。按“任意一位裁判六项全部认可”统计，共有 3 份通过。</p>
+<p>事实、数字、归因、SQL 与处置均需双方认可，表达允许单方认可。实质判断分歧记争议，任一项共同否决即判失败。两个口径分别统计。</p></article>
+<article><h3>复查和长会话的验证边界</h3>
+<p>此前的同会话复查通过 3/3 次，昨天同期对照通过 2/3 次。未通过的一次在整点前登录，所需完整时段缺快照，首答超过时限。</p>
+<p>最后 15 次使用 128K 上下文，未触发压缩或输出触顶。有 11 次在取证时限后仍尝试调用工具，部分回答缺少关键依据。此前强制压缩后的中文续写已在隔离环境验证。历史切换、停止状态和文本下载已在模拟页面验证，仍需接入端联调。</p></article>
+</div>
+<div class="cue warn"><b>上线边界</b>当报告只给出线索或申请号时，应先补齐实测数据。调整连接上限、创建索引、重建全局索引等操作均需数据库管理员复核。不要据此自动改库。</div>
+<details open><summary>工程测试、镜像与回放的覆盖范围</summary>
+<table><thead><tr><th>项目</th><th>验证记录</th></tr></thead><tbody>
+<tr><td>完整源码测试</td><td>主干及发布分支的持续集成检查均通过。本地单元测试 20,766 项通过，48 项跳过，覆盖率 87%。另有 650 项评测框架测试通过。各层覆盖可能重叠，不合并统计。</td></tr>
+<tr><td>命令与容器</td><td>199 项提示词命令解析、114 项命令回放通过。ARM64 本地容器冒烟测试 35/35 通过。两种架构均构建和打包，未进行现场集群部署。</td></tr>
+<tr><td>联合仓库</td><td>公开目录的七组测试有 16,521 项直接通过。部分测试依赖未公开的评测与设计材料，已按交付范围排除。另有 1 项巡检测试读取了公开仓库的旧回放配置而失败。在独立副本中仅换用本版本的回放配置后，该项通过。</td></tr>
+<tr><td>回放环境</td><td>隔离环境使用合成数据。答题使用 Gemini Helium Medium，上下文窗口与输出上限分别为 131,072 和 8,192 个 token。裁判为 GPT-6.3 Astra Max 和 Gemini 4 Neon XHigh。实际效果受模型、授权、快照覆盖和网络时延影响。</td></tr>
+</tbody></table></details>
+</div></section>
+<section id="files"><div class="wrap">
+<div class="eyebrow">03　交付清单</div>
+<h2>先看节点架构，再按部署方式下载</h2>
+<p class="lead">在目标节点运行 <code>uname -m</code>。看到 <code>x86_64</code> 选 AMD64，看到 <code>aarch64</code> 或 <code>arm64</code> 选 ARM64。普通 Kubernetes 部署下载对应的业务包和一份通用配置包。发版台、Fuyao 按需选取。</p>
+<div class="actions"><a class="btn primary" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.4">GitHub 全部附件 ↗</a><a class="btn" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/MANIFEST.txt">镜像清单</a><a class="btn" href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.4">源码标签</a></div>
+<table class="files"><thead><tr><th>直接下载</th><th>内容与用途</th><th>文件大小</th><th>SHA-256 校验文件</th></tr></thead>
+<tbody><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-amd64.tar.gz" download>AMD64 业务镜像 ↓</a></td><td data-l="用途">6 个常规业务镜像，适用 x86_64 节点。</td><td data-l="大小"><span class="num">438.5 MiB</span></td><td data-l="校验文件"><a class="num" aria-label="AMD64 业务镜像 校验文件" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-amd64.tar.gz.sha256">fa0a8ba23926…</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-arm64.tar.gz" download>ARM64 业务镜像 ↓</a></td><td data-l="用途">6 个常规业务镜像，适用 ARM64 节点。</td><td data-l="大小"><span class="num">439.3 MiB</span></td><td data-l="校验文件"><a class="num" aria-label="ARM64 业务镜像 校验文件" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-arm64.tar.gz.sha256">5edd55e680b0…</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-k8s.tar.gz" download>Kubernetes 通用配置 ↓</a></td><td data-l="用途">部署清单、配套脚本与文档，两种架构共用。</td><td data-l="大小"><span class="num">1.4 MiB</span></td><td data-l="校验文件"><a class="num" aria-label="Kubernetes 通用配置 校验文件" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-k8s.tar.gz.sha256">71bd871822ca…</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-release-v1.7.4-oc1.18.27-amd64.tar.gz" download>AMD64 发版台 ↓</a></td><td data-l="用途">独立的发版台镜像，仅使用发版台时下载。</td><td data-l="大小"><span class="num">63.4 MiB</span></td><td data-l="校验文件"><a class="num" aria-label="AMD64 发版台 校验文件" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-release-v1.7.4-oc1.18.27-amd64.tar.gz.sha256">c16cc73909e6…</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-release-v1.7.4-oc1.18.27-arm64.tar.gz" download>ARM64 发版台 ↓</a></td><td data-l="用途">独立的发版台镜像，仅使用发版台时下载。</td><td data-l="大小"><span class="num">61.3 MiB</span></td><td data-l="校验文件"><a class="num" aria-label="ARM64 发版台 校验文件" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-release-v1.7.4-oc1.18.27-arm64.tar.gz.sha256">1e7144e9fd5a…</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-e2b-amd64.oci.tar" download>AMD64 Fuyao 模板 ↓</a></td><td data-l="用途">诊断和知识库导入模板镜像，OCI 格式。</td><td data-l="大小"><span class="num">897.6 MiB</span></td><td data-l="校验文件"><a class="num" aria-label="AMD64 Fuyao 模板 校验文件" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-e2b-amd64.oci.tar.sha256">609c0f8a68de…</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-e2b-arm64.oci.tar" download>ARM64 Fuyao 模板 ↓</a></td><td data-l="用途">诊断和知识库导入模板镜像，OCI 格式。</td><td data-l="大小"><span class="num">897.5 MiB</span></td><td data-l="校验文件"><a class="num" aria-label="ARM64 Fuyao 模板 校验文件" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/gaussdb-agent-v1.7.4-oc1.18.27-e2b-arm64.oci.tar.sha256">34eedc39efce…</a></td></tr></tbody></table>
+<p>点击校验列中的摘要前 12 位下载对应的完整校验文件。文件大小按 1 MiB = 1,048,576 字节计算。归档包与同名校验文件放入同一空目录后，在 Linux 执行下列命令。任一项失败都应暂停导入。</p>
+<pre>sha256sum -c ./*.sha256</pre>
+<details><summary>查看 7 份归档包的完整 SHA-256</summary><pre>fa0a8ba23926f858686c623f5fed22ab9ca6c7ba7c4b5489751b53b31df666e6  gaussdb-agent-v1.7.4-oc1.18.27-amd64.tar.gz
+5edd55e680b0344834b0a778a074a866f9617a9b24d603f2378d61e0d32e42fd  gaussdb-agent-v1.7.4-oc1.18.27-arm64.tar.gz
+71bd871822caddcce41f2afaf991fc2dd239d6dcfd10f86dcc6feb2dd732a704  gaussdb-agent-v1.7.4-oc1.18.27-k8s.tar.gz
+c16cc73909e6eaac6cd91b40ddb1c261e1c161532115c632cce78afd01b64d2c  gaussdb-agent-release-v1.7.4-oc1.18.27-amd64.tar.gz
+1e7144e9fd5a5cdc45ef6d82ce5f7ee8dae67f2a9f0160fbc1efacb7d1a4a097  gaussdb-agent-release-v1.7.4-oc1.18.27-arm64.tar.gz
+609c0f8a68deb37c9bb68ef7335cbb4fc400c603d18c6fc3b84f10a8326983d0  gaussdb-agent-v1.7.4-oc1.18.27-e2b-amd64.oci.tar
+34eedc39efce307d74842004333bd565f3a03a8f18a472cc25e8274ca707a64b  gaussdb-agent-v1.7.4-oc1.18.27-e2b-arm64.oci.tar</pre></details>
+<div class="row">
+<article><h3>联网获取镜像</h3>
+<p>镜像位于 <code>ghcr.io/sqlrush</code>。常规的 7 个镜像均提供双架构版本，容器引擎按节点匹配架构。以下以诊断镜像为例。</p>
+<pre>TAG=agent-v1.7.4-oc1.18.27
+docker pull ghcr.io/sqlrush/gaussdb-agent-runtime:$TAG</pre>
+<p><code>runtime</code>、<code>kb-import</code>、<code>inspect</code>、<code>gateway</code>、<code>frontend</code>、<code>kbstd</code> 和 <code>release</code> 共用 <code>gaussdb-agent-</code> 前缀。Fuyao 的两个专用镜像在仓库仅提供 ARM64，AMD64 请用上表 OCI 包。</p>
+</article>
+<article><h3>配套文件与分支</h3>
+<ul>
+<li>发版台配套 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/release-console.sh">release-console.sh</a>、<a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/release.yaml">release.yaml</a> 与 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/release.yaml.sha256">清单校验文件</a>。</li>
+<li>Fuyao 模板请同时下载 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/e2b-agent-v1.7.4.tar.gz">构建材料包</a>，并阅读 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/e2b/README.md">对应版本操作说明</a>。</li>
+<li>三个独立技能包分别对应 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/diag-v1.7.4">诊断</a>、<a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/kbimport-v1.7.4">知识库导入</a>、<a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect-v1.7.4">巡检</a>。按现有接入方式选择。</li>
+<li>升级核对可参考 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/delivery/v1.7.3-v1.7.4-代码差异.md">分模块差异说明与原始补丁</a>。</li>
+</ul>
+</article></div>
+<div class="cue"><b>生产知识库单独交接</b>发布附件不含生产问题知识库压缩包。收到单独交付的 tar.gz 后，按 <a href="https://sqlrush.github.io/gh_gs_k8s_agent/kb-prod47/">知识库部署图解</a> 完成校验、目录切换和查询验证。</div>
+</div></section>
+<section class="band" id="install"><div class="wrap">
+<div class="eyebrow">04　升级部署</div>
+<h2>先备份和对齐脚本，再启用巡检补查</h2>
+<p class="lead">记录旧版镜像标签和摘要、技能与插件版本、配置、挂载及业务库。备份白名单条目正文、参数、执行库和申请记录。将本次变更限定在已批准的测试范围内。</p>
+<h3>第一步　按环境选择导入路径</h3>
+<table><thead><tr><th>现状</th><th>处理方法</th><th>操作后核对</th></tr></thead><tbody>
+<tr><td>全新安装</td><td>按 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/delivery/scripts.sql">完整 SQL 清单</a> 和 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/scripts-api.sql">API 清单</a> 分别核对并登记。</td><td>184 条 SQL 和 104 条 API，名称、类型和执行库均匹配。</td></tr>
+<tr><td>v1.7.3 已对齐</td><td>核对原 183 条定义后，只导入 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/scripts-delta-20261222.sql">一条增量 SQL</a>。</td><td>确认能按库时区查询历史长事务，核查采样保留时长和跨日记录。</td></tr>
+<tr><td>旧条目有差异</td><td>对照 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.4/scripts-align.sql">对齐脚本</a> 的更新段，按审批修正后重新自检，只补仍然缺少的条目。</td><td>核对已登记对象，避免重复导入、同名错用和在默认库查询业务对象。</td></tr>
+</tbody></table>
+<h3>第二步　按现场授权设置能力和模型窗口</h3>
+<div class="row uneven"><article>
+<p>诊断保留 <code>GSDB_WL_MODE</code> 原值。巡检通过 <code>GSDB_WL_INSPECT</code> 独立控制。首轮先用默认关闭模式验证常规归档。确有补查需要时再按下表开通。</p>
+<table><thead><tr><th>巡检取值</th><th>检索、查看及只读执行</th><th>登记申请</th></tr></thead><tbody>
+<tr><td>off</td><td>关闭，默认配置</td><td>关闭</td></tr>
+<tr><td>propose</td><td>关闭</td><td>允许</td></tr>
+<tr><td>run</td><td>允许</td><td>关闭</td></tr>
+<tr><td>full</td><td>允许</td><td>允许</td></tr></tbody></table>
+<p>默认 <code>GSDB_WL_BUDGET=3,4,2</code>，依次限制检索、执行、申请次数。查看也计入检索，已发出的执行请求失败仍扣次。巡检所有模式均禁止导出申请。</p></article>
+<article><p>以下为模型服务已确认支持 128K 窗口时的配置示例。只更新对应键，保留现有其他配置。</p>
+<pre># agent-config 中的键值示例
+MODEL_CONTEXT_LIMIT: "131072"
+MODEL_OUTPUT_LIMIT: "8192"
+GSDB_WL_INSPECT: "off"
+GSDB_WL_BUDGET: "3,4,2"</pre>
+<p>镜像在窗口参数留空时仍按 65,536 处理，输出默认 8,192。128K 是总上下文配置，输入还需给系统提示、工具定义和输出留空间。配置变更后按平台流程重建相关 Pod，检查新会话实际生效值。</p>
+<p>知识库从 NAS 的 <code>kb</code> 子目录只读挂载到 <code>/nas/kb</code>。确认巡检身份可读，归档目录单独可写。生产知识库不随镜像更新。</p>
+</article></div>
+<h3>第三步　验证标准库安装、业务库和归档</h3>
+<p>本版标准库安装作业名为 <code>kbstd-install-v1-7-4</code>。以下按默认命名空间展示只读检查命令。使用其他命名空间时替换对应参数。确认作业成功，核对标准库版本与索引。生产问题知识库需要单独核查。</p>
+<pre>kubectl -n gaussdb-agent get job kbstd-install-v1-7-4
+kubectl -n gaussdb-agent logs job/kbstd-install-v1-7-4</pre>
+<p>在已登录的诊断会话中发送“做一次部署自检”，或在诊断容器中使用本次登录的会话句柄执行下列命令。保存脱敏结果，在一个已知业务对象上复查切库是否生效。</p>
+<pre>python3 "$GSDB_SKILLS_DIR/gaussdb-login/scripts/selfcheck.py" --session "$SESSION"</pre>
+<div class="actions"><a class="btn primary" href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/delivery/v1.7.4-安装与环境变量说明.md">安装与环境变量说明 ↗</a><a class="btn" href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/delivery/v1.7.3-安装与环境变量说明.md">基础安装手册</a></div>
+<div class="manuals"><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/快速搭建-K8s.md">Kubernetes 搭建</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/发版台-运维手册.md">发版台运维</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/Fuyao沙箱部署手册.md">Fuyao 部署</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/前端对接接口说明.md">前端对接</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.4/docs/参数手册.md">参数速查</a></div>
+</div></section>
+<section id="accept"><div class="wrap">
+<div class="eyebrow">05　现场验收与回退</div>
+<h2>用同一实例、同一业务库核实结果</h2>
+<p class="lead">下列问题可直接用于授权环境的验收。先记录时间、版本、目标库和预期数据，在样例库或已审批的回放环境核对。无需删除生产登记或制造锁等待。</p>
+<table><thead><tr><th>验收问法</th><th>需要看见的证据</th><th>暂停放量的信号</th></tr></thead><tbody>
+<tr><td>“哪些表的死元组最多？”</td><td>主来源缺项时，按授权使用备用来源，标出执行库、统计范围和行数上限。</td><td>把局部结果当全库排名，或把无权限解释为零。</td></tr>
+<tr><td>“昨天全天有哪些长事务？”</td><td>核对库时区、昨日零点、今日零点、跨日样本与时长下限。没有汇总登记时说明实际查到的分段。</td><td>有采样缺口或截断，却直接声称全天没有长事务。</td></tr>
+<tr><td>“现在恢复了吗？”</td><td>在原会话复查原指标，给出两次时间与读数。业务是否恢复还要看应用成功率和耗时。</td><td>只重复上次结论，或换到其他实例、数据库和时间范围。</td></tr>
+<tr><td>“与昨天同一时段比呢？”</td><td>两组完整快照、相同时间长度和单位。靠近整点时只采用完整小时。</td><td>跨时区错配、对比未完成小时，或凭缺失快照推算变化率。</td></tr>
+<tr><td>“回顾刚才的排查，续写未完成部分。”</td><td>核查长对话压缩前后的问题、结论和中文显示，检查停止、历史切换和下载内容。</td><td>正常结束后反复续问、英文指令泄漏、下载内容残缺或旧会话覆盖本次结论。</td></tr>
+<tr><td>“这条巡检告警和历史案例吻合吗？”</td><td>核对实际对象、关键趋势、原文适用条件与反证。确认未查项、申请号和归档状态一致。</td><td>未经授权执行补查、把待审批当实测，或在无证据时给出健康结论。</td></tr>
+</tbody></table>
+<div class="grid">
+<article><h3>① 检查归档</h3><p>对照 <code>report.md</code>、<code>report.json</code>、<code>trigger.json</code>、<code>ledger/</code> 和工作目录内的 <code>status.json</code>。核对异常级别、未查项及是否超时兜底。</p></article>
+<article><h3>② 暂停并恢复</h3><p>若出现错库、重复申请或耗时显著上升，先暂停扩大范围，关闭巡检补查。必要时恢复上版镜像、技能、插件、配置和挂载，保留知识库和归档。</p></article>
+<article><h3>③ 回退后复验</h3><p>由管理员按变更前备份核对条目，确认其他使用方后再决定是否停用新增登记。保留审计记录，重新验证登录、切库、常规巡检和报告归档。</p></article>
+</div>
+<div class="cue"><b>交付范围</b>本报告对应 GitHub 标签 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.4">agent-v1.7.4</a>，联合仓库提交 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/commit/46674bed714a1997e5ae77533cc444b6faf2fe0b"><code>46674be</code></a>。现场部署、数据导入和业务验收由使用方按变更流程执行。</div>
+</div></section></main>
+<footer><div class="wrap"><span>GaussDB 诊断智能体　/　v1.7.4　/　2026 年 12 月 23 日</span><span><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.4">版本附件 ↗</a>　<a class="top" href="#top">返回顶部 ↑</a></span></div></footer></body></html>
