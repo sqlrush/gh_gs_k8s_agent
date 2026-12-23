@@ -62,8 +62,8 @@ def load_window(runner, opt: Options) -> Window:
 
     try:
         rows = runner.run("wdr.wdr_enabled")
-        enabled = rows[0]["enable_wdr_snapshot"] if rows else ""
-        w.wdr_enabled = str(enabled or "").strip().lower() == "on"
+        enabled = rows[0].get("enable_wdr_snapshot") if rows else None
+        w.wdr_enabled = {"on": True, "off": False}.get(str(enabled).strip().lower())
     except access.QueryError:
         pass
 

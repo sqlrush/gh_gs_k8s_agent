@@ -39,7 +39,7 @@ def _window(ev: Evidence) -> str:
     return ("## Report Window\n\n"
             f"snap {w.begin_id} ({w.begin_ts}) → snap {w.end_id} ({w.end_ts})，"
             f"时长 {minutes_text(w.duration_min)}，scope={w.scope} node={w.node}，"
-            f"enable_wdr_snapshot={'on' if w.wdr_enabled else 'off'}\n\n")
+            f"enable_wdr_snapshot={'未知' if w.wdr_enabled is None else 'on' if w.wdr_enabled else 'off'}\n\n")
 
 
 def _dim_text(d, sql_texts=None, *, compact: bool = False) -> str:

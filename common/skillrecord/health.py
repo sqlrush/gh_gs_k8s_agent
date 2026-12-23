@@ -87,7 +87,13 @@ def _finding_source(f: Mapping[str, Any]) -> str:
 
 
 def convert(payload: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    rules = DimsRules(source=SKILL, specs=SPECS, scope_of=lambda dim: _scope(payload, dim),
+    specs = SPECS
+    name = "Long & Idle Transactions"
+    if any(isinstance(d, Mapping) and d.get("dimension") == name and "至少持续(秒)" in (d.get("headers") or [])
+           for d in payload.get("dims") or []):
+        specs = {**SPECS, name: TableSpec(keys=("会话",), qualifiers=("节点",), metrics=("至少持续(秒)",),
+                                        texts=("事务开始", "最后采到"), limit=ROW_LIMIT)}
+    rules = DimsRules(source=SKILL, specs=specs, scope_of=lambda dim: _scope(payload, dim),
                       row_scope_of=lambda dim: _asp_scope(payload) if dim.get("dimension") == ASP_DIM else None,
                       source_of=_finding_source)
     return dims.convert(payload, rules)

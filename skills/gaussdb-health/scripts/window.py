@@ -13,7 +13,7 @@
 **锁阻塞链**交给 gaussdb-lockwait --from/--to(只读落表的活跃会话采样 gs_asp,见 lock_dim):
 最近还没落表的那段看不到,标题里写明是哪一段并附限制说明。
 
-**回看不了的**(瞬时量,当时没有采):连接与线程池、长事务、死元组与膨胀、
+**回看不了的**(瞬时量,当时没有采):连接与线程池、事务空闲时长、死元组与膨胀、
 冻结水位、复制、占用量。窗口终点是此刻时给**当前值**并标明;终点在过去时**明列回看不了** ——
 不留空白,空白会被读成「这项查过了、没问题」。
 
@@ -42,6 +42,7 @@ from typing import Dict, List, Optional, Tuple
 
 from common import access, spillnote, syssql, timewin, windata
 from common.finding import findings_from_json
+from common.triage import hist_xact
 from common.grmp.values import as_int
 
 from model import (DIM_WIN_COVER, DIM_WIN_IO, DIM_WIN_LOAD, DIM_WIN_TOPSQL, DIM_WIN_TXN,
@@ -91,7 +92,6 @@ _INSTANT = [
     # v1.6.1:活跃会话按应用的走势从落表的 gs_asp 回看(asp_series.py);空闲连接内核不采样,连接总数仍回看不了
     ("Connections", "连接数与线程池用量是此刻的状态，空闲连接内核不留历史"
                     "（活跃会话按应用的走势见「Window Active Sessions by App」）"),
-    ("Long & Idle Transactions", "长事务与空闲事务是此刻的状态，快照里没有事务开始时间"),
     ("Dead Tuples & Bloat", "死元组与膨胀是此刻的状态；快照里的死元组数不可靠（实测 540 万记成 0）"),
     ("Replication / Standby", "复制延迟是此刻的状态"),
     ("Storage Usage", "占用量是此刻的状态"),
@@ -564,14 +564,38 @@ def finish(ev: HealthEvidence) -> HealthEvidence:
     return ev
 
 
-def plan(runner, from_text: str, to_text: str, window_text: str):
+def transaction_dim(runner, cov, threshold, limit):
+    """通过共用采集器调用 health.hist_long_xact，按请求时段回看落表采样。"""
+    result = hist_xact.collect(runner, cov.want_from, cov.want_to, threshold, limit)
+    return DimResult(dimension="Long & Idle Transactions", available=result.count is not None,
+                     headline=result.summary if result.count is not None else "不可用",
+                     note=result.summary if result.count is None else "",
+                     headers=["节点", "会话", "事务开始", "最后采到", "至少持续(秒)"],
+                     rows=[list(row) for row in result.details])
+
+
+def plan(runner, from_text: str, to_text: str, window_text: str, *, allow_samples=False):
     """(Coverage, Clock) 或抛 ValueError(说明为什么做不了)。"""
     ck = windata.clock(runner, with_stats_reset=True)
+    if ck is None and allow_samples and any(f.script == windata.CLOCK_SCRIPT for f in getattr(runner, "found", ())):
+        # 只补库时钟。拿不到统计重置点时，不能拿两端的累计值相减。
+        from common.grmp.safe_call import safe_run
+        probe = safe_run(runner, "env.version_probe")
+        now = next((windata.parse_ts(r.get("val")) for r in probe.rows if r.get("item") == "db_now"), None)
+        if now is not None:
+            ck = windata.Clock(db_now=now, reset_at=None, offset=timewin.db_offset(now, windata.utc_now()),
+                               postmaster_start=None, stats_reset=None)
+            begin, end = timewin.parse_span(from_text, to_text, window_text, now)
+            return timewin.Coverage(begin, end, None, None, False,
+                                    "已改用实例版本探测核实数据库时钟。无法核实累计计数器的重置点，仅回看落表采样。"), ck
     if ck is None:
         raise ValueError("取不到数据库时钟（白名单里还没有 health.live_counters 这条脚本？），"
                          "时段体检做不了；不带时间参数的普通巡检照常可用")
     want_from, want_to = timewin.parse_span(from_text, to_text, window_text, ck.db_now)
     pts = windata.snapshot_points(runner)
+    if not pts and allow_samples:
+        return timewin.Coverage(want_from, want_to, None, None, False,
+                                "取不到 WDR 快照，仅核对已落表的活跃会话采样。"), ck
     if not pts:
         raise ValueError("取不到任何 WDR 快照（enable_wdr_snapshot 未开启，或快照已全部过期），"
                          "累计计数器没有历史，回看不了这段时间；不带时间参数的普通巡检照常可用")

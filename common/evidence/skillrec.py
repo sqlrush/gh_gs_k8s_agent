@@ -273,9 +273,15 @@ def build_argv(cmd: Command, skills_dir: pathlib.Path, session: str, ledger_ref:
     return argv + (["--session", session] if session else [])
 
 
-def timeout_for(budget_s: float) -> float:
+def timeout_for(budget_s: float, *, inspect_limit: Optional[float] = None) -> float:
     """技能子进程的超时:截止线剩余时间留 10 秒写结论,最长 60 秒;不够 5 秒返回 0(不执行)。"""
     left = min(MAX_TIMEOUT_S, float(budget_s) - 10.0)
+    if inspect_limit is not None and budget_s > 0:
+        # 巡检白名单在实际发出前还会复核截止线。仅给在途单次请求留出返回时间，
+        # 不推迟取证截止点，最短 60 秒巡检也给收尾留至少 3 秒。
+        from ..triage.budget import SINGLE_SQL_TIMEOUT_S, inspect_render_deadline_s
+        tail = inspect_limit - inspect_render_deadline_s(inspect_limit)
+        left = min(MAX_TIMEOUT_S, budget_s + min(SINGLE_SQL_TIMEOUT_S, tail - 3))
     return left if left >= MIN_TIMEOUT_S else 0.0
 
 
@@ -627,7 +633,7 @@ def cli(argv: Sequence[str], *, ledger: EvidenceLedger, ledger_ref: str, budget_
         update: Callable[[Callable[[EvidenceLedger], EvidenceLedger]], Any], skills_dir: pathlib.Path,
         session: str = "", dims: Sequence[str] = (), script_path: str = "",
         run: Callable = subprocess.run, out=None, err=None, stdin_reader: Optional[Callable[[], str]] = None,
-        enrich: Optional[Callable] = None) -> int:
+        enrich: Optional[Callable] = None, timeout_cap: Optional[float] = None) -> int:
     """diagnose.py record 的主体。update(fn) 在台账锁内对当前台账套用 fn 并落盘(diagnose.update_ledger)。
     dims:record 自己的 --dims;写在技能参数里的 --dims 由 parse_command 挪回来(cmd.moved_dims),排在它后面。
     enrich(台账, 本次追加的条目) → (台账, 回显行):记完实测后的补充(v1.7.3 rc5 按实测补查知识库);出错只提示,不影响记录。"""
@@ -644,7 +650,13 @@ def cli(argv: Sequence[str], *, ledger: EvidenceLedger, ledger_ref: str, budget_
     except RecordUsageError as exc:
         err("error: %s" % exc)
         return 2
-    timeout = timeout_for(budget_s)
+    inspect_limit = None
+    if cmd.skill == "gaussdb-whitelist" and ledger.is_inspect:
+        from ..triage.budget import inspect_limit_s
+        inspect_limit = inspect_limit_s(ledger.inspect.get("deadline_s"))
+    timeout = timeout_for(budget_s, inspect_limit=inspect_limit)
+    if timeout_cap is not None:
+        timeout = min(timeout, max(0.0, timeout_cap))
     if not timeout:
         out("已到本轮截止线，record 没有执行，台账未改；请根据台账里已有的实测形成结论。")
         return 4

@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 import logging
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -304,8 +306,18 @@ def submit(inp: ProposalInput, settings: WlSettings, catalog: Optional[Catalog] 
     same = same_object_problems(catalog, inp, parsed)
     if same:
         raise ProposalRejected(propose_ext.SAME_ERROR, same)
-    fp, ext_note = sqlparse.fingerprint(inp.sql), ""
+    # 申请登记的是可复用模板，示例值和具体实例不参与去重。旧台账必须核对路由与参数后才能沿用。
+    sql_fp, ext_note = sqlparse.fingerprint(inp.sql), ""
+    contract = sorted((p.name, p.type) for p in inp.params)
+    fp = hashlib.sha256(json.dumps([sql_fp, exec_db, contract]).encode()).hexdigest()
     old = proposals.find_by_fingerprint(fp)
+    if old is None:
+        legacy = proposals.find_by_fingerprint(sql_fp)
+        params = legacy.get("params") if legacy else None
+        if legacy and legacy.get("exec_db") == exec_db and isinstance(params, list):
+            if (all(isinstance(p, dict) for p in params)
+                    and sorted((str(p.get("name")), str(p.get("type"))) for p in params) == contract):
+                old = legacy
     if old is not None:
         record, status = _with_use({k: v for k, v in old.items() if k != "ledger_file"}, inp), "duplicate"
     else:

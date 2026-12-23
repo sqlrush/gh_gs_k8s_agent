@@ -7,6 +7,7 @@ GSDB_WL_PROPOSAL_DML=ledger 时登记语句只写一句「已记入申请清单�
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List
 
 from .remedy import line as remedy_line
@@ -57,6 +58,23 @@ def precheck_text(pre: Dict[str, Any]) -> str:
     return text + (UNCHECKED_TEXT % (source, unchecked) if unchecked else "")
 
 
+def _handoff(p):
+    """没有已核准的具体处置语句时，只说明读数确认后的人工判断和复核。"""
+    if p.get("remedy") or (p.get("precheck") or {}).get("status") == "failed":
+        return ""
+    tokens = set(re.findall(r"\b[a-z_]+\b", str(p.get("sql") or "").lower()))
+    if {"pg_constraint", "confrelid"} <= tokens and tokens.intersection({"conkey", "contype"}):
+        return ("若证实子表缺少以外键列为前导的可用索引，且关联检查确有扫描开销，"
+                "先评估写入、空间与锁影响。审批通过后由 DBA 在维护窗口人工执行建索引操作，再比较执行计划和同批次耗时。")
+    if {"relpersistence", "pg_class"} <= tokens:
+        return ("若确认目标为非日志表，还需核实是否发生异常恢复并排除作业清空。"
+                "若确认数据缺失且上游可重放，由业务负责人核对备份、批次与幂等性，审批后人工执行补数，核对行数和业务合计。")
+    if {"indisusable", "pg_index"} <= tokens:
+        return ("若确认相关索引不可用且影响执行计划，请 DBA 先评估锁与空间，审批后在维护窗口人工执行重建，"
+                "再核对索引状态和查询耗时。")
+    return ""
+
+
 def answer_block(p: Dict[str, Any], settings: WlSettings) -> str:
     title = TITLE % p["proposal_id"]
     fix = ["", remedy_line(p["remedy"])] if p.get("remedy") else []
@@ -73,6 +91,9 @@ def answer_block(p: Dict[str, Any], settings: WlSettings) -> str:
              "- 执行库：%s；预检：%s" % (EXEC_TEXT.get(p["exec_db"], p["exec_db"]), precheck_text(p["precheck"]))]
     if p.get("import_hint"):
         lines.append("- 也可以：%s" % _one(p["import_hint"]))
+    handoff = _handoff(p)
+    if handoff:
+        lines += ["", handoff]
     lines += fix + [""]
     if settings.proposal_dml == "ledger":
         lines.append(DML_IN_LEDGER % p["proposal_id"])

@@ -402,6 +402,16 @@ def collect_logs(runner, th: Thresholds, _top: int) -> DimResult:
     d.headline = (f"checkpoint req 占比 {pct_label}、归档 {am}"
                   + (f"、复制槽 {slots} 个" if slots else "")
                   + (f"（{void} 个保留位置无效，不保留 WAL）" if void else ""))
+    # 两次采样都保留位置与积压，活跃的槽即使未达到告警线也可以核对。
+    samples = []
+    for slot in d.slots:
+        lag = slot["lag_bytes"]
+        if slot["retains_wal"] and slot["restart_lsn"] and lag is not None:
+            scale, unit = (2**30, "GiB") if lag >= 2**30 else (2**20, "MiB")
+            samples.append((lag, "%s %s restart_lsn=%s 保留 %.2f %s（%d 字节）" % (
+                slot["slot_name"], "活跃" if slot["active"] else "未活跃", slot["restart_lsn"], lag / scale, unit, lag)))
+    if samples:
+        d.headline += "；" + "；".join(text for _, text in sorted(samples, reverse=True)[:5])
     return d
 
 
@@ -701,6 +711,24 @@ collect_concurrency = concurrency.collect_concurrency
 
 # --- registry ----------------------------------------------------------------
 
+def _table_totals(runner):
+    """独立巡检仅使用已核实切库的表总量，不能从表总量反推索引大小。"""
+    from common.wl import settings
+    client = getattr(runner, "client", None)
+    db = getattr(client, "target_db", None)
+    if not db or db == "postgres" or not settings.load().inspect:
+        return ""
+    try:
+        if not client.routes("env.top_tables"):
+            return ""
+        rows = runner.run("env.top_tables", {"limit": 5})
+    except (access.QueryError, access.AccessError, ValueError, OSError):
+        return ""
+    items = ["%s.%s %s 字节" % (r["schema_name"], r["table_name"], r["total_bytes"])
+             for r in rows[:5] if r.get("schema_name") and r.get("table_name") and str(r.get("total_bytes")).isdigit()]
+    return "；%s 大表总占用（含索引与大字段）%s" % (db, "、".join(items)) if items else ""
+
+
 def collect_storage(runner, th: Thresholds, top: int) -> DimResult:
     """库与表空间的占用量。
 
@@ -754,7 +782,7 @@ def collect_storage(runner, th: Thresholds, top: int) -> DimResult:
         d.headline = "取不到占用量"
         return d
     d.headline = ("%d 个库、%d 个表空间，最大 %s（仅采集占用量，剩余空间不可知）"
-                  % (dbs, tss, human_bytes(biggest)))
+                  % (dbs, tss, human_bytes(biggest))) + _table_totals(runner)
     if hidden:
         d.note = ("执行账号对 %d 个库 / 表空间没有权限查看占用（%s），这几项未计入；需要时由运维用有权限的账号确认"
                   % (len(hidden), "、".join(hidden[:5]) + ("等" if len(hidden) > 5 else "")))

@@ -271,5 +271,6 @@ def to_dict(rep: hc.HistReport) -> dict:
             "roots": roots,
             "mutual": [{"a": a, "b": b, "a_waits_b": n_ab, "b_waits_a": n_ba, "first": f, "last": l}
                        for a, b, n_ab, n_ba, f, l in rep.mutual],
-            "pairs": [dict(p.__dict__, wait_s=hc.est_seconds(p, st.step_s), pattern=_caveat(rep, p),
+            "pairs": [dict(p.__dict__, wait_s=hc.est_seconds(p, st.step_s) if st else None,
+                           pattern=_caveat(rep, p) if st else "",
                            retry_from=hp.retry_start(p, rep.session(p.waiter))) for p in rep.pairs]}

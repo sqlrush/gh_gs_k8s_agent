@@ -160,6 +160,18 @@ def since_window(query: str, now: dt.datetime) -> Tuple[str, str]:
     return (start.strftime(FMT), now.strftime(FMT)) if start < now else ("", "")
 
 
+def yesterday_window(query: str, now: dt.datetime) -> Tuple[str, str]:
+    """仅给出“昨天”时取库时区的完整自然日。细分时段、事件起点和比较留给各自的解析。"""
+    if not re.search(r"昨天|昨日", query) or re.search(
+            r"今天|今日|前天|前日|昨晚|昨夜|明天|[上中下]午|早[晨上]|晚上|夜间|凌晨|傍晚|"
+            r"[:：]|[0-9一二三四五六七八九十]点|同时[间段]|相比|对比|比较|同比|环比|"
+            r"(?:跟|和|比|较|相对|对照)\s*昨|昨[天日].{0,6}比(?!例)|"
+            r"至今|到现在|以来|之后|发布后|上线后|从昨|\d+月\d+", query):
+        return "", ""
+    end = dt.datetime.combine(now.date(), dt.time())
+    return str(end - dt.timedelta(days=1)), str(end)
+
+
 def day_ranges(query: str) -> list:
     """题述里「日期词 [时段词] 钟点 到 [时段词] 钟点」的全部匹配(re.Match)。"""
     return list(_DAY_RANGE.finditer(query or ""))

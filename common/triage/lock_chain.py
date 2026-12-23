@@ -239,3 +239,22 @@ def lock_evidence_fields(root):
     return dict(summary=summary, metric="root_waiters", value=root["waiters"],
                 waiter_statements=samples, waiter_pairs=root.get("waiter_pairs", ()),
                 objects=tuple(dict.fromkeys(obj for obj in objects if obj)))
+
+
+def live_count(rows, *, recheck=False):
+    """计量阻塞边，重复采样行去重。不要由当前零边推断应用恢复。"""
+    pairs = set()
+    for row in rows:
+        waiter = _identifier(row.get("sessionid"))
+        holder = _identifier(row.get("block_sessionid"))
+        if not waiter or not holder or waiter == holder:
+            raise ValueError("阻塞链存在无法识别的会话，不能核实关系总数。")
+        pairs.add((waiter, holder))
+    lead = "复查" if recheck else "当前"
+    text = f"{lead}读到 {len(pairs)} 条阻塞关系（等待会话与阻塞会话去重）。"
+    if pairs:
+        holders = sorted({h for _, h in pairs})
+        text += "直接阻塞会话（最多列出 10 个）：" + "、".join(holders[:10]) + "。"
+    if recheck:
+        text += ("仍有阻塞，未完全恢复。" if pairs else "本次采样未见阻塞。") + "业务恢复情况还要核对应用耗时和成功率。"
+    return text

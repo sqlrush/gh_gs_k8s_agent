@@ -105,6 +105,13 @@ def suggestions(query_text: str, eval_window: Mapping, available: Sequence[str])
     found = symptoms(query_text)
     win = window_of(eval_window)
     plan = _window_plan(found, win) if win else _now_plan(found)
+    if win:
+        from . import hist_xact
+        if hist_xact.requested(query_text or ""):
+            limit_s = hist_xact.seconds(query_text)
+            request = Suggestion((HEALTH, *_span(win), "--xact-seconds", str(limit_s)),
+                                 "按所问时段与时长阈值核对历史事务采样")
+            plan = (request,) + tuple(s for s in plan if s.skill != HEALTH)
     usable = set(available)
     picked, seen = [], set()
     for sug in plan:
@@ -203,3 +210,48 @@ def narrow_lines(items: Sequence[Any], entry: str, session_handle: str = "", led
     sugs = [Suggestion((GUC_SKILL, "--begin-snap", begin, "--end-snap", end), "参数变化的时间区间")
             for begin, end in pairs[:MAX_COMMANDS]]
     return [NARROW_HINT] + [command(sug, entry, ledger_path, session_handle) for sug in sugs]
+
+
+def record_source(item):
+    """来源可在技能名后附模式、排序及子命令。只匹配第一个完整词。"""
+    return str(getattr(item, "source", "") or "").partition(" ")[0]
+
+
+def call_lines(added, items, entry, session_handle, ledger_path, available):
+    """本批榜内另有高频短语句时先查 CPU 最高者的计划。调用量悬殊只是取证线索。"""
+    if not entry or "gaussdb-sqltune" not in available:
+        return []
+    metrics = {}
+    for it in added:
+        if (record_source(it) != "record:gaussdb-topsql" or not it.confirmed or
+                it.metric not in ("cpu_sec", "calls") or len(it.objects) != 1 or
+                not re.fullmatch(r"[0-9]+", it.objects[0]) or
+                type(it.value) not in (int, float) or it.value <= 0):
+            continue
+        metrics.setdefault(it.objects[0], {})[it.metric] = it.value
+    rows = {k: v for k, v in metrics.items() if len(v) == 2}
+    if len(rows) < 2:
+        return []
+    sid = max(rows, key=lambda k: rows[k]["cpu_sec"])
+    if not any(v["calls"] >= 10 * rows[sid]["calls"] and v["cpu_sec"] >= .1 * rows[sid]["cpu_sec"]
+               for v in rows.values()):
+        return []
+    if any(record_source(it) in ("record:gaussdb-sqltune", "record:gaussdb-explain")
+           and sid in it.objects for it in items):
+        return []
+    sug = Suggestion(("gaussdb-sqltune", sid), "核对高 CPU 语句的计划条件")
+    lines = ["同批高 CPU 语句的调用次数相差一个数量级以上。先查 CPU 最高者的计划条件，"
+             "若有自定义函数，用 procinfo 核对定义及调用位置。区分外层和嵌套统计，不能只凭次数认定逐行调用或相加计费。",
+             command(sug, entry, ledger_path, session_handle)]
+    if "gaussdb-procinfo" in available:
+        for it in added:
+            if (record_source(it) != "record:gaussdb-topsql" or not it.confirmed or it.metric != "cpu_sec"
+                    or tuple(it.objects) != (sid,)):
+                continue
+            hit = re.search(r"（谓词函数候选=([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)）$", str(it.summary))
+            if hit and not any(record_source(x) == "record:gaussdb-procinfo" and hit[1] in x.objects for x in items):
+                fn = Suggestion(("gaussdb-procinfo", hit[1]), "核对过滤条件里的函数定义")
+                lines += ["同一批次核对以下函数的属性和调用量，再对照同一时段的参数变化和历史耗时。",
+                          command(fn, entry, ledger_path, session_handle)]
+                break
+    return lines

@@ -1,0 +1,56 @@
+# gs_asp 在 postgres 库。先算所有采样点和符合阈值的事务总数，再限制明细。
+name: health.hist_long_xact
+description: 指定时段已落表的长事务样本、持续时长下限及采样覆盖
+readonly: true
+sql: |
+  WITH samples AS (
+    SELECT a.sampleid, a.sample_time, a.databaseid, a.cn_id, a.sessionid,
+           a.start_time, a.xact_start_time, a.client_port
+      FROM gs_asp a
+     WHERE a.sample_time >= CAST('{{begin_time}}' AS TIMESTAMP)
+       AND a.sample_time < CAST('{{end_time}}' AS TIMESTAMP)
+  ), target AS (
+    SELECT oid FROM pg_database
+     WHERE '{{datname}}' IS NULL OR '{{datname}}' = '' OR datname = '{{datname}}'
+  ), coverage AS (
+    SELECT count(DISTINCT sampleid) AS points,
+           count(DISTINCT date_trunc('minute', sample_time)) AS minutes_seen,
+           min(sample_time) AS first_sample, max(sample_time) AS last_sample
+      FROM samples
+  ), transactions AS (
+    SELECT s.databaseid, s.cn_id, s.sessionid, s.start_time, s.xact_start_time,
+           max(s.sample_time) AS last_seen,
+           floor(extract(epoch FROM (max(s.sample_time) - s.xact_start_time)))::bigint AS age_seconds
+      FROM samples s JOIN target d ON d.oid = s.databaseid
+     WHERE s.client_port IS NOT NULL AND s.xact_start_time IS NOT NULL
+       AND s.sessionid IS NOT NULL AND s.sample_time >= s.xact_start_time
+     GROUP BY s.databaseid, s.cn_id, s.sessionid, s.start_time, s.xact_start_time
+    HAVING extract(epoch FROM (max(s.sample_time) - s.xact_start_time)) >= {{threshold_s}}
+  )
+  SELECT c.points AS sample_points, c.minutes_seen AS covered_minutes,
+         to_char(c.first_sample, 'YYYY-MM-DD HH24:MI:SS') AS first_sample,
+         to_char(c.last_sample, 'YYYY-MM-DD HH24:MI:SS') AS last_sample,
+         (SELECT count(*) FROM target) AS database_found,
+         (SELECT count(*) FROM transactions) AS matched,
+         t.cn_id AS node_id, t.sessionid::text AS session_id,
+         to_char(t.xact_start_time, 'YYYY-MM-DD HH24:MI:SS') AS started,
+         to_char(t.last_seen, 'YYYY-MM-DD HH24:MI:SS') AS last_seen, t.age_seconds AS age_seconds
+    FROM coverage c LEFT JOIN transactions t ON 1 = 1
+   ORDER BY t.age_seconds DESC NULLS LAST, t.cn_id, t.sessionid, t.xact_start_time
+   LIMIT {{limit}};
+params:
+  - key: begin_time
+    type: DateTime
+    description: 数据库时区起点（含）
+  - key: end_time
+    type: DateTime
+    description: 数据库时区终点（不含）
+  - key: datname
+    type: String
+    description: 业务库名，空串表示实例内全部库
+  - key: threshold_s
+    type: INTEGER
+    description: 事务持续时长下限（秒）
+  - key: limit
+    type: INTEGER
+    description: 明细行数上限

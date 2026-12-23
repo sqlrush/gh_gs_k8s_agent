@@ -8,9 +8,9 @@
 | GSDB_WL_PROPOSAL_DISPLAY | answer / ledger | answer |
 | GSDB_WL_PROPOSAL_DML | answer / ledger | answer |
 | GSDB_WL_DOUBTFUL | deny / allow | deny |
-| GSDB_WL_INSPECT | off / propose | off |
+| GSDB_WL_INSPECT | off / propose / run / full | off |
 
-巡检镜像(环境里有 INSPECT_HOME)的有效模式 = GSDB_WL_INSPECT:off 时全部子命令拒绝,propose 时只许 propose / doctor。
+巡检独立读取 GSDB_WL_INSPECT。所有模式均禁止导出申请。
 取值写错时按默认值走,并在 warnings 里说明(开关来自 ConfigMap,写错一个字不能让技能整个用不了)。
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ ENV_USER_ID = "GSDB_WL_USER_ID"
 ENV_INSPECT_HOME = "INSPECT_HOME"
 
 MODES = ("off", "search", "run", "full")
-INSPECT_MODES = ("off", "propose")
+INSPECT_MODES = ("off", "propose", "run", "full")
 SHOW_CHOICES = ("answer", "ledger")
 DOUBTFUL_CHOICES = ("deny", "allow")
 
@@ -48,7 +48,11 @@ _ALLOWED = {
     "run": ("search", "show", "run", "doctor", "proposals"),
     "full": SUBCOMMANDS,
 }
-_INSPECT_ALLOWED = {"off": (), "propose": ("propose", "doctor")}
+_INSPECT_ALLOWED = {
+    "off": (), "propose": ("propose", "doctor"),
+    "run": ("search", "show", "run", "doctor"),
+    "full": ("search", "show", "run", "propose", "doctor"),
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -87,6 +91,8 @@ class WlSettings:
         if self.inspect:
             if self.inspect_mode == "off":
                 return "巡检环境未启用白名单取数（%s=off）" % ENV_INSPECT
+            if self.inspect_mode != "propose":
+                return "巡检环境不允许此操作（%s=%s）" % (ENV_INSPECT, self.inspect_mode)
             return "巡检环境只允许提交申请与自检（%s=propose），不执行白名单取数" % ENV_INSPECT
         if self.mode == "off":
             return "白名单取数已关闭（%s=off），请只用诊断技能取数" % ENV_MODE
@@ -136,6 +142,7 @@ def load(env: Optional[Mapping[str, str]] = None) -> WlSettings:
     warnings = tuple(w for w in (w1, w2, w3, w4, w5, w6, w7) if w)
     return WlSettings(
         mode=mode, budget=budget, max_rows=max_rows, proposal_display=display, proposal_dml=dml,
-        doubtful=doubtful, inspect_mode=inspect_mode, inspect=bool(str(env.get(ENV_INSPECT_HOME, "") or "").strip()),
+        doubtful=doubtful, inspect_mode=inspect_mode,
+        inspect=bool(str(env.get(ENV_INSPECT_HOME, "") or "").strip()) or str(env.get("AGENT_ROLE", "")).strip() == "inspect",
         user_id=str(env.get(ENV_USER_ID, "") or "").strip(), warnings=warnings,
     )

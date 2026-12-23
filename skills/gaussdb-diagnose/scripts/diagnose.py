@@ -75,6 +75,7 @@ from common.triage.reltime import absolute_times, future_begin, window_drift  # 
 from common import emergency as gemergency  # noqa: E402
 from common import dbclock  # noqa: E402
 from common.triage import compare as tcompare  # noqa: E402
+from common.triage import hist_xact, reltime, lock_chain  # noqa: E402
 from common.triage import emergency_hot  # noqa: E402
 from common.triage import nextrec as tnextrec  # noqa: E402
 from common.triage import vacuum_root as tvacuum  # noqa: E402
@@ -127,17 +128,10 @@ def _resolve_instance_key_readonly(instance_key: Optional[str], conn_name: Optio
             return ep_store.instance_key_for(conn)
     except ConfigError:
         pass
-    handle = gsession.current_handle()
-    if handle:
-        try:
-            sess = gsession.load(handle)
-            if sess is not None:
-                c = gconfig.find(sess.conn_name)
-                if c is not None:
-                    return ep_store.instance_key_for(c)
-        except (OSError, ValueError, ConfigError) as exc:
-            print("warn: 读取只读会话句柄失败(%s)" % exc, file=sys.stderr)
-    return handle or "default"
+    # 与首诊存结论包用同一个键(会话里的连接 → 实例 + 库)。会话已过期时抛 ConfigError,由 main 提示重新登录:
+    # 退回别的键只会报「没有历史结论」,把「该重新登录」说成了「没排查过」。
+    conn = gsession.current()
+    return ep_store.instance_key_for(conn) if conn is not None else "default"
 
 
 def _load_kb_catalog(kb_arg: Optional[str]) -> Optional[kbcatalog.Catalog]:
@@ -193,6 +187,9 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
+    if args.begin_snap is None and args.end_snap is None and args.end_time:
+        args.begin_time, args.end_time = hist_xact.normalize_day(
+            args.query or "", args.begin_time, args.end_time, _db_clock_now(profile) or reltime.local_now(db_timezone))
     if not _window_on_db_clock(args, profile, db_timezone):
         return 2
     if not (args.begin_time or args.end_time or args.begin_snap is not None or args.end_snap is not None):
@@ -775,7 +772,20 @@ def _cmd_recheck(args: argparse.Namespace) -> int:
     except (ConfigError, access.AccessError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
-    key = args.instance_key or inst_key
+    key = getattr(args, "instance_key", None) or inst_key
+    if key != inst_key:
+        print("error: 上次结论实例与当前登录不一致，不能据此复查。", file=sys.stderr)
+        return 2
+    if args.cmd == "timing":
+        print(tcompare.last_hour_timing(runner, _db_clock_now(_profile)))
+        return 0
+    if args.cmd == "lock-count" or getattr(args, "lockwait", False):
+        res = safe_run(runner, "lockwait.chain")
+        if not res.ok:
+            print("未取得锁阻塞关系：" + (res.reason or "无法读取"), file=sys.stderr)
+            return 1
+        print(lock_chain.live_count(res.rows, recheck=args.cmd == "recheck"))
+        return 0
     pack = load_latest(key)
     if pack is None:
         print("未找到实例 %s 的上次诊断结论包，请先执行完整首诊。" % key)
@@ -848,7 +858,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         skills_dir=pathlib.Path(os.path.abspath(__file__)).parents[2],
         session=session,
         dims=[d.strip() for d in args.dims.split(",") if d.strip()], script_path=os.path.abspath(__file__),
-        enrich=enrich)
+        enrich=enrich, timeout_cap=args.timeout)
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
@@ -861,6 +871,8 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         if not timeout:
             return _skip_collection(args)
         runner, _key, _profile = _resolve_runner_and_key(args.conn, timeout=timeout)
+        if (ledger and ledger.instance_key != _key) or (args.instance_key and args.instance_key != _key):
+            raise ValueError("对比实例与当前登录不一致，请核实后再查。")
     except (OSError, ValueError, ConfigError, access.AccessError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
@@ -1071,6 +1083,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_conn_args(p_rc)
     p_rc.add_argument("--instance-key", default=None)
 
+    p_rc.add_argument("--lockwait", action="store_true", help="直接重读本会话的锁阻塞关系，无需上次结论包")
+    _add_conn_args(sub.add_parser("lock-count", help="统计当前锁阻塞关系并列出直接阻塞会话"))
+    _add_conn_args(sub.add_parser("timing", help="数据库上一个完整小时的总耗时和锁等待"))
+
     p_em = sub.add_parser("emergency", help="应急模式:并发完成先留证与止血三查")
     _add_conn_args(p_em)
     p_em.add_argument("--timeout", type=float, default=None)
@@ -1092,13 +1108,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "render": _cmd_render,
         "trace": _cmd_trace,
         "recheck": _cmd_recheck,
+        "lock-count": _cmd_recheck,
+        "timing": _cmd_recheck,
         "compare": _cmd_compare,
         "record": _cmd_record,
         "emergency": _cmd_emergency,
     }
     try:
         return dispatch[args.cmd](args)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ConfigError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
 

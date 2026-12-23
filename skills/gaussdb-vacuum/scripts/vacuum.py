@@ -39,6 +39,7 @@ tests/test_vacuum_entry_units.py 里
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import sys
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ from common import kbsection  # noqa: E402
 from common.finding import findings_to_json  # noqa: E402
 from common.grmp import deltas  # noqa: E402
 from common.grmp import stale  # noqa: E402
+from common.wl import supplement  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、NULL 渲染成空串而不是 None。
 # 类型/空值还原一律走这里，不用裸 int()/float()/`is None`/`or 默认值`。
 from common.grmp.values import as_float, is_null  # noqa: E402
@@ -66,6 +68,7 @@ import bloat as bloat_mod  # noqa: E402
 import freeze as freeze_mod  # noqa: E402
 import holdwait  # noqa: E402
 import inflight  # noqa: E402
+from vacuum_recovery import Recovery  # noqa: E402
 import render  # noqa: E402
 import rules  # noqa: E402
 import table_freeze as table_freeze_mod  # noqa: E402
@@ -121,6 +124,11 @@ class VacuumReport:
     bloat: list = field(default_factory=list)          # 膨胀估算的输入行
     bloat_note: str = ""                               # 取不到时的原因(中文)
     table_db: str = ""          # 死元组、膨胀、表级冻结年龄都切到了哪个业务库;空 = 直连(就在登录连的库上)或至少一项没切过去
+    recovered: dict = field(default_factory=dict)
+    unavailable: dict = field(default_factory=dict)
+    partial_tables: list = field(default_factory=list)
+    dead_note: str = ""
+    dead_source: str = ""
     dead_unrouted: str = ""     # vacuum.dead_tuples 没切到业务库的原因;空 = 切过去了 / 直连
     bloat_unrouted: str = ""    # vacuum.bloat_estimate 同上
 
@@ -207,15 +215,68 @@ def _split_waiting(runner, xmin: list, workers, holders) -> tuple:
     return holdwait.split(xmin, holdwait.edges(runner), workers, holders)
 
 
+def _partial_tables(rows, limit):
+    tables = []
+    for row in rows:
+        live, dead = row.get("n_live_tup"), row.get("n_dead_tup")
+        if not row.get("schemaname") or not row.get("relname") or is_null(dead):
+            raise ValueError("表名或死元组数缺失")
+        tables.append({"schema": row["schemaname"], "table": row["relname"],
+                       "n_live_tup": None if is_null(live) else int(live),
+                       "n_dead_tup": int(dead), "last_autovacuum": row.get("last_autovacuum"),
+                       "last_vacuum": row.get("last_vacuum")})
+    return sorted(tables, key=lambda t: t["n_dead_tup"], reverse=True)[:limit]
+
+
+def _dead_data(runner, limit, unavailable):
+    try:
+        rows = runner.run(DEAD_SCRIPT, {"limit": limit})
+    except stale.StaleScriptError as exc:
+        rows = []
+        unavailable[DEAD_SCRIPT] = str(exc)
+    unrouted = _unrouted(runner, DEAD_SCRIPT)
+    if not unrouted and DEAD_SCRIPT not in unavailable:
+        return rows, "", "", ""
+    if unrouted and not getattr(runner.client, "target_db", "") and DEAD_SCRIPT not in unavailable:
+        return rows, unrouted, "", ""
+    result = supplement.fetch(runner, DEAD_SCRIPT)
+    if result.rows is None:
+        return rows, unrouted, result.note + " 全库死元组排名未核实。按容量筛选的大表清单只代表入选表。", ""
+    note = result.note + "返回 %d 行，死元组数为统计估算。缺少表级参数，无法判断清理触发线和风险等级。" % len(result.rows)
+    return result.rows, "", note, result.source
+
+
 def collect(runner, limit: int, th) -> VacuumReport:
-    settings = {r["name"]: r["setting"]
-                for r in runner.run(SETTINGS_SCRIPT, {})}
-    workers = runner.run(WORKERS_SCRIPT, {})
+    runner = Recovery(runner)
+    unavailable = {}
+
+    def auxiliary(script):
+        try:
+            return runner.run(script, {})
+        except stale.StaleScriptError as exc:
+            unavailable[script] = str(exc)
+            return []
+
+    # 先保留主问题的补查预算，其他辅助项不得挤掉死元组补查。
+    rows, dead_unrouted, dead_note, source = _dead_data(runner, int(limit), unavailable)
+    settings = {r["name"]: r["setting"] for r in auxiliary(SETTINGS_SCRIPT)}
+    workers = auxiliary(WORKERS_SCRIPT)
     running = inflight.vacuuming(workers)
-    raw = [inflight.mark(row, running) for row in runner.run(DEAD_SCRIPT, {"limit": int(limit)})]
+    partial = []
+    if source or any(k in unavailable or k in runner.notes for k in (SETTINGS_SCRIPT, WORKERS_SCRIPT)):
+        if not source:
+            rows = [dict(r, schemaname=r.get("schema"), relname=r.get("table")) for r in rows]
+            if not dead_note:
+                dead_note = "清理配置或运行信息缺失，仅列统计，不判断清理风险。"
+        try:
+            partial = _partial_tables(rows, int(limit)) if not dead_unrouted else []
+        except (KeyError, TypeError, ValueError, OverflowError):
+            source = ""
+            dead_note += " 统计列缺失或格式异常，业务库未核实。"
+    raw = [] if dead_note or dead_unrouted else [inflight.mark(row, running) for row in rows]
     holders, holder_note = _holders(runner, limit)
     capped = holders is not None and len(holders) >= max(int(limit), HOLDER_FETCH_CAP)
-    xmin, waiting = _split_waiting(runner, rules.blockers(holders, runner.run(XMIN_SCRIPT, {}), th), workers, holders)
+    xmin, waiting = _split_waiting(runner, rules.blockers(holders, auxiliary(XMIN_SCRIPT), th), workers, holders)
     freeze_rows, freeze_note = _freeze(runner)
     tf_rows, tf_note = _table_freeze(runner, limit)
     bloat_rows, bloat_note = _bloat(runner, limit)
@@ -225,19 +286,24 @@ def collect(runner, limit: int, th) -> VacuumReport:
                                   row.get("reloptions") or "")
         tables.append(dict(row, trigger_line=line,
                            hits=rules.evaluate(row, settings, xmin, th)))
-    dead_unrouted, bloat_unrouted = _unrouted(runner, DEAD_SCRIPT), _unrouted(runner, BLOAT_SCRIPT)
+    bloat_unrouted = _unrouted(runner, BLOAT_SCRIPT)
     tf_unrouted = "" if tf_note else _unrouted(runner, TABLE_FREEZE_SCRIPT)
     # 没切到业务库时取回的是 postgres 库自己的表,不能写进业务库那条发现的证据
     freeze_findings = freeze_mod.judge(freeze_rows)
     if not tf_unrouted:
         freeze_findings = table_freeze_mod.enrich(freeze_findings, tf_rows, freeze_mod.metric_of)
     xid_lag = _xid_lag(runner)
+    if dead_unrouted and rows:
+        # 仅在 postgres 独立提示里展示，不能进入业务库风险、清理建议和结构化发现。
+        dead_note += " postgres 库返回的表（与业务库无关）：" + "、".join(
+            "%s.%s" % (r.get("schema"), r.get("table")) for r in rows[:limit])
     return VacuumReport(tables=tables, settings=settings, workers=workers,
+                        recovered=runner.notes, unavailable=unavailable, partial_tables=partial, dead_note=dead_note, dead_source=source,
                         oldest_xmin=xmin, lazy_vacuum=rules.lazy_vacuum_holders(holders, th),
                         waiting_holders=waiting,
                         findings=(rules.judge_tables(raw, settings, xmin, th)
                                   + freeze_findings
-                                  + bloat_mod.judge(bloat_rows)
+                                  + ([] if bloat_unrouted else bloat_mod.judge(bloat_rows))
                                   + xidspan.findings(xmin, xid_lag)),     # 事务号跨度越过 2^31(v1.7.3)
                         holder_note=holder_note, xmin_shown=max(int(limit), 1), holders_capped=capped,
                         xid_lag=xid_lag,
@@ -323,17 +389,28 @@ def _hits_cell(t: dict) -> str:
 
 
 def _risk_table_section(rep: VacuumReport) -> str:
+    if rep.dead_note or rep.dead_unrouted:
+        text = "## 风险表\n\n"
+        if rep.dead_unrouted:
+            text += "> " + POSTGRES_NOTE + rep.dead_unrouted + "。不能说明业务库没有死元组风险表。\n"
+        text += rep.dead_note + "\n"
+        if rep.partial_tables:
+            data = []
+            for t in rep.partial_tables:
+                pct = "未知" if t["n_live_tup"] is None else "%.1f%%" % _dead_ratio_pct(t)
+                data.append([t["schema"] + "." + t["table"],
+                             str(t["n_live_tup"]) if t["n_live_tup"] is not None else "未知",
+                             str(t["n_dead_tup"]), pct, t.get("last_autovacuum") or "未知",
+                             t.get("last_vacuum") or "未知"])
+            text += render.table(["表", "活元组", "死元组", "死元组比例", "上次自动清理", "上次手工清理"], data)
+        elif rep.dead_source:
+            text += "未取得可用的表统计。\n"
+        return text
     risk = [t for t in rep.tables if t["hits"] or _cleaning_over_line(t)]
     obs = [t for t in rep.tables if not t["hits"] and not _cleaning_over_line(t)
            and as_float(t.get("n_dead_tup")) > 0]
     parts: list[str] = []
-    if rep.dead_unrouted:
-        parts.append("## 风险表\n\n> " + POSTGRES_NOTE + rep.dead_unrouted + "。\n"
-                     "> 死元组统计按库各记一份，postgres 库里没有业务表 —— 下面为空（或只有 postgres 库自己的表）"
-                     "**不能说明业务库没有死元组风险表**。\n")
-        if not risk:
-            parts.append("postgres 库里没有超过阈值的表；业务库这次没查到。\n")
-    elif not risk:
+    if not risk:
         parts.append("## 风险表\n\n未发现死元组风险表 —— 查询正常返回，当前没有超过阈值的表。\n")
     if risk:
         rows = []
@@ -384,6 +461,8 @@ def _guc_section(rep: VacuumReport) -> str:
 
 
 def _workers_section(rep: VacuumReport) -> str:
+    if WORKERS_SCRIPT in rep.unavailable:
+        return "### 当前正在运行的 autovacuum worker\n\n运行信息未采集。\n"
     if not rep.workers:
         return ("### 当前正在运行的 autovacuum worker\n\n"
                 "当前没有正在运行的 autovacuum 线程。\n")
@@ -444,6 +523,8 @@ def _xmin_blockers_section(rep: VacuumReport) -> str:
     test_xmin_blocker_is_reported_even_when_no_table_hits_r4。"""
     lag = _waiting_line(rep) + _lazy_vacuum_line(rep) + _xid_lag_line(rep)
     note = ("> %s\n\n" % rep.holder_note) if rep.holder_note else ""
+    if not rep.oldest_xmin and XMIN_SCRIPT in rep.unavailable:
+        return "### 回收阻塞源\n\n阻塞源信息不完整。\n" + lag
     if not rep.oldest_xmin:
         return ("### 回收阻塞源（长事务 / 两阶段事务 / 复制槽）\n\n" + note +
                 "当前没有发现阻塞死元组回收的长事务、两阶段事务或复制槽"
@@ -640,6 +721,8 @@ def _manual_cleanup_section(rep: VacuumReport) -> str:
     """
     risk = [t for t in rep.tables if t["hits"]]
     lines = ["\n## 手工清理评估\n"]
+    if rep.dead_note and not rep.dead_unrouted:
+        return lines[0] + "统计信息不完整，无法判断是否需要手工清理。\n"
     if not risk and rep.dead_unrouted:
         lines.append("postgres 库里没有命中清理规则的表；死元组这次没在业务库上查（原因见「风险表」一节），"
                      "**不能据此说业务库没有需要手工介入的表**。\n")
@@ -662,9 +745,23 @@ def _manual_cleanup_section(rep: VacuumReport) -> str:
     return "".join(lines) + ("\n" + pointer if pointer else "")
 
 
+def _outcomes(rep):
+    result = {script: "该项未核实。" for script in rep.unavailable}
+    if rep.dead_source:
+        result[DEAD_SCRIPT] = ("%s 补回死元组统计，列出 %d 行，仅限返回范围。" %
+                               (rep.dead_source, len(rep.partial_tables)) if rep.partial_tables
+                               else "%s 返回空，死元组未核实。" % rep.dead_source)
+    result.update(rep.recovered)
+    if WORKERS_SCRIPT in rep.unavailable:
+        result[WORKERS_SCRIPT] = "清理线程运行信息未采集，是否正在清理未知。" + rep.recovered.get(WORKERS_SCRIPT, "")
+    return result
+
+
 def render_markdown(rep: VacuumReport) -> str:
     out = ["# 死元组 / autovacuum 健康度评估\n"]
-    if rep.table_db:
+    if rep.unavailable:
+        out.extend("> " + v for v in rep.unavailable.values())
+    if rep.table_db and not rep.dead_note:
         out.append("> 死元组、膨胀估算、表级冻结年龄在业务库「%s」上取（GUC、worker、回收阻塞源、库级冻结水位是整个实例的）。\n"
                    % rep.table_db)
     out.append(_risk_table_section(rep))
@@ -703,9 +800,15 @@ def main(argv: Optional[list] = None) -> int:
     stale.record(runner, args.conn)
     try:
         if args.format == "json":
-            print(stale.json_with(findings_to_json(rep.findings, skill=SKILL), runner.found))
+            text = stale.json_with(findings_to_json(rep.findings, skill=SKILL), runner.found)
+            if rep.dead_note or rep.dead_unrouted or rep.unavailable or rep.recovered:
+                payload = json.loads(text)
+                payload["collection"] = {"missing": rep.unavailable, "source": rep.dead_source, "outcomes": _outcomes(rep),
+                                         "note": rep.dead_unrouted or rep.dead_note, "rows": rep.partial_tables}
+                text = json.dumps(payload, ensure_ascii=False, indent=2)
+            print(text)
         else:
-            print(stale.prepend(render_markdown(rep), runner.found), end="")
+            print(stale.prepend(render_markdown(rep), runner.found, outcomes=_outcomes(rep)), end="")
         return 0
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -126,6 +126,7 @@ class LockReport:
     clock: str = ""               # checked_at 的口径:「数据库时间」或「本机时间」(v1.6.2,见 _clock)
     all_pairs: list = field(default_factory=list)   # 截断前的全部阻塞对(计数用);pairs 是按 --limit 截断后的明细
     capped: bool = False          # 原始行取满了 FETCH_CAP,计数可能偏少
+    missing: tuple = ()
 
     @property
     def counted(self) -> list:
@@ -244,10 +245,21 @@ def collect(runner, limit: int, instance=None) -> LockReport:
     # 计数(排在等锁 DDL 后面的会话数、被阻塞会话数)与判定都在全量上做,只有阻塞明细按 --limit 截断(v1.6.1)。
     checked_at, clock = _clock(instance)
     fetch = max(int(limit), FETCH_CAP)
-    raw_pairs = runner.run(PAIRS_SCRIPT, {"limit": fetch})
+    missing = []
+    try:
+        raw_pairs = runner.run(PAIRS_SCRIPT, {"limit": fetch})
+    except stale.StaleScriptError as exc:
+        missing.append(exc.finding.script)
+        raw_pairs = []
     all_pairs = _filter_conflicting(raw_pairs)
     all_pairs = all_pairs + _queued_behind(raw_pairs, all_pairs)
-    raw_edges = runner.run(CHAIN_SCRIPT, {})
+    try:
+        raw_edges = runner.run(CHAIN_SCRIPT, {})
+    except stale.StaleScriptError as exc:
+        if missing:
+            raise
+        missing.append(exc.finding.script)
+        raw_edges = []
     edges = [(as_int(e["sessionid"]), as_int(e["block_sessionid"]))
              for e in raw_edges]
     roots = chain.roots(edges)
@@ -255,7 +267,7 @@ def collect(runner, limit: int, instance=None) -> LockReport:
     findings = _judge(all_pairs, deadlocks) + _ddl_findings(all_pairs)
     return LockReport(pairs=all_pairs[:max(int(limit), 1)], edges=edges, roots=roots,
                       deadlocks=deadlocks, findings=findings, checked_at=checked_at, clock=clock,
-                      all_pairs=all_pairs, capped=len(raw_pairs) >= fetch)
+                      all_pairs=all_pairs, capped=len(raw_pairs) >= fetch, missing=tuple(missing))
 
 
 def _wait_seconds(p: dict):
@@ -373,6 +385,11 @@ def empty_sentence(rep: LockReport) -> str:
     阻塞链视图里还有等待边、只是没配出成对明细时(两条查询之间状态变了),不说「没有阻塞链」——
     那与链数据矛盾;如实说有几条边、请稍后再查一次。"""
     at = _at(rep)
+    if rep.missing:
+        edges = "、".join("%s → %s" % e for e in rep.edges[:10])
+        return ("锁等待未核实完整（检查于 %s），%s 不可用。" % (at, "、".join(rep.missing))
+                + ("采到 %d 条等待边，等待方 → 持有方为 %s。" % (len(rep.edges), edges) if edges
+                   else "不能排除阻塞。"))
     if rep.edges:
         return ("此刻没有配出成对的锁等待明细（检查于 %s），但阻塞链视图里还有 %d 条等待边 —— "
                 "两条查询之间状态可能已经变化，请稍后再查一次。" % (at, len(rep.edges)))
@@ -500,7 +517,9 @@ def _pair_details(rep: LockReport) -> list:
 
 def _root_sections(rep: LockReport, root_groups: dict) -> list:
     out = ["\n## 阻塞链与根\n"]
-    if not root_groups:
+    if CHAIN_SCRIPT in rep.missing:
+        out.append("阻塞链数据不可用，未核实根阻塞者和死锁环。\n")
+    elif not root_groups:
         out.append("没有可归纳的阻塞链（`lockwait.chain` 未给出可用的边，"
                    "「根阻塞会话」栏留空）。\n")
     else:

@@ -41,6 +41,15 @@ def _fact_lines(ledger: Any) -> List[str]:
     rows = [it for it in ledger.items if it.kind == "measured" and it.confirmed and it.summary]
     platform = [it for it in rows if it.category == INSPECT_CATEGORY]
     other = [it for it in rows if it.category != INSPECT_CATEGORY]
+    # 优先保留专项补查、风险与对应的复测值，避免前几条基础清单挤掉本次检查的重点。
+    def priority(it):
+        if getattr(it, "source", "").startswith("record:gaussdb-whitelist") and it.metric:
+            return 0
+        if "发现 " in it.summary or any(k in it.summary for k in (
+                "阻塞", "idle in transaction", "空闲事务", "执行计划", "内存压力", "复制槽")):
+            return 1
+        return 2
+    other.sort(key=priority)
     return ["- %s" % it.summary[:200] for it in (other[:MAX_FACTS - min(3, len(platform))] + platform[:3])]
 
 
@@ -94,17 +103,26 @@ def run(work: pathlib.Path) -> Tuple[int, str]:
     if state.get("phase") == ending.PHASE_CLOSED and isinstance(state.get("status"), Mapping):
         return _replay_closed(work, state)
     pack = closing.conclusion_for(ledger) if ledger is not None else None
+    state = closing.with_gaps(state, ledger, pack)
     answer = _public_answer(ledger, pack) if ledger is not None else ""
     if answer:
         decision = closing.decide(ledger, pack, state)
         value = closing.status_of(state, decision, fallback=True)
-        body = "\n\n".join(p for p in (_verdict_line(state), answer, _human_section(decision.human)) if p)
+        gaps = _section("还没查完", ["- " + str(g) for g in state.get("unchecked") or ()])
+        body = "\n\n".join(p for p in (_verdict_line(state), answer, gaps, _human_section(decision.human)) if p)
     else:
         decision = closing.Decision("failed", "none", str(state.get("alert_verdict") or "n/a"),
                                     (TIMEOUT_HUMAN,))
         value = closing.status_of(state, decision, fallback=True, status="failed")
         body = "\n\n".join(p for p in (known_facts_body(ledger, state), _human_section(decision.human)) if p)
     st.write(work, value)
-    workdir.updated_state(work, phase="fallback", status=value.to_dict(), **closing.report_details(decision))
+    workdir.updated_state(work, phase="fallback", status=value.to_dict(), unchecked=list(value.unchecked),
+                          readings=state.get("readings", []),
+                          **closing.report_details(decision))
+    if ledger is not None:
+        try:
+            workdir.copy_ledger(work, str(state.get("ledger") or ""), ledger.pack_detail_file)
+        except OSError as exc:
+            print("warn: 巡检兜底未能更新台账副本（%s）" % type(exc).__name__, file=sys.stderr)
     closing.release(work, state)
     return 0, st.with_comment(body, value)

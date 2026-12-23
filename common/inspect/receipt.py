@@ -63,6 +63,7 @@ class Head:
     notes: Tuple[str, ...] = ()
     health: Tuple[str, ...] = ()          # 日检的健康检查一段(flow._health_lines);不是日检为空
     memory: Tuple[str, ...] = ()          # 动态内存挤占时补跑的内存分析(mem_round.context_lines);没跑为空
+    request: str = ""
 
 
 def finding_lines(ledger: Any, ids: Sequence[str]) -> Tuple[str, ...]:
@@ -120,6 +121,29 @@ def _head_lines(h: Head, limit: int) -> list:
              "- 级别：%s（%s）" % (h.level, h.level_reason),
              "- 时限：%.0f 秒，取证截止在第 %.0f 秒，已用 %.0f 秒" % (h.limit_s, h.cutoff_s, h.elapsed_s),
              "- 信息槽：%s（✔ 本次实测，△ 只有触发方说法，✘ 空）" % h.slot_line]
+    from ..wl import settings
+    cfg = settings.load()
+    if cfg.inspect:
+        if cfg.inspect_mode == "off":
+            lines.append("- 白名单补查关闭。不要尝试搜索、查看、执行或申请。缺的证据列入未查项。")
+        else:
+            scope = []
+            if cfg.allowed("run"):
+                scope.append("仅缺必要读数时用 whitelist.py search，随后 whitelist.py show 核对来源、返回列、参数与切库，"
+                             "通过 inspect.py record 转交 gaussdb-whitelist run 一次。超时不重试，引用入账读数或写明缺口")
+            else:
+                scope.append("仅允许申请，禁止检索、查看与执行")
+            if cfg.allowed("propose"):
+                scope.append("缺少已登记脚本时用 whitelist.py propose --json-stdin，业务对象填 exec_db=business，"
+                             "只提交一次，正文和未查项均保留本次申请编号，申请不代表查到数据。"
+                             "直接用 <<'JSON' 输入一个对象，含 sql、purpose、gap、decides、impact、exec_db 和 params。"
+                             "参数数组示例 [\"schema_name:String:模式名:sales\"]，语句里对应 '{{schema_name}}'，"
+                             "整数变量不加引号。业务值用参数，字段名按实际列核对")
+            else:
+                scope.append("不能提交申请")
+            lines.append("- 补查权限：" + "。".join(scope) + "。都带本轮 --session 和 --ledger，到截止点即停止。")
+        lines.append("- 有先例线索时，先用 kb.py query --q 查现象，再用 kb.py show 核对原文、版本和必要条件。"
+                     "逐项比对本轮实测，条件不符不能套用。")
     if h.verdict:
         word = VERDICT_WORDS.get(h.verdict, h.verdict)
         lines.append("- 告警核实：%s%s" % (word, "，" + h.verdict_basis if h.verdict_basis else ""))
@@ -165,5 +189,53 @@ def triage_part(pack: Optional[Any], ledger: Any, h: Head) -> str:
         ledger, h.ledger_path, h.handle, (), script_path=h.script_path, pending=())
 
 
+def capacity_step(h, ledger, cfg):
+    """单表索引总量缺项。只生成权限内的下一步，不在首诊阶段执行或登记。"""
+    import json
+    from . import readings
+    from ..wl import propose, propose_check
+
+    if (not cfg.inspect or h.elapsed_s >= h.cutoff_s or not h.request
+            or not (cfg.allowed("propose") or cfg.allowed("run"))
+            or re.search(r"无需|不必|不要|禁止|不允许|不查|不申请|不得|仅看", h.request)):
+        return ""
+    targets = list(dict.fromkeys(readings._OBJECT.findall(h.request)))
+    if len(targets) != 1 or not readings.missing({"trigger": {"text": h.request}}, ledger):
+        return ""
+    table = targets[0]
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}", table):
+        return ""
+    schema, rel = table.split(".")
+    sql = ("SELECT n.nspname AS schemaname, c.relname, pg_indexes_size(c.oid) AS index_bytes "
+           "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+           "WHERE n.nspname = '{{schema_name}}' AND c.relname = '{{table_name}}' AND c.relkind = 'r' LIMIT {{limit}}")
+    cmd = "python3 $GSDB_SKILLS_DIR/gaussdb-whitelist/scripts/whitelist.py "
+    who = " --session %s --ledger %s" % (shlex.quote(h.handle), shlex.quote(h.ledger_path))
+    need = f"核对业务库 {table} 全部索引合计占用字节数 index_bytes"
+    if cfg.allowed("run"):
+        return ("优先按以下草稿查找缺项。用 show 核实输出是整表索引总量、参数和切库。"
+                "只通过 inspect.py record 执行一次匹配的条目。单个索引和表总大小都不能替代。\n"
+                + cmd + "search" + who + " --need " + shlex.quote(need) + " --sql-stdin <<'SQL'\n" +
+                sql.replace("{{schema_name}}", schema).replace("{{table_name}}", rel).replace("{{limit}}", "1") + "\nSQL")
+    body = json.dumps(dict(sql=sql, purpose=need, exec_db="business",
+                           gap=f"本次未核对 {table} 的全部索引合计占用，整表总大小不能作为索引大小。",
+                           decides="普通表只在返回同一模式、表名且 index_bytes 有效时比较触发方的字节阈值，缺行仍然未知。",
+                           impact="可判断索引容量是否需要复核，不能据此判断哪些索引可删除。",
+                           params=[f"schema_name:String:模式名:{schema}", f"table_name:String:表名:{rel}",
+                                   "limit:Integer:返回行数上限:1"]), ensure_ascii=False)
+    fields, errors = propose_check.parse_json_input(body)
+    if errors:
+        return ""
+    try:
+        propose.check(propose.ProposalInput(**fields), cfg)
+    except propose.ProposalRejected:
+        return ""
+    return ("仅可申请。普通表的申请草稿已通过本地结构检查。核对对象后原样提交一次，保留编号，"
+            "不能据此判断超限。不要再搜索、查看或执行。\n" + cmd + "propose" + who + " --json-stdin <<'JSON'\n"
+            + body + "\nJSON")
+
+
 def render(h: Head, pack: Optional[Any], ledger: Any) -> str:
-    return head_text(h) + "\n" + triage_part(pack, ledger, h)
+    from ..wl import settings
+    step = capacity_step(h, ledger, settings.load())
+    return head_text(h) + ("\n" + step + "\n" if step else "") + "\n" + triage_part(pack, ledger, h)

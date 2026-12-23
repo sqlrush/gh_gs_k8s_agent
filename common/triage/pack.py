@@ -475,7 +475,12 @@ def _build_triage_tasks(
         tasks["diag.sql_plan_drift"] = lambda: safe_run(
             runner, "diag.sql_plan_drift", {"begin_time": begin_time, "end_time": end_time, "limit": 15},
         )
-        tasks.update(twin.tasks(runner, begin_time, end_time, memory=memory))
+        probes = twin.tasks(runner, begin_time, end_time, memory=memory, query=query_text)
+        # 有明确历史问题时优先取该项，避免首诊并发额度都被当前值占用。
+        history = probes.pop(twin.hist_xact.SCRIPT, None)
+        if history:
+            tasks = {twin.hist_xact.SCRIPT: history, **tasks}
+        tasks.update(probes)
     return tasks, has_snap
 
 

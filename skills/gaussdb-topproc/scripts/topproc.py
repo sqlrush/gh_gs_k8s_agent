@@ -35,6 +35,8 @@ for parent in _HERE.parents:
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import cli  # noqa: E402
+from common.grmp import stale  # noqa: E402
+from common.wl import supplement  # noqa: E402
 # 结果值全是字符串：bool("f") 是 True、int("3704.0") 会抛异常。
 # 类型还原一律走这里，不用裸 int()/float()/bool()。
 from common.grmp.values import as_bool, as_float, as_int  # noqa: E402
@@ -133,7 +135,20 @@ def top_procs(runner, by: str, limit: int) -> tuple[list[ProcStat], str]:
         raise ValueError(f"--by {by!r}: must be one of {SORT_KEYS}")
     # order 落在 ORDER BY 位，类型校验对标识符位无效 ——
     # 取值只能来自上面那张白名单，绝不能直接来自用户输入。
-    rows = runner.run(TOP_PROCS_SCRIPT, {"order": order, "limit": int(limit)})
+    try:
+        rows = stale.Guard(runner).run(TOP_PROCS_SCRIPT, {"order": order, "limit": int(limit)})
+    except stale.StaleScriptError as exc:
+        return _from_backup(runner, by, limit, str(exc))
+    db, why_not = _where(runner)
+    if why_not and getattr(runner.client, "target_db", ""):
+        backup = supplement.fetch(runner, TOP_PROCS_SCRIPT)
+        entries, note = _from_backup(runner, by, limit, why_not, backup)
+        if rows or backup.rows is not None:
+            return entries, note
+        return [], empty_note(db, why_not, _track_functions(runner)) + " " + note
+    if why_not and rows:
+        return [], why_not + "，请用 --database 指定业务库后重查。"
+
     out = [
         ProcStat(r["nspname"], r["proname"], as_int(r["calls"]),
                  as_float(r["total_ms"]), as_float(r["self_ms"]))
@@ -141,14 +156,34 @@ def top_procs(runner, by: str, limit: int) -> tuple[list[ProcStat], str]:
     ]
     if out:
         return out, ""
-    db, why_not = _where(runner)
     return out, empty_note(db, why_not, _track_functions(runner))
+
+
+def _from_backup(runner, by, limit, reason, result=None):
+    if result is None:
+        result = supplement.fetch(runner, TOP_PROCS_SCRIPT)
+    note = reason + "。" + result.note
+    if result.rows is None:
+        return [], note
+    if not result.rows:
+        return [], note + empty_note(result.database, "", _track_functions(runner))
+    try:
+        rows = [ProcStat(r["schemaname"], r["funcname"], int(r["calls"]),
+                         float(r["total_time"]), float(r["self_time"])) for r in result.rows]
+        if not all(r.name and r.schema for r in rows):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return [], note + " 统计列不全或格式有误，无法给出排名。"
+    key = {"calls": "calls", "time": "total_ms", "self": "self_ms"}[by]
+    return sorted(rows, key=lambda r: getattr(r, key), reverse=True)[:limit], note
 
 
 def proc_table(by: str, rows: list[ProcStat], note: str) -> str:
     out = f"# Top Procedures by {by}\n\n"
     if not rows:
         return out + "> " + note + "\n"
+    if note:
+        out += "> " + note + "\n\n"
     body = [[f"{r.schema}.{r.name}", str(r.calls), f"{r.total_ms:.2f}", f"{r.self_ms:.2f}"]
             for r in rows]
     out += render.table(["PROCEDURE", "CALLS", "TOTAL_MS", "SELF_MS"], body)
