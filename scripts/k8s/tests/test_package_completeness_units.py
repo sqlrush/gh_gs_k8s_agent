@@ -98,7 +98,7 @@ def test_package_ships_the_whole_docs_tree_not_a_hardcoded_list():
     # specs/ 里是备选方案、退路、残余风险与未定项 —— 交付文档不写我们的讨论过程,
     # 而那一份从头到尾都是讨论过程。它随包发出去过,发现时补上这条守卫。
     # prototypes/ 是大盘设计稿:示例数字、给 user 拍板的方案对比、我们的建议 —— 全是讨论过程
-    for internal in ("docs/plans", "docs/security", "docs/specs", "docs/prototypes"):
+    for internal in ("docs/plans", "docs/security", "docs/specs", "docs/prototypes", "docs/ci.md", "docs/superpowers"):
         assert "--exclude='%s'" % internal in body, "内部文档 %s 应该排除在交付包外" % internal
     # 这三份是早期文档:版本号停在 v0.4.1 / v0.7,还指向不随包发出的 specs/ 与 plans/。
     # 仓库结构说明把它们列为「内部件,不随包发出」,而 v1.0.4 的包里其实带着 —— 验 v1.1.0 包时发现。

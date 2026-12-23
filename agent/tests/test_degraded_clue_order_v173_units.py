@@ -72,3 +72,57 @@ def test_render_degraded_inconclusive_takes_the_primary_reading():
     after = renderer.render_degraded_inconclusive(ledger, cited=ids, primary=("1001",))
     assert "51076.53" not in after and "call_sec" not in after and "不是 immutable" in after
     assert "51076.53" not in before                                      # 弱读数不论有没有 primary 都不当线索
+
+
+def _recorded(rows, question):
+    from common.skillrecord import whitelist
+    payload = {"entry": {"id": "87", "name": "site.limit"}, "rows": rows, "row_count": len(rows),
+               "fetched_at": "2025-02-08 15:17:28", "params": {}}
+    items = [EvidenceItem.from_dict(dict(r, id="E%d" % n, source="record:gaussdb-whitelist run",
+                                         kind="measured", confirmed=True))
+             for n, r in enumerate(whitelist.convert(payload))]
+    ledger = EvidenceLedger("L", "unit", "demo", query_text=question, items=tuple(items))
+    return renderer.render_degraded_inconclusive(ledger)
+
+
+def test_uncited_db_limit_matches_the_requested_database_and_does_not_prove_saturation():
+    rows = [{"datname": "store", "datconnlimit": 41}, {"datname": "store_1", "datconnlimit": 67}]
+    text = _recorded(rows, "store_1 拒绝连接，报连接数超限")
+    assert "datconnlimit" in text and "67" in text and "41" not in text and "同一" in text
+    assert "已用满" not in text and "datconnlimit" not in _recorded(rows, "别的库为什么慢")
+    assert "datconnlimit" not in _recorded(rows, "store_10 连接数不够了")
+
+
+def test_unusable_index_gets_a_conditional_handoff_only_for_observed_matching_object():
+    row = {"nspname": "files", "table_name": "docs", "index_name": "lookup_ix",
+           "indisusable": "f", "indisvalid": "t"}
+    question = "files.docs 分区维护后索引还在，查询变慢了"
+    text = _recorded([row], question)
+    assert "lookup_ix" in text and "不可用" in text and "重建" in text and "人工执行" in text
+    assert "已重建" not in text and "重建" not in _recorded([dict(row, indisusable="t")], question)
+    assert "重建" not in _recorded([row], "其他表索引是什么状态")
+
+
+def test_index_alias_has_the_same_object_checks_and_conflicts_are_not_adopted():
+    row = dict(schema_name="sales", table_name="pay", index_name="ix_code", index_usable="f")
+    q = "sales.pay 的索引为何在分区维护后变慢"
+    text = _recorded([row], q)
+    assert "ix_code" in text and "index_usable" in text and "重建" in text
+    assert "重建" not in _recorded([dict(row, indisusable="t")], q)
+    assert "重建" not in _recorded([dict(row, index_usable="t")], q)
+    assert "重建" not in _recorded([row], "sales.payment 索引慢")
+    assert "重建" not in _recorded([row, dict(row, index_usable="t")], q)
+
+
+def test_instance_usage_comes_only_from_current_health_overview():
+    from types import SimpleNamespace
+    it = SimpleNamespace(source="record:gaussdb-health", category="Overview", metric="概况",
+                         confirmed=True, value="命中率 98%、连接 35/60、未在恢复", summary="此刻")
+    text = degraded._instance_connections([it])
+    assert "实例" in text and "35/60" in text and "未满" in text
+    it.value = "连接 60/60"
+    assert "未满" not in degraded._instance_connections([it])
+    it.source = "record:gaussdb-whitelist run"
+    assert not degraded._instance_connections([it])
+    it.source, it.summary = "record:gaussdb-health", "时段 09:00"
+    assert not degraded._instance_connections([it])

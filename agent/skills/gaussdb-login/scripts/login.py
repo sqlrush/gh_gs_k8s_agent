@@ -726,7 +726,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     return 2
                 hit = _find_alias(args.alias)
                 if hit is None:
-                    names = "、".join(a.name for a in config.instance_aliases()) or "（部署时没有登记任何别名）"
+                    aliases = config.instance_aliases()
+                    default = _default_alias(aliases)
+                    if (default and default.database == args.alias and not args.database
+                            and sum(DEFAULT_MARK in (a.note or "") for a in aliases) <= 1):
+                        print("这是已登记的库名。若用户未另指实例，请直接使用默认实例 "
+                              "`--alias %s` 登录该库，并说明实例，勿再把库名当别名。" % default.name, file=sys.stderr)
+                        return 2
+                    names = "、".join(a.name for a in aliases) or "（部署时没有登记任何别名）"
                     print("没有叫「%s」的实例别名。登记过的别名：%s。\n"
                           "不在清单里的库，请向用户要实例 IP 和库名，用 `--ip <实例IP> --database <库名>` 登录。"
                           % (args.alias, names), file=sys.stderr)

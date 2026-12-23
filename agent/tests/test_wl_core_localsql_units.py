@@ -118,6 +118,22 @@ def reports(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.mark.parametrize("origin", [cat.OURS, cat.SITE])
+def test_capacity_scope_survives_local_reranking_without_limit_hit(origin):
+    from common.wl import render
+
+    entry = cat.WlEntry(id="7", name="env.top_tables", type="SQL", origin=origin, runnable=True,
+                        parsed=sqlparse.parse("SELECT table_name, n_dead_tup FROM t LIMIT {{limit}}"))
+    plan = runflow.RunPlan(entry, {"limit": "500"}, "SELECT * FROM t ORDER BY n_dead_tup DESC LIMIT 1")
+    out = runflow.shape(plan, [{"table_name": "a", "n_dead_tup": "1"}, {"table_name": "b", "n_dead_tup": "8"}])
+    assert out["raw_rows"] == 2 and not out["limit_hit"] and not out["truncated"]
+    assert out["row_count"] == 1 and out["rows"][0][0] == "b"
+    for text in ("".join(out["notes"]), render.run(out)):
+        assert ("全库死元组排名" in text) == (origin == cat.OURS)
+        if origin == cat.OURS:
+            assert "按容量" in text and "统计估算" in text
+
+
 def _capped(sql, origin="adhoc"):
     return cat.WlEntry(id="8", name="x", type="SQL", origin=origin, runnable=True, parsed=sqlparse.parse(sql))
 

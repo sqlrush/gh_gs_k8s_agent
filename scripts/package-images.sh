@@ -100,6 +100,7 @@ install -m 0755 "$HERE/scripts/rootspec-overlay.sh" "$DIST/rootspec-overlay.sh" 
 # 那些文件还带着本机的 com.apple.provenance 属性。交付给本行的包里不该有。
 # 这个变量在 Linux 的 GNU tar 上是无害的空操作。
 COPYFILE_DISABLE=1 tar czf "$DIST/$PKG-k8s.tar.gz" -C "$HERE" \
+    --exclude='docs/superpowers' --exclude='docs/ci.md' \
     --exclude='docs/plans' --exclude='docs/security' --exclude='docs/specs' --exclude='docs/prototypes' \
     --exclude='docs/env-contract.md' --exclude='docs/k8s-deploy.md' --exclude='docs/delivery-容器化交付手册.md' \
     --exclude='docs/acceptance' --exclude='docs/智能体验收方案.md' \

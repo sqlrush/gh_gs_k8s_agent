@@ -29,6 +29,10 @@ def home(tmp_path, monkeypatch):
     实测踩到过:单独跑绿、全量跑红，而红的是 test_grmp_access_units 里一条
     与本文件毫无关系的测试。这类污染极难定位,因为失败的地方看起来完全无辜。
     """
+    from common import session
+    # 一个临时登录目录对应一个未选句柄的进程，避免并行分片继承前一用例的选择。
+    monkeypatch.setattr(session, "_selected", None)
+    monkeypatch.delenv(session.ENV_HANDLE, raising=False)
     monkeypatch.setenv("GSDB_HOME", str(tmp_path))
     monkeypatch.delenv("GSDB_PASSWORD", raising=False)
     monkeypatch.delenv("GDAA_PASSWORD", raising=False)

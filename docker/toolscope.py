@@ -37,8 +37,8 @@ DIAGNOSE_ENTRY = "gaussdb-diagnose/scripts/diagnose.py"
 # 运行时通过 BASH_ENV 锁定上述路径变量为只读。
 SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
 # 白名单取数(v1.7.1):开关的读法只在技能公共代码 common/wl/settings.py 一处(按文件单独加载这一个模块,只用标准库,
-# 不导入技能公共包)。巡检环境(AGENT_ROLE=inspect 或有 INSPECT_HOME)按 GSDB_WL_INSPECT 放行:off 全拒,propose 只放行
-# propose / doctor;诊断环境由技能自己按 GSDB_WL_MODE 判。经 diagnose.py / inspect.py record 转交的 run 同样拦。
+# 不导入技能公共包)。巡检环境(AGENT_ROLE=inspect 或有 INSPECT_HOME)按 GSDB_WL_INSPECT 放行:由 settings 统一判断。
+# 巡检执行只准通过 inspect.py record 记账。
 WL_SKILL = "gaussdb-whitelist"
 WL_ENTRY = WL_SKILL + "/scripts/whitelist.py"
 WL_SETTINGS = ("common", "wl", "settings.py")
@@ -367,6 +367,8 @@ class Scope:
         reason = whitelist_refusal(self.env, sub)
         if reason:
             raise ScopeError(reason)
+        if inspect_env(self.env) and sub == "run" and script.name != "inspect.py":
+            raise ScopeError("巡检环境请经 inspect.py record 执行白名单取数并记入本轮台账")
 
     def command(self, words):
         name, args = words[0], words[1:]

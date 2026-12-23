@@ -14,7 +14,7 @@ from .. import io_util
 from ..config import state_dir
 from ..grmp import routing
 from . import localsql
-from .catalog import ADHOC, WlEntry
+from .catalog import ADHOC, OURS, WlEntry
 from .params import ADHOC_LIMIT_MAX
 
 DISPLAY_ROWS = 50
@@ -92,6 +92,9 @@ def shape(plan: RunPlan, rows: Sequence[Dict[str, Any]], fetched_at: str = "",
                          % (len(out_rows), DISPLAY_ROWS, exc.strerror or type(exc).__name__))
     if entry.exec_db == "business" and plan.values.get(routing.PARAM) == routing.POSTGRES:
         notes.append("这个会话没有核实过切库，业务库条目按 postgres 执行")
+    if entry.origin == OURS and entry.name == "env.top_tables":
+        notes.append("这份大表清单按容量筛选。死元组数是统计估算，即使未达到行数上限，"
+                     "重新排序也只代表入选表，无法据此确定全库死元组排名。清理时间为空只表示没有读到记录。")
     limit_note = limit_hit_note(entry, plan.values, raw)
     notes += [limit_note] if limit_note else []
     return {"entry": {"id": entry.id, "name": entry.name, "origin": entry.origin,

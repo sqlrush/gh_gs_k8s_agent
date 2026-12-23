@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .. import timewin, windata
+from . import hist_xact
 from ..grmp.safe_call import safe_run
 
 ASP_SCRIPT = "diag.asp_app_series"
@@ -81,12 +82,20 @@ def _label(begin: _dt.datetime, end: _dt.datetime) -> str:
     return "%s–%s" % (begin.strftime("%m-%d %H:%M"), _hm(end))
 
 
-def tasks(runner, begin_time: str, end_time: str, *, memory: bool) -> Dict[str, Any]:
+def tasks(runner, begin_time: str, end_time: str, *, memory: bool, query: str = "") -> Dict[str, Any]:
     """首诊并发任务:每个任务返回 Fact 元组(取不到就是空元组)。时段写法不对时不加任务。"""
     span = _span(begin_time, end_time)
     if span is None:
         return {}
     out = {TASK_ACTIVE: lambda: active(runner, *span), TASK_WDR: lambda: wdr(runner, *span)}
+    if hist_xact.requested(query):
+        def long_transactions():
+            threshold = hist_xact.seconds(query)
+            data = hist_xact.collect(runner, *span, threshold, 10)
+            summary = hist_xact.review_windows(data, threshold)
+            return (Fact(hist_xact.SCRIPT, summary, "sampled_long_transactions", data.count,
+                         category="environment" if data.count is None else "load"),)
+        out[hist_xact.SCRIPT] = long_transactions
     if memory:
         out[TASK_MEMORY] = lambda: peak_memory(runner)
     return out
@@ -95,7 +104,7 @@ def tasks(runner, begin_time: str, end_time: str, *, memory: bool) -> Dict[str, 
 def facts_of(raw: Dict[str, Any]) -> Tuple[Fact, ...]:
     """从首诊原始结果里按固定顺序取出窗口实测。"""
     out: List[Fact] = []
-    for key in SOURCES:
+    for key in (hist_xact.SCRIPT, *SOURCES):
         value = raw.get(key)
         if isinstance(value, tuple):
             out.extend(f for f in value if isinstance(f, Fact))

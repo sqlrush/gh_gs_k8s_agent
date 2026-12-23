@@ -141,3 +141,38 @@ def test_snapshot_looks_up_at_most_a_few_active_sessions_in_memory_order():
 def _catalog():
     vi = model.ViewInfo(name="dbe_perf.session_memory", columns=("x",), available=True)
     return model.Catalog(views={"session_mem": vi})
+
+
+class _MissingMemoryScript(_Runner):
+    def __init__(self, missing):
+        super().__init__()
+        self.missing = missing
+
+    def run(self, script, values=None):
+        if script == self.missing:
+            raise memanalyze.access.QueryError("未登记 " + script)
+        if script.startswith("memanalyze.cols_"):
+            return [{"attname": "sessionid"}]
+        return super().run(script, values)
+
+
+def test_missing_memory_catalog_does_not_lose_other_probe():
+    for key, lost, kept in (("bare", "activity", "stmt_summary"), ("qualified", "stmt_summary", "activity")):
+        cat = memanalyze.probe.probe_views(_MissingMemoryScript("memanalyze.cols_" + key))
+        assert cat.has(kept) and not cat.has(lost)
+        assert "未登记" in cat.get(lost).reason
+
+
+def test_memory_instance_query_error_does_not_stop_snapshot():
+    runner = _MissingMemoryScript("memanalyze.instance")
+    ev = memanalyze.run_snapshot(runner, "test", 3)
+    assert len(ev.dims) == 6 and not ev.dims[0].available
+
+
+def test_activity_failure_cannot_prove_session_ended():
+    runner = _MissingMemoryScript("memanalyze.activity")
+    cat = memanalyze.probe.probe_views(runner)
+    result = collectors.correlate_sessions([{"sessid": "42", "peak_mem": "20", "init_mem": "10", "used_mem": "15"}],
+                                           collectors.activity_map(runner, cat))
+    assert "未关联" in result[0].query and "已结束" not in result[0].query
+    assert "已结束" not in opsnap._UNMATCHED

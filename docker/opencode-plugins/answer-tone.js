@@ -519,7 +519,9 @@ export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set() 
   const done = base === text ? [] : ["内网地址"]
   const { text: masked, saved } = mask(base)
   const expand = s => unmask(s, saved)
-  const notes = scrubNotes(masked)
+  // 只处理普通正文中的成对颜色标签。代码、申请原文与链接已经由 mask 保护。
+  const plain = masked.replace(/<font\s+color\s*=\s*(?:"(?:#[a-f0-9]{3,8}|[a-z]+)"|'(?:#[a-f0-9]{3,8}|[a-z]+)'|#[a-f0-9]{3,8}|[a-z]+)\s*>([^<>]*)<\/font>/giu, "$1")
+  const notes = scrubNotes(plain)
   const scrubbed = applyRules(notes, THRESHOLD_RULES)
   const steps = [
     ["写给写作者的话", s => applyRules(s, NOTE_RULES)],
@@ -532,7 +534,7 @@ export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set() 
     ["首尾标签", dropEdgeTags],
   ]
   let out = scrubbed
-  const changed = [...(notes === masked ? [] : ["写给写作者的话"]), ...(scrubbed === notes ? [] : ["规则编号与检查码"])]
+  const changed = [...(plain === masked ? [] : ["颜色标签"]), ...(notes === plain ? [] : ["写给写作者的话"]), ...(scrubbed === notes ? [] : ["规则编号与检查码"])]
   for (const [name, step] of steps) {
     const next = step(out)
     if (next !== out && !changed.includes(name)) changed.push(name)

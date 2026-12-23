@@ -465,3 +465,43 @@ def test_health_merges_what_sub_skills_found_into_its_own_section(monkeypatch, c
     assert r.ok and [f.script for f in r.whitelist] == ["vacuum.dead_tuples"]
     ev = health._with_whitelist(health.HealthEvidence(), stale.Guard(_Runner()), "x", [r])
     assert [f.script for f in ev.whitelist] == ["vacuum.dead_tuples"]
+
+
+@pytest.mark.parametrize("allowed", ["sqltune.version", "sqltune.key_gucs", "procinfo.key_gucs",
+                                     "proctune.key_gucs", "sqltune.plan_text", "sqltune.indexes"])
+def test_optional_omissions_are_recorded_but_primary_and_sql_failures_propagate(allowed):
+    from common.grmp.errors import QueryError
+    from types import SimpleNamespace
+
+    class Source:
+        client = SimpleNamespace(registered=lambda name: name in ("ok", "bad"))
+
+        def run(self, name, values=None):
+            if name == "bad":
+                raise QueryError("SQL unavailable")
+            return [{"ok": "value"}]
+
+    guard = stale.PartialGuard(Source(), optional=(allowed, "bad"))
+    assert guard.run(allowed) == []
+    assert guard.run("ok") == [{"ok": "value"}]
+    assert guard.omitted == {allowed}
+    assert allowed in guard.annotate("报告", "markdown")
+    assert json.loads(guard.annotate('{"other": 1}', "json"))["whitelist"]["items"][0]["script"] == allowed
+    with pytest.raises(stale.StaleScriptError):
+        guard.run("procinfo.proc_def")
+    with pytest.raises(QueryError, match="SQL unavailable"):
+        guard.run("bad")
+    assert guard.omitted == {allowed}
+
+
+def test_unavailable_main_evidence_returns_only_usable_next_steps(monkeypatch):
+    exc = stale.StaleScriptError(stale.missing_finding("procinfo.proc_def"))
+    monkeypatch.delenv("INSPECT_HOME", raising=False)
+    monkeypatch.setenv("GSDB_WL_MODE", "off")
+    out = json.loads(stale.unavailable(exc, "json"))
+    assert out["available"] is False and "gaussdb-whitelist" not in str(out)
+    assert "scripts-align.sql" in out["whitelist"]["fix"]
+    monkeypatch.setenv("GSDB_WL_MODE", "run")
+    assert "gaussdb-whitelist" in stale.unavailable(exc, "markdown")
+    monkeypatch.setenv("INSPECT_HOME", "/x")
+    assert "gaussdb-whitelist" not in stale.unavailable(exc, "markdown")

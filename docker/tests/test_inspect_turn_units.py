@@ -402,3 +402,24 @@ def test_replaced_text_keeps_the_instances_the_exit_allowed_for_this_session(tmp
     out = _run(_open(trigger=ADDR_TRIGGER) + [_final(body)], tmp_path, login={**LOGIN, "sessionID": sid})
     want = BODY + "\n\n备库 %s 上会话 4242（客户端 x.x.x.99）空闲事务持锁。<!-- 来源 x.x.x.98 -->\n\n%s\n" % (kept, right)
     assert out["results"][-1]["output"]["text"] == want
+
+
+def test_inflight_evidence_crossing_cutoff_supplies_submit_without_more_collection(tmp_path):
+    canned = "### 提交块（预填）\ninspect.py render --judgment=-"
+    steps = _open() + [_bash("ls", T0 + 90_000)] + [
+        {"hook": "tool.execute.after", "input": {"sessionID": SID, "tool": "bash"}, "output": {"output": text}}
+        for text in ("补查超时", "ok")]
+    got = _run(steps, tmp_path, fallback_text=canned)
+    first, second = [x["output"]["output"] for x in got["results"][-2:]]
+    assert "补查超时" in first and "85%" in first and canned in first and second == "ok"
+    assert len([c for c in got["calls"] if "submit" in c["args"]]) == 1
+
+
+def test_return_near_cutoff_supplies_submission_without_waiting_for_a_rejected_check(tmp_path):
+    canned = "### 提交块（预填）\ninspect.py render --judgment=-"
+    steps = _open() + [_bash(INSPECT + " record", T0 + 81_000),
+        {"hook": "tool.execute.after", "input": {"sessionID": SID, "tool": "bash"},
+         "output": {"output": "补查超时，稍后需提交块"}}]
+    got = _run(steps, tmp_path, fallback_text=canned)
+    text = got["results"][-1]["output"]["output"]
+    assert "超时" in text and canned in text and "已到时限" not in text

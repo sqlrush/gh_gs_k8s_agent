@@ -405,6 +405,7 @@ def test_access_log_records_api_calls_with_kind_and_params(tmp_path):
     _invoke(app, "health.overview")
     lines = [json.loads(x) for x in log.path.read_text(encoding="utf-8").splitlines()]
     calls = [x for x in lines if x["op"] == "invoke"]
+    assert all(0 < x["started_ms"] <= x["finished_ms"] for x in calls)
     assert [(x["script"], x["ok"], x.get("kind")) for x in calls] == [
         ("api.gaussdb.instance.list", True, "api"), ("api.gaussdb.instance.list", False, "api"),
         ("health.overview", True, None)]

@@ -47,7 +47,7 @@ def test_the_plugin_only_stops_the_continue_after_a_finished_answer():
     code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
     assert '"experimental.compaction.autocontinue"' in code
     assert "if (input.overflow) return" in code, "模型服务报超长后的重放不管"
-    assert re.search(r'NOT_DONE\s*=\s*\["tool-calls",\s*"unknown"\]', code), "回答到一半(上一步是工具调用)照常续跑"
+    assert re.search(r'NOT_DONE\s*=\s*\["tool-calls",\s*"unknown",\s*"length"\]', code), "回答到一半(上一步是工具调用)照常续跑"
     assert 'prev.role === "assistant"' in code and "!prev.error" in code
     assert "if (done) output.enabled = false" in code and code.count("output.enabled") == 1, "只在答完时关,别的情况不碰"
 
@@ -650,4 +650,57 @@ assert.equal(await turns.final(call),undefined)
 """
     result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
                             input=source, text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_truncated_answer_before_compaction_stays_unfinished():
+    code = """
+import assert from "node:assert/strict"
+const {GsdbNoAutocontinueAfterAnswer} = await import(process.argv[2])
+for (const [finish, expected] of [["length", true], ["tool-calls", true], ["unknown", true], ["stop", false]]) {
+  const data = [{info: {role:"assistant", finish}}, {info: {role:"user", id:"msg_c"}}]
+  const client = {session: {messages: async () => ({data})}, app: {log: async () => {}}}
+  const hooks = await GsdbNoAutocontinueAfterAnswer({client})
+  const output = {enabled:true}
+  await hooks["experimental.compaction.autocontinue"]({sessionID:"session", message:{id:"msg_c"}}, output)
+  assert.equal(output.enabled, expected, finish)
+}
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.as_uri()], input=code,
+                            text=True, capture_output=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+
+
+def test_compaction_is_scoped_to_inflight_requests_and_preserves_user_text():
+    source = """
+import assert from "node:assert/strict"
+const {GsdbNoAutocontinueAfterAnswer} = await import(process.argv[2])
+let data = []
+const hooks = await GsdbNoAutocontinueAfterAnswer({client:{
+  session:{messages: async()=>({data})}, app:{log:async()=>{}}
+}})
+const next = {info:{id:"new",role:"user"},parts:[{type:"text",text:"Continue if you have next steps"}]}
+for (const [finish, error, queued, enabled] of [
+  ["stop",undefined,false,false],["tool-calls",undefined,false,true],
+  ["length",undefined,false,true],["unknown",{name:"MessageAbortedError"},false,false],
+  ["tool-calls",undefined,true,false]
+]) {
+ data = [{info:{role:"assistant",finish,error}},{info:{id:"c",role:"user"}},...(queued?[next]:[])]
+ const out = {enabled:true}
+ await hooks["experimental.compaction.autocontinue"]({message:{id:"c"}},out)
+ assert.equal(out.enabled,enabled)
+}
+const skill = {type:"tool",tool:"skill",state:{status:"completed",output:"资料".repeat(600)}}
+const synth = {type:"text",synthetic:true,text:"Continue ...",metadata:{compaction_continue:true}}
+let messages = structuredClone([next,{info:{role:"assistant"},parts:[skill,skill]},
+  {info:{role:"user"},parts:[synth]},next,{info:{role:"assistant"},parts:[skill]}])
+await hooks["experimental.chat.messages.transform"]({}, {messages})
+assert.equal(messages[0].parts[0].text,next.parts[0].text)
+assert.match(messages[2].parts[0].text,/原问题/)
+assert.equal(messages[1].parts[0].state.output,skill.state.output)
+assert(messages[1].parts[1].state.output.length<100)
+assert.equal(messages[4].parts[0].state.output,skill.state.output)
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", _SRC.as_uri()], input=source,
+                            capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

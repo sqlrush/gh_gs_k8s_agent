@@ -56,3 +56,14 @@ def test_ordinary_entries_get_no_note():
     res = match.search_full(catalog.entries, "事务中空闲会话按语句归并的个数", SQL)
     assert match.proposed_note(res.candidates) == ""
     assert render.PROPOSED_TEXT not in "\n".join(render.candidate(res.candidates[0].to_dict()))
+
+
+def test_action_prefers_checked_proposal_and_respects_inspect_permissions():
+    catalog = _cat(("9002", PROPOSED, SQL))
+    res = match.search_full(catalog.entries, "事务中空闲会话按语句归并的个数", SQL)
+    action = match.search_action(res.candidates, "空闲事务", True, settings.load({}), {"run_left": 2, "propose_left": 1})
+    assert "show --id 9002" in action and "run --id 9002" in action and "propose" not in action
+    no = settings.load({"GSDB_WL_MODE": "search"})
+    assert "run --id" not in match.search_action(res.candidates, "", True, no, {"run_left": 0})
+    assert "propose" in match.search_action([], "缺列", True, settings.load({}), {"propose_left": 1})
+    assert "propose" not in match.search_action([], "缺列", True, settings.load({}), {"propose_left": 0})

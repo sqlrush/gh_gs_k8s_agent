@@ -495,3 +495,48 @@ def test_a_past_window_does_not_pass_off_current_host_cpu_as_then(rdir, monkeypa
     assert health.main(["-c", "og", "--from", "7m-ago", "--to", "2m-ago"]) == 0
     assert "主机 CPU 使用率" not in capsys.readouterr().out
     assert all(c != "env.os_runtime" for c, _p in r.calls)
+
+
+class _TransactionRunner(FakeRunner):
+    def __init__(self, samples, snaps):
+        super().__init__({2981: BASE, 2986: FAULT_END}, {2981: FAULT_W0, 2986: FAULT_W1}, snaps=snaps)
+        self.samples = samples
+
+    def run(self, script, params):
+        if script == "health.hist_long_xact":
+            self.calls.append((script, dict(params)))
+            return self.samples
+        return super().run(script, params)
+
+
+@pytest.mark.parametrize("snapshots", [SNAPS, {}])
+def test_history_reads_sampled_transactions_even_without_wdr(rdir, monkeypatch, capsys, snapshots):
+    runner = _TransactionRunner([{"covered_minutes": "8", "sample_points": "48", "matched": "2",
+                                  "database_found": "1", "first_sample": "2026-10-17 10:46:40",
+                                  "last_sample": "2026-10-17 10:54:00", "session_id": "812",
+                                  "started": "2026-10-17 10:35:00", "last_seen": "2026-10-17 10:51:00",
+                                  "age_seconds": "960"}], snapshots)
+    monkeypatch.setattr(health.access, "for_conn", lambda *a, **k: runner)
+    assert health.main(["-c", "og", "--from", "2026-10-17 10:46:29", "--to", "2026-10-17 11:06:30"]) == 0
+    output = capsys.readouterr().out
+    assert "采样确认 2 笔" in output and "812" in output and "960" in output and "未覆盖" in output
+    assert "长事务与空闲事务是此刻的状态" not in output
+    request = next(params for script, params in runner.calls if script == "health.hist_long_xact")
+    assert request["begin_time"] == "2026-10-17 10:46:29" and request["end_time"] == "2026-10-17 11:06:30"
+    assert request["threshold_s"] == 300
+
+
+def test_live_counter_missing_uses_only_database_clock_and_sample_path():
+    from common.grmp import stale
+
+    class NoLive:
+        def run(self, script, values=None):
+            if script == "health.live_counters":
+                raise stale.StaleScriptError(stale.missing_finding(script))
+            assert script == "env.version_probe"
+            return [{"item": "db_now", "val": "2026-03-01 01:15:00"}]
+
+    cov, clock = W.plan(stale.Guard(NoLive()), "2h-ago", "1h-ago", "", allow_samples=True)
+    assert clock.db_now == dt.datetime(2026, 3, 1, 1, 15)
+    assert cov.start is None and cov.want_from == dt.datetime(2026, 2, 28, 23, 15)
+    assert "累计" in cov.note and "采样" in cov.note

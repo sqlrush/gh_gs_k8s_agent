@@ -295,6 +295,7 @@ def render_triage_summary(
 ) -> str:
     """渲染首诊包 stdout 摘要(严格 ≤2 KB):环境、证据 E1..En、KB 命中、停止规则与调度计划。"""
     lines = _head_lines(pack)
+    lines.extend(ev.summary for ev in pack.evidence if ev.source == winprobe.hist_xact.SCRIPT)
     plan = pack.dispatch_plan
     if plan is not None:
         lines.append("调度计划：mode=%s" % plan.mode)

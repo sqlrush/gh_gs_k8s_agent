@@ -133,6 +133,9 @@ def relative_window(query, db_timezone, now=None):
         since = reltime.since_window(query, reltime.local_now(db_timezone, now))
         if since[0]:
             return since
+        yesterday = reltime.yesterday_window(query, reltime.local_now(db_timezone, now))
+        if yesterday[0]:
+            return yesterday
     if not matches and not re.search(day, query):
         return reltime.ago_window(query, reltime.local_now(db_timezone, now))
     # 恰好一处「日期词 钟点 到 钟点」才取;句里别的日期词(如「昨晚上线」说的是变更)不参与判断

@@ -138,3 +138,14 @@ def test_render_deadline_only_changes_for_inspect():
         renderer.question_class("为什么慢"), compound=False)
     assert renderer.render_deadline_s(_ledger()) == 255.0
     assert renderer.render_deadline_s(_ledger({**MARK, "deadline_s": 900})) == budget.inspect_render_deadline_s(600)
+
+
+def test_unresolved_proposal_blocks_a_healthy_inspection_not_a_diagnostic_conclusion():
+    from dataclasses import replace
+
+    healthy = StructuredJudgment.from_dict({"status": "healthy"})
+    pending = ({"status": "duplicate", "proposal_id": "P-20261223-abbe12"},)
+    assert "inspect.pending_request" in _rules(replace(_ledger(), wl_proposals=pending), healthy)
+    assert "inspect.pending_request" not in _rules(replace(_ledger({}), wl_proposals=pending), healthy)
+    assert "inspect.pending_request" not in _rules(_ledger(), healthy)
+    assert "inspect.pending_request" not in _rules(replace(_ledger(), wl_proposals=pending), _confirmed())

@@ -1,0 +1,1245 @@
+diff --git a/docker/entrypoint.sh b/docker/entrypoint.sh
+index e4eab18..2cb979e 100755
+--- a/docker/entrypoint.sh
++++ b/docker/entrypoint.sh
+@@ -55,6 +55,7 @@ if [ "${AGENT_ROLE:-}" = "inspect" ]; then
+   fi
+   export INSPECT_HOME=${INSPECT_HOME:-/var/lib/gsdb}
+   export INSPECT_WORK=${INSPECT_WORK:-$INSPECT_HOME/inspect}       # 巡检编排的工作目录:<会话 ID>/ 下 trigger.json、ledger/、status.json
++  export GSDB_KB_DIR=$NAS_KB
+   export INSPECT_NAS=${INSPECT_NAS:-/nas/inspect}
+   export XDG_DATA_HOME=$INSPECT_HOME/xdg-data XDG_STATE_HOME=$INSPECT_HOME/xdg-state
+   export XDG_CONFIG_HOME=/data/config XDG_CACHE_HOME=/data/cache
+@@ -67,7 +68,7 @@ if [ "${AGENT_ROLE:-}" = "inspect" ]; then
+   cp -R /opt/agent/config/opencode/. /data/config/opencode/
+   cp -R /opt/agent/cache/opencode/. /data/cache/opencode/
+   chmod 700 "$GSDB_HOME"
+-  env | grep -E '^(XDG_[A-Z_]+|GSDB_HOME|OPENCODE_CONFIG|HOME|INSPECT_(HOME|WORK|NAS))=' | sed 's/^/export /' > /data/env.sh
++  env | grep -E '^(XDG_[A-Z_]+|GSDB_HOME|GSDB_KB_DIR|OPENCODE_CONFIG|HOME|INSPECT_(HOME|WORK|NAS))=' | sed 's/^/export /' > /data/env.sh
+   $PODCTL render-opencode-config --out "$OPENCODE_CONFIG"
+   $PODCTL render-gdaa-config --out "$GSDB_HOME/config.yaml"
+   export BASH_ENV=/opt/agent/readonly-env.sh
+diff --git a/docker/inspectlib/assemble.py b/docker/inspectlib/assemble.py
+index ce187f2..2c90750 100644
+--- a/docker/inspectlib/assemble.py
++++ b/docker/inspectlib/assemble.py
+@@ -88,7 +88,10 @@ def _completed_assistant(message: Mapping[str, Any]) -> bool:
+ 
+ 
+ def _with_status(message: Mapping[str, Any]) -> bool:
+-    return _completed_assistant(message) and naming.split_status_comment(_body(message))[1] is not None
++    # 状态注释在 text-end 时就可能补齐，随后 finish-step 才报告输出截断。
++    info = message.get("info") or {}
++    return (_completed_assistant(message) and info.get("finish") != "length"
++            and naming.split_status_comment(_body(message))[1] is not None)
+ 
+ 
+ def final_message(messages: List[dict]) -> Mapping[str, Any]:
+@@ -114,7 +117,7 @@ def reply_of(messages: List[dict], busy: bool) -> Reply:
+     text = _body(chosen)
+     model = "/".join(x for x in (info.get("providerID"), info.get("modelID")) if x)
+     finished = int((info.get("time") or {}).get("completed") or 0)
+-    if info.get("error") or not text.strip():
++    if info.get("error") or info.get("finish") == "length" or not text.strip():
+         return Reply(ERROR, text, finished, model)
+     return Reply(DONE, text, finished, model)
+ 
+diff --git a/docker/opencode-plugins/answer-notes.js b/docker/opencode-plugins/answer-notes.js
+index a7f3964..4e52846 100644
+--- a/docker/opencode-plugins/answer-notes.js
++++ b/docker/opencode-plugins/answer-notes.js
+@@ -194,6 +194,10 @@ export const NOTE_SOURCES = {
+   ],
+   // 白名单检索的「下一步」:怎么执行、要不要申请是写给模型的;条目编号、能不能取到、不予执行的原因是事实,不在这里
+   "wl/match.py": [
++    "已有检索结果，不要为相同缺口重新 search。若缺口会改变结论，下一步只提交一次 propose --json-stdin，保留编号与待登记状态。还没有读数，不能断言故障。否则直接提交判断。",
++    "本轮不再执行白名单查询。说明缺失的读数，按已有证据收尾。",
++    "已无查看次数，未核对的条目不执行，列入未查项。",
++    "不要重复检索。先 show --id %s 核对执行库、输出列和参数；匹配后通过 %s record 转交 gaussdb-whitelist run --id %s%s 一次。只引用实际返回的列。",
+     "要几个取值就分次执行",
+     "先用 %s；技能输出里确实没有所需列时可直接执行（run --id %s）",
+     "填参数后直接执行：",
+diff --git a/docker/opencode-plugins/answer-tone.js b/docker/opencode-plugins/answer-tone.js
+index 0244247..02061ba 100644
+--- a/docker/opencode-plugins/answer-tone.js
++++ b/docker/opencode-plugins/answer-tone.js
+@@ -519,7 +519,9 @@ export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set()
+   const done = base === text ? [] : ["内网地址"]
+   const { text: masked, saved } = mask(base)
+   const expand = s => unmask(s, saved)
+-  const notes = scrubNotes(masked)
++  // 只处理普通正文中的成对颜色标签。代码、申请原文与链接已经由 mask 保护。
++  const plain = masked.replace(/<font\s+color\s*=\s*(?:"(?:#[a-f0-9]{3,8}|[a-z]+)"|'(?:#[a-f0-9]{3,8}|[a-z]+)'|#[a-f0-9]{3,8}|[a-z]+)\s*>([^<>]*)<\/font>/giu, "$1")
++  const notes = scrubNotes(plain)
+   const scrubbed = applyRules(notes, THRESHOLD_RULES)
+   const steps = [
+     ["写给写作者的话", s => applyRules(s, NOTE_RULES)],
+@@ -532,7 +534,7 @@ export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set()
+     ["首尾标签", dropEdgeTags],
+   ]
+   let out = scrubbed
+-  const changed = [...(notes === masked ? [] : ["写给写作者的话"]), ...(scrubbed === notes ? [] : ["规则编号与检查码"])]
++  const changed = [...(plain === masked ? [] : ["颜色标签"]), ...(notes === plain ? [] : ["写给写作者的话"]), ...(scrubbed === notes ? [] : ["规则编号与检查码"])]
+   for (const [name, step] of steps) {
+     const next = step(out)
+     if (next !== out && !changed.includes(name)) changed.push(name)
+diff --git a/docker/opencode-plugins/diagnosis-submission.js b/docker/opencode-plugins/diagnosis-submission.js
+index cc6a83d..de9c374 100644
+--- a/docker/opencode-plugins/diagnosis-submission.js
++++ b/docker/opencode-plugins/diagnosis-submission.js
+@@ -57,10 +57,10 @@ export function submitCommand(receipt) {
+ }
+ 
+ // 返回真正的工具请求，由引擎执行原有 bash 权限、入口、超时与证据校验。此处没有工具结果。
+-export function submitTool(request, command, directory) {
++export function submitTool(request, command, directory, description = "提交本次首诊的已确证候选") {
+   const tool = request.tools?.find(t => t.type === "function" && t.function?.name === "bash")
+   if (!tool) return
+-  const args = {command, description: "提交本次首诊的已确证候选", workdir: directory, timeout: 30000}
++  const args = {command, description, workdir: directory, timeout: 30000}
+   const call = {id: "call_" + randomUUID(), type: "function", function: {name: "bash", arguments: JSON.stringify(args)}}
+   const base = {id: "gsdb-submit-" + randomUUID(), created: Math.floor(Date.now() / 1000), model: request.model}
+   if (!request.stream) return Response.json({...base, object: "chat.completion", choices: [
+diff --git a/docker/opencode-plugins/diagnosis-turn.js b/docker/opencode-plugins/diagnosis-turn.js
+index 14de016..64e1a55 100644
+--- a/docker/opencode-plugins/diagnosis-turn.js
++++ b/docker/opencode-plugins/diagnosis-turn.js
+@@ -4,6 +4,7 @@ import { awaitingSubmission, changesResponse, writingResponse } from "./writing-
+ import {
+   diagnosisQuestion, directCommand, MISSING_MATERIAL, recordCommand, submitCommand, submitTool, triageCommand,
+ } from "./diagnosis-submission.js"
++import { metricIntent, metricCommand } from "./metric-followup.js"
+ import { digestDenials } from "./denial-digest.js"
+ import { pendingHint, triageQuestion } from "./question-split.js"
+ import { trimSkillBody } from "./skill-trim.js"
+@@ -225,7 +226,11 @@ export class DiagnosisTurns {
+     const session = this.sessions.get(sessionID) || { calls: new Map(), closed: new Map(), pending: new Map(),
+       environments: new Map(), knownNames: new Map(), tickets: new Map(), users: 0,
+       starts: new Map(), notes: new Map(), tracked: new Map(), asked: new Map(), hinted: new Map() }
+-    if (session.user !== id) session.users += 1
++    if (session.user !== id) {
++      session.users += 1
++      session.readingTurn = randomUUID()
++      session.readings = new Set()
++    }
+     session.user = id
+     session.agent = output.message.agent || agent
+     session.question = questionParts(output.parts)
+@@ -237,6 +242,7 @@ export class DiagnosisTurns {
+     const session = this.sessions.get(id)
+     if (!session) return
+     session.calls.clear()
++    session.readings?.clear()
+     session.tracked.clear()
+     for (const ticket of session.tickets.values()) this.replies.delete(ticket)
+     session.tickets.clear()
+@@ -320,9 +326,16 @@ export class DiagnosisTurns {
+     }
+   }
+ 
++  reading({ sessionID, callID }, command) {
++    if (callID && /\b[\w-]+\.py\b/.test(String(command))) {
++      this.sessions.get(sessionID)?.readings?.add(callID)
++    }
++  }
++
+   shell({ sessionID, callID }, { env }) {
+     const session = this.sessions.get(sessionID)
+     const call = session?.calls.get(callID)
++    if (session?.readings?.delete(callID)) env.GSDB_EVIDENCE_TURN = session.readingTurn
+     if (call) env.GSDB_RENDER_CALL = call.nonce
+     if (call?.question) env.GSDB_ENV_QUESTION = call.question
+     if (call && ["diagnose-render", "changes-environment"].includes(call.kind) && session.knownNames.size) {
+@@ -349,6 +362,11 @@ export class DiagnosisTurns {
+       if (!final) return upstream(url, { ...init, headers })
+       const request = init?.body ? JSON.parse(init.body) : await url.clone().json()
+       // 结论和原题已被保存在本轮。让引擎完成内部压缩，再由正常助手消息交付一次终答。
++      if (final.metric) {
++        this.replies.delete(ticket)
++        const call = submitTool(request, final.metric, this.directory, "在已登录的同一会话核对实测指标")
++        return call || upstream(url, {...init, headers})
++      }
+       if (final.compact) return localReply("", request)
+       if (final.answer) return localReply(final.answer, request)
+       headers.delete("content-length")
+@@ -375,7 +393,20 @@ export class DiagnosisTurns {
+ 
+   async headers({ sessionID, message, model, agent }, output) {
+     const s = this.sessions.get(sessionID)
+-    if ((!s?.closed.size && !s?.pending.size && !s?.environments.size) || !message?.id || !this.provider || model?.providerID !== this.provider) return
++    if (!s || !message?.id || !this.provider || model?.providerID !== this.provider) return
++    if (s.user === message.id && s.agent === agent && !["gsdb-worker", "compaction", "inspect"].includes(agent) &&
++        !s.pending.has(s.user) && !s.closed.has(s.user) && !s.environments.has(s.user)) {
++      const intent = metricIntent(s.question)
++      const metric = intent && metricCommand(await this.history(sessionID), message.id, intent)
++      if (metric) {
++        const ticket = s.tickets.get(message.id) || randomUUID()
++        s.tickets.set(message.id, ticket)
++        this.replies.set(ticket, {metric})
++        output.headers[LOCAL_REPLY] = ticket
++        return
++      }
++    }
++    if (!s.closed.size && !s.pending.size && !s.environments.size) return
+     const source = s.closed.has(message.id) || s.pending.has(message.id) || s.environments.has(message.id) ?
+       { user: message.id } : originalTurn(await this.history(sessionID), message.id)
+     const closed = this.active(s, source.user)
+diff --git a/docker/opencode-plugins/inspect-turn.js b/docker/opencode-plugins/inspect-turn.js
+index d507c21..22ed5fa 100644
+--- a/docker/opencode-plugins/inspect-turn.js
++++ b/docker/opencode-plugins/inspect-turn.js
+@@ -275,7 +275,13 @@ export const GsdbInspectTurn = async () => {
+       if (input.tool === "skill" && args?.name === "gaussdb-diagnose") throw new Error(NO_DIAGNOSE)
+       if (state.phase(s) === "closed") throw new Error(DEADLINE_PASSED)
+       checkWrapUp(s, input.tool, args)
+-      if (input.tool === "bash" || input.tool === "shell") checkCommand(state, s, args)
++      if (input.tool === "bash" || input.tool === "shell") {
++        checkCommand(state, s, args)
++        if (String(args.command || "").match(INSPECT_SCRIPT)?.[1] === "record") {
++          s.recordCalls ??= new Set()
++          s.recordCalls.add(input.callID)
++        }
++      }
+     },
+     "tool.execute.after": async (input, output) => {
+       if (!mine(input.sessionID)) return
+@@ -285,9 +291,26 @@ export const GsdbInspectTurn = async () => {
+         s.wrapNoted = true
+         output.output = output.output.replace(/\s+$/, "") + "\n\n" + wrapUpNote(state.work(s))
+       }
++      const returned = s.recordCalls?.delete(input.callID)
++      const remaining = s.created + s.limit * 1000 * EVIDENCE_SHARE - Date.now()
++      // 补查刚返回时就给提交块。即使下一步模型调用跨过截止时刻，也能走原有复核流程。
++      if (returned && !s.wrapNoted && !s.prepared && remaining > 0 && remaining <= Math.min(30000, s.limit * 100)) {
++        const block = submitBlock(state.work(s))
++        if (block) {
++          s.prepared = true
++          output.output += "\n取证剩余约 " + Math.ceil(remaining / 1000) +
++            " 秒。保留超时和缺口，不重试，核对下列提交块后直接 render。\n" + block
++        }
++      }
+       if (s.reminded || state.phase(s) === "open") return
+       s.reminded = true
+-      output.output = output.output.replace(/\s+$/, "") + "\n\n" + STOP_EVIDENCE
++      const work = state.work(s)
++      const pending = !s.wrapNoted && state.phase(s) === "cutoff" && work && !readStatus(work)
++      const block = pending && !output.output.includes("inspect.py render") && submitBlock(work)
++      const note = block
++        ? "已到时限的 85%，停止取证。保留失败与未核实项，立即用下列预填提交块按原流程 render，写简短正文。无需再跑 submit。\n\n" + block
++        : STOP_EVIDENCE
++      output.output = output.output.replace(/\s+$/, "") + "\n\n" + note
+     },
+     "experimental.text.complete": async (input, output) => {
+       if (!mine(input.sessionID) || typeof output?.text !== "string") return
+diff --git a/docker/opencode-plugins/metric-followup.js b/docker/opencode-plugins/metric-followup.js
+new file mode 100644
+index 0000000..65aa2d5
+--- /dev/null
++++ b/docker/opencode-plugins/metric-followup.js
+@@ -0,0 +1,46 @@
++// 限定在明确的两类只读短问。只读本次登录回包和上一轮真正成功的工具，绝不从问句或答案提取命令参数。
++export function metricIntent(parts) {
++  if (parts?.length !== 1 || parts[0].type !== "text") return
++  const q = parts[0].text.replace(/\s+/gu, "").replace(/用中文回答。?$/u, "")
++  if (q.length > 96 || /不要|不必|无需|不用|别查|先别|停止|禁止|不再|不查|切换|换库|改查|假设|演示|为什么|原因|如何|脚本|命令|[;；]/u.test(q)) return
++  if (/^(?:(?:应用|业务|客户)(?:侧|端|方)?(?:刚|已经|已)?(?:处理|调整|修复|重启)(?:了|过)?(?:一下)?[，,。]?)?(?:请|再|帮我|看下|查下|复查|一下|现在|目前|已|是否|已经|锁等待|阻塞)*恢复(?:了|了吗|没有|了没|吗)?[?？。]?$/u.test(q)) return "recheck"
++  if (/^(?:和|跟|与|对比|相比|比)?(?:昨天|昨日)(?:的)?(?:同期|同一?时间段?|同一?时段)(?:相比|比|对比)?(?:呢|怎么样|如何)?[?？。]?$/u.test(q)) return "compare"
++  if (/(?:几条|多少|数量|几对)/u.test(q) && /锁阻塞关系|锁堵塞关系|锁等待关系|锁阻塞边/u.test(q)) return "lock-count"
++  if (/(?:最近|上)(?:一|1)?个?完整小时/u.test(q) && /数据库总耗时|DBtime/iu.test(q) && /锁等待/u.test(q)) return "timing"
++}
++
++const DIAG = "python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py "
++function shell(history, id) {
++  return history.filter(m => m.info.role === "assistant" && m.info.parentID === id)
++    .flatMap(m => m.parts).filter(p => p.type === "tool" && (p.tool === "bash" || p.tool === "shell"))
++    .map(p => p.state)
++}
++
++function success(state) {
++  return state?.status === "completed" && state.metadata?.exit === 0 && typeof state.output === "string"
++}
++
++export function metricCommand(history, id, op) {
++  const users = history.filter(m => m.info.role === "user")
++  if (users.at(-1)?.info.id !== id) return
++  const current = shell(history, id)
++  if (op === "lock-count" || op === "timing") {
++    const last = current.at(-1)
++    if (!success(last) || current.filter(success).length !== 1 ||
++        !/^python3?\s+["']?[^\s;|&]+\/gaussdb-login\/scripts\/login\.py["']?\s+[^;|&\n]*$/u.test(last.input?.command)) return
++    const handle = last.output.match(/^# 已登录\s+\*\*会话句柄：`([a-z0-9]{4,16})`\*\*/u)?.[1]
++    if (handle) return DIAG + op + " --session " + handle
++    return
++  }
++  if (current.length || users.length < 2) return
++  const prev = shell(history, users.at(-2).info.id).at(-1)
++  if (!success(prev)) return
++  const match = String(prev.input?.command).match(/^python3?\s+["']?[^\s;|&]+\/gaussdb-diagnose\/scripts\/diagnose\.py["']? (timing|lock-count|recheck) --session ([a-z0-9]{4,16})( --lockwait)?$/u)
++  if (!match) return
++  if (op === "recheck" && (match[1] === "lock-count" || (match[1] === "recheck" && match[3])))
++    return DIAG + "recheck --session " + match[2] + " --lockwait"
++  if (op !== "compare" || match[1] !== "timing") return
++  const pair = prev.output.trimEnd().split("\n").at(-1).match(/^仅追问昨天同期时使用：compare (--cur-begin (\d+) --cur-end (\d+) --base-begin (\d+) --base-end (\d+))$/u)
++  if (pair && +pair[4] < +pair[5] && +pair[5] < +pair[2] && +pair[2] < +pair[3])
++    return DIAG + "compare --session " + match[2] + " " + pair[1]
++}
+diff --git a/docker/opencode-plugins/no-autocontinue.js b/docker/opencode-plugins/no-autocontinue.js
+index 2913add..1d11aff 100644
+--- a/docker/opencode-plugins/no-autocontinue.js
++++ b/docker/opencode-plugins/no-autocontinue.js
+@@ -4,8 +4,7 @@
+ // opencode 1.18.27:每一步结束都判一次上下文是否过了压缩阈值,最终回答那一步也判;过了就压缩,压缩完调
+ // experimental.compaction.autocontinue,默认放行 → 插一条合成的用户消息「Continue if you have next steps…」再跑一轮。
+ // 模型已经答完时,这一轮要么多跑工具,要么用 question 工具问「接下来做什么」(12-03 冒烟被判「在等人回答」)。
+-// 这里只在「压缩前最后一条是已经答完的助手消息」时不续跑;回答到一半(上一步是工具调用)、用户刚提的新问题,
+-// 一律照常续跑;模型服务报超长后的重放走的是另一条路,不经过这里。拿不到消息或出错时保持 opencode 默认(续跑)。
++// 已交付、手动停止或已有用户追问排队时不再追加合成消息。工具尚未收尾、输出过长时仍允许续写。
+ //
+ // 不依赖任何 npm 包(镜像里 npm 离线),也只导出一个插件函数(opencode 把每个导出都当插件加载)。
+ // 日志标记:opencode.log(文件日志)里搜 gsdb-no-autocontinue ——
+@@ -15,7 +14,7 @@
+ //   只能靠有没有 loaded 判断。
+ 
+ const SERVICE = "gsdb-no-autocontinue"
+-const NOT_DONE = ["tool-calls", "unknown"]
++const NOT_DONE = ["tool-calls", "unknown", "length"]
+ 
+ // 写进 opencode 自己的文件日志(opencode.log;实测它不记 service 字段,所以标记放进正文),同时打到 stderr(容器日志)
+ function log(client, level, message) {
+@@ -28,24 +27,55 @@ function log(client, level, message) {
+     .catch(() => {})
+ }
+ 
+-// 压缩消息的前一条:已经给出最终回答的助手消息(finish 不是 tool-calls / unknown,也没报错)
++// 压缩消息的前一条:已经给出最终回答的助手消息(输出撞上限的 length 仍需继续写原问题)
+ function finishedAnswerBefore(messages, compactionMessageId) {
+   const i = messages.findIndex((m) => m && m.info && m.info.id === compactionMessageId)
+   const prev = i > 0 ? messages[i - 1].info : undefined
+-  const done = !!prev && prev.role === "assistant" && !!prev.finish && !NOT_DONE.includes(prev.finish) && !prev.error
++  const queued = i >= 0 && messages.slice(i + 1).some(realQuestion)
++  const done = queued || (prev?.role === "assistant" && prev.error?.name === "MessageAbortedError") ||
++    (!!prev && prev.role === "assistant" && !!prev.finish && !NOT_DONE.includes(prev.finish) && !prev.error)
+   return { done, prev: prev ? `${prev.role}/${prev.finish || "-"}` : "none" }
+ }
+ 
++function realQuestion(m) {
++  return m?.info?.role === "user" && m.parts?.some(p => !p.synthetic && !p.ignored && p.type !== "compaction")
++}
++
++// 在发给模型的消息副本上折叠。不能改会话数据库，也不能按英文文案猜测消息类型。
++function prepareContext(messages) {
++  const seen = new Set()
++  for (const message of messages) {
++    if (realQuestion(message)) seen.clear()
++    if (!Array.isArray(message.parts)) continue
++    message.parts = message.parts.map(part => {
++      if (message.info?.role === "user" && part.type === "text" && part.synthetic === true &&
++          part.metadata?.compaction_continue === true) {
++        return { ...part, text: "正在继续原问题。沿用原实例、库、时间和已记录的证据，不重新登录或重复取数。" +
++          "按原问题范围回答。已有读数足以作答时直接收尾，不追加调优或根因分析。" }
++      }
++      const state = part.state
++      if (part.type !== "tool" || part.tool !== "skill" || state?.status !== "completed" ||
++          typeof state.output !== "string" || state.output.length < 1000) return part
++      if (seen.has(state.output)) {
++        return { ...part, state: { ...state, output: "同一提问已加载完全相同的技能，请沿用上文及安全约束。" } }
++      }
++      seen.add(state.output)
++      return part
++    })
++  }
++}
++
+ export const GsdbNoAutocontinueAfterAnswer = async ({ client, directory }) => {
+   void log(client, "info", "loaded")
+   return {
++    "experimental.chat.messages.transform": async (_, output) => prepareContext(output.messages || []),
+     "experimental.compaction.autocontinue": async (input, output) => {
+       if (input.overflow) return
+       try {
+         const res = await client.session.messages({ path: { id: input.sessionID }, query: { directory } })
+         const { done, prev } = finishedAnswerBefore((res && res.data) || [], input.message && input.message.id)
+         if (done) output.enabled = false
+-        await log(client, "info", (done ? "skip: 已给出最终回答,压缩后不续跑" : "keep: 照常续跑")
++        await log(client, "info", (done ? "skip: 已回答、已停止或有新问题排队" : "keep: 照常续跑")
+           + ` session=${input.sessionID} prev=${prev}`)
+       } catch (e) {
+         await log(client, "error", "error: 出错,按默认续跑 " + (e && e.message ? e.message : String(e))
+diff --git a/docker/opencode-plugins/tool-scope.js b/docker/opencode-plugins/tool-scope.js
+index 05b80b5..e1cbd10 100644
+--- a/docker/opencode-plugins/tool-scope.js
++++ b/docker/opencode-plugins/tool-scope.js
+@@ -4,7 +4,7 @@ import { resolve } from "node:path"
+ import { DiagnosisTurns } from "./diagnosis-turn.js"
+ import { wlExitText, wlSuspect } from "./wl-exit.js"
+ import { AnswerTone } from "./answer-tone.js"
+-import { WlOrder } from "./wl-order.js"
++import { WlOrder, scopeTuning } from "./wl-order.js"
+ 
+ const GUARD = "/opt/agent/toolscope.py"
+ const PYTHON = "/usr/local/bin/python3"
+@@ -129,7 +129,11 @@ export const GsdbToolScope = async ({ client, directory }) => {
+       args.command = command
+       kind = checkShell(directory, args, branch, limit)
+     }
+-    order.before(input, args, branch)
++    const needTurn = !branch && /(?:whitelist|sqltune|proctune)/u.test(String(args.command).split("\n")[0])
++    const turn = needTurn ? await turns.context(input) : undefined
++    if (turn) scopeTuning(turn.parts, args.command)
++    order.before(input, args, branch, turn?.id)
++    if (!branch) turns.reading(input, args.command)
+     // 诊断轮的查证命令到本轮收尾时刻为止(提交命令 render 自己按截止线收口,不截断)。记账命令 record 也截:
+     // 它自己按台账截止线收口,插件收尾时刻更早时(以提问时刻封顶)不能跑过收尾时刻,两者取较早的。
+     // render、record 都只能用本轮首诊的台账;截止之后同样由 gate 拒绝。
+@@ -192,6 +196,8 @@ export const GsdbToolScope = async ({ client, directory }) => {
+       const branch = timers.get(sessionID)
+       checkWorkerStep(branch, tool, maxSteps)
+       tone.toolStarted(input, args)
++      if (tool === "skill" && ["gaussdb-sqltune", "gaussdb-proctune"].includes(args.name))
++        scopeTuning((await turns.context(input))?.parts, args.name)
+       if (tool === "skill" && args.name === "gaussdb-diagnose") await turns.required(input)
+       if (tool === "bash" || tool === "shell") return checkCommand(input, args, branch, gate.until)
+       if (tool === "task") turns.track(input, tool, args)
+diff --git a/docker/opencode-plugins/wl-order.js b/docker/opencode-plugins/wl-order.js
+index b7d31e2..a7b67e9 100644
+--- a/docker/opencode-plugins/wl-order.js
++++ b/docker/opencode-plugins/wl-order.js
+@@ -33,34 +33,75 @@ export function diagnosisSkill(command) {
+   return named(command).some(name => !NON_DIAG.has(name))
+ }
+ 
++const INSPECT_START = /gaussdb-inspect\/scripts\/inspect\.py["']?\s+start(?:\s|$)/u
++
+ export class WlOrder {
+   constructor(env = process.env) {
+-    this.off = (env.AGENT_ROLE || "").trim() === "inspect" || Boolean((env.INSPECT_HOME || "").trim())
++    this.inspect = (env.AGENT_ROLE || "").trim() === "inspect" || Boolean((env.INSPECT_HOME || "").trim())
++    this.off = this.inspect && !["run", "full", "propose"].includes((env.GSDB_WL_INSPECT || "").trim().toLowerCase())
+     this.done = new Set()       // 成功跑过诊断技能的会话
++    this.searches = new Map()
++    this.inFlight = new Map()
+     this.pending = new Map()    // callID → 命令(after 钩子里拿不到参数)
+   }
+ 
+-  before(input, args, branch) {
+-    if (this.off || branch) return
++  before(input, args, branch, turn) {
++    if (this.off || (branch && !this.inspect)) return
+     const command = args?.command
++    if (this.inspect && INSPECT_START.test(firstLine(command))) this.done.delete(input.sessionID)
+     this.pending.set(input.callID, command)
+     if (whitelistUse(command) && !this.done.has(input.sessionID)) {
+       this.pending.delete(input.callID)
++      if (this.inspect) throw new Error("工具权限拒绝：请先完成本轮 inspect.py start，再按巡检台账取证")
+       throw new Error(WL_FIRST)
+     }
++    const line = firstLine(command)
++    if (!turn || !WL_SCRIPT.test(line) || !/\ssearch\s/u.test(line) || /\s--(?:refresh|help)\b/u.test(line)) return
++    let history = this.searches.get(input.sessionID)
++    if (history?.id !== turn) {
++      history = {id:turn, seen:new Set()}
++      this.searches.set(input.sessionID, history)
++    }
++    // 只拦同一提问同一检索，不合并不同会话、台账或修改过的 SQL。
++    const key = String(command).trim()
++    if (history.seen.has(key)) {
++      this.pending.delete(input.callID)
++      throw new Error("已拒绝重复检索。使用上次结果核对条目、执行或申请，证据已足够时直接收尾。")
++    }
++    this.inFlight.set(input.callID, {history,key})
++    history.seen.add(key)
+   }
+ 
+   after(input, output) {
++    const search = this.inFlight.get(input.callID)
++    this.inFlight.delete(input.callID)
++    if (search && (output?.metadata?.exit !== 0 || !output?.output)) search.history.seen.delete(search.key)
+     const command = this.pending.get(input.callID)
+     this.pending.delete(input.callID)
+-    if (command === undefined || !diagnosisSkill(command)) return
++    if (command === undefined) return
++    if (this.inspect ? !INSPECT_START.test(firstLine(command)) : !diagnosisSkill(command)) return
+     const exit = output?.metadata?.exit
+     const text = String(output?.output ?? "").trim()
+-    if ((exit === 0 || exit === undefined || exit === null) && text && !text.startsWith("工具权限拒绝"))
++    if ((exit === 0 || (!this.inspect && (exit === undefined || exit === null))) && text && !text.startsWith("工具权限拒绝"))
+       this.done.add(input.sessionID)
+   }
+ 
+   deleted(sessionID) {
+     this.done.delete(sessionID)
++    const history = this.searches.get(sessionID)
++    this.searches.delete(sessionID)
++    for (const [call, entry] of this.inFlight) if (entry.history === history) {
++      this.inFlight.delete(call)
++      this.pending.delete(call)
++    }
+   }
+ }
++
++// 只对明确的长事务有无、时长和数量问题收窄范围。混合任务或后续明确要求调优照常处理。
++export function scopeTuning(parts, requested) {
++  if (!/(?:^|[\s/])(?:gaussdb-)?(?:sqltune|proctune)(?:\.py|[\s/]|$)/u.test(String(requested || "").split("\n")[0])) return
++  const text = (parts || []).filter(p => p.type === "text").map(p => p.text).join(" ")
++  if (/长事务/u.test(text) && /有无|有没有|有长事务|是否|多少|几笔|最长|多久|多长/u.test(text) &&
++      !/调优|优化|根因|分析|原因|执行计划|为何|为什么|处理|排查|建议|慢语句|性能|怎么|改善|tune|optimi/iu.test(text))
++    throw new Error("原问题仅核对长事务。按原时段回答有无、采样范围和时长下限，不追加 SQL 或存储过程调优。")
++}
+diff --git a/docker/reportsrv.py b/docker/reportsrv.py
+index abbd201..dc36b40 100644
+--- a/docker/reportsrv.py
++++ b/docker/reportsrv.py
+@@ -38,6 +38,7 @@ def make_reports_server(root: pathlib.Path, port: int, user_id: str = "", kb_dir
+     """
+     import http.server
+     import posixpath
++    import socketserver
+     import urllib.parse
+     root = pathlib.Path(root).resolve()
+     catalog = None
+@@ -170,6 +171,13 @@ def make_reports_server(root: pathlib.Path, port: int, user_id: str = "", kb_dir
+ 
+         do_PUT = do_DELETE = do_PATCH = do_POST
+ 
+-    srv = http.server.ThreadingHTTPServer(("0.0.0.0", port), H)
++    class ReportsServer(http.server.ThreadingHTTPServer):
++        def server_bind(self):
++            # 这里只按绑定地址提供静态文件。HTTPServer 默认会在开始监听前反查主机名，
++            # 无 DNS 的节点有时要等 30 秒，超过槽位就绪时限。
++            socketserver.TCPServer.server_bind(self)
++            self.server_name, self.server_port = self.server_address[:2]
++
++    srv = ReportsServer(("0.0.0.0", port), H)
+     srv.daemon_threads = True
+     return srv
+diff --git a/docker/tests/conftest.py b/docker/tests/conftest.py
+new file mode 100644
+index 0000000..13b97f2
+--- /dev/null
++++ b/docker/tests/conftest.py
+@@ -0,0 +1,13 @@
++"""docker/tests 的公共夹具。"""
++import os
++
++import pytest
++
++
++@pytest.fixture(autouse=True)
++def _restore_umask():
++    """poolsteward.main() / slotrun 会改本进程的 umask;不还原的话,同一进程里后面的用例建出来的目录权限就不对。"""
++    before = os.umask(0o022)
++    os.umask(before)
++    yield
++    os.umask(before)
+diff --git a/docker/tests/test_answer_tone_notes_units.py b/docker/tests/test_answer_tone_notes_units.py
+index 0ef4cb8..3896313 100644
+--- a/docker/tests/test_answer_tone_notes_units.py
++++ b/docker/tests/test_answer_tone_notes_units.py
+@@ -319,6 +319,14 @@ FACTS = {
+     },
+     # 「还不能确定根因」的兜底正文(v1.7.3 从 renderer 挪出):线索、方向、还差什么、下一步都是给用户的话
+     "evidence/degraded.py": {
++        "实例总连接数和库级限额统计范围不同，单凭上限无法判定拒绝连接的原因",
++        "索引仍在目录里并不保证可用于查询，要核实变慢的语句原来是否依赖该索引",
++        "若确认存在遗漏的事务结束路径，由应用负责人评审修复并人工执行发布，复查两次采样的变化。",
++        "请 DBA 人工核对报错时同一库的连接总数、角色限额和服务端报错。"
++        "若确认库级限额耗尽，请应用负责人评估后人工执行缩小连接池的操作，或由 DBA 评估容量、审批后调整库级上限。复测新连接，避免直接调大实例参数。",
++        "请 DBA 核对索引范围、维护记录和前后执行计划。涉及分区维护时检查全局索引是否同步维护。若确认该索引不可用且影响查询，"
++        "评估锁等待、磁盘空间和回退方案，经审批后在维护窗口人工执行重建。"
++        "完成后复查可用标志、执行计划与同一查询耗时。",
+         "当前还不能确定根因（%s，评估时段 %s）。", "本次还没有取到能用来判断原因的实测读数", "目前取到的读数还指不出明确的方向",
+         "目前最强的线索是事务中空闲的会话：%s 那次按语句归并取到 %d 个，其中 %d 个停在%s之后，约占 %.0f%%，近 10 分钟还新开了 %d 个。",
+         "这指向执行这类语句的事务没有及时结束，但还不能据此下结论", "目前最强的线索是当前阻塞采样记录：“%s”。",
+@@ -354,6 +362,7 @@ FACTS = {
+ 
+ # 拼句用的标签、小标题、字段名与片段(超过 _SHORT 个汉字的才列):本身不是写给写作者的话,也不是独立成句的事实
+ LABELS = {
++    "evidence/degraded.py": {" 库的连接上限 datconnlimit 为 "},
+     "evidence/readings.py": {"自统计重置以来", "- 按语句归并的事务中空闲会话（%s 那一刻）：%s；%s。"},
+     "evidence/renderer.py": {
+         "已确认到哪一步", "还不能确定根因", "实例环境未记录", "巡检无待处理异常", "。已核对索引目录", " 缺少最终验证记录。",
+diff --git a/docker/tests/test_diagnosis_closing_units.py b/docker/tests/test_diagnosis_closing_units.py
+index b992b30..a888f11 100644
+--- a/docker/tests/test_diagnosis_closing_units.py
++++ b/docker/tests/test_diagnosis_closing_units.py
+@@ -316,3 +316,20 @@ assert.equal(triageEnv.GSDB_RENDER_UNTIL_MS, undefined, "首诊不带收尾时
+ const plain = {}; turns.shell({sessionID: "s", callID: "other"}, {env: plain})
+ assert.deepEqual(plain, {}, "不是提交命令的调用什么都不加")
+ """)
++
++
++def test_readings_share_the_question_scope_but_not_the_next_turn():
++    _run(r"""
++function scope() {
++  turns.reading(call, "python3 $GSDB_SKILLS_DIR/gaussdb-vacuum/scripts/vacuum.py --session s")
++  const env = {}
++  turns.shell(call, {env})
++  return env.GSDB_EVIDENCE_TURN
++}
++ask("u1")
++const first = scope()
++assert(first)
++assert.equal(scope(), first)
++ask("u2")
++assert.notEqual(scope(), first)
++""")
+diff --git a/docker/tests/test_inspect_archiver_units.py b/docker/tests/test_inspect_archiver_units.py
+index c4c54d0..b7ba3a5 100644
+--- a/docker/tests/test_inspect_archiver_units.py
++++ b/docker/tests/test_inspect_archiver_units.py
+@@ -625,3 +625,24 @@ def test_a_short_reply_after_the_final_body_does_not_replace_it(rig):
+     fake.messages[sid].append(_a(sid, "msg_x", "以上。", at=99))
+     assert assemble.reply_of(fake.messages[sid], False).text == text
+     assert assemble.reply_of([fake.messages[sid][0], fake.messages[sid][-1]], False).text == "以上。"   # 没有收尾正文时照旧
++
++
++def test_length_with_status_never_publishes_truncated_text(rig):
++    info, _ = finished(rig, body="中途截断的巡检结论")
++    sid = info["id"]
++    messages = rig["fake"].messages[sid]
++    messages[-1]["info"]["finish"] = "length"
++    assert assemble.reply_of(messages, True).state == assemble.RUNNING
++    assert assemble.reply_of(messages, False).state == assemble.ERROR
++    res = rig["arc"].archive(sid, "idle")
++    assert res["ok"] and res["fallback"]
++    assert "中途截断" not in (rig["s"].nas / res["folder"] / "report.md").read_text()
++
++
++def test_resumed_body_beats_incomplete_status_line(rig):
++    info, _ = finished(rig)
++    sid = info["id"]
++    messages = rig["fake"].messages[sid]
++    messages[-1]["info"]["finish"] = "length"
++    messages.append(_a(sid, "msg_resumed", "续写后完整的正文。"))
++    assert assemble.reply_of(messages, False).text == "续写后完整的正文。"
+diff --git a/docker/tests/test_inspect_turn_units.py b/docker/tests/test_inspect_turn_units.py
+index 2bc73b5..8ced640 100644
+--- a/docker/tests/test_inspect_turn_units.py
++++ b/docker/tests/test_inspect_turn_units.py
+@@ -402,3 +402,24 @@ def test_replaced_text_keeps_the_instances_the_exit_allowed_for_this_session(tmp
+     out = _run(_open(trigger=ADDR_TRIGGER) + [_final(body)], tmp_path, login={**LOGIN, "sessionID": sid})
+     want = BODY + "\n\n备库 %s 上会话 4242（客户端 x.x.x.99）空闲事务持锁。<!-- 来源 x.x.x.98 -->\n\n%s\n" % (kept, right)
+     assert out["results"][-1]["output"]["text"] == want
++
++
++def test_inflight_evidence_crossing_cutoff_supplies_submit_without_more_collection(tmp_path):
++    canned = "### 提交块（预填）\ninspect.py render --judgment=-"
++    steps = _open() + [_bash("ls", T0 + 90_000)] + [
++        {"hook": "tool.execute.after", "input": {"sessionID": SID, "tool": "bash"}, "output": {"output": text}}
++        for text in ("补查超时", "ok")]
++    got = _run(steps, tmp_path, fallback_text=canned)
++    first, second = [x["output"]["output"] for x in got["results"][-2:]]
++    assert "补查超时" in first and "85%" in first and canned in first and second == "ok"
++    assert len([c for c in got["calls"] if "submit" in c["args"]]) == 1
++
++
++def test_return_near_cutoff_supplies_submission_without_waiting_for_a_rejected_check(tmp_path):
++    canned = "### 提交块（预填）\ninspect.py render --judgment=-"
++    steps = _open() + [_bash(INSPECT + " record", T0 + 81_000),
++        {"hook": "tool.execute.after", "input": {"sessionID": SID, "tool": "bash"},
++         "output": {"output": "补查超时，稍后需提交块"}}]
++    got = _run(steps, tmp_path, fallback_text=canned)
++    text = got["results"][-1]["output"]["output"]
++    assert "超时" in text and canned in text and "已到时限" not in text
+diff --git a/docker/tests/test_inspectgw_units.py b/docker/tests/test_inspectgw_units.py
+index d2a31f6..4c1578c 100644
+--- a/docker/tests/test_inspectgw_units.py
++++ b/docker/tests/test_inspectgw_units.py
+@@ -45,6 +45,16 @@ def env():
+     arc.close()
+ 
+ 
++def wait_log(box, text, timeout=5.0):
++    """网关先把响应发出去、再写这一行日志,所以收到响应时日志可能还没落;最多等 timeout 秒。"""
++    deadline = time.monotonic() + timeout
++    while time.monotonic() < deadline:
++        if any(text in line for line in box["logs"]):
++            return True
++        time.sleep(0.01)
++    return False
++
++
+ def call(box, method, path, body=None, headers=None, raw=None):
+     conn = http.client.HTTPConnection("127.0.0.1", box["port"], timeout=10)
+     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+@@ -162,7 +172,7 @@ def test_create_strips_permission_and_forces_agent(env):
+     assert status == 200 and body["agent"] == "inspector" and "permission" not in body
+     method, path, sent = env["fake"].calls[-1]
+     assert (method, path, sent) == ("POST", "/session", {"agent": "inspector", "title": "告警 7741"})
+-    assert any("剥掉 permission" in line for line in env["logs"])
++    assert wait_log(env, "剥掉 permission")
+ 
+ 
+ def test_shell_and_other_routes_are_404_without_upstream_call(env):
+diff --git a/docker/tests/test_metric_followup_units.py b/docker/tests/test_metric_followup_units.py
+new file mode 100644
+index 0000000..5016c46
+--- /dev/null
++++ b/docker/tests/test_metric_followup_units.py
+@@ -0,0 +1,65 @@
++"""实际走 openai-compatible 传输钩子，确保短问追问只读同会话、不会反复发工具。"""
++from pathlib import Path
++import shutil
++import subprocess
++
++import pytest
++
++
++PLUGIN = Path(__file__).resolve().parents[1] / "opencode-plugins" / "diagnosis-turn.js"
++pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="需要 Node.js")
++
++PROGRAM = r"""
++import assert from "node:assert/strict"
++const {DiagnosisTurns} = await import(process.argv[2])
++const S = 'python3 /data/config/opencode/skills/gaussdb-'
++const tool = (cmd, output, code=0) => ({type:"tool",tool:"bash",state:{
++  status:"completed",metadata:{exit:code},input:{command:cmd},output}})
++const login = tool(S+"login/scripts/login.py --alias app", "# 已登录\n\n**会话句柄：`ap9orders`**（实例）")
++const user = id => ({info:{role:"user", id},parts:[]})
++const bot = (parentID, ...parts) => ({info:{role:"assistant",parentID},parts})
++const one = [user("q"),bot("q",login)]
++const prior = "--cur-begin 323 --cur-end 330 --base-begin 4 --base-end 11"
++const timing = tool(S+"diagnose/scripts/diagnose.py timing --session ap9orders","数据库时间 10:00\n仅追问昨天同期时使用：compare "+prior)
++const locks = tool(S+"diagnose/scripts/diagnose.py lock-count --session ap9orders","当前读到 9 条阻塞关系")
++async function route(text,history){
++ const h = new DiagnosisTurns({session:{messages:async()=>({data:history})}},"/tmp")
++ const cfg = {model:"p/m",provider:{p:{npm:"@ai-sdk/openai-compatible",options:{baseURL:"unit",
++     fetch:async()=>Response.json({fallback:true})}}}}
++ h.transport(cfg)
++ const id=history.filter(m=>m.info.role==="user").at(-1).info.id
++ const input = {sessionID:"s",message:{role:"user",id},agent:"diagnosis",model:{providerID:"p"}}
++ h.user(input,{message:input.message,parts:[{type:"text",text}]})
++ const result={headers:{}}
++ await h.headers(input,result)
++ const resp=await cfg.provider.p.options.fetch("http://unit",{headers:result.headers,body:JSON.stringify({
++     tools:[{type:"function",function:{name:"bash"}}],model:"m",messages:[{role:"user",content:text}]})})
++ const data=await resp.json()
++ return data.fallback ? "" : JSON.parse(data.choices[0].message.tool_calls[0].function.arguments).command
++}
++const selected=process.argv[3]
++if(selected==="first"){
++ assert.match(await route("生产库现在有几条锁阻塞关系？",one),/diagnose.py lock-count --session ap9orders$/)
++ assert.match(await route("上一个完整小时 DB time 和锁等待各多少？",one),/diagnose.py timing --session ap9orders$/)
++ assert.equal(await route("不要再查有几条锁阻塞关系", one),"")
++ assert.equal(await route("有几条锁阻塞关系？", [...one,bot("q",locks)]),"")
++ assert.equal(await route("有几条锁阻塞关系？", [user("q"),bot("q",login,login)]),"")
++ assert.equal(await route("有几条锁阻塞关系？", [user("q"),bot("q",tool("echo",login.state.output))]),"")
++} else {
++ const next = t => [...one,bot("q",t),user("f")]
++ assert.match(await route("客户端已经处理了，现在恢复了吗？",next(locks)),/diagnose.py recheck --session ap9orders --lockwait$/)
++ assert.ok((await route("与昨日同期相比呢？",next(timing))).endsWith("compare --session ap9orders "+prior))
++ assert.equal(await route("现在恢复了吗？",next(timing)),"")
++ assert.equal(await route("另一个库恢复了吗？",next(locks)),"")
++ assert.equal(await route("现在恢复了吗？",[...next(locks),bot("f",locks)]),"")
++ assert.equal(await route("和昨天同期比呢？",next(tool(timing.state.input.command,timing.state.output+";echo"))),"")
++ assert.equal(await route("和昨天同期比呢？",next(tool(timing.state.input.command,timing.state.output,2))),"")
++}
++"""
++
++
++@pytest.mark.parametrize("case", ["first", "next"])
++def test_only_specific_read_or_original_same_session_followup(case):
++    result = subprocess.run(["node", "--input-type=module", "-", PLUGIN.as_uri(), case],
++                            input=PROGRAM, text=True, capture_output=True, timeout=15)
++    assert result.returncode == 0, result.stderr
+diff --git a/docker/tests/test_opencode_autocontinue_units.py b/docker/tests/test_opencode_autocontinue_units.py
+index 11845d9..3db3f54 100644
+--- a/docker/tests/test_opencode_autocontinue_units.py
++++ b/docker/tests/test_opencode_autocontinue_units.py
+@@ -47,7 +47,7 @@ def test_the_plugin_only_stops_the_continue_after_a_finished_answer():
+     code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("//"))
+     assert '"experimental.compaction.autocontinue"' in code
+     assert "if (input.overflow) return" in code, "模型服务报超长后的重放不管"
+-    assert re.search(r'NOT_DONE\s*=\s*\["tool-calls",\s*"unknown"\]', code), "回答到一半(上一步是工具调用)照常续跑"
++    assert re.search(r'NOT_DONE\s*=\s*\["tool-calls",\s*"unknown",\s*"length"\]', code), "回答到一半(上一步是工具调用)照常续跑"
+     assert 'prev.role === "assistant"' in code and "!prev.error" in code
+     assert "if (done) output.enabled = false" in code and code.count("output.enabled") == 1, "只在答完时关,别的情况不碰"
+ 
+@@ -651,3 +651,56 @@ assert.equal(await turns.final(call),undefined)
+     result = subprocess.run(["node", "--input-type=module", "-", _SRC.with_name("diagnosis-turn.js").as_uri()],
+                             input=source, text=True, capture_output=True, timeout=8)
+     assert result.returncode == 0, result.stderr
++
++
++def test_truncated_answer_before_compaction_stays_unfinished():
++    code = """
++import assert from "node:assert/strict"
++const {GsdbNoAutocontinueAfterAnswer} = await import(process.argv[2])
++for (const [finish, expected] of [["length", true], ["tool-calls", true], ["unknown", true], ["stop", false]]) {
++  const data = [{info: {role:"assistant", finish}}, {info: {role:"user", id:"msg_c"}}]
++  const client = {session: {messages: async () => ({data})}, app: {log: async () => {}}}
++  const hooks = await GsdbNoAutocontinueAfterAnswer({client})
++  const output = {enabled:true}
++  await hooks["experimental.compaction.autocontinue"]({sessionID:"session", message:{id:"msg_c"}}, output)
++  assert.equal(output.enabled, expected, finish)
++}
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.as_uri()], input=code,
++                            text=True, capture_output=True, timeout=8)
++    assert result.returncode == 0, result.stderr
++
++
++def test_compaction_is_scoped_to_inflight_requests_and_preserves_user_text():
++    source = """
++import assert from "node:assert/strict"
++const {GsdbNoAutocontinueAfterAnswer} = await import(process.argv[2])
++let data = []
++const hooks = await GsdbNoAutocontinueAfterAnswer({client:{
++  session:{messages: async()=>({data})}, app:{log:async()=>{}}
++}})
++const next = {info:{id:"new",role:"user"},parts:[{type:"text",text:"Continue if you have next steps"}]}
++for (const [finish, error, queued, enabled] of [
++  ["stop",undefined,false,false],["tool-calls",undefined,false,true],
++  ["length",undefined,false,true],["unknown",{name:"MessageAbortedError"},false,false],
++  ["tool-calls",undefined,true,false]
++]) {
++ data = [{info:{role:"assistant",finish,error}},{info:{id:"c",role:"user"}},...(queued?[next]:[])]
++ const out = {enabled:true}
++ await hooks["experimental.compaction.autocontinue"]({message:{id:"c"}},out)
++ assert.equal(out.enabled,enabled)
++}
++const skill = {type:"tool",tool:"skill",state:{status:"completed",output:"资料".repeat(600)}}
++const synth = {type:"text",synthetic:true,text:"Continue ...",metadata:{compaction_continue:true}}
++let messages = structuredClone([next,{info:{role:"assistant"},parts:[skill,skill]},
++  {info:{role:"user"},parts:[synth]},next,{info:{role:"assistant"},parts:[skill]}])
++await hooks["experimental.chat.messages.transform"]({}, {messages})
++assert.equal(messages[0].parts[0].text,next.parts[0].text)
++assert.match(messages[2].parts[0].text,/原问题/)
++assert.equal(messages[1].parts[0].state.output,skill.state.output)
++assert(messages[1].parts[1].state.output.length<100)
++assert.equal(messages[4].parts[0].state.output,skill.state.output)
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", _SRC.as_uri()], input=source,
++                            capture_output=True, text=True)
++    assert result.returncode == 0, result.stderr
+diff --git a/docker/tests/test_podctl.py b/docker/tests/test_podctl.py
+index 1952a25..ecc7fad 100644
+--- a/docker/tests/test_podctl.py
++++ b/docker/tests/test_podctl.py
+@@ -895,3 +895,15 @@ def test_kb_health_is_404_when_neither_exists_and_personal_only_without_kb_dir(t
+         assert json.loads(_get(bare.server_address[1], "/kb/health.json")[2]) == {"at": 1}, "没给 kb_dir 时照旧原样给文件"
+     finally:
+         srv.shutdown(); bare.shutdown()
++
++
++def test_report_server_starts_without_hostname_lookup(tmp_path, monkeypatch):
++    import socket
++
++    def no_dns(*args):
++        pytest.fail("报告端口启动不能等待主机名解析")
++
++    monkeypatch.setattr(socket, "getfqdn", no_dns)
++    with podctl.make_reports_server(tmp_path, 0) as server:
++        assert server.server_name == "0.0.0.0"
++        assert server.server_port == server.server_address[1] > 0
+diff --git a/docker/tests/test_wl_order_plugin_units.py b/docker/tests/test_wl_order_plugin_units.py
+index 142cbe8..44d44a4 100644
+--- a/docker/tests/test_wl_order_plugin_units.py
++++ b/docker/tests/test_wl_order_plugin_units.py
+@@ -123,3 +123,59 @@ def test_tool_scope_refuses_whitelist_before_any_diagnosis_skill(tmp_path):
+     seq = json.loads(result.stdout.strip().splitlines()[-1])
+     assert seq[0].startswith("工具权限拒绝：白名单取数要在诊断技能之后")
+     assert seq[1:] == ["ok", "ok"]
++
++
++def test_inspect_whitelist_only_after_current_start():
++    program = r"""
++import assert from "node:assert/strict"
++const {WlOrder}=await import(process.argv[2])
++const w = new WlOrder({AGENT_ROLE:"inspect",GSDB_WL_INSPECT:"run"})
++const cmd="python3 /opt/gaussdb-inspect/scripts/inspect.py "
++const query="python3 /opt/gaussdb-whitelist/scripts/whitelist.py search --need x"
++const input={sessionID:"s", callID:"1"}
++const ask=()=>w.before(input, {command:query})
++const run=(sub,exit)=>{w.before(input,{command:cmd+sub});w.after(input,{metadata:{exit},output:"done"})}
++run("check",0)
++assert.throws(ask,/start/u)
++run("start",1)
++assert.throws(ask,/start/u)
++run("start",0)
++ask()
++assert.throws(()=>w.before({sessionID:"other",callID:"2"},{command:query}), /start/u)
++run("start",1)
++assert.throws(ask,/start/u)
++run("start",0)
++w.deleted("s")
++assert.throws(ask,/start/u)
++"""
++    result = subprocess.run(["node", "--input-type=module", "-", ORDER.as_uri()], input=program,
++                            capture_output=True, text=True, timeout=20)
++    assert result.returncode == 0, result.stderr
++
++
++def test_repeated_search_and_unsolicited_tuning_stay_within_original_question():
++    code = r"""
++import assert from "node:assert/strict"
++const {WlOrder, scopeTuning} = await import(process.argv[2])
++const o = new WlOrder({})
++const command = "python3 /p/gaussdb-whitelist/scripts/whitelist.py search --session s --need x --sql-stdin <<'SQL'\nSELECT pid FROM pg_stat_activity\nSQL"
++const i = {sessionID:"one",callID:"c"}
++o.done.add("one")
++o.before(i,{command},false,"q1")
++o.after(i,{metadata:{exit:0},output:"## 白名单检索：x\n**下一步**：show --id 17"})
++assert.throws(()=>o.before(i,{command},false,"q1"),/重复检索/)
++o.before(i,{command:command.replace("pid","query")},false,"q1")
++o.after(i,{metadata:{exit:1}})
++o.before(i,{command},false,"q2")
++const parts = [{type:"text",text:"昨天数据库里有长事务吗？"}]
++for (const tool of ["gaussdb-sqltune","gaussdb-proctune"]) {
++  assert.throws(()=>scopeTuning(parts,tool),/调优/)
++  assert.doesNotThrow(()=>scopeTuning([{type:"text",text:"查昨天的长事务，分析原因并优化 SQL"}],tool))
++  assert.doesNotThrow(()=>scopeTuning([{type:"text",text:"对 SQL 做调优"}],tool))
++}
++assert.doesNotThrow(()=>scopeTuning(parts,"gaussdb-diagnose"))
++const {cleanAnswer} = await import(new URL("answer-tone.js",process.argv[2]))
++const t = '<font color="#216fdb">有 23 行</font>，见 `<font color="red">示例</font>`'
++assert.equal(cleanAnswer(t).text,'有 23 行，见 `<font color="red">示例</font>`')
++"""
++    subprocess.run(["node", "--input-type=module", "-", ORDER.as_uri()], input=code, text=True, check=True)
+diff --git a/docker/toolscope.py b/docker/toolscope.py
+index edc6648..1c6c2eb 100755
+--- a/docker/toolscope.py
++++ b/docker/toolscope.py
+@@ -37,8 +37,8 @@ DIAGNOSE_ENTRY = "gaussdb-diagnose/scripts/diagnose.py"
+ # 运行时通过 BASH_ENV 锁定上述路径变量为只读。
+ SKILLS_VAR, ROOTSPEC_VAR = "GSDB_SKILLS_DIR", "GSDB_ROOTSPEC_HOME"
+ # 白名单取数(v1.7.1):开关的读法只在技能公共代码 common/wl/settings.py 一处(按文件单独加载这一个模块,只用标准库,
+-# 不导入技能公共包)。巡检环境(AGENT_ROLE=inspect 或有 INSPECT_HOME)按 GSDB_WL_INSPECT 放行:off 全拒,propose 只放行
+-# propose / doctor;诊断环境由技能自己按 GSDB_WL_MODE 判。经 diagnose.py / inspect.py record 转交的 run 同样拦。
++# 不导入技能公共包)。巡检环境(AGENT_ROLE=inspect 或有 INSPECT_HOME)按 GSDB_WL_INSPECT 放行:由 settings 统一判断。
++# 巡检执行只准通过 inspect.py record 记账。
+ WL_SKILL = "gaussdb-whitelist"
+ WL_ENTRY = WL_SKILL + "/scripts/whitelist.py"
+ WL_SETTINGS = ("common", "wl", "settings.py")
+@@ -367,6 +367,8 @@ class Scope:
+         reason = whitelist_refusal(self.env, sub)
+         if reason:
+             raise ScopeError(reason)
++        if inspect_env(self.env) and sub == "run" and script.name != "inspect.py":
++            raise ScopeError("巡检环境请经 inspect.py record 执行白名单取数并记入本轮台账")
+ 
+     def command(self, words):
+         name, args = words[0], words[1:]
+diff --git a/gateway/compaction_view.py b/gateway/compaction_view.py
+index bfc93fd..a2d001b 100644
+--- a/gateway/compaction_view.py
++++ b/gateway/compaction_view.py
+@@ -24,5 +24,6 @@ def script() -> bytes:
+     """脚本内容(读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
+     global _script_cache
+     if _script_cache is None:
+-        _script_cache = _SCRIPT_FILE.read_bytes()
++        # SDK 嵌入方可复用历史记录和文本下载逻辑，原生网页不自动触发导出。
++        _script_cache = _SCRIPT_FILE.read_bytes() + b"\n" + _SCRIPT_FILE.with_name("answer-history.js").read_bytes()
+     return _script_cache
+diff --git a/gateway/static/answer-history.js b/gateway/static/answer-history.js
+new file mode 100644
+index 0000000..e637fb6
+--- /dev/null
++++ b/gateway/static/answer-history.js
+@@ -0,0 +1,70 @@
++/* 给嵌入方的只读适配器。输入为同一会话按时间排列的 OpenCode {info, parts}。
++ * 渲染时使用 textContent。只接受真正结束的正文，不把工具进度、内部摘要或错误详情写进下载文件。
++ * 不改原始消息、不发请求、不会自行下载。 */
++(function () {
++  "use strict";
++  function visible(part) {
++    return part && !part.synthetic && !part.ignored && !(part.metadata && part.metadata.compaction_continue);
++  }
++  function words(parts) {
++    return parts.filter(function (p) { return visible(p) && p.type === "text" && typeof p.text === "string"; })
++      .map(function (p) { return p.text; }).join("\n").trim();
++  }
++  function clean(text) {
++    return text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|<font\s+color\s*=\s*(?:"(?:#[a-f0-9]{3,8}|[a-z]+)"|'(?:#[a-f0-9]{3,8}|[a-z]+)'|#[a-f0-9]{3,8}|[a-z]+)\s*>([^<>]*)<\/font>/gi,
++      function (match, value) { return value === undefined ? match : value; });
++  }
++  function turns(messages) {
++    var output = [], byUser = new Map(), current, session;
++    messages.forEach(function (msg) {
++      var info = msg.info || {}, parts = Array.isArray(msg.parts) ? msg.parts : [];
++      if (!info.sessionID || !info.id) throw new Error("请提供带会话和消息编号的原始记录");
++      if (session && info.sessionID !== session) throw new Error("每次只能导出一个会话");
++      session = info.sessionID;
++      if (info.role === "user") {
++        var question = words(parts);
++        if (!question || parts.some(function (p) { return p.type === "compaction"; })) {
++          // 机器续写沿用原提问。只有附件或内容被忽略的问题不能串到前一轮。
++          if (parts.some(function (p) { return p.type !== "compaction" && !p.synthetic &&
++              !(p.metadata && p.metadata.compaction_continue); })) current = undefined;
++          if (current) byUser.set(info.id, current);
++          return;
++        }
++        current = {question: question, answer: "", status: "未完成"};
++        byUser.set(info.id, current);
++        output.push(current);
++        return;
++      }
++      if (info.role !== "assistant" || info.summary) return;
++      var turn = byUser.get(info.parentID);
++      if (!turn || turn.status !== "未完成") return;
++      if (info.error) {
++        turn.status = info.error.name === "MessageAbortedError" ? "已中止" : "执行失败";
++        return;
++      }
++      if (info.finish === "stop") {
++        var answer = clean(words(parts));
++        if (answer) {
++          turn.answer = answer;
++          turn.status = "已完成";
++        }
++      }
++    });
++    return output;
++  }
++  function text(messages) {
++    return turns(messages).map(function (turn, i) {
++      return "第 " + (i + 1) + " 问　" + turn.question + "\n" +
++        "状态　" + turn.status + "\n" + (turn.answer || "本轮未生成完整结论。");
++    }).join("\n\n") + "\n";
++  }
++  function download(messages) {
++    var blob = new Blob([text(messages)], {type: "text/plain;charset=utf-8"});
++    var link = document.createElement("a");
++    link.href = URL.createObjectURL(blob);
++    link.download = "诊断对话.txt";
++    link.click();
++    setTimeout(function () { URL.revokeObjectURL(link.href); }, 30000);
++  }
++  window.GsdbHistory = Object.freeze({turns: turns, text: text, download: download});
++})();
+diff --git a/gateway/tests/test_compaction_view_units.py b/gateway/tests/test_compaction_view_units.py
+index a6b1c4d..16d9231 100644
+--- a/gateway/tests/test_compaction_view_units.py
++++ b/gateway/tests/test_compaction_view_units.py
+@@ -118,3 +118,55 @@ def test_config_defaults_on_and_rejects_a_typo():
+     assert gwconfig.load(dict(base, GATEWAY_HIDE_COMPACTION_SUMMARY="0")).hide_compaction_summary is False
+     with pytest.raises(gwconfig.ConfigError):
+         gwconfig.load(dict(base, GATEWAY_HIDE_COMPACTION_SUMMARY="off"))
++
++
++def test_history_and_export_keep_only_real_dialogue_and_status(tmp_path):
++    """SDK 消息里即使压缩和排队交错，展示和下载也不混入机器指令或工具读数。"""
++    import shutil
++    import subprocess
++    import pytest
++
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("需要 Node 执行网关脚本")
++    case = tmp_path / "history.cjs"
++    case.write_text("""
++const assert = require('node:assert/strict')
++const window = {}, document = {readyState: "loading", addEventListener(){}};
++""" + JS + r"""
++const h = window.GsdbHistory
++const message = (role,id,text,meta={},extra={}) => ({
++  info:{role,id,sessionID:"s", ...meta},parts:[{type:"text",text,...extra}]
++})
++const ask = (id, text, extra) => message("user",id,text,{},extra)
++const say = (id, parentID, text, finish, error) => message("assistant",id,text,{parentID,finish,error})
++const raw = [
++  ask("q","昨天有长事务吗"), say("r","q","内部进度","tool-calls"),
++  message("user","c","隐藏",{},{type:"compaction"}),
++  message("assistant","s","内部摘要",{summary:true,finish:"stop",parentID:"c"}),
++  ask("a","Continue if",{synthetic:true,metadata:{compaction_continue:true}}),
++  say("r2","a",'<font color="#ff0000">至少 300 秒</font>，未确认结束。',"stop"),
++  ask("q2","Continue if"),ask("q3","下一问"),
++  say("r3","q2","中途输出",undefined,{name:"MessageAbortedError",data:{message:"私有细节"}}),
++  say("r4","q3","截断","length"),ask("q4","第四问"),
++  say("r5","q4","工具进度","tool-calls"),ask("q5","第五问"),
++  say("r6","q5","核对完成","stop"),
++  message("user","last","已压缩",{},{type:"compaction"})
++]
++raw[4].parts.push({type:"text",text:"机器补充",metadata:{compaction_continue:true}})
++raw[5].parts.push({type:"reasoning",text:"推理"},{type:"tool",text:"密钥"},{type:"text",text:"忽略",ignored:true})
++const before = JSON.stringify(raw)
++const turns = h.turns(raw), text=h.text(raw)
++assert.deepEqual(turns.map(t=>t.status),["已完成","已中止","未完成","未完成","已完成"])
++assert.equal(turns[0].answer,"至少 300 秒，未确认结束。")
++assert.equal(turns[1].question,"Continue if")
++assert.equal(text.split("Continue if").length,2)
++assert.ok(text.includes("已中止") && text.includes("未完成") && text.trim().endsWith("核对完成"))
++assert.doesNotMatch(text,/机器补充|私有细节|内部|工具进度|推理|密钥|忽略|font|截断|中途输出/)
++assert.equal(JSON.stringify(raw),before)
++assert.throws(()=>h.text([...raw, {info:{role:"user",sessionID:"foreign"},parts:[]}]))
++assert.equal(h.turns([ask("z","新问题")])[0].status,"未完成")
++assert.equal(h.turns([ask("q","示例"),say("r","q",'`<font color="red">示例</font>`',"stop")])[0].answer,
++             '`<font color="red">示例</font>`')
++""", encoding="utf-8")
++    subprocess.run([node, str(case)], check=True, capture_output=True)
+diff --git a/k8s/base/configmap-agent.yaml b/k8s/base/configmap-agent.yaml
+index 739bc5d..207715d 100644
+--- a/k8s/base/configmap-agent.yaml
++++ b/k8s/base/configmap-agent.yaml
+@@ -43,7 +43,7 @@ data:
+   #   GSDB_WL_PROPOSAL_DISPLAY:answer = 申请的 SQL 写进回答;ledger = 回答只写编号与用途,SQL 只进申请清单
+   #   GSDB_WL_PROPOSAL_DML:answer = 登记语句写进回答;ledger = 只进申请清单,由运维用 whitelist.py proposals --export dml 导出
+   #   GSDB_WL_DOUBTFUL:只读判定「有疑问」的条目(如调用了不认识的函数)deny = 不执行 / allow = 执行
+-  #   GSDB_WL_INSPECT:巡检环境 off = 不启用(默认)/ propose = 只允许提交申请与自检,不在巡检中执行白名单取数
++  #   GSDB_WL_INSPECT:巡检独立开关 off 默认关闭 / propose 仅申请 / run 只读补查 / full 补查和申请。所有模式都不允许导出
+   GSDB_WL_MODE: full
+   GSDB_WL_BUDGET: "3,4,2"
+   GSDB_WL_MAX_ROWS: "2000"
+diff --git a/k8s/base/configmap-gateway.yaml b/k8s/base/configmap-gateway.yaml
+index 68c2e29..b7a1de2 100644
+--- a/k8s/base/configmap-gateway.yaml
++++ b/k8s/base/configmap-gateway.yaml
+@@ -9,7 +9,7 @@ metadata:
+   name: gateway-config
+   namespace: gaussdb-agent
+ data:
+-  USER_IMAGE_TAG: "agent-v1.7.3-oc1.18.27"
++  USER_IMAGE_TAG: "agent-v1.7.4-oc1.18.27"
+   # 用户 Pod 镜像的仓库前缀,与网关、前端镜像推在同一个仓库时填同一个前缀,例如 registry.example/gaussdb-agent
+   # (网关据此建 registry.example/gaussdb-agent/gaussdb-agent-runtime:<USER_IMAGE_TAG>)。
+   # 留空 = 不带前缀,只适用于镜像直接载在每个节点上的环境(kind load / docker load)。
+diff --git a/k8s/base/frontend.yaml b/k8s/base/frontend.yaml
+index ec93f1c..61814cc 100644
+--- a/k8s/base/frontend.yaml
++++ b/k8s/base/frontend.yaml
+@@ -22,7 +22,7 @@ spec:
+       securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101}
+       containers:
+         - name: nginx
+-          image: gaussdb-agent-frontend:agent-v1.7.3-oc1.18.27
++          image: gaussdb-agent-frontend:agent-v1.7.4-oc1.18.27
+           imagePullPolicy: IfNotPresent
+           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+           ports: [{containerPort: 8080, name: http}]
+diff --git a/k8s/base/gateway.yaml b/k8s/base/gateway.yaml
+index 6353109..55e253f 100644
+--- a/k8s/base/gateway.yaml
++++ b/k8s/base/gateway.yaml
+@@ -95,7 +95,7 @@ spec:
+         - name: gateway
+           # base 是直接 kubectl apply -k 的,**不做占位符渲染** —— 这里写具体标签,
+           # 平台按实际版本改(和 configmap-agent.yaml 里的样例值一个道理)。
+-          image: gaussdb-agent-gateway:agent-v1.7.3-oc1.18.27
++          image: gaussdb-agent-gateway:agent-v1.7.4-oc1.18.27
+           imagePullPolicy: IfNotPresent
+           securityContext:
+             readOnlyRootFilesystem: true        # 网关不写任何东西
+diff --git a/k8s/base/inspect.yaml b/k8s/base/inspect.yaml
+index 3c70cab..321cb6e 100644
+--- a/k8s/base/inspect.yaml
++++ b/k8s/base/inspect.yaml
+@@ -48,7 +48,7 @@ spec:
+       # 这里先探一下,写不进就把原因写进终止消息(kubectl describe pod 看得到),不让落盘守护进程带病起来
+       initContainers:
+         - name: check-nas
+-          image: gaussdb-agent-inspect:agent-v1.7.3-oc1.18.27
++          image: gaussdb-agent-inspect:agent-v1.7.4-oc1.18.27
+           imagePullPolicy: IfNotPresent
+           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+           terminationMessagePolicy: FallbackToLogsOnError
+@@ -69,7 +69,7 @@ spec:
+             limits: {cpu: 200m, memory: 64Mi}
+       containers:
+         - name: inspect
+-          image: gaussdb-agent-inspect:agent-v1.7.3-oc1.18.27
++          image: gaussdb-agent-inspect:agent-v1.7.4-oc1.18.27
+           imagePullPolicy: IfNotPresent
+           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+           ports: [{containerPort: 4097, name: http}]        # 只有过滤层对外;opencode 4096 只听 127.0.0.1
+@@ -84,7 +84,8 @@ spec:
+             - configMapRef: {name: agent-config}
+             - configMapRef: {name: inspect-config}
+           volumeMounts:
+-            - {name: nas, mountPath: /nas/inspect, subPath: inspect}   # 只挂 inspect/:不挂个人目录、不挂知识库
++            - {name: nas, mountPath: /nas/inspect, subPath: inspect}
++            - {name: nas, mountPath: /nas/kb, subPath: kb, readOnly: true}
+             - {name: state, mountPath: /var/lib/gsdb}                   # 巡检工作目录、opencode 的库、待补发区:Pod 私有
+             - {name: data, mountPath: /data}
+             - {name: tmp, mountPath: /tmp}
+@@ -103,7 +104,7 @@ spec:
+             requests: {cpu: 250m, memory: 512Mi}
+             limits: {cpu: "2", memory: 2Gi}
+         - name: credproxy
+-          image: gaussdb-agent-inspect:agent-v1.7.3-oc1.18.27
++          image: gaussdb-agent-inspect:agent-v1.7.4-oc1.18.27
+           imagePullPolicy: IfNotPresent
+           command: ["python3", "-u", "/opt/agent/podctl.py", "serve-credproxy"]
+           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+diff --git a/k8s/base/kbstd-install.yaml b/k8s/base/kbstd-install.yaml
+index 8c7bbff..dde21fa 100644
+--- a/k8s/base/kbstd-install.yaml
++++ b/k8s/base/kbstd-install.yaml
+@@ -5,11 +5,11 @@
+ #   · 装之前逐个文件核对包里记的 sha256,对不上就不换,原有的照旧可用;装完重建 L0 / L1。
+ # **Job 名带版本号**:Job 的 Pod 模板不可改,同名对象换镜像再 apply 会报 field is immutable;换版本就是新对象。
+ # 7 天后自动删掉;之后再 apply -k 会重跑一遍,同版本跳过。看结果:
+-#   kubectl -n gaussdb-agent logs job/kbstd-install-v1-7-3
++#   kubectl -n gaussdb-agent logs job/kbstd-install-v1-7-4
+ apiVersion: batch/v1
+ kind: Job
+ metadata:
+-  name: kbstd-install-v1-7-3
++  name: kbstd-install-v1-7-4
+   namespace: gaussdb-agent
+   labels: {app: gaussdb-kbstd}
+ spec:
+@@ -26,7 +26,7 @@ spec:
+       initContainers:
+         # 标准知识库镜像里只有包:取出来放到两个容器共用的临时盘上
+         - name: unpack
+-          image: gaussdb-agent-kbstd:agent-v1.7.3-oc1.18.27
++          image: gaussdb-agent-kbstd:agent-v1.7.4-oc1.18.27
+           imagePullPolicy: IfNotPresent
+           command: ["sh", "-c", "cp /kbstd/kb-std-*.tar.gz /packs/ && ls -l /packs"]
+           securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+@@ -38,7 +38,7 @@ spec:
+       containers:
+         # 用导入镜像里的 kb.py 装(与知识库管理员手工 `kb.py docset install` 是同一段代码)
+         - name: install
+-          image: gaussdb-agent-kb-import:agent-v1.7.3-oc1.18.27
++          image: gaussdb-agent-kb-import:agent-v1.7.4-oc1.18.27
+           imagePullPolicy: IfNotPresent
+           command: ["python3", "/opt/agent/config/opencode/skills/gaussdb-kb-import/scripts/kb.py",
+                     "docset", "install", "/packs", "--kb", "/nas/kb"]
+diff --git a/k8s/fuyao/credproxy.yaml b/k8s/fuyao/credproxy.yaml
+index 17f328c..bbb079b 100644
+--- a/k8s/fuyao/credproxy.yaml
++++ b/k8s/fuyao/credproxy.yaml
+@@ -46,7 +46,7 @@ spec:
+       securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+       containers:
+         - name: credproxy
+-          image: gaussdb-agent-runtime:agent-v1.7.3-oc1.18.27     # 复用 runtime 镜像(新入口);平台按实际版本改
++          image: gaussdb-agent-runtime:agent-v1.7.4-oc1.18.27     # 复用 runtime 镜像(新入口);平台按实际版本改
+           imagePullPolicy: IfNotPresent
+           command: ["python3", "-u", "/opt/agent/podctl.py", "serve-credproxy-net"]
+           securityContext:
+diff --git a/k8s/fuyao/statesvc.yaml b/k8s/fuyao/statesvc.yaml
+index cd87364..bcfaa35 100644
+--- a/k8s/fuyao/statesvc.yaml
++++ b/k8s/fuyao/statesvc.yaml
+@@ -21,7 +21,7 @@ spec:
+       securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+       containers:
+         - name: statesvc
+-          image: gaussdb-agent-runtime:agent-v1.7.3-oc1.18.27     # 复用 runtime 镜像(新入口);平台按实际版本改
++          image: gaussdb-agent-runtime:agent-v1.7.4-oc1.18.27     # 复用 runtime 镜像(新入口);平台按实际版本改
+           imagePullPolicy: IfNotPresent
+           command: ["python3", "-u", "/opt/agent/podctl.py", "serve-statesvc", "--nas", "/nas", "--listen", "0.0.0.0:8090"]
+           securityContext:
+diff --git a/k8s/release/changes.yaml b/k8s/release/changes.yaml
+index b34d92d..3f6cd18 100644
+--- a/k8s/release/changes.yaml
++++ b/k8s/release/changes.yaml
+@@ -12,6 +12,15 @@
+ # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
+ min_upgrade_from: agent-v1.4.0
+ versions:
++  - version: agent-v1.7.4
++    mixed_with: [agent-v1.7.3]
++    required: []
++    steps: [rebuild_kb_import]
++    whitelist: [scripts-delta-20261222.sql]
++    notes:
++      - "从 v1.7.3 升级先核对 183 条原定义，补登记 health.hist_long_xact 后应为 184 条 SQL。管控 API 仍为 104 条。"
++      - "巡检白名单 GSDB_WL_INSPECT 默认 off。启用前核对专用账号、执行库和只读知识库挂载。生产问题知识库单独交付。"
++      - "回退时关闭巡检补查，恢复 v1.7.3 镜像、模板、配置和原有挂载，保留脚本备份及申请记录。"
+   - version: agent-v1.7.3
+     mixed_with: [agent-v1.7.1, agent-v1.7.0, agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端、K8s 清单与池子管家 / 槽位 / 同步代码相对 v1.7.1 都没改(协议不变);会话文件格式不变;podctl 只多读一个可选变量
+     required: []                  # 只新增可选的 MODEL_REASONING_EFFORT(不设 = 模型服务默认档)

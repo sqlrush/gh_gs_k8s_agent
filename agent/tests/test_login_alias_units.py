@@ -106,3 +106,13 @@ def test_login_without_target_lists_aliases_instead_of_asking_for_an_ip(home, ca
     out = capsys.readouterr().out
     assert "og5" in out and "--alias" in out and "不要向用户要 IP" in out
     assert "10.0.0.9" not in out and "还需要" not in out
+
+
+def test_database_mistaken_for_alias_only_recommends_matching_default(home, capsys):
+    (home / "config.yaml").write_text(CFG.replace("测试库", "主库(默认实例)"), encoding="utf-8")
+    assert login.main(["--alias", "postgres"]) == 2
+    err = capsys.readouterr().err
+    assert "--alias og5" in err and "默认" in err and "10.0.0.9" not in err
+    assert not session.list_sessions()
+    assert login.main(["--alias", "coredb"]) == 2
+    assert "--alias og5" not in capsys.readouterr().err

@@ -396,14 +396,25 @@ def _as_current_value(d):
 def _run_window(runner, args) -> int:
     """时段体检。能回看的维度两端相减;瞬时维度终点是此刻时给当前值,否则明列回看不了。"""
     try:
-        cov, clock = window_mod.plan(runner, args.from_, args.to, args.window)
+        cov, clock = window_mod.plan(runner, args.from_, args.to, args.window, allow_samples=True)
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     conn = common.config.resolved_name(args.conn)
     if cov.start is None:
-        print("# 时段体检 — %s\n\n口径：%s\n" % (conn, cov.note))
-        return 0
+        transaction = window_mod.transaction_dim(runner, cov, args.xact_seconds, args.top)
+        series = asp_series.series_dim(runner, cov.want_from, cov.want_to)
+        ev = _with_whitelist(HealthEvidence(conn=conn, target=cov.note, dims=[transaction, series]), runner, args.conn)
+        data = health_dict(ev)
+        data.update(mode="span", span_note=cov.note, window={"begin_ts": str(cov.want_from), "end_ts": str(cov.want_to)})
+        if args.format == "json":
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print("# 时段体检 — %s\n\n口径：%s\n" % (conn, cov.note))
+            print("## 历史长事务\n" + (transaction.headline if transaction.available else transaction.note))
+            print("## 活跃会话采样\n" + (series.headline if series.available else series.note))
+        reports.archive("health", data, name="%s.span" % reports.utc_stamp(), instance=conn, latest=False)
+        return 0 if transaction.available or series.available else 3
     timeout = (args.timeout if args.timeout is not None
                else access.DEFAULT_SKILL_TIMEOUT_SECONDS)
     past = cov.want_to < clock.db_now
@@ -433,6 +444,7 @@ def _run_window(runner, args) -> int:
         # (文字顶部与 d["limits"] 同一份)。其余瞬时维度回看不了
         ev.dims.append(window_mod.lock_dim(cov, aggregate.script_path("gaussdb-lockwait"),
                                            timeout, args.conn))
+        ev.dims.append(window_mod.transaction_dim(runner, cov, args.xact_seconds, args.top))
         ev.dims += window_mod.dims_unavailable_instant()
         sub_findings = []
     window_mod.finish(ev)
@@ -491,10 +503,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--from", dest="from_", default="", metavar="时间",
                     help="时段体检起点，支持数据库本地时间 YYYY-MM-DD HH:MM 或相对数据库此刻的 30m-ago")
     ap.add_argument("--to", default="", metavar="时间", help="时段体检终点，如 2m-ago；省略时截至数据库此刻")
+    ap.add_argument("--xact-seconds", type=int, default=300, help="回看长事务的最短持续秒数（默认 300）")
     ap.add_argument("--window", default="", metavar="10m", help="时段体检:最近这么久(10m / 2h / 1d)")
     ap.add_argument("--grade", action="store_true",
                     help="巡检用:JSON 里附上每条发现的四桶分级与 P 级上限(grading 键);只对 --format json 生效")
     args = ap.parse_args(argv)
+    if not 1 <= args.xact_seconds <= 2147483647:
+        ap.error("--xact-seconds 必须是正整数且不超过 2147483647")
     cli.apply_session_arg(args)
 
     try:

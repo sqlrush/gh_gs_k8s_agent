@@ -45,6 +45,16 @@ def env():
     arc.close()
 
 
+def wait_log(box, text, timeout=5.0):
+    """网关先把响应发出去、再写这一行日志,所以收到响应时日志可能还没落;最多等 timeout 秒。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if any(text in line for line in box["logs"]):
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def call(box, method, path, body=None, headers=None, raw=None):
     conn = http.client.HTTPConnection("127.0.0.1", box["port"], timeout=10)
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
@@ -162,7 +172,7 @@ def test_create_strips_permission_and_forces_agent(env):
     assert status == 200 and body["agent"] == "inspector" and "permission" not in body
     method, path, sent = env["fake"].calls[-1]
     assert (method, path, sent) == ("POST", "/session", {"agent": "inspector", "title": "告警 7741"})
-    assert any("剥掉 permission" in line for line in env["logs"])
+    assert wait_log(env, "剥掉 permission")
 
 
 def test_shell_and_other_routes_are_404_without_upstream_call(env):

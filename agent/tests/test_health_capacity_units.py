@@ -390,3 +390,25 @@ def test_an_unregistered_partition_script_is_silent():
     d = DimResult(dimension="Schema / Objects", available=True, headers=[])
     assert C._partitions(_Runner(), _th(), d) == 0
     assert d.findings == []
+
+
+def test_slot_observation_includes_position_and_bytes_for_active_slot():
+    slot = dict(_slot(name="a_slot", lag=32 * 2**20), restart_lsn="0/12000000", current_lsn="0/14000000")
+    d = C.collect_logs(_Runner(**{"health.wal_slots": [slot], "health.bgwriter": [{}]}), _th(), 5)
+    assert "a_slot" in d.headline and "0/12000000" in d.headline and "32" in d.headline
+    assert "活跃" in d.headline and not any(f.code == "WAL_SLOT_INACTIVE" for f in d.findings)
+
+
+def test_storage_reuses_only_routed_business_table_totals(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setenv("AGENT_ROLE", "inspect")
+    runner = _Runner(**{"health.storage": [dict(kind="database", name="app", bytes=123)],
+                        "env.top_tables": [dict(schema_name="sales", table_name="t", total_bytes="12000000000")]})
+    runner.client = SimpleNamespace(target_db="app", routes=lambda key: key == "env.top_tables")
+    line = C.collect_storage(runner, _th(), 5).headline
+    assert "sales.t" in line and "12000000000 字节" in line and "含索引" in line
+    runner.client.routes = lambda key: False
+    assert "sales.t" not in C.collect_storage(runner, _th(), 5).headline
+    runner.client.routes = lambda key: True
+    del runner._t["env.top_tables"]
+    assert "1 个库" in C.collect_storage(runner, _th(), 5).headline

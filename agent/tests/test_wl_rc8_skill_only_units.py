@@ -33,7 +33,7 @@ def _covered(e):
 def test_exactly_ten_registered_entries_take_a_quoted_list_param():
     defs = local_defs()
     hits = [n for n, d in defs.items() if match.list_params(d.sql, d.params)]
-    assert len(defs) == 196 and len(hits) == 10
+    assert len(defs) == 197 and len(hits) == 10
 
 
 def test_list_params_reads_sql_and_param_types():

@@ -316,3 +316,20 @@ assert.equal(triageEnv.GSDB_RENDER_UNTIL_MS, undefined, "首诊不带收尾时�
 const plain = {}; turns.shell({sessionID: "s", callID: "other"}, {env: plain})
 assert.deepEqual(plain, {}, "不是提交命令的调用什么都不加")
 """)
+
+
+def test_readings_share_the_question_scope_but_not_the_next_turn():
+    _run(r"""
+function scope() {
+  turns.reading(call, "python3 $GSDB_SKILLS_DIR/gaussdb-vacuum/scripts/vacuum.py --session s")
+  const env = {}
+  turns.shell(call, {env})
+  return env.GSDB_EVIDENCE_TURN
+}
+ask("u1")
+const first = scope()
+assert(first)
+assert.equal(scope(), first)
+ask("u2")
+assert.notEqual(scope(), first)
+""")

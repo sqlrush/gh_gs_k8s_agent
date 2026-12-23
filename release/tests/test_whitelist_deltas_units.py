@@ -59,12 +59,14 @@ def test_each_delta_file_is_read_in_order_and_the_newest_bodies_match_the_full_s
         "diag.asp_sql_series", "diag.asp_wait_series", "diag.stmt_hist_series", "health.archive_status",
     }
     assert not d1211["changed"]
-    last = deltas[-1]
+    d1216, last = deltas[-2:]
     # v1.7.1 增量 20261216:新增 20 条宽口径只读条目 adhoc.*(可选导入),不改旧脚本
-    assert last["file"] == "scripts-delta-20261216.sql"
-    assert len(last["added"]) == 20 and all(n.startswith("adhoc.") for n in last["added"])
-    assert not last["changed"]
-    for name, md5 in {**d1211["added"], **last["added"]}.items():
+    assert d1216["file"] == "scripts-delta-20261216.sql"
+    assert len(d1216["added"]) == 20 and all(n.startswith("adhoc.") for n in d1216["added"])
+    assert not d1216["changed"]
+    assert last["file"] == "scripts-delta-20261222.sql"
+    assert set(last["added"]) == {"health.hist_long_xact"} and not last["changed"]
+    for name, md5 in {**d1211["added"], **d1216["added"], **last["added"]}.items():
         assert md5 == full[name].md5, "增量导完后的正文就是全量里的正文:%s" % name
     d1111 = next(d for d in deltas if d["file"] == "scripts-delta-20261111.sql")
     assert list(d1111["added"]) == ["login.current_db"] and len(d1111["changed"]) == 71

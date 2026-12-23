@@ -148,8 +148,12 @@ def _option(argv: Sequence[str], name: str) -> str:
 def _forward(sub: str, argv: Sequence[str], stdin_text: Optional[str] = None) -> Tuple[int, str, str]:
     """转交诊断脚本。stdin_text:本脚本已经读过的标准输入(render 的判断),原样转给子进程。"""
     extra = {"input": stdin_text} if stdin_text is not None else {}
+    env = _child_env()
+    if sub == "record":
+        from common.wl.inspect_scope import RECORD_ENV
+        env[RECORD_ENV] = _option(argv, "--ledger")
     proc = subprocess.run([sys.executable, str(DIAGNOSE), sub, *argv], capture_output=True, text=True,
-                          env=_child_env(), **extra)
+                          env=env, **extra)
     return proc.returncode, _rewrite(proc.stdout), _rewrite(proc.stderr)
 
 

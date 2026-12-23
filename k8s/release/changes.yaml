@@ -12,6 +12,15 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.7.4
+    mixed_with: [agent-v1.7.3]
+    required: []
+    steps: [rebuild_kb_import]
+    whitelist: [scripts-delta-20261222.sql]
+    notes:
+      - "从 v1.7.3 升级先核对 183 条原定义，补登记 health.hist_long_xact 后应为 184 条 SQL。管控 API 仍为 104 条。"
+      - "巡检白名单 GSDB_WL_INSPECT 默认 off。启用前核对专用账号、执行库和只读知识库挂载。生产问题知识库单独交付。"
+      - "回退时关闭巡检补查，恢复 v1.7.3 镜像、模板、配置和原有挂载，保留脚本备份及申请记录。"
   - version: agent-v1.7.3
     mixed_with: [agent-v1.7.1, agent-v1.7.0, agent-v1.6.2, agent-v1.6.1, agent-v1.6.0, agent-v1.5.9, agent-v1.5.8, agent-v1.5.7, agent-v1.5.6, agent-v1.5.5, agent-v1.5.4, agent-v1.5.3, agent-v1.5.2, agent-v1.5.1, agent-v1.5.0, agent-v1.4.14]   # 网关、前端、K8s 清单与池子管家 / 槽位 / 同步代码相对 v1.7.1 都没改(协议不变);会话文件格式不变;podctl 只多读一个可选变量
     required: []                  # 只新增可选的 MODEL_REASONING_EFFORT(不设 = 模型服务默认档)

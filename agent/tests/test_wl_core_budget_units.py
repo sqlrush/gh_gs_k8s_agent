@@ -217,3 +217,64 @@ def test_stale_or_missing_latest_falls_back_to_window(tmp_path):
     assert B.current_ledger("10.0.0.9__coredb") == "" and B.current_ledger("nope") == "" and B.current_ledger("") == ""
     b = B.load("s1", "", LIMITS, instance_key="10.0.0.9__coredb")
     assert b.windowed and b.path.name == "s1-window.json"
+
+
+@pytest.mark.parametrize("mode,allowed", [
+    ("run", {"search", "show", "run", "doctor"}),
+    ("full", {"search", "show", "run", "propose", "doctor"}),
+    ("typo", set()),
+])
+def test_inspect_permission_is_independent(mode, allowed):
+    cfg = W.load({"AGENT_ROLE": "inspect", "GSDB_WL_INSPECT": mode, "GSDB_WL_MODE": "off"})
+    assert cfg.inspect
+    assert {sub for sub in W.SUBCOMMANDS if not cfg.refusal(sub)} == allowed
+    assert bool(cfg.warnings) == (mode == "typo")
+
+
+def test_inspect_grant_requires_current_started_session_and_time(tmp_path, monkeypatch):
+    from common.inspect import seed, workdir
+    from common.evidence.ledger import save_ledger
+    from common.wl import inspect_scope
+    sid, handle, target = "sid_001", "abcdefgh2345", "db__app"
+    monkeypatch.setenv("INSPECT_WORK", str(tmp_path))
+    monkeypatch.setenv("INSPECT_SESSION_ID", sid)
+    work = workdir.work_dir(tmp_path, sid)
+    workdir.ensure(work)
+    mark = seed.marker(work=str(work), session_id=sid, deadline_s=300)
+    ledger, _ = seed.build(None, instance_key=target, handle=handle, env_summary="", query_text="检查",
+                           started_s=1000, mark=mark)
+    ref = str(save_ledger(ledger))
+    state = dict(phase="started", ledger=ref, instance_key=target, handle=handle, deadline_s=300,
+                 session=dict(id=sid, created_ms=1000000))
+    def check(path=ref, who=handle, key=target, now=1005):
+        return inspect_scope.active(path, who, key, now=now)
+    with pytest.raises(ValueError):
+        check()
+    workdir.save_state(work, state)
+    assert check() == ref and check(path="") == ref
+    for values in (dict(path=ref + "x"), dict(who="abcdefgh2346"), dict(key="db__other"), dict(now=1255)):
+        with pytest.raises(ValueError):
+            check(**values)
+    for change in (dict(phase="finished"), dict(session={"id": "prior"}), dict(handle="other"),
+                   dict(instance_key="other"), dict(deadline_s=600), dict(ledger="")):
+        workdir.save_state(work, dict(state, **change))
+        with pytest.raises(ValueError):
+            check()
+    workdir.save_state(work, state)
+    monkeypatch.setenv("INSPECT_SESSION_ID", "sid_other")
+    with pytest.raises(ValueError):
+        check()
+
+
+def test_question_budget_does_not_reset_when_triage_creates_ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("GSDB_HOME", str(tmp_path))
+    monkeypatch.setenv("GSDB_EVIDENCE_TURN", "turn-A")
+    limits = (3, 1, 2)
+    before = B.load("session1", "", limits)
+    B.reserve(before, "run")
+    assert B.load("session1", "/evidence/current.json", limits).remaining("run") == 0
+    assert B.load("session2", "/evidence/current.json", limits).remaining("run") == 1
+    monkeypatch.setenv("GSDB_EVIDENCE_TURN", "turn-B")
+    assert B.load("session1", "/evidence/current.json", limits).remaining("run") == 1
+    monkeypatch.setenv("AGENT_ROLE", "inspect")
+    assert B.load("session1", "/evidence/current.json", limits).path != B.load("session1", "", limits).path

@@ -162,3 +162,14 @@ def test_unknown_skill_and_bad_payload_are_clear_errors():
     with pytest.raises(skillrecord.RecordError, match="gaussdb-health"):
         skillrecord.convert("gaussdb-health", ["not", "a", "dict"])
     assert health.convert({"dims": [], "findings": []}) == []
+
+
+def test_historical_transaction_columns_survive_record():
+    name = "Long & Idle Transactions"
+    history = _dim(name, ["节点", "会话", "事务开始", "最后采到", "至少持续(秒)"],
+                   [["dn1", "42", "2026-02-28 23:57:00", "2026-03-01 00:10:00", "780"]])
+    rows = skillrecord.convert("gaussdb-health", dict(SPAN, dims=[history]), dims=(name,))
+    metric = next(x for x in rows if x["metric"] == "至少持续(秒)（dn1）")
+    assert metric["value"] == "780" and "42" in metric["objects"]
+    for word in ("dn1", "23:57:00", "00:10:00"):
+        assert word in metric["summary"]

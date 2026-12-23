@@ -88,3 +88,15 @@ def test_collect_compare_fetches_both_snapshot_ends_and_both_time_models():
     assert (compare_more.SNAP_SCRIPT, (("limit", compare_more.PROBE_WIDTH), ("snap", 10))) in asked
     assert (compare_more.SNAP_SCRIPT, (("limit", compare_more.PROBE_WIDTH), ("snap", 2))) in asked
     assert report.new_sqls[0]["sql_id"] == "5551" and report.parse_cur[2] == 30.0 and report.parse_base[2] == 0.5
+
+
+def test_wait_times_are_labeled_on_both_sides():
+    def series(first, last):
+        return [dict(snapshot_id=first, wait_type="Lock", total_wait_us=0),
+                dict(snapshot_id=first + 1, wait_type="Lock", total_wait_us=last * 1000)]
+
+    report = compare.compute_compare(cur_window=(4, 5), base_window=(1, 2), cur_load_rows=[], base_load_rows=[],
+                                     cur_wait_rows=series(4, 45000), base_wait_rows=series(1, 5000),
+                                     sql_compare_rows=[], config_diff_rows=[])
+    text = compare.render_compare_markdown(report)
+    assert "5000.0ms" in text and "45000.0ms" in text and "+40000.0ms" in text

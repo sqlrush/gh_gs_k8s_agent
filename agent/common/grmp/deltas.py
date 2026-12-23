@@ -232,6 +232,7 @@ DELTAS: Tuple[Delta, ...] = (
           ),
           changed=(),
           routing=()),
+    Delta("scripts-delta-20261222.sql", added=("health.hist_long_xact",), changed=(), routing=()),
 )
 
 

@@ -108,3 +108,18 @@ def test_hint_asks_for_conditional_statements_per_branch():
     hint = render.REMEDY_EMPTY_HINT
     assert "「拿到后怎么判断」" in hint and "若核对显示" in hint and "由 DBA 经审批后人工执行" in hint
     assert "不为没有对应语句的分支编语句" in hint
+
+
+@pytest.mark.parametrize("sql,expected", [
+    ("SELECT relpersistence FROM pg_class", "补数"),
+    ("SELECT confrelid, conkey FROM pg_constraint WHERE contype = 'f'", "索引"),
+    ("SELECT indisusable FROM pg_index", "重建"),
+])
+def test_proposal_with_no_approved_change_only_gives_conditional_steps(sql, expected):
+    from common.wl.answer import answer_block
+    p = dict(proposal_id="p", sql=sql, purpose="核对", gap="空", impact="继续", decides="待核",
+             params=[], exec_db="business", precheck={"status": "passed"}, dml="")
+    block = answer_block(p, S)
+    assert expected in block and "人工执行" in block and "若" in block
+    p["precheck"] = {"status": "failed"}
+    assert "人工执行" not in answer_block(p, S)

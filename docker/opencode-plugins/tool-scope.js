@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { DiagnosisTurns } from "./diagnosis-turn.js"
 import { wlExitText, wlSuspect } from "./wl-exit.js"
 import { AnswerTone } from "./answer-tone.js"
-import { WlOrder } from "./wl-order.js"
+import { WlOrder, scopeTuning } from "./wl-order.js"
 
 const GUARD = "/opt/agent/toolscope.py"
 const PYTHON = "/usr/local/bin/python3"
@@ -129,7 +129,11 @@ export const GsdbToolScope = async ({ client, directory }) => {
       args.command = command
       kind = checkShell(directory, args, branch, limit)
     }
-    order.before(input, args, branch)
+    const needTurn = !branch && /(?:whitelist|sqltune|proctune)/u.test(String(args.command).split("\n")[0])
+    const turn = needTurn ? await turns.context(input) : undefined
+    if (turn) scopeTuning(turn.parts, args.command)
+    order.before(input, args, branch, turn?.id)
+    if (!branch) turns.reading(input, args.command)
     // 诊断轮的查证命令到本轮收尾时刻为止(提交命令 render 自己按截止线收口,不截断)。记账命令 record 也截:
     // 它自己按台账截止线收口,插件收尾时刻更早时(以提问时刻封顶)不能跑过收尾时刻,两者取较早的。
     // render、record 都只能用本轮首诊的台账;截止之后同样由 gate 拒绝。
@@ -192,6 +196,8 @@ export const GsdbToolScope = async ({ client, directory }) => {
       const branch = timers.get(sessionID)
       checkWorkerStep(branch, tool, maxSteps)
       tone.toolStarted(input, args)
+      if (tool === "skill" && ["gaussdb-sqltune", "gaussdb-proctune"].includes(args.name))
+        scopeTuning((await turns.context(input))?.parts, args.name)
       if (tool === "skill" && args.name === "gaussdb-diagnose") await turns.required(input)
       if (tool === "bash" || tool === "shell") return checkCommand(input, args, branch, gate.until)
       if (tool === "task") turns.track(input, tool, args)

@@ -1,6 +1,6 @@
 """每个问题的白名单取数次数上限(默认检索 3、执行 4、申请 2,GSDB_WL_BUDGET 可调)。
 
-按「会话 + 当前问题」计数:给了证据台账就按台账编号;没有台账时按 30 分钟窗口(从窗口里第一次用起算,过期重置)。
+按「会话 + 当前问题」计数。诊断插件传入本次提问标识，首诊生成台账前后共用。巡检与无标识的命令行用台账编号，缺失时用 30 分钟窗口。
 计数文件 <state_dir>/wl-budget/<会话句柄>-<台账编号 或 window>.json(0600)。只在真的要发请求 / 生成申请时记一次;
 参数不合法、开关关闭这类在发出前就退回的不记。
 """
@@ -105,7 +105,9 @@ def load(session: str, ledger: str, limits: Tuple[int, int, int], now: Optional[
          instance_key: str = "") -> Budget:
     """ledger 没给时用这个实例当前问题的台账(current_ledger);都没有才按 30 分钟窗口计。"""
     now = time.time() if now is None else now
-    ledger = ledger or current_ledger(instance_key, now)
+    from .runcache import reading_scope
+    # 本轮首诊还未落盘时已有补查，生成台账不能再领一份额度。
+    ledger = reading_scope(session, "wl-budget") or ledger or current_ledger(instance_key, now)
     path = _path(session, ledger)
     windowed = not ledger_key(ledger)
     return Budget(path, tuple(limits), _read(path, windowed, now), windowed)  # type: ignore[arg-type]
@@ -114,7 +116,10 @@ def load(session: str, ledger: str, limits: Tuple[int, int, int], now: Optional[
 def check(b: Budget, kind: str) -> None:
     """用完了抛 BudgetExceeded(请求不发)。"""
     if b.remaining(kind) <= 0:
-        raise BudgetExceeded(EXHAUSTED % (_LABEL[kind], b.limits[KINDS.index(kind)]))
+        note = EXHAUSTED % (_LABEL[kind], b.limits[KINDS.index(kind)])
+        if kind == "search":
+            note += "。禁止再次 search。已核对候选按剩余权限和次数执行，缺口会改变结论且可申请时按上次模板申请，否则直接收尾。"
+        raise BudgetExceeded(note)
 
 
 @contextlib.contextmanager

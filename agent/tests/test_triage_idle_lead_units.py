@@ -208,3 +208,11 @@ def test_submitting_the_candidate_with_its_actions_passes_the_gate(tmp_path, mon
                             {"root_cause_id": "RC1", "candidate_id": "A-%s-APP-XACT" % cid}]}
     rc, out, _err = _render(tmp_path, monkeypatch, capsys, judgment)
     assert rc == 0 and "证据门校验通过" in out and idle_txn.LEAD_TITLE in out
+
+
+def test_closing_keeps_both_statement_groups_without_parameter_values():
+    from common.evidence.renderer import render_degraded_inconclusive
+    text = render_degraded_inconclusive(_ledger(_items(upd=74, sel=17)))
+    assert "74 个" in text and "17 个" in text and "refund_flag" in text and "FOR UPDATE" in text
+    assert "人工" in text and "$1" not in text and "WHERE order_id" not in text
+    assert "refund_flag" not in render_degraded_inconclusive(_ledger(_items(), "上个月哪天慢"))

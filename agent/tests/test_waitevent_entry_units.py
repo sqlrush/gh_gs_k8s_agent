@@ -271,3 +271,30 @@ def test_cpu_heavy_next_step_names_a_sort_key_topsql_accepts():
     for code, hint in waitevent._NEXT.items():
         for by in re.findall(r"--by (\w+)", hint):
             assert by in keys, (code, by)
+
+
+def test_one_missing_source_retains_measurements_without_inference(monkeypatch, capsys):
+    from types import SimpleNamespace
+    for missing, keep in (("waitevent.instance_time", "DataFileRead"), ("waitevent.events", "DB_TIME"),
+                          ("wdr.window", "DB_TIME")):
+        r = _Runner()
+        r.client = SimpleNamespace(registered=lambda name: name != missing)
+        monkeypatch.setattr(waitevent.access, "for_conn", lambda *a, **k: r)
+        rc = waitevent.main(["-c", "x", "--begin", "1", "--end", "2"])
+        out = capsys.readouterr().out
+        assert rc == 0 and missing in out and keep in out
+        assert "无异常" not in out and "取数不全" in out
+        assert waitevent.main(["-c", "x", "--begin", "1", "--end", "2", "--format", "json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert not payload["findings"] and payload["partial_windows"] and payload["whitelist"]["items"]
+
+
+def test_unavailable_snapshot_catalog_keeps_explicit_adjacent_pair(monkeypatch, capsys):
+    from types import SimpleNamespace
+    r = _Runner()
+    r.client = SimpleNamespace(registered=lambda name: name != "wdr.snapshots")
+    monkeypatch.setattr(waitevent.access, "for_conn", lambda *a, **k: r)
+    assert waitevent.main(["-c", "x", "--begin", "1", "--end", "2"]) == 0
+    output = capsys.readouterr().out
+    assert "wdr.snapshots" in output and "DB_TIME" in output
+    assert waitevent.main(["-c", "x"]) != 0

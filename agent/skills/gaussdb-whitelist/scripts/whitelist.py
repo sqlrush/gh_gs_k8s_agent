@@ -54,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("show", help="看一条候选的结构(不含正文)")
     _add_common(s)
     s.add_argument("--id", required=True, help="条目编号")
+    s.add_argument("--ledger", default="", help="巡检本轮台账，查看计入检索次数")
     s = sub.add_parser("run", help="按编号执行,可带本地再加工")
     _add_common(s)
     s.add_argument("--id", required=True, help="条目编号")

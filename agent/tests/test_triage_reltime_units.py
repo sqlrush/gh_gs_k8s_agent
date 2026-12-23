@@ -64,3 +64,16 @@ def test_command_line_relative_times_follow_the_database_timezone():
     assert reltime.absolute_times("2026-03-01 09:00", "", "UTC", now) == ("2026-03-01 09:00", "")
     with pytest.raises(ValueError, match="--begin-time"):
         reltime.absolute_times("85x-ago", "", "UTC", now)
+
+
+@pytest.mark.parametrize("query", ["昨天有没有长事务？", "昨日超过 5 分钟的事务", "查昨天全天长事务", "长事务昨天有几次"])
+def test_previous_day_transaction_window(query):
+    assert assessment.relative_window(query, "Asia/Shanghai", NOW) == (
+        "2026-02-28 00:00:00", "2026-03-01 00:00:00")
+
+
+@pytest.mark.parametrize("query", ["长事务和昨天比呢", "昨天和今天的长事务相比", "昨天上午有长事务吗",
+                                   "昨天发布后一直有长事务", "昨天 13:30 有长事务吗", "昨日开始至今的长事务"])
+def test_previous_day_does_not_override_a_different_time_request(query):
+    assert assessment.relative_window(query, "Asia/Shanghai", NOW) != (
+        "2026-02-28 00:00:00", "2026-03-01 00:00:00")

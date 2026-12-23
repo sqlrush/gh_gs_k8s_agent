@@ -575,3 +575,39 @@ def test_propose_remedy_refused_without_quota_then_written_as_one_line(fresh):
     assert code == 0, (out, err)
     line = "判读确认后的处置（由 DBA 经审批后人工执行）：`GRANT CONNECT ON DATABASE orders TO app_user`"
     assert "\n\n%s\n\n**登记语句**" % line in out["answer_block"] and len(line.encode("utf-8")) <= 200
+
+
+def test_inspect_wl_uses_only_live_ledger_and_records_result(fresh, monkeypatch):
+    from common.env_profile.store import instance_key_of
+    from common.inspect import seed, workdir
+    from common.evidence.ledger import load_ledger, save_ledger
+
+    monkeypatch.setenv("GSDB_HOME", str(fresh.home))
+    sid, handle, key = "inspect_174", fresh.handle, instance_key_of(DATA_IP, "orders")
+    root = fresh.root / "inspect"
+    work = workdir.ensure(workdir.work_dir(root, sid))
+    env = dict(INSPECT_HOME=str(fresh.root), INSPECT_WORK=str(root), INSPECT_SESSION_ID=sid,
+               GSDB_WL_INSPECT="run", GSDB_WL_BUDGET="2,1,0")
+    assert fresh.wl("search", "--need", "数据库", **env)[0] == 3
+    start_ms = int(time.time() * 1000)
+    ledger, _ = seed.build(None, instance_key=key, handle=handle, env_summary="", query_text="日检",
+                           started_s=start_ms / 1000, mark=seed.marker(session_id=sid, work=str(work), deadline_s=300))
+    ref = str(save_ledger(ledger))
+    workdir.save_state(work, dict(session=dict(id=sid, created_ms=start_ms), ledger=ref, handle=handle,
+                                  instance_key=key, phase="started", deadline_s=300))
+    assert fresh.wl("search", "--need", "数据库", **env)[0] == 0
+    assert fresh.wl("show", "--id", "57", "--ledger", ref, **env)[0] == 0
+    assert fresh.wl("show", "--id", "57", **env)[0] == 3
+    before = len(fresh.calls())
+    assert fresh.wl("run", "--id", "57", "--ledger", ref, **env)[0] == 3
+    assert len(fresh.calls()) == before
+    cmd = [sys.executable, str(AGENT / "skills/gaussdb-inspect/scripts/inspect.py"), "record",
+           "--ledger", ref, "--session", handle, "--why", "确认库容量", "--", "gaussdb-whitelist", "run", "--id", "57"]
+    proc = subprocess.run(cmd, env=fresh.env(**env), text=True, capture_output=True, timeout=30)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    assert any(item.source == "record:gaussdb-whitelist run" for item in load_ledger(ref).items)
+    assert workdir.load_state(work)["supplements"][-1]["why"] == "确认库容量"
+    from common.inspect import readings
+    assert readings.outcomes(work)[0]["status"] == "返回数据"
+    subprocess.run(cmd, env=fresh.env(**env), text=True, capture_output=True, timeout=30)
+    assert len([c for c in fresh.calls()[before:] if c["id"] == "57"]) == 1

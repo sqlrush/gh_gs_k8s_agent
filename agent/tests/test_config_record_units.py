@@ -179,3 +179,30 @@ def test_record_allows_config_with_show():
     assert "gaussdb-config" in skillrec.recordable(skillrecord.supported())
     with pytest.raises(skillrec.RecordUsageError):
         skillrec.parse_command(["gaussdb-config", "--format", "markdown"], skillrecord.supported())
+
+
+def test_missing_settings_uses_exact_readonly_columns_and_keeps_overrides(tmp_path, monkeypatch, capsys):
+    from common.grmp.client import GrmpClient
+    from types import SimpleNamespace
+    client = GrmpClient(base_url="http://x", token="t", data_ip="10.0.0.1", path_prefix="/p", target_db="biz")
+    client._apply_operations([{"id": "1", "cmd_name": "adhoc.settings", "cmd_type": "SQL", "param": []},
+                              {"id": "2", "cmd_name": "config.db_role_settings", "cmd_type": "SQL", "param": []}])
+    row = dict(name="work_mem", setting="4096", unit="kB", boot_val="4096", reset_val="4096",
+               context="user", source="default", short_desc="", category="", sourcefile="do_not_publish")
+    calls = []
+    client.invoke_id = lambda i, v: calls.append((i, v)) or [row]
+    runner = SimpleNamespace(client=client, run=lambda script, values: [])
+    monkeypatch.setenv("GSDB_HOME", str(tmp_path))
+    monkeypatch.setattr(C.access, "for_conn", lambda *a, **k: runner)
+    monkeypatch.setattr(C.common.config, "resolved_name", lambda name: "biz")
+    monkeypatch.setenv("GSDB_WL_MODE", "run")
+    argv = ["-c", "x", "--show", "work_mem", "--format", "json"]
+    assert C.main(argv) == 0
+    output = capsys.readouterr().out
+    assert "4096" in output and "adhoc.settings" in output and "do_not_publish" not in output
+    assert calls == [("1", {})]
+    monkeypatch.setenv("GSDB_WL_MODE", "off")
+    assert C.main(argv) != 0
+    blocked = json.loads(capsys.readouterr().out)
+    assert "db_role_overrides" in blocked and "shown" not in blocked
+    assert len(calls) == 1

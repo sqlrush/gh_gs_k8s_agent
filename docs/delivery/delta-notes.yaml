@@ -10,6 +10,10 @@
 # removed: 本版不再使用的脚本 → 一句原因(增量里只写注释与注释掉的停用语句,不生成 DELETE)
 
 added:
+  health.hist_long_xact:
+    - 历史长事务及采样覆盖
+    - gs_asp（仅落表样本）、pg_database
+    - 在 postgres 执行。按目标库、节点、会话与事务开始时间归并，先汇总再限明细，统计不依赖 WDR。只读
   health.standby_replay:
     - 备库侧的已接收、已回放位置，最后回放事务的时间与接收线程状态
     - pg_is_in_recovery()、pg_last_xlog_receive_location()、pg_last_xlog_replay_location()、pg_last_xact_replay_timestamp()、pg_stat_get_wal_receiver()（接收线程数与明细）、pg_settings（max_standby_streaming_delay、recovery_min_apply_delay、enable_dcf）

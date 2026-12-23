@@ -98,3 +98,21 @@ def test_receipt_lists_key_platform_readings_first_and_points_to_detail():
     assert "detail 加 --source platform" in text
     assert sum(1 for ln in text.splitlines() if ln.startswith("- 平台：")) >= receipt.PLATFORM_MIN_LINES
     assert all(len(ln) <= receipt.PLATFORM_LINE_CHARS + 10 for ln in text.splitlines() if ln.startswith("- 平台："))
+
+
+def test_receipt_never_leaves_supplement_permission_implicit(monkeypatch):
+    from common.inspect import receipt
+    head = receipt.Head(instance="10.0.0.9", db="biz", role="主库", version="v", level="L1", level_reason="x",
+                        limit_s=300, cutoff_s=255, elapsed_s=30, slot_line="对象✔", work="/w", ledger_path="/l.json",
+                        handle="h", script_path="/s/inspect.py")
+    monkeypatch.setenv("AGENT_ROLE", "inspect")
+    monkeypatch.setenv("GSDB_WL_MODE", "full")
+    for mode in ("off", "invalid", "propose", "run", "full"):
+        monkeypatch.setenv("GSDB_WL_INSPECT", mode)
+        text = receipt.head_text(head)
+        assert ("白名单补查关闭" in text) == (mode in ("off", "invalid"))
+        assert ("whitelist.py search" in text) == (mode in ("run", "full"))
+        assert ("whitelist.py propose" in text) == (mode in ("propose", "full"))
+        assert ("decides" in text and "schema_name:String" in text) == (mode in ("propose", "full"))
+        assert ("gaussdb-whitelist run" in text) == (mode in ("run", "full"))
+        assert "kb.py query --q" in text and "kb.py show" in text

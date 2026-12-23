@@ -257,6 +257,8 @@ def _reading(head: Sequence[str], sql: Sequence[str], col: str, raw: Any) -> str
     """「标识 的 列 = 值」在前,SQL 文本跟在读数后面:record 回显截在 160 字以内时读数还在(语句全文在台账里)。"""
     lead = "%s 的 %s = %s" % ("，".join(head), col, raw) if head else (
         "%s = %s" % (col, raw) if sql else "%s 的 %s = %s" % (INSTANCE, col, raw))
+    if (col.lower() == "bytes" or col.lower().endswith("_bytes")) and type(_typed(raw)) in (int, float):
+        lead += " 字节"
     return lead + ("，%s" % "，".join(sql) if sql else "")
 
 

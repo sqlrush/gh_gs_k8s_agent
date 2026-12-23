@@ -242,19 +242,28 @@ def test_the_gate_infers_where_the_whitelist_stopped_from_its_contents(tmp_path,
     sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261111)
     assert sh["suggest"] == ["scripts-delta-20261112.sql", "scripts-delta-20261116.sql", "scripts-delta-20261119.sql",
                              "scripts-delta-20261123.sql", "scripts-delta-20261125.sql", "scripts-delta-20261201.sql",
-                             "scripts-delta-20261204.sql", "scripts-delta-20261208.sql", "scripts-delta-20261211.sql"]
+                             "scripts-delta-20261204.sql", "scripts-delta-20261208.sql", "scripts-delta-20261211.sql", "scripts-delta-20261222.sql"]
 
 
 def test_a_whitelist_one_delta_behind_gets_only_that_delta(tmp_path, monkeypatch):
-    def stopped_at_20261208(regs, deltas):          # v1.7.0:停在 20261208 只差 20261211 这一份
+    def stopped_at_20261216(regs, deltas):
+        regs.pop("health.hist_long_xact")
+    sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261216)
+    assert sh["suggest"] == ["scripts-delta-20261222.sql"]
+
+
+def test_a_whitelist_two_deltas_behind_skips_optional_delta(tmp_path, monkeypatch):
+    def stopped_at_20261208(regs, deltas):
+        regs.pop("health.hist_long_xact")
         regs.pop("health.archive_status")                                   # 20261211 新增的,没导
     sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261208)
     # 之后的 20261216 只新增可选的宽口径条目(v1.7.1),不列进「必须按顺序导完」
-    assert sh["suggest"] == ["scripts-delta-20261211.sql"]
+    assert sh["suggest"] == ["scripts-delta-20261211.sql", "scripts-delta-20261222.sql"]
 
 
-def test_a_whitelist_two_deltas_behind_gets_both_in_order(tmp_path, monkeypatch):
+def test_a_whitelist_three_deltas_behind_gets_all_in_order(tmp_path, monkeypatch):
     def stopped_at_20261204(regs, deltas):          # 还停在 20261204:20261208 改过的正文没导,20261211 也得接着导
+        regs.pop("health.hist_long_xact")
         d1204 = next(d for d in deltas if d["file"] == "scripts-delta-20261204.sql")
         regs["env.top_tables"][1] = d1204["added"]["env.top_tables"]       # 正文停在 20261204 那一版
         for name in ("diag.asp_sql_series", "diag.asp_wait_series", "diag.stmt_hist_series", "health.archive_status"):
@@ -262,7 +271,7 @@ def test_a_whitelist_two_deltas_behind_gets_both_in_order(tmp_path, monkeypatch)
         for name in [n for n in regs if whitelist.is_optional(n)]:
             regs.pop(name)                                                  # 可选的宽口径条目(20261216)也没导:不影响推断
     sh = _gate_suggest(tmp_path, monkeypatch, stopped_at_20261204)
-    assert sh["suggest"] == ["scripts-delta-20261208.sql", "scripts-delta-20261211.sql"]
+    assert sh["suggest"] == ["scripts-delta-20261208.sql", "scripts-delta-20261211.sql", "scripts-delta-20261222.sql"]
     assert len(sh["optional_missing"]) == 20 and "scripts-delta-20261216.sql" in sh["optional_note"]
 
 

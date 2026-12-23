@@ -12,6 +12,8 @@ import pathlib
 import sys
 from typing import Any, Mapping, Optional, Tuple
 
+from ..evidence.wl_proposals import pending_ids
+from . import readings
 from . import attention, ending, health_grade, lock as lockmod, severity, status as st, workdir
 
 MAX_BASELINE_METRICS = 40
@@ -38,6 +40,7 @@ def load(work: pathlib.Path) -> Tuple[dict, Any]:
     """(state, 台账)。start 没走到建账时台账为 None。"""
     from ..evidence.ledger import load_ledger
     state = workdir.load_state(work)
+    state["readings"] = readings.outcomes(work)
     path = str(state.get("ledger") or "")
     return state, (load_ledger(path) if path and pathlib.Path(path).is_file() else None)
 
@@ -47,6 +50,34 @@ def conclusion_for(ledger: Any) -> Optional[Any]:
     from ..evidence.pack import load_latest
     pack = load_latest(ledger.instance_key)
     return pack if pack is not None and pack.ledger_id == ledger.ledger_id else None
+
+
+def with_gaps(state: Mapping[str, Any], ledger: Any, pack: Any) -> dict:
+    """正常收尾和兜底使用相同的本轮待补证据，保留原有平台缺项。"""
+    gaps = list(state.get("unchecked") or ())
+    gaps.extend("待核实的白名单申请 " + pid for pid in pending_ids(ledger))
+    missing = readings.missing(state, ledger)
+    if missing:
+        from ..wl import settings
+        cfg = settings.load()
+        if cfg.inspect and not cfg.allowed("run"):
+            reason = "本次仅可申请" if cfg.allowed("propose") else "本次补查关闭"
+            missing = [note + "（%s）" % reason for note in missing]
+    for rec in state.get("readings", ()):
+        if rec["status"] != "返回数据":
+            missing.append("白名单补查 #%s %s，未取得可用读数" % (rec.get("entry", "未知"), rec["status"]))
+    gaps.extend(missing)
+    judgment = None if getattr(pack, "degraded", False) else getattr(pack, "judgment", None)
+    kind = getattr(judgment, "status", "")
+    if kind == "inconclusive":
+        note = getattr(getattr(judgment, "inconclusive", None), "missing_evidence", "")
+        gaps.append(" ".join(str(note or "").split())[:160] or "本次巡检结论缺少必要证据")
+    elif kind == "potential":
+        for cause in judgment.confirmed_root_causes():
+            note = " ".join(str(cause.missing or "").split())[:160]
+            if note:
+                gaps.append(note)
+    return {**state, "unchecked": list(dict.fromkeys(gaps)), "reading_gaps": missing}
 
 
 def persistent_of(ledger: Any, state: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -71,6 +102,9 @@ def decide(ledger: Any, pack: Any, state: Mapping[str, Any]) -> Decision:
                                    env_profile=health_grade.env_profile_of(ledger.instance_key),
                                    persistent_codes=persistent)
     status, top = severity.overall_of(judgment, graded)
+    if status == "healthy" and (pending_ids(ledger) or state.get("reading_gaps")):
+        return Decision("issues", severity.P2, verdict, attention.from_state(None, state),
+                        confidence="inconclusive")
     codes = tuple(sorted({g.code for g in graded if g.bucket == health_grade.ACTIONABLE and g.code}))
     return Decision(status, top, verdict, attention.from_state(judgment, state), graded, judgment.status, codes,
                     persistent)
@@ -139,6 +173,8 @@ def status_block(value: st.InspectStatus, human: Tuple[str, ...], graded: Tuple[
              "- 总体 %s，最高级别 %s，告警核实 %s，待人工确认 %d 项，没查成 %d 项" % (
                  value.status, value.top_severity, value.alert_verdict, value.needs_human, len(value.unchecked))]
     lines += ["- " + line for line in health_grade.writing_lines(graded)]
+    if value.unchecked:
+        lines.append("正文逐项说明未核实的范围及原因，缺数不能当正常：" + "；".join(value.unchecked))
     lines += ["- " + line for line in severity.cap_lines(graded)]           # 申报 P0/P1 没有依据、封顶为 P2 的原因
     if human:
         lines += ["正文末尾写一段「待人工确认」，下面每一条都要写到（不增不减），可以按上下文写成通顺的话，"
@@ -157,12 +193,15 @@ def finish(work: pathlib.Path) -> Tuple[int, str]:
     # render 通过后会自动收尾,模型也可能再单独跑一次 finish:同一次巡检只记一条基线快照,
     # 否则「长期如此」会把同一次巡检数成两次
     first_finish = state.get("phase") != PHASE_FINISHED
+    state = with_gaps(state, ledger, pack)
     decision = decide(ledger, pack, state)
     value = status_of(state, decision)
     st.write(work, value)
-    workdir.updated_state(work, phase=PHASE_FINISHED, status=value.to_dict(), **report_details(decision))
+    workdir.updated_state(work, phase=PHASE_FINISHED, status=value.to_dict(), unchecked=list(value.unchecked),
+                          readings=state.get("readings", []),
+                          **report_details(decision))
     workdir.copy_ledger(work, str(state.get("ledger") or ""), ledger.pack_detail_file)
     release(work, state)
     if first_finish:
         record_baseline(ledger, decision)
-    return 0, status_block(value, decision.human, decision.graded)
+    return 0, readings.source_note(ledger) + status_block(value, decision.human, decision.graded)

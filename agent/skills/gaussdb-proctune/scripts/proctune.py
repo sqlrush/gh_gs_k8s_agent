@@ -47,6 +47,7 @@ for _anc in _HERE.parents:                      # locate common/ (repo root or i
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import compat  # noqa: E402
+from common.grmp import stale  # noqa: E402
 from common import cli  # noqa: E402
 from common import kbsection  # noqa: E402
 from common import limits  # noqa: E402
@@ -611,7 +612,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     needs_session = args.cmd == "tune-cursor"
     db = None
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        runner = stale.PartialGuard(access.for_conn(args.conn, timeout=args.timeout), ("proctune.key_gucs",))
         # 先问再取：中间件那条路注定给不了会话，没必要先试一次再从异常里恢复。
         # gsql 仍要建连后才看得出（每条语句起独立子进程），所以 except 留着。
         if needs_session and access.may_provide_session(args.conn):
@@ -636,7 +637,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         else:
             tr = tune_cursors(runner, db, args.proc, args.cursor, binds)
             out = _tune_json(tr) if args.format == "json" else compat.report_line(runner) + cursor_tune_report(tr)
-        print(out, end="" if args.format == "markdown" else "\n")
+        print(runner.annotate(out, args.format), end="" if args.format == "markdown" else "\n")
         return 0
     except sysprocs.SystemProcSkipped as exc:
         # 策略性跳过是确定性结论,不是失败——exit 0,免得现场 agent 当错误反复重试。
@@ -646,6 +647,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         else:
             print(sysprocs.skip_report(exc.verdict), end="")
         return 0
+    except stale.StaleScriptError as exc:
+        print(stale.unavailable(exc, args.format))
+        return 1
     except proc_source.TooLong as exc:
         # 源码超长:讲清做不到的原因、请 DBA 提供源码(stdout,模型原样转达;2026-11-30 口径)
         print(proc_source.too_long_report(exc), end="")

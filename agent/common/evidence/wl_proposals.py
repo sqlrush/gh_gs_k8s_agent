@@ -113,6 +113,18 @@ def ids_of(ledger: Any) -> Set[str]:
     return {str(p.get("proposal_id")) for p in getattr(ledger, "wl_proposals", ()) or () if p.get("proposal_id")}
 
 
+def pending_ids(ledger: Any) -> Tuple[str, ...]:
+    """只认本轮台账中已校验的新申请或复用编号，不接受正文里自报的编号。"""
+    pending = []
+    for row in getattr(ledger, "wl_proposals", ()) or ():
+        if not isinstance(row, Mapping) or row.get("status") not in ("new", "duplicate"):
+            continue
+        pid = str(row.get("proposal_id") or "")
+        if ID_RE.fullmatch(pid):
+            pending.append(pid)
+    return tuple(dict.fromkeys(pending))
+
+
 def mentioned_ids(text: str) -> List[str]:
     """文字里出现的申请编号(去重、保持顺序)。"""
     return list(dict.fromkeys(ID_RE.findall(str(text or ""))))

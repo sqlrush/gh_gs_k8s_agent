@@ -201,3 +201,11 @@ def test_other_skills_never_get_the_input_block():
     ran = []
     cmd = skillrec.parse_command(["gaussdb-health"], skillrecord.supported())
     assert skillrec.stdin_for(cmd, lambda: "SELECT 1") is None
+
+
+def test_record_preserves_explicit_byte_unit_for_storage_columns():
+    payload = dict(RUN, columns=["relname", "index_bytes", "idx_scan"], row_count=1,
+                   rows=[["t", "9000000000", "4"]], local_sql=None)
+    _, size, scans = skillrecord.convert("gaussdb-whitelist", payload)
+    assert size["value"] == 9000000000 and "index_bytes = 9000000000 字节" in size["summary"]
+    assert "idx_scan = 4 字节" not in scans["summary"]

@@ -24,5 +24,6 @@ def script() -> bytes:
     """脚本内容(读一次缓存)。文件随网关镜像发布,读不到说明镜像不完整,让它报错。"""
     global _script_cache
     if _script_cache is None:
-        _script_cache = _SCRIPT_FILE.read_bytes()
+        # SDK 嵌入方可复用历史记录和文本下载逻辑，原生网页不自动触发导出。
+        _script_cache = _SCRIPT_FILE.read_bytes() + b"\n" + _SCRIPT_FILE.with_name("answer-history.js").read_bytes()
     return _script_cache

@@ -127,6 +127,7 @@ class ReplayBackend:
         self._latency = latency
         self._sleep = sleep
         self._log = log
+        self._observations = {}
 
     def instance_map(self) -> Dict[str, str]:
         return {i.data_ip: i.name for i in self.model.doc.instances}
@@ -183,7 +184,26 @@ class ReplayBackend:
         if inst.is_standby and _STMT_HIST_FROM.search(record.script_content):
             raise BackendHttpError(400, STANDBY_UNLOGGED.format(node=inst.node_name))
         state = State(self.model, conn_name, t, database or "postgres", self.clock.local, sql)
-        if entry is not None and getattr(entry, "origin", ORIGIN_OURS) != ORIGIN_OURS:
+        from . import readings
+        script = record.script_name
+        batches = self.model.doc.raw.get("readings", {}).get(script)
+        fixed = None
+        if batches is not None:
+            attempt = self._observations.get(script, 0)
+            self._observations[script] = attempt + 1
+            delay = self.model.doc.raw.get("timeouts", {}).get(script)
+            if delay:
+                self._sleep(min(30, max(0, float(delay))))
+                raise ExecError("本次取证超时，未返回任何业务数据")
+            fixed = readings.select(batches, state.db, rest, attempt=attempt)
+        elif script == "health.hist_long_xact" and "asp_samples" in self.model.doc.raw:
+            fixed = readings.history(readings.expand(self.model.doc.raw["asp_samples"]), rest,
+                                     [d.name for d in self.model.catalog.databases])
+        if fixed is not None:
+            cols = self.columns_for(record) or (list(fixed[0]) if fixed else [])
+            shaped = [{col: row.get(col) for col in cols} for row in fixed]
+            result = self._serialize(script, cols, shaped, settings, max_rows)
+        elif entry is not None and getattr(entry, "origin", ORIGIN_OURS) != ORIGIN_OURS:
             cols, rows, fmts = self._answer_extra(entry, record, state, rest, sql)
             result = self._serialize(record.script_name, cols, rows, settings, max_rows, fmts)
         else:

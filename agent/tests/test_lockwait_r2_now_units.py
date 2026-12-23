@@ -272,3 +272,19 @@ def test_holder_that_is_itself_queued_is_not_taken_for_two_copies():
     runner._edges = _edges((7001, 7002), (7002, 7003))
     md = lockwait.render_markdown(lockwait.collect(runner, limit=20))
     assert "同一作业的两份" not in md
+
+
+def test_missing_pairs_or_edges_do_not_imply_no_blocking():
+    from types import SimpleNamespace
+    from common.grmp import stale
+    for missing in ("lockwait.pairs", "lockwait.chain"):
+        r = _Runner([], [])
+        r.client = SimpleNamespace(registered=lambda name: name != missing)
+        rep = lockwait.collect(stale.Guard(r), 10)
+        for text in (lockwait.render_markdown(rep), lockwait.to_json(rep)):
+            assert "没有锁等待" not in text and "未核实" in text
+        r = _Runner([_pair()], _edges((2260, 2259)))
+        r.client = SimpleNamespace(registered=lambda name: name != missing)
+        rep = lockwait.collect(stale.Guard(r), 10)
+        assert rep.pairs or rep.edges
+        assert "2260" in lockwait.render_markdown(rep)

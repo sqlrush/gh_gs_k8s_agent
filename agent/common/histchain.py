@@ -34,6 +34,7 @@ from typing import Dict, List, Optional, Tuple
 from common import histpattern as hp
 from common.finding import Finding, Severity
 from common.reentry_guard import STOP_HEAD, stop_steps
+from common.grmp import stale
 from common.grmp.values import as_int, is_null
 
 PAIRS_SCRIPT = "lockwait.hist_pairs"
@@ -471,13 +472,28 @@ def _no_samples_reason(st: Status, begin: str, end: str) -> str:
 def collect(runner, begin: str, end: str) -> HistReport:
     """取数并连链。没样本时 unavailable 写明原因 —— 不和「没有锁等待」混为一谈。"""
     win = {"begin_time": begin, "end_time": end}
-    st = parse_status(runner.run(STATUS_SCRIPT, win))
+    try:
+        st = parse_status(runner.run(STATUS_SCRIPT, win))
+    except stale.StaleScriptError:
+        # 用户已明确指定起止，阻塞对脚本自身按时间过滤。缺少采样间隔，不估算等待时长。
+        pairs = parse_pairs(runner.run(PAIRS_SCRIPT, dict(win, limit=FETCH_LIMIT)))
+        note = "采样覆盖未核实，不能判断全时段阻塞情况"
+        if pairs:
+            seen = "、".join("%s → %s" % (p.waiter, p.holder) for p in pairs[:10])
+            note += "。已采到 %d 对阻塞关系，等待方 → 持有方为 %s，不能推算持续时长" % (len(pairs), seen)
+        return HistReport(begin, end, None, note, pairs=pairs, truncated=len(pairs) >= FETCH_LIMIT)
     if st.samples is None:
         return HistReport(begin, end, st, "本次未取得时段内的落表样本数，无法核对历史锁阻塞")
     if st.samples <= 0:
         return HistReport(begin, end, st, _no_samples_reason(st, begin, end))
-    pairs = parse_pairs(runner.run(PAIRS_SCRIPT, dict(win, limit=FETCH_LIMIT)))
-    sessions = parse_sessions(runner.run(SESSIONS_SCRIPT, dict(win, limit=FETCH_LIMIT * 2))) if pairs else ()
+    try:
+        pairs = parse_pairs(runner.run(PAIRS_SCRIPT, dict(win, limit=FETCH_LIMIT)))
+    except stale.StaleScriptError:
+        return HistReport(begin, end, st, "该时段有 %d 条落表样本，阻塞关系不可用，无法判断是否有锁等待" % st.samples)
+    try:
+        sessions = parse_sessions(runner.run(SESSIONS_SCRIPT, dict(win, limit=FETCH_LIMIT * 2))) if pairs else ()
+    except stale.StaleScriptError:
+        sessions = ()
     return HistReport(begin, end, st, "", pairs, sessions, build_chains(pairs, st.step_s),
                       truncated=len(pairs) >= FETCH_LIMIT)
 

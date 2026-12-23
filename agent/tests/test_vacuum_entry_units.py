@@ -657,3 +657,146 @@ def test_xmin_holders_fit_without_notes_and_fetch_cap_is_reported():
     assert next(f for f in small.findings if f.code == "VACUUM_XMIN_BLOCKED").value == "3"
     full = vacuum.collect(_LimitHolders(_many_holders(vacuum.HOLDER_FETCH_CAP + 5)), limit=20, th=_th())
     assert full.holders_capped and "取到了上限 %d 行" % vacuum.HOLDER_FETCH_CAP in vacuum.render_markdown(full)
+
+
+class _MissingDead(_RoutedRunner):
+    """保留其他节，只模拟中间件切库、缺主脚本或备用查询的响应。"""
+
+    def __init__(self, rows, *, missing=False, route=True, body=None, missing_other=""):
+        declared = {**_BOTH, vacuum.DEAD_SCRIPT: ["limit"], "adhoc.user_tables": ["dbName", "limit"]}
+        if missing:
+            del declared[vacuum.DEAD_SCRIPT]
+        if not route:
+            declared["adhoc.user_tables"] = ["limit"]
+        client = _Wire(declared, target_db="biz")
+        client._apply_operations([
+            {"id": str(i), "cmd_name": n, "cmd_type": "SQL", "cmd": body,
+             "param": [{"param_name": p} for p in ps]} for i, (n, ps) in enumerate(declared.items(), 1)])
+        self.requests = []
+        self.missing, self.other = missing, missing_other
+
+        def response(op_id, values):
+            self.requests.append((op_id, values))
+            return rows
+
+        client.invoke_id = response
+        super().__init__(client, dead=[_dead_row(table="wrong_database", n_dead_tup="900000")])
+
+    def run(self, script, values=None):
+        if (script == vacuum.DEAD_SCRIPT and self.missing) or script == self.other:
+            raise vacuum.stale.StaleScriptError(vacuum.stale.missing_finding(script))
+        return super().run(script, values)
+
+
+_BACKUP = {"schemaname": "app", "relname": "orders", "n_live_tup": "60", "n_dead_tup": "40",
+           "last_autovacuum": "2026-11-09 08:00:00"}
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_dead_backup_uses_target_without_fabricating_risk(missing):
+    runner = _MissingDead([_BACKUP], missing=missing)
+    rep = vacuum.collect(runner, 20, _th())
+    md = vacuum.render_markdown(rep)
+    assert "adhoc.user_tables" in md and "app.orders" in md and "40.0%" in md
+    assert "返回 1 行" in md and "统计估算" in md
+    assert "wrong_database" not in md and "不需要为死元组" not in md
+    assert "未发现死元组风险表" not in md and not rep.findings
+    assert len(runner.requests) == 1 and runner.requests[0][1]["dbName"] == "biz"
+
+
+def test_backup_at_cap_orders_only_known_rows(monkeypatch):
+    monkeypatch.setenv("GSDB_WL_MAX_ROWS", "2")
+    runner = _MissingDead([_BACKUP, dict(_BACKUP, relname="hot", n_dead_tup="99")])
+    md = vacuum.render_markdown(vacuum.collect(runner, 1, _th()))
+    assert "app.hot" in md and "app.orders" not in md and "截断" in md
+    assert int(runner.requests[0][1]["limit"]) == 2
+
+
+@pytest.mark.parametrize("mode,budget,route,body", [
+    ("off", "3,4,2", True, None), ("run", "3,0,2", True, None),
+    ("full", "3,4,2", False, None), ("run", "3,4,2", True, "SELECT 1"),
+])
+def test_no_retry_if_not_permitted_or_not_routed(monkeypatch, mode, budget, route, body):
+    monkeypatch.setenv("GSDB_WL_MODE", mode)
+    monkeypatch.setenv("GSDB_WL_BUDGET", budget)
+    r = _MissingDead([_BACKUP], missing=True, route=route, body=body)
+    rep = vacuum.collect(r, 5, _th())
+    md = vacuum.render_markdown(rep)
+    assert not r.requests and "业务库未核实" in md and "关键 GUC" in md
+    assert "全库死元组排名未核实" in md
+    assert "未发现死元组风险表" not in md and "不需要为死元组" not in md
+
+
+@pytest.mark.parametrize("other", [vacuum.SETTINGS_SCRIPT, vacuum.WORKERS_SCRIPT, vacuum.XMIN_SCRIPT])
+def test_missing_vacuum_auxiliary_keeps_report(other):
+    r = _MissingDead([_BACKUP], missing_other=other)
+    md = vacuum.render_markdown(vacuum.collect(r, 5, _th()))
+    assert "app.orders" in md and other in md
+
+
+def test_supplement_is_reused_within_one_session_not_across_permissions(tmp_path, monkeypatch):
+    from common import session
+    monkeypatch.setenv("GSDB_HOME", str(tmp_path))
+    monkeypatch.setenv("GSDB_WL_MODE", "run")
+    monkeypatch.setenv("GSDB_EVIDENCE_TURN", "first")
+    monkeypatch.setattr(session, "selected", lambda: "session1")
+    runner = _MissingDead([_BACKUP], missing=True)
+    vacuum.collect(runner, 20, _th())
+    second = vacuum.render_markdown(vacuum.collect(runner, 10, _th()))
+    assert len(runner.requests) == 1 and "复用" in second and "app.orders" in second
+    monkeypatch.setattr(session, "selected", lambda: "session2")
+    vacuum.collect(runner, 10, _th())
+    assert len(runner.requests) == 2
+    monkeypatch.setenv("GSDB_WL_MODE", "off")
+    denied = vacuum.render_markdown(vacuum.collect(runner, 10, _th()))
+    assert "app.orders" not in denied and len(runner.requests) == 2
+
+
+def test_supplement_state_in_report_heading_with_two_missing(monkeypatch, capsys):
+    runner = _MissingDead([_BACKUP], missing=True, missing_other=vacuum.WORKERS_SCRIPT)
+    monkeypatch.setattr(vacuum.access, "for_conn", lambda *a, **kw: runner)
+    assert vacuum.main(["-c", "x"]) == 0
+    report = capsys.readouterr().out
+    header = report.split("## 风险表")[0]
+    assert "adhoc.user_tables" in header and "补回" in header and "运行信息未采集" in header
+    assert "对应的部分这次查不了" not in header
+    assert "app.orders" in report and "scripts-align.sql" in report
+
+
+def test_missing_workers_uses_activity_without_leaking_unrelated_statements(monkeypatch):
+    runner = _MissingDead([_BACKUP], missing=True, missing_other=vacuum.WORKERS_SCRIPT)
+    rows = [{"pid": "3", "sessionid": "8", "query": "autovacuum: VACUUM app.orders"},
+            {"pid": "4", "sessionid": "9", "query": "select 'private'"}]
+    def fallback(_r, primary):
+        assert primary == vacuum.WORKERS_SCRIPT
+        return vacuum.supplement.Supplement("adhoc.activity", "biz", "", rows)
+    monkeypatch.setattr(vacuum.supplement, "vacuum_aux", fallback)
+    rep = vacuum.collect(runner, 10, _th())
+    md = vacuum.render_markdown(rep)
+    assert "adhoc.activity" in vacuum._outcomes(rep)[vacuum.WORKERS_SCRIPT]
+    assert len(rep.workers) == 1 and "private" not in md and "autovacuum: VACUUM app.orders" in md
+    assert rep.partial_tables and "运行信息未采集" not in md
+    assert "当前没有正在运行" not in md and "未知" in md
+
+
+@pytest.mark.parametrize("rows,note", [([], ""), ([{"pid":"2"}], ""), ([{"query": "SELECT 1"}], "到上限")])
+def test_worker_sample_never_turns_missing_or_partial_into_no_workers(monkeypatch, rows, note):
+    runner = _MissingDead([_BACKUP], missing=True, missing_other=vacuum.WORKERS_SCRIPT)
+    monkeypatch.setattr(vacuum.supplement, "vacuum_aux",
+                        lambda *_: vacuum.supplement.Supplement("adhoc.activity", "biz", note, rows))
+    rep = vacuum.collect(runner, 10, _th())
+    md = vacuum.render_markdown(rep)
+    assert "当前没有正在运行" not in md and "运行信息未采集" in md
+    assert rep.partial_tables
+
+
+def test_config_fallback_only_keeps_vacuum_settings(monkeypatch):
+    r = _MissingDead([_BACKUP], missing=True, missing_other=vacuum.SETTINGS_SCRIPT)
+    rows = [{"name": "autovacuum", "setting": "on"}, {"name": "log_directory", "setting": "private"},
+            {"name": "vacuum_cost_delay", "setting": "4"}]
+    monkeypatch.setattr(vacuum.supplement, "vacuum_aux",
+                        lambda *_: vacuum.supplement.Supplement("adhoc.settings", "biz", "", rows))
+    result = vacuum.collect(r, 10, _th())
+    assert result.settings == {"autovacuum": "on", "vacuum_cost_delay": "4"}
+    assert "private" not in vacuum.render_markdown(result)
+    assert "adhoc.settings" in vacuum._outcomes(result)[vacuum.SETTINGS_SCRIPT]

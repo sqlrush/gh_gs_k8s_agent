@@ -4,6 +4,7 @@ import { awaitingSubmission, changesResponse, writingResponse } from "./writing-
 import {
   diagnosisQuestion, directCommand, MISSING_MATERIAL, recordCommand, submitCommand, submitTool, triageCommand,
 } from "./diagnosis-submission.js"
+import { metricIntent, metricCommand } from "./metric-followup.js"
 import { digestDenials } from "./denial-digest.js"
 import { pendingHint, triageQuestion } from "./question-split.js"
 import { trimSkillBody } from "./skill-trim.js"
@@ -225,7 +226,11 @@ export class DiagnosisTurns {
     const session = this.sessions.get(sessionID) || { calls: new Map(), closed: new Map(), pending: new Map(),
       environments: new Map(), knownNames: new Map(), tickets: new Map(), users: 0,
       starts: new Map(), notes: new Map(), tracked: new Map(), asked: new Map(), hinted: new Map() }
-    if (session.user !== id) session.users += 1
+    if (session.user !== id) {
+      session.users += 1
+      session.readingTurn = randomUUID()
+      session.readings = new Set()
+    }
     session.user = id
     session.agent = output.message.agent || agent
     session.question = questionParts(output.parts)
@@ -237,6 +242,7 @@ export class DiagnosisTurns {
     const session = this.sessions.get(id)
     if (!session) return
     session.calls.clear()
+    session.readings?.clear()
     session.tracked.clear()
     for (const ticket of session.tickets.values()) this.replies.delete(ticket)
     session.tickets.clear()
@@ -320,9 +326,16 @@ export class DiagnosisTurns {
     }
   }
 
+  reading({ sessionID, callID }, command) {
+    if (callID && /\b[\w-]+\.py\b/.test(String(command))) {
+      this.sessions.get(sessionID)?.readings?.add(callID)
+    }
+  }
+
   shell({ sessionID, callID }, { env }) {
     const session = this.sessions.get(sessionID)
     const call = session?.calls.get(callID)
+    if (session?.readings?.delete(callID)) env.GSDB_EVIDENCE_TURN = session.readingTurn
     if (call) env.GSDB_RENDER_CALL = call.nonce
     if (call?.question) env.GSDB_ENV_QUESTION = call.question
     if (call && ["diagnose-render", "changes-environment"].includes(call.kind) && session.knownNames.size) {
@@ -349,6 +362,11 @@ export class DiagnosisTurns {
       if (!final) return upstream(url, { ...init, headers })
       const request = init?.body ? JSON.parse(init.body) : await url.clone().json()
       // 结论和原题已被保存在本轮。让引擎完成内部压缩，再由正常助手消息交付一次终答。
+      if (final.metric) {
+        this.replies.delete(ticket)
+        const call = submitTool(request, final.metric, this.directory, "在已登录的同一会话核对实测指标")
+        return call || upstream(url, {...init, headers})
+      }
       if (final.compact) return localReply("", request)
       if (final.answer) return localReply(final.answer, request)
       headers.delete("content-length")
@@ -375,7 +393,20 @@ export class DiagnosisTurns {
 
   async headers({ sessionID, message, model, agent }, output) {
     const s = this.sessions.get(sessionID)
-    if ((!s?.closed.size && !s?.pending.size && !s?.environments.size) || !message?.id || !this.provider || model?.providerID !== this.provider) return
+    if (!s || !message?.id || !this.provider || model?.providerID !== this.provider) return
+    if (s.user === message.id && s.agent === agent && !["gsdb-worker", "compaction", "inspect"].includes(agent) &&
+        !s.pending.has(s.user) && !s.closed.has(s.user) && !s.environments.has(s.user)) {
+      const intent = metricIntent(s.question)
+      const metric = intent && metricCommand(await this.history(sessionID), message.id, intent)
+      if (metric) {
+        const ticket = s.tickets.get(message.id) || randomUUID()
+        s.tickets.set(message.id, ticket)
+        this.replies.set(ticket, {metric})
+        output.headers[LOCAL_REPLY] = ticket
+        return
+      }
+    }
+    if (!s.closed.size && !s.pending.size && !s.environments.size) return
     const source = s.closed.has(message.id) || s.pending.has(message.id) || s.environments.has(message.id) ?
       { user: message.id } : originalTurn(await this.history(sessionID), message.id)
     const closed = this.active(s, source.user)

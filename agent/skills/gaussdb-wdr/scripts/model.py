@@ -97,7 +97,7 @@ class Window:
     duration_min: int = 0
     scope: str = ""
     node: str = ""
-    wdr_enabled: bool = False
+    wdr_enabled: bool | None = None
 
     def to_dict(self) -> dict:
         return {"begin_id": self.begin_id, "end_id": self.end_id,
@@ -111,7 +111,7 @@ class Window:
             begin_id=int(d.get("begin_id", 0)), end_id=int(d.get("end_id", 0)),
             begin_ts=d.get("begin_ts", ""), end_ts=d.get("end_ts", ""),
             duration_min=int(d.get("duration_min", 0)), scope=d.get("scope", ""),
-            node=d.get("node", ""), wdr_enabled=bool(d.get("wdr_enabled", False)))
+            node=d.get("node", ""), wdr_enabled=d.get("wdr_enabled"))
 
 
 @dataclass

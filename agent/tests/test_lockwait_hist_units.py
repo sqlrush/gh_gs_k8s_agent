@@ -369,3 +369,18 @@ def test_chains_beyond_the_shown_ten_are_still_called_shorter_when_not_capped():
     rep = hc.collect(FakeRunner(pairs=pairs), BEGIN, END)
     md = hr.render_chains(rep)
     assert len(rep.chains) == 12 and "另有 2 条较短的链" in md and "链条数上限" not in md
+
+
+@pytest.mark.parametrize("missing, kept", [(hc.STATUS_SCRIPT, "5142"), (hc.PAIRS_SCRIPT, "4680"),
+                                           (hc.SESSIONS_SCRIPT, "5142")])
+def test_missing_historical_section_preserves_available_evidence(cli, capsys, missing, kept):
+    from types import SimpleNamespace
+    r = cli(FakeRunner())
+    r.client = SimpleNamespace(registered=lambda script: script != missing)
+    for fmt in ("markdown", "json"):
+        rc = lockwait.main(["--from", BEGIN, "--to", END, "--format", fmt])
+        out = capsys.readouterr().out
+        assert rc == 0 and missing in out and kept in out
+        assert "没有采到锁等待" not in out and "Traceback" not in out
+        if missing == hc.STATUS_SCRIPT:
+            assert "采样覆盖未核实" in out

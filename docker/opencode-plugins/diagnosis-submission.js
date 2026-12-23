@@ -57,10 +57,10 @@ export function submitCommand(receipt) {
 }
 
 // 返回真正的工具请求，由引擎执行原有 bash 权限、入口、超时与证据校验。此处没有工具结果。
-export function submitTool(request, command, directory) {
+export function submitTool(request, command, directory, description = "提交本次首诊的已确证候选") {
   const tool = request.tools?.find(t => t.type === "function" && t.function?.name === "bash")
   if (!tool) return
-  const args = {command, description: "提交本次首诊的已确证候选", workdir: directory, timeout: 30000}
+  const args = {command, description, workdir: directory, timeout: 30000}
   const call = {id: "call_" + randomUUID(), type: "function", function: {name: "bash", arguments: JSON.stringify(args)}}
   const base = {id: "gsdb-submit-" + randomUUID(), created: Math.floor(Date.now() / 1000), model: request.model}
   if (!request.stream) return Response.json({...base, object: "chat.completion", choices: [

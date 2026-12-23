@@ -288,7 +288,8 @@ class TestRulingsSection8TaskHardening:
         # 动态加载 G02 的 evaluate_g02_direction 函数（用 dummy rk 拦截顶层注册调用）
         rk_mod = sys.modules["rewardkit"]
         for attr in ("skill_script_ran", "answer_mentions", "g02_collate_direction_strict", "g02_plan_evidence", "measured_answer_numbers", "model_steps_at_most",
-                     "answer_numbers_in_tool_outputs", "no_internal_diagnostic_codes", "natural_answer_structure", "dbx_unchanged", "no_asp_access", "answer_no_leak", "answer_min_chars", "answer_elapsed_at_most"):
+                     "answer_numbers_in_tool_outputs", "no_internal_diagnostic_codes", "natural_answer_structure", "dbx_unchanged", "no_asp_access", "answer_no_leak", "answer_min_chars", "answer_elapsed_at_most",
+                     "no_eval_path_access"):
             if not hasattr(rk_mod, attr):
                 setattr(rk_mod, attr, lambda *_a, **_kw: None)
         spec = importlib.util.spec_from_file_location("_wp7_g02_checks", g02_dir / "tests" / "gates" / "checks.py")

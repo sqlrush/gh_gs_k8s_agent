@@ -55,6 +55,7 @@ if [ "${AGENT_ROLE:-}" = "inspect" ]; then
   fi
   export INSPECT_HOME=${INSPECT_HOME:-/var/lib/gsdb}
   export INSPECT_WORK=${INSPECT_WORK:-$INSPECT_HOME/inspect}       # 巡检编排的工作目录:<会话 ID>/ 下 trigger.json、ledger/、status.json
+  export GSDB_KB_DIR=$NAS_KB
   export INSPECT_NAS=${INSPECT_NAS:-/nas/inspect}
   export XDG_DATA_HOME=$INSPECT_HOME/xdg-data XDG_STATE_HOME=$INSPECT_HOME/xdg-state
   export XDG_CONFIG_HOME=/data/config XDG_CACHE_HOME=/data/cache
@@ -67,7 +68,7 @@ if [ "${AGENT_ROLE:-}" = "inspect" ]; then
   cp -R /opt/agent/config/opencode/. /data/config/opencode/
   cp -R /opt/agent/cache/opencode/. /data/cache/opencode/
   chmod 700 "$GSDB_HOME"
-  env | grep -E '^(XDG_[A-Z_]+|GSDB_HOME|OPENCODE_CONFIG|HOME|INSPECT_(HOME|WORK|NAS))=' | sed 's/^/export /' > /data/env.sh
+  env | grep -E '^(XDG_[A-Z_]+|GSDB_HOME|GSDB_KB_DIR|OPENCODE_CONFIG|HOME|INSPECT_(HOME|WORK|NAS))=' | sed 's/^/export /' > /data/env.sh
   $PODCTL render-opencode-config --out "$OPENCODE_CONFIG"
   $PODCTL render-gdaa-config --out "$GSDB_HOME/config.yaml"
   export BASH_ENV=/opt/agent/readonly-env.sh

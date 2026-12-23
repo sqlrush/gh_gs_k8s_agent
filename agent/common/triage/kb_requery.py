@@ -112,6 +112,8 @@ def record_hook(kb_dir, *, entry: str = "", ledger_path: str = "", session_handl
             steps = steps + proc_command_lines(fresh, ledger.items, entry=entry, ledger_path=ledger_path,
                                                session_handle=session_handle,
                                                available=available() if available else ())
+        if entry and available and any(nextrec.record_source(it) == "record:gaussdb-topsql" for it in added):
+            steps += nextrec.call_lines(added, ledger.items, entry, session_handle, ledger_path, available())
         if entry and nextrec.narrow_pairs(added):      # 参数变化的区间没缩成(v1.7.3 rc10):给接着缩的命令
             steps = steps + nextrec.narrow_lines(added, entry, session_handle, ledger_path,
                                                  available() if available else ())

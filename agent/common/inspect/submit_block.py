@@ -34,7 +34,7 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import (factlog, health_grade, health_round, issue_aids, load_attribution, param_attribution, probe_plan,
-               severity, worsening)
+               readings, severity, worsening)
 from .slots import INSPECT_CATEGORY
 
 SUBMIT_TITLE = ("提交块（已按台账实测预填并在本地过了证据门；照抄执行即提交，可按实测改写措辞，"
@@ -135,10 +135,15 @@ def _buckets(ledger: Any, issues: Sequence[Dict[str, Any]]) -> List[str]:
     return [g.bucket for g in grades]
 
 
+def _with_case(ledger, judgment):
+    adoption = readings.slot_case(ledger)
+    return dict(judgment, kb_adoption=adoption) if adoption else judgment
+
+
 def _first_ok(ledger: Any, variants: Sequence[Dict[str, Any]], note: str) -> Optional[Dict[str, Any]]:
     extra = {"data_interpretation": note} if note else {}
     return next((v for v in variants
-                 if _gate_ok(ledger, {"status": "issues_found", "health_issues": [v], **extra})), None)
+                 if _gate_ok(ledger, _with_case(ledger, {"status": "issues_found", "health_issues": [v], **extra}))), None)
 
 
 def health_judgment(ledger: Any) -> Optional[Dict[str, Any]]:
@@ -162,6 +167,7 @@ def health_judgment(ledger: Any) -> Optional[Dict[str, Any]]:
     judgment = {"status": "issues_found", "health_issues": kept}
     if notes:
         judgment["data_interpretation"] = "；".join(dict.fromkeys(notes))
+    judgment = _with_case(ledger, judgment)
     return judgment if kept and _gate_ok(ledger, judgment) else None
 
 
@@ -256,7 +262,7 @@ def observed_healthy(ledger: Any, issues: Mapping[str, Any]) -> Optional[Dict[st
         item = by_id[row["evidence_ids"][0]]
         note = _FINDING_NOTE.search(str(item.summary or ""))
         obs.append({"metric": str(item.metric), "value": str(item.value), "note": note.group(1) if note else ""})
-    judgment = {"status": "healthy", "observations": obs}
+    judgment = _with_case(ledger, {"status": "healthy", "observations": obs})
     return judgment if _gate_ok(ledger, judgment) else None
 
 
@@ -351,8 +357,9 @@ def block(ledger: Any, state: Mapping[str, Any], script_path: str, collect_ok: O
     if verdict in NO_WINDOW_ALERT and not health_round.covered(ledger):
         ok = _collect_ok(state) if collect_ok is None else collect_ok
         return _need_health_block(ledger, script_path, handle, ledger_path, ok)
-    if verdict in NO_WINDOW_ALERT and not _spiked(state) and _gate_ok(ledger, {"status": "healthy"}):
-        return _block({"status": "healthy"}, script_path, handle, ledger_path,
+    calm = _with_case(ledger, {"status": "healthy"})
+    if verdict in NO_WINDOW_ALERT and not _spiked(state) and _gate_ok(ledger, calm):
+        return _block(calm, script_path, handle, ledger_path,
                       "没有告警，体检也没有需处理的发现；有要报的问题就改成 issues_found")
     return _ledger_block(ledger, script_path, handle, ledger_path)
 

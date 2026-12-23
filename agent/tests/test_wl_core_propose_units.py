@@ -405,3 +405,47 @@ def test_import_hint_when_registered_entry_not_on_instance():
 def dataclasses_replace(obj, **kw):
     import dataclasses
     return dataclasses.replace(obj, **kw)
+
+
+def test_proposal_identity_respects_routing_and_parameter_contract():
+    first = propose.submit(_inp(exec_db="postgres"), S)
+    scoped = propose.submit(_inp(exec_db="business"), S, target_db="coredb")
+    assert first["proposal_id"] != scoped["proposal_id"]
+    other = propose.submit(_inp(params=(ProposedParam("role", "Integer", "账号编号", "1"),)), S)
+    assert other["proposal_id"] not in {first["proposal_id"], scoped["proposal_id"]}
+    reused = propose.submit(_inp(exec_db="business"), S, target_db="second_db")
+    assert reused["proposal_id"] == scoped["proposal_id"]
+
+
+def test_legacy_proposal_only_reused_for_matching_contract():
+    from common.wl import sqlparse
+    item = propose.submit(_inp(), S)
+    path = pathlib.Path(item["ledger_file"])
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["fingerprint"] = sqlparse.fingerprint(SQL)
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    assert propose.submit(_inp(), S)["status"] == "duplicate"
+    assert propose.submit(_inp(exec_db="business"), S)["status"] == "new"
+
+
+@pytest.mark.parametrize("function", ["pg_indexes_size", "pg_catalog.pg_relation_size",
+                                      "pg_table_size", "pg_total_relation_size"])
+def test_table_size_function_without_from_uses_business_scope(function):
+    from common.wl import sqlparse
+
+    draft = "SELECT %s('billing.entries'::regclass) AS used_bytes" % function
+    assert propose.infer_exec_db(sqlparse.parse(draft)) == "business"
+    assert propose.infer_exec_db(sqlparse.parse("SELECT 'pg_indexes_size' AS hint")) == "postgres"
+    assert propose.infer_exec_db(sqlparse.parse("SELECT pg_relation_size(x) FROM gs_asp")) == "postgres"
+    assert propose.infer_exec_db(sqlparse.parse("SELECT pg_database_size('postgres')")) == "postgres"
+
+
+def test_size_proposal_reuses_business_scope_but_respects_explicit_postgres():
+    inp = _inp("SELECT pg_indexes_size('billing.entries'::regclass) AS used_bytes", params=(),
+               purpose="核查业务表全部索引占用的字节数", gap="现有读数只覆盖总容量，缺少独立索引容量",
+               decides="used_bytes 大于容量复核线时列为待复核，否则排除索引容量超限")
+    auto = propose.submit(inp, S, target_db="orders")
+    explicit = propose.submit(dataclasses_replace(inp, exec_db="business"), S, target_db="orders")
+    system = propose.submit(dataclasses_replace(inp, exec_db="postgres"), S, target_db="orders")
+    assert auto["exec_db"] == "business"
+    assert explicit["proposal_id"] == auto["proposal_id"] != system["proposal_id"]

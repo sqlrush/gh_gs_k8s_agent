@@ -895,3 +895,15 @@ def test_kb_health_is_404_when_neither_exists_and_personal_only_without_kb_dir(t
         assert json.loads(_get(bare.server_address[1], "/kb/health.json")[2]) == {"at": 1}, "没给 kb_dir 时照旧原样给文件"
     finally:
         srv.shutdown(); bare.shutdown()
+
+
+def test_report_server_starts_without_hostname_lookup(tmp_path, monkeypatch):
+    import socket
+
+    def no_dns(*args):
+        pytest.fail("报告端口启动不能等待主机名解析")
+
+    monkeypatch.setattr(socket, "getfqdn", no_dns)
+    with podctl.make_reports_server(tmp_path, 0) as server:
+        assert server.server_name == "0.0.0.0"
+        assert server.server_port == server.server_address[1] > 0

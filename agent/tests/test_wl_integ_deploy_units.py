@@ -188,3 +188,29 @@ def test_a_record_relay_with_a_local_sql_input_block_passes(tmp_path):
     assert "--local-sql-stdin" in out and out.endswith("<<'SQL'\nSELECT datname, count(*) AS n FROM t GROUP BY datname\nSQL")
     assert toolscope.Scope(dict(WORKSPACE=str(tmp_path), GSDB_HOME=str(tmp_path / "gdaa")), str(tmp_path)).shell(
         cmd, classify=True).startswith("diagnose-record")
+
+
+@pytest.mark.parametrize("mode", ["run", "full"])
+def test_inspect_must_record_through_inspect_entry(tmp_path, mode):
+    env = {"AGENT_ROLE": "inspect", "GSDB_WL_INSPECT": mode, "GSDB_WL_MODE": "off"}
+    scope = _scope(env, tmp_path)
+    assert podctl.wl_skill_enabled(env)
+    assert "whitelist.py" in scope.shell(WL % (toolscope.IMAGE_SKILLS, "search"))
+    direct = WL % (toolscope.IMAGE_SKILLS, "run")
+    runtime = RECORD % (toolscope.IMAGE_SKILLS, tmp_path / "gdaa" / "evidence" / "k" / "L.json")
+    for command in (direct, runtime):
+        with pytest.raises(toolscope.ScopeError, match="inspect.py record"):
+            scope.shell(command)
+    assert "inspect.py" in scope.shell(runtime.replace("diagnose", "inspect"))
+
+
+def test_inspect_mount_and_harbor_switches_are_real():
+    config = (_ROOT / "k8s/base/inspect.yaml").read_text()
+    assert "mountPath: /nas/kb, subPath: kb, readOnly: true" in config
+    assert config.count("mountPath: /nas/kb") == 1
+    entry = (_ROOT / "docker/entrypoint.sh").read_text().split("export INSPECT_HOME=")[1].split("opencode serve")[0]
+    assert "export GSDB_KB_DIR=$NAS_KB" in entry
+    compose = yaml.safe_load((_ROOT / "eval/harbor/env/compose/services.yaml").read_text())
+    env = compose["services"]["main-inspect"]["environment"]
+    assert env["GSDB_WL_INSPECT"] == "${GSDB_WL_INSPECT:-off}"
+    assert env["GSDB_WL_BUDGET"] == "${GSDB_WL_BUDGET:-3,4,2}"

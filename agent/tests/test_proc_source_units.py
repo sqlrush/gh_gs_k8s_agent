@@ -358,3 +358,15 @@ def test_skills_output_unchanged_when_pg_proc_answers(skill, mod, report):
            "args": "", "package": ""}]
     md = getattr(m, report)(m.proc_collect(R(pg=pg), "gmag.p"))
     assert "- Source:" not in md and "## Package Declarations" not in md
+
+
+def test_missing_proc_def_uses_known_source_without_claiming_absence():
+    from common.grmp import stale
+    from types import SimpleNamespace
+    r = Runner(adm=_adm("gmag", "proc_daily", "procedure", PROC, newline=False))
+    r.client = SimpleNamespace(registered=lambda name: name.endswith(".source_adm"))
+    res = _resolve(stale.Guard(r), "gmag.proc_daily")
+    assert res.origin == "adm_source" and "未登记" in res.note and "查不到" not in res.note
+    r.adm = []
+    with pytest.raises(stale.StaleScriptError):
+        _resolve(stale.Guard(r), "gmag.proc_daily")

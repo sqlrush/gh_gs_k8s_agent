@@ -625,3 +625,24 @@ def test_a_short_reply_after_the_final_body_does_not_replace_it(rig):
     fake.messages[sid].append(_a(sid, "msg_x", "以上。", at=99))
     assert assemble.reply_of(fake.messages[sid], False).text == text
     assert assemble.reply_of([fake.messages[sid][0], fake.messages[sid][-1]], False).text == "以上。"   # 没有收尾正文时照旧
+
+
+def test_length_with_status_never_publishes_truncated_text(rig):
+    info, _ = finished(rig, body="中途截断的巡检结论")
+    sid = info["id"]
+    messages = rig["fake"].messages[sid]
+    messages[-1]["info"]["finish"] = "length"
+    assert assemble.reply_of(messages, True).state == assemble.RUNNING
+    assert assemble.reply_of(messages, False).state == assemble.ERROR
+    res = rig["arc"].archive(sid, "idle")
+    assert res["ok"] and res["fallback"]
+    assert "中途截断" not in (rig["s"].nas / res["folder"] / "report.md").read_text()
+
+
+def test_resumed_body_beats_incomplete_status_line(rig):
+    info, _ = finished(rig)
+    sid = info["id"]
+    messages = rig["fake"].messages[sid]
+    messages[-1]["info"]["finish"] = "length"
+    messages.append(_a(sid, "msg_resumed", "续写后完整的正文。"))
+    assert assemble.reply_of(messages, False).text == "续写后完整的正文。"

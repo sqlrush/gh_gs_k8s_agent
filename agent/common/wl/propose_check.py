@@ -196,10 +196,16 @@ def _bounded(parsed: sqlparse.Parsed) -> Optional[str]:
     return "输出要有界：加 LIMIT {{limit}}（上限 %d）、改成整体聚合，或只读小视图" % LIMIT_MAX
 
 
+# 单行查询通过 regclass 或对象号取表、索引容量时可以没有 FROM，函数仍只看当前数据库。
+_RELATION_SIZE = {"pg_relation_size", "pg_table_size", "pg_indexes_size", "pg_total_relation_size"}
+
+
 def infer_exec_db(parsed: sqlparse.Parsed) -> str:
     srcs = [canon(s) for s in parsed.sources]
     if any(_POSTGRES_ONLY.search(s) for s in srcs):
         return "postgres"
+    if not srcs and any(f.removeprefix("pg_catalog.") in _RELATION_SIZE for f in parsed.functions):
+        return "business"
     return "business" if any(_BUSINESS_HINT.match(s) for s in srcs) else "postgres"
 
 

@@ -364,3 +364,54 @@ def test_start_records_a_memory_analysis_it_could_not_run(env, monkeypatch):
     code, text = flow.start('{"instance": "10.0.0.1", "text": "交易有点卡"}', _rt(env))
     assert code == 0 and "memanalyze" in workdir.load_state(_work(env))["unchecked"]
     assert "内存分析：时间不够" in text
+
+
+def test_inconclusive_missing_measurement_is_preserved_on_finish(env):
+    flow.start('{"instance":"10.0.0.1"}', _rt(env))
+    note = "trade.t_order 索引合计占用"
+    _conclude(env, {"status": "inconclusive", "inconclusive": {
+        "confirmed_so_far": "表容量可用", "missing_evidence": note, "next_step": "等待授权"}})
+    for _ in range(2):
+        code, text = closing.finish(_work(env))
+        assert code == 0
+        status = _consistent(_work(env), text)
+        assert (status.status, status.top_severity) == ("issues", "P2")
+        assert status.unchecked.count(note) == 1
+        assert workdir.load_state(_work(env))["unchecked"] == list(status.unchecked)
+
+
+@pytest.mark.parametrize("path", ["finish", "timeout", "timeout_after_render"])
+def test_inspection_records_pending_request_even_on_timeout(env, path):
+    from common.evidence import wl_proposals
+
+    flow.start('{"instance":"10.0.0.1"}', _rt(env))
+    work = _work(env)
+    state = workdir.load_state(work)
+    pid = "P-20261223-a1b2c3"
+    for tag in ("new", "duplicate"):
+        wl_proposals.attach(state["ledger"], {"proposal_id": pid, "status": tag, "sql": "SELECT 42",
+                                              "gap": "索引合计占用"})
+    if path != "timeout":
+        _conclude(env, {"status": "healthy"})
+    code, text = (closing.finish if path == "finish" else fallback.run)(work)
+    assert code == 0
+    value = _consistent(work, text)
+    assert value.status != "healthy"
+    assert sum(pid in v for v in value.unchecked) == 1
+    assert workdir.load_state(work)["unchecked"] == list(value.unchecked)
+    assert pid in text and "SELECT 42" not in str(value.unchecked)
+    copy = work / "ledger" / pathlib.Path(state["ledger"]).name
+    assert pid in copy.read_text()
+
+
+@pytest.mark.parametrize("fallback_mode", [False, True])
+def test_potential_cause_preserves_its_unverified_evidence(env, fallback_mode):
+    flow.start('{"instance":"10.0.0.1"}', _rt(env))
+    note = "缺少同一时段的业务库读数"
+    _conclude(env, {"status": "potential", "root_causes": [
+        {"id": "RC1", "evidence_ids": ["E1"], "missing": note}]})
+    code, text = (fallback.run if fallback_mode else closing.finish)(_work(env))
+    assert code == 0
+    status = _consistent(_work(env), text)
+    assert status.unchecked.count(note) == 1
+    assert list(status.unchecked) == workdir.load_state(_work(env))["unchecked"]

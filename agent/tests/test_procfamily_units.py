@@ -189,3 +189,19 @@ def test_non_empty_result_does_not_read_settings():
     r = R(target_db="appdb", routes=True)
     rows, note = topproc.top_procs(r, "time", 10)
     assert len(rows) == 1 and note == "" and r.calls == ["topproc.top_procs"]
+
+
+def test_topproc_backup_keeps_scope_and_reranks_calls(tmp_path, monkeypatch):
+    from common.grmp.client import GrmpClient
+    monkeypatch.setenv("GSDB_HOME", str(tmp_path))
+    monkeypatch.setenv("GSDB_WL_MAX_ROWS", "2")
+    r = _Runner(target_db="biz")
+    r.client = GrmpClient(base_url="http://x", token="t", data_ip="demo", path_prefix="/p", target_db="biz")
+    r.client._apply_operations([{"id": "22", "cmd_name": "adhoc.user_functions", "cmd_type": "SQL",
+                                 "param": [{"param_name": "dbName"}, {"param_name": "limit"}]}])
+    row = dict(schemaname="app", funcname="slow", calls="2", total_time="30.2", self_time="3")
+    monkeypatch.setattr(r.client, "invoke_id", lambda *args: [row, dict(row, funcname="busy", calls="17", total_time="10")])
+    rows, note = topproc.top_procs(r, "calls", 1)
+    assert len(rows) == 1 and rows[0].name == "busy" and rows[0].calls == 17
+    md = topproc.proc_table("calls", rows, note)
+    assert "adhoc.user_functions" in md and "截断" in md and "全库" in md

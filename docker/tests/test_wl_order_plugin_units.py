@@ -123,3 +123,59 @@ def test_tool_scope_refuses_whitelist_before_any_diagnosis_skill(tmp_path):
     seq = json.loads(result.stdout.strip().splitlines()[-1])
     assert seq[0].startswith("工具权限拒绝：白名单取数要在诊断技能之后")
     assert seq[1:] == ["ok", "ok"]
+
+
+def test_inspect_whitelist_only_after_current_start():
+    program = r"""
+import assert from "node:assert/strict"
+const {WlOrder}=await import(process.argv[2])
+const w = new WlOrder({AGENT_ROLE:"inspect",GSDB_WL_INSPECT:"run"})
+const cmd="python3 /opt/gaussdb-inspect/scripts/inspect.py "
+const query="python3 /opt/gaussdb-whitelist/scripts/whitelist.py search --need x"
+const input={sessionID:"s", callID:"1"}
+const ask=()=>w.before(input, {command:query})
+const run=(sub,exit)=>{w.before(input,{command:cmd+sub});w.after(input,{metadata:{exit},output:"done"})}
+run("check",0)
+assert.throws(ask,/start/u)
+run("start",1)
+assert.throws(ask,/start/u)
+run("start",0)
+ask()
+assert.throws(()=>w.before({sessionID:"other",callID:"2"},{command:query}), /start/u)
+run("start",1)
+assert.throws(ask,/start/u)
+run("start",0)
+w.deleted("s")
+assert.throws(ask,/start/u)
+"""
+    result = subprocess.run(["node", "--input-type=module", "-", ORDER.as_uri()], input=program,
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+
+
+def test_repeated_search_and_unsolicited_tuning_stay_within_original_question():
+    code = r"""
+import assert from "node:assert/strict"
+const {WlOrder, scopeTuning} = await import(process.argv[2])
+const o = new WlOrder({})
+const command = "python3 /p/gaussdb-whitelist/scripts/whitelist.py search --session s --need x --sql-stdin <<'SQL'\nSELECT pid FROM pg_stat_activity\nSQL"
+const i = {sessionID:"one",callID:"c"}
+o.done.add("one")
+o.before(i,{command},false,"q1")
+o.after(i,{metadata:{exit:0},output:"## 白名单检索：x\n**下一步**：show --id 17"})
+assert.throws(()=>o.before(i,{command},false,"q1"),/重复检索/)
+o.before(i,{command:command.replace("pid","query")},false,"q1")
+o.after(i,{metadata:{exit:1}})
+o.before(i,{command},false,"q2")
+const parts = [{type:"text",text:"昨天数据库里有长事务吗？"}]
+for (const tool of ["gaussdb-sqltune","gaussdb-proctune"]) {
+  assert.throws(()=>scopeTuning(parts,tool),/调优/)
+  assert.doesNotThrow(()=>scopeTuning([{type:"text",text:"查昨天的长事务，分析原因并优化 SQL"}],tool))
+  assert.doesNotThrow(()=>scopeTuning([{type:"text",text:"对 SQL 做调优"}],tool))
+}
+assert.doesNotThrow(()=>scopeTuning(parts,"gaussdb-diagnose"))
+const {cleanAnswer} = await import(new URL("answer-tone.js",process.argv[2]))
+const t = '<font color="#216fdb">有 23 行</font>，见 `<font color="red">示例</font>`'
+assert.equal(cleanAnswer(t).text,'有 23 行，见 `<font color="red">示例</font>`')
+"""
+    subprocess.run(["node", "--input-type=module", "-", ORDER.as_uri()], input=code, text=True, check=True)

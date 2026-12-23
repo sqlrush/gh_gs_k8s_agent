@@ -237,3 +237,12 @@ def test_in_a_window_ledger_seeds_must_fall_inside_the_window():
             _warn("Connections", "活跃会话数", "app-in", "2031-04-02 09:20:00")]
     rec = skillrec.record(_ledger(window=window), cmd, {}, _convert(rows))
     assert [it.objects for it in rec.seeds] == [("app-in",)]
+
+
+def test_inflight_inspect_query_may_return_after_evidence_cutoff():
+    # 第 250 秒发起的白名单请求可以在第 256 秒返回。第 255 秒起绝不新发。
+    assert skillrec.timeout_for(5, inspect_limit=300) == 15
+    assert skillrec.timeout_for(0, inspect_limit=300) == 0
+    assert skillrec.timeout_for(-1, inspect_limit=300) == 0
+    assert 0 < skillrec.timeout_for(1, inspect_limit=60) < 10
+    assert skillrec.timeout_for(5) == 0

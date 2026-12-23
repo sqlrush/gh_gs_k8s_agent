@@ -118,3 +118,55 @@ def test_config_defaults_on_and_rejects_a_typo():
     assert gwconfig.load(dict(base, GATEWAY_HIDE_COMPACTION_SUMMARY="0")).hide_compaction_summary is False
     with pytest.raises(gwconfig.ConfigError):
         gwconfig.load(dict(base, GATEWAY_HIDE_COMPACTION_SUMMARY="off"))
+
+
+def test_history_and_export_keep_only_real_dialogue_and_status(tmp_path):
+    """SDK 消息里即使压缩和排队交错，展示和下载也不混入机器指令或工具读数。"""
+    import shutil
+    import subprocess
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("需要 Node 执行网关脚本")
+    case = tmp_path / "history.cjs"
+    case.write_text("""
+const assert = require('node:assert/strict')
+const window = {}, document = {readyState: "loading", addEventListener(){}};
+""" + JS + r"""
+const h = window.GsdbHistory
+const message = (role,id,text,meta={},extra={}) => ({
+  info:{role,id,sessionID:"s", ...meta},parts:[{type:"text",text,...extra}]
+})
+const ask = (id, text, extra) => message("user",id,text,{},extra)
+const say = (id, parentID, text, finish, error) => message("assistant",id,text,{parentID,finish,error})
+const raw = [
+  ask("q","昨天有长事务吗"), say("r","q","内部进度","tool-calls"),
+  message("user","c","隐藏",{},{type:"compaction"}),
+  message("assistant","s","内部摘要",{summary:true,finish:"stop",parentID:"c"}),
+  ask("a","Continue if",{synthetic:true,metadata:{compaction_continue:true}}),
+  say("r2","a",'<font color="#ff0000">至少 300 秒</font>，未确认结束。',"stop"),
+  ask("q2","Continue if"),ask("q3","下一问"),
+  say("r3","q2","中途输出",undefined,{name:"MessageAbortedError",data:{message:"私有细节"}}),
+  say("r4","q3","截断","length"),ask("q4","第四问"),
+  say("r5","q4","工具进度","tool-calls"),ask("q5","第五问"),
+  say("r6","q5","核对完成","stop"),
+  message("user","last","已压缩",{},{type:"compaction"})
+]
+raw[4].parts.push({type:"text",text:"机器补充",metadata:{compaction_continue:true}})
+raw[5].parts.push({type:"reasoning",text:"推理"},{type:"tool",text:"密钥"},{type:"text",text:"忽略",ignored:true})
+const before = JSON.stringify(raw)
+const turns = h.turns(raw), text=h.text(raw)
+assert.deepEqual(turns.map(t=>t.status),["已完成","已中止","未完成","未完成","已完成"])
+assert.equal(turns[0].answer,"至少 300 秒，未确认结束。")
+assert.equal(turns[1].question,"Continue if")
+assert.equal(text.split("Continue if").length,2)
+assert.ok(text.includes("已中止") && text.includes("未完成") && text.trim().endsWith("核对完成"))
+assert.doesNotMatch(text,/机器补充|私有细节|内部|工具进度|推理|密钥|忽略|font|截断|中途输出/)
+assert.equal(JSON.stringify(raw),before)
+assert.throws(()=>h.text([...raw, {info:{role:"user",sessionID:"foreign"},parts:[]}]))
+assert.equal(h.turns([ask("z","新问题")])[0].status,"未完成")
+assert.equal(h.turns([ask("q","示例"),say("r","q",'`<font color="red">示例</font>`',"stop")])[0].answer,
+             '`<font color="red">示例</font>`')
+""", encoding="utf-8")
+    subprocess.run([node, str(case)], check=True, capture_output=True)

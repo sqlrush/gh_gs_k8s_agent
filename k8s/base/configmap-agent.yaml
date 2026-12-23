@@ -43,7 +43,7 @@ data:
   #   GSDB_WL_PROPOSAL_DISPLAY:answer = 申请的 SQL 写进回答;ledger = 回答只写编号与用途,SQL 只进申请清单
   #   GSDB_WL_PROPOSAL_DML:answer = 登记语句写进回答;ledger = 只进申请清单,由运维用 whitelist.py proposals --export dml 导出
   #   GSDB_WL_DOUBTFUL:只读判定「有疑问」的条目(如调用了不认识的函数)deny = 不执行 / allow = 执行
-  #   GSDB_WL_INSPECT:巡检环境 off = 不启用(默认)/ propose = 只允许提交申请与自检,不在巡检中执行白名单取数
+  #   GSDB_WL_INSPECT:巡检独立开关 off 默认关闭 / propose 仅申请 / run 只读补查 / full 补查和申请。所有模式都不允许导出
   GSDB_WL_MODE: full
   GSDB_WL_BUDGET: "3,4,2"
   GSDB_WL_MAX_ROWS: "2000"

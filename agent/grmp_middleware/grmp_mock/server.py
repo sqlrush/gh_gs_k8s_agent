@@ -162,16 +162,17 @@ class App:
                 return 200, envelope.error(
                     "签名校验失败：%s（本实现约定：现场环境此场景的响应形态未知）" % reason)
 
+        started_ms = time.time_ns() // 1_000_000
         if route == self.invoke_path:
             status, payload = self._invoke_operation(body)
-            self._log_access("invoke", body, status, payload)
+            self._log_access("invoke", body, status, payload, started_ms)
             return status, payload
 
         status, payload = self._list_operations(body)
-        self._log_access("list", body, status, payload)
+        self._log_access("list", body, status, payload, started_ms)
         return status, payload
 
-    def _log_access(self, op: str, body: bytes, status: int, payload: Dict[str, Any]) -> None:
+    def _log_access(self, op: str, body: bytes, status: int, payload: Dict[str, Any], started_ms: int) -> None:
         if self._access_log is None:
             return
         name, kind, entry = None, None, None
@@ -185,8 +186,11 @@ class App:
             name = record.script_name if record is not None else None
             kind = alog.KIND_API if record is not None and is_api_record(record) else None
         try:
-            self._access_log.record(alog.entry_for(op, body, status, payload, name, with_params=self._log_params,
-                                                   kind=kind, wl_entry=entry))
+            row = alog.entry_for(op, body, status, payload, name, with_params=self._log_params,
+                                 kind=kind, wl_entry=entry)
+            if self._log_params:
+                row.update(started_ms=started_ms, finished_ms=time.time_ns() // 1_000_000)
+            self._access_log.record(row)
         except OSError as exc:  # 日志写不进去不能拖垮调用本身,但要说出来
             print("[GRMP] 访问日志写入失败:%s" % exc, file=sys.stderr, flush=True)
 

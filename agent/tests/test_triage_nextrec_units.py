@@ -133,3 +133,60 @@ def test_record_commands_are_kept_or_dropped_as_whole_lines(tmp_path, monkeypatc
         assert all(line in full for line in shown), shown                       # 没有半截命令
         if first_kept:
             assert shown and shown[0] == nextrec.command(sugs[0], "python3 " + script, ledger, "h")
+
+
+def test_record_suggestion_keeps_user_transaction_threshold():
+    plan = nextrec.suggestions("昨天一整天是否有持续至少 10 分钟的事务？", WINDOW, ALL)
+    args = next(s.skill_argv for s in plan if s.skill == nextrec.HEALTH)
+    assert args[args.index("--xact-seconds") + 1] == "600"
+    assert "--xact-seconds" not in str(nextrec.suggestions("最近 10 分钟数据库变慢", WINDOW, ALL))
+
+
+def test_disparate_calls_need_a_plan_not_an_assumed_function_call():
+    from types import SimpleNamespace as Item
+    items = [Item(source="record:gaussdb-topsql", objects=[sid], metric=key, value=value, confirmed=True)
+             for sid, cpu, calls in (("42", 98, 200), ("55", 35, 5000))
+             for key, value in (("cpu_sec", cpu), ("calls", calls))]
+    args = ("diagnose.py", "s", "/ledger", ["gaussdb-sqltune"])
+    lines = nextrec.call_lines(items, items, *args)
+    assert "不能" in lines[0] and lines[-1].endswith("-- gaussdb-sqltune 42")
+    assert not nextrec.call_lines(items, items, *args[:-1], [])
+    assert not nextrec.call_lines(items, items + [Item(source="record:gaussdb-sqltune", objects=["42"])], *args)
+    items[-1].value = 210
+    assert not nextrec.call_lines(items, items, *args)
+
+
+def test_plan_hint_reaches_the_actual_span_record_hook(tmp_path):
+    from types import SimpleNamespace
+    from common.evidence import skillrec
+    from common.skillrecord import topsql
+    from common.triage import kb_requery
+
+    raw = topsql.convert(dict(mode="span", by="time", window=dict(begin_ts="2026-04-04 09:00:00",
+                                                                 end_ts="2026-04-04 09:30:00"),
+                              rows=[dict(sql_id="42", calls=200, cpu_sec=100),
+                                    dict(sql_id="55", calls=5000, cpu_sec=31)]))
+    items = [skillrec._item(row, "gaussdb-topsql") for row in raw]
+    assert items[0].source == "record:gaussdb-topsql span --by time"
+    ledger = SimpleNamespace(items=items)
+    hook = kb_requery.record_hook(tmp_path / "no-kb", entry="diagnose.py", ledger_path="/ledger",
+                                  session_handle="session", available=nextrec.available_skills)
+    _, lines = hook(ledger, items)
+    assert any(line.endswith("-- gaussdb-sqltune 42") for line in lines)
+
+
+def test_nested_query_name_is_extracted_before_text_truncation_without_exposing_arguments():
+    from common.evidence import skillrec
+    from common.skillrecord import topsql
+    query = "SELECT k FROM org.bill WHERE note='fake.bad(42)' /* nope.hi( */ AND code=org.pick($1, 'secret')"
+    raw = topsql.convert(dict(mode="span", by="time", window=dict(begin_ts="2026-04-04 09:00:00",
+                                                                 end_ts="2026-04-04 09:30:00"),
+                              rows=[dict(sql_id="42", calls=200, cpu_sec=100, query=query),
+                                    dict(sql_id="55", calls=5000, cpu_sec=31, query="select filler()")]))
+    items = [skillrec._item(row, "gaussdb-topsql") for row in raw]
+    args = ("diagnose.py", "session", "/ledger")
+    lines = nextrec.call_lines(items, items, *args, nextrec.available_skills())
+    assert any(line.endswith("-- gaussdb-procinfo org.pick") for line in lines)
+    assert not any("secret" in line or "fake." in line or "nope." in line for line in lines)
+    assert not any("gaussdb-procinfo" in line for line in
+                   nextrec.call_lines(items, items, *args, ["gaussdb-sqltune"]))

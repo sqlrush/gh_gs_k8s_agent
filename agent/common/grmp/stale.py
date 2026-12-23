@@ -210,11 +210,15 @@ def fix(findings: Iterable[Finding]) -> str:
             "不用按顺序导各份增量" % (deltas.ALIGN, second))
 
 
-def section(findings: Sequence[Finding], rerun: str = "健康检查") -> str:
+def section(findings: Sequence[Finding], rerun: str = "健康检查", *, outcomes=None) -> str:
     """报告开头的一节;没有发现返回空串。管控 API 的条目不进这一节(未开通不是没对齐)。"""
     findings = sql_only(findings)
     if not findings:
         return ""
+    if outcomes is not None:
+        lines = "\n".join("- %s。%s" % (describe(f), outcomes.get(f.script, "该项未核实。")) for f in findings)
+        return ("%s\n\n脚本登记问题及最终取数情况\n\n%s\n\n%s。导完再跑一次%s。\n\n"
+                % (SECTION_TITLE, lines, fix(findings), rerun))
     lines = "\n".join("- " + describe(f) for f in findings)
     return ("%s\n\n这些脚本取不到可用的数,对应的部分这次查不了(见「无法查询的部分」):\n\n%s\n\n%s。导完再跑一次%s。\n\n"
             % (SECTION_TITLE, lines, fix(findings), rerun))
@@ -305,7 +309,11 @@ class Guard:
     def run(self, script: str, values=None):
         if not self._registered(script):
             raise StaleScriptError(self._note(missing_finding(script)))
-        rows = self._inner.run(script, values)
+        try:
+            rows = self._inner.run(script, values)
+        except StaleScriptError as exc:
+            self._note(exc.finding)
+            raise
         cols = java_columns(rows)
         if cols:
             raise StaleScriptError(self._note(stale_finding(script, rows, cols)))
@@ -321,9 +329,58 @@ class Guard:
 
 # ---------------------------------------------------------------- 子技能接入(vacuum / waitevent / lockwait,v1.5.9)
 
-def prepend(markdown: str, found: Sequence[Finding], rerun: str = "这项分析") -> str:
+class PartialGuard(Guard):
+    """只有调用方明确可省略的章节允许缺登记。查询失败仍保留原错误。"""
+
+    def __init__(self, inner, optional: Iterable[str]):
+        super().__init__(inner)
+        self.optional = frozenset(optional)
+        self.omitted: set = set()
+
+    def run(self, script: str, values=None):
+        try:
+            return super().run(script, values)
+        except StaleScriptError as exc:
+            if script not in self.optional or exc.finding.script != script:
+                raise
+            self._note(exc.finding)
+            self.omitted.add(script)
+            return []
+
+    def annotate(self, text: str, fmt: str) -> str:
+        if not self.found:
+            return text
+        if fmt == "json":
+            return json_with(text, self.found)
+        return prepend(text, self.found) + "\n## 无法查询的部分\n\n" + _next_steps(self.found) + "\n"
+
+
+def _next_steps(findings: Sequence[Finding]) -> str:
+    from ..wl import settings
+    cfg = settings.load()
+    scripts = "、".join(f.script for f in findings)
+    note = "%s 未取得可用数据，对应项目无法判断。不能把空白解释为不存在。" % scripts
+    if cfg.allowed("search"):
+        note += "已有本轮取证时，可用 gaussdb-whitelist search 检索同库同口径的只读条目。"
+        if cfg.inspect:
+            note += "执行须通过 inspect.py record 入账。"
+    if cfg.allowed("propose"):
+        note += "确认未登记且需要新增时，可用 gaussdb-whitelist propose 提交申请。"
+    return note
+
+
+def unavailable(exc: StaleScriptError, fmt: str) -> str:
+    """主证据取不到时仍给出结构化原因和本角色可用的补查途径。"""
+    found = [exc.finding]
+    note = _next_steps(found)
+    if fmt == "json":
+        return json_with(json.dumps({"available": False, "reason": note}), found)
+    return prepend("# 证据不足\n\n## 无法查询的部分\n\n" + note + "\n", found)
+
+
+def prepend(markdown: str, found: Sequence[Finding], rerun: str = "这项分析", *, outcomes=None) -> str:
     """把「白名单没对齐」一节放在报告标题下面(各技能 markdown 第一段是 # 标题)。没有发现原样返回。"""
-    block = section(found, rerun)
+    block = section(found, rerun, outcomes=outcomes)
     if not block:
         return markdown
     head, sep, rest = markdown.partition("\n\n")

@@ -275,7 +275,13 @@ export const GsdbInspectTurn = async () => {
       if (input.tool === "skill" && args?.name === "gaussdb-diagnose") throw new Error(NO_DIAGNOSE)
       if (state.phase(s) === "closed") throw new Error(DEADLINE_PASSED)
       checkWrapUp(s, input.tool, args)
-      if (input.tool === "bash" || input.tool === "shell") checkCommand(state, s, args)
+      if (input.tool === "bash" || input.tool === "shell") {
+        checkCommand(state, s, args)
+        if (String(args.command || "").match(INSPECT_SCRIPT)?.[1] === "record") {
+          s.recordCalls ??= new Set()
+          s.recordCalls.add(input.callID)
+        }
+      }
     },
     "tool.execute.after": async (input, output) => {
       if (!mine(input.sessionID)) return
@@ -285,9 +291,26 @@ export const GsdbInspectTurn = async () => {
         s.wrapNoted = true
         output.output = output.output.replace(/\s+$/, "") + "\n\n" + wrapUpNote(state.work(s))
       }
+      const returned = s.recordCalls?.delete(input.callID)
+      const remaining = s.created + s.limit * 1000 * EVIDENCE_SHARE - Date.now()
+      // 补查刚返回时就给提交块。即使下一步模型调用跨过截止时刻，也能走原有复核流程。
+      if (returned && !s.wrapNoted && !s.prepared && remaining > 0 && remaining <= Math.min(30000, s.limit * 100)) {
+        const block = submitBlock(state.work(s))
+        if (block) {
+          s.prepared = true
+          output.output += "\n取证剩余约 " + Math.ceil(remaining / 1000) +
+            " 秒。保留超时和缺口，不重试，核对下列提交块后直接 render。\n" + block
+        }
+      }
       if (s.reminded || state.phase(s) === "open") return
       s.reminded = true
-      output.output = output.output.replace(/\s+$/, "") + "\n\n" + STOP_EVIDENCE
+      const work = state.work(s)
+      const pending = !s.wrapNoted && state.phase(s) === "cutoff" && work && !readStatus(work)
+      const block = pending && !output.output.includes("inspect.py render") && submitBlock(work)
+      const note = block
+        ? "已到时限的 85%，停止取证。保留失败与未核实项，立即用下列预填提交块按原流程 render，写简短正文。无需再跑 submit。\n\n" + block
+        : STOP_EVIDENCE
+      output.output = output.output.replace(/\s+$/, "") + "\n\n" + note
     },
     "experimental.text.complete": async (input, output) => {
       if (!mine(input.sessionID) || typeof output?.text !== "string") return

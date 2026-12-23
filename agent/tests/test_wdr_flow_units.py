@@ -324,3 +324,28 @@ def test_render_with_session_accepts_only_evidence_from_the_same_connection(monk
     monkeypatch.setattr(wdr.common.config, "resolved_name", lambda c: "other")
     rc, _, message = _run(command, stdin_text=judgment)
     assert rc == 1 and "不同连接" in message
+
+
+@pytest.mark.parametrize("value,expected", [("error", None), ("empty", None), ("?", None), ("off", False), ("on", True)])
+def test_snapshot_switch_unknown_survives_render(value, expected):
+    class Switch:
+        def run(self, name, params=None):
+            if name == "wdr.wdr_enabled":
+                if value == "error":
+                    raise access.QueryError("not registered")
+                return [] if value == "empty" else [{"enable_wdr_snapshot": value}]
+            return [{"b_start": "2026-03-01 10:00", "e_start": "2026-03-01 11:00", "dur": "60"}]
+
+    window = C.load_window(Switch(), model.Options(begin=11, end=12, node="dn"))
+    restored = Window.from_dict(window.to_dict())
+    assert restored.wdr_enabled is expected
+    expected_text = "未知" if expected is None else value
+    assert "enable_wdr_snapshot=" + expected_text in report._window(Evidence(window=restored))
+
+
+def test_snaps_empty_switch_is_not_off():
+    class Empty(_SwitchDown):
+        def run(self, name, params=None):
+            return [] if name == "wdr.wdr_enabled" else super().run(name, params)
+
+    assert "enable_wdr_snapshot=未知" in S.snaps(Empty(), 20)

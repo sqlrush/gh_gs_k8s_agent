@@ -89,10 +89,11 @@ def cmd_search(args: Any, settings: WlSettings) -> Result:
         raise Usage("--need 要写一句话说明要什么（1–%d 字）" % NEED_MAX)
     draft_sql = _text_arg(args.sql, args.sql_stdin, "SQL 草稿")
     conn, client = _context(True)
+    _inspect_grant(args, settings, conn)
     b = budget.load(_handle(), args.ledger, settings.budget, instance_key=_instance_key(conn))
     budget.check(b, "search")
+    b = budget.reserve(b, "search")  # 在获取清单前占用，避免并行请求超过预算
     catalog = _catalog(client, settings, refresh=args.refresh)
-    b = budget.reserve(b, "search")                 # 查次数与记一次一步完成(并发的几条命令不会都放过)
     res = match.search_full(catalog.entries, need, draft_sql, args.top)
     draft, cands, has_draft = res.draft, res.candidates, bool(draft_sql.strip())
     related = match.related_readers(catalog.entries, res.related, need) if res.by_symptom else ()
@@ -111,6 +112,20 @@ def cmd_search(args: Any, settings: WlSettings) -> Result:
            "next": match.proposed_note(cands) + match.next_step(cands, uncovered, has_draft, need, related),
            "propose_template": propose_template(template_sql, gap) if wanted else "",
            "propose_notes": template_notes(template_sql, gap) if wanted else []}
+    action = match.search_action(cands, need, wanted, settings, b.left())
+    if action:
+        out["action"] = action
+    # 仅在现有可执行条目无法同时提供外键与索引读数时建议联合查询，不代替用户提交。
+    if ("外键" in need and out["budget"].get("propose_left") and not any(
+            e.runnable and {"pg_constraint", "pg_index"} <= {match.canon(t) for t in e.parsed.sources}
+            for e in catalog.entries)):
+        from . import fk_probe
+        body = fk_probe.draft(need, settings)
+        if body:
+            out["action"] = ("单独的外键清单不能判断前导索引。先核对本次目标是否为被引用的父表。"
+                             "缺少联合读数且获准时，使用本次会话和台账执行一次 propose --json-stdin，"
+                             "输入以下通过本地结构检查的申请。尚未取数，不能断言缺索引。\n" + body)
+            out["propose_template"] = ""
     if any(clock.has_time_params(c.entry.user_params) for c in cands):
         out = {**out, "db_now": clock.db_now_info(conn)}
     if args.ledger and match.blocked_cover(cands) is not None:
@@ -196,8 +211,23 @@ def template_notes(draft_sql: str, gap: str = "") -> List[str]:
     return notes + ([UNCHECKED_NOTE % "、".join(unknown)] if unknown else [])
 
 
+def _inspect_grant(args: Any, settings: WlSettings, conn: Any, *, record: bool = False) -> None:
+    if not settings.inspect:
+        return
+    from . import inspect_scope
+    try:
+        args.ledger = inspect_scope.active(args.ledger, _handle(), _instance_key(conn))
+    except ValueError as exc:
+        raise Refused(str(exc)) from exc
+    if record and os.environ.get(inspect_scope.RECORD_ENV) != args.ledger:
+        raise Refused("请通过 inspect.py record 执行白名单取数，结果才能入账")
+
+
 def cmd_show(args: Any, settings: WlSettings) -> Result:
     conn, client = _context(True)
+    if settings.inspect:
+        _inspect_grant(args, settings, conn)
+        budget.reserve(budget.load(_handle(), args.ledger, settings.budget), "search")
     _catalog_, e = _entry(client, settings, args.id)
     cand = match.judge_entry(e, e.name, None, "")
     verdict = cand.verdict if cand.verdict in (match.USE_SKILL, match.NOT_RUNNABLE) else ""
@@ -237,6 +267,7 @@ def _plan(args: Any, settings: WlSettings, conn: Any, entry: cat.WlEntry) -> run
 
 def cmd_run(args: Any, settings: WlSettings) -> Result:
     conn, client = _context(True)
+    _inspect_grant(args, settings, conn, record=True)
     _c, entry = _entry(client, settings, args.id)
     if not entry.runnable:
         raise Refused("条目 #%s（%s）不予执行：%s" % (entry.id, entry.name, entry.reason))
@@ -256,15 +287,30 @@ def cmd_run(args: Any, settings: WlSettings) -> Result:
 def _fetch(args: Any, settings: WlSettings, client: Any, plan: runflow.RunPlan, conn: Any = None):
     """(行, 取数时刻, 说明)。同一条目同样参数 10 分钟内取过就复用(不发请求、不占执行次数),否则占一次执行再取。"""
     entry, who = plan.entry, _handle()
-    cached = None if args.fresh else runcache.load(who, entry.id, entry.name, plan.values)
+    cached = None if args.fresh or settings.inspect else runcache.load(who, entry.id, entry.name, plan.values)
     if cached is not None:
         rows, at = cached
         return rows, at, ["复用 %s 取回的结果（同一条目、同样参数，%d 分钟内取过），没有再发请求、不占执行次数；"
                           "要重新取加 --fresh" % (at, runcache.REUSE_SECONDS // 60)]
-    budget.reserve(budget.load(who, args.ledger, settings.budget, instance_key=_instance_key(conn)), "run")
-    rows = client.invoke_id(entry.id, plan.values)          # 已占一次:请求发出去了,失败也算
+    _inspect_grant(args, settings, conn, record=True)
+    allowance = budget.load(who, args.ledger, settings.budget, instance_key=_instance_key(conn))
+    if settings.inspect:
+        from ..inspect import readings, workdir
+        work = workdir.work_dir(workdir.work_root(), os.environ[workdir.ENV_SESSION_ID].strip())
+        try:
+            with readings.request(work, entry.id, plan.values) as receipt:
+                _inspect_grant(args, settings, conn, record=True)
+                budget.reserve(allowance, "run")
+                rows = client.invoke_id(entry.id, plan.values)
+                receipt["rows"] = len(rows)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
+    else:
+        budget.reserve(allowance, "run")
+        rows = client.invoke_id(entry.id, plan.values)
     at = clock.now(conn)[0]                                 # 取数时刻按库钟点(与其他技能的「数据库时间」一致)
-    runcache.save(who, entry.id, entry.name, plan.values, list(rows), at)
+    if not settings.inspect:
+        runcache.save(who, entry.id, entry.name, plan.values, list(rows), at)
     return rows, at, []
 
 
@@ -325,6 +371,7 @@ def _attach(ledger: str, out: Dict[str, Any]) -> Optional[str]:
 
 def cmd_propose(args: Any, settings: WlSettings) -> Result:
     conn, client = _context(False)
+    _inspect_grant(args, settings, conn)
     inp = _proposal_input(args, conn)
     b = budget.load(_handle(), args.ledger, settings.budget, instance_key=_instance_key(conn))
     budget.check(b, "propose")

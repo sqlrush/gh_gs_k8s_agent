@@ -7,10 +7,11 @@ opencode 1.18.27 每一步结束都判一次是否过了压缩阈值(最终回�
 钩子名带 experimental,opencode 升级后可能改名或改语义 —— 这个脚本就是用来发现这种情况的。
 
 做法:在镜像里起真的 opencode(配置用镜像里的 podctl 渲染,带上插件),模型换成容器内按场景回话的 mock,
-不联网(--network none)、不调真模型。三个场景依次在同一个 opencode 里跑:
+不联网(--network none)、不调真模型。四个场景依次在同一个 opencode 里跑:
   answer   答完时报 60000 token(过阈值 57344)→ 压缩;要求:不续跑,会话回到空闲。没修时 mock 会在续跑那轮调 question 提问
   follow   同一会话再问一句:正常回答(压缩之后对话照常可用)
   midtask  回答到一半(工具调用那一步)报 60000 → 压缩;要求:照常续跑,把回答做完
+  truncated  写回答时撞输出上限，触发压缩后只续写一次并正常结束
 另核对:插件已加载(opencode.log 里有 gsdb-no-autocontinue 的 loaded / skip / keep)、插件文件归 root 且槽位用户写不了。
 
 用法: scripts/check-opencode-autocontinue.py --image gaussdb-agent-runtime:<tag> [--keep]
@@ -52,9 +53,11 @@ class H(http.server.BaseHTTPRequestHandler):
             tools_after_user += m.get("role") == "tool"
         if "Output exactly the Markdown structure" in json.dumps(msgs, ensure_ascii=False): kind = "compaction"
         elif not body.get("tools"): kind = "title"
-        elif "Continue if you have next steps" in last: kind = "continue"
+        # 读取真实请求中的续写提示。旧镜像仍按英文分支收尾，另行检查语言，避免模拟服务无限重复首步。
+        elif "正在继续原问题。" in last or "Continue if you have next steps" in last: kind = "continue"
         else: kind = "agent"
-        with open(LOG, "a") as f: f.write(json.dumps({"scen": scen, "kind": kind}) + "\n")
+        with open(LOG, "a") as f: f.write(json.dumps({"scen": scen, "kind": kind,
+             "localized": "正在继续原问题。" in last and "Continue if you have next steps" not in last}) + "\n")
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
         if kind == "title": out = sse({"role": "assistant", "content": "核对"}, "stop")
         elif kind == "compaction": out = sse({"role": "assistant", "content": "## 目标\n- 核对续跑\n## 下一步\n1. (无)"}, "stop", 3000)
@@ -62,6 +65,7 @@ class H(http.server.BaseHTTPRequestHandler):
             out = tool("question", {"questions": [{"header": "下一步", "question": "接下来要做什么?", "multiple": False,
                                                    "options": [{"label": "继续", "description": "继续"}]}]}, 3000)
         elif kind == "continue": out = sse({"role": "assistant", "content": "续跑后把回答做完了。"}, "stop", 3000)
+        elif scen == "truncated": out = sse({"role": "assistant", "content": "结果尚未写完，"}, "length", 60000)
         elif scen == "answer": out = sse({"role": "assistant", "content": "最严重的 3 个问题:甲、乙、丙。"}, "stop", 60000)
         elif scen == "midtask" and tools_after_user == 0: out = tool("bash", {"command": "date", "description": "看时间"}, 60000)
         else: out = sse({"role": "assistant", "content": "追问的回答。"}, "stop", 3000)
@@ -108,6 +112,10 @@ scen("midtask"); m = call("POST", "/session", {"title": "midtask"})["id"]
 res["midtask"] = {"secs_err": ask(m, "看一下时间再回答")}; time.sleep(1)
 res["midtask"]["status"] = call("GET", "/session/status").get(m, {}).get("type", "idle")
 res["midtask"]["messages"] = shape(m)
+scen("truncated"); t = call("POST", "/session", {"title": "truncated"})["id"]
+res["truncated"] = {"secs_err": ask(t, "写完巡检结果")}; time.sleep(1)
+res["truncated"]["status"] = call("GET", "/session/status").get(t, {}).get("type", "idle")
+res["truncated"]["messages"] = shape(t)
 json.dump(res, open("/chk/result.json", "w"), ensure_ascii=False, indent=1)
 '''
 
@@ -153,9 +161,10 @@ def _check(a, d: pathlib.Path) -> int:
     log = (d / "opencode_file.log").read_text(errors="replace")      # opencode 的文件日志(不是 stderr)
     marks = [ln for ln in log.splitlines() if "gsdb-no-autocontinue" in ln]
     ans, fol, mid = res["answer"], res["follow"], res["midtask"]
+    trunc = res["truncated"]
     last_ans = ans["messages"][-1] if ans["messages"] else {}
     checks = [
-        ("渲染的配置带上插件", json.loads((d / "plugin_cfg.json").read_text()) == ["file://" + PLUGIN],
+        ("渲染的配置带上插件", "file://" + PLUGIN in json.loads((d / "plugin_cfg.json").read_text()),
          (d / "plugin_cfg.json").read_text().strip()),
         ("插件文件归 root、槽位用户写不了", (d / "plugin_stat.txt").read_text().split()[:1] == ["root"]
          and (d / "plugin_w.txt").read_text().strip() == "readonly",
@@ -169,9 +178,15 @@ def _check(a, d: pathlib.Path) -> int:
         ("压缩后追问:正常回答", fol["status"] == "idle" and not fol["secs_err"][1]
          and fol["messages"][-1]["role"] == "assistant" and "text" in fol["messages"][-1]["parts"],
          "状态 %s" % fol["status"]),
-        ("回答中途压缩:照常续跑并答完", "continue" in _kinds(reqs, "midtask") and mid["status"] == "idle"
+        ("模型收到的续写提示已转中文", all(r["localized"] for r in reqs if r["kind"] == "continue"), ""),
+        ("回答中途压缩:照常续跑并答完", _kinds(reqs, "midtask").count("continue") == 1 and mid["status"] == "idle"
          and mid["messages"][-1]["role"] == "assistant" and mid["messages"][-1]["finish"] == "stop",
          ",".join(_kinds(reqs, "midtask"))),
+        ("写作截断后压缩并续写一次", _kinds(reqs, "truncated").count("continue") == 1
+         and "compaction" in _kinds(reqs, "truncated") and trunc["status"] == "idle" and not trunc["secs_err"][1]
+         and any(m["finish"] == "length" for m in trunc["messages"])
+         and trunc["messages"][-1]["finish"] == "stop" and not trunc["messages"][-1]["summary"]
+         and "text" in trunc["messages"][-1]["parts"], ",".join(_kinds(reqs, "truncated"))),
         ("回答中途:日志标记 keep", any("keep" in ln for ln in marks), ""),
     ]
     for name, ok, detail in checks:

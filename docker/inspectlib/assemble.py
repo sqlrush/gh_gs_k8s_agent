@@ -88,7 +88,10 @@ def _completed_assistant(message: Mapping[str, Any]) -> bool:
 
 
 def _with_status(message: Mapping[str, Any]) -> bool:
-    return _completed_assistant(message) and naming.split_status_comment(_body(message))[1] is not None
+    # 状态注释在 text-end 时就可能补齐，随后 finish-step 才报告输出截断。
+    info = message.get("info") or {}
+    return (_completed_assistant(message) and info.get("finish") != "length"
+            and naming.split_status_comment(_body(message))[1] is not None)
 
 
 def final_message(messages: List[dict]) -> Mapping[str, Any]:
@@ -114,7 +117,7 @@ def reply_of(messages: List[dict], busy: bool) -> Reply:
     text = _body(chosen)
     model = "/".join(x for x in (info.get("providerID"), info.get("modelID")) if x)
     finished = int((info.get("time") or {}).get("completed") or 0)
-    if info.get("error") or not text.strip():
+    if info.get("error") or info.get("finish") == "length" or not text.strip():
         return Reply(ERROR, text, finished, model)
     return Reply(DONE, text, finished, model)
 

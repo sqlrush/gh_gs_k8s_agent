@@ -38,6 +38,7 @@ def make_reports_server(root: pathlib.Path, port: int, user_id: str = "", kb_dir
     """
     import http.server
     import posixpath
+    import socketserver
     import urllib.parse
     root = pathlib.Path(root).resolve()
     catalog = None
@@ -170,6 +171,13 @@ def make_reports_server(root: pathlib.Path, port: int, user_id: str = "", kb_dir
 
         do_PUT = do_DELETE = do_PATCH = do_POST
 
-    srv = http.server.ThreadingHTTPServer(("0.0.0.0", port), H)
+    class ReportsServer(http.server.ThreadingHTTPServer):
+        def server_bind(self):
+            # 这里只按绑定地址提供静态文件。HTTPServer 默认会在开始监听前反查主机名，
+            # 无 DNS 的节点有时要等 30 秒，超过槽位就绪时限。
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+
+    srv = ReportsServer(("0.0.0.0", port), H)
     srv.daemon_threads = True
     return srv

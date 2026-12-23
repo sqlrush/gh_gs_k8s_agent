@@ -284,7 +284,8 @@ def test_the_first_rejected_rounds_still_retry_by_themselves(tmp_path, monkeypat
     assert "别的管理员 u0002 已经发布到 v9" in concl and "第 2 轮" in concl and "不用动手" in concl
 
 
-@pytest.mark.parametrize("fails, since", [(5, NOW - 300), (2, NOW - 11 * 60)])
+@pytest.mark.parametrize("fails, since", [(5, NOW - 300), (2, NOW - 11 * 60)],
+                         ids=["many-rounds", "ten-minutes"])   # 参数含当前时刻,不定名则并行跑时各进程用例名不同
 def test_rejected_for_many_rounds_or_ten_minutes_says_how_to_fix_it(tmp_path, monkeypatch, fails, since):
     up = {"unit": {"name": "gsdb-statesync", "active": "active", "sub": "running", "restarts": "0"}, "log": []}
     code, _t, concl = _run(tmp_path, _stale(fails, since), monkeypatch, admin=up)
