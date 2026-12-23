@@ -162,8 +162,11 @@ def snaps(runner, limit: int, t_from: str = "", t_to: str = "") -> str:
         limit = 20
     # 2026-12-01 v1.5.5(缺陷 B):开关读不到时先别报错退出 —— 再读快照列表;两样都读不到才是「整个实例查不了」
     rows, switch_err = _query(runner, "wdr.wdr_enabled")
-    enabled = (rows[0]["enable_wdr_snapshot"] if rows else "") if not switch_err else "未知"
-    if not switch_err and str(enabled or "").strip().lower() != "on":
+    enabled = str(rows[0].get("enable_wdr_snapshot") or "").strip().lower() if rows else ""
+    if switch_err or enabled not in ("on", "off"):
+        enabled = "未知"
+        switch_err = switch_err or "未返回有效的开关值"
+    if enabled == "off":
         raise common.DBError(
             "WDR 未开启（enable_wdr_snapshot=off），缺快照数据。需运维开启 enable_wdr_snapshot"
             "（需 reload/重启）并等自动快照生成后才能分析。本工具只读、不代为开启，也不创建快照。")

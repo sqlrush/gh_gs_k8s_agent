@@ -30,6 +30,10 @@ metadata:
    python3 $GSDB_SKILLS_DIR/gaussdb-inspect/scripts/inspect.py record --ledger <台账路径> --session <句柄> --why "<为什么取这一项>" -- <技能> <参数>
    ```
 
+   本轮回执未给补查权限时停在已授权的专项技能。允许只读补查时，先加载 gaussdb-whitelist，用 search 和 show 核对目标库、字段和限制，两者共用检索次数。
+   执行必须经上面的 record，技能与参数填 `gaussdb-whitelist run --id <条目编号>`，按条目要求带参数，说明原因。允许申请时才用 propose，带本轮台账，记录申请编号和状态。禁止自行执行申请 SQL。
+   知识库案例只作线索，核实版本、条件和本轮读数后再引用。要查证的规范未接入时记为无法核验，已接入时区分无命中与案例条件不符。临近截止按现有证据收尾，证据不足不得报健康。
+
    看采样明细用回执末尾的 `detail` 命令，取执行计划用 `plan-branch`。SQL 全文、过程源码、执行计划、统计信息新鲜度这类材料一律自行补采，不向现场要。
 
    库外（管控平台）的数据用 `platform` 按需取，同样记进台账、写作时引用编号：

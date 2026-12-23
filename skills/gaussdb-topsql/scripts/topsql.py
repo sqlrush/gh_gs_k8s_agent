@@ -33,6 +33,7 @@ for parent in _HERE.parents:
 
 import common  # noqa: E402
 from common import access  # noqa: E402
+from common.grmp import stale  # noqa: E402
 from common import cli  # noqa: E402
 from common import reports  # noqa: E402
 from common import syscommit  # noqa: E402
@@ -617,7 +618,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -670,6 +671,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                                 instance=payload["conn"])
         reports.announce("topsql", saved, payload["conn"], by=args.by)
         return 0
+    except stale.StaleScriptError as exc:
+        print(stale.unavailable(exc, args.format))
+        return 1
     except (ValueError, KeyError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

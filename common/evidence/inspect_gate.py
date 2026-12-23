@@ -178,6 +178,10 @@ def errors(ledger: Any, judgment: Any) -> List[Tuple[str, str, str]]:
     """巡检档的追加检查;返回 (field, rule, message) 三元组,由 gate.validate 包成 GateViolation。"""
     if not getattr(ledger, "is_inspect", False):
         return []
+    from .wl_proposals import pending_ids
+    if judgment.status == "healthy" and pending_ids(ledger):
+        return [("status", "inspect.pending_request",
+                 "白名单申请尚未取得本次读数，不能判健康。保留本轮实测，缺项写入待核实部分。")]
     return (confusion_errors(judgment) + single_source_errors(ledger, judgment) + action_errors(judgment, ledger)
             + wording_errors(judgment) + window_errors(ledger, judgment))
 

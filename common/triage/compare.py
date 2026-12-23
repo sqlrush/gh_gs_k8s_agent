@@ -346,7 +346,7 @@ def render_compare_markdown(report: CompareReport) -> str:
     top_w = [w for w in report.wait_deltas if w.delta_ms is not None][:3]
     if top_w:
         lines.append("- **等待类变化**：" + "；".join(
-            "%s %+.1fms（%.1f→%.1f）" % (w.wait_class, w.delta_ms, w.base_ms, w.cur_ms) for w in top_w
+            "%s %+.1fms（%.1fms→%.1fms）" % (w.wait_class, w.delta_ms, w.base_ms, w.cur_ms) for w in top_w
         ))
     else:
         lines.append("- 两个窗口缺少可比较的等待计时")
@@ -368,3 +368,48 @@ def render_compare_markdown(report: CompareReport) -> str:
     if report.skipped_items:
         lines.append("- **单项降级**：%s" % "；".join(report.skipped_items[:2]))
     return "\n".join(lines).rstrip() + "\n"
+
+
+def last_hour_timing(runner, db_now):
+    """先报库钟上一个完整小时。只用实际存在的整点，跨天也不用编号减 24。"""
+    import datetime as dt
+    import math
+    from .. import windata
+
+    clock = windata.clock(runner, with_stats_reset=False)
+    now = clock.db_now if clock else db_now
+    if now is None:
+        raise ValueError("缺少数据库时钟，请先刷新实例信息。")
+    end = now.replace(minute=0, second=0, microsecond=0)
+    start = end - dt.timedelta(hours=1)
+    points = windata.snapshot_points(runner)
+
+    def pair(left, right):
+        ids = [{pt.ref for pt in points if pt.at == when} for when in (left, right)]
+        if not all(len(group) == 1 for group in ids):
+            return None
+        a, b = (next(iter(group)) for group in ids)
+        if 0 < a < b and not (clock and clock.reset_at and left < clock.reset_at <= right):
+            return a, b
+
+    cur = pair(start, end)
+    if not cur:
+        raise ValueError("最近完整小时缺少可比的整点快照，不能用更宽的时段替代。")
+    args = {"begin_snap": cur[0], "end_snap": cur[1]}
+    load = safe_run(runner, "env.wdr_load_series", args)
+    waits = safe_run(runner, "diag.wdr_wait_series", args)
+    total = _sum_db_time_ms(load.rows, cur)
+    locks = [v for k, v in _agg_waits(waits.rows, cur).items() if k.lower() == "lock"]
+
+    def duration(v):
+        return (" " + format(v, ",.3f").rstrip("0").rstrip(".") + " ms") if v is not None and math.isfinite(v) else "未核实"
+
+    result = [f"数据库时间 {start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}（快照 {cur[0]} 至 {cur[1]}）",
+              "数据库总耗时" + duration(total) + "，锁等待" + duration(locks[0] if len(locks) == 1 else None) + "。"]
+    result.extend(format_unavailable([load, waits]))
+    day = dt.timedelta(days=1)
+    prior = pair(start - day, end - day)
+    if prior and prior[1] < cur[0]:
+        result.append(f"仅追问昨天同期时使用：compare --cur-begin {cur[0]} --cur-end {cur[1]} "
+                      f"--base-begin {prior[0]} --base-end {prior[1]}")
+    return "\n".join(result)

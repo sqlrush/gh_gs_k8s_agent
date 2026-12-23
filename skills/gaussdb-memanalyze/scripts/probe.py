@@ -127,14 +127,24 @@ def probe_views(runner) -> Catalog:
     connection is unusable, which is fatal (a missing *memory* view is not).
     """
     existing: dict[str, tuple] = {}
+    views = {}
     for slot in SLOTS:
+        errors = []
         for cand in CANDIDATES[slot]:
             if cand in existing:
                 continue
-            cols = _columns_of(runner, cand)
+            try:
+                cols = _columns_of(runner, cand)
+            except access.QueryError as exc:
+                errors.append(str(exc))
+                continue
             if cols:
                 existing[cand] = cols
-    return Catalog(views={slot: select(slot, existing) for slot in SLOTS})
+        view = select(slot, existing)
+        if not view.available and errors:
+            view = ViewInfo(reason="视图列信息未取到，" + "、".join(dict.fromkeys(errors)))
+        views[slot] = view
+    return Catalog(views=views)
 
 
 def probe_views_safe(runner) -> tuple:

@@ -30,6 +30,7 @@ for _anc in _HERE.parents:                      # locate common/ (repo root or i
 
 import common  # noqa: E402
 from common import access  # noqa: E402
+from common.grmp import stale  # noqa: E402
 from common import cli  # noqa: E402
 from common import proc_locate  # noqa: E402
 from common import proc_next_steps  # noqa: E402
@@ -212,17 +213,21 @@ def main(argv: Optional[list[str]] = None) -> int:
     cli.apply_session_arg(args)
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        runner = stale.PartialGuard(access.for_conn(args.conn, timeout=args.timeout), ("procinfo.key_gucs",))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
         pe = proc_collect(runner, args.proc)
         if args.format == "json":
-            print(json.dumps(_to_jsonable(pe, args.session), ensure_ascii=False, indent=2))
+            out = json.dumps(_to_jsonable(pe, args.session), ensure_ascii=False, indent=2)
         else:
-            print(proc_info_report(pe, args.session), end="")
+            out = proc_info_report(pe, args.session)
+        print(runner.annotate(out, args.format), end="\n" if args.format == "json" else "")
         return 0
+    except stale.StaleScriptError as exc:
+        print(stale.unavailable(exc, args.format))
+        return 1
     except proc_source.TooLong as exc:
         # 源码超长:讲清做不到的原因、请 DBA 提供源码(stdout,模型原样转达;2026-11-30 口径)
         print(proc_source.too_long_report(exc), end="")

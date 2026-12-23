@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import os
 import re
 import time
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -22,6 +23,16 @@ SUBDIR = "wl-cache"
 REUSE_SECONDS = 10 * 60
 STALE_SECONDS = 24 * 3600
 _SAFE = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def reading_scope(who: str, instance: str) -> str:
+    """技能内复用限于同一真实提问、登录句柄和实例。无轮次标识或巡检时直接取数。"""
+    turn = os.environ.get("GSDB_EVIDENCE_TURN", "").strip()
+    if (not turn or not who or not instance or os.environ.get("INSPECT_HOME") or
+            os.environ.get("AGENT_ROLE") == "inspect"):
+        return ""
+    key = json.dumps([turn, who, instance]).encode("utf-8")
+    return "read-" + hashlib.sha256(key).hexdigest()[:32]
 
 
 def _path(session: str, entry_id: str, entry_name: str, values: Mapping[str, str]) -> pathlib.Path:

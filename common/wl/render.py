@@ -101,16 +101,18 @@ def search(out: Dict[str, Any]) -> str:
     if out.get("db_now"):
         lines.append("- " + clock_note(out["db_now"]))
     lines.append("")
-    if out.get("next"):
-        lines += ["**下一步**：%s" % out["next"], ""]
+    if out.get("action") or out.get("next"):
+        lines += ["**下一步**：%s" % (out.get("action") or out["next"]), ""]
     if not out["candidates"]:
         lines.append("没有能覆盖的条目。")
     for c in out["candidates"]:
         lines += candidate(c) + [""]
-    if out.get("propose_template"):
+    if out.get("propose_template") and (not out.get("action") or "propose" in out["action"]):
         lines += ["申请写法（草稿已填好；把四项说明换成具体内容，常量需要按参数传的改成 {{参数名}} 并在 params 里说明）："]
         lines += ["- %s" % n for n in out.get("propose_notes") or ()]
         lines += [REMEDY_NOTE, "```bash", out["propose_template"], "```"]
+    if out.get("action"):
+        lines += ["", "本次检索已结束。" + out["action"]]
     return "\n".join(lines).rstrip() + "\n"
 
 

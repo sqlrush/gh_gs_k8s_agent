@@ -75,7 +75,7 @@ def _instance_mem(runner, cat) -> dict:
     """L1 memory map, or {} — L6 needs max_dynamic_memory from here, not pg_settings."""
     try:
         return collectors.instance_memory(runner, cat)
-    except common.DBError:
+    except (common.DBError, access.QueryError):
         return {}
 
 
@@ -181,7 +181,7 @@ def run_watch(runner, conn: str, top: int, interval: int, count: int) -> MemEvid
             mem = collectors.instance_memory(runner, cat)
             samples.append(mem.get("dynamic_used_memory", 0.0))
             limit_mb = mem.get("max_dynamic_memory", 0.0) or limit_mb
-        except common.DBError as exc:
+        except (common.DBError, access.QueryError) as exc:
             notes.append(f"第 {i + 1} 次采样失败（已跳过）：{exc}")
 
     # 有采样失败时间隔不再均匀,不按间隔算绝对增速(只按百分比判)
@@ -286,7 +286,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                else report.render_markdown(ev))
         print(out, end="" if out.endswith("\n") else "\n")
         return 0
-    except common.DBError as exc:
+    except (common.DBError, access.QueryError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except ValueError as exc:            # 时段写法说不通(histwin.resolve 写清了为什么)

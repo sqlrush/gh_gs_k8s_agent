@@ -89,6 +89,36 @@ def shown(value: Any) -> Any:
     return float("%.*g" % (SMALL_SIG_DIGITS, value))
 
 
+def _filter_function(query: Any) -> str:
+    """从截短前的谓词提取单个明确限定的候选名。跳过字符串、注释及多语句。"""
+    import re
+    from ..wl import sqltoken
+
+    if not isinstance(query, str) or len(query) > 16384 or "where" not in query.lower():
+        return ""
+    sql = sqltoken.tokenize(query)
+    if sql.unterminated or len(sqltoken.statements(sql)) != 1:
+        return ""
+    words = sql.items
+    names = set()
+    active = False
+    for n, w in enumerate(words):
+        if w.is_word("where"):
+            active = True
+        if w.is_word("order", "group", "limit", "union", "returning"):
+            active = False
+        if not active or n + 3 >= len(words) or words[n+1].text != "." or words[n+3].text != "(":
+            continue
+        arg = words[n+2]
+        if w.kind != sqltoken.WORD or arg.kind != sqltoken.WORD or (n and words[n-1].text == "."):
+            continue
+        if w.low in ("pg_catalog", "information_schema") or not all(
+                re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", a) for a in (w.low, arg.low)):
+            continue
+        names.add(w.low + "." + arg.low)
+    return next(iter(names)) if len(names) == 1 else ""
+
+
 def _metric_items(row: Mapping[str, Any], metrics: Sequence[Tuple[str, str]], category: str, scope: Scope,
                   source: str, notes: Sequence[str] = ()) -> List[Dict[str, Any]]:
     objects, extra = _objects(row), _extra(row, notes)
@@ -98,6 +128,8 @@ def _metric_items(row: Mapping[str, Any], metrics: Sequence[Tuple[str, str]], ca
         if is_blank(value):
             continue
         summary = "%s，%s：%s 的 %s（%s）= %s%s" % (scope.label, category, objects[0], key, label, value, extra)
+        if key == "cpu_sec" and (func := _filter_function(row.get("query"))):
+            summary += "（谓词函数候选=%s）" % func
         out.append(item(source, category, key, value, objects, scope, summary))
     return out
 

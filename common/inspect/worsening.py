@@ -169,9 +169,16 @@ def _number(value: Any) -> float:
 def claim_of(ids: Sequence[str], by_id: Mapping[str, Any]) -> str:
     """引用的实测里脚本发现带来的申报级别(ACUTE_CLAIMS,还要台账里有写事务卡住的实测);没有为空串。"""
     found = [ACUTE_CLAIMS[c] for c in (code_of(by_id[i]) for i in ids if i in by_id) if c in ACUTE_CLAIMS]
-    if not found or not writes_blocked(by_id.values()):
-        return ""
-    return min(found, key=_CLAIM_ORDER.index)
+    if found and writes_blocked(by_id.values()):
+        return min(found, key=_CLAIM_ORDER.index)
+    from .readings import stalled_slot
+    for key in ids:
+        item = by_id.get(key)
+        if (code_of(item) == "WAL_SLOT_INACTIVE" and
+                (size_bytes(getattr(item, "value", "")) or 0) >= SLOT_WORSE_BYTES and
+                stalled_slot(item, by_id.values())):
+            return "P1"
+    return ""
 
 
 __all__ = ["ACUTE_CLAIMS", "CODES", "claim_of", "code_of", "reason", "reasons", "size_bytes", "writes_blocked"]

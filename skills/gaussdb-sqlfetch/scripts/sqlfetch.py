@@ -34,6 +34,7 @@ for parent in _HERE.parents:
 import common  # noqa: E402
 from common import access  # noqa: E402
 from common import bindplan  # noqa: E402
+from common.grmp import stale  # noqa: E402
 from common import cli  # noqa: E402
 from common import sqlnotfound  # noqa: E402
 import render  # noqa: E402
@@ -215,7 +216,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     cli.apply_session_arg(args)
 
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -231,6 +232,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps({"sql_id": args.sql_id, "status": "running", "pid": exc.pid, "note": str(exc)},
                          ensure_ascii=False, indent=2) if args.format == "json" else f"{exc}\n", end="")
         return 0
+    except stale.StaleScriptError as exc:
+        print(stale.unavailable(exc, args.format))
+        return 1
     except (ValueError, KeyError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

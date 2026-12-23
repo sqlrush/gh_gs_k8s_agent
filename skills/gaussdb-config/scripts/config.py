@@ -32,6 +32,7 @@ from common import reports  # noqa: E402
 from common import role_settings  # noqa: E402
 from common.finding import findings_to_json  # noqa: E402
 from common.grmp import stale  # noqa: E402
+from common.wl import supplement  # noqa: E402
 
 import audit  # noqa: E402
 import baseline  # noqa: E402
@@ -100,8 +101,27 @@ def main(argv: Optional[list] = None) -> int:
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    source = SETTINGS_SCRIPT
     try:
         st, findings = collect(runner)
+    except stale.StaleScriptError as exc:
+        backup = supplement.server_settings(runner)
+        # pg_settings 的 sourcefile、sourceline 等附加列不进入报告。缺列或截断时不能做全量体检。
+        required = {"name", "setting", "unit", "boot_val", "reset_val", "context", "source", "category", "short_desc"}
+        if not backup.rows or backup.note or not all(required <= set(r) and r["name"] for r in backup.rows):
+            overrides, note = collect_overrides(runner, {})
+            stale.record(runner, args.conn)
+            reason = backup.note or "备用参数表为空或缺列，未核实实例参数。"
+            if args.format == "json":
+                partial = json.loads(_json([], overrides, note, runner.found))
+                partial.update(available=False, reason=reason)
+                print(json.dumps(partial, ensure_ascii=False, indent=2))
+            else:
+                print(stale.unavailable(exc, args.format) + reason + "\n" + role_settings.markdown_section(overrides, note))
+            return 3 if not note else 2
+        source = backup.source
+        st = baseline.to_settings([{key: r[key] for key in required} for r in backup.rows])
+        findings = audit.audit(st)
     except (common.DBError, access.QueryError) as exc:
         stale.record(runner, args.conn)
         print(stale.error_line(runner, exc), file=sys.stderr)
@@ -112,15 +132,22 @@ def main(argv: Optional[list] = None) -> int:
         conn_name = common.config.resolved_name(args.conn)
         wanted = [x.strip() for x in args.show.split(",") if x.strip()]
         if args.format == "json":   # --show 点名的现值也进 json(diagnose.py record 据此把参数现值记进台账)
-            print(_json(findings, overrides, overrides_note, runner.found, render.shown_items(st, wanted)))
+            data = json.loads(_json(findings, overrides, overrides_note, runner.found, render.shown_items(st, wanted)))
+            if source != SETTINGS_SCRIPT:
+                data["source"] = source
+            print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
             text = render.report(st, findings, wanted, overrides=overrides,
                                  overrides_note=overrides_note, self_affected=_self_affected(st))
+            if source != SETTINGS_SCRIPT:
+                text = "已改用 %s 核对实例参数。\n\n" % source + text
             print(stale.prepend(text, runner.found, "参数体检"), end="")
         payload = {"conn": conn_name,
                    "findings": [f.to_dict() for f in findings],
                    "settings_count": len(st),
                    "db_role_overrides": role_settings.to_dicts(overrides)}
+        if source != SETTINGS_SCRIPT:
+            payload["source"] = source
         saved = reports.archive("config", payload, instance=conn_name)
         reports.announce("config", saved, conn_name)
         return 0

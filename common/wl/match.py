@@ -778,3 +778,27 @@ def wants_proposal(cands: Sequence[Candidate], uncovered: Sequence[str], has_dra
         return bool(proposal_views(related)) or "回答里要写明" in symptom_step(cands, related)
     step = next_step(cands, uncovered, has_draft, need)
     return "propose" in step and (has_draft or bool(uncovered) or step.startswith("回答里要写明"))
+
+
+def search_action(cands, need, wants, policy, left):
+    """本轮只能按已授权动作给一个下一步，名称相似不算覆盖。"""
+    usable = [c for c in cands if c.entry.runnable and not skill_first(c.entry)]
+    chosen = next((c for c in usable if c.covered and c.verdict in (DIRECT, SUPERSET)), None)
+    if chosen is None and usable and proposed_note(cands) and next(c for c in cands if c.entry.runnable) == usable[0]:
+        chosen = usable[0]
+    named = partial_with_named(cands, need)
+    if chosen is None and named:
+        chosen = named[0]
+    if chosen and policy.allowed("run") and left.get("run_left"):
+        eid = chosen.entry.id
+        if policy.inspect and not left.get("search_left"):
+            return "已无查看次数，未核对的条目不执行，列入未查项。"
+        return ("不要重复检索。先 show --id %s 核对执行库、输出列和参数；匹配后通过 %s record 转交"
+                " gaussdb-whitelist run --id %s%s 一次。只引用实际返回的列。"
+                % (eid, "inspect.py" if policy.inspect else "diagnose.py", eid, _param_hint(chosen.entry)))
+    if not chosen and wants and policy.allowed("propose") and left.get("propose_left"):
+        return ("已有检索结果，不要为相同缺口重新 search。若缺口会改变结论，下一步只提交一次 propose --json-stdin，"
+                "保留编号与待登记状态。还没有读数，不能断言故障。否则直接提交判断。")
+    if not policy.allowed("run") or not left.get("run_left"):
+        return "本轮不再执行白名单查询。说明缺失的读数，按已有证据收尾。"
+    return ""

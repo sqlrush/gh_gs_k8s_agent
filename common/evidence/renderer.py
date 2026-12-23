@@ -1141,6 +1141,6 @@ def render_degraded_inconclusive(
         (metric_text(observed), environment_window(ledger)), measured,
         cited=[it for it in entries(cited, ledger) if it.kind == "measured" and it.confirmed],
         candidates=candidates, lock=lock, plan=plan, live=_asked_now(ledger),
-        family=degraded.violation_family([v.rule for v in violations]), primary=primary)
+        family=degraded.violation_family([v.rule for v in violations]), primary=primary, query=ledger.query_text)
     proposals = wl_proposals.fallback_lines(ledger)       # 本问题提交过白名单申请时带上编号与 SQL(v1.7.1)
     return "\n".join([*lines, *proposals]).rstrip() + "\n"

@@ -1,11 +1,11 @@
 -- =====================================================================
--- GRMP 诊断脚本白名单 · 对齐到本版(与同目录 scripts.sql 同一版,共 183 条)
+-- GRMP 诊断脚本白名单 · 对齐到本版(与同目录 scripts.sql 同一版,共 184 条)
 -- =====================================================================
 --
 -- 不管现在导到了哪一份增量,按下面做完就与本版一致,不用再按顺序导各份增量:
---   一、按脚本名更新(183 条 UPDATE)—— 整段执行。已登记的覆盖成本版的正文、执行库与参数定义;
+--   一、按脚本名更新(184 条 UPDATE)—— 整段执行。已登记的覆盖成本版的正文、执行库与参数定义;
 --       还没登记的那几条更新 0 行,无害。
---   二、补登记(183 条 INSERT,每条前面标了脚本名)—— **只执行部署自检报「缺」的那几条**,
+--   二、补登记(184 条 INSERT,每条前面标了脚本名)—— **只执行部署自检报「缺」的那几条**,
 --       不要整段执行(已登记的再插一遍会多出同名记录)。
 --   三、导入后自检。
 --
@@ -16,7 +16,7 @@
 -- id 用 `grmp.script_config_seq.nextval`,不硬编码。
 --
 -- =====================================================================
--- 一、按脚本名更新 183 条(整段执行)
+-- 一、按脚本名更新 184 条(整段执行)
 -- =====================================================================
 
 UPDATE grmp.script_config
@@ -1274,6 +1274,49 @@ FROM pg_stat_database WHERE datname=current_database();
        last_modify_user = '999999999',
        last_modify_time = now()
  WHERE script_name = 'health.db_concurrency';
+
+UPDATE grmp.script_config
+   SET script_content   = 'WITH samples AS (
+  SELECT a.sampleid, a.sample_time, a.databaseid, a.cn_id, a.sessionid,
+         a.start_time, a.xact_start_time, a.client_port
+    FROM gs_asp a
+   WHERE a.sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+     AND a.sample_time < CAST(''{{end_time}}'' AS TIMESTAMP)
+), target AS (
+  SELECT oid FROM pg_database
+   WHERE ''{{datname}}'' IS NULL OR ''{{datname}}'' = '''' OR datname = ''{{datname}}''
+), coverage AS (
+  SELECT count(DISTINCT sampleid) AS points,
+         count(DISTINCT date_trunc(''minute'', sample_time)) AS minutes_seen,
+         min(sample_time) AS first_sample, max(sample_time) AS last_sample
+    FROM samples
+), transactions AS (
+  SELECT s.databaseid, s.cn_id, s.sessionid, s.start_time, s.xact_start_time,
+         max(s.sample_time) AS last_seen,
+         floor(extract(epoch FROM (max(s.sample_time) - s.xact_start_time)))::bigint AS age_seconds
+    FROM samples s JOIN target d ON d.oid = s.databaseid
+   WHERE s.client_port IS NOT NULL AND s.xact_start_time IS NOT NULL
+     AND s.sessionid IS NOT NULL AND s.sample_time >= s.xact_start_time
+   GROUP BY s.databaseid, s.cn_id, s.sessionid, s.start_time, s.xact_start_time
+  HAVING extract(epoch FROM (max(s.sample_time) - s.xact_start_time)) >= {{threshold_s}}
+)
+SELECT c.points AS sample_points, c.minutes_seen AS covered_minutes,
+       to_char(c.first_sample, ''YYYY-MM-DD HH24:MI:SS'') AS first_sample,
+       to_char(c.last_sample, ''YYYY-MM-DD HH24:MI:SS'') AS last_sample,
+       (SELECT count(*) FROM target) AS database_found,
+       (SELECT count(*) FROM transactions) AS matched,
+       t.cn_id AS node_id, t.sessionid::text AS session_id,
+       to_char(t.xact_start_time, ''YYYY-MM-DD HH24:MI:SS'') AS started,
+       to_char(t.last_seen, ''YYYY-MM-DD HH24:MI:SS'') AS last_seen, t.age_seconds AS age_seconds
+  FROM coverage c LEFT JOIN transactions t ON 1 = 1
+ ORDER BY t.age_seconds DESC NULLS LAST, t.cn_id, t.sessionid, t.xact_start_time
+ LIMIT {{limit}};
+',
+       database_type    = 'postgres',
+       parameter_config = '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"datname","value":"","type":"STRING","autoAcquire":false},{"key":"threshold_s","value":"","type":"INTEGER","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]',
+       last_modify_user = '999999999',
+       last_modify_time = now()
+ WHERE script_name = 'health.hist_long_xact';
 
 UPDATE grmp.script_config
    SET script_content   = 'SELECT count(*) AS cnt FROM pg_index WHERE NOT indisvalid;
@@ -4572,6 +4615,44 @@ INSERT INTO grmp.script_config (id, script_type, script_name, database_type, ref
 FROM pg_stat_database WHERE datname=current_database();
 ', '[]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
 
+-- [health.hist_long_xact]
+INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'health.hist_long_xact', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'WITH samples AS (
+  SELECT a.sampleid, a.sample_time, a.databaseid, a.cn_id, a.sessionid,
+         a.start_time, a.xact_start_time, a.client_port
+    FROM gs_asp a
+   WHERE a.sample_time >= CAST(''{{begin_time}}'' AS TIMESTAMP)
+     AND a.sample_time < CAST(''{{end_time}}'' AS TIMESTAMP)
+), target AS (
+  SELECT oid FROM pg_database
+   WHERE ''{{datname}}'' IS NULL OR ''{{datname}}'' = '''' OR datname = ''{{datname}}''
+), coverage AS (
+  SELECT count(DISTINCT sampleid) AS points,
+         count(DISTINCT date_trunc(''minute'', sample_time)) AS minutes_seen,
+         min(sample_time) AS first_sample, max(sample_time) AS last_sample
+    FROM samples
+), transactions AS (
+  SELECT s.databaseid, s.cn_id, s.sessionid, s.start_time, s.xact_start_time,
+         max(s.sample_time) AS last_seen,
+         floor(extract(epoch FROM (max(s.sample_time) - s.xact_start_time)))::bigint AS age_seconds
+    FROM samples s JOIN target d ON d.oid = s.databaseid
+   WHERE s.client_port IS NOT NULL AND s.xact_start_time IS NOT NULL
+     AND s.sessionid IS NOT NULL AND s.sample_time >= s.xact_start_time
+   GROUP BY s.databaseid, s.cn_id, s.sessionid, s.start_time, s.xact_start_time
+  HAVING extract(epoch FROM (max(s.sample_time) - s.xact_start_time)) >= {{threshold_s}}
+)
+SELECT c.points AS sample_points, c.minutes_seen AS covered_minutes,
+       to_char(c.first_sample, ''YYYY-MM-DD HH24:MI:SS'') AS first_sample,
+       to_char(c.last_sample, ''YYYY-MM-DD HH24:MI:SS'') AS last_sample,
+       (SELECT count(*) FROM target) AS database_found,
+       (SELECT count(*) FROM transactions) AS matched,
+       t.cn_id AS node_id, t.sessionid::text AS session_id,
+       to_char(t.xact_start_time, ''YYYY-MM-DD HH24:MI:SS'') AS started,
+       to_char(t.last_seen, ''YYYY-MM-DD HH24:MI:SS'') AS last_seen, t.age_seconds AS age_seconds
+  FROM coverage c LEFT JOIN transactions t ON 1 = 1
+ ORDER BY t.age_seconds DESC NULLS LAST, t.cn_id, t.sessionid, t.xact_start_time
+ LIMIT {{limit}};
+', '[{"key":"begin_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"end_time","value":"","type":"DATETIME","autoAcquire":false},{"key":"datname","value":"","type":"STRING","autoAcquire":false},{"key":"threshold_s","value":"","type":"INTEGER","autoAcquire":false},{"key":"limit","value":"","type":"INTEGER","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
+
 -- [health.invalid_index]
 INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, "extend", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'health.invalid_index', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT count(*) AS cnt FROM pg_index WHERE NOT indisvalid;
 ', '[{"key":"dbName","value":"","type":"String","autoAcquire":false}]', 'AGENT', 1, '999999999', now(), '999999999', NULL, 0, NULL, 'ALL', uuid());
@@ -6374,6 +6455,7 @@ FROM (SELECT start_ts FROM snapshot.snapshot WHERE snapshot_id={{begin}}) b,
 --     ('health.conn_concentration', '07030bd38aa881cc62fabe97048cf2ce'),
 --     ('health.conn_states', 'b843857b8e76773764b5dd4ed2dd9664'),
 --     ('health.db_concurrency', '6de1f1fd49282480e1c80468602133c9'),
+--     ('health.hist_long_xact', '0ab19d3f17ae6ee211c489ee3e6e06b6'),
 --     ('health.invalid_index', '9020e8dbcccec2962e57762cb1f27455'),
 --     ('health.live_counters', '207db942f5ae8a5bc0228d1e2b8cc4ed'),
 --     ('health.live_waits', '3f88e98d1aafdf39e52d793c2da0bda5'),

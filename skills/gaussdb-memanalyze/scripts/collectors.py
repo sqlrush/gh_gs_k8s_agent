@@ -193,7 +193,7 @@ class SessionRow:
     info: dict = field(default_factory=dict)   # pg_stat_activity 那一行(含 pid / sessionid / 已运行,见 sessrun.py)
 
 
-_UNMATCHED = "（未关联到活动会话，可能已结束）"
+_UNMATCHED = "（未关联到活动会话，当前状态未核实）"
 
 # 「已用」为负:这一行的内存计数已经失真。openGauss 5.0.3(openGauss-lite 5.0.3,线程池开)实测都出现在以工作线程号
 # 为后缀的行上(如 1792581802.281454235604640 -80 MB)—— 线程池下会话在工作线程间迁移,内存在一处记账、

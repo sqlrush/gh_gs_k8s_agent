@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
-from . import dim_names
+from . import dim_names, saturation
 from ..skillrecord.base import EXCLUDED_METRIC, HEADLINE_METRIC, NOTE_METRICS
 from ..skillrecord.whitelist import ROW_METRIC
 from ..triage import idle_txn
@@ -227,14 +227,83 @@ class Clue:
     next_step: str
 
 
+def _update_columns(stmt: str) -> str:
+    """只保留赋值目标，不回显业务值或条件。只接受简单的占位符赋值。"""
+    if not re.match(r"^update\s", stmt, re.I):
+        return ""
+    cols = re.findall(r"(?:\bset\s+|,\s*)([A-Za-z_][a-zA-Z0-9_]{0,62})\s*=\s*(?:\$\d+|\?)", stmt, re.I)
+    return "更新列包括 " + "、".join(cols[:4]) + "。" if cols else ""
+
+
+def _mentioned(name, query):
+    return (re.fullmatch(r"[\w$]+(?:\.[\w$]+)?", name, re.ASCII) and
+            re.search(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])", query, re.ASCII))
+
+
+def _instance_connections(measured):
+    """只在同一份当前体检概况内比较实例用量与实例上限。"""
+    for it in reversed(measured):
+        if (it.source.split(" ", 1)[0] != "record:gaussdb-health" or it.metric != HEADLINE_METRIC
+                or it.category != "Overview" or not it.confirmed or not it.summary.startswith("此刻")):
+            continue
+        pair = re.search(r"(?:^|[、，, ])连接\s*(\d{1,9})/(\d{1,9})(?=$|[、，, 。])", str(it.value))
+        if not pair or not int(pair[2]):
+            return ""
+        status = "未满" if int(pair[1]) < int(pair[2]) else "已达上限"
+        return f"实例总连接数 {pair[1]}/{pair[2]}，按这次采样{status}。"
+    return ""
+
+
+def _site_clue(measured, query):
+    """没有提交引用的截止收尾也保留已核实的对象读数。库限额与实例总连接不能配对。"""
+    seen = set()
+    for it in reversed(measured):
+        if not it.source.startswith("record:gaussdb-whitelist") or it.summary.startswith("时段"):
+            continue
+        cap = saturation.limit_reading(it)
+        if cap and cap.scope == saturation.DATABASE.name and _mentioned(cap.target, query) and "连接" in query:
+            return Clue(f"查到 {cap.target} 库的连接上限 datconnlimit 为 {cap.value}。" + _instance_connections(measured),
+                        "实例总连接数和库级限额统计范围不同，单凭上限无法判定拒绝连接的原因",
+                        "请 DBA 人工核对报错时同一库的连接总数、角色限额和服务端报错。"
+                        "若确认库级限额耗尽，请应用负责人评估后人工执行缩小连接池的操作，或由 DBA 评估容量、审批后调整库级上限。复测新连接，避免直接调大实例参数。")
+        if it.metric != ROW_METRIC or "索引" not in query:
+            continue
+        fields = dict(_PAIRS.findall(str(it.value)))
+        idx = fields.get("index_name") or fields.get("indexrelname") or ""
+        table = fields.get("table_name") or fields.get("tablename") or ""
+        schema = fields.get("nspname") or fields.get("schemaname") or fields.get("schema_name")
+        name = f"{schema}.{table}" if schema and table else table
+        keys = [k for k in ("indisusable", "index_usable") if k in fields]
+        if not keys or (name, idx) in seen:
+            continue
+        seen.add((name, idx))
+        if (all(re.fullmatch(r"(?:f|false|0)(?:（否）)?", fields[k].strip(), re.I) for k in keys)
+                and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9$]*", idx) and _mentioned(name, query)):
+            valid = "，indisvalid 为真" if re.fullmatch(r"(?:t|true|1)(?:（是）)?", fields.get("indisvalid", ""), re.I) else ""
+            return Clue(f"本次查到 {name} 的索引 {idx} 不可用（{keys[0]} 为否{valid}）。",
+                        "索引仍在目录里并不保证可用于查询，要核实变慢的语句原来是否依赖该索引",
+                        "请 DBA 核对索引范围、维护记录和前后执行计划。涉及分区维护时检查全局索引是否同步维护。若确认该索引不可用且影响查询，"
+                        "评估锁等待、磁盘空间和回退方案，经审批后在维护窗口人工执行重建。"
+                        "完成后复查可用标志、执行计划与同一查询耗时。")
+    return None
+
+
 def _lead_clue(measured: Sequence[Any]) -> Optional[Clue]:
     lead = next(iter(idle_txn.leads(measured)), None)
     if lead is None:
         return None
     label = _spaced(object_label(lead.target) or "同一类语句")
     when = str(getattr(lead.count, "ts", "") or "").strip() or "最近一次"
-    return Clue(LEAD_CLUE % (when, lead.total, lead.sessions, label, lead.share_pct, lead.recent_n),
-                LEAD_DIRECTION, LEAD_NEXT % label)
+    text = LEAD_CLUE % (when, lead.total, lead.sessions, label, lead.share_pct, lead.recent_n)
+    text += _update_columns(lead.target)
+    groups = idle_txn.head_groups(lead.head)
+    if groups and groups[0][1] == lead.sessions and sum(n for _, n, _ in groups) <= lead.total:
+        for statement, count, _ in groups[1:4]:
+            kind = statement_label(statement)
+            if kind:
+                text += f"另有 {count} 个停在 {kind} 之后。"
+    return Clue(text, LEAD_DIRECTION, (LEAD_NEXT % label) +
+                "若确认存在遗漏的事务结束路径，由应用负责人评审修复并人工执行发布，复查两次采样的变化。")
 
 
 def _next_for(whos: Sequence[str]) -> str:
@@ -288,11 +357,12 @@ def _cited_clue(cited: Sequence[Any], primary: Sequence[str] = ()) -> Optional[C
 
 
 def strongest(measured: Sequence[Any], cited: Sequence[Any], candidates: Sequence[Any], lock: str,
-              live: bool, primary: Sequence[str] = ()) -> Optional[Clue]:
+              live: bool, primary: Sequence[str] = (), query: str = "") -> Optional[Clue]:
     """按文件头的次序取第一条线索;live 为假(问的是过去的时段等)时不拿此刻的归并与锁链当线索。"""
     finders: List[Callable[[], Optional[Clue]]] = [
         lambda: _lead_clue(measured) if live else None,
         lambda: Clue(LOCK_CLUE % lock, LOCK_DIRECTION, LOCK_NEXT) if lock else None,
+        lambda: _site_clue(measured, query) if query else None,
         lambda: _candidate_clue(measured, candidates),
         lambda: _cited_clue(cited, primary),
     ]
@@ -317,9 +387,9 @@ def violation_family(rules: Sequence[str]) -> str:
 
 def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited: Sequence[Any] = (),
                      candidates: Sequence[Any] = (), lock: str = "", plan: str = "", live: bool = False,
-                     family: str = "", primary: Sequence[str] = ()) -> List[str]:
+                     family: str = "", primary: Sequence[str] = (), query: str = "") -> List[str]:
     """「**结论** / **下一步**」两段。setting:(实例环境的说法, 评估时段)。primary:最后一次提交的根因对象。"""
-    clue = strongest(measured, cited, candidates, lock, live, primary) if measured else None
+    clue = strongest(measured, cited, candidates, lock, live, primary, query) if measured else None
     gap, next_step = _gap_and_next(family, clue)
     extra = PLAN_CLUE % plan if plan else ""
     if not measured:

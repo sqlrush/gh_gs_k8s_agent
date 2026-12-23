@@ -35,6 +35,7 @@ from common import access  # noqa: E402
 from common import compat, sqlqualify  # noqa: E402
 from common import limits  # noqa: E402
 from common import proccall  # noqa: E402
+from common.grmp import stale  # noqa: E402
 from common import cli  # noqa: E402
 from common import exec_db  # noqa: E402,F401  —— 对象在别的库时的出口已挪到 planskip;测试仍经本模块打桩
 from common import output_split  # noqa: E402
@@ -362,6 +363,12 @@ def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
         _guard_sql(sub.sql, do_analyze)
     ev, sub = _collect_tolerant(runner, db, original_sql, sub, do_analyze, schema)
     # 根因规则(planrules)排在通用的 seq_scan / sort 警告前面:那几条只说「有全表扫」,不说为什么
+    gaps = getattr(runner, "omitted", ())
+    if gaps:
+        # 没有索引清单不能给建索引建议。计划、统计、参数不齐时只交已采集的实测。
+        return TuneResult(original_sql=original_sql, substitution=sub, evidence=ev,
+                          sql_id=sql_id, source=source, schema=schema,
+                          index_verify_note="证据采集不全，暂停索引建议与代价推演。")
     ev = _with_root_causes(ev, original_sql)
 
     verified: list[IndexCandidate] = []
@@ -634,7 +641,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     db = None
     try:
-        runner = access.for_conn(args.conn, timeout=args.timeout)
+        runner = stale.PartialGuard(access.for_conn(args.conn, timeout=args.timeout), (
+            "sqltune.version", "sqltune.plan_text", "sqltune.tables", "sqltune.indexes",
+            "sqltune.column_stats", "sqltune.key_gucs", "sqltune.stats_freshness"))
         # 先问再取。中间件这条路注定给不了会话，原先仍要先 session_for() 一次
         # 再从 SessionUnavailable 里恢复 —— 白跑一趟，且降级路径是靠 except
         # 分支拼出来的。问一句就知道走不走得通，不必拿异常当控制流。
@@ -683,12 +692,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         tr = sqlinflight.attach(tr, runclock.instance_of(args.conn))     # 此刻还没结束的那一次(已运行多久、计划变没变)
         payload = _to_jsonable(tr)
         payload["conn"] = common.config.resolved_name(args.conn)
-        report_plan(args, tr, payload)
+        if runner.found:
+            payload["whitelist"] = {"items": [f.to_dict() for f in runner.found], "fix": stale.fix(runner.found)}
+        if not runner.omitted or tr.evidence.plan:
+            report_plan(args, tr, payload)
         if args.format == "json":
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         elif args.format == "markdown":
             prefix = compat.report_line(runner)
-            full_md = prefix + sqltune_report(tr)
+            full_md = runner.annotate(prefix + sqltune_report(tr), args.format)
             if args.full or not getattr(tr, "compact_derivation", ""):
                 print(full_md, end="")
             else:
@@ -696,7 +708,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                 saved_md = output_split.persist_text_appendix(
                     "gaussdb-sqltune", full_md, name_prefix="sqltune", instance_key=key,
                 )
-                print(prefix + sqltune_report(tr, compact=True, detail_file=str(saved_md or "")), end="")
+                short = prefix + sqltune_report(tr, compact=True, detail_file=str(saved_md or ""))
+                print(runner.annotate(short, args.format), end="")
+        elif runner.found:
+            print(runner.annotate("", args.format))
         archive_tune(payload)
         return 0
     except ProcCallRouted as exc:
@@ -732,6 +747,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     # DBError），skill 只认这一个类型；common.DBError 仍要留着 —— 会话那条口子
     # 不经过 runner，报的还是原始的 DBError。
     # ColumnError / ParamError 刻意不接：那是脚本定义缺陷，必须响亮失败。
+    except stale.StaleScriptError as exc:
+        print(stale.unavailable(exc, args.format))
+        return 1
     except (ValueError, KeyError, OSError, common.DBError, access.QueryError) as exc:
         rc = planskip.misplaced_exit(runner, args.conn, args.sql_id, str(exc), args.format)    # 目标库与取数库不同
         if rc is not None:

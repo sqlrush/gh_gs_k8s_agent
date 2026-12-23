@@ -462,8 +462,9 @@ def evidence_report(ev: Evidence) -> str:
         "\n- EXPLAIN Analyzed: " + str(ev.analyzed).lower() + "（仅指是否执行了 SQL；表统计见 Statistics Freshness）\n" +
         "\n## SQL\n\n" + render.code_block("sql", ev.sql) +
         # 计划性质写成一句人话(2026-12-01 v1.5.6,试跑发现):这是现在做的 EXPLAIN,不是当时实际执行的计划
-        "\n## Execution Plan\n\n" + plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" +
-        render.code_block("", ev.plan)
+        "\n## Execution Plan\n\n" +
+        (plankind.line(plankind.of_explain(bool(ev.analyzed))) + "\n" + render.code_block("", ev.plan)
+         if ev.plan.strip() else "未取得可用的执行计划，无法判断扫描方式和计划代价。\n")
     )
     if getattr(ev, "analyze_requested", False) and not ev.analyzed:
         out += "\n> " + ea.FIELD_ANALYZE_OFF_NOTE + "\n"
@@ -473,7 +474,7 @@ def evidence_report(ev: Evidence) -> str:
         out += f"\n> search_path 未切换:{ev.search_path_note}\n"
     out += "\n## Deterministic Findings\n\n"
     if not ev.findings:
-        out += "None.\n"
+        out += "None.\n" if ev.plan.strip() else "缺少计划，无法判断。\n"
     for f in ev.findings:
         out += f"- **[{f.severity}] {f.kind}**: {f.detail} — {f.advice}\n"
 

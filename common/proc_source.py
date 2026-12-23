@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from common import compat, limits, procname
 from common.grmp.errors import QueryError
+from common.grmp import stale
 
 MAX_LINES = 20000                   # 与 <skill>.source_adm 的 LIMIT 20001 配套:多出那一行就是「超限」
 _STANDALONE = ("procedure", "function")
@@ -106,6 +107,17 @@ def resolve(runner, def_script: str, adm_script: str, qualified_name: str) -> Re
     """
     try:
         row = procname.lookup(runner, def_script, qualified_name)
+    except stale.StaleScriptError as missing:
+        if missing.finding.kind != stale.MISSING:
+            raise
+        # 已有的同库只读备用来源。不能由登记缺失推断为过程不存在。
+        try:
+            src = fetch(runner, adm_script, procname.split_qualified(qualified_name))
+        except Unavailable:
+            src = None
+        if src is None:
+            raise
+        return dataclasses.replace(src, note="%s 未登记，%s" % (def_script, src.note))
     except procname.NotFound as nf:
         return _adm_or_raise(runner, adm_script, nf)
     res = Resolved(schema=_s(row.get("nspname")), package=_s(row.get("package")), name=_s(row.get("proname")),

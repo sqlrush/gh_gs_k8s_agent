@@ -22,7 +22,7 @@ from .. import config as gconfig
 from ..evidence.ledger import save_ledger
 from ..triage import budget
 from . import (analysis, connect, ending, factlog, health_round, levels, lock as lockmod, mem_round, platform_probe,
-               receipt, rounds, seed, slots, workdir)
+               readings, receipt, rounds, seed, slots, workdir)
 from .facts import SLOT_TIME
 from .trigger import Trigger, TriggerError, normalized as normalized_trigger, parse as parse_trigger
 
@@ -264,6 +264,8 @@ def _ledger_of(run: Run, sm: Summary) -> Tuple[Any, pathlib.Path, str]:
     ledger, _ids = seed.build(sm.gathered.one.pack, instance_key=run.opened.instance_key, handle=run.login.handle,
                               env_summary="", query_text=rounds.query_text(run.trig),
                               started_s=run.session.created_s, mark=mark, facts=sm.facts)
+    if "复制槽" in run.trig.text or "wal" in run.trig.text.lower():
+        ledger = readings.login_slots(ledger, run.opened.profile)
     ledger, _health_ids = health_round.apply(ledger, sm.gathered.one.health)
     ledger, _mem_ids, mem_note = mem_round.supplement(ledger, run.skills_dir, run.login.handle, _mem_budget(run),
                                                       env=run.child_env)
@@ -288,12 +290,17 @@ def _health_lines(run: Run, ledger: Any) -> Tuple[str, ...]:
     if not ids:
         return (receipt.HEALTH_MISSING,)
     head = receipt.HEALTH_DONE % (ids[0], ids[-1], len(ids))
-    return (head, *health_round.key_lines(ledger), *receipt.finding_lines(ledger, ids))
+    samples = tuple("%s %s" % (it.id, it.summary) for it in ledger.items if it.source == "inspect.login_slots")
+    if samples:
+        samples += tuple("%s 体检复测 %s" % (it.id, it.value) for it in ledger.items
+                         if it.id in ids and it.metric == "概况" and it.category == "Checkpoint / WAL / Archiving")
+    return (head, *samples, *health_round.key_lines(ledger), *receipt.finding_lines(ledger, ids))
 
 
 def _head(run: Run, sm: Summary, board: slots.SlotBoard, path: pathlib.Path, rt: Runtime,
           ledger: Any = None) -> receipt.Head:
     return receipt.Head(
+        request=run.trig.text,
         instance=run.trig.instance, db=run.target.database, role=run.role, version=run.version,
         level=run.level.code, level_reason=run.level.reason, limit_s=run.limit,
         cutoff_s=budget.inspect_render_deadline_s(run.limit), elapsed_s=ending.elapsed_s(run.session),

@@ -28,6 +28,7 @@ for _anc in _HERE.parents:  # locate common/ (repo root or install dir)
 import common  # noqa: E402
 from common import access, compat, sqlrefs  # noqa: E402
 from common import indexorder  # noqa: E402  —— 索引列序与条件不配(与 gaussdb-sqltune 共用,1.6.2)
+from common.grmp import stale  # noqa: E402
 from common import cli  # noqa: E402
 from common import exec_db  # noqa: E402
 from common import kernel_funcs as kf  # noqa: E402
@@ -357,7 +358,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         # 本行 09-09 早截图:模型按 sqlfetch → explain 的流程贴文本,schema 在贴文本那一步丢了 → 400。
         # 按 id 取时 statement_history 的 schema_name 一起带回来,表名不带 schema 也能出计划。
         try:
-            runner = access.for_conn(args.conn, timeout=args.timeout)
+            runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
             fr = sqlfetch.sql_fetch(runner, args.sql_id)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -391,7 +392,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                        if fr.degraded_reason else ())
     elif args.pid is not None:
         try:
-            runner = access.for_conn(args.conn, timeout=args.timeout)
+            runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
             sql_text, plan, source, notes, session = explain_by_pid(runner, args.pid, args.analyze, args.schema,
                                                                     args.conn)
         except ShapeRejected as exc:
@@ -435,7 +436,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     history = None
     try:
         if args.sql_id is None:
-            runner = access.for_conn(args.conn, timeout=args.timeout)
+            runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
         # 没有 schema(贴文本漏了 --schema)或只有按账号名推测的值:按表名在目录里找,唯一就用;
         # 多个候选按规则选一个并写进说明,不再停下来问(2026-11-06 本行:技能不要做跨 schema 的限制)。
         guessed = args.sql_id is not None and getattr(fr, "schema_source", "") == "user_name"
@@ -467,6 +468,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         if history:
             return _emit(args, sql_text, history.plan, _history_source(history),
                          (f"当前估算计划未取得：{exc}",), kind=plankind.ACTUAL_HISTORY)
+        if isinstance(exc, stale.StaleScriptError):
+            print(stale.unavailable(exc, args.format))
+            return 2
         conn = exec_db.routed(args.conn) if exec_db.object_missing(str(exc)) else None
         if conn is not None:
             return _emit_misplaced(args, runner, fr, conn, str(exc))

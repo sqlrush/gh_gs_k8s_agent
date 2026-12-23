@@ -29,6 +29,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import sys
 from dataclasses import dataclass, field
@@ -87,6 +88,7 @@ class Window:
     events: list
     seconds: Optional[float] = None    # 窗口时长;取不到时 None(不做空闲判断,不猜)
     findings: tuple = ()               # 本窗口的发现(时间模型 + 解析 / 计划),渲染与汇总共用这一份
+    partial: Optional[dict] = None
 
 
 @dataclass(frozen=True)
@@ -102,7 +104,12 @@ def _plan(runner, snapshots: int, begin: int, end: int, compare_yesterday: bool)
     if begin and end:
         if int(end) - int(begin) == 1 and not compare_yesterday:
             return snaplist.Plan(pairs=((int(begin), int(end)),), ranged=True), ()
-        snaps = snaplist.list_snapshots(runner, snaplist.SCAN_LIMIT)
+        try:
+            snaps = snaplist.list_snapshots(runner, snaplist.SCAN_LIMIT)
+        except stale.StaleScriptError:
+            if int(end) - int(begin) != 1:
+                raise
+            return snaplist.Plan(pairs=((int(begin), int(end)),), ranged=True), ()
         return snaplist.range_plan(snaps, int(begin), int(end)), snaps
     limit = max(int(snapshots), snaplist.SCAN_LIMIT) if compare_yesterday else int(snapshots)
     snaps = snaplist.list_snapshots(runner, limit)
@@ -113,8 +120,15 @@ def _one_window(runner, b: int, e: int, prev: Optional[Window]) -> Window:
     """取一个窗口的时间模型与等待事件,逐项判定。prev 是时间上紧挨在前的窗口(解析 / 计划要和它比)。"""
     time_rows = runner.run(TIME_SCRIPT, {"b": b, "e": e})
     event_rows = runner.run(EVENTS_SCRIPT, {"b": b, "e": e, "top": EVENTS_TOP})
-    bd = dbtime.breakdown(time_rows)
     win = runner.run(WINDOW_SCRIPT, {"begin": b, "end": e})
+    missing = getattr(runner, "omitted", set()) & {TIME_SCRIPT, EVENTS_SCRIPT, WINDOW_SCRIPT}
+    if missing:
+        if TIME_SCRIPT in missing and EVENTS_SCRIPT in missing:
+            raise stale.StaleScriptError(stale.missing_finding(TIME_SCRIPT))
+        partial = {"begin": b, "end": e, "missing": sorted(missing), "time": time_rows, "events": event_rows,
+                   "window": win}
+        return Window(begin=b, end=e, label="%d→%d" % (b, e), breakdown=None, events=event_rows, partial=partial)
+    bd = dbtime.breakdown(time_rows)
     label = ("%s → %s" % (win[0]["b_start"], win[0]["e_start"])) if win else "%d→%d" % (b, e)
     secs = _window_seconds(win)
     idle = dbtime.gate(bd, event_rows, secs).idle
@@ -138,7 +152,8 @@ def collect(runner, snapshots: int = DEFAULT_SNAPSHOTS,
     for b, e in plan.pairs:
         windows.append(_one_window(runner, b, e, windows[-1] if windows else None))
     findings = [f for w in windows for f in w.findings]
-    bl = baseline.collect(runner, snaps, windows[-1]) if compare_yesterday and windows else None
+    complete = windows and not any(w.partial for w in windows)
+    bl = baseline.collect(runner, snaps, windows[-1]) if compare_yesterday and complete and snaps else None
     return WaitReport(windows=windows, findings=findings, plan=plan, baseline=bl)
 
 
@@ -343,6 +358,28 @@ def render_markdown(rep: WaitReport) -> str:
     return "\n".join(parts)
 
 
+def _partial_report(rep: WaitReport, runner, fmt: str) -> str:
+    """时间模型与事件来自独立快照查询。材料不全时只展示已取回的增量。"""
+    data = [w.partial for w in rep.windows if w.partial]
+    if fmt == "json":
+        payload = json.loads(findings_to_json(rep.findings, skill=SKILL))
+        payload.update(partial_windows=data, summary="取数不全，无法完整判断等待瓶颈")
+        return runner.annotate(json.dumps(payload, ensure_ascii=False), fmt)
+    lines = ["# 等待事件", "", "取数不全，以下仅列可用的快照增量。无法核实跨重启和时间占比，不作瓶颈判断。"]
+    for w in rep.windows:
+        if not w.partial:
+            lines.append(_window_block(w))
+            continue
+        lines.append("\n## 快照 %s → %s" % (w.begin, w.end))
+        for row in w.partial["time"]:
+            lines.append("- %s  %s 微秒" % (row.get("stat_name"), row.get("delta_us")))
+        for row in w.events:
+            lines.append("- %s  %s 次，%s 微秒" % (row.get("event"), row.get("waits"), row.get("wait_us")))
+        if not w.partial["time"] and not w.events:
+            lines.append("其余脚本也没有返回读数，无法判断。")
+    return runner.annotate("\n".join(lines), fmt)
+
+
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(prog="waitevent.py",
                                  description="多窗口 DB time 分解 + 等待事件下钻（只读）")
@@ -358,7 +395,8 @@ def main(argv: Optional[list] = None) -> int:
 
     try:
         # Guard:认出没登记 / 还是旧版本的脚本,与健康检查同一口径(v1.5.9,common/grmp/stale.py)
-        runner = stale.Guard(access.for_conn(args.conn, timeout=args.timeout))
+        runner = stale.PartialGuard(access.for_conn(args.conn, timeout=args.timeout),
+                                    (TIME_SCRIPT, EVENTS_SCRIPT, WINDOW_SCRIPT))
     except (common.ConfigError, common.CredentialError, access.AccessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -377,7 +415,9 @@ def main(argv: Optional[list] = None) -> int:
     stale.record(runner, args.conn)
 
     try:
-        if args.format == "json":
+        if any(w.partial for w in rep.windows):
+            print(_partial_report(rep, runner, args.format))
+        elif args.format == "json":
             print(stale.json_with(findings_to_json(rep.findings, skill=SKILL), runner.found))
         else:
             print(stale.prepend(render_markdown(rep), runner.found), end="")
