@@ -423,3 +423,17 @@ def test_return_near_cutoff_supplies_submission_without_waiting_for_a_rejected_c
     got = _run(steps, tmp_path, fallback_text=canned)
     text = got["results"][-1]["output"]["output"]
     assert "超时" in text and canned in text and "已到时限" not in text
+
+def test_budget_for_review_and_writing_after_check_or_detail(tmp_path):
+    canned = "### 提交块（预填）\ninspect.py render --judgment=-"
+    base = _open(trigger=json.dumps({"instance": "10.0.0.1", "deadline_s": 300}))
+    for sub in ("check", "detail", "record"):
+        steps = list(base)
+        for time in (140_000, 199_000, 205_000):
+            steps.extend([_bash(INSPECT + " " + sub, T0 + time),
+                          {"hook": "tool.execute.after", "input": {"sessionID": SID, "tool": "bash"},
+                           "output": {"output": "检查结果"}}])
+        got = _run(steps, tmp_path, fallback_text=canned)
+        results = [x["output"]["output"] for x in got["results"][-5::2]]
+        assert [canned in text for text in results] == [False, True, False]
+        assert "复核" in results[1]

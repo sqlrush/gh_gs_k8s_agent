@@ -15,6 +15,7 @@ from .assessment import (
 )
 from .candidates import action_candidates, candidate_causes
 from .dispatch import branch_command
+from .kb_brief import brief_candidates
 from .knowledge import MANUAL_HINT, lock_comparisons
 from .lock_chain import estimated_lock_seconds
 from .pack import TriagePack
@@ -220,6 +221,15 @@ def defect_hint(defects) -> str:
     return "缺陷 %s：%s" % (names, DEFECT_HINT)
 
 
+def _graph_hint(hits: dict) -> str:
+    paths = hits.get("graph_paths") or ()
+    if not paths:
+        return ""
+    parts = ["%s→%s（%s）" % (_brief(p["symptom"], 26), _brief(p["cause"], 38), _brief(p["cases"][0], 60))
+             for p in paths[:2]]
+    return "图谱待核 " + "、".join(parts) + "。与原文和本次实测对照，缺少区分证据时保留疑点。"
+
+
 def _knowledge_line(hits: dict) -> str:
     parts = []
     if hits.get("precedents"):
@@ -233,6 +243,9 @@ def _knowledge_line(hits: dict) -> str:
         conditions = _brief("；".join(entry.get("action_conditions") or []), 150)
         parts.append("先例 %s(%s)%s%s%s" % (entry["id"], entry.get("conclusion") or "?", anti, dist,
                                          (" 条件:" + conditions) if conditions else ""))
+    graph = _graph_hint(hits)
+    if graph:
+        parts.append(graph)
     if hits.get("defects"):
         parts.append(defect_hint(hits["defects"]))
     if hits.get("rules"):
@@ -249,14 +262,36 @@ def _head_lines(pack: TriagePack) -> List[str]:
     return head + ([pack.compound.notice()] if pack.compound.extended else [])
 
 
-def _record_lines(pack: TriagePack, ledger_path: str, session_handle: str, script_path: str) -> List[str]:
+def record_suggestions(pack: TriagePack) -> List[nextrec.Suggestion]:
     """证据不足、没有候选、也没有带对象的实测异常(模板只能交 inconclusive)时:按现象列出照抄即可执行的
-    record 命令,技能测到的数由 record 记进台账。已有实测异常时模板已是 potential,摘要字节留给那几条实测;
+    record 命令,技能测到的数由 record 记进台账。只有应用活跃数突增的 CPU 问题仍需看同窗语句。其他异常优先保留实测。
     首诊已核对历史来源(语句历史、会话样本、WDR)都没覆盖所问时段时,技能读的是同样的来源,照旧收口。"""
-    if (pack.candidate_causes or tpotential.anomalies(pack.evidence)
-            or any(ev.source in HISTORY_COVERAGE_SOURCES for ev in pack.evidence)):
+    if pack.candidate_causes or any(ev.source in HISTORY_COVERAGE_SOURCES for ev in pack.evidence):
+        return []
+    seen = tpotential.anomalies(pack.evidence)
+    if seen and not (all(ev.metric == winprobe.METRIC_ACTIVE_SURGE for ev in seen)
+                     and re.search(r"CPU|处理器|计算负载", pack.query_text or "", re.I)
+                     and nextrec.window_of(pack.eval_window)):
         return []
     sugs = nextrec.suggestions(pack.query_text, pack.eval_window, nextrec.available_skills())
+    if seen:
+        sugs = tuple(s for s in sugs if s.skill == nextrec.TOPSQL)
+    return list(sugs)
+
+
+def first_read(pack: TriagePack) -> Tuple[str, ...]:
+    """程序只提前发起首诊已建议的同窗语句、内存或事务号回收读数。"""
+    if nextrec.XID_ERROR.search(pack.query_text or ""):
+        return next((s.skill_argv for s in record_suggestions(pack) if s.skill == "gaussdb-vacuum"), ())
+    memory = re.search(r"内存|memory|OOM", pack.query_text or "", re.I)
+    if not memory and not re.search(r"CPU|处理器|计算负载", pack.query_text or "", re.I):
+        return ()
+    skill = nextrec.MEMANALYZE if memory else nextrec.TOPSQL
+    return next((s.skill_argv for s in record_suggestions(pack) if s.skill == skill), ())
+
+
+def _record_lines(pack: TriagePack, ledger_path: str, session_handle: str, script_path: str) -> List[str]:
+    sugs = record_suggestions(pack)
     if not sugs:
         return []
     entry = f"python3 {script_path}" if script_path else DIAGNOSE_COMMAND
@@ -295,6 +330,12 @@ def render_triage_summary(
 ) -> str:
     """渲染首诊包 stdout 摘要(严格 ≤2 KB):环境、证据 E1..En、KB 命中、停止规则与调度计划。"""
     lines = _head_lines(pack)
+    from ..evidence import catalog_focus
+    focus = catalog_focus.topic(pack.query_text or "")
+    if focus:
+        check = "源表触发事件与 tgenabled" if focus == "trigger" else "目标表 relpersistence 与异常恢复日志"
+        lines.append("先核对%s。对齐启动与对象创建、修改时刻。先例须能解释本次写入缺口，"
+                     "不符时在取舍中注明差异，已有证据不用再查同一案例。" % check)
     lines.extend(ev.summary for ev in pack.evidence if ev.source == winprobe.hist_xact.SCRIPT)
     plan = pack.dispatch_plan
     if plan is not None:
@@ -328,9 +369,24 @@ def render_triage_summary(
     choices = action_candidates(pack)
     if any(c.get("conditional_fallbacks") for c in choices):
         knowledge += "（另有条件后备候选，提交后交代触发条件和本次审批要求）"
+    evidence = _evidence_lines(pack)
     if knowledge:
-        lines.append(knowledge)
-    lines.extend(_evidence_lines(pack))
+        tail_len = len(_detail_command(ledger_path, session_handle, script_path).encode()) + 48
+        if len("\n".join([*lines, knowledge, *evidence]).encode()) + tail_len > max_bytes:
+            required = _knowledge_line({k: pack.kb_hits.get(k) for k in ("rules", "defects")})
+            if required:
+                lines.append(required)
+            if any(c.get("conditional_fallbacks") for c in choices):
+                lines.append("条件后备候选须交代触发条件和审批要求。")
+            # 优先保留第一条实测及其候选标题，再安放不重复的历史线索。
+            cut = next((i + 1 for i, row in enumerate(evidence) if row.startswith("- [")), len(evidence))
+            lines.extend(evidence[:cut])
+            evidence = evidence[cut:]
+            room = max_bytes - len("\n".join(lines).encode()) - tail_len
+            lines.extend(brief_candidates(pack.kb_hits, pack.evidence, byte_limit=min(256, room)))
+        else:
+            lines.append(knowledge)
+    lines.extend(evidence)
     for choice in choices:
         act = choice["action"]
         lines.append("处置 %s（根因 %s）%s" % (choice["candidate_id"], choice["cause_candidate_id"], _brief(act["text"], 165))
@@ -698,6 +754,7 @@ def stdout_budget(pack: TriagePack) -> int:
     extra += sum(len(line.encode("utf-8")) for line in quiet)
     # 命中已知缺陷时知识库前置行多出的那句提醒(v1.7.3):补上字节,不挤掉证据行
     extra += len(defect_hint((getattr(pack, "kb_hits", None) or {}).get("defects") or ()).encode("utf-8"))
+    extra += len(_graph_hint(getattr(pack, "kb_hits", None) or {}).encode("utf-8"))
     return min(MAX_MULTI_BYTES, MAX_SUMMARY_BYTES + extra)
 
 

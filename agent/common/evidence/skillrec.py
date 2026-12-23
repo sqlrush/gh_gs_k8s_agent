@@ -490,6 +490,7 @@ def record(ledger: EvidenceLedger, cmd: Command, payload: Any, convert: Callable
     items = [_item(raw, cmd.label) for raw in kept]
     updated = append_items(ledger, items)
     added = updated.items[len(ledger.items):]
+    sys.audit("gsdb.answer.facts", "return", tuple(it.id for it in added if it.kind == "measured" and it.confirmed))
     return Recorded(updated, tuple(added), _seeds(ledger, cmd.skill, kept, added), max(0, len(rows) - len(kept)),
                     tuple(_severity(raw) for raw in kept), pointed)
 
@@ -511,6 +512,10 @@ def _with_pointed(skill: str, payload: Any, convert: Callable[..., List[Dict[str
                   rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Tuple[str, ...]]:
     """(条目, 一并记了逐行读数的维度);指到的维度这次没采到(技能参数筛掉了)时照原样。"""
     pointed = pointed_dims(rows)
+    # 同次实时快照已经包含会话时，保留最高占用者和调用位置。缺维度继续使用原概况。
+    if skill == "gaussdb-memanalyze" and isinstance(payload, Mapping) and payload.get("mode", "snapshot") == "snapshot":
+        if payload and not pointed:
+            pointed = ("L3 会话",)
     if not pointed:
         return rows, ()
     try:

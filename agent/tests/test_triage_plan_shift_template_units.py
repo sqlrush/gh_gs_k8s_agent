@@ -85,7 +85,7 @@ def test_both_kinds_of_shift_become_one_potential_root_with_the_analyze_action(i
                              + potential.STALE_TITLE % ("acct.t_txn", 300000000, 329000000))   # 数字照抄统计实测
     assert "统计信息已滞后" in root["title"] and "多约" not in root["title"]       # 明说滞后;相减出的差额证据门不认
     assert root["missing"] == potential.STALE_MISSING % "acct.t_txn"
-    assert "不重新收集统计的话，它下次执行仍会按同样的估算选计划" in root["missing"]
+    assert "统计、参数和数据分布不变时，下次执行仍可能选到同类计划" in root["missing"]
     once, fix = tpl["actions"]
     for act in (once, fix):
         assert (act["kind"], act["priority"], act["executor"], act["target"], act["manual"], act["approval"]) == (
@@ -173,7 +173,7 @@ def test_without_table_stats_the_misestimate_carries_the_root_and_the_analyze_ac
     assert root["title"] == potential.PLAN_SHIFT_TITLE % SID + potential.MISEST_TITLE % ("t_txn", 1, 725000)
     assert root["title"].endswith("，疑似统计信息滞后")              # 没有表统计实测:只说疑似,不说成已滞后
     assert root["missing"] == potential.MISEST_MISSING % "t_txn" and root["evidence_ids"] == ["E23"]
-    assert "不重新收集统计的话，它下次执行仍会按同样的估算选计划" in root["missing"]
+    assert "统计、参数和数据分布不变时，下次执行仍可能选到同类计划" in root["missing"]
     once, fix = tpl["actions"]
     assert [(a["kind"], a["target"], a["priority"], a["role"]) for a in (once, fix)] == [
         ("收集统计信息", "t_txn", "P2", "止血"), ("收集统计信息", "t_txn", "P2", "根治")]

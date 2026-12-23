@@ -2,7 +2,7 @@
 
 真模型里素材都有、正文总漏;过证据门之后、只对巡检台账确定地加写作要求,值都从台账取。钉住:
   1. 换计划根因:执行历史里此前连续几天每天同一小时都执行时,要求写出执行次数没变(时段内次数落在此前逐日范围内才说)
-     与「明天同一时间还会再犯」(所读表统计滞后或估算偏差时才说);
+     与「同一时段有复发风险」(所读表统计滞后或估算偏差时才说);
   2. 体检读数:台账里有健康检查实测时,要求单独陈述、不自己把它们和根因说成一致;
   3. 归因到备份且有改备份策略的记录:处置写成先向操作人核实、再改回原窗口(改策略前最后一次自动备份的开始时刻)或限速,
      今天这次备份会自行结束(改策略后同窗口上一次的用时)、不必中途取消;原窗口取不到时照实说;
@@ -71,7 +71,7 @@ def _lines(ledger, judgment):
 def test_a_shift_root_asks_for_unchanged_runs_and_tomorrow():
     line = inspect_writing.plan_root_line(_ledger(_shift(), STALE_ITEM), _judgment(["E5", "E6"]))
     assert "写明执行次数没变（[E5] 执行历史：此前 6 天每天 10:00 那一小时每天 40 次，时段内 40 次）" in line
-    assert "它每天 10:00 那一小时都执行（[E5] 执行历史），不重新收集统计的话明天同一时间还会再犯" in line
+    assert "10:00" in line and "同一时段有复发风险" in line and "还会再犯" not in line
 
 
 def test_no_runs_or_tomorrow_claim_without_the_daily_history():
@@ -82,7 +82,7 @@ def test_no_runs_or_tomorrow_claim_without_the_daily_history():
 def test_more_runs_today_only_keeps_tomorrow():
     more = "；此前 6 天每天 10:00 那一小时都执行、每天 40 次，时段内 80 次"
     line = inspect_writing.plan_root_line(_ledger(_shift(more), STALE_ITEM), _judgment(["E5", "E6"]))
-    assert "执行次数没变" not in line and "明天同一时间还会再犯" in line
+    assert "执行次数没变" not in line and "同一时段有复发风险" in line
 
 
 # ---------------------------------------------------------------- 2 体检读数单独陈述
@@ -183,7 +183,7 @@ def test_roots_named_by_their_object_are_matched_too():
     delta = _item("E3", "triage.sql_delta", DELTA, "sql_delta_ms", objects=("3058812746",))
     assert "调用次数没变" in inspect_writing.calls_line(_ledger(delta), _judgment(["E77"], primary="3058812746"))
     line = inspect_writing.plan_root_line(_ledger(_shift(), STALE_ITEM), _judgment(["E101"], primary="acct.t_txn"))
-    assert "统计信息已滞后" in line and "明天同一时间还会再犯" in line
+    assert "统计信息已滞后" in line and "同一时段有复发风险" in line
 
 
 # ---------------------------------------------------------------- 7 此刻读数

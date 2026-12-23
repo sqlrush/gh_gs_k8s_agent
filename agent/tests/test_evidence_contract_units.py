@@ -634,3 +634,18 @@ def test_writing_material_names_causes_and_preserves_database_version(ledger, ju
     assert "openGauss 7.0.0-RC3" in material
     assert model.confirmed_root_causes()[0].title in material
     assert "[E1]" not in material and "根因 RC1" not in material and "[RC1]" not in material
+
+def test_ordinary_graph_path_is_visible_but_not_a_measured_fact():
+    from common.triage.summary import _knowledge_line
+    path = query.PathRef("写入等待", "长事务持锁", "高风险操作", (CASE,), ("archive",))
+    refs = query.FindingRefs("x", "", "", paths=(path, path))
+    result = query.QueryResult(query.KbStatus(True), items=(refs,))
+    hits = triage._kb_hits_from_result(result)
+    assert not hits["precedents"] and not hits["defects"]
+    line = _knowledge_line(hits)
+    assert line.count("写入等待") == 1 and "图谱" in line and "长事务持锁" in line
+    assert CASE in line and "待核" in line and "高风险操作" not in line
+    case = query.Ref("case:" + CASE, "case", "写入", 0.89)
+    hits = triage._kb_hits_from_result(replace(result, items=(replace(refs, cases=(case,)),)))
+    assert "先例" in _knowledge_line(hits) and "图谱" in _knowledge_line(hits)
+    assert len(hits["precedents"]) == 1 and len(hits["graph_paths"]) == 1

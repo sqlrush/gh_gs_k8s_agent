@@ -190,3 +190,34 @@ def test_nested_query_name_is_extracted_before_text_truncation_without_exposing_
     assert not any("secret" in line or "fake." in line or "nope." in line for line in lines)
     assert not any("gaussdb-procinfo" in line for line in
                    nextrec.call_lines(items, items, *args, ["gaussdb-sqltune"]))
+
+def test_a_windowed_cpu_spike_needs_statement_costs_even_when_app_is_known(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from common.triage import summary
+    monkeypatch.setattr(nextrec, "available_skills", lambda: ALL)
+    pack = replace(_window_pack(tmp_path, spike="09:05"), query_text="上午 CPU 上升，查询变慢了，查下原因")
+    path = "/data/evidence/" + "b" * 48 + ".json"
+    text, block = summary.triage_stdout_parts(pack, path, session_handle="demo",
+                                             script_path="/opt/agent/skills/gaussdb-diagnose/scripts/diagnose.py")
+    assert text.count(" -- gaussdb-topsql ") == 1 and "09:00" in text
+    assert summary.first_read(pack)[0] == nextrec.TOPSQL
+    assert summary.first_read(replace(pack, query_text="查看数据库状态")) == ()
+    assert '"status":"potential"' in block and text.endswith(block)
+    assert len(text.encode()) <= summary.stdout_budget(pack)
+    monkeypatch.setattr(nextrec, "available_skills", lambda: ())
+    assert " -- gaussdb-topsql " not in summary.render_triage_stdout(pack, path)
+    assert summary.first_read(pack) == ()
+
+def test_xid_page_error_reads_vacuum_in_current_scope_only(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from common.triage import summary
+
+    monkeypatch.setattr(nextrec, "available_skills", lambda: ("gaussdb-vacuum",))
+    pack = replace(_window_pack(tmp_path, spike="09:05"), evidence=(),
+                   query_text="建表失败 Can't fit xid into page")
+    assert not summary.first_read(pack)
+    current = replace(pack, eval_window={})
+    assert summary.first_read(current) == ("gaussdb-vacuum",)
+    assert not summary.first_read(replace(current, query_text="建表权限不足"))
+    monkeypatch.setattr(nextrec, "available_skills", lambda: ())
+    assert not summary.first_read(current)

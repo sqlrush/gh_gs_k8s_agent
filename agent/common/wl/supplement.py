@@ -54,6 +54,14 @@ def asp_window(runner: Any, begin: str, end: str) -> Supplement:
     return _fetch(runner, "adhoc.asp_window", routed=False, begin=begin, end=end)
 
 
+def rank_limit(name: str, cap: int) -> str:
+    note = "已到 %d 行上限，结果可能截断，排名仅限返回范围，不能代表全库。" % cap
+    if name == "adhoc.user_tables":
+        note += ("该清单先按活元组数降序取表，再在入选表中按死元组数排序。"
+                 "活元组少但死元组多的表可能漏选，不能据此判断全库死元组最多的表。")
+    return note
+
+
 def _fetch(runner: Any, name: str, *, routed: bool, begin: str = "", end: str = "") -> Supplement:
     """在业务库按 dbName 路由。历史采样与库号对照只允许在 postgres 取。"""
     client = getattr(runner, "client", None)
@@ -129,5 +137,5 @@ def _fetch(runner: Any, name: str, *, routed: bool, begin: str = "", end: str = 
         when, basis = clock.now()
         runcache.save(scope, entry.id, name, values, list(rows[:cap]), when + "（" + basis + "）")
     if len(rows) >= cap:
-        note += "已到 %d 行上限，结果可能截断，排名仅限返回范围，不能代表全库。" % cap
+        note += rank_limit(name, cap)
     return Supplement(name, target, note, rows[:cap], attempted)

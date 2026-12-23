@@ -59,9 +59,15 @@ def short_label(rc: Any) -> str:
     return root_label(rc) if not title and len(root_label(rc)) <= MAX_LABEL_CHARS else ""
 
 
+def evidence_gap(text: str) -> str:
+    """复发条件属于分析正文，单列的这句话不作为取数失败或人工任务。"""
+    return re.sub(r"[；;。]\s*统计(?:信息)?、参数和数据分布不变时，下次(?:\s+\d\d?:\d\d\s+)?(?:同条件)?执行仍可能(?:选到同类计划|复发)[。.)）]?$",
+                  "", str(text or "").strip())
+
+
 def _root_item(rc: Any) -> str:
     name = short_label(rc)
-    missing = str(rc.missing or "").strip() or DEFAULT_MISSING
+    missing = evidence_gap(rc.missing) or DEFAULT_MISSING
     if name:
         return "要确认是不是「%s」造成的，还需要：%s" % (name, missing)
     return "要确认这个原因，还需要：%s" % missing
@@ -95,7 +101,7 @@ def _unchecked_item(unchecked: Sequence[str]) -> List[str]:
         return []
     shown = "、".join(names[:MAX_UNCHECKED_NAMED]) + ("等 %d 项" % len(names) if len(names) > MAX_UNCHECKED_NAMED
                                                        else "")
-    return ["这次没能查到%s，需要有人到平台或库上补看" % shown]
+    return ["这次没能查到%s，请权限管理员核对访问范围和授权，DBA 在同一实例、同一业务库复核缺失读数" % shown]
 
 
 def _claim_items(claims: Sequence[Mapping[str, Any]], measured_slots: Sequence[str]) -> List[str]:
@@ -126,5 +132,5 @@ def from_state(judgment: Optional[Any], state: Mapping[str, Any]) -> Tuple[str, 
     measured = [k for k, v in slots.items() if isinstance(v, Mapping) and v.get("state") == "measured"]
     return items(judgment, verdict=str(state.get("alert_verdict") or "n/a"),
                  verdict_basis=str(state.get("alert_basis") or ""),
-                 unchecked=tuple(state.get("unchecked") or ()), claims=tuple(state.get("claims") or ()),
+                 unchecked=tuple(state.get("collection_gaps", state.get("unchecked")) or ()), claims=tuple(state.get("claims") or ()),
                  measured_slots=measured)

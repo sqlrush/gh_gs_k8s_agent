@@ -17,6 +17,7 @@ import datetime
 import os
 import pathlib
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
@@ -354,6 +355,8 @@ class KbSession:
         merged_objs = tuple(objects) + (env_ctx.query_objects() if env_ctx is not None else ())
         idents = identifiers_in(q_text + " " + " ".join(merged_objs))
         tokens = kbtext.query_tokens(q_text + " " + " ".join(merged_objs))
+        if free_text and not _short_query(tokens):
+            tokens = list(dict.fromkeys([*tokens, *kbtext.symptom_tokens(q_text)]))
 
         emb: Optional[List[float]] = None
         if self.embedder is not None:
@@ -365,7 +368,8 @@ class KbSession:
                 self._vector_failed = True
                 notes.append("向量本次超时/失败,只用词法 + 图")
 
-        lex = self._safe(lambda: self.pg.search_chunks_lexical(tokens, k=30)) or []
+        lex_result = self._safe(lambda: self.pg.search_chunks_lexical(tokens, k=30))
+        lex = lex_result or []
         vec = self._safe(lambda: self.pg.search_chunks_vector(emb, k=30)) if emb is not None else None
         fused = rrf([lex, vec] if vec is not None else [lex])
         by_kind: Dict[str, List[Tuple[float, spg.Hit]]] = {}
@@ -411,8 +415,10 @@ class KbSession:
 
         # 图:现象节点 → 路径;对象 → 条款
         paths: List[PathRef] = []
+        graph_state = "absent" if self.graph is None else "budget"
         if self.graph is not None and time.monotonic() - started < TIME_BUDGET_S:
-            nl = self._safe(lambda: self.pg.search_nodes_lexical(tokens, k=10, kinds=["symptom"])) or []
+            nodes = self._safe(lambda: self.pg.search_nodes_lexical(tokens, k=10, kinds=["symptom"]))
+            nl = nodes or []
             nv = self._safe(lambda: self.pg.search_nodes_vector(emb, k=10, kinds=["symptom"])) if emb is not None else None
             nfused = rrf([nl, nv] if nv is not None else [nl])
             node_ok = [(i, s, h, l, v) for i, (s, h, l, v) in nfused.items()
@@ -421,10 +427,11 @@ class KbSession:
             symptom_ids = [i for i, s, h, l, v in sorted(node_ok, key=lambda p: -p[1])
                            if s >= th.symptom and (v >= th.vector_min or l >= best_node * th.node_relative_floor)][:3]
             today = datetime.date.today().isoformat()
-            hits = self._safe(lambda: self.graph.paths(symptom_ids, today=today)) or []
+            hits = self._safe(lambda: self.graph.paths(symptom_ids, today=today))
+            graph_state = "ok" if nodes is not None and hits is not None else "error"
             # 按现象的匹配名次排,同一现象内再按案例支持数——不能让弱匹配的现象靠案例多挤到前面
             rank = {sid: i for i, sid in enumerate(symptom_ids)}
-            hits = sorted(hits, key=lambda p: (rank.get(p.symptom_id, 99), -len(p.cases)))
+            hits = sorted(hits or [], key=lambda p: (rank.get(p.symptom_id, 99), -len(p.cases)))
             for p in hits[:th.top_path]:
                 paths.append(PathRef(symptom=p.symptom, rootcause=p.rootcause, action=p.action,
                                      cases=tuple(c.split(":", 1)[1] if c.startswith("case:") else c for c in p.cases),
@@ -453,6 +460,7 @@ class KbSession:
         refs = FindingRefs(key=key, label=label, query=q_text, clauses=tuple(clauses), cases=tuple(cases),
                            paths=tuple(paths), raws=tuple(raws), guides=tuple(guides), notes=tuple(notes),
                            typed=typed, topics=tuple(topics), hints=hints)
+        sys.audit("gsdb.kb.search", lex_result is not None, graph_state, refs)
         if not refs.clauses and not refs.cases and not refs.paths:
             self._log_miss(key, q_text)
         return refs

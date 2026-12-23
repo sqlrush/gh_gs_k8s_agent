@@ -48,6 +48,7 @@ class ConclusionPack:
     degraded: bool = False
     degrade_reason: str = ""
     corrections: Tuple[Correction, ...] = ()
+    connection_basis: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -59,6 +60,7 @@ class ConclusionPack:
             "status": self.status,
             "rendered_markdown": self.rendered_markdown,
             "ledger_id": self.ledger_id,
+            "connection_basis": self.connection_basis,
             "judgment": self.judgment.to_dict() if self.judgment else None,
             "recheck_targets": [f.to_dict() for f in self.recheck_targets],
             "degraded": self.degraded,
@@ -82,6 +84,7 @@ class ConclusionPack:
             status=str(data.get("status") or "inconclusive").strip(),
             rendered_markdown=str(data.get("rendered_markdown") or ""),
             ledger_id=str(data.get("ledger_id") or "").strip(),
+            connection_basis=str(data.get("connection_basis") or ""),
             judgment=StructuredJudgment.from_dict(j_raw) if isinstance(j_raw, Mapping) else None,
             recheck_targets=targets,
             degraded=bool(data.get("degraded", False)),
@@ -101,6 +104,20 @@ def _derive_recheck_targets(
         chosen = [target for target in judgment.followups if any(matches_target(target, actual) for actual in measured)]
         return tuple(chosen[:3])
     return tuple(measured[:2])
+
+
+def _connection_basis(ledger: EvidenceLedger) -> str:
+    """仅保留同条连接构成实测中的计数与上限，不保存应用名或查询原文。"""
+    for item in ledger.items:
+        if (item.source != "triage.conn_mix" or item.metric != "connections_total"
+                or not item.confirmed or item.kind != "measured" or type(item.value) is not int):
+            continue
+        head = item.summary.split("，按状态", 1)[0]
+        pair = re.fullmatch(r"此刻客户端连接共 (\d+) 个（不含内核后台线程），连接使用率 [0-9.]+%（(\d+) / max_connections = ([1-9]\d*)）", head)
+        if (pair and pair[1] == pair[2] == str(item.value) and re.fullmatch(r"E[0-9]+", item.id)):
+            state = "未达到上限" if item.value < int(pair[3]) else "达到或超过上限"
+            return f"[{item.id}] 当次采样客户端连接 {pair[1]}/{pair[3]}（不含内核后台线程），{state}。不代表应用连接池或其他时刻的用量。"
+    return ""
 
 
 def build_pack(
@@ -124,6 +141,7 @@ def build_pack(
         status=status,
         rendered_markdown=rendered_markdown,
         ledger_id=ledger.ledger_id,
+        connection_basis=_connection_basis(ledger),
         judgment=judgment,
         recheck_targets=_derive_recheck_targets(ledger, judgment),
         degraded=degraded,
@@ -178,6 +196,8 @@ def render_trace(pack: ConclusionPack) -> str:
         "- **实例**：%s ｜ **结论状态**：%s%s"
         % (pack.env_summary or pack.instance_key, pack.status, "（已降级）" if pack.degraded else ""),
     ]
+    if pack.connection_basis:
+        lines.append("- **连接水位复核**：" + pack.connection_basis)
     if pack.degrade_reason:
         lines.append("- **降级原因**：%s" % pack.degrade_reason)
 

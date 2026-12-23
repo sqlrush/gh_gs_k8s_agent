@@ -89,6 +89,7 @@ def test_uncited_db_limit_matches_the_requested_database_and_does_not_prove_satu
     rows = [{"datname": "store", "datconnlimit": 41}, {"datname": "store_1", "datconnlimit": 67}]
     text = _recorded(rows, "store_1 拒绝连接，报连接数超限")
     assert "datconnlimit" in text and "67" in text and "41" not in text and "同一" in text
+    assert "新建连接" in text and "已有连接" in text and "单凭上限" in text
     assert "已用满" not in text and "datconnlimit" not in _recorded(rows, "别的库为什么慢")
     assert "datconnlimit" not in _recorded(rows, "store_10 连接数不够了")
 

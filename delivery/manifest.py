@@ -128,7 +128,7 @@ COMMON = {
         "triage/history.py", "triage/hist_xact.py", "triage/knowledge.py", "triage/lock_chain.py", "triage/pack.py", "triage/sql_delta.py", "triage/summary.py", "triage/time_model.py",
         "triage/compound.py", "triage/cpu_rank.py", "triage/replication.py", "triage/running_sql.py",
         "triage/runtime_plan.py", "triage/waiter_digest.py", "triage/reltime.py", "triage/winprobe.py", "triage/winsnap.py",
-        "triage/potential.py", "triage/nextrec.py", "triage/normal_metrics.py",
+        "triage/potential.py", "triage/nextrec.py", "triage/follow_read.py", "triage/normal_metrics.py",
         "triage/pending.py", "triage/plan_actions.py", "triage/replay_conflict.py", "triage/vacuum_root.py",
         "triage/wait_event_delta.py", "triage/window_hint.py",
         "triage/conn_mix.py", "triage/lock_dup.py", "triage/session_mix.py", "triage/stats_skew.py", "triage/parse_time.py", "triage/compare_more.py", "triage/emergency_hot.py", "triage/obs_clock.py",
@@ -151,11 +151,11 @@ COMMON = {
         # 时段短于快照间隔时按分钟级序列找时段内的主导语句(已恢复的冲高)
         "triage/recurring.py", "triage/running_mem.py", "triage/window_sql.py",
         # 备库查询被恢复冲突取消(v1.7.2):首诊读相关参数记成实测;写作素材里这类现象的领域要点
-        "triage/standby_cancel.py", "evidence/playbook.py",
+        "triage/standby_cancel.py", "evidence/playbook.py", "evidence/row_guidance.py",
         # 此刻安静不能说明对象、数据、计划、报错类现象正常(v1.7.2):按原话现象分类
         "triage/quiet_scope.py",
         # 按本次实测补查知识库(v1.7.3 rc5):record 记完实测后,新出现的现象词带上原话再查一次,补进讲这个现象的先例
-        "triage/kb_requery.py",
+        "triage/kb_requery.py", "triage/kb_brief.py",
         # 实测里的现象词与下一步(v1.7.3 rc5):自治事务 / 定时作业 / 存储过程 / 条件里的自定义函数 → 取过程或函数体
         "triage/phenomena.py",
         # 参数差异缩到相邻两次快照(v1.7.3 rc10):gaussdb-changes 逐段比对 WDR 快照,记账按缩到的那一段对时间
@@ -187,7 +187,7 @@ COMMON = {
         # 判断点了名、或同一对象同一时刻已在所引读数里的实测不进「正文禁提」(v1.7.3 rc8)
         "evidence/excluded_named.py",
         # 「还不能确定根因」的兜底正文写成人话:最强的线索、方向与具体的下一步(v1.7.3,从 renderer 拆出)
-        "evidence/degraded.py",
+        "evidence/degraded.py", "evidence/closing_facts.py", "evidence/row_closure.py", "evidence/catalog_focus.py",
         # 已知缺陷归因的证据门与写法:登记且命中、版本在受影响范围、鉴别条件逐条有实测才放「确认是已知缺陷」(v1.7.3)
         "evidence/defect_claim.py", "evidence/defect_writing.py",
         # 高频短事务排队与自治事务的首诊判读、定时作业会话的两步止血、绑定参数的通用计划提示、

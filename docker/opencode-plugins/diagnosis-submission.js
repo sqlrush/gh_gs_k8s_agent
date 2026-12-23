@@ -29,6 +29,60 @@ function ledgerArgs({ ledger_file: ledger, session }) {
   return (session ? " --session " + session : "") + " --ledger " + ledger
 }
 
+// 只检索已登记条目的元数据。后续取数、申请均由原有技能决定，仍受白名单预算与权限约束。
+const LOOKUPS = [
+  [/重复键|主键冲突|唯一键冲突|duplicate key value/iu, "主键序列与表最大键值 last_value is_called increment_by max_id"],
+  [/分区.{0,20}(?:维护|删除|截断|清理|切换)|全局索引/u, "分区表全局索引与可用性 pg_index indisusable index_usable"],
+  [/(?:外键|父表|主表).{0,40}(?:清理|删除|慢|删)|(?:删|清理).{0,40}(?:慢|耗时|分钟)/u, "父表外键约束和子表索引前导列 pg_constraint pg_index"],
+  [/permission denied for (?:schema|relation|table)|(?:表|模式).{0,16}(?:无权|权限不足)/iu, "实际角色的模式 USAGE 和表 SELECT 权限 schema_usage can_read"],
+  [/触发器|(?:流水|明细).{0,16}(?:不涨|不再新增|不再更新|没有新增)/u, "触发器定义与启用状态 pg_trigger tgenabled"],
+  [/(?:重启|宕机|被杀掉|重新拉起|自动拉起|中间表|非日志表)[\s\S]{0,65}(?:清空|是空的|为空|空了|丢失|不见|消失|没了|没有数据)/u, "表持久性和非日志表 pg_class relpersistence"],
+  [/conflict with recovery|与恢复冲突|备库.{0,20}冲突/iu, "备库回放冲突分类 pg_stat_database_conflicts confl_snapshot confl_lock"],
+  [/idle in transaction|空闲事务|事务中空闲|连接越来越多.{0,20}挂着/iu, "事务中空闲会话按应用与语句归并 pg_stat_activity state xact_start query application_name"],
+  [/连接数超限|too many connections|数据库连接限额/iu, "业务库连接限制 pg_database datconnlimit"],
+]
+
+function allowsLookup(text) {
+  return !/(?:不(?:要|需|用|许|得)|别|勿|禁止|禁用|无需|仅|只需|只看|不再).{0,18}(?:查|取数|调用|白名单|检索|目录|解释|使用|登录|连库|执行|操作)|(?:白名单|旁路).{0,10}(?:关|禁)|多实例|两件事|do not|don't|without (?:running|querying)/iu.test(text)
+}
+
+export function firstReadCommand(receipt, parts) {
+  const args = receipt?.first_read
+  if (!Array.isArray(args) || typeof receipt.session !== "string" || !receipt.session || !Array.isArray(parts)) return
+  const target = ledgerArgs(receipt)
+  const text = parts.filter(p => p.type === "text").map(p => p.text).join("\n")
+  if (!target || !allowsLookup(text)) return
+  if (args.length === 1 && args[0] === "gaussdb-vacuum" && /can['’]t fit xid into page|事务号(?:回收|回卷|冻结|跨度)/iu.test(text))
+    return DIAGNOSE + " record" + target + " -- gaussdb-vacuum"
+  const prefix = DIAGNOSE + " record" + target + " --follow-evidence -- "
+  let key
+  if (args[0] === "gaussdb-memanalyze" && /内存|memory|OOM/iu.test(text)) {
+    if (args.length === 2 && args[1] === "snapshot") return prefix + "gaussdb-memanalyze snapshot"
+    if (args[1] === "history") key = "gaussdb-memanalyze history"
+  } else if (args[0] === "gaussdb-topsql" && /CPU|处理器|计算负载/iu.test(text)) {
+    key = "gaussdb-topsql"
+  }
+  const period = args.slice(key === "gaussdb-topsql" ? 1 : 2)
+  const minute = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u.test(v)
+  if (!key || period.length !== 4 || period[0] !== "--from" || period[2] !== "--to" ||
+      !minute(period[1]) || !minute(period[3]) || period[1] >= period[3]) return
+  return prefix + key + " --from '" + period[1] + "' --to '" + period[3] + "'"
+}
+
+export function catalogCommand(receipt, parts) {
+  if (receipt?.catalog_search !== true || typeof receipt.session !== "string" || !receipt.session) return
+  const target = ledgerArgs(receipt)
+  if (!target || !Array.isArray(parts)) return
+  const text = parts.filter(p => p.type === "text").map(p => p.text).join("\n")
+  if (!allowsLookup(text)) return
+  const hits = LOOKUPS.filter(([pattern]) => pattern.test(text))
+  if (hits.length !== 1) return
+  // 不把提问或 SQL 拼进命令，仅保留一个结构明确的模式.表名。
+  const name = text.match(/\b[A-Za-z_][A-Za-z_0-9]{0,62}\.[A-Za-z_][A-Za-z_0-9]{0,62}\b/u)?.[0]
+  const need = hits[0][1] + (name ? " " + name : "")
+  return "python3 $GSDB_SKILLS_DIR/gaussdb-whitelist/scripts/whitelist.py search" + target + " --need '" + need + "'"
+}
+
 export function directCommand(receipt) {
   const { direct_judgment: judgment } = receipt
   if (!judgment || judgment.status !== "confirmed" || !Array.isArray(judgment.root_causes) ||
@@ -60,7 +114,9 @@ export function submitCommand(receipt) {
 export function submitTool(request, command, directory, description = "提交本次首诊的已确证候选") {
   const tool = request.tools?.find(t => t.type === "function" && t.function?.name === "bash")
   if (!tool) return
-  const args = {command, description, workdir: directory, timeout: 30000}
+  // 自动首查可能串行追加两次只读取证。checkCommand 仍会按本轮剩余时间截短。
+  const timeout = command.includes(" --follow-evidence -- ") ? 75000 : 30000
+  const args = {command, description, workdir: directory, timeout}
   const call = {id: "call_" + randomUUID(), type: "function", function: {name: "bash", arguments: JSON.stringify(args)}}
   const base = {id: "gsdb-submit-" + randomUUID(), created: Math.floor(Date.now() / 1000), model: request.model}
   if (!request.stream) return Response.json({...base, object: "chat.completion", choices: [

@@ -29,21 +29,21 @@ _BLOCK_RE = re.compile(re.escape(BEGIN) + r"\n(.*?)\n" + re.escape(END), re.S)
 
 # 技能 → 拼哪几段(顺序即拼接顺序)。cite 只给不带知识库契约的两处:带契约的 9 个技能,引用写法在契约里(同一段原文,有守卫)。
 SKILL_PARTS: Dict[str, Tuple[str, ...]] = {
-    "gaussdb-health": ("common", "health"),
-    "gaussdb-config": ("common", "health"),
-    "gaussdb-wdr": ("common", "wdr"),
-    "gaussdb-lockwait": ("common", "fault", "related"),
-    "gaussdb-waitevent": ("common", "fault", "related"),
-    "gaussdb-vacuum": ("common", "fault", "related"),
-    "gaussdb-memanalyze": ("common", "fault", "related"),
-    "gaussdb-sqltune": ("common", "sqltune"),
-    "gaussdb-proctune": ("common", "proctune"),
-    "gaussdb-explain": ("common", "explain"),
-    "gaussdb-topsql": ("common", "ranking"),
-    "gaussdb-slowsql": ("common", "ranking"),
-    "gaussdb-kb": ("common", "qa", "cite"),
+    "gaussdb-health": ("common_heading", "common", "health"),
+    "gaussdb-config": ("common_heading", "common", "health"),
+    "gaussdb-wdr": ("common_heading", "common", "wdr"),
+    "gaussdb-lockwait": ("common_heading", "common", "fault", "related"),
+    "gaussdb-waitevent": ("common_heading", "common", "fault", "related"),
+    "gaussdb-vacuum": ("common_heading", "common", "fault", "related"),
+    "gaussdb-memanalyze": ("common_heading", "common", "fault", "related"),
+    "gaussdb-sqltune": ("common_heading", "common", "sqltune"),
+    "gaussdb-proctune": ("common_heading", "common", "proctune"),
+    "gaussdb-explain": ("common_heading", "common", "explain"),
+    "gaussdb-topsql": ("common_heading", "common", "ranking"),
+    "gaussdb-slowsql": ("common_heading", "common", "ranking"),
+    "gaussdb-kb": ("common_heading", "common", "qa", "cite"),
     # 巡检(v1.7.0):写作沿用 runtime 的故障排查与健康检查模板;五处微调写在技能「规则」与写作素材里,冲突时以它们为准
-    "gaussdb-inspect": ("common", "fault", "health"),
+    "gaussdb-inspect": ("common_heading", "common", "fault", "health"),
 }
 # 刻意不套模板的:登录、取 SQL 文本、导入流程是操作而不是分析;存储过程源码查看与耗时排名是取数;
 # SQL 审查按行方原有的「SQL 审查输出」格式(2026-10-26 定)。gaussdb-kb-import 只在容器线(gh_agent_k8s)有,
@@ -52,7 +52,7 @@ SKILL_PARTS: Dict[str, Tuple[str, ...]] = {
 UNTEMPLATED = ("gaussdb-login", "gaussdb-sqlfetch", "gaussdb-kb-init", "gaussdb-kb-import", "gaussdb-procinfo",
                "gaussdb-topproc", "gaussdb-sqlreview", "gaussdb-changes", "gaussdb-diagnose", "gaussdb-logparse",
                "gaussdb-whitelist")
-AGENTS_PARTS = ("routing", "common", "fault", "related", "qa", "cite")
+AGENTS_PARTS = ("routing", "common_heading", "evidence_scope", "common", "fault", "related", "qa", "cite")
 KB_IMPORT_AGENTS_PARTS = ("qa", "cite")      # 知识库导入环境(容器版)的根提示词:只有知识问答与引用写法
 ROOT_PROMPTS = (("AGENTS.md", AGENTS_PARTS), ("AGENTS-kb-import.md", KB_IMPORT_AGENTS_PARTS))
 _AGENTS_ANCHOR = "\n## 输出格式要求"

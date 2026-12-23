@@ -252,6 +252,15 @@ def _cmd_triage(args: argparse.Namespace) -> int:
                 and pack.dispatch_plan and not pack.dispatch_plan.branches
                 and not any(pack.kb_hits.values())):
             clock["direct_judgment"] = tsummary.build_judgment_template(pack)
+        if (clock["require_submission"] and not pack.candidate_causes and not ledger.compound_leads
+                and handle and args.intent == "diagnose" and args.format == "md"):
+            from common.wl import settings as wl_settings
+            cfg = wl_settings.load()
+            if not cfg.inspect:
+                if cfg.allowed("search") and pack.stop_decision.code in (WL_HINT_STOP, "STOP_DB_NORMAL"):
+                    clock["catalog_search"] = True
+                if pack.stop_decision.code in (WL_HINT_STOP, "CONTINUE"):
+                    clock["first_read"] = tsummary.first_read(pack)
         print("GSDB_TRIAGE_CLOCK " + json.dumps(clock, separators=(",", ":")), flush=True)
     return 0
 
@@ -852,8 +861,9 @@ def _cmd_record(args: argparse.Namespace) -> int:
     enrich = kb_requery.record_hook(kbconfig.resolve_kb_dir(None), entry="python3 " + os.path.abspath(__file__),
                                     ledger_path=str(args.ledger), session_handle=session,
                                     available=tnextrec.available_skills)
-    return skillrec.cli(
-        args.skill_argv, ledger=ledger, ledger_ref=args.ledger, budget_s=budget,
+    from common.triage import follow_read
+    return follow_read.collect(
+        args.skill_argv, enabled=getattr(args, "follow_evidence", False), ledger=ledger, ledger_ref=args.ledger, budget_s=budget,
         update=lambda fn: update_ledger(args.ledger, ledger, fn),
         skills_dir=pathlib.Path(os.path.abspath(__file__)).parents[2],
         session=session,
@@ -1028,6 +1038,8 @@ def _add_judgment_parsers(sub):
     p_rec.add_argument("--ledger", required=True, help="台账路径或 ledger_id")
     p_rec.add_argument("--instance-key", default=None)
     p_rec.add_argument("--dims", default="", help="要逐行记明细的维度,逗号分隔;默认只记各维度概况与发现")
+    p_rec.add_argument("--follow-evidence", action="store_true",
+                       help="单目标实时内存或时段 CPU 取证后，限时补查唯一相关的计划或过程定义")
     p_rec.add_argument("--timeout", type=float, default=None)
     p_rec.add_argument("skill_argv", nargs=argparse.REMAINDER, help="-- <技能名> <技能参数…>")
 

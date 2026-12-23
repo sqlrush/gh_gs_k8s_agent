@@ -217,3 +217,46 @@ await hooks["tool.execute.after"]({tool: "bash", sessionID: "none", callID: "c"}
 assert.equal(bash.output, "普通输出")
 """
     _node(source, (_PLUGINS / "tool-scope.js").as_uri())
+
+
+def test_runtime_skill_reads_packaged_markdown_without_file_discovery(tmp_path):
+    """复现现场 login 和 diagnose 的加载入口。只提供 SKILL.md，不提供文件检索程序。"""
+    import shutil
+
+    plugins = shutil.copytree(_PLUGINS, tmp_path / "opencode-plugins")
+    skills = tmp_path / "config/opencode/skills"
+    for md in _SKILLS.glob("gaussdb-*/SKILL.md"):
+        dest = skills / md.parent.name
+        dest.mkdir(parents=True)
+        shutil.copyfile(md, dest / "SKILL.md")
+    source = r"""
+import assert from "node:assert/strict"
+import {readFile, readdir} from "node:fs/promises"
+const {GsdbToolScope} = await import(process.argv[2])
+process.env.PATH = ""
+process.env.GSDB_SKILLS_DIR = "/data/config/opencode/skills"
+const create = () => GsdbToolScope({client:{}, directory:"/tmp"})
+process.env.AGENT_ROLE = "kb-import"
+assert.equal((await create()).tool?.skill, undefined)
+process.env.AGENT_ROLE = "inspect"
+assert.equal(typeof (await create()).tool.skill.execute, "function")
+delete process.env.AGENT_ROLE
+const skill = (await create()).tool.skill
+assert.equal(skill.args.name.type, "string")
+for (const name of await readdir(process.argv[3])) {
+  const asked = []
+  const result = await skill.execute({name}, {ask: async req => asked.push(req)})
+  assert.deepEqual(asked.map(x => [x.permission, x.patterns]), [["skill", [name]]])
+  const body = (await readFile(process.argv[3]+"/"+name+"/SKILL.md","utf8")).replace(/^\uFEFF?---\r?\n.*?\r?\n---\r?\n/s,"").trim()
+  assert(result.output.startsWith('<skill_content name="'+name+'">\n# Skill: '+name+'\n\n'+body+'\n\nBase directory for this skill: '))
+  assert(result.output.endsWith("</skill_content>"))
+  assert.equal(result.metadata.name, name)
+  assert.equal(result.metadata.dir, process.env.GSDB_SKILLS_DIR+"/"+name)
+}
+const denied = {ask: async () => {throw new Error("denied")}}
+await assert.rejects(skill.execute({name:"gaussdb-whitelist"}, denied), /denied/)
+for (const name of ["gaussdb-../gaussdb-login","../gaussdb-login","other",null,["gaussdb-login"],"gaussdb-not-installed"]) {
+  await assert.rejects(skill.execute({name},{ask: async () => {}}))
+}
+"""
+    _node(source, (plugins / "tool-scope.js").as_uri(), str(skills), timeout=30)

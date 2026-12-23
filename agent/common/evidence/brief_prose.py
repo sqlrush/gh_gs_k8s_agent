@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Sequence
 
+from .action_writing import STATEMENT_GIVEN
+
 _FIELD = re.compile(r"^  (动作要点|针对根因|处置类别|执行人|目标对象|审批|选择理由|复查要点|适用条件|代价与风险|风险说明|回退|"
                     r"实施方式|所据记录|知识库出处|前置要求|对象|影响)=(.*)$", re.S)
 # 审批状态在素材里写成能直接读的话(v1.7.2 rc7,诊断与巡检共用):「需要且待审批」这类枚举值曾被原样抄进正文
@@ -88,7 +90,10 @@ def naturalize(lines: Sequence[str]) -> List[str]:
             fields[hit[1]] = hit[2]
             continue
         flush()
-        if isinstance(line, str) and line.startswith(MISSING):
+        prefix = "  " + STATEMENT_GIVEN.partition("%s")[0]
+        if isinstance(line, str) and line.startswith(prefix):
+            out.append("  需人工执行 " + line[len(prefix):])
+        elif isinstance(line, str) and line.startswith(MISSING):
             out.append("  要确证这个原因，提交者交代还差的是%s。" % _plain(line[len(MISSING):]))
         elif isinstance(line, str) and line.startswith(GAPS):
             out.append("  要说成已确认，还%s。" % _plain(line[len(GAPS):]))

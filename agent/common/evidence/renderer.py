@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from dataclasses import replace
 from typing import Dict, List, Mapping, Optional, Sequence, Set, Union
@@ -31,6 +32,7 @@ from ..triage import obs_clock
 from ..kb import catalog as kbcatalog
 from ..kb import citestyle
 from . import action_writing, asked, audit_text, bool_columns, asked_readings, brief_prose, defect_claim, defect_writing, degraded, dim_names, excluded_named, idle_timeouts, inspect_writing, kb_policy, key_readings, param_rollback, playbook, public_gaps, readings, relayed_facts, wl_proposals
+from . import closing_facts
 from .corrections import _verbatim, change_coverage
 from .submission import Submission, prepare_submission
 from .gate import GateViolation, _condition_parts, _declared_conditions, _extract_kernel_version_str, _today_str
@@ -143,7 +145,10 @@ def _format_evidence_detail(ev_ids: Sequence[str], ev_map: Dict[str, EvidenceIte
         summary = dim_names.plain(metric_text(_sample_summary(it)))      # 英文维度名换成简称(只在素材里,v1.7.2 rc8)
         details = []
         if it.value is not None and it.value != "":
-            details.append(f"实测值={it.value}")
+            unit = ""
+            if it.source == "triage.running_mem" and isinstance(it.value, (float, int)):
+                unit = {"running_sql_mem": " MB", "dynamic_memory_pct": "%"}.get(it.metric, "")
+            details.append(f"实测值={it.value}{unit}")
         if it.baseline is not None and it.baseline != "":
             details.append(f"基线={it.baseline}")
         if it.contribution_pct is not None:
@@ -980,6 +985,7 @@ def render_writing_views(
         submitted = prepare_submission(ledger, judgment, catalog=catalog)
     if not submitted.result.ok:
         return render_degraded_inconclusive(ledger, submitted.result.violations), []
+    sys.audit("gsdb.kb.decision", submitted.judgment.kb_adoption, ledger.kb_hits)
     judgment = submitted.judgment
     if judgment.status in ("confirmed", "potential"):
         facts, excluded, instructions = _render_confirmed_brief(ledger, judgment, catalog=catalog)
@@ -994,6 +1000,11 @@ def render_writing_views(
     comparison, history = _case_comparison(judgment, ledger, catalog)
     if comparison:
         facts.extend(["", *comparison])
+    if judgment.status in ("confirmed", "potential") and not ledger.is_inspect:
+        cited = cited_ids(judgment)
+        selected = closing_facts.select_facts(ledger, cited=cited, primary=primary_objects(judgment))
+        # 不扩大已校验的引用范围。把获准引用的关键数值紧靠写作任务放置。
+        facts.extend(f"- [{r.id}] {r.text}" for r in selected if r.id in cited)
     facts.extend(relayed_facts.brief_lines(judgment.facts))
     edits = dict.fromkeys((*submitted.corrections, *(corrections or ())))
     audit = _audit_lines(inspect_writing.keep_excluded(ledger, excluded, judgment), edits)   # 素材列出的依据不进禁提
@@ -1008,11 +1019,21 @@ def render_writing_views(
     if ledger.is_inspect:   # 巡检档的五处写作微调(v1.7.0);诊断台账不经过这里
         facts.extend(inspect_writing.fact_lines(ledger, judgment))
         instructions.extend(inspect_writing.instructions(ledger, judgment))
+        visible = set(re.findall(r"\[(E[0-9]+)\]", "\n".join(facts)))
+        instructions.extend(inspect_writing.focus_lines(ledger, visible))
+        from ..inspect.fact_sequence import timeline_facts
+        time_rows = timeline_facts(ledger, judgment, visible=visible)
+        if time_rows:
+            facts.extend(["", "### 时序核对（已核实读数，时间相邻不能证明因果）", *("- " + r.text for r in time_rows)])
+            instructions.append("按时序核对已取得的字段，勿写成缺失。只比较同对象同口径的窗口，分别说明告警、当前状态与未决问题。")
         facts[:], instructions[:] = brief_prose.naturalize(facts), brief_prose.rules(instructions)   # 字段写成句子
     if ledger_environment(ledger):
         instructions.append("第一句话带出素材首项的实例与环境，可和结论合写；全文只交代这一次，后文不再写「本次核对的是……」。")
     instructions.append("取证已结束，直接用自己的话讲给用户。把同一处置的审批、执行人、实施方式、风险和复查融入做法；"
                         "保留实测数字、条件与知识出处。只输出正文。")
+    sys.audit("gsdb.answer.facts", "ledger", ledger.items)
+    sys.audit("gsdb.answer.facts", "writing", tuple(dict.fromkeys(re.findall(r"\[(E\d+)\]", "\n".join(facts)))))
+    instructions.append("先回答用户要做的决定。按问题分短段，同一组读数和同一个缺口各讲一次。已查到的状态不要再写成未查，复发条件单独说明。")
     proposals = wl_proposals.material_section(ledger)     # 本轮白名单申请(v1.7.1):SQL 原样,不过 metric_text
     if proposals:
         instructions.extend([wl_proposals.MATERIAL_RULE, wl_proposals.CITE_RULE])
@@ -1137,10 +1158,17 @@ def render_degraded_inconclusive(
     candidates, lock, plan = _live_clues(ledger, measured)
     environment = ledger_environment(ledger)
     observed = environment.get("sentence", "").removeprefix("本次核对的是").rstrip("。") or "实例环境未记录"
+    selected = closing_facts.select_facts(ledger, cited=cited, primary=primary)
+    if ledger.is_inspect and not selected:
+        from ..inspect.fact_sequence import history_hint
+        selected = history_hint(ledger)
     lines = degraded.conclusion_lines(
         (metric_text(observed), environment_window(ledger)), measured,
         cited=[it for it in entries(cited, ledger) if it.kind == "measured" and it.confirmed],
         candidates=candidates, lock=lock, plan=plan, live=_asked_now(ledger),
-        family=degraded.violation_family([v.rule for v in violations]), primary=primary, query=ledger.query_text)
+        family=degraded.violation_family([v.rule for v in violations]), primary=primary, query=ledger.query_text,
+        comparisons=ledger.items, selected=selected)
+    sys.audit("gsdb.answer.facts", "ledger", ledger.items)
+    sys.audit("gsdb.answer.facts", "degraded", tuple(r.id for r in selected))
     proposals = wl_proposals.fallback_lines(ledger)       # 本问题提交过白名单申请时带上编号与 SQL(v1.7.1)
     return "\n".join([*lines, *proposals]).rstrip() + "\n"

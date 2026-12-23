@@ -12,6 +12,15 @@
 # 版本从新到旧;第一条必须是本仓库清单里的版本(守卫测试)。min_upgrade_from 之前的版本按《部署上线方案》§14 手工升级。
 min_upgrade_from: agent-v1.4.0
 versions:
+  - version: agent-v1.7.5
+    mixed_with: [agent-v1.7.4]
+    required: []
+    steps: [rebuild_kb_import]
+    whitelist: []
+    notes:
+      - "从 v1.7.4 升级无 SQL 和管控 API 增量。保留现有 184 条 SQL 和 104 条管控 API，无需重复登记。"
+      - "同时更新运行、巡检和导入镜像，保留知识库数据与原有挂载。主诊加载内置技能无需安装 rg。"
+      - "128K 为本次验证配置。按所用模型实际能力核对上下文和输出上限，升级不会自动修改现场模型窗口。"
   - version: agent-v1.7.4
     mixed_with: [agent-v1.7.3]
     required: []

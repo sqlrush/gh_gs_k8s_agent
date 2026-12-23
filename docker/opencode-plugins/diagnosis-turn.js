@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { awaitingSubmission, changesResponse, writingResponse } from "./writing-response.js"
 import {
-  diagnosisQuestion, directCommand, MISSING_MATERIAL, recordCommand, submitCommand, submitTool, triageCommand,
+  catalogCommand, diagnosisQuestion, directCommand, firstReadCommand, MISSING_MATERIAL, recordCommand, submitCommand, submitTool, triageCommand,
 } from "./diagnosis-submission.js"
 import { metricIntent, metricCommand } from "./metric-followup.js"
 import { digestDenials } from "./denial-digest.js"
@@ -13,7 +13,7 @@ import {
 } from "./round-merge.js"
 import {
   ANALYSIS_DEADLINE_MS, COMPOUND_DEADLINE_MS, appendNote, closingAnswer, closingMaterial, closingRequest,
-  ledgerCloseout, ledgerRecorded, noteTitle, turnCap, writeUntil,
+  ledgerCloseout, ledgerRecorded, noteTitle, reserveWriting, turnCap, writeUntil,
 } from "./turn-closing.js"
 
 const FINAL_RECEIPT = "GSDB_RENDER_FINAL "
@@ -99,6 +99,7 @@ function verifiedResult(result, call) {
         deadline: receipt.deadline_ms, ledger: receipt.ledger_id, require: receipt.require_submission === true,
         file: receipt.ledger_file, direct: receipt.require_submission === true ? directCommand(receipt) : undefined,
         compound: receipt.compound === true, submit, record: recordCommand(receipt),
+        lookupSpec: receipt.require_submission === true ? receipt : undefined,
         instance: typeof receipt.instance === "string" && receipt.instance ? receipt.instance : undefined,
       }
     }
@@ -380,10 +381,23 @@ export class DiagnosisTurns {
           const call = submitTool(request, command, this.directory)
           if (call) return call
         }
+        if (final.lookup && Date.now() < final.deadline) {
+          const command = final.lookup
+          delete final.lookup
+          const call = submitTool(request, command, this.directory, command.includes("whitelist.py search") ? "检索可用的只读字段" : "补采并记录首诊建议的实测读数")
+          if (call) return call
+        }
         const send = (body, signal) => upstream(url, {...init, headers, body: JSON.stringify(body), ...(signal ? {signal} : {})})
         const close = () => this.closing(final, request, send, id, init?.signal || url?.signal)
         if (!request.tools?.length || Date.now() >= final.deadline) return close()
-        return awaitingSubmission(send, request, localReply, final, close)
+        if (reserveWriting(final, this.recorded)) {
+          final.reserveWriting = true
+          return close()
+        }
+        const started = Date.now()
+        const response = await awaitingSubmission(send, request, localReply, final, close)
+        final.stepMs = Date.now() - started
+        return response
       }
       const writing = writingRequest(request, final, id)
       return writeOnceMore(reply => writingResponse(() => upstream(url, { ...init, headers, body: JSON.stringify(writing) }),
@@ -499,7 +513,9 @@ export class DiagnosisTurns {
     const same = prev?.ledger === final.ledger
     // 本轮做过首诊的台账都记下(v1.7.1:一题问到两个实例时各自首诊,record / render 用哪一份都认)
     const ledgers = {...(prev?.ledgers || {}), ...(final.file && final.ledger ? {[final.ledger]: final.file} : {})}
-    s.pending.set(turn.user, {...turn, deadline, pack, require, direct: final.direct, ledger: final.ledger,
+    const lookup = !prev?.ledger && !compound && !final.direct ?
+      firstReadCommand(final.lookupSpec, turn.question) || catalogCommand(final.lookupSpec, turn.question) : undefined
+    s.pending.set(turn.user, {...turn, deadline, pack, require, direct: final.direct, lookup, ledger: final.ledger,
       file: final.file || prev?.ledgers?.[final.ledger] || prev?.file, ledgers, compound,
       submit: final.submit || (same ? prev?.submit : undefined),
       record: final.record || (same ? prev?.record : undefined), ...targets, rendered: prev?.rendered})
@@ -608,7 +624,7 @@ export class DiagnosisTurns {
   // 台账降级渲染（兜底文本）与本轮台账里 record 记下的实测（收尾素材单列）。
   ledgerFallback(pending) {
     try {
-      const result = this.closeout(pending.file)
+      const result = this.closeout(pending.file, pending.reserveWriting ? "剩余取证时间不足以完成下一次核实" : undefined)
       if (result?.ledger_id === pending.ledger && typeof result.markdown === "string" && result.markdown.trim()) {
         return { markdown: result.markdown, recorded: this.recorded(pending.file) }
       }

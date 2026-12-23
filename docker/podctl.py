@@ -299,7 +299,11 @@ def opencode_permissions(env: Mapping[str, str]) -> dict:
     if role == inspectrole.ROLE:
         return _with_wl_skill_rule(inspectrole.permission(toolscope.permissions(env, writable=False, worker=None)), env)
     worker = SUBAGENT_WORKER_NAME if role == ROLE_RUNTIME and fanout_enabled(env) else None
-    return _with_wl_skill_rule(toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker), env)
+    perm = toolscope.permissions(env, writable=role == ROLE_KB_IMPORT, worker=worker)
+    if role == ROLE_RUNTIME:
+        # 内置 grep/glob 均调用 rg。诊断仍可用 read 和命令白名单内的系统 grep。
+        perm.update(grep="deny", glob="deny")
+    return _with_wl_skill_rule(perm, env)
 
 
 def render_opencode_config(env: Mapping[str, str]) -> dict:

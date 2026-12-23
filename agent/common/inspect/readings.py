@@ -165,11 +165,33 @@ def slot_case(ledger):
     return {}
 
 
+_LOCK_CLOCKS = re.compile(r"事务已持续 ([0-9]{1,12}(?:\.[0-9]+)?)s，持锁方已空闲 ([0-9]{1,12}(?:\.[0-9]+)?)s")
+
+
+def lock_clocks(items):
+    """同一个阻塞根的两个时钟成对呈现，忽略语句正文及未核实的对象。"""
+    lines = []
+    for it in items:
+        if it.source != "triage.lock_chain" or it.metric != "root_waiters":
+            continue
+        before_sql = it.summary.partition("持锁方语句")[0]
+        pairs = _LOCK_CLOCKS.findall(before_sql)
+        if len(pairs) != 1:
+            continue
+        tx, idle = pairs[0]
+        if float(tx) >= float(idle):
+            lines.append(f"[{it.id}] 该持锁事务持续 {tx} 秒，其中持锁方已空闲 {idle} 秒。"
+                         "这两个时长与等待方语句运行时长分别引用，不能据此推算实际等锁时长。")
+        if len(lines) == 2:
+            break
+    return "".join(line + "\n" for line in lines)
+
+
 def source_note(ledger):
     """只列确认的实测条数，不把派生指标算成平台直接取数。"""
     items = [it for it in ledger.items if it.confirmed and it.kind == "measured"]
     api = sum(it.source.startswith("api:") and not it.source.startswith("api:inspect.") for it in items)
     health = sum(it.source == "record:gaussdb-health" for it in items)
     counts = [f"{name} {n} 条" for name, n in (("管控接口", api), ("健康检查", health)) if n]
-    return ("台账已确认的实测读数有" + "、".join(counts) +
-            "。按实际覆盖范围引用，区分缺失项，不能把已取数的来源整体写成未查。\n") if counts else ""
+    return lock_clocks(items) + (("台账已确认的实测读数有" + "、".join(counts) +
+            "。按实际覆盖范围引用，区分缺失项，不能把已取数的来源整体写成未查。\n") if counts else "")

@@ -20,6 +20,18 @@ WHERE owner_ns.nspname = '{{schema_name}}' AND parent.relname = '{{table_name}}'
 ORDER BY ns.nspname, ch.relname, f.conname LIMIT 200"""
 
 
+def can_compare(entry) -> bool:
+    """同一条可执行查询实际输出比对字段。只在 FROM 中出现两个视图不代表覆盖。"""
+    if not entry.runnable or not entry.parsed:
+        return False
+    cols = {str(c).lower() for c in entry.parsed.columns}
+    sources = {s.lower().rsplit(".", 1)[-1] for s in entry.parsed.sources}
+    return ("pg_constraint" in sources and bool(sources & {"pg_index", "pg_indexes"})
+            and ({"child_table", "fk_column", "has_leading_index"} <= cols
+                 or {"obj_type", "object_name", "table_name", "definition"} <= cols
+                 or {"conname", "conkey", "indkey"} <= cols))
+
+
 def draft(need, policy):
     if (policy.inspect or not policy.allowed("propose") or "外键" not in need
             or not re.search(r"引用|指向|子表", need) or re.search(r"不申请|不要|禁止|无需|不得|仅看", need)):

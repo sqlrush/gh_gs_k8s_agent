@@ -102,7 +102,10 @@ export function submissionReminder(pending) {
   const head = (pending.ledger ? "" : "先登录并用原问题运行首诊。") +
     "本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"
   const record = pending.record ? "\n" + RECORD_HINT + "\n" + pending.record : ""
-  return head + record + (pending.submit ? "\n提交命令（照抄执行，判断 JSON 按本轮实测改写）：\n" + pending.submit : "")
+  const left = Number.isFinite(pending.deadline) ? Math.ceil((pending.deadline - Date.now()) / 1000) : 0
+  const timing = pending.ledger && left > 0 && left <= 90 ?
+    "\n本轮剩余取证时间约 " + left + " 秒。先完成能改变结论的那一次取数或申请，已有回包即按实测提交，勿重复查看相同材料。" : ""
+  return head + timing + record + (pending.submit ? "\n提交命令（照抄执行，判断 JSON 按本轮实测改写）：\n" + pending.submit : "")
 }
 
 // 还有定向查证或知识库取舍时，让模型选择工具。完整响应核对后才交给引擎，

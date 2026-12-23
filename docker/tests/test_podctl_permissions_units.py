@@ -292,3 +292,17 @@ print(json.dumps(podctl.render_opencode_config(os.environ)['model']))
                              env=env, text=True, capture_output=True, timeout=8)
     assert process.returncode == 0, process.stderr
     assert json.loads(process.stdout) == f"{expected}/{model}"
+
+
+def test_diagnosis_does_not_offer_ripgrep_tools():
+    runtime = podctl.opencode_permissions({})
+    for tool in ("grep", "glob"):
+        assert runtime[tool] == "deny"
+        for role in ("kb-import", "inspect"):
+            assert podctl.opencode_permissions({"AGENT_ROLE": role})[tool]["*"] == "allow"
+    assert runtime["skill"]["gaussdb-*"] == "allow"
+    assert runtime["read"]["*"] == "allow"
+    assert podctl.toolscope.Scope({}).shell("grep -n DDL /workspace/docs/根规范-2.md")
+    for cmd in ("rg content", "/usr/bin/rg --files"):
+        with pytest.raises(ValueError):
+            podctl.toolscope.Scope({}).shell(cmd)

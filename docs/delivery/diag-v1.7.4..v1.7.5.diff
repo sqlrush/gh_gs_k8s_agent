@@ -1,0 +1,1967 @@
+diff --git a/.delivery.json b/.delivery.json
+index d2b357a..9cbbad3 100644
+--- a/.delivery.json
++++ b/.delivery.json
+@@ -3,20 +3,20 @@
+   "package": "diag",
+-  "version": "diag-v1.7.4",
++  "version": "diag-v1.7.5",
+   "source": {
+     "repo": "gh_agent_k8s",
+-    "ref": "agent-v1.7.4",
+-    "commit": "c67b94b62ed41dacdb5b160da1f5683d0c4bee2d",
+-    "date": "2026-12-23T13:16:15+08:00"
++    "ref": "agent-v1.7.5",
++    "commit": "83a8b924c53ccce413d9f4f412677426a9702297",
++    "date": "2026-12-23T23:12:19+08:00"
+   },
+   "base": {
+-    "version": "diag-v1.7.3",
++    "version": "diag-v1.7.4",
+     "source": {
+       "repo": "gh_agent_k8s",
+-      "ref": "agent-v1.7.3",
+-      "commit": "6280d25013bde09b8d6595efad8efe7f2b15e092",
+-      "date": "2026-12-21T17:47:07+08:00"
++      "ref": "agent-v1.7.4",
++      "commit": "c67b94b62ed41dacdb5b160da1f5683d0c4bee2d",
++      "date": "2026-12-23T13:16:15+08:00"
+     }
+   },
+-  "files": 1003,
+-  "digest": "af872a75061ff51e54dcf7d9bcd5cb34ff660fecd9fc94b8dbdbfab904b8a461"
++  "files": 1014,
++  "digest": "4d00909fabb5971e34055524fcd6b808daef788575e4946af5ca5d8b3c03c8de"
+ }
+diff --git a/AGENTS.md b/AGENTS.md
+index ab8df8e..1bc4d67 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -36,4 +36,5 @@ permission:
+   read: allow
+-  glob: allow
+-  grep: allow
++  # 诊断不启动 ripgrep，查文件用 read 或上面放行的系统 grep 命令
++  glob: deny
++  grep: deny
+   list: allow
+@@ -52,2 +53,9 @@ permission:
+ 
++排查故障时把独立的准备工作放在同一次回复里。用户已经指定目标且需要建立新会话时，加载登录、诊断和所需专项技能时一并发出登录命令。未指定目标就同轮列清单，不能猜实例。登录成功后再用实际句柄首诊。只问已有排查过程时，使用原会话回放，按实测顺序说明支持和排除各假设的读数及范围，不要重新采样。
++
++首诊可能已经在本轮补了只读记录或查了条目目录，先看实际回包。已有同对象同口径的读数就直接引用，已检索则先核对候选，缺项再查。并行查看互不依赖的明细。写入同一台账的操作顺序执行。拿到关键读数或申请回执后及时提交判断，给正文预留时间。
++
++故障答复先回答用户点名的现象。把已核实的对象状态说清楚，单列原因判断和缺少的关键验证。一个环节没查到，不能把已取到的其他结论一并写成未知。区分本次实测、历史基线、用户描述和推算。同一次快照的缓存复用只算一次，不能据此判断增长。
++已有白名单条目先核对执行库、输出字段和对象范围，覆盖的立即复用。若确认存在缺项，说明各可能结果会如何改变判断。明确止损和根治分别由谁负责、需哪些审批、会影响哪些业务、如何验证。缺审批时只给有条件的建议，不声称已实施。
++
+ ## 知识检索策略（最高优先级）
+@@ -67,3 +75,4 @@ permission:
+ 1. **诊断类问题** -> 直接跑对应的诊断 skill：知识库接入时脚本输出里自带「本行知识库参照」（没有这一节就是未接入，不提知识库）（L0 摘要：本实例画像、各类知识登记了多少；
+-   每条发现的专题、本行确认过的候选原因与相关条目摘要），不用另查。
++   每条发现的专题、本行确认过的候选原因与相关条目摘要）。现场报错、建表失败或业务异常即使与历史案例完全相同，也先登录取证。建表报事务号写入失败时，先查 gaussdb-vacuum 的回收边界、长事务和各复制槽，不能直接套用历史处置。
++   首诊并查 Markdown 与图谱。同一先例两路命中只算一个来源。按现象、对象、版本及区分条件逐项核实，采用时标出处，排除时说明现场差异，证据不足时明确尚缺哪条读数。图谱路径仅用于选下一步，不能证明根因或授权操作。
+ 2. **第一步：本行知识库** -> 用 `gaussdb-kb`：`python3 $GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py query --q "<问题>" [--alias <连接别名>]`；
+@@ -303,3 +312,3 @@ permission:
+ 
+-对象故障先找能区分原因的那一项。分区维护后查全局索引有效性。表权限正常仍报权限错误时查实际角色和模式 USAGE。重启后表数据丢失需同时核实表持久性和重启类型。外键检查慢要核对子表索引前导列是否覆盖外键列。没有实测只列假设。授权、重建、改参数均由人工确认，说明影响及复查方法。
++对象故障先找能区分原因的那一项。已有技能实测后先补能改变结论的列，不重复查整本台账。检索时写明模式、对象和待查列。分区维护后查全局索引有效性。表权限正常仍报权限错误时查实际角色和模式 USAGE。重启后表数据丢失需同时核实表持久性和重启类型。外键检查慢要核对子表索引前导列是否覆盖外键列。没有实测只列假设。授权、重建、改参数均由人工确认，说明影响及复查方法。
+ 
+@@ -360,2 +369,8 @@ permission:
+ 
++先在内部核对每条关键判断，用到哪次采样、哪个库、哪个对象、哪一列。以下按需使用，正文不要输出检查清单。
++- 先回答原问题。只要读数或排行就给值、单位、时刻和范围，说明候选集排序、满额可能截断、错库结果被排除的原因。不要另作无关的归因、推算或申请。没有覆盖的时段、当前开关、会话状态一律标明未知。
++- 诊断要区分事实与推断。已证实的状态直接说，因果缺口另列。把触发事件、变化的机制、业务影响按时间串起，说明最强反证和确认方法。多数累计冲突不代表本次冲突，用故障前后增量核实。只按同一时点和同一范围配对，候选关联不等于一一对应。
++- 慢查询优先核对同窗排行、执行计划和变化时点，区分每次估算行数、实际行数、循环次数与总耗时倍数。怀疑谓词函数时先查定义和调用证据。区分活跃连接、库级用量、应用池占满，分别列明已查和缺失的依据。
++- 涉及处置先交代前置条件、具体对象、谁经审批执行、影响和回退，再用同口径数字或原请求验证。新增授权只补缺失项。只提交了申请时，分支说明返回列分别会支持或排除什么。不要把待查内容说成实测，也不要把已拿到的读数一概写成待确认。
++
+ 1. **像一位资深 DBA 跟同事把事情讲清楚**：先说结论，再说数据怎么说明的，最后说怎么办。用少量轻量小标题做骨架分块（如 `**根因**`、`**止血（P0）**`、`**根治（P1）**`、`**优化建议**`、`**结论**`、`**建议**`、`**下一步**`；巡检无问题和短问题可以不用标题），小标题数量与名字按问题需要来。**每一块里面用自然的连贯段落讲，严禁使用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式的填表写法**；数字多、需要对比时放一张小表，给合法业务/维护语句时用代码块。
+@@ -390,2 +405,3 @@ permission:
+ - **知识库优先**：命中已确认先例或现行规范时，说明出处及适用条件。现象相似而原因不同时，交代相似之处和哪条本次证据区分了两者。规范列有后备处置时，讲清何时才启用、由谁审批和执行。
++- 先给采样时间、对象、原值和单位，再说明它支持哪一步推断。保留最强反证和待验证条件。区分应用池和数据库会话。按语句归并时写「语句类别 + 数字 + 个会话」。计划切换要有同一语句的前后计划，注明估算或实测。
+ - **建议可靠、能落地、价值高**：每条高优建议（P0 止血 / P1 根治）须关联已确证根因或潜在根因及其实测证据（针对潜在根因的处置，写清做完看什么能顺带确认或排除它）。按知识库规定的顺序说明谁来做、怎样复查，有实测风险就写清。已确证的故障须给出有依据的处置。环境事实与监控开关不进 P0/P1。清单外参数仅可通过主诊证据门提出，须有本地现行条目、匹配的版本与生效范围、本次实际取得的审批及相符的窗口，保留知识库编号和「需人工执行」。回答里的数字只取本次工具正向素材。
+diff --git a/common/VERSION b/common/VERSION
+index 461a37d..0b3cf36 100644
+--- a/common/VERSION
++++ b/common/VERSION
+@@ -1 +1 @@
+-agent-v1.7.4
++agent-v1.7.5
+diff --git a/common/answer_templates/common.md b/common/answer_templates/common.md
+index a8a0f6a..936b610 100644
+--- a/common/answer_templates/common.md
++++ b/common/answer_templates/common.md
+@@ -1,3 +1 @@
+-### 通用写作要求（有骨架，不填表）
+-
+ 1. **像一位资深 DBA 跟同事把事情讲清楚**：先说结论，再说数据怎么说明的，最后说怎么办。用少量轻量小标题做骨架分块（如 `**根因**`、`**止血（P0）**`、`**根治（P1）**`、`**优化建议**`、`**结论**`、`**建议**`、`**下一步**`；巡检无问题和短问题可以不用标题），小标题数量与名字按问题需要来。**每一块里面用自然的连贯段落讲，严禁使用「怎么做：」「为什么是它：」「做完看：」「风险：」这类逐项标签式的填表写法**；数字多、需要对比时放一张小表，给合法业务/维护语句时用代码块。
+diff --git a/common/answer_templates/common_heading.md b/common/answer_templates/common_heading.md
+new file mode 100644
+index 0000000..8130b61
+--- /dev/null
++++ b/common/answer_templates/common_heading.md
+@@ -0,0 +1 @@
++### 通用写作要求（有骨架，不填表）
+diff --git a/common/answer_templates/evidence_scope.md b/common/answer_templates/evidence_scope.md
+new file mode 100644
+index 0000000..c328aeb
+--- /dev/null
++++ b/common/answer_templates/evidence_scope.md
+@@ -0,0 +1,5 @@
++先在内部核对每条关键判断，用到哪次采样、哪个库、哪个对象、哪一列。以下按需使用，正文不要输出检查清单。
++- 先回答原问题。只要读数或排行就给值、单位、时刻和范围，说明候选集排序、满额可能截断、错库结果被排除的原因。不要另作无关的归因、推算或申请。没有覆盖的时段、当前开关、会话状态一律标明未知。
++- 诊断要区分事实与推断。已证实的状态直接说，因果缺口另列。把触发事件、变化的机制、业务影响按时间串起，说明最强反证和确认方法。多数累计冲突不代表本次冲突，用故障前后增量核实。只按同一时点和同一范围配对，候选关联不等于一一对应。
++- 慢查询优先核对同窗排行、执行计划和变化时点，区分每次估算行数、实际行数、循环次数与总耗时倍数。怀疑谓词函数时先查定义和调用证据。区分活跃连接、库级用量、应用池占满，分别列明已查和缺失的依据。
++- 涉及处置先交代前置条件、具体对象、谁经审批执行、影响和回退，再用同口径数字或原请求验证。新增授权只补缺失项。只提交了申请时，分支说明返回列分别会支持或排除什么。不要把待查内容说成实测，也不要把已拿到的读数一概写成待确认。
+diff --git a/common/answer_templates/fault.md b/common/answer_templates/fault.md
+index 397626a..28d06f3 100644
+--- a/common/answer_templates/fault.md
++++ b/common/answer_templates/fault.md
+@@ -8,2 +8,3 @@
+ - **知识库优先**：命中已确认先例或现行规范时，说明出处及适用条件。现象相似而原因不同时，交代相似之处和哪条本次证据区分了两者。规范列有后备处置时，讲清何时才启用、由谁审批和执行。
++- 先给采样时间、对象、原值和单位，再说明它支持哪一步推断。保留最强反证和待验证条件。区分应用池和数据库会话。按语句归并时写「语句类别 + 数字 + 个会话」。计划切换要有同一语句的前后计划，注明估算或实测。
+ - **建议可靠、能落地、价值高**：每条高优建议（P0 止血 / P1 根治）须关联已确证根因或潜在根因及其实测证据（针对潜在根因的处置，写清做完看什么能顺带确认或排除它）。按知识库规定的顺序说明谁来做、怎样复查，有实测风险就写清。已确证的故障须给出有依据的处置。环境事实与监控开关不进 P0/P1。清单外参数仅可通过主诊证据门提出，须有本地现行条目、匹配的版本与生效范围、本次实际取得的审批及相符的窗口，保留知识库编号和「需人工执行」。回答里的数字只取本次工具正向素材。
+diff --git a/common/evidence/brief_prose.py b/common/evidence/brief_prose.py
+index 9eb76f7..e156060 100644
+--- a/common/evidence/brief_prose.py
++++ b/common/evidence/brief_prose.py
+@@ -12,2 +12,4 @@ from typing import Dict, List, Sequence
+ 
++from .action_writing import STATEMENT_GIVEN
++
+ _FIELD = re.compile(r"^  (动作要点|针对根因|处置类别|执行人|目标对象|审批|选择理由|复查要点|适用条件|代价与风险|风险说明|回退|"
+@@ -90,3 +92,6 @@ def naturalize(lines: Sequence[str]) -> List[str]:
+         flush()
+-        if isinstance(line, str) and line.startswith(MISSING):
++        prefix = "  " + STATEMENT_GIVEN.partition("%s")[0]
++        if isinstance(line, str) and line.startswith(prefix):
++            out.append("  需人工执行 " + line[len(prefix):])
++        elif isinstance(line, str) and line.startswith(MISSING):
+             out.append("  要确证这个原因，提交者交代还差的是%s。" % _plain(line[len(MISSING):]))
+diff --git a/common/evidence/catalog_focus.py b/common/evidence/catalog_focus.py
+new file mode 100644
+index 0000000..7b573d5
+--- /dev/null
++++ b/common/evidence/catalog_focus.py
+@@ -0,0 +1,71 @@
++"""变更后写入缺口或表数据消失。用本次目录记录定位，不从历史案例推断当前状态。"""
++from __future__ import annotations
++
++import re
++from datetime import datetime
++
++_TRIGGER = re.compile(r"触发器|pg_trigger|tgenabled", re.I)
++_LOSS = re.compile(r"没有|没了|全没|为空|是空|空了|丢|清空|不见|消失|缺失|归零|没数据|没记录|无数据|没生效|未生效|不触发|停用|禁用|升级")
++_TABLE = re.compile(r"中间表|报表|非日志表|数据表|unlogged|relpersistence|重启|拉起来|表里|表中", re.I)
++_EMPTY = re.compile(r"没了|全没|为空|是空|空了|丢失|清空|不见|消失|归零|没(?:有)?(?:数据|记录)|(?:内容|记录|数据|行)都?(?:没[有了]|丢|缺失)")
++_OBJECT = re.compile(r"[a-z_][\w$]{0,62}\.[a-z_][\w$]{0,62}", re.I | re.ASCII)
++_TIMESTAMP = r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d(?::?\d\d)?)?"
++_CTIME = re.compile(r"(?:（|，)创建时刻=(" + _TIMESTAMP + r")(?=，|）)")
++
++TRIGGER_READ = ("请 DBA 在源表所在库只读核对 pg_trigger 的触发器名、tgenabled、触发事件、条件和函数，并对照写入会话角色与变更记录。"
++                "D 表示禁用，O 在普通会话触发，R 仅在复制会话触发，A 不限这两种角色。若查不到，先核实库、模式、权限及定义是否被移除。")
++TRIGGER_FIX = ("若确认禁用且业务仍需要，先核对函数依赖、暂停重复补写并评估锁影响。"
++               "经审批由 DBA 在维护窗口对已核实的单个触发器人工执行 ENABLE TRIGGER，异常时恢复原状态。"
++               "验证一笔新写入只产生一笔流水。重新启用不会补回旧记录，须按业务键逐笔对账、去重后由业务方审批补齐缺口。")
++TABLE_READ = ("请 DBA 先核对目标库和模式，查 pg_class.relpersistence。u 表示 UNLOGGED，数据不受常规 WAL 回放保护，"
++              "异常恢复时可能清空，p 是普通持久表。仅有启动时刻或 u 标志都不能确认本次清空原因。"
++              "对齐异常退出与恢复日志、上次成功批次、建表时点和清表或重建记录，核实是否在启动后重新建表。"
++              "再查业务模式中其他同类表，排除系统和临时对象。统计估算为零不能代替实际行数。")
++TABLE_FIX = ("若确认数据缺失，业务方先核实源数据、批次边界和幂等性，经审批后人工从源头重跑汇总，核对行数及业务合计。"
++             "可重算的中间表可保留并增加恢复后自动重跑机制。若必须持久化，评估日志、空间和锁影响，"
++             "由 DBA 经审批在维护窗口新建普通表，迁移校验后切换表名并复核依赖，保留原表以便回退。")
++
++
++def topic(query):
++    if _TRIGGER.search(query) and _LOSS.search(query):
++        return "trigger"
++    if _TABLE.search(query) and _EMPTY.search(query) and re.search(r"表|unlogged|relpersistence", query, re.I):
++        return "table"
++    return ""
++
++
++def _timestamp(t):
++    if not re.fullmatch(_TIMESTAMP, str(t)):
++        return ""
++    try:
++        datetime.fromisoformat(str(t).replace("Z", "+00:00"))
++        return t
++    except ValueError:
++        return ""
++
++
++def change_line(row, query):
++    if row.source != "record:gaussdb-changes" or not _timestamp(row.value):
++        return ""
++    if row.metric in ("实例启动时刻", "实例启动时刻（在回溯窗口内，期间重启过）"):
++        return f"实例启动时刻为 {row.value}。"
++    if row.metric not in ("修改时刻", "创建时刻") or len(row.objects) != 1:
++        return ""
++    obj = row.objects[0]
++    if not _OBJECT.fullmatch(obj) or not re.search(r"(?<![\w$.])" + re.escape(obj) + r"(?![\w$.])", query, re.I | re.ASCII):
++        return ""
++    ctime = _CTIME.search(row.summary)
++    extra = f"，创建时刻为 {ctime[1]}" if row.metric == "修改时刻" and ctime and _timestamp(ctime[1]) else ""
++    return f"{obj} 的目录{row.metric}为 {row.value}{extra}。"
++
++
++def explanation(kind, query, facts, restricted):
++    observed = "".join(r.text for r in facts) or "本次还没有取得能核实对象状态的目录读数。"
++    if kind == "trigger":
++        likely = "优先核实升级期间触发器被停用后未恢复的可能性。" if "升级" in query else "先查触发器是否仍在对应写入事件上生效。"
++        lead = likely + "源表写入正常也不能说明派生写入一定执行。"
++        read, fix = TRIGGER_READ, TRIGGER_FIX
++    else:
++        lead = "先区分非日志表在异常恢复时被清空、批次未写入和作业清表。不同表的持久性可能不同，其他表正常不能排除前一种情况。"
++        read, fix = TABLE_READ, TABLE_FIX
++    return lead + observed, read + ("" if restricted else fix)
+diff --git a/common/evidence/closing_facts.py b/common/evidence/closing_facts.py
+new file mode 100644
+index 0000000..29354af
+--- /dev/null
++++ b/common/evidence/closing_facts.py
+@@ -0,0 +1,139 @@
++"""正常写作和截止收尾共用的实测摘录。保留每个读数的来源、对象和时间，不拼窗口。"""
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass
++from typing import Iterable, Tuple
++
++from . import catalog_focus, row_closure
++from .ledger import EvidenceItem, EvidenceLedger
++from .key_readings import XID_SPAN_METRICS
++from ..skillrecord import analyze_moment
++from ..skillrecord.udfcond import VOLATILITY_METRIC, CALLS_METRIC, CALLS_CAP_METRIC
++
++_XID = re.compile(r"事务号|回收|复制槽|建表|临时表|\bxid\b|xmin|vacuum", re.I)
++_UDF = re.compile(r"函数|逐行|过滤|耗时|查询|变慢|cpu", re.I)
++_IDENT = r"[A-Za-z_][\w$]{0,62}"
++_SLOT = re.compile(r"复制槽 (" + _IDENT + ")", re.ASCII)
++_NAME = re.compile(_IDENT + r"(?:\." + _IDENT + r")?", re.ASCII)
++_NUMBER = re.compile(r"\d{1,30}(?:\.\d+)?", re.ASCII)
++_STAMP = re.compile(r"[\d:/+ .TZ-]{1,40}")
++_SLOT_CHECK = ("请 DBA 核对该槽的下游消费、活跃状态和连续采样的回收下界。若确认是已废弃的逻辑复制槽，"
++               "先由业务方核实订阅和重建代价，审批后才可由 DBA 人工执行移除。误删可能使下游需要重新初始化。"
++               "复查最老 xmin 是否前移、跨度是否下降和原操作是否恢复。")
++_FUNCTION_CHECK = ("请 DBA 对照过滤条件和实际计划核实函数是否逐行调用，并分开比较调用开销和语句跟踪开销。"
++                   "只有当前调用采样时，无法据此确定整个时段的 CPU 贡献。")
++
++
++@dataclass(frozen=True)
++class Fact:
++    id: str
++    source: str
++    objects: Tuple[str, ...]
++    ts: str
++    metric: str
++    text: str
++    next_step: str = ""
++
++
++def measured(item: EvidenceItem) -> bool:
++    return item.kind == "measured" and item.confirmed is True and bool(re.fullmatch(r"E[0-9]+", item.id))
++
++
++def bounded(rows: Iterable[Fact], byte_limit: int) -> Tuple[Fact, ...]:
++    kept, seen = [], set()
++    for row in rows:
++        size = len(row.text.encode("utf-8")) + int(bool(kept))
++        if row.text not in seen and size <= byte_limit:
++            kept.append(row)
++            seen.add(row.text)
++            byte_limit -= size
++    return tuple(kept)
++
++
++_SHIFT = re.compile(r"([\d: -]{13,19}) 那一小时起换了计划,变化前\(([\d: -]{13,19})\)是 ([a-zA-Z0-9_$./\" -]{3,512}),变化后是 ([a-zA-Z0-9_$./\" -]{3,512})")
++_JOIN = re.compile(r"\b(Hash Join|Nested Loop|Merge Join)\b", re.I)
++_ROWS = re.compile(r"少估最严重的扫描节点:[\w.$]+ 估算 (\d+) 行、实际 (\d+) 行")
++_MEMORY = re.compile(r"\d+(?:\.\d+)?\s*(?:[KMGT]i?B|B)", re.I)
++_PROCEDURE = re.compile(r"\bSQL=call (" + _IDENT + r"(?:\." + _IDENT + r")?)\(", re.I | re.ASCII)
++
++
++def _plan_fact(it):
++    # 台账把实测句接在目录后面，不能从用户 SQL 或计划文本抽取结论。
++    extra = it.summary.rpartition("。已核对索引目录")[2] if "。已核对索引目录" in it.summary else ""
++    sql = re.search(r"。本次语句的编号\(unique_sql_id\):(-?\d+)。", extra)
++    parts = extra.partition(analyze_moment.CHANGE_HEAD)[2].partition("。")[0]
++    changed = list(_SHIFT.finditer(parts))
++    if not sql or not changed:
++        return None
++    latest = changed[-1]
++    old, new = _JOIN.search(latest[3]), _JOIN.search(latest[4])
++    if not old or not new or old[0] == new[0]:
++        return None
++    text = f"语句 {sql[1]} 的执行历史显示，{latest[2]} 计划中的 {old[0]} 在 {latest[1]} 那一小时变为 {new[0]}。"
++    rows = _ROWS.search(parts)
++    if rows:
++        text += f"变化后的扫描节点估算 {rows[1]} 行、实际 {rows[2]} 行。"
++    if analyze_moment.SKEW_HEAD in extra:
++        text += "列统计提示通用计划可能低估倾斜值，仍需对照实际绑定值和运行态计划。"
++    follow = ("先由调度负责人评估暂停新增并发和重试，避免延长超时使资源被占用更久。"
++              "请 DBA 按同组绑定值核实运行态计划、缓存方式和统计收集时刻。若内层随外层逐行访问，"
++              "外层少估可能放大重复读取。在隔离环境对比通用和定制计划的实际耗时及读量，再评估审批修复。")
++    return Fact(it.id, it.source, it.objects, it.ts, it.metric, text, follow)
++
++
++def _fact(it: EvidenceItem, question: str):
++    value, stamp = str(it.value), it.ts or ""
++    if not it.objects or (stamp and not _STAMP.fullmatch(stamp)):
++        return None
++    label = stamp + "，" if stamp else "本次检查，"
++    if catalog_focus.topic(question):
++        detail = catalog_focus.change_line(it, question)
++        return Fact(it.id, it.source, it.objects, stamp, it.metric, detail) if detail else None
++    reading = row_closure.reading(it, question)
++    if reading:
++        return Fact(it.id, it.source, it.objects, stamp, it.metric, *reading)
++    source = it.source.split(" ", 1)[0]
++    if source == "sqltune.plan" and it.metric == "observed_plan" and re.search("超时|查询|计划|变慢|批量|跑批", question):
++        return _plan_fact(it)
++    if (source == "record:gaussdb-memanalyze" and it.category == "L3 会话" and it.metric == "已用"
++            and "内存" in question and re.fullmatch(r"\d+(?:\.\d+)?", it.objects[0]) and _MEMORY.fullmatch(value)):
++        proc = _PROCEDURE.search(it.summary)
++        label_proc = f"正在调用 {proc[1]}，" if proc else ""
++        text = f"{label}会话 {it.objects[0]} {label_proc}已用内存 {value}。"
++        follow = ("请 DBA 复采该会话和动态内存，核对作业、实际入参与开始时间是否早于峰值。"
++                  "由应用负责人评估暂停后续批次，避免并发放大。核实事务和回滚影响后再决定是否人工中止。"
++                  "比较结束后和下批同阶段用量，单个快照不足以判断泄漏。同时核对备库健康与切换风险。")
++        return Fact(it.id, it.source, it.objects, stamp, it.metric, text, follow)
++    if (source in ("record:gaussdb-vacuum", "record:gaussdb-health") and it.metric in XID_SPAN_METRICS
++            and _XID.search(question) and len(it.objects) == 1 and _SLOT.fullmatch(it.objects[0])
++            and _NUMBER.fullmatch(value)):
++        text, follow = f"{it.objects[0]} 的{it.metric}为 {value}。", _SLOT_CHECK
++    elif (source in ("record:gaussdb-sqltune", "record:gaussdb-procinfo") and _UDF.search(question)
++          and it.metric in (VOLATILITY_METRIC, CALLS_METRIC, CALLS_CAP_METRIC)
++          and _NAME.fullmatch(it.objects[0])
++          and (_NUMBER.fullmatch(value) or (it.metric == VOLATILITY_METRIC and
++               re.fullmatch(r"(?:不是 )?(?:volatile|stable|immutable)(?:（[\w /；]+）)?", value)))):
++        text, follow = f"计划条件里的函数 {it.objects[0]}，{it.metric}为 {value}。", _FUNCTION_CHECK
++    elif (source == "record:gaussdb-procinfo" and it.metric == "call_sec" and _NUMBER.fullmatch(value)
++          and len(it.objects) > 1 and re.fullmatch(r"会话 \d+", it.objects[0])
++          and _NAME.fullmatch(it.objects[1]) and _UDF.search(question)):
++        text = f"{it.objects[0]} 正在调用 {it.objects[1]}，采样时调用耗时 {value} 秒。"
++        follow = _FUNCTION_CHECK
++    else:
++        return None
++    return Fact(it.id, it.source, it.objects, stamp, it.metric, label + text, follow)
++
++
++def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=1024) -> Tuple[Fact, ...]:
++    """仅解析有对象约束的公开字段，不把任意 SQL、摘要或知识库原文转入缺证结论。"""
++    rows = []
++    for it in ledger.items:
++        if measured(it):
++            fact = _fact(it, ledger.query_text or "")
++            if fact:
++                rows.append(fact)
++    wanted, refs = set(primary), set(cited)
++    rows.sort(key=lambda row: (not wanted.intersection(row.objects), row.id not in refs,
++                               row.metric == "call_sec", row.metric not in ("observed_plan", "catalog_xmin 与当前事务号的差值")))
++    return bounded(rows, byte_limit)[:4]
+diff --git a/common/evidence/degraded.py b/common/evidence/degraded.py
+index e548c74..eab957a 100644
+--- a/common/evidence/degraded.py
++++ b/common/evidence/degraded.py
+@@ -23,3 +23,4 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
+ 
+-from . import dim_names, saturation
++from . import catalog_focus, dim_names, saturation
++from ..skillrecord import index_order
+ from ..skillrecord.base import EXCLUDED_METRIC, HEADLINE_METRIC, NOTE_METRICS
+@@ -256,2 +257,27 @@ def _instance_connections(measured):
+ 
++def _foreign_keys(items, query):
++    """只取最后一批连续对照里属于所问父表的线索，不能当作已确认的缺索引。"""
++    if not re.search(r"删|清理|外键|delete", query, re.I):
++        return None
++    rows = []
++    started = False
++    for it in reversed(items):
++        if it.source != "record:gaussdb-whitelist run" or it.metric != index_order.METRIC:
++            if started:
++                break
++            continue
++        started = True
++        parent = re.search(r" 引用 (\w+\.\w+)，", str(it.value), re.ASCII)
++        if (parent and _mentioned(parent[1], query) and it.kind == "measured" and not it.confirmed
++                and not it.summary.startswith("时段") and "列序核对：" in it.summary):
++            rows.append(str(it.value))
++    if not rows:
++        return None
++    text = "本批定义的列序对照仅供核实" + ("（前八项）" if len(rows) > 8 else "") + "。"
++    return Clue(text + "。".join(rows[::-1][:8]) + "。",
++                "删除父行时要检查子表引用，缺少有效的前导索引可能反复扫描子表，尚需用执行计划和耗时核实",
++                "请 DBA 逐表核对模式、约束列序、索引有效性和实际访问路径。仅对证实缺少覆盖且影响删除的子表，"
++                "评估写入开销、锁风险和回退方案，审批后由 DBA 在维护窗口人工执行补建，以外键列为前导，按相同批量复测计划和耗时。")
++
++
+ def _site_clue(measured, query):
+@@ -265,3 +291,3 @@ def _site_clue(measured, query):
+             return Clue(f"查到 {cap.target} 库的连接上限 datconnlimit 为 {cap.value}。" + _instance_connections(measured),
+-                        "实例总连接数和库级限额统计范围不同，单凭上限无法判定拒绝连接的原因",
++                        "库级限额检查的是新建连接，已有连接可继续使用。实例总连接数和库级限额统计范围不同，单凭上限无法判定拒绝连接的原因",
+                         "请 DBA 人工核对报错时同一库的连接总数、角色限额和服务端报错。"
+@@ -305,3 +331,5 @@ def _lead_clue(measured: Sequence[Any]) -> Optional[Clue]:
+     return Clue(text, LEAD_DIRECTION, (LEAD_NEXT % label) +
+-                "若确认存在遗漏的事务结束路径，由应用负责人评审修复并人工执行发布，复查两次采样的变化。")
++                "若确认存在遗漏的事务结束路径，由应用负责人评审修复并人工执行发布，复查两次采样的变化。"
++                "逐组确认业务结果，应用无法回收时，经审批由 DBA 人工执行会话清理，未提交的修改会回滚。"
++                "请运维核对 idle_in_transaction_session_timeout 现值与配置基线是否一致，并评估正常长事务的影响。")
+ 
+@@ -383,2 +411,4 @@ def violation_family(rules: Sequence[str]) -> str:
+     """退回项卡在哪一类:知识库(gate4 / gate5)、处置(gate3),其余为空。"""
++    if rules and set(rules) == {"gate4.precedent_not_adopted"}:
++        return "precedent"
+     families = {str(rule).split(".")[0] for rule in rules}
+@@ -389,6 +419,24 @@ def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited
+                      candidates: Sequence[Any] = (), lock: str = "", plan: str = "", live: bool = False,
+-                     family: str = "", primary: Sequence[str] = (), query: str = "") -> List[str]:
++                     family: str = "", primary: Sequence[str] = (), query: str = "", comparisons: Sequence[Any] = (),
++                     selected: Sequence[Any] = ()) -> List[str]:
+     """「**结论** / **下一步**」两段。setting:(实例环境的说法, 评估时段)。primary:最后一次提交的根因对象。"""
+-    clue = strongest(measured, cited, candidates, lock, live, primary, query) if measured else None
++    topic = catalog_focus.topic(query)
++    if topic:
++        diagnostic, step = catalog_focus.explanation(topic, query, selected, family in ("kb", "action"))
++        if family in ("kb", "action"):
++            step += _gap_and_next(family, None)[1]
++        return ["**结论**", "", HEAD % setting + diagnostic, "", "**下一步**", "", step]
++    if family == "precedent":
++        family = "kb"
++    clue = _foreign_keys(comparisons, query) if live and measured and not family else None
++    if measured and not clue:
++        clue = strongest(measured, cited, candidates, lock, live, primary, query)
++    if selected:
++        extra_rows = "".join(row.text for row in selected)
++        if clue and live and selected[0].metric in ("sessions", "session_count", "cnt") and idle_txn.leads(measured):
++            extra_rows = clue.text + extra_rows
++        clue = Clue(extra_rows, READING_DIRECTION, selected[0].next_step)
+     gap, next_step = _gap_and_next(family, clue)
++    if family and selected and selected[0].source in ("sql:sqltune.exec_history", "triage.window_sql"):
++        next_step = selected[0].next_step + next_step
+     extra = PLAN_CLUE % plan if plan else ""
+diff --git a/common/evidence/inspect_writing.py b/common/evidence/inspect_writing.py
+index 3e7861b..55cef43 100644
+--- a/common/evidence/inspect_writing.py
++++ b/common/evidence/inspect_writing.py
+@@ -18,3 +18,3 @@
+ 复发风险(v1.7.0):提交的根因(潜在或确证)是「换计划 + 所读表统计滞后 / 估算严重偏差」(按台账里的换计划实测认)或统计失真
+-候选(按 candidate_id)时,写作要求固定带一句「不重新收集统计的话，它下次执行仍会按同样的估算选计划」并要求写进正文 ——
++候选(按 candidate_id)时,写作要求固定带一句「统计、参数和数据分布不变时，下次执行仍可能选到同类计划」并要求写进正文 ——
+ 这句原来只在预填块的 missing 里,模型自己写判断时素材里就没有,正文漏了「会再犯」;照抄预填(missing 已带)时不重复。
+@@ -25,3 +25,3 @@
+ 操作时间、操作人与操作名,处置写成先向操作人核实、再改回原窗口或限速,今天这次备份自行结束、不必中途取消。
+-回答反复漏写的要点(v1.7.0):换计划根因要写执行次数没变、明天同一时间还会再犯(执行历史逐日次数);体检读数单独陈述,
++回答反复漏写的要点(v1.7.0):换计划根因要写执行次数没变、相同条件下有复发风险(执行历史逐日次数);体检读数单独陈述,
+ 不自己和根因关联;备份失败的原因指向归档时处置顺序固定(先恢复归档、再补全量备份、再复核可恢复时间段);单次变慢而调用
+@@ -73,3 +73,3 @@ SUSPECT_PART = "写出「%s 疑似统计信息滞后」（统计新鲜度没有
+ COUNT_PART = "写明执行次数没变（[%s] 执行历史：此前 %d 天每天 %s 那一小时每天 %s 次，时段内 %d 次）"
+-TOMORROW_PART = "写明它每天 %s 那一小时都执行（[%s] 执行历史），不重新收集统计的话明天同一时间还会再犯"
++TOMORROW_PART = "写明所查历史中每天 %s 那一小时都有执行（[%s] 执行历史），若统计及负载条件不变且任务再次执行，下次同一时段有复发风险，用同批量执行的计划与单次耗时复核"
+ # 口径与证据门「待解释的现象」一节一致(asked.symptom_lines):检查时刻在问题发作、回落之后的读数只代表此刻
+@@ -357,2 +357,34 @@ def _has_health(ledger: Any) -> bool:
+ 
++_FOCUS = (
++    (r"锁等待|阻塞链|gaussdb-lockwait",
++     "逐级列出根会话、已查到的账号、排队 DDL、后续各类业务及去重等待人数。缺边不连线。区别排队申请与已持有锁，说明排队为何波及后来的请求。"
++     "取消排队操作前确认业务影响，终止会话前核实回滚代价。"),
++    (r"Replication / Standby|同步备|同步提交|standby_status",
++     "先写故障主机与首次告警时刻，按节点区分主库业务吞吐、备库回放和同步提交等待。缺同步配置不得确认同步阻塞。列出常态吞吐、告警阈值、故障值和当前值，分清主库和各备库证据，"
++     "核实替代副本资格、数据保护代价和恢复后的同步确认。"),
++    (r"L[23] (?:内存上下文|会话)|running_mem|动态内存|排序落盘|work_mem",
++     "注明应用与会话、内存上下文原名、查询启动和各次采样时刻。模板修改、任务成功、业务会话生效分开写。保留原单位，MiB 除以 1024 才是 GiB。独立快照才能说明增长，"
++     "同一时钟下用采样时间减已运行时长推算启动，量化单会话占实例的比例。较晚启动的语句不能解释此前峰值。区分窗口均值、变更前后各时段、估算与实测落盘。"),
++    (r"执行计划变化|换计划|统计信息滞后|计划变更|计划变化|估算行数|plan_shift",
++     "按装载提交、统计采集、计划变化、冲高起止和持续时长核对。点明应用、执行账号、分片并发与单次耗时，区分现场估算和历史实际计划，"
++     "说明采集触发条件、复发前提和下一批的验证读数，没取到计划时保留未知。核对装载和上次统计时间，若确已滞后，由 DBA 经审批后人工执行 ANALYZE 收集统计信息，复测相同绑定的计划和耗时。"),
++)
++
++
++def focus_lines(ledger: Any, visible: Optional[set] = None) -> List[str]:
++    """仅引用正文材料中已允许的实测。按可比时刻标出核对依据，缺时刻的排在后面。"""
++    if not getattr(ledger, "is_inspect", False):
++        return []
++    samples = [it for it in ledger.items if it.confirmed and it.kind == "measured"
++               and re.fullmatch(r"E[0-9]+", it.id) and (visible is None or it.id in visible)]
++    out = []
++    for pattern, hint in _FOCUS:
++        hits = [it for it in samples if re.search(pattern, f"{it.source} {it.category} {it.metric} {it.summary}", re.I)]
++        if hits:
++            ordered = sorted(hits, key=lambda it: (not it.ts, it.ts))
++            shown = ordered if len(ordered) <= 3 else [ordered[0], ordered[1], ordered[-1]]
++            out.append("- 对照" + "、".join("[" + it.id + "]" for it in shown) + "。" + hint)
++    return out
++
++
+ def instructions(ledger: Any, judgment: Any) -> List[str]:
+diff --git a/common/evidence/key_readings.py b/common/evidence/key_readings.py
+index 3be3460..4cbee01 100644
+--- a/common/evidence/key_readings.py
++++ b/common/evidence/key_readings.py
+@@ -25,3 +25,3 @@ from ..skillrecord.udfcond import CALLS_CAP_METRIC, CALLS_METRIC, VOLATILITY_MET
+ from ..triage import phenomena
+-from . import playbook
++from . import playbook, readings
+ from .grounding import root_ids
+@@ -80,2 +80,25 @@ def distributions(ledger: EvidenceLedger) -> Set[str]:
+ 
++def _index_key(item: EvidenceItem) -> Tuple[str, ...]:
++    if not item.ts or not readings.is_wl(item) or item.metric != "行" or not item.confirmed:
++        return ()
++    parts = [s.partition("=") for s in str(item.value).split("，")]
++    fields = {k: v for k, _, v in parts}
++    if len(fields) != len(parts) or not ("index_usable" in fields or "indisusable" in fields):
++        return ()
++    schema = fields.get("schema_name") or fields.get("nspname")
++    if not schema or fields.get("nspname", schema) != schema:
++        return ()
++    names = (schema, fields.get("table_name", ""), fields.get("index_name", ""))
++    if not all(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_$]{0,62}", n) for n in names):
++        return ()
++    return (item.source, item.ts, item.category, *names)
++
++
++def index_peer(item: EvidenceItem, anchors: Sequence[EvidenceItem]) -> bool:
++    """正常索引也能作为对照，只选同一条目、时刻、模式和表下的另一索引。"""
++    key = _index_key(item)
++    return bool(key and any(k and key[:-1] == k[:-1] and key[-1] != k[-1]
++                            for k in map(_index_key, anchors)))
++
++
+ def _sibling(item: EvidenceItem, anchors: Sequence[EvidenceItem], dists: Set[str]) -> bool:
+@@ -115,3 +138,3 @@ def key_items(ledger: EvidenceLedger, judgment, cited: Set[str]) -> List[Evidenc
+                 or set(phenomena.evidence_terms([it])) & root_terms & stepped
+-                or _sibling(it, anchors, dists)):
++                or index_peer(it, anchors) or _sibling(it, anchors, dists)):
+             out.append(it)
+diff --git a/common/evidence/pack.py b/common/evidence/pack.py
+index a44bd54..cd8713f 100644
+--- a/common/evidence/pack.py
++++ b/common/evidence/pack.py
+@@ -50,2 +50,3 @@ class ConclusionPack:
+     corrections: Tuple[Correction, ...] = ()
++    connection_basis: str = ""
+ 
+@@ -61,2 +62,3 @@ class ConclusionPack:
+             "ledger_id": self.ledger_id,
++            "connection_basis": self.connection_basis,
+             "judgment": self.judgment.to_dict() if self.judgment else None,
+@@ -84,2 +86,3 @@ class ConclusionPack:
+             ledger_id=str(data.get("ledger_id") or "").strip(),
++            connection_basis=str(data.get("connection_basis") or ""),
+             judgment=StructuredJudgment.from_dict(j_raw) if isinstance(j_raw, Mapping) else None,
+@@ -105,2 +108,16 @@ def _derive_recheck_targets(
+ 
++def _connection_basis(ledger: EvidenceLedger) -> str:
++    """仅保留同条连接构成实测中的计数与上限，不保存应用名或查询原文。"""
++    for item in ledger.items:
++        if (item.source != "triage.conn_mix" or item.metric != "connections_total"
++                or not item.confirmed or item.kind != "measured" or type(item.value) is not int):
++            continue
++        head = item.summary.split("，按状态", 1)[0]
++        pair = re.fullmatch(r"此刻客户端连接共 (\d+) 个（不含内核后台线程），连接使用率 [0-9.]+%（(\d+) / max_connections = ([1-9]\d*)）", head)
++        if (pair and pair[1] == pair[2] == str(item.value) and re.fullmatch(r"E[0-9]+", item.id)):
++            state = "未达到上限" if item.value < int(pair[3]) else "达到或超过上限"
++            return f"[{item.id}] 当次采样客户端连接 {pair[1]}/{pair[3]}（不含内核后台线程），{state}。不代表应用连接池或其他时刻的用量。"
++    return ""
++
++
+ def build_pack(
+@@ -126,2 +143,3 @@ def build_pack(
+         ledger_id=ledger.ledger_id,
++        connection_basis=_connection_basis(ledger),
+         judgment=judgment,
+@@ -180,2 +198,4 @@ def render_trace(pack: ConclusionPack) -> str:
+     ]
++    if pack.connection_basis:
++        lines.append("- **连接水位复核**：" + pack.connection_basis)
+     if pack.degrade_reason:
+diff --git a/common/evidence/playbook.py b/common/evidence/playbook.py
+index fc59880..5c71f8e 100644
+--- a/common/evidence/playbook.py
++++ b/common/evidence/playbook.py
+@@ -25,3 +25,3 @@ from .. import cumulative
+ from ..triage import standby_cancel
+-from . import readings
++from . import readings, row_guidance
+ from .ledger import EvidenceItem, EvidenceLedger
+@@ -41,3 +41,3 @@ STANDBY_KINDS = ("- 两类恢复冲突各自成立的条件：锁冲突要有持
+ SPLIT_LEAD = "- 参数只说明有没有发生冲突的条件，分不出是快照冲突还是锁冲突；要分清得看按冲突类型拆开的库级冲突计数。"
+-COUNTS_SEPARATE = "本次这份计数已经分出哪一类为主（见 %s），结论按它写。"
++COUNTS_SEPARATE = "本次这份计数已经分出哪一类为主（见 %s），结论按它写。先说同库同统计起点下各类累计次数和主次，再说明这一次取消需对齐报表、主库清理和回放日志。"
+ COUNTS_SEEN = "本次有这份计数（见 %s），按各类的多少写哪一类为主，差得不多时照实写两类都有。"
+@@ -139,5 +139,57 @@ def standby_cancel_rules(ledger: EvidenceLedger) -> List[str]:
+ 
++# 问题只决定需要解释什么，不充当实测。正文里的状态、数量、时间仍取自所引证据。
++_QUESTIONS = (
++    (r"外键|(?:主表|父表).{0,30}(?:清理|删除|慢)|清理.{0,20}主表",
++     "删除父行时要查哪些子表，逐个对照约束名、列和索引前导顺序。单有索引不能证明可用。"
++     "若确实缺前导覆盖，说明重复查找的代价，建议按外键顺序补建索引，由 DBA 经审批后人工执行，并复测同批量。"),
++    (r"分区.{0,18}(?:删除|维护|清理|删掉)|全局索引",
++     "分别交代全局与局部索引的有效、可用状态。逐列核对范围和唯一性，未返回的属性写未知，不能从名称猜测。核实分区维护的原始 DDL 有无同步维护全局索引"
++     "（UPDATE GLOBAL INDEX）及查询前后计划，区分实测不可用与推测扫描变慢。若证实需修复，"
++     "交代审批、DBA 人工处理的影响和复验，不能由索引存在或扫描次数为零断定状态。"),
++    (r"触发器|流水.{0,18}(?:不再|没|不涨|停|新增)",
++     "先核对写入路径上的表、触发事件、函数和升级时点。升级时停用后未恢复是待查方向。"
++     "分别解释普通、禁用和仅复制场景触发，核实当前会话角色。恢复前排查重复写入，"
++     "若确认禁用且需要恢复，经审批由 DBA 在维护窗口人工执行 ENABLE TRIGGER，复验新流水后按业务键去重核账补历史缺口。"),
++    (r"非日志表|中间表.{0,22}空|重启.{0,30}(?:空|丢|不见)",
++     "先对齐启动、表创建、报表最后正常时间，统计重置不证明重启。按现场版本核对异常恢复日志、表的 relpersistence 与普通表对照。若为 UNLOGGED，解释数据不受常规 WAL 回放保护，"
++     "区分异常恢复和正常重启。若建表晚于启动，先核实是否重建。核实当时的作业、清表与重建记录，不能靠当前作业清单排除历史操作。"
++     "说明从业务源核对并重建数据的前提和审批边界。"),
++    (r"主键冲突|重复键|唯一键冲突|duplicate key",
++     "区分重复键报错值、序列记录值和表内最大键值。若迁移显式导入键值，核实关联序列是否同步，"
++     "说明失败重试、并发取号与回滚的影响。校正需先确认归属和写入边界，复验新写入及其他迁入对象。"),
++    (r"空闲事务|事务中空闲|idle in transaction",
++     "分组写出应用、账号、可辨认语句特征、数量和起始时间，先说哪组占主导。"
++     "起点分布能说明近期新开，净增长需两次同口径独立采样，复用只算一次。最老若干个不能代表总体。核实连接池占用、旧版本清理和异常路径回滚，"
++     "未取得发布记录时保留应用变更原因。"),
++    (r"连接数超限|too many connections|数据库连接限额",
++     "分别核对普通账号可用连接数、实例上限、目标库占用和库级限额，区分已有连接与扩容后的新连接。"
++     "已获授权条目有目标库字段时复用，缺少应用连接池实测不能断言池已用尽。"),
++    (r"取号|自治事务|autonomous.transaction|取不到连接|连接池.{0,10}(?:等待|耗尽|满)",
++     "区分业务连接池、实例和自治事务三种范围，核对持锁者是否轮换、表行数和页数、锁等待与页面争用。"
++     "将批次并发、主调与自治会话、取号对象对齐，活动数不能和总数相加。没有应用池可借数与排队读数时注明待核。实例有余量则保持连接上限不变。"
++     "若确认热点，说明先控制哪路并发，如何复核等待和吞吐。"),
++    (r"事务号.{0,20}(?:失败|容纳|跨度)|catalog_xmin|oldestxmin|fit xid",
++     "核对报错对象、回收下限、各槽的 catalog_xmin 和事务号跨度，区分被挡的清理与损坏。"
++     "确认下游不再使用的遗留槽才考虑由 DBA 经审批后人工删除，复查边界推进及下一轮清理效果。"),
++    (r"作业.{0,30}内存|内存.{0,30}作业|批处理.{0,20}内存",
++     "保留运行作业名、过程和会话号，核对开始时间与内存上下文。一次峰值不能证明泄漏。"
++     "缺调用参数不要猜值，下一次同批次复采执行中、结束后和连接归还时的内存，分离其他作业。"),
++    (r"通用计划|批量汇总|作业汇总|批量.{0,10}超时",
++     "对照历史与现场计划的连接节点、估算及实际行数，解释内层访问被放大的条件。"
++     "查绑定方式、缓存与数据倾斜。通用计划可能忽略参数差异，只看到历史切换不足以证明。先控制并发，按同组参数对比耗时，延长超时会让资源占用更久。"),
++)
++
++
++def question_rules(text: str) -> List[str]:
++    return ["- 核对后按实测回答，缺证据时只写待验证条件。" + hint for pattern, hint in _QUESTIONS
++            if re.search(pattern, text or "", re.I)][:2]
++
++
+ def rules(ledger: EvidenceLedger) -> List[str]:
+     """认出的现象各给几行写作要点;一个都认不出时为空。"""
+-    return standby_cancel_rules(ledger) if standby_cancel_asked(ledger) else []
++    out = standby_cancel_rules(ledger) if standby_cancel_asked(ledger) else []
++    out.extend(row_guidance.guidance(ledger.items))
++    if not ledger.is_inspect:
++        out.extend(question_rules(ledger.query_text))
++    return out
+ 
+diff --git a/common/evidence/renderer.py b/common/evidence/renderer.py
+index a7d4281..add398f 100644
+--- a/common/evidence/renderer.py
++++ b/common/evidence/renderer.py
+@@ -17,2 +17,3 @@ import json
+ import re
++import sys
+ import time
+@@ -33,2 +34,3 @@ from ..kb import citestyle
+ from . import action_writing, asked, audit_text, bool_columns, asked_readings, brief_prose, defect_claim, defect_writing, degraded, dim_names, excluded_named, idle_timeouts, inspect_writing, kb_policy, key_readings, param_rollback, playbook, public_gaps, readings, relayed_facts, wl_proposals
++from . import closing_facts
+ from .corrections import _verbatim, change_coverage
+@@ -145,3 +147,6 @@ def _format_evidence_detail(ev_ids: Sequence[str], ev_map: Dict[str, EvidenceIte
+         if it.value is not None and it.value != "":
+-            details.append(f"实测值={it.value}")
++            unit = ""
++            if it.source == "triage.running_mem" and isinstance(it.value, (float, int)):
++                unit = {"running_sql_mem": " MB", "dynamic_memory_pct": "%"}.get(it.metric, "")
++            details.append(f"实测值={it.value}{unit}")
+         if it.baseline is not None and it.baseline != "":
+@@ -982,2 +987,3 @@ def render_writing_views(
+         return render_degraded_inconclusive(ledger, submitted.result.violations), []
++    sys.audit("gsdb.kb.decision", submitted.judgment.kb_adoption, ledger.kb_hits)
+     judgment = submitted.judgment
+@@ -996,2 +1002,7 @@ def render_writing_views(
+         facts.extend(["", *comparison])
++    if judgment.status in ("confirmed", "potential") and not ledger.is_inspect:
++        cited = cited_ids(judgment)
++        selected = closing_facts.select_facts(ledger, cited=cited, primary=primary_objects(judgment))
++        # 不扩大已校验的引用范围。把获准引用的关键数值紧靠写作任务放置。
++        facts.extend(f"- [{r.id}] {r.text}" for r in selected if r.id in cited)
+     facts.extend(relayed_facts.brief_lines(judgment.facts))
+@@ -1010,2 +1021,9 @@ def render_writing_views(
+         instructions.extend(inspect_writing.instructions(ledger, judgment))
++        visible = set(re.findall(r"\[(E[0-9]+)\]", "\n".join(facts)))
++        instructions.extend(inspect_writing.focus_lines(ledger, visible))
++        from ..inspect.fact_sequence import timeline_facts
++        time_rows = timeline_facts(ledger, judgment, visible=visible)
++        if time_rows:
++            facts.extend(["", "### 时序核对（已核实读数，时间相邻不能证明因果）", *("- " + r.text for r in time_rows)])
++            instructions.append("按时序核对已取得的字段，勿写成缺失。只比较同对象同口径的窗口，分别说明告警、当前状态与未决问题。")
+         facts[:], instructions[:] = brief_prose.naturalize(facts), brief_prose.rules(instructions)   # 字段写成句子
+@@ -1015,2 +1033,5 @@ def render_writing_views(
+                         "保留实测数字、条件与知识出处。只输出正文。")
++    sys.audit("gsdb.answer.facts", "ledger", ledger.items)
++    sys.audit("gsdb.answer.facts", "writing", tuple(dict.fromkeys(re.findall(r"\[(E\d+)\]", "\n".join(facts)))))
++    instructions.append("先回答用户要做的决定。按问题分短段，同一组读数和同一个缺口各讲一次。已查到的状态不要再写成未查，复发条件单独说明。")
+     proposals = wl_proposals.material_section(ledger)     # 本轮白名单申请(v1.7.1):SQL 原样,不过 metric_text
+@@ -1139,2 +1160,6 @@ def render_degraded_inconclusive(
+     observed = environment.get("sentence", "").removeprefix("本次核对的是").rstrip("。") or "实例环境未记录"
++    selected = closing_facts.select_facts(ledger, cited=cited, primary=primary)
++    if ledger.is_inspect and not selected:
++        from ..inspect.fact_sequence import history_hint
++        selected = history_hint(ledger)
+     lines = degraded.conclusion_lines(
+@@ -1143,3 +1168,6 @@ def render_degraded_inconclusive(
+         candidates=candidates, lock=lock, plan=plan, live=_asked_now(ledger),
+-        family=degraded.violation_family([v.rule for v in violations]), primary=primary, query=ledger.query_text)
++        family=degraded.violation_family([v.rule for v in violations]), primary=primary, query=ledger.query_text,
++        comparisons=ledger.items, selected=selected)
++    sys.audit("gsdb.answer.facts", "ledger", ledger.items)
++    sys.audit("gsdb.answer.facts", "degraded", tuple(r.id for r in selected))
+     proposals = wl_proposals.fallback_lines(ledger)       # 本问题提交过白名单申请时带上编号与 SQL(v1.7.1)
+diff --git a/common/evidence/row_closure.py b/common/evidence/row_closure.py
+new file mode 100644
+index 0000000..8d1d5cc
+--- /dev/null
++++ b/common/evidence/row_closure.py
+@@ -0,0 +1,72 @@
++"""从白名单同一行恢复可交付的分项和语句结构，禁止把不同采样揉成一次。"""
++from __future__ import annotations
++
++import re
++
++from . import readings
++
++_ACTIVITY = re.compile(r"连接|会话|事务|挂着|未提交|idle in transaction", re.I)
++_RECOVERY = re.compile(r"恢复冲突|快照冲突|备库|备机|conflict with recovery|confl_snapshot", re.I)
++_NAME = r"[a-zA-Z_][a-zA-Z_0-9$]{0,62}"
++_TARGET = _NAME + r"(?:\." + _NAME + r")?"
++_OWNER = r"[\w$.-]{1,63}/[\w$.-]{1,63}/[\w$.-]{1,63}"
++_SHAPE = rf"(?:UPDATE {_TARGET}(?: SET {_NAME}(?:,{_NAME}){{0,3}})?|SELECT {_TARGET}(?: FOR UPDATE)?)"
++_DATE = r"[\dT:+. -]{10,40}"
++_RANGE = rf"(?:{_DATE} 至 {_DATE}|起点不全)"
++_RAW = re.compile(rf"(本批|限量样本) ({_OWNER}) 事务中空闲 ({_SHAPE}) (\d+)个会话，"
++                  rf"({_RANGE}(?:，近10分钟新开\d+个)?)，(?:语句号 [\w$.-]+|按结构可能合并)")
++_GROUP = re.compile(rf"({_OWNER}) ({_SHAPE}) (?:sessions|session_count|cnt) = (\d+)，"
++                    rf"起点({_DATE} 至 {_DATE}|范围未给全)(?:，语句号 [\w$.-]+)?")
++_NAMES = {"confl_snapshot": "快照冲突", "confl_lock": "锁冲突", "confl_bufferpin": "缓冲区占用冲突",
++          "confl_tablespace": "表空间冲突", "confl_deadlock": "死锁冲突"}
++
++IDLE_NEXT = ("请应用负责人分别追查各组事务的请求和异常分支。核对更新后是否漏提交、加锁查询提前返回时是否漏回滚、"
++             "连接归还前事务是否结束。确认业务结果后由应用提交或回滚，无法回收时，先评估回滚范围和重试幂等性，"
++             "审批后由 DBA 人工执行会话清理，未提交的更改会回滚。修复事务边界后复查各组数量与新开数。"
++             "请运维核对 idle_in_transaction_session_timeout 现值与配置基线是否一致，避免误伤正常事务。")
++_CONFLICT_NEXT = ("请 DBA 核对备库取消日志、同库故障前后的分项增量和主库维护时刻。"
++                  "主库清理旧版本，备库回放相应日志时若查询仍需这些版本，会产生快照冲突。TRUNCATE 等排他锁操作对应锁冲突。"
++                  "若对应报表持续占用旧快照，优先缩短查询、拆分批次或错峰，评估跨批读取的一致性。延长回放等待会增加备库延迟，开启反馈可能让主库积累旧版本。由 DBA 核对现值及容忍度，经审批后人工调整，复查取消次数、回放延迟和表膨胀。")
++
++
++def _activity(row, when):
++    if row.metric not in {"sessions", "session_count", "cnt"} or type(row.value) is not int or row.value < 1:
++        return None
++    body = re.split(r"条目 #\d+：", row.summary, maxsplit=1)
++    if len(body) != 2:
++        return None
++    raw = _RAW.fullmatch(body[1])
++    group = _GROUP.fullmatch(body[1])
++    if raw and int(raw[4]) == row.value:
++        return (f"{when}{raw[1]} {raw[2]} 事务中空闲，{raw[3]} 后有 {row.value} 个会话，"
++                f"事务起点 {raw[5]}。"), IDLE_NEXT
++    if group and int(group[3]) == row.value:
++        return (f"{when}本次归并中 {group[1]} 的 {group[2]} 有 {row.value} 个会话，"
++                f"事务起点{group[4]}。起止时间不能说明净增量。"), IDLE_NEXT
++    return None
++
++
++def _recovery(row, when):
++    # 原行同时含库名与计数，保留零值。分项判断沿用已有统计口径。
++    if row.metric != "confl_snapshot" or not readings.is_cumulative(row):
++        return None
++    pairs = readings.family_parts(row)
++    values = {name: raw for name, _, raw in pairs if name in _NAMES and raw.isdecimal()}
++    db = re.search(r"(?:整行：|，)datname=([\w$.-]{1,63})(?=，|）)", row.summary)
++    if (not db or len(values) != len(pairs) or values.get(row.metric) != str(row.value)
++            or "confl_lock" not in values):
++        return None
++    text = "、".join(f"{_NAMES[key]} {key} = {value}" for key, value in values.items())
++    lead = f"{_NAMES[pairs[0][0]]}占这些累计冲突的绝大多数。" if readings.separates(row) else ""
++    return f"{when}{db[1]} 库累计恢复冲突分项为{text}。{lead}累计值不能逐次定位哪一次查询被取消。", _CONFLICT_NEXT
++
++
++def reading(row, query):
++    if row.source != "record:gaussdb-whitelist run":
++        return None
++    when = row.ts + "，" if row.ts else "此次采样，"
++    if _RECOVERY.search(query):
++        detail = _recovery(row, when)
++        if detail:
++            return detail
++    return _activity(row, when) if _ACTIVITY.search(query) else None
+diff --git a/common/evidence/row_guidance.py b/common/evidence/row_guidance.py
+new file mode 100644
+index 0000000..e1c8957
+--- /dev/null
++++ b/common/evidence/row_guidance.py
+@@ -0,0 +1,83 @@
++"""同一行结果的解释边界。只给写作提示，不改变证据、置信度或处置权限。"""
++from __future__ import annotations
++
++import re
++from typing import Iterable, Sequence
++
++from ..skillrecord import index_order
++from ..skillrecord.whitelist import ROW_METRIC
++from . import readings
++
++_IDENTIFIER = re.compile(r"[a-zA-Z_][a-zA-Z0-9_$]{0,62}")
++_MAX_KEY = re.compile(r"max_(?:[a-z0-9_]+_)?id")
++_INT = re.compile(r"-?[0-9]{1,20}")
++
++
++def _sequence(item):
++    # 只使用同一条完整的数值行，不能跨库、跨序列或跨时刻拼数字。
++    if item.metric.lower() != "last_value" or type(item.value) is not int:
++        return ""
++    pairs = readings._row_pairs(item)
++    fields = {name.lower(): value for name, value in pairs}
++    maxima = [v for k, v in fields.items() if _MAX_KEY.fullmatch(k)]
++    if (len(fields) != len(pairs) or len(maxima) != 1 or not _INT.fullmatch(maxima[0])
++            or fields.get("last_value") != str(item.value) or "…" in item.summary):
++        return ""
++    high, current = int(maxima[0]), item.value
++    term = f"同一行最大键值 {high} 减去序列记录值 {current}，差为 {high-current}。"
++    called, step = fields.get("is_called", "").lower(), fields.get("increment_by", "")
++    if called in ("t（是）", "true（是）", "true", "t") and _INT.fullmatch(step) and int(step):
++        term += f"若无并发、缓存或回绕影响，按步长 {step} 推算下一值为 {current+int(step)}，须核实边界。"
++    elif called in ("f（否）", "false（否）", "false", "f"):
++        term += "尚未取用时下一次可返回当前值，先核实并发及缓存。"
++    else:
++        term += "是否已取用、步长、并发和缓存都会影响下一值，信息不足时不要推定。"
++    if high > current:
++        term += ("已测状态是序列记录值落后于最大键值。若迁移显式写入主键却未推进对应序列，"
++                 "默认取号可能撞到已有键。核实导入方式和默认值再归因，不能保证下一个键必冲突。"
++                 "取号后插入失败、事务回滚也不退号。")
++    return (f"- [{item.id}] {term}差值不能当作连续冲突次数。失败重试也可能取号。"
++            "校正前核对序列归属和默认值，先协调暂停相关写入并复核最大键值，审批后由 DBA 操作，再验证新写入、重复键错误及其他迁入表的序列。")
++
++
++def guidance(items: Iterable) -> Sequence[str]:
++    result = []
++    for item in items:
++        if readings.is_wl(item) and item.metric == index_order.METRIC:
++            result.append("- 按父表筛选对应外键，分子表核对前导列。非前导不等于没有索引，"
++                          "写出每项约束、列、索引及首列。定义不能证明可用性。父行删除逐次检查子表时可能放大扫描，"
++                          "补齐模式、有效性和计划后再决定是否补前导索引，由 DBA 经审批后人工执行，按同批量复测。")
++            continue
++        if not (readings.is_wl(item) and item.kind == "measured" and item.confirmed):
++            continue
++        if item.metric == ROW_METRIC:
++            # 只识别列名，不能把任意单元格中的自然语言变成指令。
++            parts = [p.partition("=") for p in str(item.value).split("，")]
++            if not all(eq and _IDENTIFIER.fullmatch(k) and "=" not in v for k, eq, v in parts):
++                continue
++            keys = {k.lower() for k, _, _ in parts}
++            if keys & {"index_usable", "indisusable"}:
++                gap = "" if "indisvalid" in keys else "未返回 indisvalid 时不能由可用标志推断有效性。"
++                result.append("- 同一对象逐项写出索引名、类型、有效与可用标志原值，保留正常索引作对照。有效和可用分开解释。"
++                              "有不可用标记可确认该状态。" + gap + "区分全局索引与局部索引。范围、唯一性各看独立返回列，不能从名字推断。删除分区未同步维护全局索引可能使其不可用，"
++                              "查询可能退化为扫描。关联原始 DDL 和前后计划后再归因。重建前核对锁、空间和回退，审批后由 DBA 处理，复查状态、计划与单次耗时。")
++            if {"child_table", "fk_column", "has_leading_index"} <= keys:
++                result.append("- 分子表核对外键和索引首列，列出命中与缺口。复合键另查完整列序，"
++                              "不能用其他表或后置列替代。缺前导列时删除父行可能反复查找子表，核对实际计划。"
++                              "仅对已核实的缺口建议补建索引，说明列序和写入代价，由 DBA 经审批后人工执行，同批量复测。")
++            if "schema_usage" in keys and keys & {"can_read", "table_select", "has_select"}:
++                result.append("- 逐个模式和对象核对 USAGE 与表级 SELECT。按有效角色说明哪项已具备、哪项缺少，"
++                              "只针对已证实的缺口提出最小授权，审批后由管理员操作，用原账号复验。")
++        else:
++            seq = _sequence(item)
++            if seq:
++                result.append(seq)
++            if item.metric.lower() == "sessions":
++                result.append("- 按语句归并时，每组用语句类别紧接数字和单位（个会话），保留完整的分组条件和占比。"
++                              "区分同一连接池内占用、数据库总连接与事务中空闲，按最早事务起点核实。")
++            if item.metric == "datconnlimit":
++                result.append("- 库级上限约束新建连接，已有连接可继续使用。只有同库、同时刻的实际连接数才可与该上限比较。"
++                              "结合服务端原始报错与角色限制核实，不能用全实例连接数证明单库已满。")
++        if len(dict.fromkeys(result)) >= 4:
++            break
++    return list(dict.fromkeys(result))
+diff --git a/common/evidence/skillrec.py b/common/evidence/skillrec.py
+index 493d2f7..c00a718 100644
+--- a/common/evidence/skillrec.py
++++ b/common/evidence/skillrec.py
+@@ -492,2 +492,3 @@ def record(ledger: EvidenceLedger, cmd: Command, payload: Any, convert: Callable
+     added = updated.items[len(ledger.items):]
++    sys.audit("gsdb.answer.facts", "return", tuple(it.id for it in added if it.kind == "measured" and it.confirmed))
+     return Recorded(updated, tuple(added), _seeds(ledger, cmd.skill, kept, added), max(0, len(rows) - len(kept)),
+@@ -513,2 +514,6 @@ def _with_pointed(skill: str, payload: Any, convert: Callable[..., List[Dict[str
+     pointed = pointed_dims(rows)
++    # 同次实时快照已经包含会话时，保留最高占用者和调用位置。缺维度继续使用原概况。
++    if skill == "gaussdb-memanalyze" and isinstance(payload, Mapping) and payload.get("mode", "snapshot") == "snapshot":
++        if payload and not pointed:
++            pointed = ("L3 会话",)
+     if not pointed:
+diff --git a/common/inspect/attention.py b/common/inspect/attention.py
+index eb513a1..a86128f 100644
+--- a/common/inspect/attention.py
++++ b/common/inspect/attention.py
+@@ -61,5 +61,11 @@ def short_label(rc: Any) -> str:
+ 
++def evidence_gap(text: str) -> str:
++    """复发条件属于分析正文，单列的这句话不作为取数失败或人工任务。"""
++    return re.sub(r"[；;。]\s*统计(?:信息)?、参数和数据分布不变时，下次(?:\s+\d\d?:\d\d\s+)?(?:同条件)?执行仍可能(?:选到同类计划|复发)[。.)）]?$",
++                  "", str(text or "").strip())
++
++
+ def _root_item(rc: Any) -> str:
+     name = short_label(rc)
+-    missing = str(rc.missing or "").strip() or DEFAULT_MISSING
++    missing = evidence_gap(rc.missing) or DEFAULT_MISSING
+     if name:
+@@ -97,3 +103,3 @@ def _unchecked_item(unchecked: Sequence[str]) -> List[str]:
+                                                        else "")
+-    return ["这次没能查到%s，需要有人到平台或库上补看" % shown]
++    return ["这次没能查到%s，请权限管理员核对访问范围和授权，DBA 在同一实例、同一业务库复核缺失读数" % shown]
+ 
+@@ -128,3 +134,3 @@ def from_state(judgment: Optional[Any], state: Mapping[str, Any]) -> Tuple[str,
+                  verdict_basis=str(state.get("alert_basis") or ""),
+-                 unchecked=tuple(state.get("unchecked") or ()), claims=tuple(state.get("claims") or ()),
++                 unchecked=tuple(state.get("collection_gaps", state.get("unchecked")) or ()), claims=tuple(state.get("claims") or ()),
+                  measured_slots=measured)
+diff --git a/common/inspect/closing.py b/common/inspect/closing.py
+index 4aac2e2..1bc8678 100644
+--- a/common/inspect/closing.py
++++ b/common/inspect/closing.py
+@@ -69,2 +69,4 @@ def with_gaps(state: Mapping[str, Any], ledger: Any, pack: Any) -> dict:
+     gaps.extend(missing)
++    # 推理上的缺口仍列入状态和人工核实，不能再报成接口或权限故障。
++    collection_gaps = tuple(dict.fromkeys(gaps))
+     judgment = None if getattr(pack, "degraded", False) else getattr(pack, "judgment", None)
+@@ -76,6 +78,6 @@ def with_gaps(state: Mapping[str, Any], ledger: Any, pack: Any) -> dict:
+         for cause in judgment.confirmed_root_causes():
+-            note = " ".join(str(cause.missing or "").split())[:160]
++            note = " ".join(attention.evidence_gap(cause.missing).split())[:160]
+             if note:
+                 gaps.append(note)
+-    return {**state, "unchecked": list(dict.fromkeys(gaps)), "reading_gaps": missing}
++    return {**state, "unchecked": list(dict.fromkeys(gaps)), "reading_gaps": missing, "collection_gaps": collection_gaps}
+ 
+@@ -176,3 +178,3 @@ def status_block(value: st.InspectStatus, human: Tuple[str, ...], graded: Tuple[
+     if value.unchecked:
+-        lines.append("正文逐项说明未核实的范围及原因，缺数不能当正常：" + "；".join(value.unchecked))
++        lines.append("未核实项与下方待人工确认合并说明，每项只写一次，缺数不能当正常：" + "；".join(value.unchecked))
+     lines += ["- " + line for line in severity.cap_lines(graded)]           # 申报 P0/P1 没有依据、封顶为 P2 的原因
+diff --git a/common/inspect/fact_sequence.py b/common/inspect/fact_sequence.py
+new file mode 100644
+index 0000000..a98e819
+--- /dev/null
++++ b/common/inspect/fact_sequence.py
+@@ -0,0 +1,84 @@
++"""巡检材料中的时间线。只摘录允许写入正文的事实，各时钟与单位保持原样。"""
++from __future__ import annotations
++
++import re
++from typing import Tuple
++
++from ..evidence.closing_facts import Fact, bounded, measured
++from ..evidence.inspect_gate import cited_ids
++
++_TOPICS = tuple(re.compile(p, re.I) for p in (
++    r"节点故障|主机故障|异常节点|alarm.records|告警记录",
++    r"同步提交|同步备|standby_names|synchronous_commit|SyncRep|TPS",
++    r"work_mem|参数模板修改|落盘|临时文件",
++    r"统计信息|估算行数|计划变更|换计划|计划变化|plan_shift|sql_delta",
++    r"锁等待|阻塞|根会话|lock_chain|排他锁|空闲事务",
++    r"动态内存|内存上下文|running_mem|HashBatchContext|内存占比",
++    r"告警|达到峰值|基线|峰值",
++))
++_FIRST = re.compile(r"首次[：: ]*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
++_UNSAFE = re.compile(r"(?i)\b(?:password|client_addr|secret|token|authorization)\s*[:=]|(?:\d{1,3}\.){3}\d{1,3}")
++
++
++def timeline_facts(ledger, judgment, *, visible=None, byte_limit=1800) -> Tuple[Fact, ...]:
++    if not ledger.is_inspect:
++        return ()
++    allowed = set(cited_ids(judgment)) if visible is None else visible
++    groups = {}
++    for it in ledger.items:
++        if it.id not in allowed or not measured(it) or not it.source.startswith(("api:", "record:", "triage.", "sql:")):
++            continue
++        summary = " ".join(it.summary.split())
++        if not summary or _UNSAFE.search(summary):
++            continue
++        fields = f"{it.source} {it.category} {it.metric} {summary}"
++        topic = next((i for i, p in enumerate(_TOPICS) if p.search(fields)), None)
++        if topic is None:
++            continue
++        platform = it.source.startswith("api:")
++        first = _FIRST.search(summary) if platform else None
++        stamp = first[1] if first else it.ts or ""
++        when = stamp + " " if stamp and stamp not in summary else ""
++        channel = "平台" if platform else "库内"
++        # 只按完整句子摘录。句子过长则留编号，防止截在数字和单位之间。
++        excerpt = summary if len(summary) <= 170 else summary.partition("。")[0]
++        if len(excerpt) > 170:
++            excerpt = "按下方同编号原文核对"
++        text = f"[{it.id}] {channel} {when}{excerpt}"
++        groups.setdefault(topic, []).append(Fact(it.id, it.source, it.objects, stamp, it.metric, text))
++    # 不让同一维度的反复采样淹没其他来源，优先首次和末次。
++    candidates = []
++    for rows in groups.values():
++        rows.sort(key=lambda r: (not r.ts, r.ts))
++        candidates.append((rows[0], rows[-1], *rows[1:-1]))
++    ordered = (rows[i] for i in range(4) for rows in candidates if i < len(rows))
++    return tuple(sorted(bounded(ordered, byte_limit), key=lambda r: (not r.ts, r.ts)))
++
++
++def history_hint(ledger) -> Tuple[Fact, ...]:
++    """没有成功提交判断时，只摘取同一条执行历史里能核实的估算偏差。"""
++    from ..triage import potential, window_sql
++
++    shifts = [it for it in window_sql.shift_items(ledger.items)
++              if measured(it) and it.source in (window_sql.HISTORY_SOURCE, window_sql.SOURCE)]
++    if len(shifts) != 1:
++        return ()
++    row = shifts[0]
++    sid = str(row.objects[0])
++    mis = window_sql.misestimate_of(row)
++    if not mis or not re.fullmatch(r"-?\d{1,20}", sid) or not re.fullmatch(r"[A-Za-z_][\w$.]{0,126}", mis[0], re.ASCII):
++        return ()
++    if mis[1] >= mis[2] or not any(mis[0] in (name, name.rsplit(".", 1)[-1]) for name in row.objects[1:]):
++        return ()
++    before, after = row.baseline, row.value
++    if row.source == window_sql.HISTORY_SOURCE:
++        if not isinstance(row.value, dict) or str(row.value.get("sql_id")) != sid:
++            return ()
++        before, after = row.value.get("before_ms"), row.value.get("during_ms")
++    if not all(re.fullmatch(r"\d{1,14}(?:\.\d+)?", str(v)) for v in (before, after)) or not 0 < float(before) < float(after):
++        return ()
++    text = (f"[{row.id}] 语句 {sid} 的执行计划改变，单次平均耗时从 {before} ms 增至 {after} ms。"
++            f"新计划对 {mis[0]} 估算 {mis[1]} 行、实际 {mis[2]} 行。少估可能改变连接方式，"
++            f"需核实统计信息滞后或数据分布倾斜。{potential.RECUR}。")
++    step = "核对数据装载和统计采集的先后、相同参数下的计划与耗时，并在下一批复查实际行数和估算偏差。"
++    return (Fact(row.id, row.source, row.objects, row.ts, row.metric, text, step),)
+diff --git a/common/inspect/readings.py b/common/inspect/readings.py
+index 407921e..ba18967 100644
+--- a/common/inspect/readings.py
++++ b/common/inspect/readings.py
+@@ -167,2 +167,24 @@ def slot_case(ledger):
+ 
++_LOCK_CLOCKS = re.compile(r"事务已持续 ([0-9]{1,12}(?:\.[0-9]+)?)s，持锁方已空闲 ([0-9]{1,12}(?:\.[0-9]+)?)s")
++
++
++def lock_clocks(items):
++    """同一个阻塞根的两个时钟成对呈现，忽略语句正文及未核实的对象。"""
++    lines = []
++    for it in items:
++        if it.source != "triage.lock_chain" or it.metric != "root_waiters":
++            continue
++        before_sql = it.summary.partition("持锁方语句")[0]
++        pairs = _LOCK_CLOCKS.findall(before_sql)
++        if len(pairs) != 1:
++            continue
++        tx, idle = pairs[0]
++        if float(tx) >= float(idle):
++            lines.append(f"[{it.id}] 该持锁事务持续 {tx} 秒，其中持锁方已空闲 {idle} 秒。"
++                         "这两个时长与等待方语句运行时长分别引用，不能据此推算实际等锁时长。")
++        if len(lines) == 2:
++            break
++    return "".join(line + "\n" for line in lines)
++
++
+ def source_note(ledger):
+@@ -173,3 +195,3 @@ def source_note(ledger):
+     counts = [f"{name} {n} 条" for name, n in (("管控接口", api), ("健康检查", health)) if n]
+-    return ("台账已确认的实测读数有" + "、".join(counts) +
+-            "。按实际覆盖范围引用，区分缺失项，不能把已取数的来源整体写成未查。\n") if counts else ""
++    return lock_clocks(items) + (("台账已确认的实测读数有" + "、".join(counts) +
++            "。按实际覆盖范围引用，区分缺失项，不能把已取数的来源整体写成未查。\n") if counts else "")
+diff --git a/common/kb/query.py b/common/kb/query.py
+index df4c06a..7fd8d85 100644
+--- a/common/kb/query.py
++++ b/common/kb/query.py
+@@ -19,2 +19,3 @@ import pathlib
+ import re
++import sys
+ import time
+@@ -356,2 +357,4 @@ class KbSession:
+         tokens = kbtext.query_tokens(q_text + " " + " ".join(merged_objs))
++        if free_text and not _short_query(tokens):
++            tokens = list(dict.fromkeys([*tokens, *kbtext.symptom_tokens(q_text)]))
+ 
+@@ -367,3 +370,4 @@ class KbSession:
+ 
+-        lex = self._safe(lambda: self.pg.search_chunks_lexical(tokens, k=30)) or []
++        lex_result = self._safe(lambda: self.pg.search_chunks_lexical(tokens, k=30))
++        lex = lex_result or []
+         vec = self._safe(lambda: self.pg.search_chunks_vector(emb, k=30)) if emb is not None else None
+@@ -413,4 +417,6 @@ class KbSession:
+         paths: List[PathRef] = []
++        graph_state = "absent" if self.graph is None else "budget"
+         if self.graph is not None and time.monotonic() - started < TIME_BUDGET_S:
+-            nl = self._safe(lambda: self.pg.search_nodes_lexical(tokens, k=10, kinds=["symptom"])) or []
++            nodes = self._safe(lambda: self.pg.search_nodes_lexical(tokens, k=10, kinds=["symptom"]))
++            nl = nodes or []
+             nv = self._safe(lambda: self.pg.search_nodes_vector(emb, k=10, kinds=["symptom"])) if emb is not None else None
+@@ -423,6 +429,7 @@ class KbSession:
+             today = datetime.date.today().isoformat()
+-            hits = self._safe(lambda: self.graph.paths(symptom_ids, today=today)) or []
++            hits = self._safe(lambda: self.graph.paths(symptom_ids, today=today))
++            graph_state = "ok" if nodes is not None and hits is not None else "error"
+             # 按现象的匹配名次排,同一现象内再按案例支持数——不能让弱匹配的现象靠案例多挤到前面
+             rank = {sid: i for i, sid in enumerate(symptom_ids)}
+-            hits = sorted(hits, key=lambda p: (rank.get(p.symptom_id, 99), -len(p.cases)))
++            hits = sorted(hits or [], key=lambda p: (rank.get(p.symptom_id, 99), -len(p.cases)))
+             for p in hits[:th.top_path]:
+@@ -455,2 +462,3 @@ class KbSession:
+                            typed=typed, topics=tuple(topics), hints=hints)
++        sys.audit("gsdb.kb.search", lex_result is not None, graph_state, refs)
+         if not refs.clauses and not refs.cases and not refs.paths:
+diff --git a/common/kb/text.py b/common/kb/text.py
+index 7a87bc0..49fb498 100644
+--- a/common/kb/text.py
++++ b/common/kb/text.py
+@@ -92 +92,31 @@ def query_tokens(text: str) -> List[str]:
+     return out
++
++
++# 只对自然语言问法扩展同义词。原句仍用于向量和对象匹配，不引入特定故障归因。
++_SYMPTOMS = (
++    (r"快照.{0,3}(?:老|旧|过期)", "snapshot too old"),
++    (r"(?:不等待|不等锁|立即返回).{0,8}(?:阻塞|卡|等待)", "nowait 锁等待"),
++    (r"(?:切换|切了|切完|切回).{0,5}(?:主备|主从)|(?:机房|主备|主从).{0,3}切换", "主备切换 switchover"),
++    (r"事务号|事务编号", "事务 ID xid transaction"),
++    (r"没法冻结|无法冻结|冻结失败", "freeze vacuum"),
++    (r"(?:备份|恢复).{0,12}(?:时间点|指定时刻|任意时间)", "pitr 时间点恢复"),
++    (r"建不了.{0,3}连接|无法连接|连不上|连接池.{0,4}满", "连接失败 连接数 connection"),
++    (r"更新.{0,5}0条|改了0条|改了零条", "update 更新0行"),
++    (r"(?:插入|写入|导入).{0,6}超时", "insert timeout 写入超时"),
++    (r"调用.{0,6}报错|包.{0,4}(?:失效|不能用)", "调用失败 package invalid"),
++    (r"同步.{0,12}(?:慢|跟不上|落后|积压|延迟)", "同步延迟 复制延迟"),
++    (r"(?:自己写|自定义).{0,3}函数", "自定义函数 udf function"),
++    (r"(?:存储)?过程.{0,10}(?:慢|耗时|调用)", "存储过程 procedure"),
++    (r"(?:重新|不|自动)统计|统计.{0,4}(?:不更新|过期)", "统计信息 analyze"),
++    (r"(?:变慢|很慢|慢了|更慢|慢很多|越跑越慢|特别慢)", "性能下降 执行时间"),
++    (r"(?:堵住|卡在|卡住|卡满|卡死)", "阻塞 等待"),
++    (r"cpu.{0,10}(?:冒|冲|尖|高|升|满|飙)", "CPU使用率 CPU升高"),
++    (r"(?:批处理|批量程序|跑批)", "批处理 跑批"),
++    (r"(?:清理|维护).{0,6}(?:表|数据)|表维护", "表清理 vacuum"),
++)
++
++
++def symptom_tokens(text: str) -> List[str]:
++    """同一次词法与图检索共用，限制口语扩展的长度。"""
++    aliases = [terms for pattern, terms in _SYMPTOMS if re.search(pattern, text[:512], re.I)]
++    return query_tokens(" ".join(aliases[:4]))[:20]
+diff --git a/common/skillrecord/index_order.py b/common/skillrecord/index_order.py
+new file mode 100644
+index 0000000..907d346
+--- /dev/null
++++ b/common/skillrecord/index_order.py
+@@ -0,0 +1,74 @@
++"""从同一次返回的约束与索引定义核对列序。仅作为候选线索，不能证明索引可用。"""
++from __future__ import annotations
++
++import re
++from typing import Any, List, Mapping, Sequence, Tuple
++
++METRIC = "外键列序对照"
++_NAME = r"[a-z_][a-z0-9_]{0,62}"
++_COLS = rf"{_NAME}(?:\s*,\s*{_NAME}){{0,15}}"
++_FLAGS = re.ASCII | re.I
++_FK = re.compile(rf"FOREIGN KEY\s*\(({_COLS})\)\s+REFERENCES\s+({_NAME}\.{_NAME})\s*\({_COLS}\)", _FLAGS)
++_INDEX = re.compile(rf"CREATE (?:UNIQUE )?INDEX ({_NAME}) ON ({_NAME})\.({_NAME})"
++                    rf"(?: USING btree)?\s*\(({_COLS})\)(?: TABLESPACE {_NAME})?", _FLAGS)
++_KEYS = {"obj_type", "object_name", "table_name", "definition"}
++
++
++def _names(raw: str) -> Tuple[str, ...]:
++    return tuple(s.strip() for s in raw.split(","))
++
++
++def _compare(table: str, schema: str, keys: Tuple[str, ...], rows: Sequence[Mapping[str, Any]]) -> str:
++    schemas = set()
++    choices = []
++    unknown = False
++    for row in rows:
++        if row.get("obj_type") != "index" or row.get("table_name") != table:
++            continue
++        match = _INDEX.fullmatch(str(row.get("definition", "")))
++        if not match or (match[1], match[3]) != (row.get("object_name"), table):
++            unknown = True
++            continue
++        if schema and schema != match[2]:
++            continue
++        schemas.add(match[2])
++        cols = _names(match[4])
++        if cols[:len(keys)] == keys:
++            choices.append((0, f"{match[1]} 前导匹配"))
++        elif set(keys).intersection(cols):
++            choices.append((1, f"{match[1]} 非前导或列序不全，首列 {cols[0]}"))
++    if len(schemas) > 1:
++        return "同名子表模式歧义，未能核对列序"
++    if not choices:
++        return "定义不完整或超出解析范围，未能核对列序" if unknown else "本批未见匹配，不能断定无索引"
++    rank, text = min(choices)
++    if rank:
++        text += "，本批未确认前导覆盖"
++    return text + "，可用性未核实" + ("，另有定义未能核对" if unknown else "")
++
++
++def comparisons(payload: Mapping[str, Any], cols: Sequence[str],
++                rows: Sequence[Mapping[str, Any]]) -> List[Tuple[str, str, str]]:
++    """只解析完整、普通标识符构成的简单定义；不执行定义，不跨快照拼接。"""
++    if (not _KEYS.issubset(cols) or len(set(cols)) != len(cols) or not rows or len(rows) > 50
++            or not any(row.get("obj_type") == "index" for row in rows)
++            or payload.get("truncated") or payload.get("local_sql")
++            or any(payload.get(k, len(rows)) != len(rows) for k in ("row_count", "raw_rows"))):
++        return []
++    result = []
++    for row in rows:
++        if row.get("obj_type") != "fk":
++            continue
++        name, table = str(row.get("object_name") or ""), str(row.get("table_name") or "")
++        schema = str(row.get("child_schema") or "")
++        if not all(re.fullmatch(_NAME, s) for s in (name, table, schema or "_")):
++            continue
++        fk = _FK.fullmatch(str(row.get("definition", "")))
++        if not fk:
++            continue
++        keys = _names(fk[1])
++        target = f"{schema}.{table}" if schema else table
++        scope = "" if schema else "（按同名表比较，子表模式待核实）"
++        state = _compare(table, schema, keys, rows)
++        result.append((name, target, f"{target}.{name} ({', '.join(keys)}) 引用 {fk[2]}，{state}{scope}"))
++    return result
+diff --git a/common/skillrecord/row_context.py b/common/skillrecord/row_context.py
+new file mode 100644
+index 0000000..230a60d
+--- /dev/null
++++ b/common/skillrecord/row_context.py
+@@ -0,0 +1,104 @@
++"""在一批活动行内计算事务起点范围。仅显示语句结构，不回显参数。"""
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass
++from datetime import datetime
++from typing import Optional, Tuple
++
++from .base import looks_like_address
++
++_ID = r"[A-Za-z_]\w*"
++_TABLE = _ID + r"(?:\." + _ID + r")?"
++_DATE = re.compile(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d(?::?\d\d)?)?")
++
++
++@dataclass(frozen=True)
++class GroupReading:
++    text: str
++    count: int
++    recent: Optional[int]
++    refs: Tuple[int, ...]
++
++
++def _stamp(value):
++    if _DATE.fullmatch(str(value)):
++        try:
++            return datetime.fromisoformat(str(value))
++        except ValueError:
++            pass
++    return None
++
++
++def _name(value):
++    raw = str(value or "")
++    return raw if re.fullmatch(r"[\w$.-]{1,63}", raw) and not looks_like_address(raw) else ""
++
++
++def statement_shape(value):
++    sql = " ".join(str(value or "")[:1024].split())
++    if any(marker in sql for marker in ("--", "/*", "$$", "; ")):
++        return ""
++    sql = re.sub(r"'(?:''|[^'])*(?:'|$)", "?", sql)
++    update = re.match(r"UPDATE\s+(" + _TABLE + r")\s+SET\s+(.+)", sql, re.I | re.ASCII)
++    if update:
++        fields = re.split(r"\s+(?:WHERE|FROM|RETURNING)\b", update[2], flags=re.I)[0]
++        keys = re.findall(r"(?:^|,)\s*(" + _ID + r")\s*=", fields, re.ASCII)
++        return "UPDATE " + update[1] + (" SET " + ",".join(keys[:4]) if keys else "")
++    read = re.match(r"SELECT\b.*?\sFROM\s+(" + _TABLE + r")\b", sql, re.I | re.ASCII)
++    if read:
++        return "SELECT " + read[1] + (" FOR UPDATE" if re.search(r"\bFOR\s+UPDATE\b", sql, re.I) else "")
++    return ""
++
++
++def _key(row):
++    who = [_name(row.get(k)) for k in ("datname", "application_name", "usename")]
++    ident = _name(row.get("unique_sql_id") or row.get("sql_id"))
++    if ident == "0":
++        ident = ""
++    shape = statement_shape(row.get("query") or row.get("statement"))
++    if not all(who) or not (shape or ident):
++        return None
++    return "/".join(who), ident, shape
++
++
++def group_readings(columns, rows, *, sampled_at, truncated) -> Tuple[GroupReading, ...]:
++    """仅对单次返回的原始行计数。缺起点、异时区或缺库时钟时不计算近十分钟数。"""
++    if not {"datname", "application_name", "usename", "state"} <= set(columns):
++        return ()
++    now = _stamp(sampled_at)
++    groups = {}
++    for n, record in enumerate(rows, 1):
++        row = {c: record.get(c) for c in columns}
++        if str(row.get("state")).lower().strip() != "idle in transaction":
++            continue
++        key = _key(row)
++        if key:
++            groups.setdefault(key, []).append((n, _stamp(row.get("xact_start"))))
++    found = []
++    for (who, ident, shape), values in groups.items():
++        stamps = [t for _, t in values if t]
++        recent, period = None, "起点不全"
++        if len(stamps) == len(values) and len({t.tzinfo for t in stamps}) == 1:
++            period = f"{min(stamps)} 至 {max(stamps)}"
++            if now and now.tzinfo == stamps[0].tzinfo and max(stamps) <= now:
++                recent = sum((now - t).total_seconds() <= 600 for t in stamps)
++                period += f"，近10分钟新开{recent}个"
++        label = f"语句号 {ident}" if ident else "按结构可能合并"
++        prefix = "限量样本" if truncated else "本批"
++        text = f"{prefix} {who} 事务中空闲 {shape} {len(values)}个会话，{period}，{label}"
++        found.append(GroupReading(text, len(values), recent, tuple(i for i, _ in values)))
++    return tuple(sorted(found, key=lambda g: -g.count))
++
++
++def aggregate_line(row, col, value):
++    """本地 SQL 已分组时只照抄该行，不用 min/max 反推近期开启数。"""
++    if col.lower() not in {"sessions", "session_count", "cnt"} or not isinstance(value, int):
++        return ""
++    key = _key(row)
++    if not key:
++        return ""
++    who, ident, shape = key
++    times = [_stamp(row.get(k) or row.get(k + "_xact") or row.get(k + "_xact_start")) for k in ("oldest", "newest")]
++    interval = f"起点 {times[0]} 至 {times[1]}" if all(times) else "起点范围未给全"
++    return f"{who} {shape} {col} = {value}，{interval}" + (f"，语句号 {ident}" if ident else "")
+diff --git a/common/skillrecord/whitelist.py b/common/skillrecord/whitelist.py
+index fa0475a..36c0cc1 100644
+--- a/common/skillrecord/whitelist.py
++++ b/common/skillrecord/whitelist.py
+@@ -25,2 +25,3 @@ from typing import Any, Dict, List, Mapping, Sequence, Tuple
+ from .. import boolflag
++from . import index_order, row_context
+ from .base import (DETAIL_ROW_LIMIT, INSTANCE, SENSITIVE_COLUMNS, RecordError, Scope, as_detail, is_blank, item,
+@@ -351,2 +352,6 @@ def _row_items(cols, row, label: str, category: str, scope: Scope, targets: Sequ
+         summary = "%s，%s：%s（整行：%s）" % (scope.label, label, _reading(head, sql, col, row[col]), rest)
++        group = row_context.aggregate_line(row, col, value)
++        if group:
++            summary = f"{scope.label}，{label}：{group}"
++            objects = [*head, group.split("，")[0]]
+         out.append(item(SOURCE, category, col, value, objects, scope, summary))
+@@ -386,2 +391,11 @@ def convert(payload: Any) -> List[Dict[str, Any]]:
+     items = [_overview(data, category, scope)]
++    for sample in (data.get("idle_samples") or [])[:5]:
++        text = sample["text"]
++        items.append(item(SOURCE, category, "sessions", sample["sessions"], [text.split("，")[0]], scope,
++                          f"{scope.label}，{label}：{text}"))
++    for name, target, text in index_order.comparisons(data, cols, rows):
++        hint = item(SOURCE, category, index_order.METRIC, text, [target, name], scope,
++                    f"{scope.label}，{label}列序核对：{text}")
++        hint["confirmed"] = False
++        items.append(hint)
+     for rank, row in enumerate(rows[:DETAIL_ROW_LIMIT]):
+diff --git a/common/triage/follow_read.py b/common/triage/follow_read.py
+new file mode 100644
+index 0000000..3531059
+--- /dev/null
++++ b/common/triage/follow_read.py
+@@ -0,0 +1,107 @@
++"""首诊补查的有界后续。只按本次实际记录选择同一会话里的下一条只读技能。"""
++from __future__ import annotations
++
++import re
++import time
++from typing import Sequence, Tuple
++
++from ..evidence import skillrec
++from ..evidence.ledger import EvidenceItem
++from ..skillrecord import udfcond
++from . import nextrec
++
++_PLAN, _PROC = "gaussdb-sqltune", "gaussdb-procinfo"
++_QUALIFIED = r"[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}"
++_JOB = re.compile(r"（用户=[^，（）=\r\n]+，应用=JobWorker，状态=active，SQL=call\s+("
++                  + _QUALIFIED + r")\s*\(", re.I | re.ASCII)
++_LIMITED = re.compile(r"不要|不得|禁止|不许|不用|无需|不再|仅看|只看|仅查|只查|只需|只用|别查|勿查|别调|勿调")
++
++
++def _dominant_job(jobs):
++    """同一快照多个活动作业，仅在占用至少相差四倍时跟进最大者。"""
++    amounts = {}
++    for name, value in jobs:
++        m = re.fullmatch(r"([0-9]{1,12}(?:\.[0-9]{1,8})?)\s*([KMGT]?B)", str(value).strip(), re.I)
++        if not m or float(m[1]) <= 0:
++            return set()
++        size = float(m[1]) * 1024 ** ("B", "KB", "MB", "GB", "TB").index(m[2].upper())
++        amounts[name] = max(amounts.get(name, 0), size)
++    first, second = sorted(amounts, key=amounts.get, reverse=True)[:2]
++    return {first} if amounts[first] >= 4 * amounts[second] else set()
++
++
++def choose(added: Sequence[EvidenceItem], items: Sequence[EvidenceItem],
++           available: Sequence[str]) -> Tuple[str, ...]:
++    """只接受可核实的纯数字 SQL ID 或唯一的、限定模式的过程名。"""
++    measured = [it for it in added if it.confirmed and it.kind == "measured"]
++    if _PLAN in available:
++        sid = nextrec.hot_sql_id(measured, items)
++        if sid:
++            return _PLAN, sid
++    if _PROC not in available:
++        return ()
++    names = set()
++    jobs = []
++    for it in measured:
++        src = nextrec.record_source(it)
++        if (src == "record:" + _PLAN and it.category == udfcond.CATEGORY and
++                it.metric == udfcond.VOLATILITY_METRIC and it.objects):
++            names.add(it.objects[0])
++        elif (src == "record:" + nextrec.MEMANALYZE and it.category == "L3 会话" and it.metric == "已用"):
++            hit = _JOB.search(it.summary) if it.summary.count("SQL=") == 1 else None
++            if hit:
++                jobs.append((hit[1], it.value))
++    if not names and len({name for name, _ in jobs}) > 1:
++        names = _dominant_job(jobs)
++    else:
++        names.update(name for name, _ in jobs)
++    if len(names) != 1:
++        return ()
++    name = names.pop()
++    if not re.fullmatch(_QUALIFIED, name) or name.startswith(("pg_", "information_schema.")):
++        return ()
++    if any(nextrec.record_source(it) == "record:" + _PROC and name in it.objects for it in items):
++        return ()
++    return _PROC, name
++
++
++def collect(argv, *, enabled: bool, ledger, budget_s: float, timeout_cap, enrich, **context) -> int:
++    """记录子命令逐次走原校验和加锁写入，补查失败保留前一条已提交的读数。"""
++    words = tuple(argv[1:] if argv[:1] and argv[0] == "--" else argv)
++    active = (enabled and bool(context.get("session")) and not ledger.is_inspect and not ledger.compound_leads
++              and not _LIMITED.search(ledger.query_text or "")
++              and (words == (nextrec.MEMANALYZE, "snapshot") or
++                   (len(words) == 5 and words[0] == nextrec.TOPSQL and words[1::2] == ("--from", "--to"))))
++    if not active:
++        return skillrec.cli(argv, ledger=ledger, budget_s=budget_s, timeout_cap=timeout_cap,
++                            enrich=enrich, **context)
++    budget_s = min(budget_s, 70.0)  # 复用本轮截止时间，给外层工具留出回传时间
++    started = time.monotonic()
++    stop = started + budget_s
++    batch = []
++
++    def watch(current, added):
++        batch[:] = added
++        return enrich(current, added)
++
++    for step in range(3):
++        now = time.monotonic()
++        left = min(budget_s, stop - now)
++        cap = timeout_cap if timeout_cap is None else max(0.0, timeout_cap - (now - started))
++        if step:
++            if left < 20 or not words or (cap is not None and cap < 5):
++                break
++            print("按上一步实测补查 %s %s，沿用当前会话和取证截止时间。" % words)
++        batch.clear()
++        code = skillrec.cli(words, ledger=ledger, budget_s=left, timeout_cap=cap,
++                            enrich=watch, **context)
++        if not step and code:
++            return code
++        if code:
++            print("后续补查未完成，保留已取得的实测，不能把未返回的字段当成已核实。")
++            break
++        if not batch or step == 2 or words[0] == _PROC:
++            break
++        words = choose(batch, ledger.items, nextrec.available_skills())
++        context["dims"] = []
++    return 0
+diff --git a/common/triage/kb_brief.py b/common/triage/kb_brief.py
+new file mode 100644
+index 0000000..878ccda
+--- /dev/null
++++ b/common/triage/kb_brief.py
+@@ -0,0 +1,44 @@
++"""首诊预算不足时的历史对照。案例号仅作明细定位，图路径不构成实测。"""
++from __future__ import annotations
++
++import re
++from typing import Tuple
++
++
++def _key(value):
++    return str(value or "").removeprefix("case:").strip()
++
++
++def _label(key, keys, fallback):
++    if len(key.encode()) <= 42 and not re.search(r"\s", key):
++        return key
++    short = re.match(r"[A-Za-z]+\d*-\d+(?=-)", key)
++    if short and sum(k.startswith(short[0] + "-") or k == short[0] for k in keys) == 1:
++        return short[0]
++    return fallback
++
++
++def brief_candidates(hits, evidence, *, byte_limit=256) -> Tuple[str, ...]:
++    cases = {_key(c["id"]): c for c in hits.get("precedents", ()) if c.get("id")}
++    paths = {}
++    for path in hits.get("graph_paths", ()):
++        for raw in path.get("cases", ()):
++            if _key(raw):
++                paths.setdefault(_key(raw), path)
++    keys = dict.fromkeys((*cases, *paths))
++    if not keys:
++        return ()
++    key = next((k for k in cases if k in paths), next(iter(paths or cases)))
++    source = ("原文+" if key in cases else "") + "图谱待核" if key in paths else "先例待核"
++    fallback = "先例第%d条" % (list(cases).index(key) + 1) if key in cases else "图谱第1条"
++    label = _label(key, keys, fallback)
++    case, path = cases.get(key, {}), paths.get(key, {})
++    condition = case.get("distinguishing_evidence") or path.get("symptom") or "版本与症状"
++    prefix = f"{source} {label}｜对照" if evidence else f"{source} {label}｜待查"
++    tail = "。未核勿套用。"
++    room = byte_limit - len((prefix + tail).encode())
++    if room < 12:
++        return ()
++    raw = " ".join(str(condition).split()).encode()
++    shown = raw.decode() if len(raw) <= room else raw[:room - 3].decode(errors="ignore") + "…"
++    return (prefix + shown + tail,)
+diff --git a/common/triage/kb_requery.py b/common/triage/kb_requery.py
+index 9eb3e0f..bb0788c 100644
+--- a/common/triage/kb_requery.py
++++ b/common/triage/kb_requery.py
+@@ -119,2 +119,5 @@ def record_hook(kb_dir, *, entry: str = "", ledger_path: str = "", session_handl
+                                                  available() if available else ())
++        if any(nextrec.record_source(it) == "record:gaussdb-whitelist" for it in added):
++            from ..evidence import row_guidance
++            steps += list(row_guidance.guidance(added))
+         if not usable:
+diff --git a/common/triage/kb_terms.py b/common/triage/kb_terms.py
+index d78515f..38ac586 100644
+--- a/common/triage/kb_terms.py
++++ b/common/triage/kb_terms.py
+@@ -9,2 +9,3 @@ from __future__ import annotations
+ import re
++import sys
+ from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
+@@ -64,2 +65,11 @@ def hits_from_result(res: kbquery.QueryResult, kb_dir=None) -> Dict[str, List[Di
+     out["precedents"] = [case_action_material(c) for c in item.cases[:3]]
++    # 普通图路径仅供比对。不能把路径包装成已核实先例，或带入处置候选。
++    paths = {}
++    for path in item.paths:
++        if path.defect or not path.cases or not path.symptom or not path.rootcause:
++            continue
++        key = (path.symptom, path.rootcause)
++        paths.setdefault(key, {"symptom": path.symptom, "cause": path.rootcause, "cases": list(path.cases)})
++    if paths:
++        out["graph_paths"] = list(paths.values())[:3]
+     for cl in item.clauses:
+@@ -75,2 +85,3 @@ def hits_from_result(res: kbquery.QueryResult, kb_dir=None) -> Dict[str, List[Di
+     out["defects"] = _merge_defects(out["defects"], res.items)
++    sys.audit("gsdb.kb.candidates", out)
+     return out
+@@ -131,2 +142,4 @@ def _lock_features(locks: "LockChainSummary") -> Tuple[List[str], List[str]]:
+             objects.append(app)
++            if app.casefold() in {"autonomoustransaction", "autonomous_transaction"}:
++                signals.append("自治事务")
+         objects.extend(_extract_sql_objects(str(root.get("query") or "")))
+diff --git a/common/triage/nextrec.py b/common/triage/nextrec.py
+index 6aafbf3..b866da0 100644
+--- a/common/triage/nextrec.py
++++ b/common/triage/nextrec.py
+@@ -102,4 +102,8 @@ def _now_plan(found: Sequence[str]) -> Tuple[Suggestion, ...]:
+ 
++XID_ERROR = re.compile(r"can['’]t fit xid into page|事务号(?:回收|回卷|冻结|跨度)", re.I)
++
++
+ def suggestions(query_text: str, eval_window: Mapping, available: Sequence[str]) -> Tuple[Suggestion, ...]:
+     """按现象挑 record 命令:只留 available(白名单且有转换规则)里的技能,去重,最多 MAX_COMMANDS 条。"""
++    from ..evidence import catalog_focus
+     found = symptoms(query_text)
+@@ -107,2 +111,7 @@ def suggestions(query_text: str, eval_window: Mapping, available: Sequence[str])
+     plan = _window_plan(found, win) if win else _now_plan(found)
++    if not win and catalog_focus.topic(query_text or ""):
++        return ((Suggestion(("gaussdb-changes", "--hours", "24"), "对齐最近一天的实例启动时间、对象创建和修改时间"),)
++                if "gaussdb-changes" in available else ())
++    if not win and XID_ERROR.search(query_text or ""):
++        plan = (Suggestion(("gaussdb-vacuum",), "核对事务号跨度、复制槽与现场回收水位"), *plan)
+     if win:
+@@ -219,6 +228,4 @@ def record_source(item):
+ 
+-def call_lines(added, items, entry, session_handle, ledger_path, available):
+-    """本批榜内另有高频短语句时先查 CPU 最高者的计划。调用量悬殊只是取证线索。"""
+-    if not entry or "gaussdb-sqltune" not in available:
+-        return []
++def hot_sql_id(added, items):
++    """同一批榜单中有高频短语句作对照时，返回唯一的 CPU 最高语句。"""
+     metrics = {}
+@@ -227,3 +234,3 @@ def call_lines(added, items, entry, session_handle, ledger_path, available):
+                 it.metric not in ("cpu_sec", "calls") or len(it.objects) != 1 or
+-                not re.fullmatch(r"[0-9]+", it.objects[0]) or
++                not re.fullmatch(r"[0-9]{1,20}", it.objects[0]) or
+                 type(it.value) not in (int, float) or it.value <= 0):
+@@ -233,9 +240,21 @@ def call_lines(added, items, entry, session_handle, ledger_path, available):
+     if len(rows) < 2:
+-        return []
++        return ""
+     sid = max(rows, key=lambda k: rows[k]["cpu_sec"])
++    if sum(v["cpu_sec"] == rows[sid]["cpu_sec"] for v in rows.values()) != 1:
++        return ""
+     if not any(v["calls"] >= 10 * rows[sid]["calls"] and v["cpu_sec"] >= .1 * rows[sid]["cpu_sec"]
+                for v in rows.values()):
+-        return []
++        return ""
+     if any(record_source(it) in ("record:gaussdb-sqltune", "record:gaussdb-explain")
+            and sid in it.objects for it in items):
++        return ""
++    return sid
++
++
++def call_lines(added, items, entry, session_handle, ledger_path, available):
++    """本批榜内另有高频短语句时先查 CPU 最高者的计划。调用量悬殊只是取证线索。"""
++    if not entry or "gaussdb-sqltune" not in available:
++        return []
++    sid = hot_sql_id(added, items)
++    if not sid:
+         return []
+diff --git a/common/triage/pack.py b/common/triage/pack.py
+index fd6d9d3..64ac2b5 100644
+--- a/common/triage/pack.py
++++ b/common/triage/pack.py
+@@ -6,2 +6,3 @@ import os
+ import pathlib
++import re
+ import time
+@@ -448,3 +449,7 @@ def _build_triage_tasks(
+             tasks[tparse.SOURCE] = lambda: tparse.observe(runner)
+-    if sw.conn:    # 问连接数:按应用 / 状态的连接构成(含空闲连接)
++    # 写入阻塞与连接耗尽都可能表现为请求卡住，同次首诊保留两类证据供回放。
++    blocked_write = (not begin_time and not has_snap and
++                     re.search(r"(?:写入|插入|更新|删除|提交|update|insert|delete).{0,16}(?:卡住|阻塞|等锁|卡死)",
++                               query_text or "", re.I))
++    if sw.conn or blocked_write:
+         tasks[tconn.SCRIPT] = tconn.task(runner)
+diff --git a/common/triage/potential.py b/common/triage/potential.py
+index a535ccb..547350d 100644
+--- a/common/triage/potential.py
++++ b/common/triage/potential.py
+@@ -27,4 +27,4 @@ PLAN_SHIFT_MISSING = ("计划为什么变还没核实：照抄执行上方 plan-
+ STALE_TITLE = "；它读的 %s 统计信息已滞后：最近一次收集早于它换计划，统计行数（reltuples）%d 少于实时行数（n_live_tup）%d"
+-# 不处理会不会再犯:只说实测推得出的(统计不变,下次执行的估算不变),写进 missing(写作素材里「还差」那一段会进正文)
+-RECUR = "不重新收集统计的话，它下次执行仍会按同样的估算选计划"
++# 不处理会不会再犯:只说实测推得出的(历史只能提示复发风险),写进 missing(写作素材里「还差」那一段会进正文)
++RECUR = "统计、参数和数据分布不变时，下次执行仍可能选到同类计划"
+ STALE_MISSING = ("计划是不是按过期统计估的行数选的还没核实：对照这条语句此刻的估算计划（plan-branch）里 %s 的估算行数与实际行数；"
+diff --git a/common/triage/summary.py b/common/triage/summary.py
+index d2d89b9..2811d5f 100644
+--- a/common/triage/summary.py
++++ b/common/triage/summary.py
+@@ -17,2 +17,3 @@ from .candidates import action_candidates, candidate_causes
+ from .dispatch import branch_command
++from .kb_brief import brief_candidates
+ from .knowledge import MANUAL_HINT, lock_comparisons
+@@ -222,2 +223,11 @@ def defect_hint(defects) -> str:
+ 
++def _graph_hint(hits: dict) -> str:
++    paths = hits.get("graph_paths") or ()
++    if not paths:
++        return ""
++    parts = ["%s→%s（%s）" % (_brief(p["symptom"], 26), _brief(p["cause"], 38), _brief(p["cases"][0], 60))
++             for p in paths[:2]]
++    return "图谱待核 " + "、".join(parts) + "。与原文和本次实测对照，缺少区分证据时保留疑点。"
++
++
+ def _knowledge_line(hits: dict) -> str:
+@@ -235,2 +245,5 @@ def _knowledge_line(hits: dict) -> str:
+                                          (" 条件:" + conditions) if conditions else ""))
++    graph = _graph_hint(hits)
++    if graph:
++        parts.append(graph)
+     if hits.get("defects"):
+@@ -251,10 +264,32 @@ def _head_lines(pack: TriagePack) -> List[str]:
+ 
+-def _record_lines(pack: TriagePack, ledger_path: str, session_handle: str, script_path: str) -> List[str]:
++def record_suggestions(pack: TriagePack) -> List[nextrec.Suggestion]:
+     """证据不足、没有候选、也没有带对象的实测异常(模板只能交 inconclusive)时:按现象列出照抄即可执行的
+-    record 命令,技能测到的数由 record 记进台账。已有实测异常时模板已是 potential,摘要字节留给那几条实测;
++    record 命令,技能测到的数由 record 记进台账。只有应用活跃数突增的 CPU 问题仍需看同窗语句。其他异常优先保留实测。
+     首诊已核对历史来源(语句历史、会话样本、WDR)都没覆盖所问时段时,技能读的是同样的来源,照旧收口。"""
+-    if (pack.candidate_causes or tpotential.anomalies(pack.evidence)
+-            or any(ev.source in HISTORY_COVERAGE_SOURCES for ev in pack.evidence)):
++    if pack.candidate_causes or any(ev.source in HISTORY_COVERAGE_SOURCES for ev in pack.evidence):
++        return []
++    seen = tpotential.anomalies(pack.evidence)
++    if seen and not (all(ev.metric == winprobe.METRIC_ACTIVE_SURGE for ev in seen)
++                     and re.search(r"CPU|处理器|计算负载", pack.query_text or "", re.I)
++                     and nextrec.window_of(pack.eval_window)):
+         return []
+     sugs = nextrec.suggestions(pack.query_text, pack.eval_window, nextrec.available_skills())
++    if seen:
++        sugs = tuple(s for s in sugs if s.skill == nextrec.TOPSQL)
++    return list(sugs)
++
++
++def first_read(pack: TriagePack) -> Tuple[str, ...]:
++    """程序只提前发起首诊已建议的同窗语句、内存或事务号回收读数。"""
++    if nextrec.XID_ERROR.search(pack.query_text or ""):
++        return next((s.skill_argv for s in record_suggestions(pack) if s.skill == "gaussdb-vacuum"), ())
++    memory = re.search(r"内存|memory|OOM", pack.query_text or "", re.I)
++    if not memory and not re.search(r"CPU|处理器|计算负载", pack.query_text or "", re.I):
++        return ()
++    skill = nextrec.MEMANALYZE if memory else nextrec.TOPSQL
++    return next((s.skill_argv for s in record_suggestions(pack) if s.skill == skill), ())
++
++
++def _record_lines(pack: TriagePack, ledger_path: str, session_handle: str, script_path: str) -> List[str]:
++    sugs = record_suggestions(pack)
+     if not sugs:
+@@ -297,2 +332,8 @@ def render_triage_summary(
+     lines = _head_lines(pack)
++    from ..evidence import catalog_focus
++    focus = catalog_focus.topic(pack.query_text or "")
++    if focus:
++        check = "源表触发事件与 tgenabled" if focus == "trigger" else "目标表 relpersistence 与异常恢复日志"
++        lines.append("先核对%s。对齐启动与对象创建、修改时刻。先例须能解释本次写入缺口，"
++                     "不符时在取舍中注明差异，已有证据不用再查同一案例。" % check)
+     lines.extend(ev.summary for ev in pack.evidence if ev.source == winprobe.hist_xact.SCRIPT)
+@@ -330,5 +371,20 @@ def render_triage_summary(
+         knowledge += "（另有条件后备候选，提交后交代触发条件和本次审批要求）"
++    evidence = _evidence_lines(pack)
+     if knowledge:
+-        lines.append(knowledge)
+-    lines.extend(_evidence_lines(pack))
++        tail_len = len(_detail_command(ledger_path, session_handle, script_path).encode()) + 48
++        if len("\n".join([*lines, knowledge, *evidence]).encode()) + tail_len > max_bytes:
++            required = _knowledge_line({k: pack.kb_hits.get(k) for k in ("rules", "defects")})
++            if required:
++                lines.append(required)
++            if any(c.get("conditional_fallbacks") for c in choices):
++                lines.append("条件后备候选须交代触发条件和审批要求。")
++            # 优先保留第一条实测及其候选标题，再安放不重复的历史线索。
++            cut = next((i + 1 for i, row in enumerate(evidence) if row.startswith("- [")), len(evidence))
++            lines.extend(evidence[:cut])
++            evidence = evidence[cut:]
++            room = max_bytes - len("\n".join(lines).encode()) - tail_len
++            lines.extend(brief_candidates(pack.kb_hits, pack.evidence, byte_limit=min(256, room)))
++        else:
++            lines.append(knowledge)
++    lines.extend(evidence)
+     for choice in choices:
+@@ -700,2 +756,3 @@ def stdout_budget(pack: TriagePack) -> int:
+     extra += len(defect_hint((getattr(pack, "kb_hits", None) or {}).get("defects") or ()).encode("utf-8"))
++    extra += len(_graph_hint(getattr(pack, "kb_hits", None) or {}).encode("utf-8"))
+     return min(MAX_MULTI_BYTES, MAX_SUMMARY_BYTES + extra)
+diff --git a/common/wl/answer.py b/common/wl/answer.py
+index 8181be4..fbdec2d 100644
+--- a/common/wl/answer.py
++++ b/common/wl/answer.py
+@@ -70,3 +70,3 @@ def _handoff(p):
+         return ("若确认目标为非日志表，还需核实是否发生异常恢复并排除作业清空。"
+-                "若确认数据缺失且上游可重放，由业务负责人核对备份、批次与幂等性，审批后人工执行补数，核对行数和业务合计。")
++                "若确认数据缺失且上游可重放，由业务负责人核对备份、批次与幂等性，审批后人工执行源头汇总重跑或补数，核对行数和业务合计。")
+     if {"indisusable", "pg_index"} <= tokens:
+diff --git a/common/wl/cmds.py b/common/wl/cmds.py
+index 76adfd3..7563b8e 100644
+--- a/common/wl/cmds.py
++++ b/common/wl/cmds.py
+@@ -118,9 +118,9 @@ def cmd_search(args: Any, settings: WlSettings) -> Result:
+     # 仅在现有可执行条目无法同时提供外键与索引读数时建议联合查询，不代替用户提交。
+-    if ("外键" in need and out["budget"].get("propose_left") and not any(
+-            e.runnable and {"pg_constraint", "pg_index"} <= {match.canon(t) for t in e.parsed.sources}
+-            for e in catalog.entries)):
+-        from . import fk_probe
++    from . import fk_probe
++    if ("外键" in need and out["budget"].get("propose_left")
++            and not any(fk_probe.can_compare(e) for e in catalog.entries)
++            and not any(c.entry.runnable and c.entry.from_proposal and c.covered for c in cands)):
+         body = fk_probe.draft(need, settings)
+         if body:
+-            out["action"] = ("单独的外键清单不能判断前导索引。先核对本次目标是否为被引用的父表。"
++            out["action"] = ("先核对本次目标是否为被引用的父表。表大小和索引数量不能说明外键列的顺序。"
+                              "缺少联合读数且获准时，使用本次会话和台账执行一次 propose --json-stdin，"
+diff --git a/common/wl/fk_probe.py b/common/wl/fk_probe.py
+index f7c1e0b..10655d2 100644
+--- a/common/wl/fk_probe.py
++++ b/common/wl/fk_probe.py
+@@ -22,2 +22,14 @@ ORDER BY ns.nspname, ch.relname, f.conname LIMIT 200"""
+ 
++def can_compare(entry) -> bool:
++    """同一条可执行查询实际输出比对字段。只在 FROM 中出现两个视图不代表覆盖。"""
++    if not entry.runnable or not entry.parsed:
++        return False
++    cols = {str(c).lower() for c in entry.parsed.columns}
++    sources = {s.lower().rsplit(".", 1)[-1] for s in entry.parsed.sources}
++    return ("pg_constraint" in sources and bool(sources & {"pg_index", "pg_indexes"})
++            and ({"child_table", "fk_column", "has_leading_index"} <= cols
++                 or {"obj_type", "object_name", "table_name", "definition"} <= cols
++                 or {"conname", "conkey", "indkey"} <= cols))
++
++
+ def draft(need, policy):
+diff --git a/common/wl/render.py b/common/wl/render.py
+index d7b259a..2eeb610 100644
+--- a/common/wl/render.py
++++ b/common/wl/render.py
+@@ -88,2 +88,28 @@ def _related(v: Dict[str, Any]) -> str:
+ 
++def activity_hint(need: str, columns: Sequence[str]) -> str:
++    if not any(s in need.lower() for s in ("空闲事务", "事务中空闲", "idle in transaction")):
++        return ""
++    if not {"application_name", "state", "query", "xact_start", "usename", "datname"} <= set(columns):
++        return ""
++    return ("若目标是按语句归并，核对库、应用和取数范围后在授权结果上用 --local-sql-stdin。"
++            "不加工时也会按库、应用、账号和语句特征展示前五组。下例保留完整语句分组，实际取数应限定所问范围。"
++            "先核对原始行数有无截断，同一快照不能证明增长。每组用语句类别紧接数字和单位（个会话），写清分母。\n"
++            "SELECT datname, application_name, usename, query, COUNT(*) AS sessions, "
++            "MIN(xact_start) AS oldest, MAX(xact_start) AS newest FROM t "
++            "WHERE state = 'idle in transaction' GROUP BY datname, application_name, usename, query "
++            "ORDER BY sessions DESC")
++
++
++def _catalog_hint(need, draft):
++    parts = " ".join([need, _list(draft["sources"]), _list(draft["columns"])]).lower()
++    if any(k in parts for k in ("触发器", "pg_trigger", "tgenabled")):
++        return ("核对写入源表的模式、表名，查询 pg_trigger 的 tgname、tgenabled 及定义。"
++                "只读核实是否启用与触发条件，单次查询不能确定停用时刻。名称未取得时不猜名。")
++    if any(k in parts for k in ("非日志表", "relpersistence", "unlogged", "持久性")):
++        return ("目标表应能返回所有持久性状态。同风险范围只列业务模式中的普通非日志表，"
++                "排除 pg_catalog、information_schema、pg_toast、pg_temp 等系统及临时模式。"
++                "按现场版本核对 relkind 与 relpersistence 语义。u 只能证明类型，还需异常恢复记录才能判断丢数。")
++    return ""
++
++
+ def search(out: Dict[str, Any]) -> str:
+@@ -109,3 +135,9 @@ def search(out: Dict[str, Any]) -> str:
+         lines += candidate(c) + [""]
++        if c.get("verdict") in ("direct", "superset"):
++            hint = activity_hint(out["need"], c["summary"]["columns"])
++            if hint and hint not in lines:
++                lines.append(hint)
+     if out.get("propose_template") and (not out.get("action") or "propose" in out["action"]):
++        if note := _catalog_hint(out["need"], d):
++            lines.append(note)
+         lines += ["申请写法（草稿已填好；把四项说明换成具体内容，常量需要按参数传的改成 {{参数名}} 并在 params 里说明）："]
+@@ -114,3 +146,4 @@ def search(out: Dict[str, Any]) -> str:
+     if out.get("action"):
+-        lines += ["", "本次检索已结束。" + out["action"]]
++        lines += ["", "本次检索已结束。" + out["action"],
++                  "已查过这些候选，不重复检索相同条件。仅检索不能证明数据库状态，执行后核对实际返回列。"]
+     return "\n".join(lines).rstrip() + "\n"
+@@ -151,2 +184,3 @@ def run(out: Dict[str, Any]) -> str:
+         lines.append("- " + clock_note(out["db_now"]))
++    lines.extend("- " + sample["text"] for sample in out.get("idle_samples", ()))
+     lines += ["", DATA_NOTE % e["id"], "", table(out["columns"], _glossed_rows(out["rows"]))]
+diff --git a/common/wl/runflow.py b/common/wl/runflow.py
+index 8ed30e0..58f5562 100644
+--- a/common/wl/runflow.py
++++ b/common/wl/runflow.py
+@@ -99,3 +99,10 @@ def shape(plan: RunPlan, rows: Sequence[Dict[str, Any]], fetched_at: str = "",
+     notes += [limit_note] if limit_note else []
+-    return {"entry": {"id": entry.id, "name": entry.name, "origin": entry.origin,
++    extra = {}
++    if not plan.local_sql and "state" in columns:
++        from ..skillrecord.row_context import group_readings
++        groups = group_readings(columns, kept, sampled_at=plan.now_text,
++                                truncated=raw > plan.max_rows or bool(limit_note))
++        if groups:
++            extra["idle_samples"] = [{"text": g.text, "sessions": g.count, "rows": list(g.refs)} for g in groups[:5]]
++    return {**extra, "entry": {"id": entry.id, "name": entry.name, "origin": entry.origin,
+                       "sources": list(entry.parsed.sources)},     # 查询目标:结果没有名称列时台账拿它当对象
+diff --git a/common/wl/supplement.py b/common/wl/supplement.py
+index fe121f7..3c464f9 100644
+--- a/common/wl/supplement.py
++++ b/common/wl/supplement.py
+@@ -56,2 +56,10 @@ def asp_window(runner: Any, begin: str, end: str) -> Supplement:
+ 
++def rank_limit(name: str, cap: int) -> str:
++    note = "已到 %d 行上限，结果可能截断，排名仅限返回范围，不能代表全库。" % cap
++    if name == "adhoc.user_tables":
++        note += ("该清单先按活元组数降序取表，再在入选表中按死元组数排序。"
++                 "活元组少但死元组多的表可能漏选，不能据此判断全库死元组最多的表。")
++    return note
++
++
+ def _fetch(runner: Any, name: str, *, routed: bool, begin: str = "", end: str = "") -> Supplement:
+@@ -131,3 +139,3 @@ def _fetch(runner: Any, name: str, *, routed: bool, begin: str = "", end: str =
+     if len(rows) >= cap:
+-        note += "已到 %d 行上限，结果可能截断，排名仅限返回范围，不能代表全库。" % cap
++        note += rank_limit(name, cap)
+     return Supplement(name, target, note, rows[:cap], attempted)
+diff --git a/skills/gaussdb-diagnose/SKILL.md b/skills/gaussdb-diagnose/SKILL.md
+index fe06cca..8ab7637 100644
+--- a/skills/gaussdb-diagnose/SKILL.md
++++ b/skills/gaussdb-diagnose/SKILL.md
+@@ -15,2 +15,4 @@ metadata:
+ 
++现场报障先核实本次读数。首诊同时查 Markdown 和图谱，路径只提示核查方向。与现场不符的先例在 kb_adoption 中注明区别和实测编号，证据不足时说清缺口。两路命中同一记录不增加证据强度。交易失败涉及事务号或冻结时优先用 record 记下 gaussdb-vacuum 的水位和复制槽读数。已有条目的结果够用便直接提交，仅对明确缺列补查。收到截止提醒时保留本轮对象、时间、读数和缺口，按现有证据收尾。
++
+ ## 工作流
+@@ -30,2 +32,6 @@ metadata:
+ 
++   首诊带出的热点 SQL、会话、执行计划和过程定义可能已经逐项记入同一台账，先看返回的来源和对象。若只拿到热点而缺函数定义，核对计划过滤条件里的自定义函数。若是定时任务内存上涨，按同一会话关联内存上下文、正在执行的过程、作业调度和循环异常处理。拿不到对应关系时明确缺口，不猜过程。
++   空闲事务按业务库、应用、用户和最后语句分组，写明两端时间、主导组和其他组。对象故障先说明实测状态，再举出能验证触发原因的操作记录或对照对象，缺少记录时不要把推断写成事实。
++   先看本轮已执行的命令。若首诊刚补了同窗语句、内存或白名单检索结果，复用本次输出。仅有检索结果不能声称已取得数据。对象故障先核查用户报告的具体表和操作，健康概况正常不能排除单个对象异常。已登记的条目核实正文与路由后直接记账取数，不重复提交申请。需要申请时说明能区分哪些分支及各自的处置方向。不要等用户催问才附上申请。
++
+    摘要给出候选根因、已核实证据组和可选处置编号。**禁止自写 `python3 - <<` 或 `python3 -c` 脚本解析台账 JSON**；需要查看本次采样明细时，直接运行首诊摘要末尾给出的 `diagnose.py detail` 命令（`python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py detail --session <句柄> --ledger <本次台账路径> --section evidence`；查询处置的责任方、审批、复查及风险可将区块改为 `action_candidates`）。调度为 `single` 且有待查分支时执行列出的定向命令。首诊已查清，立即将本次判断提交给 `render`；最后一步始终留给提交，即使用户要求快答也一样。调度为 `fanout` 时，主诊在同一个工具步为每条分支调用 `task`，指定 `subagent_type=gsdb-worker`，把对应的原命令交给该子代理。收齐各子代理返回的原始 JSON 后放入判断的 `branch_results`。标准诊断按登录、首诊、必要的一步查证、提交四步安排；已有会话可省去登录。
+diff --git a/skills/gaussdb-diagnose/scripts/diagnose.py b/skills/gaussdb-diagnose/scripts/diagnose.py
+index 3032341..9fae3fb 100644
+--- a/skills/gaussdb-diagnose/scripts/diagnose.py
++++ b/skills/gaussdb-diagnose/scripts/diagnose.py
+@@ -254,2 +254,11 @@ def _cmd_triage(args: argparse.Namespace) -> int:
+             clock["direct_judgment"] = tsummary.build_judgment_template(pack)
++        if (clock["require_submission"] and not pack.candidate_causes and not ledger.compound_leads
++                and handle and args.intent == "diagnose" and args.format == "md"):
++            from common.wl import settings as wl_settings
++            cfg = wl_settings.load()
++            if not cfg.inspect:
++                if cfg.allowed("search") and pack.stop_decision.code in (WL_HINT_STOP, "STOP_DB_NORMAL"):
++                    clock["catalog_search"] = True
++                if pack.stop_decision.code in (WL_HINT_STOP, "CONTINUE"):
++                    clock["first_read"] = tsummary.first_read(pack)
+         print("GSDB_TRIAGE_CLOCK " + json.dumps(clock, separators=(",", ":")), flush=True)
+@@ -854,4 +863,5 @@ def _cmd_record(args: argparse.Namespace) -> int:
+                                     available=tnextrec.available_skills)
+-    return skillrec.cli(
+-        args.skill_argv, ledger=ledger, ledger_ref=args.ledger, budget_s=budget,
++    from common.triage import follow_read
++    return follow_read.collect(
++        args.skill_argv, enabled=getattr(args, "follow_evidence", False), ledger=ledger, ledger_ref=args.ledger, budget_s=budget,
+         update=lambda fn: update_ledger(args.ledger, ledger, fn),
+@@ -1030,2 +1040,4 @@ def _add_judgment_parsers(sub):
+     p_rec.add_argument("--dims", default="", help="要逐行记明细的维度,逗号分隔;默认只记各维度概况与发现")
++    p_rec.add_argument("--follow-evidence", action="store_true",
++                       help="单目标实时内存或时段 CPU 取证后，限时补查唯一相关的计划或过程定义")
+     p_rec.add_argument("--timeout", type=float, default=None)
+diff --git a/skills/gaussdb-lockwait/SKILL.md b/skills/gaussdb-lockwait/SKILL.md
+index ff401b8..4e59a8d 100644
+--- a/skills/gaussdb-lockwait/SKILL.md
++++ b/skills/gaussdb-lockwait/SKILL.md
+@@ -172,2 +172,3 @@ python3 {baseDir}/scripts/lockwait.py -c <连接名> [--limit 20] [--format json
+ - **知识库优先**：命中已确认先例或现行规范时，说明出处及适用条件。现象相似而原因不同时，交代相似之处和哪条本次证据区分了两者。规范列有后备处置时，讲清何时才启用、由谁审批和执行。
++- 先给采样时间、对象、原值和单位，再说明它支持哪一步推断。保留最强反证和待验证条件。区分应用池和数据库会话。按语句归并时写「语句类别 + 数字 + 个会话」。计划切换要有同一语句的前后计划，注明估算或实测。
+ - **建议可靠、能落地、价值高**：每条高优建议（P0 止血 / P1 根治）须关联已确证根因或潜在根因及其实测证据（针对潜在根因的处置，写清做完看什么能顺带确认或排除它）。按知识库规定的顺序说明谁来做、怎样复查，有实测风险就写清。已确证的故障须给出有依据的处置。环境事实与监控开关不进 P0/P1。清单外参数仅可通过主诊证据门提出，须有本地现行条目、匹配的版本与生效范围、本次实际取得的审批及相符的窗口，保留知识库编号和「需人工执行」。回答里的数字只取本次工具正向素材。
+diff --git a/skills/gaussdb-memanalyze/SKILL.md b/skills/gaussdb-memanalyze/SKILL.md
+index 7102edf..345d745 100644
+--- a/skills/gaussdb-memanalyze/SKILL.md
++++ b/skills/gaussdb-memanalyze/SKILL.md
+@@ -192,2 +192,3 @@ metadata:
+ - **知识库优先**：命中已确认先例或现行规范时，说明出处及适用条件。现象相似而原因不同时，交代相似之处和哪条本次证据区分了两者。规范列有后备处置时，讲清何时才启用、由谁审批和执行。
++- 先给采样时间、对象、原值和单位，再说明它支持哪一步推断。保留最强反证和待验证条件。区分应用池和数据库会话。按语句归并时写「语句类别 + 数字 + 个会话」。计划切换要有同一语句的前后计划，注明估算或实测。
+ - **建议可靠、能落地、价值高**：每条高优建议（P0 止血 / P1 根治）须关联已确证根因或潜在根因及其实测证据（针对潜在根因的处置，写清做完看什么能顺带确认或排除它）。按知识库规定的顺序说明谁来做、怎样复查，有实测风险就写清。已确证的故障须给出有依据的处置。环境事实与监控开关不进 P0/P1。清单外参数仅可通过主诊证据门提出，须有本地现行条目、匹配的版本与生效范围、本次实际取得的审批及相符的窗口，保留知识库编号和「需人工执行」。回答里的数字只取本次工具正向素材。
+diff --git a/skills/gaussdb-vacuum/SKILL.md b/skills/gaussdb-vacuum/SKILL.md
+index 054abe0..70b9c90 100644
+--- a/skills/gaussdb-vacuum/SKILL.md
++++ b/skills/gaussdb-vacuum/SKILL.md
+@@ -212,2 +212,3 @@ autovacuum 时间，以及「表上关了 autovacuum」「系统表」「本地
+ - **知识库优先**：命中已确认先例或现行规范时，说明出处及适用条件。现象相似而原因不同时，交代相似之处和哪条本次证据区分了两者。规范列有后备处置时，讲清何时才启用、由谁审批和执行。
++- 先给采样时间、对象、原值和单位，再说明它支持哪一步推断。保留最强反证和待验证条件。区分应用池和数据库会话。按语句归并时写「语句类别 + 数字 + 个会话」。计划切换要有同一语句的前后计划，注明估算或实测。
+ - **建议可靠、能落地、价值高**：每条高优建议（P0 止血 / P1 根治）须关联已确证根因或潜在根因及其实测证据（针对潜在根因的处置，写清做完看什么能顺带确认或排除它）。按知识库规定的顺序说明谁来做、怎样复查，有实测风险就写清。已确证的故障须给出有依据的处置。环境事实与监控开关不进 P0/P1。清单外参数仅可通过主诊证据门提出，须有本地现行条目、匹配的版本与生效范围、本次实际取得的审批及相符的窗口，保留知识库编号和「需人工执行」。回答里的数字只取本次工具正向素材。
+diff --git a/skills/gaussdb-waitevent/SKILL.md b/skills/gaussdb-waitevent/SKILL.md
+index a9937ba..05268bf 100644
+--- a/skills/gaussdb-waitevent/SKILL.md
++++ b/skills/gaussdb-waitevent/SKILL.md
+@@ -134,2 +134,3 @@ python3 {baseDir}/scripts/waitevent.py -c <连接名> [--snapshots 6] [--begin I
+ - **知识库优先**：命中已确认先例或现行规范时，说明出处及适用条件。现象相似而原因不同时，交代相似之处和哪条本次证据区分了两者。规范列有后备处置时，讲清何时才启用、由谁审批和执行。
++- 先给采样时间、对象、原值和单位，再说明它支持哪一步推断。保留最强反证和待验证条件。区分应用池和数据库会话。按语句归并时写「语句类别 + 数字 + 个会话」。计划切换要有同一语句的前后计划，注明估算或实测。
+ - **建议可靠、能落地、价值高**：每条高优建议（P0 止血 / P1 根治）须关联已确证根因或潜在根因及其实测证据（针对潜在根因的处置，写清做完看什么能顺带确认或排除它）。按知识库规定的顺序说明谁来做、怎样复查，有实测风险就写清。已确证的故障须给出有依据的处置。环境事实与监控开关不进 P0/P1。清单外参数仅可通过主诊证据门提出，须有本地现行条目、匹配的版本与生效范围、本次实际取得的审批及相符的窗口，保留知识库编号和「需人工执行」。回答里的数字只取本次工具正向素材。

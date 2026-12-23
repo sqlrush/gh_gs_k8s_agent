@@ -30,10 +30,27 @@ export const CLOSING_RULES = "现在不能再调用任何工具。请只根据�
   "3. 写清还差哪些证据才能确证；\n" +
   "4. 下一步只写查证动作（例如「建议由 DBA 核对某对象的某项记录」），不写任何会改动数据库的语句或命令；" +
   "可以再写一句附条件的处置方向（「若确认是……，由谁经审批后人工执行……」），只说方向和执行方，不写语句，不给处置方案的细节，也不写成已确定的处置。\n" +
+  "已实测的对象状态可以明确报告，归因仍需单列。区分实际执行与申请待批，列出未取到的字段及其可能支持或排除的判断。" +
+  "承接最能解释现象的线索，分开讲状态、可能的触发操作、作用机制和替代解释。不能用当前状态推断历史，也不要用同一份缓存推断趋势。" +
+  "涉及按语句归并的会话，保留应用、账号、各组原始语句特征、数量和时间分布，说明处置影响与复核方法。" +
   "不得把任何原因写成已确证的根因。"
 
-export function ledgerCloseout(file) {
-  const out = execFileSync("/usr/local/bin/python3", ["-I", CLOSEOUT, "--ledger", file, "--reason", "采集时间已到"],
+// 单一诊断已有实测，且剩下的取证时间不够再走一次与上次相同的模型往返时，保留写作时间。
+// 不延长原有时限。快速模型、待补采、复合诊断及已提交的判断仍按原流程处理。
+export function reserveWriting(pending, recorded, now = Date.now()) {
+  // 在原有 30 秒窗口内为台账回传和本地收尾预留 4 秒。
+  const remaining = pending.deadline - now
+  if (!pending.ledger || !pending.file || pending.compound || pending.pack || !Number.isFinite(pending.stepMs) ||
+      pending.stepMs < 12000 || remaining <= 0 || remaining > Math.min(30000, pending.stepMs + 4000)) return false
+  try {
+    return recorded(pending.file).length > 0
+  } catch {
+    return false
+  }
+}
+
+export function ledgerCloseout(file, reason = "采集时间已到") {
+  const out = execFileSync("/usr/local/bin/python3", ["-I", CLOSEOUT, "--ledger", file, "--reason", reason],
     { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] })
   return JSON.parse(out)
 }

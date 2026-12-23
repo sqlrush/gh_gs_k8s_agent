@@ -97,7 +97,7 @@ def test_one_fallback_phrase_everywhere():
 
 
 def test_common_part_says_how_to_write_for_both_readers():
-    common = at.part("common")
+    common = at.render(("common_heading", "common"))
     for must in ("有骨架，不填表", "像一位资深 DBA 跟同事把事情讲清楚", "严禁使用「怎么做：」", "同一批对象", "篇幅服从价值", "需要就 xxx 展开说明吗", "提议不能替代正文", "不下调"):
         assert must in common, must
     assert "300–700 字" not in common
