@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>生产问题知识库部署手册 · GaussDB 数据库智能体 v1.7.3</title>
+<style>
+:root{--ink:#102f49;--teal:#00766c;--paper:#f4f8fb;--line:#ccdce4;--muted:#486279;--copper:#994510;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.8 "PingFang SC","Microsoft Yahei","Noto Sans SC",sans-serif;overflow-wrap:anywhere}
+a{color:var(--teal);text-underline-offset:4px}button,a{touch-action:manipulation}button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}button:hover,a:hover{color:#00544f;text-decoration:underline}button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #e78c36;outline-offset:3px}
+.wrap{width:min(1220px,94%);margin:auto}header{background:white;border-bottom:1px solid var(--line)}.bar,.tools,.brand,.line,.caption{display:flex;align-items:center;gap:14px}.bar{justify-content:space-between;min-height:68px}.brand{font-weight:750;font-size:17px;letter-spacing:.5px}.brand svg{width:32px}.tools{font-size:14px}.tools a{text-decoration:none;color:var(--muted)}.tools button{background:var(--ink);color:white;border-radius:7px;padding:6px 16px}
+.hero{background:#102f49;color:white}.cover{display:grid;grid-template-columns:1.18fr 1fr;gap:26px;align-items:center;padding:44px 24px 40px}.folio{font:600 13px/1.6 var(--mono);color:#9be4d9;letter-spacing:1.5px}.hero h1{font-size:clamp(34px,4vw,57px);line-height:1.2;margin:20px 0;letter-spacing:-1px}.hero h1 span{color:#9be4d9;font-weight:500}.lead{color:#d5e5ed;font-size:17px;line-height:1.85;max-width:34em}.hero .version{font:14px/1.6 var(--mono);display:inline-block;color:#fff;margin-top:12px;border-top:1px solid #527187;padding-top:13px}.hero svg{width:100%;height:auto}.pic{margin:0}.pic text{font-family:"PingFang SC","Microsoft Yahei",sans-serif}
+.layout{display:grid;grid-template-columns:205px minmax(0,1fr);gap:42px;padding:34px 0 78px}nav{align-self:start;position:sticky;top:24px;padding-top:12px;max-height:94vh;overflow:auto}nav b,.eyebrow{color:var(--teal);font-size:13px;font-weight:750;letter-spacing:2px}nav a{display:flex;align-items:center;gap:14px;border-left:2px solid var(--line);padding:8px 10px;color:var(--muted);font-size:15px;text-decoration:none}nav a:first-of-type{margin-top:14px}nav a.on{font-weight:700;color:var(--ink);border-color:var(--teal);background:#e2f1ef}nav i,.step{font:600 14px var(--mono);color:var(--teal)}nav small{display:block;margin-top:24px;color:var(--muted)}.barline{height:5px;background:#d8e4eb;border-radius:4px;margin:9px 0}.barline span{display:block;background:var(--teal);height:100%;width:0;border-radius:4px;transition:width .2s}
+article{min-width:0;background:white;padding:0 42px 24px;border:1px solid #dae5eb;border-radius:12px}section{padding:35px 0 28px;border-bottom:1px solid var(--line);scroll-margin-top:4px}section:last-child{border:0}h2,h3,h4{line-height:1.45;color:var(--ink)}h2{margin:0 0 15px;font-size:27px;display:flex;align-items:center;gap:14px}h3{font-size:19px;margin:26px 0 10px}h4{margin:14px 0 7px}.step{font-size:16px;border:1px solid #9acdc6;border-radius:6px;padding:6px 8px}p{margin:8px 0 15px}ul,ol{padding-left:23px;margin:8px 0 16px}li+li{margin-top:5px}strong{font-weight:700}code,kbd{font: .91em/1.65 var(--mono);color:#095c5c;background:#eef5f5;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}.small,figcaption{font-size:14px;color:var(--muted)}.note{padding:13px 17px;background:#eaf6f4;border-left:4px solid var(--teal);margin:16px 0;border-radius:0 7px 7px 0}.note.warn{color:#733810;border-color:#b35b18;background:#fff5e7}.note strong{display:block;margin-bottom:3px}
+.paths{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:20px 0}.paths button{border:1px solid var(--line);padding:14px 15px;text-align:left;border-radius:8px;font-size:17px;font-weight:700;line-height:1.5}.paths button small{display:block;font-size:13px;font-weight:400;color:var(--muted);margin-top:5px}.paths button[aria-pressed=true]{background:#e7f5f1;border-color:var(--teal);box-shadow:0 0 0 1px var(--teal) inset;color:#00544f}.paths button[aria-pressed=true]::after{content:"已选";font-size:11px;background:var(--teal);color:white;padding:2px 7px;border-radius:3px;display:inline-block;margin-top:6px}.route h3{color:var(--teal);margin-top:17px}
+.term{background:#102b41;border-radius:9px;overflow:hidden;margin:15px 0}.caption{justify-content:space-between;background:#1e4059;color:#deebf2;font-size:13px;line-height:1.45;padding:9px 15px}.caption button{flex-shrink:0;color:#abefe4;padding:3px 10px;border:1px solid #64969e;border-radius:5px;font-size:13px}.term pre{margin:0;padding:17px 19px;color:#eff8fc;overflow:auto;white-space:pre;font:14px/1.78 var(--mono);tab-size:4}.term pre code{background:none;color:inherit;font:inherit;padding:0}.term.result{background:#edf7f4;border:1px solid #c1e1d8}.result pre{color:#12524c;white-space:pre-wrap}.result .caption{color:#1c5953;background:#d9eee8;font-weight:700}.result .caption:before{content:"✓";font-size:16px}.result .caption{justify-content:flex-start}
+summary{cursor:pointer;font-weight:650;padding:10px 0}details{margin:6px 0;border-bottom:1px solid #e0e9ee}details[open]{padding-bottom:10px}summary::marker{color:var(--teal)}.big pre{max-height:375px}.draw{margin:24px 0}.draw>svg{display:block;width:100%;height:auto;background:#f4f8fb;border:1px solid #d8e6eb;border-radius:9px}figcaption{margin-top:8px}.inventory{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 19px}.inventory>div{display:grid;grid-template-columns:minmax(98px,auto) 1fr 24px;align-items:center;padding:9px 0;border-bottom:1px solid #dde8ec;gap:8px}.inventory i{display:block;background:#e9f2f5;border-radius:3px;height:12px}.inventory i b{display:block;width:var(--w);min-width:4px;background:#288e83;height:100%;border-radius:3px}.inventory em{font:600 15px var(--mono);text-align:right}.inventory code{font-size:13px}.inventory small{grid-column:1/-1;color:var(--muted)}
+.steps{display:flex;align-items:stretch;gap:8px;margin:20px 0}.steps div{flex:1;min-width:0;border-top:3px solid var(--teal);background:#edf6f6;padding:12px 14px;font-size:14px;line-height:1.6}.steps b{font:700 17px var(--mono);display:block;color:#09655d;margin-bottom:6px}.steps div:last-child{background:#eaf0f8;border-color:#34709b}.steps div:last-child b{color:#265574}
+.checks label{display:flex;align-items:baseline;gap:10px;background:#f5f8fb;padding:12px 15px;margin-top:5px;cursor:pointer}.checks input{accent-color:var(--teal);width:17px;height:17px;flex-shrink:0;align-self:flex-start;margin:5px 0}.checks label:has(:checked){background:#e4f3f0}.line{justify-content:space-between;flex-wrap:wrap}.line button{padding:5px 10px;border:1px solid var(--line);border-radius:5px;font-size:14px}.foot{font-size:14px;color:var(--muted);padding-top:20px}.onlyprint{display:none}
+@media(max-width:1000px){.layout{display:block;padding-top:0}nav{display:flex;position:static;overflow:auto;max-height:none;white-space:nowrap;padding:13px 0;gap:8px}nav a,nav a:first-of-type{margin:0;padding:5px 10px;gap:7px}nav b,nav small,nav .barline{display:none}.cover{padding:32px 5px;gap:15px}.hero h1{font-size:40px}.lead{font-size:16px}article{padding:0 26px}}
+@media(max-width:720px){body{font-size:15px}.wrap{width:93%}.brand{font-size:14px;gap:7px}.brand svg{width:25px}.tools{font-size:13px;gap:9px}.tools button{padding:5px 9px}.tools a:last-of-type{display:none}.bar{min-height:56px;gap:6px}.cover{grid-template-columns:1fr;padding:25px 4px 18px;gap:10px}.hero h1{font-size:37px;margin:10px 0}.hero .version{font-size:12px;margin-top:0}.folio{font-size:12px}.hero svg{display:block;max-width:420px;margin:auto}.lead{font-size:15px;margin-bottom:10px}article{padding:0 17px 12px}.paths,.inventory{grid-template-columns:1fr}.paths button{padding:10px 13px;position:relative;font-size:16px}.paths button[aria-pressed=true]::after{position:absolute;right:10px;top:5px}.paths button small{margin-top:1px}.steps{display:grid;grid-template-columns:1fr 1fr}.steps div{padding:10px}.term pre{font-size:13px;padding:14px}.caption{padding:9px 11px}.draw>svg{min-width:620px}.draw{overflow:auto}.step{font-size:14px}h2{font-size:22px;gap:10px}h3{font-size:17px}section{padding:25px 0 19px}.bar .tools a{font-size:12px}.note{padding:11px 12px}nav a{font-size:14px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+@page{size:A4;margin:15mm 14mm}
+@media print{body,article,.hero{background:white!important;color:#102f49!important;font-size:10pt}.wrap,.cover,.layout,article{width:100%;display:block;padding:0;margin:0;border:0}.cover{padding-top:12px}.hero .lead,.hero .version,.hero .folio,.hero h1 span{color:var(--ink)}.hero h1{font-size:24pt;margin:8px 0}.hero h1 br{display:none}.hero svg,.tools,nav,.paths,button,.screen{display:none!important}.onlyprint{display:block}.term,.term .caption,.term pre,.term pre code{background:white;color:#102f49}.term{border:1px solid #bdcbd4}.term pre{max-height:none;overflow:visible;white-space:pre-wrap;word-break:break-all;font-size:8.7pt;line-height:1.55;padding:10px}.term:not(.big),.note,.draw,.steps,.inventory,.checks label{break-inside:avoid}h2,h3,h4,summary,.caption{break-after:avoid}section{padding:15px 0}h2{font-size:16pt}h3{font-size:12pt}.bar{min-height:0}.draw>svg{min-width:0}details{display:block}a{text-decoration:none;color:inherit}}
+</style></head>
+
+<body id="top">
+<header><div class="wrap bar">
+<div class="brand"><svg viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="9" fill="#102f49"/><path d="M7 13 19 7l12 6-12 6z" fill="#9be4d9"/><path d="m7 19 12 6 12-6M7 25l12 6 12-6" stroke="#fff" stroke-width="2.4" fill="none"/></svg>GaussDB 数据库智能体</div>
+<div class="tools"><a href="./index.html" download="生产问题知识库部署手册-v1.7.3.html">保存 HTML</a><a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.3/">版本文档 ↗</a><button id="print" type="button">打印 / PDF</button></div>
+</div></header>
+<div class="hero"><div class="wrap cover">
+<div><div class="folio">部署手册　/　V1.7.3　 ·　2026.12</div>
+<h1>生产问题知识库<br><span>独立包部署指南</span></h1>
+<p class="lead">将 47 个生产问题接入已有的数据库智能体。管理员在导入环境写入内容、建立索引，再由诊断用户验证检索结果。</p>
+<div class="version">kb-prod47-2026.12.tar.gz　·　241,752 字节</div></div>
+<figure class="pic"><svg viewBox="0 0 516 290" role="img" aria-labelledby="t1">
+<title id="t1">56 个文件由管理员装入知识库，经建索引和校验后供诊断端只读检索</title>
+<defs>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#62839b" opacity=".47"/></pattern>
+<linearGradient id="sheet" x2=".2" y2="1"><stop stop-color="#f8fffd"/><stop offset="1" stop-color="#b6e5e0"/></linearGradient>
+<linearGradient id="bank"><stop stop-color="#1e6273"/><stop offset=".65" stop-color="#38a89e"/><stop offset="1" stop-color="#135366"/></linearGradient>
+<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path fill="#a1ece0" d="M0 0 10 5 0 10Z"/></marker>
+</defs>
+<rect x="2" y="6" width="512" height="270" rx="12" fill="url(#grid)"/>
+<g fill="#ddf2ff" font-size="15" text-anchor="middle"><text x="86" y="256">独立压缩包</text><text x="260" y="256">可写知识库</text><text x="439" y="256">诊断端只读</text></g>
+<path d="m25 194 62 33 76-42-66-32zM188 192l73 39 75-41-75-33zM374 190l69 37 63-36-68-32z" fill="#071f34" opacity=".55"/>
+<g fill="none" stroke="#a1ece0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"><path d="M141 148h48"/><path d="M332 148h46"/></g>
+<g stroke-linejoin="round" stroke="#184665" stroke-width="1.4"><path d="m29 118 63-33 56 29-64 33z" fill="#fdd58f"/><path d="m29 118 55 29v69l-55-30z" fill="#d49956"/><path d="m84 147 64-33v69l-64 33z" fill="#f3bb70"/><path d="m49 108 22-11 56 29-23 11z" fill="#fff1c5"/><path d="m104 137 23-11v25l-23 12z" fill="#ffdcac"/></g>
+<g transform="translate(45 150) skewY(28)"><rect width="29" height="24" rx="2" fill="#fff3c8"/><path d="M6 6h17M6 11h13M6 16h9" stroke="#96602d" stroke-width="2"/></g>
+<g fill="url(#bank)" stroke="#80dad1" stroke-width="1.5"><path d="M198 148v35a62 24 0 0 0 124 0v-35"/><ellipse cx="260" cy="148" rx="62" ry="24"/><path d="M198 115v33a62 24 0 0 0 124 0v-33"/><ellipse cx="260" cy="115" rx="62" ry="24" fill="#98ded4"/></g>
+<g fill="#ccfff3"><circle cx="223" cy="150" r="3"/><circle cx="233" cy="153" r="3"/><circle cx="223" cy="184" r="3"/><circle cx="233" cy="187" r="3"/></g>
+<g stroke="#338882" stroke-linejoin="round" stroke-width="1.5" fill="url(#sheet)"><path d="m204 97 58-29 55 27-59 30z"/><path d="m204 81 58-29 55 27-59 30z"/><path d="m204 65 58-29 55 27-59 30z"/></g>
+<path d="m232 62 28-14m-18 19 32-16m-20 22 30-15m-21 20 17-9" stroke="#258a84" stroke-width="2.5" stroke-linecap="round"/>
+<g transform="translate(387 105) skewY(-16)"><rect x="6" y="4" width="100" height="97" rx="7" fill="#297986"/><rect width="100" height="97" rx="7" fill="url(#sheet)"/><rect x="12" y="14" width="74" height="20" rx="5" fill="#194058"/><path d="M18 47h58M18 58h36M18 75h54" stroke="#5d999c" stroke-width="4" stroke-linecap="round"/><path d="m21 22 4 4 7-8" stroke="#a1ece0" stroke-width="2" fill="none"/></g>
+<circle cx="464" cy="162" r="21" fill="#17394d" fill-opacity=".82" stroke="#f9cd85" stroke-width="6"/><path d="m480 179 17 20" stroke="#f9cd85" stroke-width="8" stroke-linecap="round"/>
+<g fill="#a1ece0" font-size="14" text-anchor="middle"><text x="86" y="61">56 个文件</text><text x="439" y="50">检索案例</text></g><g stroke="#80b2b4" fill="none"><path d="M86 68v21m353-31v24"/></g></svg></figure>
+</div></div>
+<div class="wrap layout">
+<nav aria-label="章节"><b>操作目录</b>
+<a href="#package"><i>01</i>核对交付包</a><a href="#env"><i>02</i>选择环境</a><a href="#load"><i>03</i>预检、备份与写入</a><a href="#index"><i>04</i>建索引与校验</a><a href="#verify"><i>05</i>诊断端验收</a><a href="#help"><i>06</i>排障与撤回</a><a href="#list"><i>07</i>交付检查单</a>
+<small id="count">验收进度　0 / 6</small><div class="barline"><span id="meter"></span></div></nav>
+<article>
+<section id="package"><h2><span class="step">01</span>先核对收到的文件</h2>
+<p>适用于已部署 v1.7.3 的知识库管理员和平台运维人员。知识库单独交付，无需替换智能体镜像或重新登记数据库白名单。安装过程中只处理知识库文件和索引。</p>
+<div class="note"><strong>只有一个 tar.gz 文件也可以核对</strong>在收包目录执行下方命令。文件名、字节数和摘要均应一致。若同时收到了 <code>.sha256</code> 文件，还可以用校验文件复核。</div>
+<div class="term"><div class="caption"><span>收包目录 · 只读核对</span><button type="button">复制命令</button></div><pre tabindex="0"><code>python3 - &lt;&lt;'PY'
+from pathlib import Path
+import hashlib
+p = Path("kb-prod47-2026.12.tar.gz")
+expected = "145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5"
+size = p.stat().st_size
+print("文件字节数", size)
+if size != 241752 or hashlib.sha256(p.read_bytes()).hexdigest() != expected:
+    raise SystemExit("核对失败，停止安装")
+print(p.name, "OK")
+PY</code></pre></div>
+<div class="term result"><div class="caption"><span>正确结果与交付摘要</span></div><pre tabindex="0"><code>文件字节数 241752
+kb-prod47-2026.12.tar.gz OK
+SHA-256  145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5</code></pre></div>
+<p class="small">Linux 可另执行 <code>sha256sum -c kb-prod47-2026.12.tar.gz.sha256</code>。macOS 对应命令为 <code>shasum -a 256 -c kb-prod47-2026.12.tar.gz.sha256</code>。出现不一致请重新获取原包。</p>
+<h3>为什么 47 个问题会解出 56 个文件</h3>
+<p>25 个案例和 22 个已知缺陷对应 47 个问题。加上 2 份处置手册和 3 篇 Wiki，共有 52 条可检索文档。另有 3 个图谱文件和 1 份原文快照。</p>
+<figure class="draw"><div class="inventory"><div><code>cases/</code><i aria-hidden="true"><b style="--w:100.0%"></b></i><em>25</em><small>案例文档，按案例编号组织</small></div><div><code>defects/</code><i aria-hidden="true"><b style="--w:88.0%"></b></i><em>22</em><small>已知缺陷，KD-0001 至 KD-0022</small></div><div><code>runbooks/</code><i aria-hidden="true"><b style="--w:8.0%"></b></i><em>2</em><small>处置手册，RB-ENC 与 RB-PRC</small></div><div><code>wiki/</code><i aria-hidden="true"><b style="--w:12.0%"></b></i><em>3</em><small>专题说明，WK-0001 至 WK-0003</small></div><div><code>graph/</code><i aria-hidden="true"><b style="--w:12.0%"></b></i><em>3</em><small>案例图、缺陷图、实体别名表</small></div><div><code>sources/</code><i aria-hidden="true"><b style="--w:4.0%"></b></i><em>1</em><small>原文快照，包含 47 段记录</small></div></div><figcaption>图 1　包内六个目录直接落在知识库根目录下。图条长度表示文件数。</figcaption></figure>
+<div class="note warn"><strong>先确认目录层级</strong>安装后应能看到 <code>$GSDB_KB_DIR/cases/</code>。多套一层包名目录、只把压缩包放进收件箱或直接在诊断容器内解压，都不能完成本次部署。</div>
+</section>
+
+<section id="env"><h2><span class="step">02</span>选择实际部署环境</h2>
+<p>选择下面一种环境，后续只显示对应的命令。先约定维护窗口，暂停其他管理员的导入、索引和手工编辑。准备一处有足够空间、仅管理员可访问的持久备份目录。</p>
+<div class="paths" role="group" aria-label="部署环境"><button data-pick="local" aria-pressed="true">自有环境<small>已安装技能包的服务器</small></button><button data-pick="k8s" aria-pressed="false">Kubernetes<small>跳板机进入管理员 Pod</small></button><button data-pick="fy" aria-pressed="false">Fuyao 沙箱<small>从导入沙箱发布到诊断端</small></button></div>
+<noscript><p>脚本已关闭，下方会显示全部环境。请只执行适用的一组命令。</p></noscript>
+<div class="note"><strong>本页命令适用于 Linux 的 sh 或 Bash</strong>请按现场实际修改示例路径，沿用同一个终端会话。每个代码块都需要检查执行结果。遇到报错、权限不足或目录与预期不符时先停下。</div>
+<div class="route" data-path="local">
+<h3>自有环境 · 在安装了导入技能的主机上操作</h3>
+<p>管理员需要 <code>gaussdb-kb-import</code> 的写入工具和 <code>gaussdb-kb</code> 的查询工具。只装了诊断技能时，请先在管理环境准备同版本导入技能与依赖。两套技能分开安装时，分别指定脚本路径。</p>
+<div class="term"><div class="caption"><span>管理主机 · 将示例路径改为现场绝对路径</span><button type="button">复制命令</button></div><pre tabindex="0"><code>export GSDB_KB_DIR=/workspace/kb
+export GSDB_SKILLS_DIR=/workspace/.opencode/skills
+export PKG=/srv/delivery/kb-prod47-2026.12.tar.gz
+export SAVE=/srv/backup/knowledge
+export IMPORT="$GSDB_SKILLS_DIR/gaussdb-kb-import/scripts/kb.py"
+export READ="$GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py"</code></pre></div>
+<p>首次部署可由管理员预先创建空知识库目录，并按现场属主及用户组授权。诊断进程要能读取同一目录。若两端路径不同，应核对是否挂载了同一份存储。在启动配置中持久设置 <code>GSDB_KB_DIR</code>，放在工作区外的目录还要在 <code>external_directory</code> 中只读放行。当前终端的 export 不会改变已运行的服务。</p>
+</div>
+<div class="route" data-path="k8s">
+<h3>Kubernetes · 跳板机先选对管理员容器</h3>
+<p>知识库管理员先进入 <code>/kb-import/</code>，让导入 Pod 就绪。运维人员在放有压缩包的跳板机目录中核对集群、命名空间和管理员工号。下面使用示例命名空间 <code>gaussdb-agent</code>。</p>
+<div class="term"><div class="caption"><span>跳板机 · 核对集群和 Pod</span><button type="button">复制命令</button></div><pre tabindex="0"><code>NS=gaussdb-agent
+kubectl config current-context
+kubectl -n "$NS" get pods -l role=kb-import -L user,role</code></pre></div>
+<p>只选本人对应、状态为 Running 且已就绪的 <code>role=kb-import</code> Pod。若有多条，先核对用户标签。将下一段的 POD 改成上一步看到的完整名字，执行成功会进入 <code>opencode</code> 容器。</p>
+<div class="term"><div class="caption"><span>跳板机 · 传包并进入导入容器</span><button type="button">复制命令</button></div><pre tabindex="0"><code>POD='请替换为管理员导入Pod全名'
+FILE=kb-prod47-2026.12.tar.gz
+DST=$(kubectl -n "$NS" exec "$POD" -c opencode -- mktemp -d /tmp/kb47.XXXXXXXX) &amp;&amp;
+test -n "$DST" &amp;&amp;
+kubectl -n "$NS" cp "$FILE" "$POD:$DST/$FILE" -c opencode &amp;&amp;
+kubectl -n "$NS" exec -it "$POD" -c opencode -- env "PKG=$DST/$FILE" sh</code></pre></div>
+<div class="term"><div class="caption"><span>导入容器 · 载入实际挂载目录</span><button type="button">复制命令</button></div><pre tabindex="0"><code>. /data/env.sh
+export GSDB_SKILLS_DIR=/data/config/opencode/skills
+export SAVE=/nas/me
+export IMPORT="$GSDB_SKILLS_DIR/gaussdb-kb-import/scripts/kb.py"
+export READ="$GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py"</code></pre></div>
+<p>默认写入共享 NAS 的 <code>/nas/kb</code>，备份放在管理员自己的 <code>/nas/me</code>。如果 <code>/data/config/opencode/skills</code> 还没有复制完成，请等容器就绪，再核对 <code>/opt/agent/config/opencode/skills</code> 下的原始脚本。诊断 Pod 挂载的知识库是只读的。</p>
+</div>
+<div class="route" data-path="fy">
+<h3>Fuyao · 在管理员的导入沙箱里操作</h3>
+<p>由平台管理员按现场文件传输流程将原包送入导入沙箱的临时目录，进入导入沙箱终端。先确认本地没有待发布修改或同步冲突。下列路径适用于标准镜像，实际取值以导入进程的目录配置为准。</p>
+<div class="term"><div class="caption"><span>导入沙箱 · 修改原包位置和备份位置</span><button type="button">复制命令</button></div><pre tabindex="0"><code>. /data/env.sh
+export GSDB_SKILLS_DIR=/data/config/opencode/skills
+export PKG=/tmp/kb-prod47-2026.12.tar.gz
+export SAVE=/data/me/workspace
+export GSDB_KB_SYNC_STATUS=/run/gsdb-status/kb-sync.json
+export IMPORT="$GSDB_SKILLS_DIR/gaussdb-kb-import/scripts/kb.py"
+export READ="$GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py"</code></pre></div>
+<p>备份应保存在管理员有权限访问的持久目录，不要只放在沙箱临时盘。同步服务可能在操作过程中发布改动，已有正式数据时宜先在独立副本完成试装。不要在诊断沙箱的只读副本上操作。</p>
+</div>
+<h3>先确认脚本、目标目录和可用空间</h3>
+<div class="term"><div class="caption"><span>导入终端 · 检查实际路径</span><button type="button">复制命令</button></div><pre tabindex="0"><code>printf '知识库 %s\n原包 %s\n备份位置 %s\n' "$GSDB_KB_DIR" "$PKG" "$SAVE"
+ls -ld "$GSDB_KB_DIR" "$SAVE"
+ls -l "$IMPORT" "$READ" "$PKG"
+df -h "$GSDB_KB_DIR" "$SAVE"
+test -w "$GSDB_KB_DIR" &amp;&amp; test -w "$SAVE" &amp;&amp; echo '目录可写'
+# 已有知识库先记录当前健康状况，空库可跳过
+if [ -f "$GSDB_KB_DIR/INDEX.md" ]; then python3 "$READ" health; fi</code></pre></div>
+<p class="small">两条脚本都应可读，知识库和备份目录都应可写。首次装包也要核对路径，防止在错误的空目录上建出另一套索引。空间要能容纳现有内容备份、索引临时副本和新增文档。</p>
+</section>
+<section id="load"><h2><span class="step">03</span>先预检，再备份和写入</h2>
+<p>下方提供可复制的安装函数，仅针对本页指定版本。函数直接读取原包，校验摘要、目录和文件数，检查同名路径及常见的重复条目编号。碰到冲突会在写入前停止。<b>先复制并执行第 1 段定义函数，再执行第 2 段预检。</b></p>
+<figure class="draw"><svg viewBox="0 0 820 208" role="img" aria-labelledby="t2"><title id="t2">部署路径。通过预检后先备份再新增文件，遇到冲突即停止写入</title>
+<defs><marker id="m2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8" fill="#367875"/></marker></defs>
+<g stroke="#367875" stroke-width="2" marker-end="url(#m2)" fill="none"><path d="M161 69h41"/><path d="M357 69h61"/><path d="M581 69h41"/></g>
+<path d="M280 111v48h131" fill="none" stroke="#ac5e31" stroke-width="2" stroke-dasharray="6 4"/><path d="m411 152 10 7-10 7" fill="#ac5e31"/>
+<g stroke="#9fc6ca" stroke-width="1.5" fill="#fff"><rect x="19" y="33" width="142" height="72" rx="9"/><path d="m280 15 77 54-77 54-77-54z" fill="#e0f2f0"/><rect x="421" y="33" width="160" height="72" rx="9"/><rect x="625" y="33" width="174" height="72" rx="9" fill="#d7eee9"/><rect x="425" y="135" width="374" height="48" rx="8" fill="#fff1dd" stroke="#e3b891"/></g>
+<g fill="#102f49" font-size="17" text-anchor="middle" font-weight="bold"><text x="90" y="61">校验原包</text><text x="280" y="75">有冲突？</text><text x="501" y="61">备份现有内容</text><text x="712" y="61">写入 56 个文件</text><text x="612" y="165" fill="#883c15">停止写入，逐项核对路径及条目编号</text></g><g font-size="14" text-anchor="middle" fill="#486279"><text x="90" y="86">SHA-256</text><text x="385" y="56">无</text><text x="302" y="151" fill="#883c15">有</text><text x="501" y="86">保存在知识库外</text><text x="712" y="86">逐个回读并留清单</text></g></svg><figcaption>图 2　预检先于写入。预检通过后，安装时还会再检查一次。小屏可横向查看。</figcaption></figure>
+<div class="term big"><div class="caption"><span>1  ·  导入终端，定义安装函数（复制按钮包含全部内容）</span><button type="button">复制命令</button></div><pre tabindex="0"><code># 在所选的导入环境执行。下面只定义函数，不会修改知识库。
+kb47() {
+  python3 - "$1" &lt;&lt;'PY'
+import hashlib, os, re, sys, tarfile, tempfile
+from collections import Counter
+from pathlib import Path
+def require(ok, reason):
+    if not ok:
+        sys.exit("停止：" + reason)
+def variable(name):
+    value = os.environ.get(name, "")
+    require(value.startswith("/"), name + " 应为绝对路径")
+    return Path(value).resolve()
+action = sys.argv[1]
+require(action in ("check", "install"), "仅支持 check 或 install")
+base, pkg, save = map(variable, ("GSDB_KB_DIR", "PKG", "SAVE"))
+require(base != Path("/") and base.is_dir() and os.access(base, os.W_OK),
+        "请核对知识库根目录及写权限")
+require(save.is_dir() and base != save and base not in save.parents,
+        "备份目录须已存在且位于知识库外")
+require(base not in pkg.parents, "请将压缩包放在知识库外")
+for var in ("IMPORT", "READ"):
+    require(variable(var).is_file(), "检查脚本路径 " + var)
+digest = "145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5"
+require(pkg.stat().st_size == 241752 and
+        hashlib.sha256(pkg.read_bytes()).hexdigest() == digest, "包大小或 SHA-256 不符")
+want = {"cases":25, "defects":22, "wiki":3, "runbooks":2, "graph":3, "sources":1}
+files = {}
+with tarfile.open(pkg, "r:gz") as src:
+    for item in src:
+        if item.isdir():
+            continue
+        p = Path(item.name)
+        require(item.isfile() and len(p.parts) == 2 and p.parts[0] in want
+                and ".." not in p.parts and p not in files, "包内路径异常")
+        files[p] = src.extractfile(item).read()
+require(Counter(p.parts[0] for p in files) == want, "目录或文件数异常")
+for group in want:
+    root = base / group
+    require(not root.is_symlink() and (not root.exists() or root.is_dir()),
+            "请人工核对目录 " + group)
+clash = [str(p) for p in files if os.path.lexists(base / p)]
+if clash:
+    sys.exit("停止：已有同名文件，未写入\n" + "\n".join(clash))
+# 额外检查改过文件名的条目。完整格式和关联关系仍由 validate 校验。
+def key(raw):
+    m = re.search(r"(?m)^id:\s*([^\r\n]+)", raw.decode("utf-8-sig"))
+    return m[1].split(" #")[0].strip().strip("'\"") if m else ""
+ids = {key(v) for p, v in files.items() if p.parts[0] not in ("sources", "graph")}
+require(len(ids) == 52 and "" not in ids, "包内条目编号异常")
+for group in ("cases", "defects", "wiki", "runbooks"):
+    for p in (base / group).rglob("*.md"):
+        require(not p.is_symlink() and key(p.read_bytes()) not in ids,
+                "检测到符号链接或重复编号，请核对 " + str(p))
+print("预检通过 · 56 个文件 · 目标", base)
+if action == "install":
+    out = Path(tempfile.mkdtemp(prefix="before-prod47-", dir=str(save)))
+    print("保存本次备份和清单", out, flush=True)
+    with tarfile.open(out / "before.tar.gz", "w:gz") as dst:
+        for p in base.iterdir():
+            if p.name not in ("index", "docsets"):
+                dst.add(p, arcname=p.name)
+    with tarfile.open(out / "before.tar.gz", "r:gz") as check:
+        check.getmembers()
+    with (out / "added.sha256").open("x", encoding="utf-8") as log:
+        for p, data in files.items():
+            dest = base / p
+            dest.parent.mkdir(exist_ok=True)
+            with dest.open("xb") as stream:
+                stream.write(data)
+            require(dest.read_bytes() == data, "回读失败 " + str(p))
+            log.write(hashlib.sha256(data).hexdigest() + "  " + str(p) + "\n")
+            log.flush()
+    print("已拷入并回读 56 个文件。请继续建索引。")
+PY
+}</code></pre></div>
+<div class="term"><div class="caption"><span>2  ·  只读预检，不写文件</span><button type="button">复制命令</button></div><pre tabindex="0"><code>kb47 check</code></pre></div>
+<div class="note warn"><strong>如果提示“已有同名文件”</strong>先暂停操作。若此前已完整安装，跳过写入和建索引，只运行 validate、health 和第 5 节的检索检查。部分文件重名或编号相同但内容不同，需要管理员对照已有版本和新包，在副本中合并后重新校验。不要直接覆盖，也不要仅靠重命名消除冲突。</div>
+<p>确认预检显示的目标正确，才执行下面的安装命令。函数会先在 <code>$SAVE</code> 新建独立目录，生成 <code>before.tar.gz</code>，再逐个创建新文件，并把已写入文件的相对路径和校验值记入 <code>added.sha256</code>。</p>
+<div class="term"><div class="caption"><span>3  ·  确认后备份并写入</span><button type="button">复制命令</button></div><pre tabindex="0"><code>kb47 install</code></pre></div>
+<div class="term result"><div class="caption"><span>成功时显示的关键信息</span></div><pre tabindex="0"><code>预检通过 · 56 个文件 · 目标 &lt;实际知识库路径&gt;
+保存本次备份和清单 &lt;实际备份位置&gt;/before-prod47-…
+已拷入并回读 56 个文件。请继续建索引。</code></pre></div>
+<p>记下实际输出的备份路径。备份不含可重建的 <code>index/</code> 和独立管理的 <code>docsets/</code>。安装函数保留现有 <code>kb.yaml</code>、<code>VERSION</code> 和官方文档集。检查后若写入期间发生断盘或进程中断，可能只拷入一部分文件，按第 6 节处理。</p>
+</section>
+<section id="index"><h2><span class="step">04</span>建立索引，再校验内容</h2>
+<div class="steps"><div><b>index</b>写入索引和导航页</div><div><b>validate</b>核对条目和关系</div><div><b>health</b>查看知识类型和状态</div><div><b>query</b>从诊断端验证检索</div></div>
+<p>在刚才的导入终端逐条执行。首次安装先运行 <code>index</code>，因为校验会检查它生成的 <code>INDEX.md</code> 和 <code>RULES.md</code>。已有知识库也需要运行正常的增量索引命令，无需清空旧索引。</p>
+<div class="term"><div class="caption"><span>导入终端 · 生成索引</span><button type="button">复制命令</button></div><pre tabindex="0"><code>python3 "$IMPORT" index
+echo "index 退出码 $?"</code></pre></div>
+<div class="term result"><div class="caption"><span>空库示例 · 退出码 0</span></div><pre tabindex="0"><code>分层已重建  L0-总索引.md + 12 个专题导航
+文档        新写 52 · 未变 0 · 删除 0 · 切块 498</code></pre></div>
+<p>上例来自本版空库实装，脚本会生成 <code>index/store.sqlite</code>。已配置嵌入服务时按现场配置补算向量。没有配置时，可能看到“向量列全空”的提示，仍可按词法和图谱检索。若退出码为 2，应查看待处理项并解决后复核。</p>
+<div class="term"><div class="caption"><span>导入终端 · 校验内容</span><button type="button">复制命令</button></div><pre tabindex="0"><code>python3 "$IMPORT" validate
+echo "validate 退出码 $?"</code></pre></div>
+<div class="term result"><div class="caption"><span>空库示例 · 退出码 0</span></div><pre tabindex="0"><code>validate: 0 error, 0 warn</code></pre></div>
+<p>确认编号、文档头部、案例节点和缺陷关联均有效。发现错误时先解决，再重新运行 <code>index</code> 和 <code>validate</code>。有警告时应逐项确认原因。</p>
+<div class="term"><div class="caption"><span>导入终端 · 查看实际接入状态</span><button type="button">复制命令</button></div><pre tabindex="0"><code>python3 "$READ" health</code></pre></div>
+<div class="term result"><div class="caption"><span>空库示例 · 未启用向量服务</span></div><pre tabindex="0"><code>知识类型   案例 25 · 缺陷 22 · 手册 2 · Wiki 3
+图文件     495 条已确认边
+待处理     无</code></pre></div>
+<p>上例使用内置图文件，未配置 Neo4j 或嵌入服务。<code>index</code> 日志可能显示图存储 <code>none</code>，可用 <code>health</code> 核对图文件的边数。现场已有其他文档时，记录安装前后新增的内容和代表性编号，无需追求与空库相同的总数。</p>
+</section>
+
+<section id="verify"><h2><span class="step">05</span>到诊断端做最后一次检索</h2>
+<div class="route" data-path="local"><h3>自有环境 · 检查诊断进程使用的路径</h3><p>在实际诊断服务的运行账号和环境中检查 <code>GSDB_KB_DIR</code>，确认与管理端指向同一份已建索引的内容。若两端不共享存储，先通过本单位批准的发布流程同步内容和完整索引，再核对读权限。仅在变更了服务启动配置时，按现场流程使新配置生效。</p>
+<div class="term"><div class="caption"><span>诊断主机 · 先确认已配置的目录，避免临时写入错误路径</span><button type="button">复制命令</button></div><pre tabindex="0"><code>printf '知识库 %s\n技能 %s\n' "$GSDB_KB_DIR" "$GSDB_SKILLS_DIR"
+export READ="$GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py"
+ls -l "$READ" "$GSDB_KB_DIR/index/store.sqlite"</code></pre></div></div>
+<div class="route" data-path="k8s"><h3>Kubernetes · 进入一个真实的诊断 Pod</h3><p>索引替换后，挂载同一份 NAS 的诊断 Pod 会在下一次检索时读取新索引，无需为装包专门重启。另开跳板机终端，选择实际用户的诊断 Pod，避免在导入 Pod 内自测后就结束验收。</p>
+<div class="term"><div class="caption"><span>新跳板机终端 · 核对诊断 Pod 后替换示例值</span><button type="button">复制命令</button></div><pre tabindex="0"><code>NS=gaussdb-agent
+kubectl -n "$NS" get pods -L role,user
+DIAG='请替换为所选诊断Pod全名'
+kubectl -n "$NS" exec -it "$DIAG" -c opencode -- sh</code></pre></div>
+<div class="term"><div class="caption"><span>诊断终端 · 只读检查</span><button type="button">复制命令</button></div><pre tabindex="0"><code>. /data/env.sh
+export GSDB_SKILLS_DIR=/data/config/opencode/skills
+export READ="$GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py"
+if [ -f /run/gsdb-status/kb-sync.json ]; then
+    export GSDB_KB_SYNC_STATUS=/run/gsdb-status/kb-sync.json
+fi
+ls -l "$READ" "$GSDB_KB_DIR/index/store.sqlite"</code></pre></div></div>
+<div class="route" data-path="fy"><h3>Fuyao · 先核对发布版本，再查诊断端</h3>
+<figure class="draw"><svg viewBox="0 0 800 164" role="img" aria-label="导入沙箱向 NAS 发布，诊断沙箱从 NAS 拉取相同版本"><g fill="#fff" stroke="#a3c3cf"><rect x="15" y="35" width="186" height="98" rx="9"/><rect x="313" y="35" width="174" height="98" rx="9"/><rect x="595" y="35" width="189" height="98" rx="9"/></g><path d="M201 85h101m185 0h98" stroke="#08776c" stroke-width="2.5"/><path d="m299 79 11 6-11 6m284-12 11 6-11 6" fill="#08776c"/><g font-size="18" font-weight="bold" fill="#102f49" text-anchor="middle"><text x="108" y="72">导入沙箱</text><text x="400" y="72">NAS 共享库</text><text x="689" y="72">诊断沙箱</text></g><g font-size="15" text-anchor="middle" fill="#486279"><text x="108" y="104">已发布 vN</text><text x="400" y="104">服务端 vN</text><text x="689" y="104">已同步到 vN</text><text x="255" y="70">发布</text><text x="541" y="70">拉取</text></g></svg><figcaption>图 3　两端核对的是同一次发布的版本号 vN。它与知识包月份 2026.12 含义不同。</figcaption></figure>
+<p>通常每个环节约 60 秒检查一次。导入端 <code>health</code> 应显示已发布且没有待发布改动。再进入实际用户的诊断沙箱，确认只读副本 <code>/data/kb</code> 已同步到同一版本。不同步时在两端各执行 <code>python3 "$READ" sync-check</code>，检查最近结果、待发布文件和冲突。</p>
+<div class="term"><div class="caption"><span>诊断终端 · 只读检查</span><button type="button">复制命令</button></div><pre tabindex="0"><code>. /data/env.sh
+export GSDB_SKILLS_DIR=/data/config/opencode/skills
+export READ="$GSDB_SKILLS_DIR/gaussdb-kb/scripts/kb.py"
+if [ -f /run/gsdb-status/kb-sync.json ]; then
+    export GSDB_KB_SYNC_STATUS=/run/gsdb-status/kb-sync.json
+fi
+ls -l "$READ" "$GSDB_KB_DIR/index/store.sqlite"</code></pre></div></div>
+<h3>三步分别验证目录、编号和检索</h3>
+<div class="term"><div class="caption"><span>诊断终端 · 顺序执行</span><button type="button">复制命令</button></div><pre tabindex="0"><code>python3 "$READ" health
+python3 "$READ" show KD-0001
+python3 "$READ" query --q "统计信息收集后查询计划突然变慢"</code></pre></div>
+<p>第一条看诊断端实际加载的知识库，第二条确认能打开本包中的已知条目，第三条验证自然语言检索。示例输出已节选，现场已有内容会影响排序。</p>
+<div class="term result"><div class="caption"><span>空库实测节选 · 以现场排序为准</span></div><pre tabindex="0"><code>〔缺陷 KD-0001〕 …
+本行知识库参照
+专题　慢 SQL 与执行计划 …
+本行历史路径　…（1 案例支持 …）</code></pre></div>
+<div class="note"><strong>从客户使用的入口再问一次</strong>新开诊断对话，输入“请从本行知识库查一下，统计信息收集后查询计划突然变慢，有哪些历史案例可参考？请列案例编号。”核对回答中的编号和案例支持数。检索到相似记录只能作为线索，已知缺陷还需结合现场版本、部署形态和实测条件判断。</div>
+</section>
+<section id="help"><h2><span class="step">06</span>排障与安全撤回</h2>
+<details open><summary>收到压缩包，但没有 .sha256 文件或上传入口</summary><p>可直接执行第 1 节的固定摘要核对。通过后把原包传给有导入环境终端权限的管理员。这个包已经按知识库目录整理，按第 3 节写入即可，无需将其中的文档逐条重新导入。</p></details>
+<details><summary>找不到 kb.py、提示只读或找不到管理员 Pod</summary><p>先核对工号、命名空间、导入环境是否已登录，以及 <code>$IMPORT</code> 和 <code>$READ</code> 各自的真实路径。写入必须在管理员环境进行。若容器内没有 <code>tar</code>，可由平台按标准文件传输流程放入原包，再按实际路径设置 <code>PKG</code>。不要把只读诊断目录改为所有用户可写。</p></details>
+<details><summary>显示缺少 INDEX.md、RULES.md 或孤立案例节点</summary><p>检查知识库目录层级和 56 个文件的写入清单。先建索引再校验。若引用的案例或缺陷不存在，按报错编号核对相应文件和图谱，不要删除关联关系来绕过校验。</p></details>
+<details><summary>索引提示向量未启用、条数不一致或检索没有命中</summary><p>没有配置嵌入服务时，词法和图谱检索仍可使用。已经配置却计算失败时，先按 <code>index</code> 的提示排查服务，再补建索引。若 <code>show KD-0001</code> 失败，优先检查目录、权限和同步版本。若编号能打开但问答未引用，先用相同问题执行 <code>query</code>，再核对诊断进程的技能和知识库配置。</p></details>
+<details><summary>写到一半或只有部分条目重名</summary><p>保持暂停写入，保留终端错误、备份路径和 <code>added.sha256</code>。逐个比较已记入清单的文件与原包。中断时最后一个文件可能尚未写入清单，还要检查未记账或不完整的文件。不要直接反复安装，也不要删除整组目录。</p></details>
+<h3>需要撤回本次安装时</h3>
+<ol><li>先暂停其他写入，备份当前状态。选中第 3 节输出的那次 <code>before-prod47-…</code> 目录，在导入终端只读核对清单。</li></ol>
+<div class="term"><div class="caption"><span>导入终端 · 只读核对，不执行删除或还原</span><button type="button">复制命令</button></div><pre tabindex="0"><code>B='请替换为安装时输出的完整备份目录'
+test -f "$B/before.tar.gz" &amp;&amp; test -f "$B/added.sha256" &amp;&amp;
+wc -l "$B/added.sha256" &amp;&amp;
+( cd "$GSDB_KB_DIR" &amp;&amp; sha256sum -c "$B/added.sha256" )</code></pre></div>
+<ol start="2"><li>完整安装应有 56 行，每行校验均为 <code>OK</code>。确认它们确属本次新增、之后无人修改且没有新增引用后，按清单把这些文件移到知识库外的隔离目录，保留相对路径。若出现缺失、校验不符或新增引用，先与管理员核对差异。</li>
+<li>若另有历史内容受影响，把 <code>before.tar.gz</code> 解到独立临时目录，与当前目录逐项比对，仅恢复确认需要恢复的原文件。不要直接把整份备份覆盖回去。备份中不包含本次新增文件，单纯覆盖不会移走它们。</li>
+<li>重新执行第 4 节三条命令。按所选环境等待发布或同步，确认原有代表性条目仍能检索，新增条目已按计划撤回，再恢复日常导入。若部署前为空库，核对原始空库状态。</li></ol>
+</section>
+<section id="list"><h2><span class="step">07</span>交付检查单</h2>
+<p class="small">完成一项勾选一项。勾选只保留在本页面，刷新会清空。可打印当前环境的步骤和检查结果留档。</p>
+<div class="checks">
+<label><input type="checkbox">文件名、241,752 字节和 SHA-256 全部核对通过。</label>
+<label><input type="checkbox">确认写入的是正确的管理员知识库，已记录安装前基线和备份路径。</label>
+<label><input type="checkbox">56 个文件均已回读，新增清单已保存，冲突已处理。</label>
+<label><input type="checkbox">索引成功，validate 无错误，警告均已查明。</label>
+<label><input type="checkbox">诊断端 health 与部署内容一致，已核对共享目录或同步版本。</label>
+<label><input type="checkbox">按编号查看、按现象检索及新对话验证均已完成。</label>
+</div>
+<div class="line"><strong id="progress" aria-live="polite">已确认 0 / 6 项</strong><button id="reset">重置勾选</button><a href="#top">回到顶部 ↑</a></div>
+<div class="foot">GaussDB 数据库智能体 v1.7.3　·　知识包 2026.12　·　2026 年 12 月 23 日<br>参考 <a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.3/">v1.7.3 交付文档</a> 和 <a href="https://sqlrush.github.io/gh_gs_k8s_agent/selfhost-guide/">自有环境配置指南</a>。本页可离线阅读，外部参考链接需联网。</div>
+</section></article></div>
+<script>
+(function(){
+"use strict";
+const all = s => Array.from(document.querySelectorAll(s));
+const id = name => document.getElementById(name);
+const checks=all(".checks input");
+if(location.protocol==="file:")document.querySelector("[download]").hidden=true;
+function tally(){
+ const n=checks.filter(c=>c.checked).length;
+ id("count").textContent="验收进度　"+n+" / "+checks.length;
+ id("progress").textContent="已确认 "+n+" / "+checks.length+" 项";
+ id("meter").style.width=(100*n/checks.length)+"%";
+}
+function clear(){checks.forEach(c=>c.checked=false);tally()}
+checks.forEach(c=>c.addEventListener("change",tally));
+id("reset").addEventListener("click",clear);
+function pick(path){
+ all("[data-path]").forEach(p=>p.hidden=p.dataset.path!==path);
+ all("[data-pick]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.pick===path)));
+}
+const initial=new URLSearchParams(location.search).get("env");
+pick(["k8s","fy"].includes(initial)?initial:"local");
+all("[data-pick]").forEach(b=>b.addEventListener("click",()=>{
+ if(b.getAttribute("aria-pressed")==="true")return;
+ if(checks.some(c=>c.checked)&&!confirm("切换环境将清空已勾选的检查项，是否继续？"))return;
+ pick(b.dataset.pick);clear();
+ if(location.protocol==="https:"){const url=new URL(location.href);url.searchParams.set("env",b.dataset.pick);history.replaceState(null,"",url)}
+}));
+all(".caption button").forEach(b=>b.addEventListener("click",async()=>{
+ const block=b.closest(".term").querySelector("code");
+ try{await navigator.clipboard.writeText(block.textContent);b.textContent="已复制"}
+ catch(e){const s=getSelection();const r=document.createRange();r.selectNodeContents(block);s.removeAllRanges();s.addRange(r);
+ b.textContent=document.execCommand("copy")?"已复制":"已选中，请手动复制"}
+ setTimeout(()=>b.textContent="复制命令",2500);
+}));
+let folded=[];
+window.addEventListener("beforeprint",()=>{folded=all("details:not([open])");folded.forEach(d=>d.open=true)});
+window.addEventListener("afterprint",()=>folded.forEach(d=>d.open=false));
+id("print").addEventListener("click",()=>window.print());
+const nav=all("nav a"), sections=all("article section");
+function highlight(){const selected=sections.filter(s=>s.getBoundingClientRect().top<140).pop()||sections[0];nav.forEach(a=>a.classList.toggle("on",a.hash==="#"+selected.id))}
+window.addEventListener("scroll",highlight,{passive:true});highlight();tally();
+})();
+</script></body></html>

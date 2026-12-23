@@ -712,6 +712,7 @@ kubectl -n gaussdb-agent delete deploy,svc -l role=kb-import
 # 去掉:kubectl -n gaussdb-agent patch configmap agent-config --type json -p '[{"op":"remove","path":"/data/MODEL_REASONING_EFFORT"}]'</code></pre>
 
 <h3 id="o6">4.6 生产问题知识库的安装与更新</h3>
+<p>收到独立的 tar.gz 包后，可打开 <a href="../kb-prod47/">生产问题知识库部署手册</a>，按自有环境、Kubernetes 或 Fuyao 选择操作步骤，查看冲突预检、备份、索引、验收和撤回方法。</p>
 <p>包的内容、目录结构和各文件的作用见 2.4。包里只有<strong>事实来源</strong>，也就是 <code>cases/</code>、<code>defects/</code>、<code>runbooks/</code>、<code>wiki/</code>、<code>graph/</code>、<code>sources/</code>。索引页和检索索引都由 <code>kb.py index</code> 在现场重建，<strong>不随包带，也不要手改</strong>。现场已有的 <code>kb.yaml</code>、<code>VERSION</code>、<code>docsets/</code> 不受影响。</p>
 <p><strong>顺序：先 <code>index</code>，再 <code>validate</code>。</strong><code>validate</code> 会检查索引页（<code>INDEX.md</code>、<code>RULES.md</code>）在不在。如果知识库目录是新建的，在 <code>index</code> 之前跑 <code>validate</code> 会报 2 个 error，这是预期结果，不是包有问题。</p>
 <h4>K8s 容器版（在知识库管理员的导入容器里做）</h4>
