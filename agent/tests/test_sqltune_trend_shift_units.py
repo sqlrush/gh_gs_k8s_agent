@@ -215,3 +215,13 @@ def test_io_dominated_sustained_slowdown_is_called_a_cache_victim_and_holds_back
     little_io = T.TrendReport(points=points, shift=shift, stats=_stats(cpu_ms=4000.0, io_ms=3000.0))
     for r in (cpu_bound, little_io, T.TrendReport(points=points, shift=shift)):
         assert H.io_split(r) is None and "受害者" not in H.next_step(r) and "下一步" in H.next_step(r)
+
+
+def test_jump_rows_report_both_snapshot_times_instead_of_implying_hour_start():
+    from dataclasses import replace
+    points = _step(20.0, 155.0)
+    points[30] = replace(points[30], since="2026-11-02 05:06", until="2026-11-02 06:06")
+    out = TM.trend_section(T.TrendReport(points=points, jump=T.find_jump(points)))
+    assert "起始快照" in out and "结束快照" in out
+    assert "2026-11-02 05:06 | 2026-11-02 06:06 | 100 | 155.0 ms" in out
+    assert "未记录" in out and "按结束快照" in out

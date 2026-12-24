@@ -1034,10 +1034,10 @@ def render_writing_views(
         time_rows = timeline_facts(ledger, judgment, visible=visible)
         if time_rows:
             facts.extend(["", "### 时序核对（已核实读数，时间相邻不能证明因果）", *("- " + r.text for r in time_rows)])
-            instructions.append("按时序核对已取得的字段，勿写成缺失。分开写告警起止、恢复时刻、曲线末值和下次作业复发条件。")
+            instructions.append("按时序核对已取得的字段，勿写成缺失。分开写告警起止、恢复时刻、曲线末值和下次作业复发条件。应用分钟均值与语句时段均值不能计算包含关系或占比。保留原读数精度，区分估算行数与实测行数。")
             timeline = " ".join(r.text for r in time_rows)
             if re.search(r"work_mem|落盘|临时文件", timeline):
-                instructions.append("按变更前、变更当小时和后续窗口分别核对单次耗时和溢出量，整窗均值不能代替分段均值。调整前评估并发内存。")
+                instructions.append("按变更前、变更当小时和后续窗口分别核对单次耗时和溢出量。用快照起止时间标注均值，勿用结束小时标注起点。整窗均值不能代替分段均值。节点或库的溢出量不能归给单条语句。调整前评估并发内存及回退条件。")
             if re.search(r"计划|统计信息", timeline):
                 instructions.append("按装载、统计收集、计划变化的先后复核估算与实际行数。区分已查实的时间与未核实的触发阈值。")
         facts[:], instructions[:] = brief_prose.naturalize(facts), brief_prose.rules(instructions)   # 字段写成句子
