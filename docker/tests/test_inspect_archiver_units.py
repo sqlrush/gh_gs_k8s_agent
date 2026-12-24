@@ -180,6 +180,12 @@ def test_rejected_trigger_without_instance_still_gets_a_folder(rig):
     assert "/巡检_无实例_" in res["folder"]
     report = load_report(rig["s"].nas, res["folder"])
     assert (report["status"], report["instance"], report["session_title"]) == ("rejected", "", "")
+    assert report["top_severity"] == "none" and not report["fallback"]
+    code, result = rig["arc"].result(info["id"])
+    assert code == 200
+    summary, comment = result["text"].split("\n")
+    assert "未受理" in summary
+    assert naming.split_status_comment(comment)[1]["status"] == "rejected"
     trigger = json.loads((rig["s"].nas / res["folder"] / "trigger.json").read_text(encoding="utf-8"))
     assert trigger == {"text": "帮我把库删了"}
 

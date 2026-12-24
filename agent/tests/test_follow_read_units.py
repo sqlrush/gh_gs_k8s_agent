@@ -89,3 +89,30 @@ def test_dominant_active_job_requires_comparable_current_readings():
     for value in ("3 GB", "未知", "8", "0 GB"):
         assert not follow_read.choose([smaller(value), JOB], (), AVAILABLE)
     assert not follow_read.choose([FUNCTION, JOB], (), AVAILABLE)
+
+
+def test_compare_only_requested_day_within_one_budget(monkeypatch):
+    change = replace(FUNCTION, source="triage.changes", summary="近 24 小时：GUC 参数变化未取数")
+    ledger = replace(LEDGER, query_text="CPU 比昨天同一时间高，怎么处理", items=(change,))
+    seen = []
+    def execute(argv, **ctx):
+        seen.append(tuple(argv))
+        batch = HOT if argv[0] == TOP else (FUNCTION,)
+        ctx["enrich"](replace(ledger, items=ledger.items+batch), batch)
+        return 0
+    monkeypatch.setattr(skillrec, "cli", execute)
+    monkeypatch.setattr(follow_read.nextrec, "available_skills", lambda: AVAILABLE+("gaussdb-changes",))
+    def run(current, start="2026-01-01 08:00"):
+        seen.clear()
+        follow_read.collect((TOP, "--from", start, "--to", "2026-01-01 10:00"), enabled=True,
+                            ledger=current, ledger_ref="L", session="s", budget_s=50, timeout_cap=60,
+                            enrich=lambda current, added: (current, []))
+    run(ledger)
+    assert seen[1:] == [(TUNE,"7"), (PROC,"biz.compute"), ("gaussdb-changes",),
+                        (TOP,"--from","2025-12-31 08:00","--to","2025-12-31 10:00")]
+    run(replace(ledger, items=()))
+    assert len(seen) == 4 and ("gaussdb-changes",) not in seen
+    run(ledger, "2026-01-01 08:00; x")
+    assert len(seen) == 3
+    run(replace(ledger,query_text="只看今天 CPU，不要查昨天同一时间"))
+    assert len(seen) == 1

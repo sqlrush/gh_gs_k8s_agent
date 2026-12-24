@@ -68,6 +68,15 @@ const {firstReadCommand,submitTool} = await import(process.argv[1])
 const base = {session:'test22', ledger_file:'/data/evidence/123.json'}
 const make = (obs, q='CPU 和内存上升，查一下原因', extra={}) =>
   firstReadCommand({...base, first_read:obs,...extra},[{type:'text',text:q}])
+const plan = ["gaussdb-sqltune", "1924356"]
+assert.match(make(plan,"批量查询超时"), /plan-branch --session test22 --ledger \/data\/evidence\/123.json 1924356 --branch-deadline \d+$/)
+assert.equal(make([plan[0], "31a"],"查询超时"), undefined)
+assert.equal(make(plan,"不要查执行计划"), undefined)
+assert.equal(make(plan,"内存高"), undefined)
+const grouped = ["gaussdb-health", "--include", "overview,conn,xact"]
+assert.match(make(grouped, "连接越来越多，一直挂着"), / record .* -- gaussdb-health --include overview,conn,xact$/)
+assert.equal(make(grouped, "连接还有多少"), undefined)
+assert.equal(make(grouped, "不要查连接挂起的原因"), undefined)
 const snapshot = ['gaussdb-memanalyze','snapshot']
 const top = ['gaussdb-topsql','--from','2025-11-11 09:00','--to','2025-11-11 10:00']
 assert.ok(make(snapshot).endsWith(' -- gaussdb-memanalyze snapshot'))

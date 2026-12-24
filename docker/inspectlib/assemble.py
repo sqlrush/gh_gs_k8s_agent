@@ -233,6 +233,9 @@ def compose(*, session: Mapping[str, Any], messages: List[dict], body: str, work
         status = dict(status, folder=folder)
         if fallback:
             status["fallback"] = True
+        # 早期拒绝受理的回包用空串表示没有级别，保留拒绝原因并按现行协议输出。
+        if status.get("status") == "rejected" and status.get("top_severity") == "":
+            status["top_severity"] = "none"
         value = schema.InspectStatus.from_dict(status)
         if (not detail.strip() or set(status) != set(schema.KEYS) or
                 not isinstance(status["unchecked"], list) or not isinstance(status["fallback"], bool) or

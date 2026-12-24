@@ -25,7 +25,7 @@ from . import catalog_focus, dim_names, saturation
 from ..skillrecord import index_order
 from ..skillrecord.base import EXCLUDED_METRIC, HEADLINE_METRIC, NOTE_METRICS
 from ..skillrecord.whitelist import ROW_METRIC
-from ..triage import idle_txn
+from ..triage import autonomous, idle_txn, lock_hot
 
 MAX_READINGS = 2
 MAX_ROW_PAIRS = 3            # 白名单逐行读数最多说几列
@@ -241,6 +241,41 @@ def _mentioned(name, query):
             re.search(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])", query, re.ASCII))
 
 
+def _short_queue(measured, query):
+    """锁链与自治事务均来自首诊。只列调用候选，不推定父子会话的配对。"""
+    if not re.search(r"连接|接口|超时|等待|锁|变慢|卡顿", query):
+        return None
+    roots = [it for it in measured if it.source == "triage.lock_chain" and it.metric == "root_waiters"]
+    if len(roots) != 1 or not lock_hot.rotating(roots[0]) or not lock_hot.autonomous_queue(roots[0]):
+        return None
+    root = roots[0]
+    names = [s for s in root.objects[2:] if re.fullmatch(r"[a-zA-Z_]\w{0,62}\.[a-zA-Z_]\w{0,62}", s, re.ASCII)]
+    if len(names) != 1:
+        return None
+    text = (f"{names[0]} 存在自治事务的短事务排队热点，根会话事务仅持续 {lock_hot.xact_age(root):g} 秒，"
+            f"当前有 {root.value} 个会话等待。不能据此断言所有请求都在等同一行或同一页。")
+    callers = [it for it in autonomous.present(measured) if it.metric == autonomous.METRIC and
+               it.objects[:1] == (autonomous.APP,) and type(it.value) is int]
+    if len(callers) == 1:
+        obs = callers[0]
+        text += f"同次采样有 {obs.value} 个自治事务会话。"
+        labels = [v for v in obs.objects[1:] if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.$-]{0,94}", v)]
+        if labels:
+            text += ("候选调用方及过程涉及 " + "、".join(labels[:5]) +
+                     "。外层调用等待自治事务返回时会占用连接，可能造成应用连接池耗尽，仍需核实调用关系。")
+    for it in measured:
+        if it.source != "triage.conn_mix" or it.metric != "connections_total":
+            continue
+        pair = re.search(r"（(\d{1,9}) / max_connections = (\d{1,9})）", it.summary)
+        if pair and str(it.value) == pair[1] and int(pair[1]) < int(pair[2]):
+            text += f"本次客户端连接 {pair[1]}，未到 max_connections 上限 {pair[2]}。调大上限不能缓解此处排队。"
+        break
+    return Clue(text, "请结合过程定义及加锁键确认热点范围",
+                "请应用方先核对批量调用与在线请求的并发，确认延后批量的影响并获批后，人工对批量任务限流。"
+                "短事务会轮换持锁，逐个断开会引起重试。复查等待数、接口耗时和连接池空闲量后逐步恢复并发。"
+                "若确认为取号行串行加锁，请评估序列或号段方案，先确认跳号风险和事务边界，再做同并发压测。")
+
+
 def _instance_connections(measured):
     """只在同一份当前体检概况内比较实例用量与实例上限。"""
     for it in reversed(measured):
@@ -274,9 +309,20 @@ def _foreign_keys(items, query):
     if not rows:
         return None
     text = "本批定义的列序对照仅供核实" + ("（前八项）" if len(rows) > 8 else "") + "。"
-    return Clue(text + "。".join(rows[::-1][:8]) + "。",
-                "删除父行时要检查子表引用，缺少有效的前导索引可能反复扫描子表，尚需用执行计划和耗时核实",
-                "请 DBA 逐表核对模式、约束列序、索引有效性和实际访问路径。仅对证实缺少覆盖且影响删除的子表，"
+    shown = rows[::-1][:8]
+    gaps = []
+    for row in shown:
+        if "本批未确认前导覆盖" in row or "本批未见匹配" in row:
+            obj, _, _ = row.partition(" 引用 ")
+            table, _, keys = obj.partition(" (")
+            if re.fullmatch(r"(?:[a-z_]\w*\.){1,2}[a-z_]\w*", table, re.ASCII) and re.fullmatch(
+                    r"[a-z_]\w*(?:, [a-z_]\w*)*\)", keys, re.ASCII):
+                gaps.append(f"{table.rsplit('.', 1)[0]}({keys}")
+    focus = "优先核实是否需要为" + "、".join(dict.fromkeys(gaps)) + "分别补建前导索引。" if gaps else ""
+    return Clue(text + "。".join(shown) + "。",
+                "删除每一行父记录时都要检查子表引用，缺少有效的前导索引可能反复全表扫描子表，尚需用执行计划和耗时核实",
+                "请 DBA 逐表核对模式、约束列序、索引有效性和实际访问路径。" + focus +
+                "已匹配且有效可用的索引无需重复建设。仅对证实缺少覆盖且影响删除的子表，"
                 "评估写入开销、锁风险和回退方案，审批后由 DBA 在维护窗口人工执行补建索引，以外键列为前导，按相同批量复测计划和耗时。")
 
 
@@ -428,8 +474,10 @@ def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited
         return ["**结论**", "", HEAD % setting + diagnostic, "", "**下一步**", "", step]
     if family == "precedent":
         family = "kb"
+    queue = _short_queue(measured, query) if live and measured and lock else None
     clue = _foreign_keys(comparisons, query) if live and measured else None
     foreign = clue
+    clue = clue or queue
     if measured and not clue:
         clue = strongest(measured, cited, candidates, lock, live, primary, query)
     if selected and not foreign:

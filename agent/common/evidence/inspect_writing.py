@@ -361,7 +361,8 @@ _FOCUS = (
      "取消排队操作前确认业务影响，终止会话前核实回滚代价。"),
     (r"Replication / Standby|同步备|同步提交|standby_status",
      "先写故障主机与首次告警时刻，按节点区分主库业务吞吐、备库回放和同步提交等待。缺同步配置不得确认同步阻塞。列出常态吞吐、告警阈值、故障值和当前值，分清主库和各备库证据，"
-     "核实替代副本资格、数据保护代价和恢复后的同步确认。"),
+     "核实替代副本资格和恢复后的同步确认。若同步备不可用，优先恢复故障副本，保留在途交易并核对提交结果。"
+     "如讨论降级，须说明 RPO、数据丢失风险和审批条件。"),
     (r"L[23] (?:内存上下文|会话)|running_mem|动态内存|排序落盘|work_mem",
      "注明应用与会话、内存上下文原名、查询启动和各次采样时刻。模板修改、任务成功、业务会话生效分开写。保留原单位，MiB 除以 1024 才是 GiB。独立快照才能说明增长，"
      "同一时钟下用采样时间减已运行时长推算启动，量化单会话占实例的比例。较晚启动的语句不能解释此前峰值。区分窗口均值、变更前后各时段、估算与实测落盘。"),
@@ -390,6 +391,10 @@ def focus_lines(ledger: Any, visible: Optional[set] = None) -> List[str]:
 def instructions(ledger: Any, judgment: Any) -> List[str]:
     mark = ledger.inspect
     out = [NO_READER_LINE]
+    if getattr(ledger, "is_inspect", False):
+        from ..inspect.fact_sequence import history_hint
+        for shift in history_hint(ledger):
+            out.append("逐项交代执行历史里的估算偏差、条件性复发风险与复核动作。" + shift.text + shift.next_step)
     if getattr(judgment, "status", "") in ("healthy", "issues_found", "inconclusive"):
         out.append(DRILL_LINE)
     if mark.get("sparse"):

@@ -52,6 +52,15 @@ export function firstReadCommand(receipt, parts) {
   const target = ledgerArgs(receipt)
   const text = parts.filter(p => p.type === "text").map(p => p.text).join("\n")
   if (!target || !allowsLookup(text)) return
+  if (args.length === 2 && args[0] === "gaussdb-sqltune" && typeof args[1] === "string" &&
+      /^[1-9][0-9]{0,19}$/u.test(args[1]) && /查询|执行计划|跑批|超时|变慢|SQL/iu.test(text)) {
+    const until = Math.floor(Math.min(receipt.deadline_ms ?? Infinity, Date.now() + 25000) / 1000)
+    if (Number.isSafeInteger(until) && until * 1000 > Date.now())
+      return DIAGNOSE + " plan-branch" + target + " " + args[1] + " --branch-deadline " + until
+  }
+  if (args.length === 3 && args[0] === "gaussdb-health" && args[1] === "--include" &&
+      args[2] === "overview,conn,xact" && /挂着|积压|挂起|不动|没提交|未提交|事务中空闲|idle in transaction/iu.test(text))
+    return DIAGNOSE + " record" + target + " -- gaussdb-health --include overview,conn,xact"
   if (args.length === 1 && args[0] === "gaussdb-vacuum" && /can['’]t fit xid into page|事务号(?:回收|回卷|冻结|跨度)/iu.test(text))
     return DIAGNOSE + " record" + target + " -- gaussdb-vacuum"
   const prefix = DIAGNOSE + " record" + target + " --follow-evidence -- "

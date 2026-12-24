@@ -8,7 +8,7 @@ from . import severity
 
 SYNC = re.compile(r"synchronous_commit=on、standby_names=([A-Za-z0-9_-]{1,63})，但当前 0 个 sync 备库")
 COMMIT = re.compile(r"(\d+)% \((\d+)/(\d+)\) 在: COMMIT;?", re.I)
-FOLLOW = ("请值班团队先恢复同步备主机和进程，核实只读请求及写入积压。若需临时降低同步要求，"
+FOLLOW = ("请值班团队先恢复同步备主机和进程，核实只读请求及写入积压。保留正在等待提交的业务会话，先核对交易结果，防止重复提交。若需临时降低同步要求，"
           "须评估 RPO 和数据丢失风险并按预案审批。恢复后确认同步备重回 Sync、提交等待消退且写入吞吐量回升。")
 
 

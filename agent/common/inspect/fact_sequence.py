@@ -79,6 +79,6 @@ def history_hint(ledger) -> Tuple[Fact, ...]:
         return ()
     text = (f"[{row.id}] 语句 {sid} 的执行计划改变，单次平均耗时从 {before} ms 增至 {after} ms。"
             f"新计划对 {mis[0]} 估算 {mis[1]} 行、实际 {mis[2]} 行。少估可能改变连接方式，"
-            f"需核实统计信息滞后或数据分布倾斜。{potential.RECUR}。")
-    step = "核对数据装载和统计采集的先后、相同参数下的计划与耗时，并在下一批复查实际行数和估算偏差。"
+            f"需核实统计信息是否过期或数据分布是否倾斜。{potential.RECUR}，有复发风险。")
+    step = "请 DBA 核对数据装载和统计采集的先后、相同参数下的计划与耗时。若确认统计信息滞后，请评估在业务库低峰重新收集统计信息的必要性、采样负载、计划变化风险及审批条件。下次执行前复核统计更新时间和估算偏差，防止同类慢计划复发。"
     return (Fact(row.id, row.source, row.objects, row.ts, row.metric, text, step),)
