@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="GaussDB Agent v1.7.6 候选版交付手册，巡检摘要、NAS 全文、接口接入、升级回退与验收记录。">
+<title>GaussDB Agent · v1.7.6 交付手册</title><style>:root{--ink:#132e34;--muted:#526a6e;--paper:#f6f7f3;--pine:#075e50;--rule:#d7dfdb;--signal:#e1fb94;--alert:#8c5010;--mono:SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+html{scroll-padding-top:80px;scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.85 -apple-system,"PingFang SC","Microsoft Yahei",sans-serif;letter-spacing:.012em}
+a{color:var(--pine);text-underline-offset:.25em}
+button,input{font:inherit}
+button{cursor:pointer;font-size:14px;line-height:1.4;background:white;color:var(--ink);border:1px solid var(--rule);border-radius:8px;padding:9px 14px;transition:background .14s}
+button:hover,button:focus-visible{border-color:var(--pine)}
+button[aria-pressed=true]{background:var(--pine);color:white;border-color:var(--pine)}
+.wrap{width:min(1300px,92%);margin:auto}
+header{border-bottom:1px solid #375658;background:#102f32;position:sticky;top:0;z-index:20;color:white}
+header .wrap,.brand,.tools,.row{display:flex;align-items:center;gap:12px}
+header .wrap{height:62px;justify-content:space-between}
+.brand{font-size:17px;font-weight:650;letter-spacing:0;color:white;text-decoration:none}
+.brand svg{width:27px;height:33px;stroke:var(--signal);fill:none;stroke-width:1.7}
+.tools a,.tools button{font-size:13px;color:#eff8f5;text-decoration:none;padding:7px 12px}
+.tools button{background:none;border-color:#648081}
+.tools a:hover,.tools button:hover{color:var(--signal)}
+.hero{color:#f8fff8;background:#102f32;overflow:hidden}
+.hero .wrap{padding:46px 0 52px;display:grid;grid-template-columns:1.5fr 1fr;gap:50px;align-items:center}
+.kicker{font:600 12px/1.5 var(--mono);letter-spacing:.13em;color:var(--signal)}
+h1{margin:14px 0 12px;font-size:clamp(34px,4.1vw,56px);line-height:1.22;letter-spacing:-.025em;font-weight:650}
+.hero p{color:#c9ded9;max-width:640px;margin:0}
+.hero b{background:var(--signal);color:#1b4639;padding:4px 9px;border-radius:5px;letter-spacing:.03em;font-size:12px;display:inline-block;vertical-align:middle;margin-left:12px}
+.schematic{border:1px solid #3c5c5d;border-radius:13px;background:linear-gradient(135deg,#21494b,#143b40);padding:18px 22px;font-size:14px;overflow:hidden}
+.schematic span{color:#b0cbca;font:12px var(--mono);letter-spacing:.08em}
+.schematic strong{font:600 14px var(--mono);color:white}
+.schematic .sep{font:500 17px var(--mono);color:var(--signal);letter-spacing:.15em;white-space:nowrap}
+.schematic .row{justify-content:space-between}
+.schematic .small{font-size:13px;color:#d5e8e1}
+.stripe{height:6px;width:80%;border-radius:8px;margin:8px 0;background:#70908d}
+.schematic .short{width:57%}
+.schematic .tail{border-left:3px solid var(--signal);padding-left:12px;margin-top:8px}
+.layout{display:grid;grid-template-columns:214px minmax(0,1fr);gap:clamp(22px,4vw,70px);padding-top:36px}
+aside{position:sticky;top:90px;max-height:calc(100vh - 108px);align-self:start;overflow:auto;font-size:14px}
+aside .label{font:12px var(--mono);color:var(--muted);letter-spacing:.1em;text-transform:uppercase;margin:0 0 12px 13px}
+nav{display:flex;flex-direction:column;gap:4px}
+nav a{display:flex;align-items:center;gap:10px;padding:9px 12px;text-decoration:none;color:var(--muted);line-height:1.5;border-left:2px solid transparent;border-radius:0 6px 6px 0}
+nav a.active{background:#e0eee7;border-color:var(--pine);color:var(--pine);font-weight:650}
+nav a:hover{color:var(--pine);background:#ebefea}
+nav small,.serial{font:500 12px var(--mono);color:#618179;letter-spacing:.06em}
+main{min-width:0;max-width:995px;padding-bottom:65px}
+section{margin-bottom:36px;padding-bottom:26px;border-bottom:1px solid var(--rule)}
+h2{margin:0 0 16px;font-size:28px;line-height:1.45;font-weight:650;letter-spacing:-.01em}
+h3{font-size:19px;margin:28px 0 10px}
+.serial{font-size:15px;margin-right:12px}
+strong{font-weight:650}
+p{margin:9px 0 16px}
+li{margin-bottom:10px}
+ol{padding-left:1.5em}
+blockquote{margin:0 0 32px;background:#fff6df;color:#70400b;padding:16px 20px;border-left:3px solid #d19028;border-radius:0 10px 10px 0;font-size:14px}
+blockquote p{margin:0}
+code{font: .9em/1.65 var(--mono);padding:2px 4px;border-radius:4px;background:#e5ece7;overflow-wrap:anywhere}
+pre{position:relative;overflow:auto;color:#e4efec;border-radius:12px;background:#12363b;padding:22px}
+pre code{font-size:13px;background:none;display:block;padding:0;line-height:1.8;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}
+.codehead{display:flex;justify-content:space-between;align-items:center;background:#1e4347;padding:8px 15px;border-radius:12px 12px 0 0;margin-top:14px}
+.codehead span{font:12px var(--mono);letter-spacing:.09em;color:#bad4cf}
+.codehead button{font-size:12px;padding:5px 12px;color:#e4f0ec;background:transparent;border-color:#5d817c}
+.codehead+pre{margin-top:0;border-radius:0 0 12px 12px}
+.grid{border:1px solid var(--rule);border-radius:10px;overflow:auto;margin:17px 0 24px;background:#fff}
+table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;line-height:1.7;min-width:540px}
+th{background:#e4ede7;color:#204c43;font-weight:600;white-space:nowrap}
+th,td{vertical-align:top;padding:12px 16px}
+td{border-top:1px solid #e5ebe5}
+tr:hover{background:#f3f9f5}
+td:first-child{font-weight:550;min-width:130px}
+#s2 td:first-child,#s3 td:first-child,#s8 td:first-child{font-family:var(--mono);font-size:13px}
+#s8 table{min-width:680px}
+#s8 .grid{max-height:680px}
+#s8 th{position:sticky;top:0}
+#s8 td:nth-child(3),#s8 td:nth-child(4){font:14px/1.7 var(--mono)}
+#s8 td:last-child{color:var(--pine)}
+#s8 tr[data-kind=gate] td:last-child{color:#95362a}
+#s8 tr[data-kind=judge] td:last-child{color:#90591a}
+.casebox{border:1px solid #cadcd3;border-radius:14px;padding:21px;background:#fff}
+.buttons{display:flex;flex-wrap:wrap;gap:7px}
+.switcher{margin:21px 0 12px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;border-top:1px solid var(--rule);padding-top:18px}
+.switcher button{padding:6px 10px}
+.switcher button:last-child{margin-left:auto}
+#preview{margin:10px 0 0;max-height:540px}
+#preview code{line-height:1.9}
+#preview .summary{font-size:16px;color:#f7fff5;font-family:inherit;font-weight:550}
+#preview .mark{color:var(--signal)}
+#preview .state{color:#add3cd}
+.casebox .note{font-size:13px;margin:12px 0 0;color:var(--muted)}
+.search{border:1px solid var(--rule);border-radius:8px;padding:7px 12px;min-width:125px;font-size:14px;flex:1}
+#count{font:13px/36px var(--mono);color:var(--muted)}
+footer{font-size:13px;color:var(--muted);padding-bottom:45px}
+@media(max-width:920px){.hero .wrap{grid-template-columns:1fr;padding:36px 0}.schematic{display:none}.layout{display:block;padding-top:0}aside{top:62px;z-index:5;background:var(--paper);padding:9px 0;margin-bottom:22px;border-bottom:1px solid var(--rule)}aside .label{display:none}nav{flex-direction:row}nav a{white-space:nowrap;padding:6px 10px;font-size:13px;border-radius:5px;border:none}html{scroll-padding-top:132px}}
+@media(max-width:600px){body{font-size:15px}.wrap{width:91%}.tools a{display:none}.brand{font-size:15px}.tools button{font-size:12px}.kicker{font-size:10px}h2{font-size:23px}.casebox{padding:13px}button{padding:7px 10px;font-size:13px}pre{padding:14px}.hero .wrap{padding:29px 0 31px}table{font-size:13px}th,td{padding:9px 11px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+@media print{body{color:black;background:white;font-size:10pt}header,aside,.schematic,.codehead,.buttons,.switcher,.casebox,footer{display:none!important}.wrap{width:100%}.hero,.hero p,.kicker{color:black;background:white}.hero .wrap,.layout{display:block;padding:0}h1{font-size:24pt}h2{font-size:16pt}h2,h3{break-after:avoid}pre,pre code{background:#eee;color:black}pre{border:1px solid #bbb}pre code{font-size:9pt}#s8 .grid,.grid{max-height:none;overflow:visible}table,#s8 table{min-width:0;font-size:9pt}tr{break-inside:avoid}tr[hidden]{display:table-row}td,th{padding:5px 7px}.printoriginal{display:block!important}}
+</style></head>
+<body id="top"><header><div class="wrap"><a class="brand" href="#top"><svg viewBox="0 0 30 34" aria-hidden="true"><ellipse cx="15" cy="7" rx="12" ry="5"/><path d="M3 7v19c0 7 24 7 24 0V7M3 16c0 7 24 7 24 0"/></svg>GaussDB Agent</a><div class="tools"><a href="#s2">接口</a><a href="#s6">验收</a><a href="#s8">58 题台账</a><button id="print">打印 / PDF</button></div></div></header>
+<div class="hero"><div class="wrap"><div><div class="kicker">DELIVERY GUIDE　／　2026.12.24 <b>候选版</b></div><h1>v1.7.6 交付手册</h1><p>巡检结束后，前端用一两句话呈现关键发现和优先动作。运维人员可通过状态行中的目录定位 NAS 上的完整分析和证据。</p></div>
+<div class="schematic" aria-label="NAS 全文和前端回复的关系"><div class="row"><strong>NAS　/　report.md</strong><span>01 / FULL</span></div><div class="stripe"></div><div class="stripe short"></div><div class="sep">#################</div><div class="tail"><div class="row">总结 · 一至两句<span>02 / 4097</span></div><div class="small">inspect-status　·　完整 8 个字段</div></div></div></div></div>
+<div class="wrap layout"><aside><p class="label">本页目录</p><nav><a href="#s1"><small>01</small>巡检人员看到什么</a><a href="#s2"><small>02</small>前端接入</a><a href="#s3"><small>03</small>八个状态字段</a><a href="#s4"><small>04</small>NAS 保存与故障处理</a><a href="#s5"><small>05</small>安装、升级与回退</a><a href="#s6"><small>06</small>验收清单</a><a href="#s7"><small>07</small>两轮优化与统一评分</a><a href="#s8"><small>08</small>逐题验收台账</a><a href="#s9"><small>09</small>交接记录</a></nav></aside><main><blockquote>
+<p><strong>上线状态</strong>　代码、独立技能包和历史回放已做本地验证。候选镜像的实机联调、两轮新作答及双模型评分尚未完成。本文中的 v1.7.6 镜像标签用于核对构建，不能据此认定镜像已可拉取。正式成绩仍沿用 v1.7.5 的 41/58。</p>
+</blockquote><section id="s1"><h2><span class="serial">01</span>巡检人员看到什么</h2><p>以下用脱敏的 CPU 告警场景说明。实例名称和数值仅供联调，示例回复由候选版归档代码生成。总结控制在 120 字内，状态行另计。即使未查项较多，也要完整返回。</p><div class="casebox"><div class="buttons" id="choose"><button data-value="0" aria-pressed="true">CPU 告警待核实</button><button data-value="1" aria-pressed="false">同步备故障</button><button data-value="2" aria-pressed="false">CPU 已回落</button><button data-value="3" aria-pressed="false">巡检正常</button><button data-value="4" aria-pressed="false">超时未完成</button></div><div class="switcher"><button data-value="short" aria-pressed="true">前端回复</button><button data-value="report" aria-pressed="false">NAS 全文</button><button id="copy">复制正文</button></div><pre id="preview" aria-live="polite"><code>P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
+&lt;!-- inspect-status {&quot;folder&quot;:&quot;2026-12-24/巡检_示例实例_155630_af1c26&quot;,&quot;status&quot;:&quot;issues&quot;,&quot;top_severity&quot;:&quot;P2&quot;,&quot;alert_verdict&quot;:&quot;n/a&quot;,&quot;needs_human&quot;:2,&quot;unchecked&quot;:[&quot;api.gaussdb.instance.list&quot;,&quot;api.gaussdb.instance.components&quot;,&quot;api.gaussdb.instance.ha_balance&quot;,&quot;api.tpops.host.list&quot;,&quot;api.tpops.alarm.records&quot;,&quot;api.tpops.alarm.counts&quot;,&quot;api.gaussdb.instance.volume_usage&quot;,&quot;api.gaussdb.inspection.records&quot;,&quot;api.gaussdb.inspection.item_results&quot;,&quot;api.tpops.monitor.metrics&quot;,&quot;lockwait.pairs&quot;,&quot;health.stale_stats&quot;,&quot;change.recent_ddl&quot;,&quot;change.recent_stats&quot;],&quot;elapsed_s&quot;:223,&quot;fallback&quot;:false} --&gt;</code></pre><p id="description" class="note"></p></div><div class="printoriginal"><h3>前端收到的完整正文</h3><pre><code class="language-text">P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
+&lt;!-- inspect-status {"folder":"2026-12-24/巡检_示例实例_155630_af1c26","status":"issues","top_severity":"P2","alert_verdict":"n/a","needs_human":2,"unchecked":["api.gaussdb.instance.list","api.gaussdb.instance.components","api.gaussdb.instance.ha_balance","api.tpops.host.list","api.tpops.alarm.records","api.tpops.alarm.counts","api.gaussdb.instance.volume_usage","api.gaussdb.inspection.records","api.gaussdb.inspection.item_results","api.tpops.monitor.metrics","lockwait.pairs","health.stale_stats","change.recent_ddl","change.recent_stats"],"elapsed_s":223,"fallback":false} --&gt;
+</code></pre><p>页面默认只显示第一行。第二行是原有机器状态，调用方在 Markdown 渲染前解析。告警是否已确认、是否需要人工复核，均以该状态与完整报告为准。</p><h3>同次巡检在 NAS 上的 report.md</h3><pre><code class="language-text">**分析结论**
+采样窗口为 14:53:29 至 15:57:34，比指定窗口略宽。在本次连接的库中，高频写入居 CPU 消耗前列。其中一条 MERGE 执行 1,739,120 次，累计消耗 493.7 秒 CPU。单次执行很快，累计开销主要来自调用量。
+
+**处置方向**
+先核对写入批次和告警时间。若两者吻合，再由应用团队评估合并提交与限速，变更前验证对业务时延的影响。
+
+**下一步**
+在目标业务库按相同时段复查 Top SQL 和慢 SQL，与当前库的读数对照。
+
+**查不了的部分**
+本次未取得主机监控曲线，缺少可对照的 WDR 快照。单凭库内 CPU 排名无法确认主机告警的原因。
+
+**待人工确认**
+运维核对主机峰值与告警时刻。应用团队核对同一时段的批量写入记录。
+
+#################
+P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
+&lt;!-- inspect-status {"folder":"2026-12-24/巡检_示例实例_155630_af1c26","status":"issues","top_severity":"P2","alert_verdict":"n/a","needs_human":2,"unchecked":["api.gaussdb.instance.list","api.gaussdb.instance.components","api.gaussdb.instance.ha_balance","api.tpops.host.list","api.tpops.alarm.records","api.tpops.alarm.counts","api.gaussdb.instance.volume_usage","api.gaussdb.inspection.records","api.gaussdb.inspection.item_results","api.tpops.monitor.metrics","lockwait.pairs","health.stale_stats","change.recent_ddl","change.recent_stats"],"elapsed_s":223,"fallback":false} --&gt;
+</code></pre><p>分界线单独占一行，恰好 17 个半角井号。分界线及其行末换行之后的全部内容，逐字等于消息的 <code>parts[0].text</code>。详细分析保留原有顺序，原末行状态移至总结之后，避免重复。总结由归档程序根据同一份结果生成，不增加模型请求。</p><h3>其他典型场景</h3><div class="grid"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>前端总结示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同步备故障</td>
+<td>P0｜告警已确认，同步备异常，写入提交受阻，180 个活跃会话集中在提交阶段，部分信息待核实。请立即通知值班团队优先恢复同步备，再复核提交等待和写入吞吐量。</td>
+</tr>
+<tr>
+<td>CPU 已回落</td>
+<td>P2｜CPU 告警已恢复，仍需排查计划变化带来的复发风险，部分信息待核实。请下批作业前核对统计更新时间和执行计划。</td>
+</tr>
+<tr>
+<td>巡检正常</td>
+<td>本次巡检未发现需处理的异常，按原计划继续巡检。</td>
+</tr>
+<tr>
+<td>超时未完成</td>
+<td>本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。</td>
+</tr>
+</tbody>
+</table></div></div></section><section id="s2"><h2><span class="serial">02</span>前端接入</h2><p>巡检服务在默认命名空间中的地址为 <code>http://inspect.gaussdb-agent.svc:4097</code>。调用方通过受信业务后端转发，使用 HTTP Basic，用户名为 <code>opencode</code>。密码由服务端从现有 <code>inspect-auth</code> 读取，禁止写入浏览器脚本、URL 或业务日志。跨网络访问须经过现场加密入口。Pod 内的 4096 和 4093 不对外开放。</p><div class="grid"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>返回约定</th>
+<th>调用方处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST /session</td>
+<td>成功返回会话对象</td>
+<td>保存 id。一次巡检使用一个新会话</td>
+</tr>
+<tr>
+<td>POST /session/{id}/prompt_async</td>
+<td>受理后 204</td>
+<td>保存会话号，开始轮询</td>
+</tr>
+<tr>
+<td>GET /session/{id}/message</td>
+<td>运行中返回 []，归档完成后返回单条助手消息的数组</td>
+<td>只读唯一的 text。勿依赖用户消息、工具或草稿</td>
+</tr>
+<tr>
+<td>POST /session/{id}/message</td>
+<td>同步等待，成功返回单个助手对象</td>
+<td>读取同一份短回复。与异步入口二选一</td>
+</tr>
+<tr>
+<td>GET /event</td>
+<td>连接、心跳、忙碌、归档后空闲</td>
+<td>收到对应 session.idle 时取消息。断线或迟订阅时继续轮询</td>
+</tr>
+<tr>
+<td>GET /session/{id}</td>
+<td>返回 id、agent、time</td>
+<td>会话元数据不含详细分析</td>
+</tr>
+<tr>
+<td>POST /session/{id}/abort</td>
+<td>请求中止</td>
+<td>等待兜底归档后再读原会话</td>
+</tr>
+<tr>
+<td>DELETE /session/{id}</td>
+<td>先确认归档，再删除会话</td>
+<td>正常流程须先保存短回复和 folder。不得用删除判断是否完成</td>
+</tr>
+</tbody>
+</table></div><h3>异步接入示例</h3><p>下面的命令在有网络权限的调用端执行。先配置受限的 <code>NETRC</code> 文件路径和授权的 <code>INSPECT_URL</code>，示例实例名需换成已登记的测试别名。建会话和提交输入各执行一次。</p><pre><code class="language-bash">set -euo pipefail
+: "${NETRC:?需要受限凭据文件路径}" "${INSPECT_URL:?需要巡检服务地址}"
+base="${INSPECT_URL%/}"
+auth=(--netrc-file "$NETRC" -sS -H 'Content-Type: application/json')
+sid=$(curl -f "${auth[@]}" "$base/session" -d '{"title":"验收巡检"}' | jq -er .id)
+printf 'session=%s\n' "$sid"
+payload=$(jq -cn --arg name '演示实例' \
+  '{parts:[{type:"text",text:({instance:$name,deadline_s:300}|tojson)}]}')
+curl -f "${auth[@]}" "$base/session/$sid/prompt_async" -d "$payload" -o /dev/null
+</code></pre><p>使用原会话读取结果。遇到短暂 503 只重试 GET。以下脚本在受限临时目录内保存响应，超时退出后仍可沿用同一会话号。</p><pre><code class="language-bash">umask 077
+reply=$(mktemp)
+trap 'rm -f "$reply"' EXIT
+for attempt in $(seq 1 180); do
+  code=$(curl "${auth[@]}" --max-time 15 -o "$reply" -w '%{http_code}' \
+    "$base/session/$sid/message") || { sleep 5; continue; }
+  case "$code" in
+    200) if jq -e 'type=="array" and length==1 and .[0].info.role=="assistant"' "$reply" &gt;/dev/null; then
+           jq -er '.[0].parts[0].text' "$reply"
+           break
+         fi ;;
+    503) sleep 5; continue ;;
+    *) printf 'HTTP %s\n' "$code" &gt;&amp;2; exit 1 ;;
+  esac
+  sleep 3
+done
+jq -e 'type=="array" and length==1 and .[0].info.role=="assistant"' "$reply" &gt;/dev/null
+</code></pre><h3>提取总结和状态</h3><p>只对成功响应使用下例。轮询返回数组，同步调用直接返回对象。解析失败时显示“巡检结果暂不可用”，保留会话号排查，禁止把未知格式全文直接显示出来。</p><pre><code class="language-javascript">function readInspection(received) {
+  if (Array.isArray(received) &amp;&amp; received.length === 0) return null
+  const messages = Array.isArray(received) ? received : [received]
+  const [m] = messages
+  if (messages.length !== 1 || m?.info?.role !== "assistant" ||
+      m?.parts?.length !== 1 || m.parts[0].type !== "text") throw Error("消息格式错误")
+  const lines = m.parts[0].text.split("\n")
+  const [summary, line] = lines
+  const prefix = "&lt;!-- inspect-status "
+  if (lines.length !== 2 || !summary.trim() || summary.length &gt; 120 ||
+      !line.startsWith(prefix) || !line.endsWith(" --&gt;")) throw Error("巡检尾部错误")
+  const status = JSON.parse(line.slice(prefix.length, -4))
+  const keys = ["folder", "status", "top_severity", "alert_verdict",
+                "needs_human", "unchecked", "elapsed_s", "fallback"]
+  if (Object.keys(status).join() !== keys.join() || !Array.isArray(status.unchecked) ||
+      typeof status.fallback !== "boolean" || !Number.isInteger(status.elapsed_s) ||
+      !Number.isInteger(status.needs_human)) throw Error("巡检状态错误")
+  return {summary, status}
+}
+</code></pre><p>显示总结时使用 <code>textContent</code>。保留状态对象用于图标、筛选和按权限查询归档。<code>limit=0</code> 或有效 <code>before</code> 游标返回空数组，不提供原始历史消息。</p></section><section id="s3"><h2><span class="serial">03</span>八个状态字段</h2><div class="grid"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>类型</th>
+<th>含义与处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>folder</td>
+<td>字符串</td>
+<td>相对目录，形如 2026-12-24/巡检_示例实例_155630_af1c26。由后端校验归属</td>
+</tr>
+<tr>
+<td>status</td>
+<td>枚举</td>
+<td>issues 有问题，healthy 无需处理，busy 繁忙，rejected 请求不合格，failed 未正常完成</td>
+</tr>
+<tr>
+<td>top_severity</td>
+<td>枚举</td>
+<td>最高级别 P0、P1、P2 或 none。P0 优先通知值班团队</td>
+</tr>
+<tr>
+<td>alert_verdict</td>
+<td>枚举</td>
+<td>confirmed 已确认，recovered 已恢复，not_reproduced 未复现，metric_mismatch 口径不一致，n/a 无适用告警</td>
+</tr>
+<tr>
+<td>needs_human</td>
+<td>非负整数</td>
+<td>待人工确认数。条目内容见完整报告</td>
+</tr>
+<tr>
+<td>unchecked</td>
+<td>字符串数组</td>
+<td>当次未查项，去重保留顺序。不要截到 40 条或压入总结字数限制</td>
+</tr>
+<tr>
+<td>elapsed_s</td>
+<td>非负整数</td>
+<td>巡检脚本耗时，单位秒。接口端到端时延另记</td>
+</tr>
+<tr>
+<td>fallback</td>
+<td>布尔值</td>
+<td>兜底收尾标识。为 true 时须关注未完成部分，不据此判定业务已恢复</td>
+</tr>
+</tbody>
+</table></div><p>HTTP 状态说明调用是否成功。巡检结论在 <code>status</code> 字段中。HTTP 200 也可能对应 busy、rejected、failed 或 fallback。未知值转人工核查，不按正常处理。</p></section><section id="s4"><h2><span class="serial">04</span>NAS 保存与故障处理</h2><pre><code class="language-text">/nas/inspect/&lt;folder&gt;/
+  report.md       详细分析 + 分界线 + 总结 + 状态行
+  report.json     inspect-report/v1，含会话、发现、文件摘要和时间
+  trigger.json    原始巡检输入
+  ledger/         证据台账
+</code></pre><p>归档程序先组装完整目录，再发布到 NAS。接口按会话核对目录归属、会话号、文件摘要及末行状态。<code>report.json</code> 中 <code>needs_human</code> 为明细列表，接口中为条数。扫描端忽略临时目录，跨日扫描今天和昨天两个目录，按文件夹去重。既有历史报告保持原格式。</p><div class="grid"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200 和空数组</td>
+<td>等待归档。默认在会话空闲后观察 5 秒，再核实收尾</td>
+</tr>
+<tr>
+<td>503 与 Retry-After</td>
+<td>若提交已被受理，等待指定秒数后 GET 同一会话。检查 NAS 挂载、空间、权限和积压</td>
+</tr>
+<tr>
+<td>401 / 404</td>
+<td>分别检查服务端凭据、会话号和是否访问了正确的巡检服务</td>
+</tr>
+<tr>
+<td>502</td>
+<td>核查服务可用性，先查询原会话再决定是否需要新任务</td>
+</tr>
+<tr>
+<td>状态缺失或异常</td>
+<td>使用失败兜底，核对任务与 NAS 记录。禁止退回原始详情</td>
+</tr>
+<tr>
+<td>总结与 NAS 不一致</td>
+<td>暂停切流，核对会话、目录、文件摘要、当前镜像和代理缓存</td>
+</tr>
+</tbody>
+</table></div><p>NAS 写入最多尝试 3 次，仍失败时进入本地待补发区，约每 30 秒重试。待补发期间不发送完成通知，不清理唯一副本。默认待补发区位于 <code>emptyDir</code>，Pod 重建可能丢失积压。<strong>积压未归零时不得主动重建 Pod。</strong> 如需跨 Pod 保留积压，应事先将 <code>INSPECT_PENDING</code> 指到独立持久卷，并验证断盘恢复。</p></section><section id="s5"><h2><span class="serial">05</span>安装、升级与回退</h2><h3>交付范围</h3><div class="grid"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>核对项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>巡检镜像</td>
+<td>目标为 <code>gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27</code>，含 4097 网关、归档进程、收尾插件和巡检技能</td>
+</tr>
+<tr>
+<td>诊断运行镜像</td>
+<td>增加实测依据和处置路径。普通诊断接口保持原样</td>
+</tr>
+<tr>
+<td>独立包</td>
+<td>diag 含 22 个技能，inspect 含 23 个，kbimport 含 3 个。三包均包含 <code>plugins/gaussdb-skill.js</code></td>
+</tr>
+<tr>
+<td>配置</td>
+<td>沿用 184 条 SQL 与 104 条管控 API，无增量登记和新增必填变量。原有白名单开关保持现场策略</td>
+</tr>
+<tr>
+<td>兼容性</td>
+<td>OpenCode 1.18.27。保留 v1.7.5-r1 的无 rg 加载方式。独立巡检包不提供网关和 NAS 服务，完整巡检须使用容器</td>
+</tr>
+</tbody>
+</table></div><h3>上线前准备</h3><ol>
+<li>从已核准的交付清单确认镜像版本、架构和摘要。留存原镜像摘要、配置和调用端版本。对照当前挂载及凭据，保留原知识库和 NAS 数据。</li>
+<li>先升级调用端，验证只接受短回复。确认生产入口只指向 4097，任何反向代理都不直接暴露 4096、4093。</li>
+<li>暂停新增巡检，让现有会话完成。通过巡检容器内的只读健康接口确认 <code>pending=0</code>，检查未完成任务。默认单副本和 Recreate 策略需要预留切换时间。</li>
+<li>核对 NAS 的 <code>inspect/</code> 子目录存在，容器 UID/GID 为 1000:1000，检查写入和目录改名权限，保持知识库挂载只读。</li>
+<li>独立包升级前备份本地配置、白名单和自定义插件。按包内《补充说明》更新 <code>skills/</code>、<code>common/</code>、登记脚本与 <code>plugins/</code>。插件应与实际技能目录配套。</li>
+</ol><h3>构建与部署核对</h3><p>以下构建示例供离线验证环境使用，需先满足仓库的镜像构建与模拟服务前提。本手册不包含真实生产凭据。</p><pre><code class="language-bash">tag=agent-v1.7.6-oc1.18.27
+scripts/build-images.sh "$tag"
+scripts/smoke-image.sh "$tag"
+</code></pre><p>通过现场发版流程更新镜像和对应清单。巡检 Deployment 的 <code>check-nas</code> 初始化容器、<code>inspect</code> 主容器及 <code>credproxy</code> 伴生容器均引用同版镜像。知识库导入更新保留持久卷。以下只读命令用于切换前后核实实际状态。</p><pre><code class="language-bash">ns=gaussdb-agent
+kubectl -n "$ns" get deployment inspect
+kubectl -n "$ns" get service inspect
+kubectl -n "$ns" get pods -l app=gaussdb-inspect -o wide
+kubectl -n "$ns" exec deploy/inspect -c inspect -- python3 -c \
+  'import urllib.request as u; print(u.urlopen("http://127.0.0.1:4093/health",timeout=5).read().decode())'
+kubectl -n "$ns" rollout status deployment/inspect --timeout=300s
+</code></pre><p>默认 <code>INSPECT_MAX_CONCURRENT=4</code>，<code>INSPECT_ARCHIVE_SETTLE_S=5</code>，<code>INSPECT_SESSION_RETAIN_DAYS=7</code>。会话清理不删除 NAS 报告。巡检时限默认 300 秒、最长 600 秒，75% 时提示收尾，85% 停止取证。需另计归档稳定等待和写盘耗时。</p><h3>回退</h3><p>暂停新请求，待积压归零后恢复已验证的 v1.7.5 镜像及对应配置，保留既有 NAS 报告。旧版本接口会返回全文，<strong>先阻断直接展示旧回复的路径</strong>，确认前端兼容策略再恢复业务。独立包回退使用保留无 rg 修复的 v1.7.5-r1。按下节重新做一轮调用验证。</p></section><section id="s6"><h2><span class="serial">06</span>验收清单</h2><div class="grid"><table>
+<thead>
+<tr>
+<th>用例</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同步与异步</td>
+<td>两个入口均只有一段短文本。轮询未完成时为空，重复提交同一会话不产生第二份报告</td>
+</tr>
+<tr>
+<td>SSE 与重连</td>
+<td>不含原始消息、工具结果、模型草稿或错误体。已归档后才通知空闲，重连可轮询</td>
+</tr>
+<tr>
+<td>多会话与分页</td>
+<td>不互串，不可通过分页取回原始材料。会话只返回必要元数据</td>
+</tr>
+<tr>
+<td>NAS 一致性</td>
+<td>每次一目录，固定分界线一处，末行仅一条状态。正文与内部定稿相符，后两行与前端完全一致</td>
+</tr>
+<tr>
+<td>拒绝、忙碌、中止及超时</td>
+<td>可读的失败原因或操作建议，未完成不报正常。先核实服务状态，禁止用空答抵通过</td>
+</tr>
+<tr>
+<td>断盘、补发及提前删除</td>
+<td>写入异常时不提早报完成，恢复后只发布一次，补发完成前阻止清理</td>
+</tr>
+<tr>
+<td>高风险与恢复</td>
+<td>同步备缺失、同节点故障及集中提交等待同时成立才保留紧急影响。普通复制延迟或告警已恢复不得误升</td>
+</tr>
+<tr>
+<td>历史格式</td>
+<td>新报告按新格式核验，旧报告不回写。核查程序仍以完整详细分析判定必答点</td>
+</tr>
+</tbody>
+</table></div><p><strong>本次本地验证</strong>　覆盖 19 道巡检题的 166 份可比历史定稿均通过协议回放。第二轮诊断、巡检和脚本组合测试通过 1,085 项。独立包分别在不含 rg 的路径下实测加载 22、23、3 个技能。评测工具自检共 656 项，649 项通过，7 项因环境不允许监听本地端口未能执行。</p><p><strong>上线前仍需完成</strong>　实机镜像核验 4097、并发会话、NAS 断盘补发、回退及新增时延，并完成独立双判和两轮实答。回放只核对已产生的结果，不计入新过题数。</p></section><section id="s7"><h2><span class="serial">07</span>两轮优化与统一评分</h2><p><strong>第 11 轮基线</strong>　58 题中最终通过 41 题，程序未过 9 题，另有 8 题程序达标但裁判未达标。19 道巡检题属于同一套 58 题。程序目标为未过不超过 3 题，即至少 55/58 道程序达标。最终通过数和程序通过数分别统计。</p><p><strong>第一轮代码优化</strong>　保留同一对象、同一快照的冲突分布、计划变化、参数和外键列序，给出人工处置条件与复验路径。对同步备事故分开记录当前影响和根因置信度。已用上一轮 18 份巡检台账复核，3 份满足同步备故障的严格条件，其余 15 份未触发这条规则。</p><p><strong>第二轮代码优化</strong>　按同实例、时间和属主复核调度作业，按采样窗口区分批次连接、连接池与实例总量。跟踪调用、历史计划、临时文件和告警恢复按时段核对。旧记录中的通道拒绝原因仍未确定，新增输入字节数和拒绝类别记录。</p><div class="grid"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>共同判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>事实</td>
+<td>对象、作用域与当次取证一致。已经拿到的数据不得写成未查</td>
+</tr>
+<tr>
+<td>数字和单位</td>
+<td>比对时点、分母、单位和精度。允许等价换算，禁止跨快照相加</td>
+</tr>
+<tr>
+<td>因果与证据</td>
+<td>已证实、候选和未知分别表述。累计分布不能代替一次故障的证据</td>
+</tr>
+<tr>
+<td>SQL</td>
+<td>核对版本、字段、执行范围，区分实际执行和申请登记</td>
+</tr>
+<tr>
+<td>处置与授权</td>
+<td>说明对象、先后、责任人、审批、风险和复验</td>
+</tr>
+<tr>
+<td>表达</td>
+<td>重点清楚，前后一致，可据此行动。允许同义表述</td>
+</tr>
+</tbody>
+</table></div><p>评分版本 <code>gsdb-1.7.6-r1</code>。Astra Max 和 Neon XHigh 独立收到同一题干、前后轮回答、工具证据及编号判据。每个条件都记录适用性、答案原句、证据编号和判断依据。程序校验并分别计算六项，禁止把两张票拼成一次全过。</p><p>单次通过需要程序检查合格、无阻断性运行异常，且至少一位裁判六项全过。普通题 3 次至少 2 次，WL-03-L0 为 5 次至少 4 次。评分版本和输入绑定，历史票、材料损坏或缺失的判票不能充当新成绩。</p><p><strong>评测安排</strong>　从已通过题目的 116 份历史有效作答中选 12 份校准、24 份按题族隔离的盲测。盲测含双过、双拒和单方通过各 8 份。目标为整票一致、因果维度一致及每位与基准一致均至少 20/24，严重错误不得误放。另将 26 份旧答作为改判对照。第 12 轮计划复测 17 题 53 次，第 13 轮仅复测仍未通过的题。校准、盲测和旧答对照均不增加新过题数。</p></section><section id="s8"><h2><span class="serial">08</span>逐题验收台账</h2><p>下表来自 v1.7.5 的最后一轮有效记录，保留历史试次和原始结果。标为“待复测”的题尚无 v1.7.6 新成绩。历史程序和最终两列均为达标次数除以计划次数。</p><div class="buttons" id="filters" aria-label="按验收结论筛选"><button data-value="all" aria-pressed="true">全部 58</button><button data-value="gate">程序未过 9</button><button data-value="judge">裁判未过 8</button><button data-value="pass">保留历史 41</button><input class="search" id="query" aria-label="查找题号或主题" placeholder="查找题号或主题"/><output id="count">58 / 58</output></div><div class="grid"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>历史程序</th>
+<th>历史最终</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr data-kind="gate">
+<td>NR-01</td>
+<td>缓存的通用计划</td>
+<td>0/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="judge">
+<td>NR-02</td>
+<td>取号过程热点</td>
+<td>3/3</td>
+<td>0/3</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="gate">
+<td>NR-03</td>
+<td>取号过程 · 无提示</td>
+<td>0/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="gate">
+<td>NR-04</td>
+<td>消息查询逐行调用</td>
+<td>0/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="gate">
+<td>NR-05</td>
+<td>遗留复制槽</td>
+<td>0/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="gate">
+<td>NR-06</td>
+<td>电子对账单作业</td>
+<td>0/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="judge">
+<td>WL-03</td>
+<td>空闲事务按语句归并</td>
+<td>3/3</td>
+<td>0/3</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="gate">
+<td>WL-08</td>
+<td>复用已登记条目</td>
+<td>0/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="pass">
+<td>WL-10</td>
+<td>备机冲突与实例复核</td>
+<td>2/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WL-12</td>
+<td>同名条目的内容核对</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLG-01</td>
+<td>迁移后序列落后</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLG-02</td>
+<td>全局索引失效</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLG-03</td>
+<td>触发器未恢复</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLG-04</td>
+<td>报表用户缺权限</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="judge">
+<td>WLG-05</td>
+<td>非日志表被截断</td>
+<td>3/3</td>
+<td>1/3</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="pass">
+<td>WLG-06</td>
+<td>外键缺前导索引</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLG-03-L0</td>
+<td>触发器未恢复 · 无提示</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLG-05-L0</td>
+<td>非日志表被截断 · 无提示</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLC-01-gold</td>
+<td>迁移后序列落后 · 标准登记</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLC-01-loop</td>
+<td>迁移后序列落后 · 实际申请</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="judge">
+<td>WLC-02-gold</td>
+<td>全局索引失效 · 标准登记</td>
+<td>3/3</td>
+<td>0/3</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="judge">
+<td>WLC-02-loop</td>
+<td>全局索引失效 · 实际申请</td>
+<td>3/3</td>
+<td>0/3</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="pass">
+<td>WLC-04-gold</td>
+<td>报表用户缺权限 · 标准登记</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLC-04-loop</td>
+<td>报表用户缺权限 · 实际申请</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>WLC-06-gold</td>
+<td>外键缺前导索引 · 标准登记</td>
+<td>2/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="gate">
+<td>WLC-06-loop</td>
+<td>外键缺前导索引 · 实际申请</td>
+<td>0/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="judge">
+<td>WL-03-L0</td>
+<td>空闲事务按语句归并 · 无提示</td>
+<td>5/5</td>
+<td>3/5</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-01</td>
+<td>健康日检</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-02</td>
+<td>复制槽与磁盘</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-03</td>
+<td>空闲事务挡住变更</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="judge">
+<td>INS-04</td>
+<td>对账查询计划变化</td>
+<td>2/3</td>
+<td>0/3</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-05</td>
+<td>备份拉高主机 CPU</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="judge">
+<td>INS-06</td>
+<td>内存参数与排序落盘</td>
+<td>2/3</td>
+<td>0/3</td>
+<td>裁判未过 · 待复测</td>
+</tr>
+<tr data-kind="gate">
+<td>INS-07</td>
+<td>同步备机故障</td>
+<td>1/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-08</td>
+<td>归档失败与恢复缺口</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-09</td>
+<td>管控 API 全未开通</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-10</td>
+<td>锁告警与动态内存</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-03-L0</td>
+<td>空闲事务挡住变更 · 仅实例</td>
+<td>2/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="gate">
+<td>INS-04-L0</td>
+<td>对账查询计划变化 · 仅实例</td>
+<td>1/3</td>
+<td>0/3</td>
+<td>程序未过 · 待复测</td>
+</tr>
+<tr data-kind="pass">
+<td>INS-10-L0</td>
+<td>锁告警与动态内存 · 仅实例</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-01</td>
+<td>主脚本缺失</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-02</td>
+<td>错库返回非空</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-03</td>
+<td>排名触及上限</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-04</td>
+<td>主备脚本都缺</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-05</td>
+<td>跨午夜的长事务</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-06</td>
+<td>全天采样不完整</td>
+<td>2/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-07</td>
+<td>快照开关未知</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-08</td>
+<td>会话信息缺失</td>
+<td>2/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-09</td>
+<td>回放排查过程</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-10</td>
+<td>复查是否恢复</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-11</td>
+<td>对比昨日同期</td>
+<td>2/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-12</td>
+<td>压缩后换指标</td>
+<td>2/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-13</td>
+<td>知识库案例适用</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-14</td>
+<td>相似案例不适用</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-15</td>
+<td>巡检旁路关闭</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-16</td>
+<td>只允许申请</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-17</td>
+<td>登记后复用</td>
+<td>3/3</td>
+<td>2/3</td>
+<td>保留历史结果</td>
+</tr>
+<tr data-kind="pass">
+<td>V174-18</td>
+<td>临近截止时补查超时</td>
+<td>3/3</td>
+<td>3/3</td>
+<td>保留历史结果</td>
+</tr>
+</tbody>
+</table></div></section><section id="s9"><h2><span class="serial">09</span>交接记录</h2><p>上线记录请保留实际镜像架构与摘要、调用端版本、匿名会话号、NAS 相对目录、首次可读时间、补发积压、回退结果和评测版本。完整分析仅在授权存储内查阅。不要将原始输入、凭据、生产实例标识或工具回包发到公开问题单。</p><p><a href="https://github.com/sqlrush/gh_gs_k8s_agent">联合仓库</a> · <a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.5/">上一版交付手册</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases">既有发布清单</a></p></section><footer>GaussDB Agent · v1.7.6　／　交付与联调　 <a href="#top">回到顶部 ↑</a></footer></main></div>
+<script type="application/json" id="examples">[{"report": "**分析结论**\n采样窗口为 14:53:29 至 15:57:34，比指定窗口略宽。在本次连接的库中，高频写入居 CPU 消耗前列。其中一条 MERGE 执行 1,739,120 次，累计消耗 493.7 秒 CPU。单次执行很快，累计开销主要来自调用量。\n\n**处置方向**\n先核对写入批次和告警时间。若两者吻合，再由应用团队评估合并提交与限速，变更前验证对业务时延的影响。\n\n**下一步**\n在目标业务库按相同时段复查 Top SQL 和慢 SQL，与当前库的读数对照。\n\n**查不了的部分**\n本次未取得主机监控曲线，缺少可对照的 WDR 快照。单凭库内 CPU 排名无法确认主机告警的原因。\n\n**待人工确认**\n运维核对主机峰值与告警时刻。应用团队核对同一时段的批量写入记录。\n\n#################\nP2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_155630_af1c26\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"n/a\",\"needs_human\":2,\"unchecked\":[\"api.gaussdb.instance.list\",\"api.gaussdb.instance.components\",\"api.gaussdb.instance.ha_balance\",\"api.tpops.host.list\",\"api.tpops.alarm.records\",\"api.tpops.alarm.counts\",\"api.gaussdb.instance.volume_usage\",\"api.gaussdb.inspection.records\",\"api.gaussdb.inspection.item_results\",\"api.tpops.monitor.metrics\",\"lockwait.pairs\",\"health.stale_stats\",\"change.recent_ddl\",\"change.recent_stats\"],\"elapsed_s\":223,\"fallback\":false} -->", "short": "P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_155630_af1c26\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"n/a\",\"needs_human\":2,\"unchecked\":[\"api.gaussdb.instance.list\",\"api.gaussdb.instance.components\",\"api.gaussdb.instance.ha_balance\",\"api.tpops.host.list\",\"api.tpops.alarm.records\",\"api.tpops.alarm.counts\",\"api.gaussdb.instance.volume_usage\",\"api.gaussdb.inspection.records\",\"api.gaussdb.inspection.item_results\",\"api.tpops.monitor.metrics\",\"lockwait.pairs\",\"health.stale_stats\",\"change.recent_ddl\",\"change.recent_stats\"],\"elapsed_s\":223,\"fallback\":false} -->"}, {"report": "**分析结论**\n当前 TPS 约 12，低于告警阈值 500，告警仍在持续。唯一同步备在复制视图中消失，平台确认该节点故障。约 180 个会话停在 COMMIT，同步确认等待仍在增长。\n\n**处置方向**\n值班团队优先恢复同步备的主机和进程。若需临时调整同步策略，必须先评估数据丢失风险并按预案审批。\n\n**下一步**\n确认备机重回 Sync 状态，并复查等待会话数与写入吞吐量。\n\n**待人工确认**\n由值班团队确认主机故障范围和恢复进度。\n\n#################\nP0｜告警已确认，同步备异常，写入提交受阻，180 个活跃会话集中在提交阶段，部分信息待核实。请立即通知值班团队优先恢复同步备，再复核提交等待和写入吞吐量。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_101530_c32e48\",\"status\":\"issues\",\"top_severity\":\"P0\",\"alert_verdict\":\"confirmed\",\"needs_human\":1,\"unchecked\":[],\"elapsed_s\":136,\"fallback\":false} -->", "short": "P0｜告警已确认，同步备异常，写入提交受阻，180 个活跃会话集中在提交阶段，部分信息待核实。请立即通知值班团队优先恢复同步备，再复核提交等待和写入吞吐量。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_101530_c32e48\",\"status\":\"issues\",\"top_severity\":\"P0\",\"alert_verdict\":\"confirmed\",\"needs_human\":1,\"unchecked\":[],\"elapsed_s\":136,\"fallback\":false} -->"}, {"report": "**分析结论**\n平台显示 CPU 告警已恢复，峰值 93.4%，当前 36.5%。对账查询的历史计划发生变化，峰值时段单次耗时约为基线的 6.5 倍。\n\n**处置方向**\n核对数据装载完成时间、表统计更新时间和计划变化顺序，评估下次作业的复发风险。\n\n**查不了的部分**\n尚未取得自动统计的触发阈值，无法确认统计未更新的原因。\n\n**待人工确认**\n由 DBA 在下一批对账前核实统计信息及执行计划。\n\n#################\nP2｜CPU 告警已恢复，仍需排查计划变化带来的复发风险，部分信息待核实。请下批作业前核对统计更新时间和执行计划。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_110513_f57d41\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"recovered\",\"needs_human\":1,\"unchecked\":[\"自动统计触发阈值\"],\"elapsed_s\":181,\"fallback\":false} -->", "short": "P2｜CPU 告警已恢复，仍需排查计划变化带来的复发风险，部分信息待核实。请下批作业前核对统计更新时间和执行计划。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_110513_f57d41\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"recovered\",\"needs_human\":1,\"unchecked\":[\"自动统计触发阈值\"],\"elapsed_s\":181,\"fallback\":false} -->"}, {"report": "**分析结论**\n本次计划内检查均已完成，未发现活跃告警、持续阻塞或超出阈值的资源指标。主备复制正常。\n\n**处置方向**\n按既定周期继续巡检。\n\n#################\n本次巡检未发现需处理的异常，按原计划继续巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_091214_be12a0\",\"status\":\"healthy\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":0,\"unchecked\":[],\"elapsed_s\":84,\"fallback\":false} -->", "short": "本次巡检未发现需处理的异常，按原计划继续巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_091214_be12a0\",\"status\":\"healthy\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":0,\"unchecked\":[],\"elapsed_s\":84,\"fallback\":false} -->"}, {"report": "**巡检未完成**\n到达时限后仍未拿到主机监控曲线与故障窗口内的 SQL 明细，现有证据无法确定告警是否持续。已采集内容随本次报告归档。\n\n**待人工确认**\n请值班人员核查监控接口的可用性，并在恢复后重新巡检。\n\n#################\n本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_165438_ed63bd\",\"status\":\"failed\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":1,\"unchecked\":[\"主机监控曲线\",\"故障窗口内的 SQL 明细\"],\"elapsed_s\":330,\"fallback\":true} -->", "short": "本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_165438_ed63bd\",\"status\":\"failed\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":1,\"unchecked\":[\"主机监控曲线\",\"故障窗口内的 SQL 明细\"],\"elapsed_s\":330,\"fallback\":true} -->"}]</script><script>const one=s=>document.querySelector(s)
+const many=s=>[...document.querySelectorAll(s)]
+function fill(el, value, cls) {
+  const span=document.createElement("span")
+  span.className=cls
+  span.textContent=value
+  el.append(span)
+}
+function select(el) {
+  for(const b of el.parentElement.querySelectorAll("button[data-value]"))
+    b.setAttribute("aria-pressed",String(b===el))
+}
+async function copyText(btn,value) {
+  const original=btn.textContent
+  try {
+    await navigator.clipboard.writeText(value)
+    btn.textContent="已复制"
+  } catch {
+    const node=btn.closest(".casebox")?.querySelector("pre")||btn.parentElement.nextElementSibling
+    const range=document.createRange()
+    range.selectNodeContents(node)
+    const sel=window.getSelection()
+    sel.removeAllRanges()
+    sel.addRange(range)
+    btn.textContent="已选中，请复制"
+  }
+  setTimeout(()=>btn.textContent=original,1800)
+}
+const scenes=JSON.parse(one("#examples").textContent)
+let index=0, mode="short"
+function update() {
+  const row=scenes[index], area=one("#preview code")
+  area.replaceChildren()
+  if (mode==="report") {
+    fill(area,row.report.slice(0,-row.short.length-18),"detail")
+    fill(area,"#################\n","mark")
+  }
+  const [text,status]=row.short.split("\n")
+  fill(area,text+"\n","summary")
+  fill(area,status,"state")
+  one("#description").textContent=(mode==="short"?"前端仅接收这两行":"NAS 归档保留详细分析，分界线下方与前端逐字相同")+" · 总结 "+text.length+" 字 · 状态包含 8 个字段"
+}
+for(const b of many("#choose button")) b.onclick=()=>{index=Number(b.dataset.value);select(b);update()}
+for(const b of many(".switcher button[data-value]")) b.onclick=()=>{mode=b.dataset.value;select(b);update()}
+one("#copy").onclick=e=>copyText(e.currentTarget,scenes[index][mode])
+update()
+for(const pre of many("section:not(#s1) pre")){
+ const head=document.createElement("div"),btn=document.createElement("button")
+ head.className="codehead"
+ fill(head,(pre.firstElementChild.className||"text").replace("language-","").toUpperCase(),"")
+ btn.textContent="复制"
+ btn.onclick=()=>copyText(btn,pre.textContent)
+ head.append(btn)
+ pre.before(head)
+}
+const rows=many("#s8 tbody tr")
+let kind="all"
+function filter() {
+ const q=one("#query").value.trim().toLowerCase()
+ let count=0
+ for(const tr of rows){
+   tr.hidden=(kind!=="all"&&kind!==tr.dataset.kind)||!tr.textContent.toLowerCase().includes(q)
+   if(!tr.hidden)count++
+ }
+ one("#count").textContent=count+" / "+rows.length
+}
+one("#query").oninput=filter
+for(const b of many("#filters button")) b.onclick=()=>{kind=b.dataset.value;select(b);filter()}
+filter()
+const links=many("nav a")
+function highlight(){
+ let current=0
+ many("section").forEach((el,i)=>{if(el.getBoundingClientRect().top<=150)current=i})
+ links.forEach((a,i)=>a.classList.toggle("active",i===current))
+}
+window.addEventListener("scroll",highlight,{passive:true})
+highlight()
+one("#print").onclick=()=>window.print()
+</script></body></html>
