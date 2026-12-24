@@ -246,6 +246,9 @@ def _row_text(cols: Sequence[str], row: Mapping[str, Any], first: Sequence[str] 
     """整行:对象列、数值列在前,其余在后;每格截短(SQL 文本类的格放宽),整行再截短。
     布尔格就地带译文(v1.7.3 rc9):「列=f（否）」「列=t（是）」,原值保留(boolflag)。"""
     order = list(dict.fromkeys([*first, *cols]))
+    # 索引定义可能占满 record 的 160 字回显。先列对象和实际返回的状态，保留定义供核对。
+    if any(c.lower() in ("index_usable", "indisusable", "indisvalid") for c in order):
+        order.sort(key=lambda c: c.lower() in ("index_def", "indexdef", "definition"))
     return truncate("，".join("%s=%s" % (c, _flag_or_cell(c, row.get(c))) for c in order
                              if not is_blank(row.get(c)) and not _hidden(c, row.get(c))), ROW_MAX)
 

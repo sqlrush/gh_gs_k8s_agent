@@ -72,6 +72,17 @@ def advice(columns, rows):
     return "\n".join(row_guidance.guidance(items))
 
 
+@pytest.mark.parametrize("name,flag", [("index_usable", "f"), ("indisusable", "t")])
+def test_index_status_is_visible_before_a_long_definition(name, flag):
+    columns = ["schema_name", "table_name", "index_name", "index_kind", "index_def", name, "indisvalid"]
+    rows = [["billing", "invoice", "ix_owner", "I", INDEX[3], flag, "t"]]
+    item = readings(rows, columns, fetched_at="2026-12-24 09:00:00")[-1]
+    shown = skillrec._clip(item["summary"])
+    assert "index_name=ix_owner" in shown and f"{name}={flag}" in shown and "indisvalid=t" in shown
+    assert "index_def=CREATE INDEX" in item["value"]
+    assert item["value"].index(name + "=") < item["value"].index("index_def=")
+
+
 def test_guidance_separates_states_from_causes_and_does_not_infer_missing_flags():
     text = advice(["last_value", "is_called", "increment_by", "max_id"], [["21", "t", "1", "50"]])
     assert "29" in text and "显式" in text and "回滚" in text and "落后" in text
