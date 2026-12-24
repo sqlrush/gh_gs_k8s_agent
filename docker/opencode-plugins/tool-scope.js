@@ -1,7 +1,8 @@
 // 文件工具的匹配值在 1.18.27 各不相同。这里在实际执行入口检查目标，主代理和子代理共用。
 import { execFileSync } from "node:child_process"
 import { resolve } from "node:path"
-import { packagedSkill } from "./packaged-skill.js"
+import { fileURLToPath } from "node:url"
+import { GaussDBSkill } from "./packaged-skill.js"
 import { DiagnosisTurns } from "./diagnosis-turn.js"
 import { wlExitText, wlSuspect } from "./wl-exit.js"
 import { AnswerTone } from "./answer-tone.js"
@@ -147,9 +148,12 @@ export const GsdbToolScope = async ({ client, directory }) => {
     if (kind && kind !== "diagnose-record") turns.render(input, kind, args.command)
   }
 
+  const role = (process.env.AGENT_ROLE || "runtime").trim()
+  const gsdbImageRoot = fileURLToPath(new URL("../config/opencode/skills/", import.meta.url))
+  const tool = ["runtime", "inspect"].includes(role) ? (await GaussDBSkill({gsdbImageRoot})).tool : {}
   return {
     // 同名插件工具在内置工具之后注册。保留 skill 名称，让原有 before/after 钩子照常执行。
-    tool: ["runtime", "inspect"].includes((process.env.AGENT_ROLE || "runtime").trim()) ? {skill: packagedSkill} : {},
+    tool,
     config: async config => turns.transport(config),
     "chat.headers": async (input, output) => turns.headers(input, output),
     event: async ({ event }) => {

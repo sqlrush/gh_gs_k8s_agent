@@ -21,6 +21,7 @@ def _table(head: Sequence[str], rows: List[Sequence[str]]) -> List[str]:
 
 
 def _image_tag(ref: str, manifest) -> str:
+    ref = re.sub(r"^skills-(v\d+\.\d+\.\d+)-r[1-9]\d*$", r"agent-\1", ref)
     return "%s-oc%s" % (ref, manifest.OPENCODE_VERSION) if ref.startswith("agent-v") else "(来源不是发布标签)"
 
 
@@ -48,7 +49,21 @@ def render(manifest, package: str, root: pathlib.Path, source: Dict[str, str], v
     L += ["- `%s`:%s。" % (dst, desc) for _, dst, desc in pkg.get("extra", ())]
     L += ["- `skills/`:%d 个技能:" % len(pkg["skills"]), ""]
     L += _table(("技能", "版本"), [(s, skill_version(root / "skills" / s / "SKILL.md")) for s in pkg["skills"]])
-    L += ["", "部署方式与镜像里一致:`common/`%s与 `skills/` 下的各个技能目录放进 opencode 的技能目录(镜像里是 "
+    L += ["", "### 独立环境安装技能加载插件", "",
+          "在专用 GaussDB OpenCode 服务上，从本包根目录执行以下命令。已使用同版技能目录时，只需增加这一个文件。"
+          "插件目录与 skills 目录同级。保留已有配置、会话、知识库和白名单。", "",
+          "```sh", "install -d /workspace/.opencode/plugins",
+          "install -m 0644 plugins/gaussdb-skill.js /workspace/.opencode/plugins/gaussdb-skill.js",
+          "export GSDB_SKILLS_DIR=/workspace/.opencode/skills", "```", "",
+          "将以上环境变量写入服务的启动配置，重启对应 OpenCode 服务后新建会话。"
+          "使用其他技能目录时将变量改为实际绝对路径。若未启用项目插件发现，可在现有 opencode.json 的 plugin 数组中追加 "
+          "`file:///workspace/.opencode/plugins/gaussdb-skill.js`，两种加载方式选一种。", "",
+          "插件保留 skill 权限检查，只加载已安装的 gaussdb-* 技能，并关闭内置 grep 和 glob。"
+          "完整 runtime 和 inspect 镜像已由 tool-scope 注册加载器，无需重复安装。", "",
+          "验证时调用 `skill` 加载 " + ("`gaussdb-kb-import`" if package == "kbimport" else
+          "`gaussdb-inspect`" if package == "inspect" else "`gaussdb-login` 和 `gaussdb-diagnose`") +
+          "。工具应直接返回技能正文，不出现 `ripgrep execution failed`。回退时撤销本次插件安装和相应配置，再重启服务。", ""]
+    L += ["", "首次部署时，`common/`%s与 `skills/` 下的各个技能目录放进 opencode 的技能目录(镜像里是 "
           "`/opt/agent/config/opencode/skills/`,技能直接在这一层,不再套 `skills/`),`AGENTS.md` 放进 opencode 的配置目录"
           "(镜像里是 `/opt/agent/config/opencode/`)。" % ("、`scripts/`" if pkg["whitelist"] else ""), ""]
     # 2026-11-17 现场:只放了 common/ 与技能目录、漏了 scripts/,又没设 GSDB_SKILLS_DIR —— 部署自检读不到脚本定义中途退出,

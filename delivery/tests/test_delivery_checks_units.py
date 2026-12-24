@@ -171,3 +171,58 @@ def test_supplement_sections(packages):
     kbi = supplement.render(M, "kbimport", packages["kbimport"][0], source, "kbimport-v9.9.9", None, None, None)
     assert "SQL 白名单" not in kbi and "KB_CLIP_ORIGINS" in kbi and "GRMP_PATH_PREFIX" not in kbi
     assert "`rootspec/search_docs.py`:根规范检索脚本" in text and "`rootspec/search_docs.py`:根规范检索脚本" in kbi
+
+
+@pytest.mark.parametrize("package", ["diag", "inspect", "kbimport"])
+def test_standalone_skill_loader_without_rg(packages, package, tmp_path):
+    """拿交付物按现场目录安装。漏带插件、加载镜像目录或绕开 skill 权限都会失败。"""
+    import subprocess
+
+    root, _ = packages[package]
+    plugin = root / "plugins/gaussdb-skill.js"
+    assert plugin.is_file(), f"{package} 独立包缺少无 rg 技能加载插件"
+    config = tmp_path / "workspace" / ".opencode"
+    (config / "plugins").mkdir(parents=True)
+    entry = config / "plugins" / plugin.name
+    shutil.copyfile(plugin, entry)
+    shutil.copytree(root / "skills", config / "skills")
+    script = r"""
+import assert from "node:assert/strict"
+import {readFile, readdir, realpath, rename, symlink} from "node:fs/promises"
+const plugins = Object.values(await import(process.argv[2]))
+assert.equal(plugins.length, 1)
+const root = await realpath(process.argv[3])
+process.env.PATH = ""
+delete process.env.GSDB_SKILLS_DIR
+const load = async () => (await plugins[0]({directory: process.cwd()})).tool.skill
+const skill = await load()
+const names = await readdir(root)
+for (const name of names) {
+  const calls = []
+  const reply = await skill.execute({name}, {ask: async req => calls.push([req.permission, req.patterns])})
+  assert.deepEqual(calls, [["skill", [name]]])
+  const body = (await readFile(root+"/"+name+"/SKILL.md", "utf8")).replace(/^\uFEFF?---\r?\n.*?\r?\n---\r?\n/s, "").trim()
+  assert.ok(reply.output.includes(body))
+  assert.equal(reply.metadata.dir, root+"/"+name)
+  assert.equal(reply.metadata.name, name)
+}
+const name = names[0]
+await assert.rejects(skill.execute({name}, {ask: async () => {throw new Error("denied")}}), /denied/)
+const ok = {ask: async () => {}}
+await assert.rejects(skill.execute({name: "../"+name}, ok))
+await rename(root, root+"-custom")
+process.env.GSDB_SKILLS_DIR = root+"-custom"
+const custom = await load()
+assert.equal((await custom.execute({name}, ok)).metadata.dir, root+"-custom/"+name)
+await symlink(root+"-custom/"+name, root+"-custom/gaussdb-link")
+await assert.rejects(custom.execute({name:"gaussdb-link"}, ok))
+"""
+    subprocess.run(["node", "--input-type=module", "-", entry.as_uri(), str(config / "skills")],
+                   input=script, text=True, check=True, timeout=20)
+
+
+def test_skill_only_revision_preserves_runtime_image(packages):
+    source = {"repo": M.TEST_REPO, "ref": "skills-v1.7.5-r1", "commit": "1" * 40, "date": "2026-12-24"}
+    text = supplement.render(M, "diag", packages["diag"][0], source, "diag-v1.7.5-r1", None, None, None)
+    assert "gaussdb-agent-runtime:agent-v1.7.5-oc" in text
+    assert "/workspace/.opencode/plugins/gaussdb-skill.js" in text

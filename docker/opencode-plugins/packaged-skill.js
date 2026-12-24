@@ -1,6 +1,6 @@
 // OpenCode 1.18.27 的内置 skill 会为附属文件清单启动 rg。诊断只需要安装时写好的正文。
 import { readFile, realpath } from "node:fs/promises"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 async function loadSkill(name, ctx, source, base) {
@@ -32,10 +32,24 @@ async function loadSkill(name, ctx, source, base) {
   }
 }
 
-// 始终从镜像源目录读正文，返回给模型的相对路径以实际运行目录为准。
-const source = fileURLToPath(new URL("../config/opencode/skills/", import.meta.url))
-export const packagedSkill = {
-  description: "按 available_skills 中的名称加载已安装的 GaussDB 技能及其操作说明。",
-  args: {name: {type: "string", description: "技能名称，例如 gaussdb-login"}},
-  execute: ({name}, ctx) => loadSkill(name, ctx, source, process.env.GSDB_SKILLS_DIR || "/data/config/opencode/skills"),
+// 交付包以单文件插件安装。OpenCode 会逐个调用入口的导出，不能再导出工具对象。
+export const GaussDBSkill = async ({ gsdbImageRoot } = {}) => {
+  // 镜像只读源与脚本运行目录分离。独立包由部署方指定绝对路径，默认与 plugins/ 同级。
+  const installed = process.env.GSDB_SKILLS_DIR || (gsdbImageRoot
+    ? "/data/config/opencode/skills"
+    : fileURLToPath(new URL("../skills/", import.meta.url)))
+  if (!isAbsolute(installed)) throw new Error("GSDB_SKILLS_DIR 必须是技能目录的绝对路径。")
+  const skill = {
+    description: "按 available_skills 中的名称加载已安装的 GaussDB 技能及其操作说明。",
+    args: {name: {type: "string", description: "技能名称，例如 gaussdb-login"}},
+    execute: ({name}, ctx) => loadSkill(name, ctx, gsdbImageRoot || installed, installed),
+  }
+  return {
+    tool: {skill},
+    // 镜像由 podctl 管理权限。独立环境关闭另外两个会启动 rg 的内置工具。
+    config: async config => {
+      const rules = typeof config.permission === "string" ? {"*": config.permission} : config.permission
+      config.permission = {...rules, grep: "deny", glob: "deny"}
+    },
+  }
 }

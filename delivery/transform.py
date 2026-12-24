@@ -149,7 +149,11 @@ def build(repo: pathlib.Path, ref: str, package: str, work: pathlib.Path, prev: 
     if rep.errors:
         raise Stop("自检没通过(%d 项):\n  " % len(rep.errors) + "\n  ".join(rep.errors[:40]))
     m = re.fullmatch(r"agent-(v[\d.]+)", ref)
-    version = "%s-%s" % (package, m.group(1) if m else commit[:10])
+    # 技能包单独修订不移动已发布标签，镜像及 common/VERSION 仍对应原版本。
+    revision = re.fullmatch(r"skills-(v\d+\.\d+\.\d+)-r([1-9]\d*)", ref)
+    if revision and (out / "common/VERSION").read_text().strip() != "agent-" + revision[1]:
+        raise Stop("技能包修订标签与 common/VERSION 不符")
+    version = "%s-%s" % (package, revision[1] + "-r" + revision[2] if revision else m[1] if m else commit[:10])
     source = {"repo": manifest.TEST_REPO, "ref": ref, "commit": commit, "date": date}
     paths = source_paths(pairs, src)
     wl = whitelist_diff(repo, base, commit, checks, manifest.WHITELIST_DIR) if manifest.PACKAGES[package]["whitelist"] else None

@@ -40,8 +40,11 @@ WHITELIST_DIR = "docs/delivery"   # 给中间件团队的白名单 DML(全量 + 
 ROOTSPEC_SCRIPT = ("docker/search_docs.py", "rootspec/search_docs.py",
                    "根规范检索脚本,放到 `$GSDB_ROOTSPEC_HOME/` 下(见「根规范目录约定」)")
 
+SKILL_PLUGIN = ("docker/opencode-plugins/packaged-skill.js", "plugins/gaussdb-skill.js",
+                "独立环境的 OpenCode 技能加载插件，直接读取 SKILL.md，无需安装 rg")
+
 # 转化脚本从标签里取哪些路径(git archive);delivery/ 本身总是先取
-EXTRACT = ("agent", "delivery", WHITELIST_DIR, ROOTSPEC_SCRIPT[0])
+EXTRACT = ("agent", "delivery", WHITELIST_DIR, ROOTSPEC_SCRIPT[0], SKILL_PLUGIN[0])
 
 DIAG_SKILLS = (
     "gaussdb-changes", "gaussdb-config", "gaussdb-diagnose", "gaussdb-explain", "gaussdb-health", "gaussdb-kb",
@@ -64,7 +67,7 @@ PACKAGES = {
         "agents_desc": "诊断环境",
         "common": ("shared", "diag"),             # 带哪些归属的 common 文件(见 COMMON)
         "whitelist": True,
-        "extra": (ROOTSPEC_SCRIPT,),
+        "extra": (ROOTSPEC_SCRIPT, SKILL_PLUGIN),
     },
     "kbimport": {
         "title": "知识库导入技能包",
@@ -74,7 +77,7 @@ PACKAGES = {
         "agents_desc": "知识库导入环境,由测试仓库的 AGENTS-kb-import.md 改名",
         "common": ("shared", "kbimport"),
         "whitelist": False,                       # 导入不连库,不带白名单
-        "extra": (ROOTSPEC_SCRIPT,),
+        "extra": (ROOTSPEC_SCRIPT, SKILL_PLUGIN),
     },
     "inspect": {
         "title": "巡检技能包",
@@ -84,7 +87,7 @@ PACKAGES = {
         "agents_desc": "巡检环境:只读、不反问,由测试仓库的 AGENTS-inspect.md 改名",
         "common": ("shared", "diag"),             # common 与诊断包完全相同,巡检编排 inspect/ 本来就是公共的
         "whitelist": True,
-        "extra": (),                              # 巡检的根提示词不检索根规范(只读取证 + 写报告),不带检索脚本
+        "extra": (SKILL_PLUGIN,),                 # 巡检的根提示词不检索根规范(只读取证 + 写报告),不带检索脚本
     },
 }
 
@@ -244,7 +247,7 @@ PY_DEPS = {k: (spec, use, _with_inspect(pkgs)) for k, (spec, use, pkgs) in PY_DE
 
 SYS_DEPS = {  # 程序 → (用途, 哪些包要)
     "opencode " + OPENCODE_VERSION: ("智能体运行环境(版本与镜像一致)", ("diag", "kbimport")),
-    "ripgrep (rg)": ("opencode 的文件检索", ("diag", "kbimport")),
+    "ripgrep (rg，可选)": ("仅其他原生文件搜索功能可能需要，随包插件加载技能不需要", ("diag", "kbimport")),
     "pdftotext / pdftoppm(poppler-utils)": ("PDF 抽文字、扫描件逐页渲染", ("kbimport",)),
     "7zz(7zip)": ("解 GaussDB 官方文档 CHM", ("kbimport",)),
     "gsql(可选)": ("只在直连模式(driver: gsql)用;走中间件不需要。可用 GDAA_GSQL 指定路径", ("diag",)),
@@ -327,7 +330,7 @@ ROOTSPEC = ("根提示词按「本行知识库 → 根规范 → 模型自带知
 
 # 交付包里允许出现的顶层条目(自检核对:多一个都不行)
 TOP_LEVEL = {
-    "diag": ("AGENTS.md", "common", "skills", "scripts", "whitelist", "rootspec", "补充说明.md", ".delivery.json"),
-    "kbimport": ("AGENTS.md", "common", "skills", "rootspec", "补充说明.md", ".delivery.json"),
-    "inspect": ("AGENTS.md", "common", "skills", "scripts", "whitelist", "补充说明.md", ".delivery.json"),
+    "diag": ("AGENTS.md", "common", "skills", "plugins", "scripts", "whitelist", "rootspec", "补充说明.md", ".delivery.json"),
+    "kbimport": ("AGENTS.md", "common", "skills", "plugins", "rootspec", "补充说明.md", ".delivery.json"),
+    "inspect": ("AGENTS.md", "common", "skills", "plugins", "scripts", "whitelist", "补充说明.md", ".delivery.json"),
 }
