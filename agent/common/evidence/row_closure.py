@@ -26,7 +26,9 @@ IDLE_NEXT = ("请应用负责人分别追查各组事务的请求和异常分支
              "区分客户端连接与全实例分母，分开核对库级与会话级 idle_in_transaction_session_timeout，0 是实测值，不能当成缺失。")
 _CONFLICT_NEXT = ("请 DBA 核对备库取消日志、同库故障前后的分项增量和主库维护时刻。"
                   "主库清理旧版本，备库回放相应日志时若查询仍需这些版本，会产生快照冲突。TRUNCATE 等排他锁操作对应锁冲突。"
-                  "若对应报表持续占用旧快照，优先缩短查询、拆分批次或错峰，评估跨批读取的一致性。调大 max_standby_streaming_delay 会增加备库延迟，开启 hot_standby_feedback 可能让主库积累旧版本。由 DBA 核对现值及容忍度，经审批后人工调整，复查取消次数、回放延迟和表膨胀。")
+                  "若对应报表持续占用旧快照，优先缩短查询、拆分批次或错峰，评估跨批读取的一致性。"
+                  "请 DBA 核对现值和业务容忍度。max_standby_streaming_delay 越长，回放等待可能越久，备库滞后风险越大。"
+                  "hot_standby_feedback 为 on 时，主库可能保留更多旧版本。复查取消次数、回放延迟和表膨胀。")
 
 
 def _activity(row, when):

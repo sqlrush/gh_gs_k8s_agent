@@ -44,9 +44,20 @@ def test_tracking_and_slot_actions_survive_degraded_action_gate():
     assert "从 top 变为 all" in facts[0].text and "SQL PATCH" in facts[0].next_step
     slot = EvidenceItem("E8", "record:gaussdb-vacuum", "", metric="catalog_xmin 与当前事务号的差值",
                         value=555, objects=("复制槽 backup_feed",))
-    selected = closing_facts.select_facts(replace(ledger, items=(slot,), query_text="回收"))
-    result = "".join(degraded.conclusion_lines(("库", "此刻"), [slot], selected=selected, family="action"))
+
+    def answer(sample):
+        selected = closing_facts.select_facts(replace(ledger, items=(sample,), query_text="回收"))
+        return "".join(degraded.conclusion_lines(("库", "此刻"), [sample], selected=selected, family="action"))
+
+    floor = "水位；复制槽 backup_feed 的 catalog_xmin（100）挡住回收下限，导致与当前事务号 655 相差 555 个，需复核。"
+    inactive = "处置[需人工执行]：这个槽不活跃"
+    for partial in ("", floor, inactive):
+        result = answer(replace(slot, summary=partial))
+        assert "backup_feed" in result and "必须保留" in result and "审批" in result
+        assert "pg_drop_replication_slot" not in result
+    result = answer(replace(slot, summary=floor + inactive))
     assert "backup_feed" in result and "pg_drop_replication_slot" in result and "审批" in result and "必须保留" in result
+    assert "仅凭快照不能判定已废弃" in result
 
 
 def test_confirmed_counter_does_not_claim_individual_cancellation():
