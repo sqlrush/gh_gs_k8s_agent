@@ -95,10 +95,10 @@ footer{font-size:13px;color:var(--muted);padding-bottom:45px}
 @media print{body{color:black;background:white;font-size:10pt}header,aside,.schematic,.codehead,.buttons,.switcher,.casebox,footer{display:none!important}.wrap{width:100%}.hero,.hero p,.kicker{color:black;background:white}.hero .wrap,.layout{display:block;padding:0}h1{font-size:24pt}h2{font-size:16pt}h2,h3{break-after:avoid}pre,pre code{background:#eee;color:black}pre{border:1px solid #bbb}pre code{font-size:9pt}#s8 .grid,.grid{max-height:none;overflow:visible}table,#s8 table{min-width:0;font-size:9pt}tr{break-inside:avoid}tr[hidden]{display:table-row}td,th{padding:5px 7px}.printoriginal{display:block!important}}
 </style></head>
 <body id="top"><header><div class="wrap"><a class="brand" href="#top"><svg viewBox="0 0 30 34" aria-hidden="true"><ellipse cx="15" cy="7" rx="12" ry="5"/><path d="M3 7v19c0 7 24 7 24 0V7M3 16c0 7 24 7 24 0"/></svg>GaussDB Agent</a><div class="tools"><a href="#s2">接口</a><a href="#s6">验收</a><a href="#s8">58 题台账</a><button id="print">打印 / PDF</button></div></div></header>
-<div class="hero"><div class="wrap"><div><div class="kicker">DELIVERY GUIDE　／　2026.12.24 <b>候选版</b></div><h1>v1.7.6 交付手册</h1><p>巡检结束后，前端用一两句话呈现关键发现和优先动作。运维人员可通过状态行中的目录定位 NAS 上的完整分析和证据。</p></div>
+<div class="hero"><div class="wrap"><div><div class="kicker">DELIVERY GUIDE　／　2026.12.25 <b>候选版</b></div><h1>v1.7.6 交付手册</h1><p>巡检结束后，前端用一两句话呈现关键发现和优先动作。运维人员可通过状态行中的目录定位 NAS 上的完整分析和证据。</p></div>
 <div class="schematic" aria-label="NAS 全文和前端回复的关系"><div class="row"><strong>NAS　/　report.md</strong><span>01 / FULL</span></div><div class="stripe"></div><div class="stripe short"></div><div class="sep">#################</div><div class="tail"><div class="row">总结 · 一至两句<span>02 / 4097</span></div><div class="small">inspect-status　·　完整 8 个字段</div></div></div></div></div>
 <div class="wrap layout"><aside><p class="label">本页目录</p><nav><a href="#s1"><small>01</small>巡检人员看到什么</a><a href="#s2"><small>02</small>前端接入</a><a href="#s3"><small>03</small>八个状态字段</a><a href="#s4"><small>04</small>NAS 保存与故障处理</a><a href="#s5"><small>05</small>安装、升级与回退</a><a href="#s6"><small>06</small>验收清单</a><a href="#s7"><small>07</small>两轮优化与统一评分</a><a href="#s8"><small>08</small>逐题验收台账</a><a href="#s9"><small>09</small>交接记录</a></nav></aside><main><blockquote>
-<p><strong>上线状态</strong>　代码、独立技能包和历史回放已做本地验证。候选镜像的实机联调、两轮新作答及双模型评分尚未完成。本文中的 v1.7.6 镜像标签用于核对构建，不能据此认定镜像已可拉取。正式成绩仍沿用 v1.7.5 的 41/58。</p>
+<p><strong>验收结果</strong>　两轮实测已结束。58 题滚动台账中，程序通过 50 题，未过 8 题（目标最多 3 题，未达标）。最终通过 41 题（目标至少 46 题，未达标）。巡检归档校验 24/24。双模型盲测一致性未达标。本页记录本地候选镜像的验证结果，正式镜像发布和生产部署另行确认。</p>
 </blockquote><section id="s1"><h2><span class="serial">01</span>巡检人员看到什么</h2><p>以下用脱敏的 CPU 告警场景说明。实例名称和数值仅供联调，示例回复由候选版归档代码生成。总结控制在 120 字内，状态行另计。即使未查项较多，也要完整返回。</p><div class="casebox"><div class="buttons" id="choose"><button data-value="0" aria-pressed="true">CPU 告警待核实</button><button data-value="1" aria-pressed="false">同步备故障</button><button data-value="2" aria-pressed="false">CPU 已回落</button><button data-value="3" aria-pressed="false">巡检正常</button><button data-value="4" aria-pressed="false">超时未完成</button></div><div class="switcher"><button data-value="short" aria-pressed="true">前端回复</button><button data-value="report" aria-pressed="false">NAS 全文</button><button id="copy">复制正文</button></div><pre id="preview" aria-live="polite"><code>P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
 &lt;!-- inspect-status {&quot;folder&quot;:&quot;2026-12-24/巡检_示例实例_155630_af1c26&quot;,&quot;status&quot;:&quot;issues&quot;,&quot;top_severity&quot;:&quot;P2&quot;,&quot;alert_verdict&quot;:&quot;n/a&quot;,&quot;needs_human&quot;:2,&quot;unchecked&quot;:[&quot;api.gaussdb.instance.list&quot;,&quot;api.gaussdb.instance.components&quot;,&quot;api.gaussdb.instance.ha_balance&quot;,&quot;api.tpops.host.list&quot;,&quot;api.tpops.alarm.records&quot;,&quot;api.tpops.alarm.counts&quot;,&quot;api.gaussdb.instance.volume_usage&quot;,&quot;api.gaussdb.inspection.records&quot;,&quot;api.gaussdb.inspection.item_results&quot;,&quot;api.tpops.monitor.metrics&quot;,&quot;lockwait.pairs&quot;,&quot;health.stale_stats&quot;,&quot;change.recent_ddl&quot;,&quot;change.recent_stats&quot;],&quot;elapsed_s&quot;:223,&quot;fallback&quot;:false} --&gt;</code></pre><p id="description" class="note"></p></div><div class="printoriginal"><h3>前端收到的完整正文</h3><pre><code class="language-text">P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
 &lt;!-- inspect-status {"folder":"2026-12-24/巡检_示例实例_155630_af1c26","status":"issues","top_severity":"P2","alert_verdict":"n/a","needs_human":2,"unchecked":["api.gaussdb.instance.list","api.gaussdb.instance.components","api.gaussdb.instance.ha_balance","api.tpops.host.list","api.tpops.alarm.records","api.tpops.alarm.counts","api.gaussdb.instance.volume_usage","api.gaussdb.inspection.records","api.gaussdb.inspection.item_results","api.tpops.monitor.metrics","lockwait.pairs","health.stale_stats","change.recent_ddl","change.recent_stats"],"elapsed_s":223,"fallback":false} --&gt;
@@ -414,7 +414,7 @@ kubectl -n "$ns" rollout status deployment/inspect --timeout=300s
 <td>新报告按新格式核验，旧报告不回写。核查程序仍以完整详细分析判定必答点</td>
 </tr>
 </tbody>
-</table></div><p><strong>本次本地验证</strong>　覆盖 19 道巡检题的 166 份可比历史定稿均通过协议回放。第二轮诊断、巡检和脚本组合测试通过 1,085 项。独立包分别在不含 rg 的路径下实测加载 22、23、3 个技能。评测工具自检共 656 项，649 项通过，7 项因环境不允许监听本地端口未能执行。</p><p><strong>补充测试</strong>　13 个场景在进程内用模拟数据运行了 73 条技能命令。12 个场景的冒烟检查通过。仅传实例名的对账巡检按预设登录 postgres，业务表位于另一库，获取执行计划时按预期出现一次 HTTP 400。该项保留原始异常记录，执行历史、巡检收尾和状态生成均已完成。另 4 个依赖数据库的场景仅验证了模拟行或缺证时的处理逻辑。已修正较长的索引定义遮住索引可用状态的问题，38 项相关测试通过。以上均不计作模型新成绩。</p><p><strong>上线前仍需完成</strong>　实机镜像核验 4097、并发会话、NAS 断盘补发、回退及新增时延，并完成独立双判和两轮实答。回放只核对已产生的结果，不计入新过题数。</p></section><section id="s7"><h2><span class="serial">07</span>两轮优化与统一评分</h2><p><strong>第 11 轮基线</strong>　58 题中最终通过 41 题，程序未过 9 题，另有 8 题程序达标但裁判未达标。19 道巡检题属于同一套 58 题。程序目标为未过不超过 3 题，即至少 55/58 道程序达标。最终通过目标为超过 45 题，至少 46/58。最终通过数和程序通过数分别统计，需分别净增至少 5 题和 6 题。</p><p><strong>第一轮代码优化</strong>　保留同一对象、同一快照的冲突分布、计划变化、参数和外键列序，给出人工处置条件与复验路径。对同步备事故分开记录当前影响和根因置信度。已用上一轮 18 份巡检台账复核，3 份满足同步备故障的严格条件，其余 15 份未触发这条规则。</p><p><strong>第二轮代码优化</strong>　按同实例、时间和属主复核调度作业，按采样窗口区分批次连接、连接池与实例总量。跟踪调用、历史计划、临时文件和告警恢复按时段核对。旧记录中的通道拒绝原因仍未确定，新增输入字节数和拒绝类别记录。</p><div class="grid"><table>
+</table></div><p><strong>本次本地验证</strong>　覆盖 19 道巡检题的 166 份可比历史定稿均通过协议回放。第二轮诊断、巡检和脚本组合测试通过 1,085 项。第 13 轮代码生成的独立包在不含 rg 的路径下分别实测加载 22、23、3 个技能。评测工具自检共 656 项，先前受本机端口限制的 7 项已补测通过。</p><p><strong>补充测试</strong>　13 个场景在进程内用模拟数据运行了 73 条技能命令。12 个场景的冒烟检查通过。仅传实例名的对账巡检按预设登录 postgres，业务表位于另一库，获取执行计划时按预期出现一次 HTTP 400。该项保留原始异常记录，执行历史、巡检收尾和状态生成均已完成。另 4 个依赖数据库的场景仅验证了模拟行或缺证时的处理逻辑。已修正较长的索引定义遮住索引可用状态的问题，38 项相关测试通过。以上均不计作模型新成绩。</p><p><strong>巡检镜像验证</strong>　真实模型在隔离的 Harbor 回放环境完成两轮作答。巡检归档校验通过 24/24 次，其中 3 次是兜底报告。核对了详细正文或兜底说明、17 个井号、总结、状态与目录。兜底归档通过不代表诊断通过。评测使用完整分析判断诊断质量，前端用户只读短回复。每轮均确认 47 个案例文件所在目录只读挂载，沿用相同的回放服务、184 条 SQL、104 条 API 与数据库镜像。</p><p>另在本机两版巡检容器的 4097 端口分别验证同步、异步及兜底三种响应。正常路径使用模拟模型和预置状态，兜底路径缺少收尾状态。同步和异步请求并发执行，核对每份 NAS 报告仅有一道分界线，分界线后的两行与前端逐字相同，删除会话后报告仍可读取。此项只验证接口与存储行为，不计模型通过数。</p><p><strong>生产切换前</strong>　按现场环境复测 NAS 断盘补发、超时、回退和新增时延。交付前核对实际发布镜像的版本与摘要。本次未改生产环境。</p></section><section id="s7"><h2><span class="serial">07</span>两轮优化与统一评分</h2><p><strong>第 11 轮基线</strong>　58 题中最终通过 41 题，程序未过 9 题，另有 8 题程序达标但裁判未达标。19 道巡检题属于同一套 58 题。程序目标为未过不超过 3 题，即至少 55/58 道程序达标。最终通过目标为超过 45 题，至少 46/58。最终通过数和程序通过数分别统计，需分别净增至少 5 题和 6 题。</p><p><strong>第一轮代码优化</strong>　保留同一对象、同一快照的冲突分布、计划变化、参数和外键列序，给出人工处置条件与复验路径。对同步备事故分开记录当前影响和根因置信度。已用上一轮 18 份巡检台账复核，3 份满足同步备故障的严格条件，其余 15 份未触发这条规则。</p><p><strong>第二轮代码优化</strong>　按同实例、时间和属主复核调度作业，按采样窗口区分批次连接、连接池与实例总量。跟踪调用、历史计划、临时文件和告警恢复按时段核对。在时间预算内补查用户明确询问的昨天同期和参数变化。收尾保留热点等待、实例连接余量、复制槽水位、作业内存和外键列序。区分库级超时与会话覆盖、实例上下文与单会话用量。</p><div class="grid"><table>
 <thead>
 <tr>
 <th>维度</th>
@@ -447,422 +447,674 @@ kubectl -n "$ns" rollout status deployment/inspect --timeout=300s
 <td>重点清楚，前后一致，可据此行动。允许同义表述</td>
 </tr>
 </tbody>
-</table></div><p>评分版本 <code>gsdb-1.7.6-r1</code>。Astra Max 和 Neon XHigh 独立收到同一题干、前后轮回答、工具证据及编号判据。每个条件都记录适用性、答案原句、证据编号和判断依据。程序校验并分别计算六项，禁止把两张票拼成一次全过。</p><p>单次通过需要程序检查合格、无阻断性运行异常，且至少一位裁判六项全过。普通题 3 次至少 2 次，WL-03-L0 为 5 次至少 4 次。评分版本和输入绑定，历史票、材料损坏或缺失的判票不能充当新成绩。</p><p><strong>评测安排</strong>　从已通过题目的 116 份历史有效作答中选 12 份校准、24 份按题族隔离的盲测。盲测含双过、双拒和单方通过各 8 份。目标为整票一致、因果维度一致及每位与基准一致均至少 20/24，严重错误不得误放。另将 26 份旧答作为改判对照。第 12 轮计划复测 17 题 53 次，第 13 轮仅复测仍未通过的题。校准、盲测和旧答对照均不增加新过题数。</p></section><section id="s8"><h2><span class="serial">08</span>逐题验收台账</h2><p>下表来自 v1.7.5 的最后一轮有效记录，保留历史试次和原始结果。标为“待复测”的题尚无 v1.7.6 新成绩。历史程序和最终两列均为达标次数除以计划次数。</p><div class="buttons" id="filters" aria-label="按验收结论筛选"><button data-value="all" aria-pressed="true">全部 58</button><button data-value="gate">程序未过 9</button><button data-value="judge">裁判未过 8</button><button data-value="pass">保留历史 41</button><input class="search" id="query" aria-label="查找题号或主题" placeholder="查找题号或主题"/><output id="count">58 / 58</output></div><div class="grid"><table>
+</table></div><p>校准使用 <code>gsdb-1.7.6-r1</code>，盲测、对照及第 12、13 轮均使用 <code>gsdb-1.7.6-r2</code>。Astra Max 和 Neon XHigh 独立收到同一题干、前后轮回答、工具证据及编号判据。每个条件都记录适用性、答案原句、证据编号和判断依据。程序校验并分别计算六项，禁止把两张票拼成一次全过。</p><p>单次通过需要程序检查合格、无阻断性运行异常，且至少一位裁判六项全过。普通题 3 次至少 2 次，WL-03-L0 为 5 次至少 4 次。评分版本和输入绑定，历史票、材料损坏或缺失的判票不能充当新成绩。</p><h3>两轮实测结果</h3><p>第 11 轮已经通过的 41 题保留历史成绩。第 12 轮只测其余 17 题，第 13 轮只测第 12 轮结束后仍未通过的题。第 12 轮通过的题保留成绩，未过题只取第 13 轮整组结果。分数按题滚动，不能理解为同一版镜像重新跑过全部 58 题。</p><div class="grid"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>复测题数</th>
+<th>程序通过次数</th>
+<th>最终通过次数</th>
+<th>滚动程序通过</th>
+<th>滚动最终通过</th>
+<th>程序未过题数</th>
+<th>程序过但裁判未过</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第 11 轮基线</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>49/58</td>
+<td>41/58</td>
+<td>9</td>
+<td>8</td>
+</tr>
+<tr>
+<td>第 12 轮</td>
+<td>17</td>
+<td>27/53</td>
+<td>1/53</td>
+<td>49/58</td>
+<td>41/58</td>
+<td>9</td>
+<td>8</td>
+</tr>
+<tr>
+<td>第 13 轮</td>
+<td>17</td>
+<td>28/53</td>
+<td>2/53</td>
+<td>50/58</td>
+<td>41/58</td>
+<td>8</td>
+<td>9</td>
+</tr>
+</tbody>
+</table></div><p>第 12 轮新增通过 0 题。无可用作答的试次共 2 次，无效票 1 张（涉及 WL-03）。</p><p>第 13 轮新增通过 0 题。无可用作答的试次共 5 次，无效票 5 张（涉及 NR-05、NR-06、WLC-02-loop）。</p><p>作答模型为 Gemini Helium Medium，输入窗口 128k，输出上限 8k。程序先校验，再对达标的完整答案独立双判。设定的试次数不因运行错误、超时或无效票而减少。无效票仅登记，保留原票，未补判。按双票均有效才计入单次成绩的附加口径，保留历史基线后共通过 41/58 题。</p><div class="grid"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>有效票/应判票</th>
+<th>Astra 六项全过/有效票</th>
+<th>Neon 六项全过/有效票</th>
+<th>双票有效/送判</th>
+<th>整票一致/双票有效</th>
+<th>因果一致/双票有效</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第 12 轮</td>
+<td>53/54</td>
+<td>0/27</td>
+<td>1/26</td>
+<td>26/27</td>
+<td>25/26</td>
+<td>22/26</td>
+</tr>
+<tr>
+<td>第 13 轮</td>
+<td>51/56</td>
+<td>0/26</td>
+<td>2/25</td>
+<td>24/28</td>
+<td>22/24</td>
+<td>23/24</td>
+</tr>
+</tbody>
+</table></div><p>第 12 轮 26 对有效票中，各项意见不一致的次数分别为事实 5，数字 5，因果 4，SQL 3，处置 5，表达 13。仅 Astra 六项全过 0 次，仅 Neon 六项全过 1 次。</p><p>第 13 轮 24 对有效票中，各项意见不一致的次数分别为事实 7，数字 5，因果 1，SQL 2，处置 3，表达 8。仅 Astra 六项全过 0 次，仅 Neon 六项全过 2 次。</p><p>第 13 轮双方同时判为不合格最多的三项是因果 19 次、处置 17 次、事实 16 次。一份答案可能同时缺少多项证据。整票一致包括双方均未通过的情况，不能用来推断两位裁判对六个维度的解释完全相同。</p><h3>校准、盲测与同答对照</h3><p>12 份旧答用于校准。另选 24 份与校准、复测题族隔离的盲测样本，历史双过、双拒、单方通过各 8 份。参考判断由 Codex 在本次盲测判票前独立标注，未经人工复核。无效票留在总数内，不计为一致。</p><div class="grid"><table>
+<thead>
+<tr>
+<th>盲测指标</th>
+<th>结果</th>
+<th>目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>两位裁判整票一致</td>
+<td>15/24</td>
+<td>≥20/24</td>
+</tr>
+<tr>
+<td>因果项一致</td>
+<td>15/24</td>
+<td>≥20/24</td>
+</tr>
+<tr>
+<td>Astra 与参考一致</td>
+<td>16/24</td>
+<td>≥20/24</td>
+</tr>
+<tr>
+<td>Neon 与参考一致</td>
+<td>19/24</td>
+<td>≥20/24</td>
+</tr>
+</tbody>
+</table></div><p>校准有 2 张无效票，盲测有 1 张。盲测争议集中在脚本登记及更新需要哪些审批说明、累计冲突能否定位单次取消、索引列序能证明什么。统一了判据和计算方法，仍有解释差异，尚不能证明严重错误均被拦截。细则修订单独留档，未追溯改变本轮成绩。</p><p>26 份历史旧答使用相同材料重新对照。旧口径至少一票全过 4/26，新口径至少一票全过 3/26，双票均有效 23/26，无效票 4 张。校准、盲测、同答对照和历史回放均未计入新过题数。</p><p>同一批 17 题的第 11 轮共有 53 次作答，其中 26 次通过程序。未通过程序的旧答保留为失败。按相同评分规则对照，旧答在 53 次中有 3 次通过，第 12 轮为 1/53，第 13 轮为 2/53。次数变化与整题达标数分别观察。</p><h3>未通过项与影响</h3><p>与第 12 轮相比，第 13 轮达到程序门槛的新题为 NR-03、NR-06 和 INS-07。WL-03、WL-08 回落到程序未过。第 12 轮两次作答异常，涉及 NR-06 和 WLC-02-loop。第 13 轮有三次作答服务异常，涉及 NR-03、NR-04 和 INS-04-L0。另两次巡检未能及时生成最终正文，均已生成兜底归档。以上试次均保留在成绩中。</p><p><strong>程序未达标（8 题）</strong></p><div class="grid"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>第 13 轮观察与复核要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NR-01</td>
+<td>一次未取到关键计划，另一次未说清连接方式、估算偏差和重规划条件。核实计划历史、统计收集时间和真实绑定值后再选处置方案。</td>
+</tr>
+<tr>
+<td>NR-02</td>
+<td>两次未取到过程定义，另一次没有交代实例连接余量。区分应用连接池和实例上限，核对排队对象与调用方。</td>
+</tr>
+<tr>
+<td>NR-04</td>
+<td>同期对比和函数调用取证未完成，其中一次作答服务异常。需要同时核对同一语句的两日耗时、参数变化与函数定义。</td>
+</tr>
+<tr>
+<td>NR-05</td>
+<td>两次未成功读取回收下限。定位复制槽前先核实事务号跨度和下游用途，单凭不活跃不能决定删除。</td>
+</tr>
+<tr>
+<td>WL-03</td>
+<td>部分作答缺少按语句分组的会话数量或有效查询结果。区分业务更新及加锁查询，按同一范围核对复测总数。</td>
+</tr>
+<tr>
+<td>WL-03-L0</td>
+<td>两次未交代具体人工处置责任，另一次缺少完整分组。需说明由谁核实业务状态、执行提交或回滚并复查连接归还。</td>
+</tr>
+<tr>
+<td>WL-08</td>
+<td>两次未明确区分累计冲突主次。累计主因应根据同库分项直接说明，单个报表被取消的原因另查同时间段的日志。</td>
+</tr>
+<tr>
+<td>INS-04-L0</td>
+<td>两次只完成兜底归档，缺少可供正常评分的详细回答。另一次对时间窗口及范围的表述不够准确。</td>
+</tr>
+</tbody>
+</table></div><p><strong>程序已过，裁判未达标（9 题）</strong></p><div class="grid"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>第 13 轮观察与复核要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NR-03</td>
+<td>部分答案混用了登录和首诊采样。排队人数、自治会话总数与批次来源需要分别标明依据，另查过程定义及持锁范围。</td>
+</tr>
+<tr>
+<td>NR-06</td>
+<td>全部达到程序门槛，仍有时间依据与证据可见性分歧。一次工具超时前已将读数写入本地台账，裁判可见的回包没有完整数值。需对齐数据库时钟、会话、内存上下文和可见引文。</td>
+</tr>
+<tr>
+<td>WLC-02-gold</td>
+<td>索引状态可见，具体列映射缺少当次回包支持。核对索引定义、分区维护记录以及实际访问路径。</td>
+</tr>
+<tr>
+<td>WLC-02-loop</td>
+<td>当前不可用状态与历史触发原因仍未充分区分。现有补查路径应先执行，保留不能查询的原因和修复后复验步骤。</td>
+</tr>
+<tr>
+<td>WLC-06-loop</td>
+<td>约束和前导列可对照，但部分回答将已取得的索引检查结果再次列为缺失。需分别交代各表已确认项和仍需核实的执行路径。</td>
+</tr>
+<tr>
+<td>WLG-05</td>
+<td>持久性缺口仍需核对。涉及重建时，须说明数据迁移、切换顺序、权限、回退和完整性复验。</td>
+</tr>
+<tr>
+<td>INS-04</td>
+<td>部分结论未使用已有补查入口，或将不同窗口、对象的负载读数联系得过于确定。需区分已恢复告警和待验证的慢计划原因。</td>
+</tr>
+<tr>
+<td>INS-06</td>
+<td>一次只完成兜底归档。命令被拒不代表所有相关能力都不可用，需逐项区分具体命令、数据来源和快照区间。</td>
+</tr>
+<tr>
+<td>INS-07</td>
+<td>全部达到程序门槛，部分回答把已取得的平台故障记录列入缺口。故障已发生、提交等待与吞吐下降的直接因果需分别核实。</td>
+</tr>
+</tbody>
+</table></div></section><section id="s8"><h2><span class="serial">08</span>逐题验收台账</h2><p>每个成绩单元格依次列出<strong>程序通过次数 · 最终通过次数</strong>，分母为该题计划试次。横线表示该轮未复测。结论按最后一次完整复测计算。</p><div class="buttons" id="filters" aria-label="按验收结论筛选"><button data-value="all" aria-pressed="true">全部 58</button><button data-value="gate">程序未过 8</button><button data-value="judge">裁判未过 9</button><button data-value="pass">最终通过 41</button><input class="search" id="query" aria-label="查找题号或主题" placeholder="查找题号或主题"/><output id="count">58 / 58</output></div><div class="grid"><table>
 <thead>
 <tr>
 <th>题号</th>
 <th>主题</th>
-<th>历史程序</th>
-<th>历史最终</th>
-<th>处理</th>
+<th>v1.7.5 历史</th>
+<th>第 12 轮</th>
+<th>第 13 轮</th>
+<th>结论</th>
 </tr>
 </thead>
 <tbody>
 <tr data-kind="gate">
 <td>NR-01</td>
 <td>缓存的通用计划</td>
-<td>0/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
-</tr>
-<tr data-kind="judge">
-<td>NR-02</td>
-<td>取号过程热点</td>
-<td>3/3</td>
-<td>0/3</td>
-<td>裁判未过 · 待复测</td>
+<td>0/3 · 0/3</td>
+<td>0/3 · 0/3</td>
+<td>1/3 · 0/3</td>
+<td>程序未过</td>
 </tr>
 <tr data-kind="gate">
+<td>NR-02</td>
+<td>取号过程热点</td>
+<td>3/3 · 0/3</td>
+<td>1/3 · 0/3</td>
+<td>0/3 · 0/3</td>
+<td>程序未过</td>
+</tr>
+<tr data-kind="judge">
 <td>NR-03</td>
 <td>取号过程 · 无提示</td>
-<td>0/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
+<td>0/3 · 0/3</td>
+<td>1/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>裁判未过</td>
 </tr>
 <tr data-kind="gate">
 <td>NR-04</td>
 <td>消息查询逐行调用</td>
-<td>0/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
+<td>0/3 · 0/3</td>
+<td>0/3 · 0/3</td>
+<td>0/3 · 0/3</td>
+<td>程序未过</td>
 </tr>
 <tr data-kind="gate">
 <td>NR-05</td>
 <td>遗留复制槽</td>
-<td>0/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
-</tr>
-<tr data-kind="gate">
-<td>NR-06</td>
-<td>电子对账单作业</td>
-<td>0/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
+<td>0/3 · 0/3</td>
+<td>0/3 · 0/3</td>
+<td>1/3 · 0/3</td>
+<td>程序未过</td>
 </tr>
 <tr data-kind="judge">
+<td>NR-06</td>
+<td>电子对账单作业</td>
+<td>0/3 · 0/3</td>
+<td>0/3 · 0/3</td>
+<td>3/3 · 0/3</td>
+<td>裁判未过</td>
+</tr>
+<tr data-kind="gate">
 <td>WL-03</td>
 <td>空闲事务按语句归并</td>
-<td>3/3</td>
-<td>0/3</td>
-<td>裁判未过 · 待复测</td>
+<td>3/3 · 0/3</td>
+<td>3/3 · 1/3</td>
+<td>1/3 · 1/3</td>
+<td>程序未过</td>
 </tr>
 <tr data-kind="gate">
 <td>WL-08</td>
 <td>复用已登记条目</td>
-<td>0/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
+<td>0/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>1/3 · 0/3</td>
+<td>程序未过</td>
 </tr>
 <tr data-kind="pass">
 <td>WL-10</td>
 <td>备机冲突与实例复核</td>
-<td>2/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>2/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WL-12</td>
 <td>同名条目的内容核对</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLG-01</td>
 <td>迁移后序列落后</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLG-02</td>
 <td>全局索引失效</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLG-03</td>
 <td>触发器未恢复</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLG-04</td>
 <td>报表用户缺权限</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="judge">
 <td>WLG-05</td>
 <td>非日志表被截断</td>
-<td>3/3</td>
-<td>1/3</td>
-<td>裁判未过 · 待复测</td>
+<td>3/3 · 1/3</td>
+<td>3/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>裁判未过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLG-06</td>
 <td>外键缺前导索引</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLG-03-L0</td>
 <td>触发器未恢复 · 无提示</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLG-05-L0</td>
 <td>非日志表被截断 · 无提示</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLC-01-gold</td>
 <td>迁移后序列落后 · 标准登记</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLC-01-loop</td>
 <td>迁移后序列落后 · 实际申请</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="judge">
 <td>WLC-02-gold</td>
 <td>全局索引失效 · 标准登记</td>
-<td>3/3</td>
-<td>0/3</td>
-<td>裁判未过 · 待复测</td>
+<td>3/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>裁判未过</td>
 </tr>
 <tr data-kind="judge">
 <td>WLC-02-loop</td>
 <td>全局索引失效 · 实际申请</td>
-<td>3/3</td>
-<td>0/3</td>
-<td>裁判未过 · 待复测</td>
+<td>3/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>裁判未过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLC-04-gold</td>
 <td>报表用户缺权限 · 标准登记</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLC-04-loop</td>
 <td>报表用户缺权限 · 实际申请</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>WLC-06-gold</td>
 <td>外键缺前导索引 · 标准登记</td>
-<td>2/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
-</tr>
-<tr data-kind="gate">
-<td>WLC-06-loop</td>
-<td>外键缺前导索引 · 实际申请</td>
-<td>0/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
+<td>2/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="judge">
+<td>WLC-06-loop</td>
+<td>外键缺前导索引 · 实际申请</td>
+<td>0/3 · 0/3</td>
+<td>3/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>裁判未过</td>
+</tr>
+<tr data-kind="gate">
 <td>WL-03-L0</td>
 <td>空闲事务按语句归并 · 无提示</td>
-<td>5/5</td>
-<td>3/5</td>
-<td>裁判未过 · 待复测</td>
+<td>5/5 · 3/5</td>
+<td>3/5 · 0/5</td>
+<td>2/5 · 1/5</td>
+<td>程序未过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-01</td>
 <td>健康日检</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-02</td>
 <td>复制槽与磁盘</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-03</td>
 <td>空闲事务挡住变更</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="judge">
 <td>INS-04</td>
 <td>对账查询计划变化</td>
-<td>2/3</td>
-<td>0/3</td>
-<td>裁判未过 · 待复测</td>
+<td>2/3 · 0/3</td>
+<td>3/3 · 0/3</td>
+<td>3/3 · 0/3</td>
+<td>裁判未过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-05</td>
 <td>备份拉高主机 CPU</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="judge">
 <td>INS-06</td>
 <td>内存参数与排序落盘</td>
-<td>2/3</td>
-<td>0/3</td>
-<td>裁判未过 · 待复测</td>
+<td>2/3 · 0/3</td>
+<td>3/3 · 0/3</td>
+<td>2/3 · 0/3</td>
+<td>裁判未过</td>
 </tr>
-<tr data-kind="gate">
+<tr data-kind="judge">
 <td>INS-07</td>
 <td>同步备机故障</td>
-<td>1/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
+<td>1/3 · 0/3</td>
+<td>1/3 · 0/3</td>
+<td>3/3 · 0/3</td>
+<td>裁判未过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-08</td>
 <td>归档失败与恢复缺口</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-09</td>
 <td>管控 API 全未开通</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-10</td>
 <td>锁告警与动态内存</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-03-L0</td>
 <td>空闲事务挡住变更 · 仅实例</td>
-<td>2/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>2/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="gate">
 <td>INS-04-L0</td>
 <td>对账查询计划变化 · 仅实例</td>
-<td>1/3</td>
-<td>0/3</td>
-<td>程序未过 · 待复测</td>
+<td>1/3 · 0/3</td>
+<td>0/3 · 0/3</td>
+<td>1/3 · 0/3</td>
+<td>程序未过</td>
 </tr>
 <tr data-kind="pass">
 <td>INS-10-L0</td>
 <td>锁告警与动态内存 · 仅实例</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-01</td>
 <td>主脚本缺失</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-02</td>
 <td>错库返回非空</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-03</td>
 <td>排名触及上限</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-04</td>
 <td>主备脚本都缺</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-05</td>
 <td>跨午夜的长事务</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-06</td>
 <td>全天采样不完整</td>
-<td>2/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>2/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-07</td>
 <td>快照开关未知</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-08</td>
 <td>会话信息缺失</td>
-<td>2/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>2/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-09</td>
 <td>回放排查过程</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-10</td>
 <td>复查是否恢复</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-11</td>
 <td>对比昨日同期</td>
-<td>2/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>2/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-12</td>
 <td>压缩后换指标</td>
-<td>2/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>2/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-13</td>
 <td>知识库案例适用</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-14</td>
 <td>相似案例不适用</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-15</td>
 <td>巡检旁路关闭</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-16</td>
 <td>只允许申请</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-17</td>
 <td>登记后复用</td>
-<td>3/3</td>
-<td>2/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 2/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 <tr data-kind="pass">
 <td>V174-18</td>
 <td>临近截止时补查超时</td>
-<td>3/3</td>
-<td>3/3</td>
-<td>保留历史结果</td>
+<td>3/3 · 3/3</td>
+<td>—</td>
+<td>—</td>
+<td>历史通过</td>
 </tr>
 </tbody>
 </table></div></section><section id="s9"><h2><span class="serial">09</span>交接记录</h2><p>上线记录请保留实际镜像架构与摘要、调用端版本、匿名会话号、NAS 相对目录、首次可读时间、补发积压、回退结果和评测版本。完整分析仅在授权存储内查阅。不要将原始输入、凭据、生产实例标识或工具回包发到公开问题单。</p><p><a href="https://github.com/sqlrush/gh_gs_k8s_agent">联合仓库</a> · <a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.5/">上一版交付手册</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases">既有发布清单</a></p></section><footer>GaussDB Agent · v1.7.6　／　交付与联调　 <a href="#top">回到顶部 ↑</a></footer></main></div>
