@@ -96,3 +96,20 @@ def test_memory_context_and_job_are_separate_and_exception_is_static():
     assert "n := 0" not in text
     assert "25.33 GB" not in conclusion(q, replace(context, value="60%"), job)
     assert "第 42 行" not in conclusion(q, job, replace(source, objects=("app.other",)))
+
+
+def test_idle_timeout_after_first_five_is_a_database_value_not_session_state():
+    from types import SimpleNamespace
+    from common.evidence.renderer import _render_inconclusive_brief
+    env = EvidenceItem("E8", "env.profile", "库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+                       category="configuration", metric="idle_in_transaction_session_timeout_seconds",
+                       value=0.0, objects=("idle_in_transaction_session_timeout",))
+    before = tuple(EvidenceItem("E"+str(n), "triage", "已检查", objects=("db",)) for n in range(1,7))
+    def write(item, query="会话挂着不动，怎么排查"):
+        ledger = EvidenceLedger("L","node","",items=before+(item,),query_text=query)
+        lines, _, _ = _render_inconclusive_brief(ledger, SimpleNamespace(inconclusive=None))
+        return "\n".join(lines), render_degraded_inconclusive(ledger)
+    for text in write(env):
+        assert "库级配置 idle_in_transaction_session_timeout = 0 秒" in text and "个别会话" in text
+    for text in (*write(replace(env, confirmed=False)), *write(env, "现在的 CPU 高吗")):
+        assert "idle_in_transaction_session_timeout" not in text

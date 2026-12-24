@@ -888,7 +888,11 @@ def _render_inconclusive_brief(ledger: EvidenceLedger, judgment: StructuredJudgm
                              ("下一步", inc.next_step)):
             if value:
                 lines.append(f"- {label}：{value}")
-    lines.extend(_format_evidence_detail(ledger.measured_confirmed_ids()[:5], ledger.by_id()))
+    shown = ledger.measured_confirmed_ids()[:5]
+    lines.extend(_format_evidence_detail(shown, ledger.by_id()))
+    for value in closing_facts.session_limits(ledger):
+        if value.id not in shown:
+            lines.append(f"- [{value.id}] {value.text}")
     instructions = [
         "### 写作要求",
         "- 用 **结论** 和 **下一步** 轻量小标题自然说清「现在还不能确定根因」，仅采用已核对的事实和已提交的取证方向；严禁猜列「可能是 A、可能是 B」候选原因，严禁输出 P0/P1 处置。",

@@ -171,6 +171,25 @@ def _fact(it: EvidenceItem, question: str):
     return Fact(it.id, it.source, it.objects, stamp, it.metric, label + text, follow)
 
 
+def session_limits(ledger: EvidenceLedger) -> Tuple[Fact, ...]:
+    """超时值可以为零，库级和本连接配置不能替代别的会话；字段与登录档案须一致。"""
+    if ledger.is_inspect or not re.search(r"空闲事务|事务(?:中|内)空闲|挂着|没提交|未提交|idle in transaction", ledger.query_text or "", re.I):
+        return ()
+    from ..env_profile.expectations import timeout_setting
+    result = []
+    for it in ledger.items:
+        if (not measured(it) or it.source != "env.profile" or it.category != "configuration"
+                or len(it.objects) != 1 or it.objects[0] not in ("idle_in_transaction_session_timeout", "session_timeout")
+                or it.metric != it.objects[0] + "_seconds" or type(it.value) not in (int, float)
+                or not _NUMBER.fullmatch(str(it.value))):
+            continue
+        text = timeout_setting(it.objects[0], it.value, connection=it.summary.startswith("当前连接配置 "))
+        if it.summary == text:
+            result.append(Fact(it.id, it.source, it.objects, it.ts, it.metric, text + "。",
+                               "请 DBA 单独核对目标应用会话的超时设置和事务归还路径。"))
+    return tuple(result)
+
+
 def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=1024) -> Tuple[Fact, ...]:
     """仅解析有对象约束的公开字段，不把任意 SQL、摘要或知识库原文转入缺证结论。"""
     rows = []
@@ -212,4 +231,5 @@ def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=102
         key = (row.metric, row.ts[:10] if row.metric == "avg_ms" else "")
         (rest if key in seen else first).append(row)
         seen.add(key)
-    return bounded(first + rest, byte_limit)[:4]
+    ordered = first + rest
+    return bounded(ordered[:2] + list(session_limits(ledger)) + ordered[2:], byte_limit)[:4]

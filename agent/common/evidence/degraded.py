@@ -482,7 +482,8 @@ def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited
         clue = strongest(measured, cited, candidates, lock, live, primary, query)
     if selected and not foreign:
         extra_rows = "".join(row.text for row in selected)
-        if clue and live and selected[0].metric in ("sessions", "session_count", "cnt") and idle_txn.leads(measured):
+        if clue and (selected[0].source == "env.profile" or (live and selected[0].metric in (
+                "sessions", "session_count", "cnt") and idle_txn.leads(measured))):
             extra_rows = clue.text + extra_rows
         clue = Clue(extra_rows, READING_DIRECTION, selected[0].next_step)
     gap, next_step = _gap_and_next(family, clue)
