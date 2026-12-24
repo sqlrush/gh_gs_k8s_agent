@@ -1,7 +1,7 @@
 """一次巡检 → 要落盘的内容。读 opencode 的会话与消息、巡检编排的工作目录,组出 Archive(不碰 NAS)。
 
 来源与取舍(设计 §2.3、§2.4):
-  report.md     最后一条助手回复的最终正文,原样(含末尾的状态注释)—— 与接口返回逐字相同;写文件不交给模型。
+  report.md     最后一条助手回复的最终正文,再附分界线、总结和状态注释，后两行与接口返回逐字相同;写文件不交给模型。
                 取法(reply_of):
                   · 先去掉 opencode 上下文压缩留下的消息(is_compaction):用户侧的 compaction 标记、助手侧的压缩摘要
                     (「## 目标 …」,summary 为真、mode / agent 为 compaction)。回复之后上下文超限也会压缩,
@@ -28,7 +28,8 @@ import pathlib
 import subprocess
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from common.inspect import naming
+from common.inspect import naming, status as schema
+from . import brief
 
 DEADLINE_DEFAULT_S = 300
 DEADLINE_MAX_S = 600
@@ -213,20 +214,38 @@ def _ledger_files(ledger: Optional[pathlib.Path]) -> int:
 
 def compose(*, session: Mapping[str, Any], messages: List[dict], body: str, workdir: pathlib.Path,
             finished_ms: int, image: str, model: str, fallback: bool) -> Archive:
-    """会话 + 正文 + 工作目录 → Archive。正文按原样进 report.md。"""
+    """会话 + 正文 + 工作目录 → Archive。保留详细正文，重新组装报告尾部。"""
     sid, created = str(session["id"]), int((session.get("time") or {}).get("created") or 0)
     trigger_bytes, trigger = trigger_of(first_user_text(messages), workdir)
     saved = _read_json(workdir / STATUS_FILE)
     details = _read_json(workdir / STATE_FILE)
     details = details if isinstance(details, dict) else {}
-    _rest, status = naming.split_status_comment(body)
-    status = status or (saved if isinstance(saved, dict) else {})
+    detail, comment = naming.split_status_comment(body)
+    # 中止时兜底命令的新结果优先，旧的正常状态不能覆盖本次失败。
+    status = comment if fallback or not (workdir / STATUS_FILE).exists() else saved
+    status = status if isinstance(status, dict) else {}
     instance = trigger.get("instance") or details.get("instance") or ""
     folder = status.get("folder")
     if not own_folder(folder, created, sid):
         folder = naming.folder_path(str(instance), str(session.get("title") or ""), created, sid)
     ledger = workdir / "ledger"
-    report_md = body.encode("utf-8")
+    try:
+        status = dict(status, folder=folder)
+        if fallback:
+            status["fallback"] = True
+        value = schema.InspectStatus.from_dict(status)
+        if (not detail.strip() or set(status) != set(schema.KEYS) or
+                not isinstance(status["unchecked"], list) or not isinstance(status["fallback"], bool) or
+                not all(isinstance(x, str) for x in status["unchecked"]) or
+                any(type(status[k]) is not int or status[k] < 0 for k in ("elapsed_s", "needs_human"))):
+            raise ValueError("无有效正文或状态")
+        status = value.to_dict()
+    except (ValueError, TypeError, OverflowError):
+        failure, status = naming.split_status_comment(minimal_fallback(
+            folder, "收尾状态缺失或格式错误", max(0, (finished_ms - created) // 1000)))
+        detail = (detail.rstrip() + "\n\n" + failure).lstrip()
+        fallback = True
+    report_md = brief.render(detail, status, details).encode("utf-8")
     files = {"report.md": naming.file_digest(report_md), "trigger.json": naming.file_digest(trigger_bytes),
              "ledger/": _ledger_files(ledger)}
     report = naming.build_report(folder=folder, session_id=sid, session_title=str(session.get("title") or ""),

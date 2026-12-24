@@ -46,9 +46,9 @@ def test_status_file_equals_trailing_comment(tmp_path):
     assert parsed == json.loads((tmp_path / workdir.STATUS_FILE).read_text(encoding="utf-8"))
 
 
-def test_unchecked_is_deduplicated_and_bounded():
+def test_unchecked_is_deduplicated_and_complete():
     value = _status(unchecked=("a", "a", "", *("x%d" % i for i in range(60))))
-    assert value.unchecked[0] == "a" and len(value.unchecked) == st.MAX_UNCHECKED
+    assert value.unchecked[0] == "a" and len(value.unchecked) == 61
 
 
 def _session(sid="ses_unit_abcdef"):

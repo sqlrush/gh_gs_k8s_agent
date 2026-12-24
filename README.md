@@ -5,6 +5,12 @@ GaussDB 数据库智能体的**后端**：把 opencode 与 GaussDB / openGauss �
 
 本仓库是**联合项目**：我方负责后端，前端方负责前端，双方（含各自的编码智能体）在同一个仓库里协作。
 
+## v1.7.6 候选版 · 2026-12-24
+
+[交付手册与接口示例](docs/delivery/v1.7.6-交付手册.md)
+
+巡检结果在 NAS 保留完整分析，前端通过 4097 读取一至两句总结和完整状态行。沿用 v1.7.5-r1 的无 rg 技能加载插件。升级前请核对归档积压、镜像清单和调用方兼容性。候选版已完成本地回放，镜像和新增两轮实测尚待验收。已发布镜像及成绩见下方 v1.7.5。
+
 ## v1.7.5 · 2026-12-23
 
 [交付手册和 58 题实测分析](https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.5/)　·　[下载镜像包](https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.5)　·　[升级和回退](docs/delivery/v1.7.5-安装与环境变量说明.md)　·　[改动清单](docs/delivery/v1.7.4-v1.7.5-代码差异.md)

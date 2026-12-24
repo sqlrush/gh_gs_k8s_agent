@@ -190,7 +190,7 @@ COMMON = {
         # 判断点了名、或同一对象同一时刻已在所引读数里的实测不进「正文禁提」(v1.7.3 rc8)
         "evidence/excluded_named.py",
         # 「还不能确定根因」的兜底正文写成人话:最强的线索、方向与具体的下一步(v1.7.3,从 renderer 拆出)
-        "evidence/degraded.py", "evidence/closing_facts.py", "evidence/row_closure.py", "evidence/catalog_focus.py",
+        "evidence/degraded.py", "evidence/closing_facts.py", "evidence/login_context.py", "evidence/row_closure.py", "evidence/catalog_focus.py",
         # 已知缺陷归因的证据门与写法:登记且命中、版本在受影响范围、鉴别条件逐条有实测才放「确认是已知缺陷」(v1.7.3)
         "evidence/defect_claim.py", "evidence/defect_writing.py",
         # 高频短事务排队与自治事务的首诊判读、定时作业会话的两步止血、绑定参数的通用计划提示、

@@ -91,7 +91,7 @@ def finished(rig, trigger=TRIGGER, title="告警 7741", status=None, body="# 巡
     fake.add_user(sid, trigger)
     instance = (json.loads(trigger) if trigger.startswith("{") else {}).get("instance", "")
     st = dict({"folder": naming.folder_path(instance, title, info["time"]["created"], sid), "status": "issues",
-               "top_severity": "P2", "alert_verdict": "", "needs_human": 0, "unchecked": [], "elapsed_s": 41,
+               "top_severity": "P2", "alert_verdict": "n/a", "needs_human": 0, "unchecked": [], "elapsed_s": 41,
                "fallback": False}, **(status or {}))
     text = body + "\n\n" + naming.render_status_comment(st)
     fake.add_reply(sid, text)
@@ -119,7 +119,15 @@ def load_report(root, folder):
 
 # ---------------------------------------------------------------- 正常结束
 
-def test_finished_session_is_published_verbatim(rig):
+def check_report(path, original):
+    body, status = naming.split_status_comment(original)
+    detail, summary, comment = path.read_text().rsplit("\n", 2)
+    assert detail == body + "\n\n" + "#" * 17
+    assert summary.endswith("。") and len(summary) <= 120
+    assert comment == naming.render_status_comment(status)
+
+
+def test_finished_session_publishes_detail_and_short_result(rig):
     info, text = finished(rig)
     sid, work = info["id"], rig["s"].work / info["id"]
     (work / "ledger" / "sql").mkdir(parents=True)
@@ -136,11 +144,11 @@ def test_finished_session_is_published_verbatim(rig):
     assert folders(nas) == [res["folder"]]
     assert res["folder"] == naming.folder_path("db01", "告警 7741", info["time"]["created"], sid)
     out = nas / res["folder"]
-    assert (out / "report.md").read_bytes() == text.encode("utf-8")
+    check_report(out / "report.md", text)
     assert (out / "trigger.json").read_bytes() == TRIGGER.encode("utf-8")
     assert (out / "ledger" / "sql" / "q2.txt").read_text() == "select 1;\n"
     report = load_report(nas, res["folder"])
-    assert report["files"]["report.md"] == naming.file_digest(text.encode("utf-8"))
+    assert report["files"]["report.md"] == naming.file_digest((out / "report.md").read_bytes())
     assert report["files"]["ledger/"] == 2
     assert (report["status"], report["top_severity"], report["fallback"]) == ("issues", "P2", False)
     assert (report["instance"], report["role"], report["db"], report["trigger"]) == (
@@ -298,7 +306,7 @@ def test_idle_event_archives_after_settle(rig):
     while time.time() < end and not folders(rig["s"].nas):
         time.sleep(0.05)
     (folder,) = folders(rig["s"].nas)
-    assert (rig["s"].nas / folder / "report.md").read_text(encoding="utf-8") == "# 巡检结论\n\n一切正常。"
+    assert (rig["s"].nas / folder / "report.md").read_text(encoding="utf-8").startswith("# 巡检结论\n\n一切正常。\n\n" + "#" * 17)
     assert load_report(rig["s"].nas, folder)["status"] == "healthy"     # 收尾过(有 status.json):照常落正文
 
 
@@ -409,6 +417,7 @@ def test_nas_failure_goes_pending_then_replays(rig):
     info, text = finished(rig)
     res = arc.archive(info["id"], "idle")
     assert res["ok"] and res["state"] == "pending"
+    assert arc.result(info["id"])[0] == 503
     assert arc.health()[1]["pending"] == 1 and "写 NAS 失败" in arc.health()[1]["last_error"]
     assert arc.archive(info["id"], "sweep")["state"] == "already"           # 已进待补发区,不会再写一份
     arc.flush()                                                              # NAS 还没好:原样留着
@@ -417,7 +426,8 @@ def test_nas_failure_goes_pending_then_replays(rig):
     s.nas.mkdir()
     arc.flush()
     assert folders(s.nas) == [res["folder"]] and publish.count_pending(s.pending) == 0
-    assert (s.nas / res["folder"] / "report.md").read_bytes() == text.encode("utf-8")
+    check_report(s.nas / res["folder"] / "report.md", text)
+    assert arc.result(info["id"])[0] == 200
     assert not list(s.pending.iterdir()) or list(s.pending.iterdir()) == [s.pending / publish.STAGING]
     code, health = arc.health()
     assert code == 200 and health["pending"] == 0
@@ -550,7 +560,7 @@ def test_compaction_after_the_reply_does_not_replace_report_md(rig):
                                "parts": [{"type": "text", "text": summary}]})
     res = rig["arc"].archive(sid, "idle")
     assert res["ok"] and not res["fallback"]
-    assert (rig["s"].nas / res["folder"] / "report.md").read_bytes() == text.encode("utf-8")
+    check_report(rig["s"].nas / res["folder"] / "report.md", text)
     assert assemble.reply_of(fake.messages[sid], False).text == text
     assert assemble.is_compaction(fake.messages[sid][-1]) and assemble.is_compaction(fake.messages[sid][-2])
     assert not assemble.is_compaction(fake.messages[sid][0])
@@ -593,7 +603,7 @@ def test_answer_then_compaction_is_archived_as_the_answer(rig):
                                                       summary=True, at=30)]
     res = rig["arc"].archive(sid, "idle")
     assert res["ok"] and not res["fallback"]
-    assert (rig["s"].nas / res["folder"] / "report.md").read_bytes() == text.encode("utf-8")
+    check_report(rig["s"].nas / res["folder"] / "report.md", text)
 
 
 def test_compaction_mid_run_then_the_continued_answer_is_archived(rig):
@@ -604,7 +614,7 @@ def test_compaction_mid_run_then_the_continued_answer_is_archived(rig):
     fake.add_user(sid, TRIGGER)
     comment = naming.render_status_comment({
         "folder": naming.folder_path("db01", "告警 7741", info["time"]["created"], sid), "status": "issues",
-        "top_severity": "P1", "alert_verdict": "", "needs_human": 0, "unchecked": [], "elapsed_s": 88, "fallback": False})
+        "top_severity": "P1", "alert_verdict": "n/a", "needs_human": 0, "unchecked": [], "elapsed_s": 88, "fallback": False})
     body = "# 巡检结论\n\n实例 db01 复制槽积压。\n\n" + comment
     fake.messages[sid] += [
         _a(sid, "msg_t1", "", tool=True, at=10),
@@ -616,7 +626,7 @@ def test_compaction_mid_run_then_the_continued_answer_is_archived(rig):
         _a(sid, "msg_f", body, at=60)]
     res = rig["arc"].archive(sid, "idle")
     assert res["ok"] and not res["fallback"]
-    assert (rig["s"].nas / res["folder"] / "report.md").read_bytes() == body.encode("utf-8")
+    check_report(rig["s"].nas / res["folder"] / "report.md", body)
 
 
 def test_a_short_reply_after_the_final_body_does_not_replace_it(rig):

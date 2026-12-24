@@ -146,6 +146,19 @@ print("DONE" if a and ((a[-1].get("time") or {}).get("completed") or a[-1].get("
   [ "$DONE" = DONE ] && break; sleep 2
 done
 out=$DONE; check "轮询消息:120 秒内最后一条回复结束(完成或报错)"      'has DONE'
+out=$(curl "${IC[@]}" "$IGW/session/$SID/message" | python3 -c 'import json, pathlib, sys
+(msg,) = json.load(sys.stdin)
+(part,) = msg["parts"]
+assert msg["info"]["role"] == "assistant" and part["type"] == "text"
+(folder,) = pathlib.Path(sys.argv[1]).glob("*/巡检_*")
+body, suffix = (folder / "report.md").read_text().split("\n" + "#"*17 + "\n")
+assert body.strip() and suffix == part["text"]
+summary, comment = suffix.split("\n")
+prefix = "<!-- inspect-status "
+assert summary.endswith("。") and 0 < len(summary) <= 120 and comment.startswith(prefix)
+assert json.loads(comment[len(prefix):-4])["folder"] == str(folder.relative_to(sys.argv[1]))
+print("SHORT_OK")' "$NAS/inspect")
+check "4097 仅返回归档后缀" 'has SHORT_OK'
 out=$(curl "${IC[@]}" -X DELETE "$IGW/session/$SID")
 check "删会话:过滤层先落盘再删,返回 true"                         'has "true"'
 out=$(find "$NAS/inspect" -mindepth 2 -maxdepth 2 -type d -name '巡检_*')

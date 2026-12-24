@@ -106,6 +106,8 @@ def _next_steps(h: Head) -> list:
     ledger, session = shlex.quote(h.ledger_path), shlex.quote(h.handle)
     return [
         "", "### 下一步（按顺序做，全程不向现场提问）",
+        "   优先核实当下业务影响、平台告警和同一时段的库内读数。已有证据足够时提前提交，"
+        "剩余时间不足以补采和成文时直接收尾，保留待核项，不反复打印整份台账。",
         "1. 针对下面的候选原因和竞争假设做区分性取证，每次只取能把一个假设和其他假设分开的证据：",
         "   `%s record --ledger %s --session %s --why \"<为什么取这一项>\" -- <技能> <参数>`" % (py, ledger, session),
         "2. 取证后跑充分性检查，按它列出的缺口补采（最多两轮）：`%s check`" % py,

@@ -224,7 +224,7 @@ def test_messages_query_is_filtered(env):
     sid = env["fake"].add_session()["id"]
     status, body, _ = call(env, "GET", "/session/%s/message?limit=5&directory=/etc" % sid)
     assert status == 200 and body == []
-    assert env["fake"].paths("GET")[-1] == "/session/%s/message?limit=5" % sid
+    assert not any("/message" in path for path in env["fake"].paths("GET"))
 
 
 def test_non_inspector_sessions_look_absent(env):
@@ -253,7 +253,7 @@ def test_delete_refused_when_archive_fails(env):
     sid = env["fake"].add_session()["id"]
     env["arc"].ok = False
     status, body, _ = call(env, "DELETE", "/session/%s" % sid)
-    assert status == 503 and "NAS 不可写" in body["error"]
+    assert status == 503 and "归档" in body["error"]
     assert sid in env["fake"].sessions
     assert "DELETE" not in [m for m, _p, _b in env["fake"].calls]
 
@@ -262,7 +262,7 @@ def test_delete_refused_when_archiver_down(env):
     sid = env["fake"].add_session()["id"]
     env["gw"].archiver = inspectgw.ocapi.Client("http://127.0.0.1:1", timeout=2)
     status, body, _ = call(env, "DELETE", "/session/%s" % sid)
-    assert status == 503 and "不可达" in body["error"]
+    assert status == 503 and "归档" in body["error"]
     assert sid in env["fake"].sessions
 
 
@@ -295,11 +295,36 @@ def test_event_stream_forwards_only_inspection_events(env):
     fake.emit("session.idle", sessionID="ses_newbuild")
     fake.emit("lsp.updated")
     fake.emit("message.updated", info={"id": "msg_2", "sessionID": mine, "role": "assistant"})
-    fake.emit("server.heartbeat")
+    fake.emit("message.part.delta", sessionID=mine, delta="原始详情")
+    fake.emit("session.idle", sessionID=mine)
+    fake.emit("session.status", sessionID=mine, status={"type": "busy", "message": "原始详情"})
+    fake.emit("server.heartbeat", content="原始详情")
     got = [_read_event(resp), _read_event(resp)]
     conn.close()
-    assert [(e["type"], e["properties"].get("info", {}).get("sessionID")) for e in got] == [
-        ("message.updated", mine), ("server.heartbeat", None)]
+    assert got == [{"type": "session.status", "properties": {"sessionID": mine, "status": {"type": "busy"}}},
+                   {"type": "server.heartbeat", "properties": {}}]
+
+
+def test_sync_and_polling_share_one_published_reply(env):
+    fake = env["fake"]
+    sid = fake.add_session()["id"]
+    base = "/session/%s/" % sid
+    parts = {"parts": [{"type": "text", "text": "内部巡检输入"}]}
+    status = dict(folder="2026-12-24/巡检_demo_000000_abc123", status="healthy", top_severity="none",
+                  alert_verdict="n/a", needs_human=0, unchecked=[], elapsed_s=1, fallback=False)
+    text = inspectgw.brief.render("内部分析", status, {}).split("\n" + inspectgw.brief.RULE + "\n")[1]
+    env["arc"].result = (200, {"created": 1, "completed": 2, "text": text})
+    code, msg, _ = call(env, "POST", base + "message", parts)
+    assert code == 200 and len(msg["parts"]) == 1 and msg["parts"][0]["text"] == text
+    assert "内部" not in str(msg)
+    assert call(env, "POST", base + "prompt_async", parts)[0] == 204
+    assert fake.paths("POST").count(base + "prompt_async") == 1
+    assert call(env, "GET", base + "message")[1] == [msg]
+    for query in ("?limit=0", "?before=msg_1"):
+        assert call(env, "GET", base + "message" + query)[1] == []
+    env["arc"].result = (503, {"error": "内部错误"})
+    code, body, response = call(env, "GET", base + "message")
+    assert code == 503 and response.getheader("Retry-After") and "内部" not in str(body)
 
 
 def test_janitor_archives_then_deletes_old_inspections(env):

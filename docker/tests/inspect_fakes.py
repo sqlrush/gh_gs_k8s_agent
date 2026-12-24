@@ -212,6 +212,7 @@ class FakeArchiver:
 
     def __init__(self, ok: bool = True, log: Optional[list] = None):
         self.ok, self.calls, self.log = ok, [], log
+        self.result = (202, {})
         fake = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -219,6 +220,14 @@ class FakeArchiver:
 
             def log_message(self, *a):
                 pass
+
+            def do_GET(self):
+                code, body = fake.result
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")

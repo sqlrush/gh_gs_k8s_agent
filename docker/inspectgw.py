@@ -11,7 +11,7 @@ permission 覆盖权限(1.18.27 实测:带 {"permission":"bash","pattern":"*","a
            以及别的字段一律剥掉(文件、子任务、指定智能体这几种 part 直接拒:文件 part 能让 opencode 读本机文件);
            agent 一律强制为 inspector
   查询参数 只留取消息的 limit、before(directory 这类参数能把会话建到别的目录,不放)
-  会话     只认 inspector 的会话;事件流只转发 inspector 会话的事件(外加连接与心跳)
+  会话     只认 inspector 的会话;事件流只发送连接、心跳、忙碌和已归档的空闲通知
   鉴权     HTTP Basic,opencode:<OPENCODE_SERVER_PASSWORD>(口令从文件或环境变量读,不进日志)
   删除     DELETE 之前先让落盘守护进程把这个会话落盘(还在跑的先中止、落兜底),落好或已落过才放行
   清理     每小时清一次 N 天前(INSPECT_SESSION_RETAIN_DAYS,默认 7)的会话,同样先落盘再删
@@ -31,7 +31,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
-from inspectlib import ocapi
+from inspectlib import brief, ocapi
 
 DEFAULT_LISTEN = "0.0.0.0:4097"
 BODY_MAX = 1 << 20                      # 触发输入是一小段 JSON;1 MB 足够,更大的直接拒
@@ -138,6 +138,7 @@ class Gateway:
         self.archiver = ocapi.Client(s.archiver, timeout=ARCHIVE_TIMEOUT_S)
         self._agents: Dict[str, bool] = {}
         self._guard = threading.Lock()
+        self._submitted = set()
         self.inflight = threading.BoundedSemaphore(MAX_INFLIGHT)
 
     def remember(self, sid: str, inspector: bool) -> None:
@@ -155,6 +156,49 @@ class Gateway:
         verdict = ocapi.is_inspection(session)
         self.remember(sid, verdict)
         return verdict
+
+    def forget(self, sid: str) -> None:
+        with self._guard:
+            self._agents.pop(sid, None)
+            self._submitted.discard(sid)
+
+    def submit_once(self, sid: str, payload: dict) -> int:
+        # 每次巡检一个会话。并发重试只等结果，重启后还要核对上游已有的触发记录。
+        with self._guard:
+            if sid in self._submitted:
+                return 204
+            self._submitted.add(sid)
+        try:
+            if self.client.messages(sid):
+                return 204
+            code, _ = self.client.request("POST", UPSTREAM["prompt"].format(sid=sid), payload)
+        except ocapi.OpencodeError:
+            self.forget(sid)
+            raise
+        if code // 100 != 2:
+            self.forget(sid)
+            return code
+        return 204
+
+    def result(self, sid: str) -> Tuple[int, dict]:
+        try:
+            code, data = self.archiver.request("GET", "/result/" + sid, timeout=5)
+            if code == 202:
+                return 202, {}
+            if code == 200:
+                text = data["text"]
+                if not isinstance(text, str):
+                    return 503, {}
+                brief.checked(text)
+                stamp = {k: int(data[k]) for k in ("created", "completed")}
+                mid = "msg_" + sid[3:].lstrip("_")
+                return 200, {"info": {"id": mid, "sessionID": sid, "role": "assistant", "agent": ocapi.INSPECTOR,
+                                      "time": stamp, "finish": "stop"},
+                             "parts": [{"type": "text", "id": "prt_" + mid[4:], "messageID": mid,
+                                        "sessionID": sid, "text": text}]}
+        except (ocapi.OpencodeError, ValueError, TypeError, KeyError, OverflowError):
+            pass
+        return 503, {}
 
     def archive_first(self, sid: str, reason: str) -> Tuple[bool, str]:
         """删会话前让落盘守护进程落盘 → (可以删, 原因)。"""
@@ -180,6 +224,7 @@ class Gateway:
                 self.log("清理跳过 %s:%s" % (sid, why))
                 continue
             if self.client.delete(sid):
+                self.forget(sid)
                 removed += 1
         if removed:
             self.log("清理:删掉 %d 个 %g 天前的会话(都已落盘)" % (removed, self.s.retain_days))
@@ -217,6 +262,9 @@ def make_handler(gw: Gateway):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            if code == 503:
+                self.send_header("Retry-After", "5")
             if code == 401:
                 self.send_header("WWW-Authenticate", 'Basic realm="inspect"')
             self.end_headers()
@@ -276,38 +324,56 @@ def make_handler(gw: Gateway):
             if kind in ("create", "prompt", "prompt-sync"):
                 payload, stripped = (filter_create if kind == "create" else filter_prompt)(self._body())
                 note = "剥掉 %s" % "、".join(stripped) if stripped else ""
+            if kind in ("prompt", "prompt-sync"):
+                code = gw.submit_once(sid, payload)
+                if code != 204:
+                    self._error(code, "巡检请求未受理")
+                    return code, note
+                if kind == "prompt":
+                    self._reply(204, b"")
+                    return 204, note
+            if kind in ("messages", "prompt-sync"):
+                return self.reply_result(sid, kind == "prompt-sync", query), note
             if kind == "delete":
                 ok, why = gw.archive_first(sid, "delete")
                 if not ok:
-                    self._error(503, "落盘还没完成,暂不删除:%s" % why)
+                    self._error(503, "归档尚未完成，请稍后重试删除")
                     return 503, why
                 note = "落盘:%s" % why
             upstream = UPSTREAM[kind].format(sid=sid) + filter_query(kind, query)
-            return self.forward(upstream, payload, kind), note
+            code, data = gw.client.request(self.command, upstream, payload)
+            if code // 100 != 2:
+                self._error(code, "巡检请求未完成")
+                return code, note
+            if kind in ("create", "session"):
+                if not isinstance(data, dict) or not re.fullmatch(SID, str(data.get("id", ""))):
+                    self._error(502, "会话信息不可用")
+                    return 502, note
+                gw.remember(data["id"], True)
+                stamp = data.get("time") or {}
+                data = {"id": data["id"], "agent": ocapi.INSPECTOR,
+                        "time": {k: stamp[k] for k in ("created", "updated") if type(stamp.get(k)) is int}}
+            else:
+                if kind == "delete":
+                    gw.forget(sid)
+                data = data is True
+            self._reply(code, b"" if code == 204 else json.dumps(data).encode())
+            return code, note
 
-        def forward(self, upstream: str, payload: Any, kind: str) -> int:
-            timeout = SYNC_PROMPT_TIMEOUT_S if kind == "prompt-sync" else UPSTREAM_TIMEOUT_S
-            body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            conn = http.client.HTTPConnection(gw.client.host, gw.client.port, timeout=timeout)
-            try:
-                headers = {"Authorization": ocapi.basic_auth(gw.s.password), "Accept": "application/json"}
-                if body is not None:
-                    headers["Content-Type"] = "application/json"
-                conn.request(self.command, upstream, body=body, headers=headers)
-                resp = conn.getresponse()
-                data = resp.read()
-            except (OSError, http.client.HTTPException) as exc:
-                self._error(502, "巡检服务暂不可用:%s" % exc.__class__.__name__)
-                return 502
-            finally:
-                conn.close()
-            if kind == "create" and resp.status == 200:
-                try:
-                    gw.remember(str(json.loads(data)["id"]), True)
-                except (ValueError, KeyError, TypeError):
-                    pass
-            self._reply(resp.status, data, resp.getheader("Content-Type") or "application/json")
-            return resp.status
+        def reply_result(self, sid: str, sync: bool, query: str) -> int:
+            deadline = time.monotonic() + SYNC_PROMPT_TIMEOUT_S
+            code, msg = gw.result(sid)
+            while sync and code == 202 and time.monotonic() < deadline:
+                time.sleep(1)
+                code, msg = gw.result(sid)
+            if code == 503 or (sync and code != 200):
+                self._error(503, "归档尚不可用，请稍后使用原会话 GET 消息")
+                return 503
+            page = urllib.parse.parse_qs(filter_query("messages", query).lstrip("?"))
+            visible = code == 200 and "before" not in page and int(page.get("limit", ["1"])[0]) > 0
+            data = msg if sync else ([msg] if visible else [])
+            self._reply(200, json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            return 200
 
         def stream_events(self) -> int:
             conn = http.client.HTTPConnection(gw.client.host, gw.client.port, timeout=ocapi.EVENT_READ_TIMEOUT_S)
@@ -323,7 +389,7 @@ def make_handler(gw: Gateway):
                     self.send_header(k, v)
                 self.end_headers()
                 self.close_connection = True
-                relay_events(resp, self.wfile, gw.wants_event)
+                relay_events(resp, self.wfile, gw)
             except (OSError, http.client.HTTPException):
                 pass                          # 调用方断开或上游断开:各自重连即可,不算错误
             finally:
@@ -349,25 +415,37 @@ def make_handler(gw: Gateway):
     return H
 
 
-def relay_events(upstream, out, wants: Callable[[Mapping[str, Any]], bool]) -> None:
-    """逐个事件原样转发(不重新序列化),只放 wants() 认可的。上游结束即返回。"""
-    block = []
-    while True:
-        raw = upstream.readline()
-        if not raw:
-            return
-        block.append(raw)
-        if raw.strip():
+def relay_events(upstream, out, gw: Gateway) -> None:
+    """从白名单字段重新构造事件，原始 SSE 帧永远不对外。心跳时复查待归档会话。"""
+    pending = set()
+
+    def emit(kind, **props):
+        wire = json.dumps({"type": kind, "properties": props}, separators=(",", ":"))
+        out.write(("data: " + wire + "\n\n").encode())
+        out.flush()
+
+    for event in ocapi.iter_sse(upstream):
+        kind = event["type"]
+        sid = ocapi.event_session(event)
+        if kind in ALWAYS_EVENTS:
+            emit(kind)
+        elif kind == "session.deleted":
+            pending.discard(sid)
             continue
-        data = "".join(l.decode("utf-8", "replace")[5:].strip() for l in block if l.startswith(b"data:"))
-        chunk, block = b"".join(block), []
-        try:
-            event = json.loads(data) if data else None
-        except ValueError:
-            event = None
-        if isinstance(event, dict) and wants(event):
-            out.write(chunk)
-            out.flush()
+        elif kind in ("session.status", "session.idle") and re.fullmatch(SID, sid) and gw.wants_event(event):
+            status = (event.get("properties") or {}).get("status")
+            phase = status.get("type") if isinstance(status, dict) else None
+            if kind == "session.idle" or phase == "idle":
+                pending.add(sid)
+            elif phase == "busy":
+                pending.discard(sid)
+                emit("session.status", sessionID=sid, status={"type": "busy"})
+        else:
+            continue
+        for waiting in list(pending):
+            if gw.result(waiting)[0] == 200:
+                pending.remove(waiting)
+                emit("session.idle", sessionID=waiting)
 
 
 def main(env: Mapping[str, str] = os.environ) -> int:

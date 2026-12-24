@@ -277,7 +277,7 @@ def _foreign_keys(items, query):
     return Clue(text + "。".join(rows[::-1][:8]) + "。",
                 "删除父行时要检查子表引用，缺少有效的前导索引可能反复扫描子表，尚需用执行计划和耗时核实",
                 "请 DBA 逐表核对模式、约束列序、索引有效性和实际访问路径。仅对证实缺少覆盖且影响删除的子表，"
-                "评估写入开销、锁风险和回退方案，审批后由 DBA 在维护窗口人工执行补建，以外键列为前导，按相同批量复测计划和耗时。")
+                "评估写入开销、锁风险和回退方案，审批后由 DBA 在维护窗口人工执行补建索引，以外键列为前导，按相同批量复测计划和耗时。")
 
 
 def _site_clue(measured, query):
@@ -308,7 +308,7 @@ def _site_clue(measured, query):
             valid = "，indisvalid 为真" if re.fullmatch(r"(?:t|true|1)(?:（是）)?", fields.get("indisvalid", ""), re.I) else ""
             return Clue(f"本次查到 {name} 的索引 {idx} 不可用（{keys[0]} 为否{valid}）。",
                         "索引仍在目录里并不保证可用于查询，要核实变慢的语句原来是否依赖该索引",
-                        "请 DBA 核对索引范围、维护记录和前后执行计划。涉及分区维护时检查全局索引是否同步维护。若确认该索引不可用且影响查询，"
+                        "请 DBA 核对索引范围、维护记录和前后执行计划。涉及分区维护时与正常局部索引对照检查全局索引是否同步维护。没有历史 DDL 不能确定失效原因。若确认该索引不可用且影响查询，"
                         "评估锁等待、磁盘空间和回退方案，经审批后在维护窗口人工执行重建。"
                         "完成后复查可用标志、执行计划与同一查询耗时。")
     return None
@@ -428,17 +428,25 @@ def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited
         return ["**结论**", "", HEAD % setting + diagnostic, "", "**下一步**", "", step]
     if family == "precedent":
         family = "kb"
-    clue = _foreign_keys(comparisons, query) if live and measured and not family else None
+    clue = _foreign_keys(comparisons, query) if live and measured else None
+    foreign = clue
     if measured and not clue:
         clue = strongest(measured, cited, candidates, lock, live, primary, query)
-    if selected:
+    if selected and not foreign:
         extra_rows = "".join(row.text for row in selected)
         if clue and live and selected[0].metric in ("sessions", "session_count", "cnt") and idle_txn.leads(measured):
             extra_rows = clue.text + extra_rows
         clue = Clue(extra_rows, READING_DIRECTION, selected[0].next_step)
     gap, next_step = _gap_and_next(family, clue)
-    if family and selected and selected[0].source in ("sql:sqltune.exec_history", "triage.window_sql"):
-        next_step = selected[0].next_step + next_step
+    if family and (selected or foreign) and clue and clue.next_step != next_step:
+        next_step = clue.next_step + next_step
+    if not foreign and selected:
+        follow = list(dict.fromkeys(r.next_step for r in selected if r.next_step and r.next_step not in next_step))
+        next_step += "".join(follow[:1])
+    recovery = next((r for r in selected if r.metric == "confl_snapshot" and "绝大多数" in r.text), None)
+    if recovery and not foreign:
+        return ["**结论**", "", "累计分布已核实（%s，评估时段 %s）。" % setting + recovery.text +
+                "单次取消还需同一时段的日志或增量才能归因。", "", "**下一步**", "", next_step]
     extra = PLAN_CLUE % plan if plan else ""
     if not measured:
         body = NOTHING_MEASURED + "，" + gap + "。"

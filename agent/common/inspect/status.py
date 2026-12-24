@@ -24,7 +24,6 @@ PREFIX = naming.STATUS_OPEN
 SUFFIX = naming.STATUS_CLOSE
 _LINE_RE = re.compile(r"^<!-- inspect-status (\{.*\}) -->$")
 _ANY_RE = re.compile(r"^[ \t]*<!--\s*inspect-status\b.*?-->[ \t]*$", re.M)
-MAX_UNCHECKED = 40
 
 
 class StatusError(ValueError):
@@ -51,8 +50,7 @@ class InspectStatus:
             raise StatusError("alert_verdict 须为 %s 之一,收到 %r" % ("/".join(VERDICTS), self.alert_verdict))
         if self.status == "healthy" and self.top_severity in ("P0", "P1"):
             raise StatusError("healthy 不能带 P0/P1")
-        object.__setattr__(self, "unchecked", tuple(dict.fromkeys(str(u) for u in self.unchecked if str(u).strip()))
-                           [:MAX_UNCHECKED])
+        object.__setattr__(self, "unchecked", tuple(dict.fromkeys(str(u) for u in self.unchecked if str(u).strip())))
         object.__setattr__(self, "needs_human", max(0, int(self.needs_human)))
         object.__setattr__(self, "elapsed_s", max(0, int(self.elapsed_s)))
 

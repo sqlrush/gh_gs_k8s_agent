@@ -134,7 +134,12 @@ def key_items(ledger: EvidenceLedger, judgment, cited: Set[str]) -> List[Evidenc
     for it in ledger.items:
         if not _usable(it, cited):
             continue
-        if (_mechanism(it, objects, anchors)
+        tracking = (it.source.split(" ")[0] in ("record:gaussdb-changes", "record:gaussdb-config")
+                    and it.objects == ("instr_unique_sql_track_type",)
+                    and re.search("函数|逐行|过滤", playbook._root_text(ledger, judgment)))
+        if tracking:
+            out.insert(0, it)
+        elif (_mechanism(it, objects, anchors)
                 or set(phenomena.evidence_terms([it])) & root_terms & stepped
                 or index_peer(it, anchors) or _sibling(it, anchors, dists)):
             out.append(it)

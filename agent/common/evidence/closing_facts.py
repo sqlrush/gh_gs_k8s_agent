@@ -18,9 +18,9 @@ _SLOT = re.compile(r"复制槽 (" + _IDENT + ")", re.ASCII)
 _NAME = re.compile(_IDENT + r"(?:\." + _IDENT + r")?", re.ASCII)
 _NUMBER = re.compile(r"\d{1,30}(?:\.\d+)?", re.ASCII)
 _STAMP = re.compile(r"[\d:/+ .TZ-]{1,40}")
-_SLOT_CHECK = ("请 DBA 核对该槽的下游消费、活跃状态和连续采样的回收下界。若确认是已废弃的逻辑复制槽，"
-               "先由业务方核实订阅和重建代价，审批后才可由 DBA 人工执行移除。误删可能使下游需要重新初始化。"
-               "复查最老 xmin 是否前移、跨度是否下降和原操作是否恢复。")
+_SLOT_CHECK = ("请 DBA 核对该槽的下游消费、活跃状态和连续采样的回收下界。catalog_xmin 限制系统目录清理，不能与普通 xmin 混用。若确认是已废弃的逻辑复制槽，"
+               "先由业务方核实订阅和重建代价，仅在下游负责人确认停用并获审批后，才可由 DBA 人工调用 pg_drop_replication_slot 移除该槽。误删可能使下游需要重新初始化。"
+               "在用或下游不明的槽必须保留。复查系统目录冻结水位、最老 catalog_xmin、跨度和原操作是否恢复。")
 _FUNCTION_CHECK = ("请 DBA 对照过滤条件和实际计划核实函数是否逐行调用，并分开比较调用开销和语句跟踪开销。"
                    "只有当前调用采样时，无法据此确定整个时段的 CPU 贡献。")
 
@@ -78,7 +78,7 @@ def _plan_fact(it):
         text += "列统计提示通用计划可能低估倾斜值，仍需对照实际绑定值和运行态计划。"
     follow = ("先由调度负责人评估暂停新增并发和重试，避免延长超时使资源被占用更久。"
               "请 DBA 按同组绑定值核实运行态计划、缓存方式和统计收集时刻。若内层随外层逐行访问，"
-              "外层少估可能放大重复读取。在隔离环境对比通用和定制计划的实际耗时及读量，再评估审批修复。")
+              "外层少估可能放大重复读取。对照装载和统计更新时间，审批后评估更新统计信息或定向修正计划。在隔离环境对比通用和定制计划的实际耗时及读量，再评估审批修复。")
     return Fact(it.id, it.source, it.objects, it.ts, it.metric, text, follow)
 
 
@@ -94,6 +94,15 @@ def _fact(it: EvidenceItem, question: str):
     if reading:
         return Fact(it.id, it.source, it.objects, stamp, it.metric, *reading)
     source = it.source.split(" ", 1)[0]
+    if (source in ("record:gaussdb-changes", "record:gaussdb-config") and
+            it.objects[0] == "instr_unique_sql_track_type" and it.metric in ("新值", "现值") and
+            value in ("all", "top", "none") and _UDF.search(question)):
+        old = re.search(r"旧值=(all|top|none)(?=，|）)", it.summary) if it.metric == "新值" else None
+        change = f"从 {old[1]} 变为 {value}" if old else f"的{it.metric}为 {value}"
+        text = f"{label}instr_unique_sql_track_type {change}。"
+        follow = ("用同一语句、绑定值和并发度，分段比较跟踪变更前后单次耗时、执行次数及 CPU。"
+                  "区分过滤函数逐行调用与跟踪内部语句的额外开销，单凭先后关系不能确定贡献。请 DBA 先核实跟踪用途及 SQL PATCH 依赖，审批后再评估恢复原值并复测。")
+        return Fact(it.id, it.source, it.objects, stamp, it.metric, text, follow)
     if source == "sqltune.plan" and it.metric == "observed_plan" and re.search("超时|查询|计划|变慢|批量|跑批", question):
         return _plan_fact(it)
     if (source == "record:gaussdb-memanalyze" and it.category == "L3 会话" and it.metric == "已用"
@@ -136,4 +145,9 @@ def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=102
     wanted, refs = set(primary), set(cited)
     rows.sort(key=lambda row: (not wanted.intersection(row.objects), row.id not in refs,
                                row.metric == "call_sec", row.metric not in ("observed_plan", "catalog_xmin 与当前事务号的差值")))
-    return bounded(rows, byte_limit)[:4]
+    # 同一来源大量重复读数不能挤掉参数变化、计划或异类实测。
+    first, rest, seen = [], [], set()
+    for row in rows:
+        (rest if row.metric in seen else first).append(row)
+        seen.add(row.metric)
+    return bounded(first + rest, byte_limit)[:4]

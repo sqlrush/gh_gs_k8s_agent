@@ -2,12 +2,12 @@
 """巡检落盘守护进程 inspect-archiver(v1.7.0,设计 §2.4)。巡检 Pod 里由 entrypoint 经 `podctl serve-inspect-archiver` 拉起。
 
 写文件不交给模型:订阅本机 opencode 的事件流,巡检会话结束时取最后一条回复,连同触发输入、证据台账写进
-/nas/inspect/<日期>/<巡检_…>/(report.md 与接口返回逐字相同)。具体取舍见 inspectlib/assemble.py 与 publish.py。
+/nas/inspect/<日期>/<巡检_…>/(report.md 分界线后两行与接口返回逐字相同)。具体取舍见 inspectlib/assemble.py 与 publish.py。
 
   · 结束判定:收到 session.idle 后等几秒(收尾插件可能让智能体再写一轮),确认仍空闲、最后一条助手消息带 time.completed;
   · 看门狗:会话创建后超过 deadline_s + 30 秒(deadline_s 取触发输入,默认 300、最长 600)还没结束,就中止它、落兜底;
   · 补账:启动时与每 30 秒扫一遍「已结束但还没落盘」的巡检会话,逐个补写(事件流断过也不漏);
-  · 删前落盘:过滤层在调用方 DELETE 会话前调本机接口 POST /archive,这里落好(或进待补发区)才回 ok;
+  · 删前落盘:过滤层在调用方 DELETE 会话前调本机接口 POST /archive,这里NAS 发布完成才回 ok;
   · 每次触发有且只有一个文件夹:被拒、繁忙、失败也落;已落过的会话(本地记号或 NAS 上已有)不再写;
   · 写 NAS 失败重试 3 次,还不行先进本地待补发区,每 30 秒补发;GET /health 报积压数;
   · 停机(SIGTERM):还在跑的巡检先中止并落兜底,再退出。
@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import json
 import os
 import pathlib
@@ -35,7 +36,7 @@ for _p in (IMAGE_SKILLS, os.environ.get("GSDB_SKILLS_DIR", ""), str(pathlib.Path
         sys.path.insert(0, _p)
         break
 
-from inspectlib import assemble, nudge, ocapi, publish  # noqa: E402
+from inspectlib import assemble, brief, nudge, ocapi, publish  # noqa: E402
 
 GRACE_S = 30                 # 看门狗:deadline_s 之后再宽限 30 秒
 SETTLE_S = 5.0               # session.idle 之后等几秒再判结束
@@ -113,6 +114,35 @@ class Archiver:
             return self._marker(sid).read_text(encoding="utf-8").strip() or "?"
         except OSError:
             return None
+
+    def result(self, sid: str) -> Tuple[int, dict]:
+        """只读。轮询不强制收尾，pending 记号绝不代表 NAS 已发布。"""
+        if not SESSION_ID.fullmatch(sid):
+            return 404, {}
+        folder = self.done(sid)
+        if not folder:
+            return 202, {}
+        try:
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d/巡检_[^/]+", folder):
+                raise ValueError("目录异常")
+            root = self.s.nas / folder
+            report = json.loads((root / "report.json").read_bytes())
+            created, completed = [int(round(datetime.datetime.fromisoformat(
+                report[k]).timestamp() * 1000)) for k in ("started_at", "finished_at")]
+            if (report["session_id"] != sid or report["folder"] != folder
+                    or not assemble.own_folder(folder, created, sid)):
+                raise ValueError("归属不匹配")
+            raw = (root / "report.md").read_bytes()
+            if report["files"]["report.md"] != assemble.naming.file_digest(raw):
+                raise ValueError("报告摘要不匹配")
+            detail, text = raw.decode("utf-8").split("\n" + brief.RULE + "\n")
+            status = brief.checked(text, folder)
+            if not detail.strip() or any(status[k] != report[k] for k in
+                                         ("status", "top_severity", "alert_verdict", "fallback", "unchecked")):
+                raise ValueError("状态不匹配")
+            return 200, {"text": text, "created": created, "completed": completed}
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            return 503, {"error": "归档尚不可用"}
 
     def _mark(self, sid: str, folder: str) -> None:
         self.s.state.mkdir(parents=True, exist_ok=True)
@@ -225,7 +255,7 @@ class Archiver:
         self._mark(sid, archive.folder)
         self.archived += 1
         self.log("已落盘:%s → %s(%s;%s;%s)" % (sid, archive.folder, where, how, archive.report["status"]))
-        return {"ok": True, "state": where, "folder": archive.folder, "fallback": fallback}
+        return {"ok": True, "state": where, "folder": archive.folder, "fallback": archive.report["fallback"]}
 
     def _store(self, archive: assemble.Archive) -> str:
         if publish.exists(self.s.nas, archive.folder):
@@ -382,7 +412,10 @@ def make_server(arc: Archiver, host: str, port: int) -> ThreadingHTTPServer:
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path.split("?")[0] != "/health":
+            path = self.path.split("?")[0]
+            if path.startswith("/result/"):
+                return self._send(*arc.result(path[len("/result/"):]))
+            if path != "/health":
                 return self._send(404, {"error": "not found"})
             self._send(*arc.health())
 
@@ -394,7 +427,10 @@ def make_server(arc: Archiver, host: str, port: int) -> ThreadingHTTPServer:
             except ValueError:
                 return self._send(400, {"ok": False, "error": "请求体要是 JSON"})
             reason = req.get("reason") if req.get("reason") in ("delete", "janitor") else "delete"
-            res = arc.archive(str(req.get("session") or ""), reason, force=True)
+            sid = str(req.get("session") or "")
+            res = arc.archive(sid, reason, force=True)
+            if res.get("folder") and arc.result(sid)[0] != 200:
+                return self._send(503, {"ok": False, "error": "NAS 归档尚不可用"})
             self._send(200 if res.get("ok") else 503, res)
 
     srv = ThreadingHTTPServer((host, port), H)
