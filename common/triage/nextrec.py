@@ -109,6 +109,9 @@ def suggestions(query_text: str, eval_window: Mapping, available: Sequence[str])
     found = symptoms(query_text)
     win = window_of(eval_window)
     plan = _window_plan(found, win) if win else _now_plan(found)
+    if not win and CONN in found and re.search(r"挂着|积压|挂起|不动|没提交|未提交|事务中空闲|idle in transaction", query_text, re.I):
+        plan = tuple(Suggestion((HEALTH, "--include", "overview,conn,xact"), "区分空闲连接与未结束事务，按语句核对会话分组")
+                     if item.skill_argv == (HEALTH, "--include", "overview,conn") else item for item in plan)
     if not win and catalog_focus.topic(query_text or ""):
         return ((Suggestion(("gaussdb-changes", "--hours", "24"), "对齐最近一天的实例启动时间、对象创建和修改时间"),)
                 if "gaussdb-changes" in available else ())

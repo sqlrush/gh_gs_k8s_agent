@@ -13,7 +13,7 @@ import sys
 from typing import Any, Mapping, Optional, Tuple
 
 from ..evidence.wl_proposals import pending_ids
-from . import readings
+from . import readings, impact
 from . import attention, ending, health_grade, lock as lockmod, severity, status as st, workdir
 
 MAX_BASELINE_METRICS = 40
@@ -97,7 +97,11 @@ def decide(ledger: Any, pack: Any, state: Mapping[str, Any]) -> Decision:
     if pack is None or getattr(pack, "degraded", False) or judgment is None:
         reason = str(getattr(pack, "degrade_reason", "") or "没有通过证据门的结论")
         human = ("根因这次还定不下来（%s）" % reason,) + attention.from_state(None, state)
-        return Decision("issues", severity.P2, verdict, tuple(dict.fromkeys(human))[:attention.MAX_ITEMS],
+        observed = impact.current(ledger, verdict)
+        if observed:
+            human = (impact.FOLLOW, *human)
+        return Decision("issues", observed.level if observed else severity.P2, verdict,
+                        tuple(dict.fromkeys(human))[:attention.MAX_ITEMS], (observed,) if observed else (),
                         confidence="inconclusive")
     onset_found, persistent = bool(state.get("onset_found")), persistent_of(ledger, state)
     graded = severity.graded_items(judgment, ledger, verdict, onset_found,
@@ -174,6 +178,7 @@ def status_block(value: st.InspectStatus, human: Tuple[str, ...], graded: Tuple[
     lines = ["", "---", "巡检状态已由脚本按台账与结论判定（写作时不改级别、不增删问题项）：",
              "- 总体 %s，最高级别 %s，告警核实 %s，待人工确认 %d 项，没查成 %d 项" % (
                  value.status, value.top_severity, value.alert_verdict, value.needs_human, len(value.unchecked))]
+    lines += ["- 已确认当前影响（根因另判）：" + g.title for g in graded if g.level == severity.P0 and g.title.startswith("同步备不可用，")]
     lines += ["- " + line for line in health_grade.writing_lines(graded)]
     if value.unchecked:
         lines.append("未核实项与下方待人工确认合并说明，每项只写一次，缺数不能当正常：" + "；".join(value.unchecked))

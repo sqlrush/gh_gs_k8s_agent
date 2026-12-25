@@ -110,6 +110,11 @@ def run(work: pathlib.Path) -> Tuple[int, str]:
         value = closing.status_of(state, decision, fallback=True)
         gaps = _section("还没查完", ["- " + str(g) for g in state.get("unchecked") or ()])
         body = "\n\n".join(p for p in (_verdict_line(state), answer, gaps, _human_section(decision.human)) if p)
+    elif ledger is not None and closing.impact.current(ledger, state.get("alert_verdict")):
+        decision = closing.decide(ledger, None, state)
+        value = closing.status_of(state, decision, fallback=True)
+        body = "\n\n".join((_verdict_line(state), "已确认当前影响：" + decision.graded[0].title + "。",
+                            known_facts_body(ledger, state), _human_section(decision.human)))
     else:
         decision = closing.Decision("failed", "none", str(state.get("alert_verdict") or "n/a"),
                                     (TIMEOUT_HUMAN,))
