@@ -36,7 +36,8 @@ def _compare(table: str, schema: str, keys: Tuple[str, ...], rows: Sequence[Mapp
         if cols[:len(keys)] == keys:
             choices.append((0, f"{match[1]} 前导匹配"))
         elif set(keys).intersection(cols):
-            choices.append((1, f"{match[1]} 非前导或列序不全，首列 {cols[0]}"))
+            pos = f"，{keys[0]} 在第 {cols.index(keys[0]) + 1} 列" if len(keys) == 1 else ""
+            choices.append((1, f"{match[1]} 非前导或列序不全，首列 {cols[0]}{pos}"))
     if len(schemas) > 1:
         return "同名子表模式歧义，未能核对列序"
     if not choices:

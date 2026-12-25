@@ -59,7 +59,7 @@ def guidance(items: Iterable) -> Sequence[str]:
             if keys & {"index_usable", "indisusable"}:
                 gap = "" if "indisvalid" in keys else "未返回 indisvalid 时不能由可用标志推断有效性。"
                 result.append("- 同一对象逐项写出索引名、类型、有效与可用标志原值，保留正常索引作对照。有效和可用分开解释。"
-                              "有不可用标记可确认该状态。" + gap + "区分全局索引与局部索引。范围、唯一性各看独立返回列，不能从名字推断。删除分区未同步维护全局索引可能使其不可用，"
+                              "有不可用标记可确认该状态。" + gap + "区分全局索引与局部索引。范围和唯一性分别核实，独立属性列或同一对象的完整索引定义都可作证。CREATE UNIQUE INDEX 明示唯一性，不代表索引可用，不能从名字推断。删除分区未同步维护全局索引可能使其不可用，"
                               "查询可能退化为扫描。关联原始 DDL 和前后计划后再归因。重建前核对锁、空间和回退，审批后由 DBA 处理，复查状态、计划与单次耗时。")
             if {"child_table", "fk_column", "has_leading_index"} <= keys:
                 result.append("- 分子表核对外键和索引首列，列出命中与缺口。复合键另查完整列序，"
@@ -74,7 +74,7 @@ def guidance(items: Iterable) -> Sequence[str]:
                 result.append(seq)
             if item.metric.lower() == "sessions":
                 result.append("- 按语句归并时，每组用语句类别紧接数字和单位（个会话），保留完整的分组条件和占比。"
-                              "区分同一连接池内占用、数据库总连接与事务中空闲，按最早事务起点核实。")
+                              "区分同一连接池内占用、数据库总连接与事务中空闲，按最早事务起点核实。复测缺库名、账号或应用时单独列出，不能沿用前次归属。")
             if item.metric == "datconnlimit":
                 result.append("- 库级上限约束新建连接，已有连接可继续使用。只有同库、同时刻的实际连接数才可与该上限比较。"
                               "结合服务端原始报错与角色限制核实，不能用全实例连接数证明单库已满。")

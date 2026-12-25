@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timedelta
 from typing import Sequence, Tuple
 
 from ..evidence import skillrec
@@ -65,6 +66,31 @@ def choose(added: Sequence[EvidenceItem], items: Sequence[EvidenceItem],
     return _PROC, name
 
 
+def _comparison_reads(ledger, words, available):
+    """只对明确追问昨天同期的 CPU 问题取对照。日期从已执行的窗口平移，不解析自由文本参数。"""
+    question = ledger.query_text or ""
+    if (words[0] != nextrec.TOPSQL or nextrec.TOPSQL not in available
+            or not re.search(r"CPU|处理器", question, re.I)
+            or not re.search(r"(?:昨天|昨日)(?:的)?(?:同一时间|同期|同时段|同一时段)", question)):
+        return ()
+    fmt = "%Y-%m-%d %H:%M"
+    try:
+        start, end = [datetime.strptime(t, fmt) for t in words[2::2]]
+        if not timedelta() < end - start <= timedelta(days=1):
+            return ()
+        begin, finish = [(t - timedelta(days=1)).strftime(fmt) for t in (start, end)]
+    except (ValueError, OverflowError):
+        return ()
+    reads = []
+    if (nextrec.GUC_SKILL in available and
+            any(it.confirmed and it.kind == "measured" and it.source == "triage.changes"
+                and nextrec.GUC_COUNT_NAME + "未取数" in it.summary for it in ledger.items)
+            and not any(nextrec.record_source(it) == "record:" + nextrec.GUC_SKILL for it in ledger.items)):
+        reads.append((nextrec.GUC_SKILL,))
+    reads.append((nextrec.TOPSQL, "--from", begin, "--to", finish))
+    return reads
+
+
 def collect(argv, *, enabled: bool, ledger, budget_s: float, timeout_cap, enrich, **context) -> int:
     """记录子命令逐次走原校验和加锁写入，补查失败保留前一条已提交的读数。"""
     words = tuple(argv[1:] if argv[:1] and argv[0] == "--" else argv)
@@ -84,14 +110,15 @@ def collect(argv, *, enabled: bool, ledger, budget_s: float, timeout_cap, enrich
         batch[:] = added
         return enrich(current, added)
 
-    for step in range(3):
+    original, comparisons = words, []
+    for step in range(5):
         now = time.monotonic()
         left = min(budget_s, stop - now)
         cap = timeout_cap if timeout_cap is None else max(0.0, timeout_cap - (now - started))
         if step:
             if left < 20 or not words or (cap is not None and cap < 5):
                 break
-            print("按上一步实测补查 %s %s，沿用当前会话和取证截止时间。" % words)
+            print("按上一步实测补查 %s，沿用当前会话和取证截止时间。" % " ".join(words))
         batch.clear()
         code = skillrec.cli(words, ledger=ledger, budget_s=left, timeout_cap=cap,
                             enrich=watch, **context)
@@ -99,9 +126,14 @@ def collect(argv, *, enabled: bool, ledger, budget_s: float, timeout_cap, enrich
             return code
         if code:
             print("后续补查未完成，保留已取得的实测，不能把未返回的字段当成已核实。")
+        follow = ()
+        if not code and batch and (step == 0 or words[0] == _PLAN):
+            available = nextrec.available_skills()
+            follow = choose(batch, ledger.items, available)
+            if not step and follow[:1] == (_PLAN,):
+                comparisons = _comparison_reads(ledger, original, available)
+        if not follow and not comparisons:
             break
-        if not batch or step == 2 or words[0] == _PROC:
-            break
-        words = choose(batch, ledger.items, nextrec.available_skills())
+        words = follow or comparisons.pop(0)
         context["dims"] = []
     return 0

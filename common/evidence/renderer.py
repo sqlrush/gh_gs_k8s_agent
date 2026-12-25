@@ -32,7 +32,7 @@ from ..triage import obs_clock
 from ..kb import catalog as kbcatalog
 from ..kb import citestyle
 from . import action_writing, asked, audit_text, bool_columns, asked_readings, brief_prose, defect_claim, defect_writing, degraded, dim_names, excluded_named, idle_timeouts, inspect_writing, kb_policy, key_readings, param_rollback, playbook, public_gaps, readings, relayed_facts, wl_proposals
-from . import closing_facts
+from . import closing_facts, login_context
 from .corrections import _verbatim, change_coverage
 from .submission import Submission, prepare_submission
 from .gate import GateViolation, _condition_parts, _declared_conditions, _extract_kernel_version_str, _today_str
@@ -888,7 +888,11 @@ def _render_inconclusive_brief(ledger: EvidenceLedger, judgment: StructuredJudgm
                              ("下一步", inc.next_step)):
             if value:
                 lines.append(f"- {label}：{value}")
-    lines.extend(_format_evidence_detail(ledger.measured_confirmed_ids()[:5], ledger.by_id()))
+    shown = ledger.measured_confirmed_ids()[:5]
+    lines.extend(_format_evidence_detail(shown, ledger.by_id()))
+    for limit in closing_facts.session_limits(ledger):
+        if limit.id not in shown:
+            lines.append(f"- [{limit.id}] {limit.text}")
     instructions = [
         "### 写作要求",
         "- 用 **结论** 和 **下一步** 轻量小标题自然说清「现在还不能确定根因」，仅采用已核对的事实和已提交的取证方向；严禁猜列「可能是 A、可能是 B」候选原因，严禁输出 P0/P1 处置。",
@@ -1005,6 +1009,11 @@ def render_writing_views(
         selected = closing_facts.select_facts(ledger, cited=cited, primary=primary_objects(judgment))
         # 不扩大已校验的引用范围。把获准引用的关键数值紧靠写作任务放置。
         facts.extend(f"- [{r.id}] {r.text}" for r in selected if r.id in cited)
+        follow = dict.fromkeys(r.next_step for r in selected if r.id in cited and r.next_step)
+        instructions.extend("按已核实证据说明处置条件与复验：" + step for step in list(follow)[:2])
+    supplement = login_context.supplement(ledger, set(re.findall(r"\[(E\d+)\]", "\n".join(facts))))
+    if supplement:
+        facts.append("- " + supplement)
     facts.extend(relayed_facts.brief_lines(judgment.facts))
     edits = dict.fromkeys((*submitted.corrections, *(corrections or ())))
     audit = _audit_lines(inspect_writing.keep_excluded(ledger, excluded, judgment), edits)   # 素材列出的依据不进禁提
@@ -1025,7 +1034,12 @@ def render_writing_views(
         time_rows = timeline_facts(ledger, judgment, visible=visible)
         if time_rows:
             facts.extend(["", "### 时序核对（已核实读数，时间相邻不能证明因果）", *("- " + r.text for r in time_rows)])
-            instructions.append("按时序核对已取得的字段，勿写成缺失。只比较同对象同口径的窗口，分别说明告警、当前状态与未决问题。")
+            instructions.append("按时序核对已取得的字段，勿写成缺失。分开写告警起止、恢复时刻、曲线末值和下次作业复发条件。应用分钟均值与语句时段均值不能计算包含关系或占比。保留原读数精度，区分估算行数与实测行数。")
+            timeline = " ".join(r.text for r in time_rows)
+            if re.search(r"work_mem|落盘|临时文件", timeline):
+                instructions.append("按变更前、变更当小时和后续窗口分别核对单次耗时和溢出量。用快照起止时间标注均值，勿用结束小时标注起点。整窗均值不能代替分段均值。节点或库的溢出量不能归给单条语句。调整前评估并发内存及回退条件。")
+            if re.search(r"计划|统计信息", timeline):
+                instructions.append("按装载、统计收集、计划变化的先后复核估算与实际行数。区分已查实的时间与未核实的触发阈值。")
         facts[:], instructions[:] = brief_prose.naturalize(facts), brief_prose.rules(instructions)   # 字段写成句子
     if ledger_environment(ledger):
         instructions.append("第一句话带出素材首项的实例与环境，可和结论合写；全文只交代这一次，后文不再写「本次核对的是……」。")
@@ -1169,6 +1183,9 @@ def render_degraded_inconclusive(
         family=degraded.violation_family([v.rule for v in violations]), primary=primary, query=ledger.query_text,
         comparisons=ledger.items, selected=selected)
     sys.audit("gsdb.answer.facts", "ledger", ledger.items)
+    supplement = login_context.supplement(ledger)
+    if supplement:
+        lines.extend(["", supplement])
     sys.audit("gsdb.answer.facts", "degraded", tuple(r.id for r in selected))
     proposals = wl_proposals.fallback_lines(ledger)       # 本问题提交过白名单申请时带上编号与 SQL(v1.7.1)
     return "\n".join([*lines, *proposals]).rstrip() + "\n"

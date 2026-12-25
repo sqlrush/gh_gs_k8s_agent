@@ -280,9 +280,23 @@ def record_suggestions(pack: TriagePack) -> List[nextrec.Suggestion]:
 
 
 def first_read(pack: TriagePack) -> Tuple[str, ...]:
-    """程序只提前发起首诊已建议的同窗语句、内存或事务号回收读数。"""
+    """仅提前执行首诊已经选定的一项只读补查。"""
     if nextrec.XID_ERROR.search(pack.query_text or ""):
         return next((s.skill_argv for s in record_suggestions(pack) if s.skill == "gaussdb-vacuum"), ())
+    query = pack.query_text or ""
+    if re.search(r"查询|执行计划|跑批|超时|变慢|SQL", query, re.I) and not re.search(r"CPU|内存|memory|OOM", query, re.I):
+        plan = getattr(pack, "dispatch_plan", None)
+        branches = plan.branches if plan and plan.mode == "single" else ()
+        if len(branches) == 1:
+            branch = branches[0]
+            if (branch.id == "B_SQL" and branch.skill == "gaussdb-sqltune" and not branch.stdin
+                    and len(branch.args) == 3 and branch.args[0] == "--session"
+                    and re.fullmatch(r"[1-9][0-9]{0,19}", branch.args[-1])):
+                return branch.skill, branch.args[-1]
+    if re.search(r"挂着|积压|挂起|不动|没提交|未提交|事务中空闲|idle in transaction", query, re.I):
+        grouped = (nextrec.HEALTH, "--include", "overview,conn,xact")
+        if any(s.skill_argv == grouped for s in record_suggestions(pack)):
+            return grouped
     memory = re.search(r"内存|memory|OOM", pack.query_text or "", re.I)
     if not memory and not re.search(r"CPU|处理器|计算负载", pack.query_text or "", re.I):
         return ()

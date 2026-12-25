@@ -1,22 +1,22 @@
 {
   "format": 1,
   "package": "inspect",
-  "version": "inspect-v1.7.5-r1",
+  "version": "inspect-v1.7.6",
   "source": {
     "repo": "gh_agent_k8s",
-    "ref": "skills-v1.7.5-r1",
-    "commit": "3a97532095a3787bd15165c67834c949d589ecb6",
-    "date": "2026-12-24T17:03:09+08:00"
+    "ref": "agent-v1.7.6",
+    "commit": "f176b5ee0eab2b4961773f6c6b8fda7a9fcb0d23",
+    "date": "2026-12-25T17:16:51+08:00"
   },
   "base": {
-    "version": "inspect-v1.7.5",
+    "version": "inspect-v1.7.5-r1",
     "source": {
       "repo": "gh_agent_k8s",
-      "ref": "agent-v1.7.5",
-      "commit": "83a8b924c53ccce413d9f4f412677426a9702297",
-      "date": "2026-12-23T23:12:19+08:00"
+      "ref": "skills-v1.7.5-r1",
+      "commit": "3a97532095a3787bd15165c67834c949d589ecb6",
+      "date": "2026-12-24T17:03:09+08:00"
     }
   },
-  "files": 1016,
-  "digest": "794350b52710a72f9dabf0929ba69aee684131faf258479ab3566d4c943f2e35"
+  "files": 1026,
+  "digest": "1411bed0135962d08c2aed1ef0ad62591598712d51749289eba68893290e7291"
 }

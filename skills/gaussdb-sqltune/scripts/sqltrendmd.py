@@ -84,7 +84,7 @@ def trend_section(r: TrendReport) -> str:
     if not r.points:
         return out + "> 趋势%s\n\n" % (r.trend_note or "暂不可得。") + sqlinflight.trend_line(r.inflight)
     out += ("> 近 %d 天、按小时:相邻两个 WDR 快照相减得到的执行次数与平均耗时(实测)。"
-            "快照多久一个由 wdr_snapshot_interval 决定,更早的超出了快照保留期。\n\n" % TREND_DAYS)
+            "按结束快照所在的小时分组，小时标签不代表变慢起点。快照间隔由 wdr_snapshot_interval 决定,更早的超出了快照保留期。\n\n" % TREND_DAYS)
     last = _t(r.points[-1].hour)
     recent = [p for p in r.points if _t(p.hour) > last - _dt.timedelta(hours=24)]
     before = [p for p in r.points if _t(p.hour) <= last - _dt.timedelta(hours=24)]
@@ -114,8 +114,10 @@ def trend_section(r: TrendReport) -> str:
     if start:
         j = _t(start)
         near = [p for p in r.points if abs((_t(p.hour) - j).total_seconds()) <= _AROUND * 3600]
-        out += "\n%s前后:\n\n" % ("突然变慢" if _onset_label(r) == "突然变慢" else "持续变慢起点") + render.table(["小时", "执行次数", "平均耗时"],
-                                                 [[p.hour, str(p.calls), _ms(p.avg_ms)] for p in near])
+        out += "\n%s前后:\n\n" % ("突然变慢" if _onset_label(r) == "突然变慢" else "持续变慢起点")
+        out += render.table(["结束快照所在小时", "起始快照", "结束快照", "执行次数", "平均耗时"],
+                            [[p.hour, p.since or "未记录", p.until or "未记录", str(p.calls), _ms(p.avg_ms)]
+                             for p in near])
     return out + "\n"
 
 
