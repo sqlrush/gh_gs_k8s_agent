@@ -43,8 +43,25 @@ ROOTSPEC_SCRIPT = ("docker/search_docs.py", "rootspec/search_docs.py",
 SKILL_PLUGIN = ("docker/opencode-plugins/packaged-skill.js", "plugins/gaussdb-skill.js",
                 "独立环境的 OpenCode 技能加载插件，直接读取 SKILL.md，无需安装 rg")
 
+# 独立巡检包随标准镜像交付同一份归档和短消息实现。
+INSPECT_ARCHIVER = tuple(
+    ("docker/" + filename, "archiver/" + filename, purpose)
+    for filename, purpose in (
+        ("inspect_archiver.py", "巡检归档进程，负责收尾、落盘和补发"),
+        ("inspectgw.py", "巡检网关，4097 只对外返回已归档的总结与状态行"),
+        ("inspectlib/__init__.py", "巡检共享模块入口"),
+        ("inspectlib/assemble.py", "组装完整报告和元数据"),
+        ("inspectlib/brief.py", "生成总结、分界线并校验对外格式"),
+        ("inspectlib/nudge.py", "处理未完成的巡检"),
+        ("inspectlib/ocapi.py", "本机 OpenCode 会话接口"),
+        ("inspectlib/publish.py", "写入 NAS 与失败补发"),
+    )
+)
+
 # 转化脚本从标签里取哪些路径(git archive);delivery/ 本身总是先取
-EXTRACT = ("agent", "delivery", WHITELIST_DIR, ROOTSPEC_SCRIPT[0], SKILL_PLUGIN[0])
+EXTRACT = ("agent", "delivery", WHITELIST_DIR, ROOTSPEC_SCRIPT[0], SKILL_PLUGIN[0]) + tuple(
+    src for src, _, _ in INSPECT_ARCHIVER
+)
 
 DIAG_SKILLS = (
     "gaussdb-changes", "gaussdb-config", "gaussdb-diagnose", "gaussdb-explain", "gaussdb-health", "gaussdb-kb",
@@ -87,7 +104,7 @@ PACKAGES = {
         "agents_desc": "巡检环境:只读、不反问,由测试仓库的 AGENTS-inspect.md 改名",
         "common": ("shared", "diag"),             # common 与诊断包完全相同,巡检编排 inspect/ 本来就是公共的
         "whitelist": True,
-        "extra": (SKILL_PLUGIN,),                 # 巡检的根提示词不检索根规范(只读取证 + 写报告),不带检索脚本
+        "extra": (SKILL_PLUGIN,) + INSPECT_ARCHIVER,                 # 巡检的根提示词不检索根规范(只读取证 + 写报告),不带检索脚本
     },
 }
 
@@ -308,6 +325,9 @@ ENV = {
     "GSDB_WL_INSPECT": (("diag",), "否", "巡检独立授权 off 默认关闭、propose 仅申请、run 只读补查、full 补查和申请，均不导出申请"),
     "GSDB_WL_USER_ID": (("diag",), "否", "申请生成的登记语句里填的工号;不设时写占位 <工号>"),
     "GRMP_API_CONCURRENCY": (("diag",), "否", "管控 API 同时在途的调用数(默认 2;中间件转发管控接口限流时可调低)(v1.7.0)"),
+    "OPENCODE_PORT": (("inspect",), "否", "归档进程与网关连接本机 OpenCode 的端口，默认 4096，仅内部使用"),
+    "OPENCODE_SERVER_PASSWORD_FILE": (("inspect",), "推荐", "归档进程与网关优先从该文件读取认证口令。请挂载同一份服务端密钥，并确保 OpenCode 使用相同口令"),
+    "OPENCODE_SERVER_PASSWORD": (("inspect",), "按需", "未指定口令文件时使用。巡检服务必须配置认证，不得将口令写入镜像、前端和日志"),
     "GSDB_INSPECT_RECORD_LEDGER": (("diag",), "运行时注入", "巡检 record 转交子命令时提供本轮台账路径，无须手工设置"),
     "GSDB_RENDER_CALL": (("diag",), "运行时注入", "关联本次主诊工具调用与结论包。运行时为每次调用临时提供，普通命令行可省略"),
     "GSDB_RENDER_UNTIL_MS": (("diag",), "运行时注入", "本轮收尾时刻(毫秒时间戳):离它不够再修正一次时，结论包当场收口、不再退回。运行时为每次调用临时提供，普通命令行可省略"),
@@ -332,5 +352,5 @@ ROOTSPEC = ("根提示词按「本行知识库 → 根规范 → 模型自带知
 TOP_LEVEL = {
     "diag": ("AGENTS.md", "common", "skills", "plugins", "scripts", "whitelist", "rootspec", "补充说明.md", ".delivery.json"),
     "kbimport": ("AGENTS.md", "common", "skills", "plugins", "rootspec", "补充说明.md", ".delivery.json"),
-    "inspect": ("AGENTS.md", "common", "skills", "plugins", "scripts", "whitelist", "补充说明.md", ".delivery.json"),
+    "inspect": ("AGENTS.md", "archiver", "common", "skills", "plugins", "scripts", "whitelist", "补充说明.md", ".delivery.json"),
 }

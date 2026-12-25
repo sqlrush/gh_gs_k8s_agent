@@ -154,3 +154,14 @@ def test_system_deps_match_dockerfile():
     dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
     for pkg in ("ripgrep", "7zip", "poppler-utils"):
         assert re.search(r"apt-get install[^\n]*\b%s\b" % re.escape(pkg), dockerfile), pkg
+
+
+def test_inspect_delivery_contains_the_archiver_and_gateway():
+    scripts = {"inspect_archiver.py", "inspectgw.py"}
+    scripts.update(p.relative_to(ROOT / "docker").as_posix()
+                   for p in (ROOT / "docker" / "inspectlib").rglob("*.py"))
+    for package, spec in M.PACKAGES.items():
+        got = {(src, dst) for src, dst, _ in spec["extra"] if dst.startswith("archiver/")}
+        expected = {("docker/" + p, "archiver/" + p) for p in scripts} if package == "inspect" else set()
+        assert got == expected
+        assert ("archiver" in M.TOP_LEVEL[package]) == (package == "inspect")

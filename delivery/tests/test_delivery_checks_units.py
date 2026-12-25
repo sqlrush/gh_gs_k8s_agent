@@ -57,7 +57,7 @@ def test_whitelist_matches(packages):
 
 
 def test_inspect_package_is_diag_plus_the_inspect_entry(packages):
-    """巡检包 = 诊断包全部内容 + gaussdb-inspect,根提示词换成巡检的、不检索根规范(v1.7.0)。"""
+    """巡检包 = 诊断包全部内容 + gaussdb-inspect + 对应版本的归档与网关，根提示词换成巡检的、不检索根规范。"""
     diag, diag_rels = packages["diag"]
     ins, ins_rels = packages["inspect"]
     assert not (diag / "skills" / "gaussdb-inspect").exists()
@@ -66,7 +66,9 @@ def test_inspect_package_is_diag_plus_the_inspect_entry(packages):
     only_diag = {r for r in diag_rels if r != "AGENTS.md" and not r.startswith("rootspec/")} - set(ins_rels)
     assert not only_diag, "诊断包有、巡检包没有的文件:%s" % sorted(only_diag)[:5]
     extra = {r for r in set(ins_rels) - set(diag_rels) if not r.startswith("skills/gaussdb-inspect/")}
-    assert not extra, "巡检包多出的不只是巡检入口:%s" % sorted(extra)[:5]
+    assert extra == {dst for _, dst, _ in M.INSPECT_ARCHIVER}
+    for src, dst, _ in M.INSPECT_ARCHIVER:
+        assert (ins / dst).read_bytes() == (ROOT / src).read_bytes()
     for root in (diag, ins):   # 巡检编排与管控 API 适配层是公共的,两个包都带
         assert (root / "common" / "inspect" / "facts.py").is_file() and (root / "common" / "mgmt" / "session.py").is_file()
 

@@ -49,6 +49,18 @@ def render(manifest, package: str, root: pathlib.Path, source: Dict[str, str], v
     L += ["- `%s`:%s。" % (dst, desc) for _, dst, desc in pkg.get("extra", ())]
     L += ["- `skills/`:%d 个技能:" % len(pkg["skills"]), ""]
     L += _table(("技能", "版本"), [(s, skill_version(root / "skills" / s / "SKILL.md")) for s in pkg["skills"]])
+    if package == "inspect":
+        L += ["",
+              "### 自建巡检镜像如何接入短回复",
+              "",
+              "**安装范围**　本版 `inspect` 包新增 `archiver/`，包含 8 个文件。使用标准 `gaussdb-agent-inspect` 镜像时已内置这些文件。自建镜像须同时更新同版技能、归档进程和网关。自建环境原有的 `archive_once.py` 不属于标准发布文件，升级前保留现场副本并核对其调用关系，避免两个写入程序重复归档。",
+              "",
+              "1. 按[标准镜像构建文件](https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/Dockerfile#L140-L167)保留巡检角色、只读权限和收尾插件。将 `archiver/` 内两个 Python 入口文件与完整的 `inspectlib/` 一并复制到 `/opt/agent/`。它们与 `skills/` 分开安装。`GSDB_SKILLS_DIR` 应指向可同时找到 `common/` 和 `gaussdb-inspect/` 等技能目录的安装位置。",
+              "2. 对照[标准启动脚本](https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/entrypoint.sh#L46-L90)启动 OpenCode、归档进程和网关。三个进程共享同一巡检工作目录、会话和服务端认证配置。将 `INSPECT_NAS` 指向可写的 NAS 挂载目录，默认 `/nas/inspect`。不要把密码写入镜像。OpenCode 的 4096 和归档接口的 4093 仅监听本机。业务后端通过受保护的 4097 网关接入。",
+              "3. 用新会话验收。完整 `report.md` 含单独一行 `#################`。其后的两行须与 4097 返回的 `parts[0].text` 逐字一致。第一行展示一至两句总结，第二行保留完整 `inspect-status`。只有技能文件更新或直接访问 4096 时，仍可能读到全文。归档暂不可用时在原会话重试，禁止回退到读取原始回复。",
+              "",
+              "[交付手册与接口示例](https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.6/)",
+              ]
     L += ["", "### 独立环境安装技能加载插件", "",
           "在专用 GaussDB OpenCode 服务上，从本包根目录执行以下命令。已使用同版技能目录时，只需增加这一个文件。"
           "插件目录与 skills 目录同级。保留已有配置、会话、知识库和白名单。", "",
