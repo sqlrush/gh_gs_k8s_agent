@@ -1,106 +1,692 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="GaussDB Agent v1.7.6 发布版交付手册，巡检摘要、NAS 全文、接口接入、升级回退与验收记录。">
-<title>GaussDB Agent · v1.7.6 交付手册</title><style>:root{--ink:#132e34;--muted:#526a6e;--paper:#f6f7f3;--pine:#075e50;--rule:#d7dfdb;--signal:#e1fb94;--alert:#8c5010;--mono:SFMono-Regular,Consolas,monospace}
-*{box-sizing:border-box}
-html{scroll-padding-top:80px;scroll-behavior:smooth}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.85 -apple-system,"PingFang SC","Microsoft Yahei",sans-serif;letter-spacing:.012em}
-a{color:var(--pine);text-underline-offset:.25em}
-button,input{font:inherit}
-button{cursor:pointer;font-size:14px;line-height:1.4;background:white;color:var(--ink);border:1px solid var(--rule);border-radius:8px;padding:9px 14px;transition:background .14s}
-button:hover,button:focus-visible{border-color:var(--pine)}
-button[aria-pressed=true]{background:var(--pine);color:white;border-color:var(--pine)}
-.wrap{width:min(1300px,92%);margin:auto}
-header{border-bottom:1px solid #375658;background:#102f32;position:sticky;top:0;z-index:20;color:white}
-header .wrap,.brand,.tools,.row{display:flex;align-items:center;gap:12px}
-header .wrap{height:62px;justify-content:space-between}
-.brand{font-size:17px;font-weight:650;letter-spacing:0;color:white;text-decoration:none}
-.brand svg{width:27px;height:33px;stroke:var(--signal);fill:none;stroke-width:1.7}
-.tools a,.tools button{font-size:13px;color:#eff8f5;text-decoration:none;padding:7px 12px}
-.tools button{background:none;border-color:#648081}
-.tools a:hover,.tools button:hover{color:var(--signal)}
-.hero{color:#f8fff8;background:#102f32;overflow:hidden}
-.hero .wrap{padding:46px 0 52px;display:grid;grid-template-columns:1.5fr 1fr;gap:50px;align-items:center}
-.kicker{font:600 12px/1.5 var(--mono);letter-spacing:.13em;color:var(--signal)}
-h1{margin:14px 0 12px;font-size:clamp(34px,4.1vw,56px);line-height:1.22;letter-spacing:-.025em;font-weight:650}
-.hero p{color:#c9ded9;max-width:640px;margin:0}
-.hero b{background:var(--signal);color:#1b4639;padding:4px 9px;border-radius:5px;letter-spacing:.03em;font-size:12px;display:inline-block;vertical-align:middle;margin-left:12px}
-.schematic{border:1px solid #3c5c5d;border-radius:13px;background:linear-gradient(135deg,#21494b,#143b40);padding:18px 22px;font-size:14px;overflow:hidden}
-.schematic span{color:#b0cbca;font:12px var(--mono);letter-spacing:.08em}
-.schematic strong{font:600 14px var(--mono);color:white}
-.schematic .sep{font:500 17px var(--mono);color:var(--signal);letter-spacing:.15em;white-space:nowrap}
-.schematic .row{justify-content:space-between}
-.schematic .small{font-size:13px;color:#d5e8e1}
-.stripe{height:6px;width:80%;border-radius:8px;margin:8px 0;background:#70908d}
-.schematic .short{width:57%}
-.schematic .tail{border-left:3px solid var(--signal);padding-left:12px;margin-top:8px}
-.layout{display:grid;grid-template-columns:214px minmax(0,1fr);gap:clamp(22px,4vw,70px);padding-top:36px}
-aside{position:sticky;top:90px;max-height:calc(100vh - 108px);align-self:start;overflow:auto;font-size:14px}
-aside .label{font:12px var(--mono);color:var(--muted);letter-spacing:.1em;text-transform:uppercase;margin:0 0 12px 13px}
-nav{display:flex;flex-direction:column;gap:4px}
-nav a{display:flex;align-items:center;gap:10px;padding:9px 12px;text-decoration:none;color:var(--muted);line-height:1.5;border-left:2px solid transparent;border-radius:0 6px 6px 0}
-nav a.active{background:#e0eee7;border-color:var(--pine);color:var(--pine);font-weight:650}
-nav a:hover{color:var(--pine);background:#ebefea}
-nav small,.serial{font:500 12px var(--mono);color:#618179;letter-spacing:.06em}
-main{min-width:0;max-width:995px;padding-bottom:65px}
-section{margin-bottom:36px;padding-bottom:26px;border-bottom:1px solid var(--rule)}
-h2{margin:0 0 16px;font-size:28px;line-height:1.45;font-weight:650;letter-spacing:-.01em}
-h3{font-size:19px;margin:28px 0 10px}
-.serial{font-size:15px;margin-right:12px}
-strong{font-weight:650}
-p{margin:9px 0 16px}
-li{margin-bottom:10px}
-ol{padding-left:1.5em}
-blockquote{margin:0 0 32px;background:#fff6df;color:#70400b;padding:16px 20px;border-left:3px solid #d19028;border-radius:0 10px 10px 0;font-size:14px}
-blockquote p{margin:0}
-code{font: .9em/1.65 var(--mono);padding:2px 4px;border-radius:4px;background:#e5ece7;overflow-wrap:anywhere}
-pre{position:relative;overflow:auto;color:#e4efec;border-radius:12px;background:#12363b;padding:22px}
-pre code{font-size:13px;background:none;display:block;padding:0;line-height:1.8;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}
-.codehead{display:flex;justify-content:space-between;align-items:center;background:#1e4347;padding:8px 15px;border-radius:12px 12px 0 0;margin-top:14px}
-.codehead span{font:12px var(--mono);letter-spacing:.09em;color:#bad4cf}
-.codehead button{font-size:12px;padding:5px 12px;color:#e4f0ec;background:transparent;border-color:#5d817c}
-.codehead+pre{margin-top:0;border-radius:0 0 12px 12px}
-.grid{border:1px solid var(--rule);border-radius:10px;overflow:auto;margin:17px 0 24px;background:#fff}
-table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;line-height:1.7;min-width:540px}
-th{background:#e4ede7;color:#204c43;font-weight:600;white-space:nowrap}
-th,td{vertical-align:top;padding:12px 16px}
-td{border-top:1px solid #e5ebe5}
-tr:hover{background:#f3f9f5}
-td:first-child{font-weight:550;min-width:130px}
-#s2 td:first-child,#s3 td:first-child,#s8 td:first-child{font-family:var(--mono);font-size:13px}
-#s8 table{min-width:680px}
-#s8 .grid{max-height:680px}
-#s8 th{position:sticky;top:0}
-#s8 td:nth-child(3),#s8 td:nth-child(4){font:14px/1.7 var(--mono)}
-#s8 td:last-child{color:var(--pine)}
-#s8 tr[data-kind=gate] td:last-child{color:#95362a}
-#s8 tr[data-kind=judge] td:last-child{color:#90591a}
-.casebox{border:1px solid #cadcd3;border-radius:14px;padding:21px;background:#fff}
-.buttons{display:flex;flex-wrap:wrap;gap:7px}
-.switcher{margin:21px 0 12px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;border-top:1px solid var(--rule);padding-top:18px}
-.switcher button{padding:6px 10px}
-.switcher button:last-child{margin-left:auto}
-#preview{margin:10px 0 0;max-height:540px}
-#preview code{line-height:1.9}
-#preview .summary{font-size:16px;color:#f7fff5;font-family:inherit;font-weight:550}
-#preview .mark{color:var(--signal)}
-#preview .state{color:#add3cd}
-.casebox .note{font-size:13px;margin:12px 0 0;color:var(--muted)}
-.search{border:1px solid var(--rule);border-radius:8px;padding:7px 12px;min-width:125px;font-size:14px;flex:1}
-#count{font:13px/36px var(--mono);color:var(--muted)}
-footer{font-size:13px;color:var(--muted);padding-bottom:45px}
-@media(max-width:920px){.hero .wrap{grid-template-columns:1fr;padding:36px 0}.schematic{display:none}.layout{display:block;padding-top:0}aside{top:62px;z-index:5;background:var(--paper);padding:9px 0;margin-bottom:22px;border-bottom:1px solid var(--rule)}aside .label{display:none}nav{flex-direction:row}nav a{white-space:nowrap;padding:6px 10px;font-size:13px;border-radius:5px;border:none}html{scroll-padding-top:132px}}
-@media(max-width:600px){body{font-size:15px}.wrap{width:91%}.tools a{display:none}.brand{font-size:15px}.tools button{font-size:12px}.kicker{font-size:10px}h2{font-size:23px}.casebox{padding:13px}button{padding:7px 10px;font-size:13px}pre{padding:14px}.hero .wrap{padding:29px 0 31px}table{font-size:13px}th,td{padding:9px 11px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
-@media print{body{color:black;background:white;font-size:10pt}header,aside,.schematic,.codehead,.buttons,.switcher,.casebox,footer{display:none!important}.wrap{width:100%}.hero,.hero p,.kicker{color:black;background:white}.hero .wrap,.layout{display:block;padding:0}h1{font-size:24pt}h2{font-size:16pt}h2,h3{break-after:avoid}pre,pre code{background:#eee;color:black}pre{border:1px solid #bbb}pre code{font-size:9pt}#s8 .grid,.grid{max-height:none;overflow:visible}table,#s8 table{min-width:0;font-size:9pt}tr{break-inside:avoid}tr[hidden]{display:table-row}td,th{padding:5px 7px}.printoriginal{display:block!important}}
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">
+<title>GaussDB Agent v1.7.6 · 部署与交付手册</title><style>:root{--ink:#162d43;--muted:#51677a;--paper:#fff;--ice:#f2f6fa;--rule:#d7e1e9;--teal:#08756d;--red:#b32636;--mono:"SFMono-Regular",Menlo,Consolas,monospace;--font:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color-scheme:light}
+*{box-sizing:border-box}html{scroll-padding-top:90px}body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.78 var(--font);-webkit-font-smoothing:antialiased}
+::selection{background:#caeae6}a{color:var(--teal);text-decoration-thickness:1px;text-underline-offset:4px}a:hover,summary:hover{color:var(--red)}
+button,input,select{font:inherit;color:inherit}button,summary,select,input[type=checkbox]{cursor:pointer}input{accent-color:var(--teal)}input[type=checkbox]{height:16px;width:16px;margin:0;flex:none}
+button,input[type=search],select{padding:9px 13px;line-height:1.4;border:1px solid #bfcfda;border-radius:6px;font-size:14px;background:#fff;max-width:100%}
+select{height:40px;font-weight:550;padding-right:24px}button{font-weight:550}button:hover,select:hover{border-color:var(--teal);color:var(--teal)}
+[hidden]{display:none!important}a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
+.skip{position:fixed;left:8px;top:-80px;background:white;padding:10px;z-index:40}.skip:focus{top:8px}
+.wrap{width:min(1320px,92%);margin:auto}
+header{position:sticky;top:0;z-index:21;background:#fff;border-bottom:1px solid var(--rule)}
+.topbar,.brand,.tools,.indexline,.row,.buttons,.switcher,.find,.actions,.ticket-title,footer,.codehead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.topbar,.ticket-title,.row,.codehead,footer{justify-content:space-between}.topbar{height:66px;flex-wrap:nowrap}
+.brand{white-space:nowrap;flex-wrap:nowrap;font:700 20px/1.15 "Avenir Next",var(--font);letter-spacing:-.03em;color:var(--ink);text-decoration:none}
+.brand svg{color:var(--red)}.brand span{padding-left:12px;border-left:1px solid var(--rule);color:var(--red);font:600 14px var(--mono)}
+.tools{gap:20px}.tools a{font-size:14px;color:var(--muted);text-decoration:none}.tools a:hover{text-decoration:underline}.tools button{padding:7px 12px}#menu{display:none}
+.layout{display:grid;grid-template-columns:224px minmax(0,1fr);gap:clamp(32px,4vw,70px);align-items:start}
+aside{position:sticky;top:67px;max-height:calc(100vh - 69px);padding:18px 13px 22px 0;overflow:auto;scrollbar-width:thin;border-right:1px solid var(--rule)}
+nav a{display:flex;align-items:baseline;gap:10px;text-decoration:none;color:var(--muted);font-size:14px;padding:6px 8px 6px 12px;line-height:1.55;border-left:3px solid transparent}
+nav a small{font:12px var(--mono);color:inherit}nav a.active{color:var(--red);font-weight:650;background:#fff4f4;border-color:var(--red)}.navlabel{font-weight:650;font-size:13px;color:var(--ink);padding:18px 0 6px 15px}.navlabel:first-child{padding-top:6px}
+main{min-width:0;padding-bottom:48px}.hero{padding:40px 0 22px;border-bottom:2px solid var(--ink)}
+.edition{font-size:13px;color:var(--muted);display:flex;gap:15px;align-items:center;flex-wrap:wrap}.edition span{font-weight:650;color:var(--red)}.edition span:before{content:"";display:inline-block;width:20px;height:3px;background:currentColor;vertical-align:middle;margin-right:8px}
+h1,h2,h3,h4{letter-spacing:-.027em;margin:0;line-height:1.33;text-wrap:pretty}
+h1{font:700 clamp(32px,3.1vw,46px)/1.25 "Avenir Next",var(--font);margin:12px 0 8px}
+.hero p{font-size:16px;margin:0 0 16px;color:var(--muted)}.indexline{gap:0}.indexline a{font-size:14px;font-weight:550;text-decoration:none;border-right:1px solid var(--rule);padding:0 18px;line-height:1.25}.indexline a:first-child{padding-left:0}.indexline a:last-of-type{border:0}.indexline button{margin-left:auto;border-color:transparent;color:var(--teal);padding-right:0}.indexline button:hover{text-decoration:underline;text-underline-offset:4px}
+section{border-top:1px solid var(--rule);padding:38px 0 35px}#pick{padding-top:27px;border-top:none}h2{font-size:clamp(23px,2.1vw,31px);display:flex;align-items:baseline;gap:14px;margin:0 0 20px}h3{font-size:20px;margin:30px 0 12px}h4{margin:16px 0 6px}.serial{color:var(--red);font:600 .65em var(--mono);letter-spacing:-.04em}
+p,ol,ul{margin:13px 0}li{margin:7px 0}ol,ul{padding-left:1.5em}ol li::marker{color:var(--teal);font-weight:600}
+p,li,td,th,a,code,summary{overflow-wrap:anywhere}blockquote{border-left:4px solid var(--red);margin:20px 0;padding:8px 20px;background:#fff5f4;font-size:15px}blockquote p{margin:5px 0}
+code,.filename,.size{font-family:var(--mono);font-size:.91em;font-variant-numeric:tabular-nums}code{background:var(--ice);padding:2px 4px;border-radius:4px}pre{margin:0 0 18px;background:var(--ink);color:#f2f6fa;padding:17px 19px;overflow:auto;font:13px/1.72 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:0 0 8px 8px}pre code{font:inherit;background:transparent;color:inherit;padding:0}
+pre ::selection{background:var(--teal);color:white}.codehead{font:600 11px var(--mono);letter-spacing:.09em;background:#213c54;color:var(--rule);border-radius:8px 8px 0 0;padding:7px 14px 7px 19px;margin:18px 0 0}.codehead button{background:none;font:13px var(--font);color:white;padding:3px 9px;border-color:#7790a2}
+.picker{border:1px solid #c7d5df;border-radius:10px;overflow:hidden;background:var(--ice)}
+.settings{padding:17px 21px;display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
+.settings label,.settings span{font-size:13px;font-weight:500;color:var(--muted)}
+.settings label{min-width:118px;flex:1}.settings label:first-child{flex:2;min-width:205px}
+.settings select{display:block;margin-top:5px;width:100%;color:var(--ink)}.settings label.toggle{flex:0 0 auto;display:flex;align-items:center;gap:8px;height:40px;min-width:108px;font-size:14px}
+.ticket{background:#fff;border-top:1px dashed #9fb4c5;position:relative;padding:17px 22px 19px}
+.ticket:before,.ticket:after{content:"";display:block;background:#fff;border:1px solid #c7d5df;width:16px;height:16px;border-radius:50%;position:absolute;top:-9px;left:-10px}.ticket:after{right:-10px;left:auto}
+.ticket-title{gap:3px 16px;padding-bottom:11px;border-bottom:1px solid var(--rule)}
+.ticket-title b{font-size:17px}.ticket-title small{font-size:12px;color:var(--teal);margin-right:13px;font-weight:600}.ticket-title output{font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.item{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:baseline;border-bottom:1px solid #ebf0f3;font:13px/1.45 var(--mono);padding:7px 0}.item code{background:transparent;font:inherit;padding:0}.item .label{font:12px var(--font);color:var(--muted)}.item a{text-decoration:none}.item a:hover{text-decoration:underline}.item a:last-child{font-size:12px}.item a:nth-child(2){color:var(--ink)}
+#advice,.footnote,.empty{font-size:14px;color:var(--muted);margin:12px 0}.primary,button[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:#fff}.primary:hover,button[aria-pressed=true]:hover{background:var(--ink);color:white}.actions a{margin-left:auto;font-size:14px}.actions{gap:9px}#cmdArea p{font-size:14px}
+.grid{margin:14px 0 21px;border:1px solid var(--rule);border-radius:7px;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.7;text-align:left}
+th,td{padding:12px 14px;vertical-align:top}th{background:var(--ice);font-size:13px;font-weight:650;color:#314d63}td{border-top:1px solid var(--rule)}tbody tr:hover{background:#f7fafa}
+td:first-child{font-weight:550;width:23%}td small{display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:4px}
+.srcgrid td:first-child,.imggrid td:first-child{width:27%}.srcgrid td:last-child{width:21%}.imggrid td:last-child{width:31%}.imggrid table,.filegrid table{table-layout:fixed}.imggrid th:first-child{width:26%}.imggrid th:last-child{width:31%}
+.mapgrid td:first-child,.arcgrid td:first-child{width:45%}.arcgrid td:last-child{width:18%}
+.filegrid th:first-child{width:74px}.filegrid th:last-child{width:26%}.filegrid th:nth-child(3){width:106px}.size{white-space:nowrap}
+.filegrid td div{font-size:13px;color:var(--muted);margin-top:4px}.filename{font-weight:550;text-decoration:none}.filename:hover{text-decoration:underline}
+.filegrid .type{display:inline-block;color:var(--muted);font-size:12px}
+.hash summary{color:var(--teal);font-size:13px}.filegrid summary{font-family:var(--mono);font-size:12px}
+.hash code{display:block;font-size:12px;word-break:break-all;margin:5px 0;line-height:1.5}.hash+.hash{margin-top:5px}
+.find input{flex:1;min-width:150px}.find output,#count,#progress{font:13px var(--mono);color:var(--muted)}
+.process{display:flex;align-items:center;background:var(--ice);padding:22px 14px;border-radius:8px;gap:10px;text-align:center}.process div{flex:1;font-size:14px}.process b{display:block;font-size:19px;margin:3px 0}.process small{font:13px var(--mono);color:var(--teal)}.process i{font:22px var(--mono);color:var(--teal)}
+.refs{display:flex;gap:5px 18px;flex-wrap:wrap;font-size:14px}.handover label{display:flex;gap:10px;align-items:baseline;font-size:15px;padding:10px 0;border-bottom:1px solid var(--rule)}.handover input{align-self:center}.handover .row{margin-top:14px}
+.switcher{margin:16px 0 0;padding:11px 14px;background:var(--ice);border-radius:8px 8px 0 0}.switcher button{padding:6px 12px}#copy{margin-left:auto}.casebox pre{font-size:14px}#description{font-size:14px;color:var(--muted)}
+.mark{color:#ffac95}.summary{color:#acece3}.state{color:#c4d6e5}.printoriginal{display:none}#s8 table{font-size:13px;min-width:680px}#s8 td:first-child{width:13%;font-family:var(--mono)}#s8 td:nth-child(2){width:27%}#s8 td:last-child{font-weight:600}#s8 tr[data-kind=gate] td:last-child,#s8 tr[data-kind=judge] td:last-child{color:var(--red)}#s8 tr[data-kind=pass] td:last-child{color:var(--teal)}
+#s7 table{font-size:13px}#s7 .grid table{min-width:570px}footer{border-top:2px solid var(--ink);padding:22px 0;color:var(--muted);font-size:14px}
+@media(max-width:1080px){.wrap{width:94%}.layout{grid-template-columns:196px minmax(0,1fr);gap:26px}nav a{font-size:13px;padding:5px 4px 5px 8px;gap:7px}.settings label{min-width:103px}.settings{padding:14px;gap:10px}.ticket{padding:14px 16px}th,td{padding:10px}.item{font-size:12px}}
+@media(max-width:920px){#menu{display:inline-block}.wrap{width:min(92%,790px)}.layout{display:block}aside{position:fixed;display:none;top:60px;right:0;width:min(340px,96vw);max-height:calc(100dvh - 60px);background:#fff;padding:16px 24px;z-index:18;box-shadow:-10px 18px 32px #162d4326;border:1px solid var(--rule);overscroll-behavior:contain}aside.shown{display:block}nav a{font-size:15px;padding:7px}.topbar{height:60px}.tools{gap:9px}.hero{padding-top:28px}.tools a.original{font-size:12px}}
+@media(max-width:700px){
+ body{font-size:15px}.topbar{height:auto;min-height:58px;padding:9px 0;gap:8px;flex-wrap:wrap}.tools{margin-left:auto}.tools a:not(.original){display:none}.tools button{font-size:13px;padding:6px 9px}.brand{gap:7px;font-size:16px}.brand span{padding-left:7px;font-size:12px}.brand svg{width:21px;height:24px}
+ .tools:has(.original){display:contents}.tools .original{order:3;flex:0 0 100%}.tools #print{margin-left:auto}
+ .topbar:has(.original)~*{scroll-margin-top:118px}body:has(.original) aside{top:91px;max-height:calc(100dvh - 91px)}
+ html{scroll-padding-top:105px}h1{font-size:29px;line-height:1.26}.hero p{font-size:15px}.edition{font-size:11px;gap:10px}
+ .indexline{row-gap:11px}.indexline a{padding:0 11px;font-size:13px}.indexline button{padding:4px 0;margin:0;font-size:13px}.hero{padding:22px 0 15px}h2{font-size:22px;gap:10px;margin-bottom:15px}h3{font-size:18px}
+ .settings{display:grid;grid-template-columns:1fr 1fr;gap:12px}.settings label{min-width:0!important}.settings label:first-child{grid-column:1/-1}.settings select{appearance:auto;min-width:0;padding:7px 6px}.settings label.toggle{grid-column:1 / -1;grid-row:3;height:22px}#jump{grid-column:2;grid-row:2}
+ .ticket-title b{font-size:15px}.item{font-size:12px;gap:6px;grid-template-columns:30px minmax(0,1fr)}.item a:last-child{grid-column:2}.actions{gap:8px}.actions a{width:100%;margin:6px 0 0}.ticket{padding:14px}.ticket-title{flex-direction:column;align-items:flex-start}.ticket-title output{font-size:12px}
+ section{padding:26px 0}.grid:not(.filegrid) table{min-width:485px}.grid{border-radius:6px}td,th{font-size:13px;padding:9px}.grid td:first-child{width:26%}
+ .filegrid table,.filegrid tbody{display:block}.filegrid thead{display:none}.filegrid tr{display:grid;grid-template-columns:1fr auto;gap:7px;padding:12px;border-top:1px solid var(--rule)}.filegrid td{display:block;padding:0;border:0;width:auto!important}.filegrid td:nth-child(2){grid-row:2;grid-column:1 / -1}.filegrid td:nth-child(3){grid-row:1;grid-column:2}.filegrid td:last-child{grid-column:1 / -1}
+ .filegrid .filename{font-size:13px}.find{gap:8px}.find input{flex:1 0 100%}.find output{margin-left:auto}.process{flex-direction:column;gap:8px}.process i{transform:rotate(90deg)}.switcher{padding:10px;gap:6px}.switcher button,.buttons button,button{font-size:13px;padding:8px}.casebox pre,pre{font-size:12px;padding:12px}.buttons{gap:7px}
+}
+@media(max-width:360px){.tools #print{display:none}.indexline a{padding:0 6px}.brand svg{display:none}}
+@media print{
+ @page{size:A4;margin:15mm 14mm 16mm}
+ html,body{background:#fff;color:#162d43;font-size:10pt;line-height:1.57}
+ .layout,main,.wrap{width:100%;max-width:none;display:block;margin:0;padding:0}
+ header,aside,.controls,.tools,.codehead,.indexline button,.skip,button,.casebox,.buttons,#filters,.empty,.footnote,#progress,footer{display:none!important}
+ .hero{padding:0 0 5mm}.edition{font-size:9pt}h1{font-size:23pt}.hero p{font-size:10pt}.indexline a{font-size:9pt}
+ h2{font-size:16pt;margin-bottom:4mm}h3{font-size:12pt;margin:5mm 0 2mm}h2,h3,h4,summary,thead{break-after:avoid}p{margin:2mm 0;orphans:2;widows:2}
+ section{padding:5mm 0 0;border:none}section:not(#pick){break-before:page}.grid{display:block;overflow:visible;border:0;border-radius:0;margin:3mm 0}
+ table,.grid table,#s8 .grid table,#s7 .grid table{width:100%;min-width:0;font-size:9pt;line-height:1.45}
+ th,td{padding:2.1mm 2mm;overflow-wrap:anywhere;border:1px solid #d7e1e9;font-size:9pt}th{background:#f2f6fa}
+ tr,blockquote,li,.handover label,.process{break-inside:avoid}tbody tr[hidden]{display:table-row!important}
+ th,td,code,pre{color:#162d43}.hash summary,.filegrid summary,.filegrid td div,td small,.filegrid .type,.filegrid .size{font-size:8pt}
+ .filegrid th:first-child{width:11%}.filegrid th:last-child{width:32%}.filegrid th:nth-child(3){width:13%}
+ .hash code{font:7.5pt/1.32 var(--mono);padding:0;display:block;background:transparent}.filegrid summary{display:none}.filegrid td{padding:1.7mm 1.4mm}.imggrid td,.imggrid th{padding:1.6mm}.imggrid th:last-child{width:42%}
+ .printoriginal{display:block}a{color:var(--teal);text-decoration:none}
+ pre{font:8.2pt/1.48 var(--mono);border:1px solid var(--rule);background:#f2f6fa;padding:3mm;margin:3mm 0;word-break:break-word;overflow:visible;white-space:pre-wrap;break-inside:avoid;border-radius:2mm}pre code{color:var(--ink);font-size:inherit}#s2 pre{break-inside:auto}
+ .process b,.process small,.process div,.handover label,.refs{font-size:9pt}
+ *{print-color-adjust:exact;-webkit-print-color-adjust:exact;box-shadow:none!important}
+}
+.printtoc{display:none}
+.actions{padding:12px 0;border-bottom:1px solid var(--rule)}
+@media screen and (min-width:921px) and (max-height:912px){.navlabel{padding-top:11px;padding-bottom:3px}nav a{padding-top:4px;padding-bottom:4px}.hero{padding:25px 0 14px}#pick{padding-top:20px}}
+@media screen and (max-width:1160px){.tools{gap:12px}.tools .pdfLink{display:none}}
+@media print{
+ .printtoc{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1mm 4mm;border-bottom:1px solid var(--rule);padding:3mm 0;font-size:8.5pt}
+ .printtoc a{color:var(--ink)}
+ #s9,#s4,#s6,#s8,#build{break-before:auto}
+ #s6,#s5,#s7,#k8s,#s1,#upgrade,#site{line-height:1.47}
+ #s6 td,#s5 td,#s7 td,#k8s td,#s1 td,#upgrade td,#site td{padding:1.55mm 1.7mm;font-size:8.7pt}
+ #s5 h3,#k8s h3,#s7 h3,#s1 h3,#site h3{margin:3mm 0 1.5mm}
+ #s5 pre,#k8s pre,#s1 pre{padding:2.3mm;font-size:8pt;line-height:1.36}
+ #s5 p,#k8s p,#s1 p,#s7 p{margin:1.6mm 0}
+ #s5 .grid,#s1 .grid,#s7 .grid{margin:2mm 0}
+ #s1 h3:last-of-type,#s1 h4{break-after:avoid}
+ #s5 .process{padding:2mm}
+ #s9{break-inside:avoid}
+ #s2 pre{break-inside:avoid}
+ #s7 .grid:nth-last-child(2){break-inside:avoid}
+}
+@media print{
+ section#s9,section#s2,section#s4{break-before:auto}
+ section#source{line-height:1.45}
+ #source .grid{margin:2mm 0}
+ #source h3{margin:3mm 0 1.5mm}
+ #source td,#source th{padding:1.5mm 1.8mm;font-size:8.6pt}
+ #source pre{font-size:8pt;line-height:1.34;padding:2mm;margin:2mm 0}
+ #source li,#source p{margin:1.2mm 0}
+ #s1 pre{line-height:1.28;font-size:7.9pt}
+ #s1 .grid{break-inside:avoid}
+ #s4 td,#s3 td{font-size:8.7pt;padding:1.5mm 1.7mm}
+ #s4 pre{font-size:8pt;padding:2mm;margin:2mm 0}
+ #s4 p,#s3 p{line-height:1.43;margin:2mm 0}
+ #s3 .grid,#s4 .grid{margin:2mm 0}
+}
+@media print{
+ #s2{line-height:1.44}
+ #s2 pre{font-size:7.95pt;line-height:1.34;margin:2mm 0;padding:2mm}
+ #s2 h3{margin:4mm 0 1.5mm}
+ #s2 td,#s2 th{padding:1.55mm 1.6mm;font-size:8.7pt}
+}
 </style></head>
-<body id="top"><header><div class="wrap"><a class="brand" href="#top"><svg viewBox="0 0 30 34" aria-hidden="true"><ellipse cx="15" cy="7" rx="12" ry="5"/><path d="M3 7v19c0 7 24 7 24 0V7M3 16c0 7 24 7 24 0"/></svg>GaussDB Agent</a><div class="tools"><a href="#s2">接口</a><a href="#s6">验收</a><a href="#s8">58 题台账</a><button id="print">打印 / PDF</button></div></div></header>
-<div class="hero"><div class="wrap"><div><div class="kicker">DELIVERY GUIDE　／　2026.12.25 <b>发布版</b></div><h1>v1.7.6 交付手册</h1><p>巡检结束后，前端用一两句话呈现关键发现和优先动作。运维人员可通过状态行中的目录定位 NAS 上的完整分析和证据。</p></div>
-<div class="schematic" aria-label="NAS 全文和前端回复的关系"><div class="row"><strong>NAS　/　report.md</strong><span>01 / FULL</span></div><div class="stripe"></div><div class="stripe short"></div><div class="sep">#################</div><div class="tail"><div class="row">总结 · 一至两句<span>02 / 4097</span></div><div class="small">inspect-status　·　完整 8 个字段</div></div></div></div></div>
-<div class="wrap layout"><aside><p class="label">本页目录</p><nav><a href="#s1"><small>01</small>巡检人员看到什么</a><a href="#s2"><small>02</small>前端接入</a><a href="#s3"><small>03</small>八个状态字段</a><a href="#s4"><small>04</small>NAS 保存与故障处理</a><a href="#s5"><small>05</small>安装、升级与回退</a><a href="#s6"><small>06</small>验收清单</a><a href="#s7"><small>07</small>两轮优化与统一评分</a><a href="#s8"><small>08</small>逐题验收台账</a><a href="#s9"><small>09</small>交接记录</a></nav></aside><main><blockquote>
-<p><strong>验收结果</strong>　两轮实测已结束。58 题滚动台账中，程序通过 50 题，未过 8 题（目标最多 3 题，未达标）。最终通过 41 题（目标至少 46 题，未达标）。巡检归档校验 24/24。双模型盲测一致性未达标。以上模型成绩对应两轮实测镜像。发布版未重跑全部 58 题，生产部署须另行验收。</p>
-</blockquote><section id="s1"><h2><span class="serial">01</span>巡检人员看到什么</h2><p>以下用脱敏的 CPU 告警场景说明。实例名称和数值仅供联调，示例回复由归档代码生成。总结控制在 120 字内，状态行另计。即使未查项较多，也要完整返回。</p><div class="casebox"><div class="buttons" id="choose"><button data-value="0" aria-pressed="true">CPU 告警待核实</button><button data-value="1" aria-pressed="false">同步备故障</button><button data-value="2" aria-pressed="false">CPU 已回落</button><button data-value="3" aria-pressed="false">巡检正常</button><button data-value="4" aria-pressed="false">超时未完成</button></div><div class="switcher"><button data-value="short" aria-pressed="true">前端回复</button><button data-value="report" aria-pressed="false">NAS 全文</button><button id="copy">复制正文</button></div><pre id="preview" aria-live="polite"><code>P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
-&lt;!-- inspect-status {&quot;folder&quot;:&quot;2026-12-24/巡检_示例实例_155630_af1c26&quot;,&quot;status&quot;:&quot;issues&quot;,&quot;top_severity&quot;:&quot;P2&quot;,&quot;alert_verdict&quot;:&quot;n/a&quot;,&quot;needs_human&quot;:2,&quot;unchecked&quot;:[&quot;api.gaussdb.instance.list&quot;,&quot;api.gaussdb.instance.components&quot;,&quot;api.gaussdb.instance.ha_balance&quot;,&quot;api.tpops.host.list&quot;,&quot;api.tpops.alarm.records&quot;,&quot;api.tpops.alarm.counts&quot;,&quot;api.gaussdb.instance.volume_usage&quot;,&quot;api.gaussdb.inspection.records&quot;,&quot;api.gaussdb.inspection.item_results&quot;,&quot;api.tpops.monitor.metrics&quot;,&quot;lockwait.pairs&quot;,&quot;health.stale_stats&quot;,&quot;change.recent_ddl&quot;,&quot;change.recent_stats&quot;],&quot;elapsed_s&quot;:223,&quot;fallback&quot;:false} --&gt;</code></pre><p id="description" class="note"></p></div><div class="printoriginal"><h3>前端收到的完整正文</h3><pre><code class="language-text">P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
+<body id="top"><a class="skip" href="#pick">跳至部署物选择</a>
+<header><div class="wrap topbar">
+ <a class="brand" href="#top"><svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true"><path fill="currentColor" d="M0 0h18l8 8v22H0z"/><path fill="#fff" d="M6 8h9v2H6zm0 6h14v2H6zm0 6h14v2H6z"/></svg>GaussDB Agent <span>v1.7.6</span></a>
+ <div class="tools"><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.6">GitHub 发布页 ↗</a><a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.6/handbook.pdf" class="pdfLink">下载 PDF</a><button id="print">打印 / PDF</button><button id="menu" aria-controls="sidebar" aria-expanded="false">目录</button></div>
+</div></header>
+<div class="wrap layout"><aside id="sidebar"><nav aria-label="手册目录"><div class="navlabel">领取材料</div><a href="#pick"><small>01</small>选择部署物</a><a href="#files"><small>02</small>33 个发布附件</a><a href="#images"><small>03</small>9 类镜像与架构</a><a href="#source"><small>04</small>4 套源码与独立包</a><div class="navlabel">巡检部署</div><a href="#s5"><small>05</small>自建巡检与短回复</a><a href="#s6"><small>06</small>验收清单</a><div class="navlabel">完整环境</div><a href="#site"><small>07</small>现场另备与登记</a><a href="#k8s"><small>08</small>集群安装与发版台</a><a href="#build"><small>09</small>从源码构建镜像</a><a href="#fuyao"><small>10</small>Fuyao 与正式根规范</a><a href="#upgrade"><small>11</small>升级、回退与交接</a><div class="navlabel">巡检接口</div><a href="#s1"><small>12</small>巡检人员看到什么</a><a href="#s2"><small>13</small>前端接入</a><a href="#s3"><small>14</small>八个状态字段</a><a href="#s4"><small>15</small>NAS 保存与故障处理</a><div class="navlabel">验收记录</div><a href="#s7"><small>16</small>两轮优化与统一评分</a><a href="#s8"><small>17</small>逐题验收台账</a><a href="#s9"><small>18</small>版本记录与参考</a></nav></aside>
+<main>
+<div class="hero"><div class="edition"><span>部署与交付</span> 2026.12.26 修订 · 适用 2026.12.25 发布版</div>
+<h1>GaussDB Agent 部署手册</h1>
+<p>先选部署方式和目标架构，领取所需文件。升级巡检服务时，请同时确认 <a href="#s5">4097 网关、归档进程与 NAS</a>。</p>
+<div class="indexline"><a href="#files">33 个发布附件</a><a href="#images">9 类镜像</a><a href="#source">4 套源码</a><button id="export" title="包括全部附件、镜像引用与源码地址">下载完整清单 CSV ↓</button></div>
+</div>
+<div class="printtoc"><a href="#pick">01 选择部署物</a><a href="#files">02 33 个发布附件</a><a href="#images">03 9 类镜像与架构</a><a href="#source">04 4 套源码与独立包</a><a href="#s5">05 自建巡检与短回复</a><a href="#s6">06 验收清单</a><a href="#site">07 现场另备与登记</a><a href="#k8s">08 集群安装与发版台</a><a href="#build">09 从源码构建镜像</a><a href="#fuyao">10 Fuyao 与正式根规范</a><a href="#upgrade">11 升级、回退与交接</a><a href="#s1">12 巡检人员看到什么</a><a href="#s2">13 前端接入</a><a href="#s3">14 八个状态字段</a><a href="#s4">15 NAS 保存与故障处理</a><a href="#s7">16 两轮优化与统一评分</a><a href="#s8">17 逐题验收台账</a><a href="#s9">18 版本记录与参考</a></div>
+<section id="pick"><h2><span class="serial">01</span>选择部署物</h2><div class="picker controls">
+  <div class="settings">
+    <label>部署方式<select id="route">
+     <optgroup label="巡检"><option value="inspect">更新现有巡检服务</option><option value="custom">客户自建巡检镜像</option></optgroup>
+     <optgroup label="完整环境"><option value="offline" selected>Kubernetes 离线部署</option><option value="online">Kubernetes 在线部署</option><option value="build">从主仓构建标准镜像</option></optgroup>
+     <optgroup label="独立技能"><option value="diag">独立诊断</option><option value="kbimport">独立知识库导入</option></optgroup>
+     <optgroup label="扩展"><option value="fuyao">Fuyao 离线模板与基础服务</option><option value="rebuild">源码重建 Fuyao 模板</option><option value="root">离线替换根规范</option></optgroup>
+     <optgroup label="版本留存"><option value="whole">整版归档 · 全部附件与源码</option></optgroup>
+    </select></label>
+    <label id="target"><span>集群节点架构</span><select id="arch"><option value="amd64">AMD64</option><option value="arm64">ARM64</option></select></label>
+    <label class="toggle" id="consoleBox"><input type="checkbox" id="consolePick" checked>使用发版台</label>
+    <label id="jump">跳板机架构<select id="host"><option value="amd64">AMD64</option><option value="arm64">ARM64</option></select></label>
+    <label id="tpl" hidden>模板架构<select id="plant"><option value="amd64">AMD64</option><option value="arm64">ARM64</option></select></label>
+  </div>
+  <div class="ticket">
+   <div class="ticket-title"><div><small>本次取件单</small><b id="picktitle">Kubernetes 离线部署</b></div><output id="volume" aria-live="polite"></output></div>
+   <div class="actions"><button id="getcmd" class="primary" aria-expanded="false" aria-controls="cmdArea">查看获取命令</button><button id="gettxt">下载取件单</button><a id="goto" href="#k8s">查看安装步骤 →</a></div>
+   <div id="cmdArea" hidden><p>在新的空目录中运行。命令仅获取并校验材料，不会修改集群。执行镜像拉取前，请核对本机上是否已有同名标签。Git 检出和镜像下载量单独计算。</p>
+   <div class="codehead"><span>BASH</span><button id="copycmd">复制命令</button></div><pre><code id="cmd"></code></pre></div>
+   <div id="picklist"></div>
+   <p id="advice"></p>
+
+  </div>
+</div>
+<noscript>选择器需要 JavaScript。请按下表选择材料，后面列有全部固定版本和校验值。</noscript>
+
+<h3>各场景需要带走什么</h3>
+<p>需要一次备齐整版文件时，选“整版归档”。下载命令会取得 33 个发布附件，并单独检出四套固定版本源码。两种架构的镜像都在附件中。按场景部署时，另向现场责任方确认<a href="#site">单独提供的材料</a>。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>现场任务</th>
+<th>需要的材料</th>
+<th>到哪一步算完成</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只换已有巡检服务</td>
+<td>同版 inspect 镜像、<code>k8s/base/inspect.yaml</code>、现有角色和认证配置。离线时从对应架构的业务包导入</td>
+<td>新会话经 4097 只返回两行，NAS 留下完整报告</td>
+</tr>
+<tr>
+<td>客户自建巡检镜像</td>
+<td>完整主仓和 <code>inspect-v1.7.6</code> 独立包。沿用主仓构建时，独立包用于比对现场抽取的文件</td>
+<td>收尾插件、网关与归档进程均已接入，只有一个归档写入方</td>
+</tr>
+<tr>
+<td>Kubernetes 全量部署</td>
+<td>6 个业务镜像、K8s 清单与文档、版本清单、登记材料、现场存储和凭据。镜像可在线拉取或离线导入</td>
+<td>工作负载可用，标准知识库安装成功，网关可为测试用户分配环境</td>
+</tr>
+<tr>
+<td>通过发版台上线</td>
+<td>在全量离线材料上加跳板机架构的发版台包、校验文件、启动脚本与 kubeconfig</td>
+<td>发版台识别版本和目标平台，预检通过，变更有日志可查</td>
+</tr>
+<tr>
+<td>由主仓源码构建</td>
+<td>完整工程、Docker Buildx、构建依赖和标准知识库输入。缺少标准文档包时取同版 kbstd 镜像</td>
+<td>目标架构与仓库标签正确，集群侧 6 个镜像齐全</td>
+</tr>
+<tr>
+<td>独立诊断或导入</td>
+<td>取对应独立包、角色配置和运行依赖。诊断另核对中间件登记，导入另核对知识库读写</td>
+<td>新建会话能加载对应技能，原有数据和配置仍在</td>
+</tr>
+<tr>
+<td>Fuyao 扩展</td>
+<td>基础服务、平台清单、模板工具包、对应架构 OCI 包。自行从源码重建模板时另取构建补丁</td>
+<td>两个模板就绪，网关引用实际模板名，状态服务可读写</td>
+</tr>
+<tr>
+<td>替换正式根规范</td>
+<td>离线业务包、同架构发版台包、替换脚本、正式规范和原版本清单。使用 Fuyao 时同目录备齐对应模板包与工具</td>
+<td>新目录中的清单与镜像摘要均已刷新，原交付包留存</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>架构按用途分别核对。</strong> 集群节点看 <code>kubernetes.io/arch</code>，跳板机和模板构建主机看 <code>uname -m</code>。<code>x86_64</code> 对应 AMD64，<code>aarch64</code> 或 <code>arm64</code> 对应 ARM64。混部集群须同步两种架构并保留多架构索引，分两次向同名标签推单架构镜像会相互覆盖。</p>
+</section><section id="files"><h2><span class="serial">02</span>33 个发布附件</h2><p>点击文件名从 GitHub 下载。展开摘要可核对完整 SHA-256。附件合计 2.74 GiB。<a href="#source">Git 源码快照</a>和<a href="#images">在线镜像</a>另列。</p>
+ <div class="find controls"><input type="search" id="fileQuery" placeholder="查文件名或用途" aria-label="查文件名或用途"><select id="category" aria-label="筛选附件类型"><option value="">全部类别</option><option>索引</option><option>集群</option><option>发布</option><option>模板</option><option>源码</option><option>登记</option><option>文档</option><option>差异</option></select><button id="clearFile">重置</button><output id="nfiles">33 / 33</output></div>
+ <div class="grid filegrid"><table><thead><tr><th>类别</th><th>下载文件与用途</th><th>大小</th><th>SHA-256</th></tr></thead><tbody id="filebody"><tr data-cat="索引"><td><span class="type">索引</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/MANIFEST.txt">MANIFEST.txt</a><div>核对打包提交、架构、镜像 ID 和导入说明。</div></td><td class="size">3.1 KiB</td><td><details class="hash"><summary>da34dec1a087…</summary><code>da34dec1a08762b2a3248489856d71e6a51267692d2a9c23c8f25da0ac954094</code></details></td></tr><tr data-cat="索引"><td><span class="type">索引</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/SHA256SUMS">SHA256SUMS</a><div>覆盖其余 32 个附件。子集下载时只检查已选文件。</div></td><td class="size">3.1 KiB</td><td><details class="hash"><summary>af993191d725…</summary><code>af993191d725f303ac5ea21ee25912a767fd346d5c2d3c613022c8c43d076901</code></details></td></tr><tr data-cat="集群"><td><span class="type">集群</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz">gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz</a><div>含 k8s/ 与 docs/，两种架构通用。</div></td><td class="size">1.44 MiB</td><td><details class="hash"><summary>f007c7098a22…</summary><code>f007c7098a22be3e4e9d198a3303d6ddd465a88a9c47365fc48c8482bf00d103</code></details></td></tr><tr data-cat="集群"><td><span class="type">集群</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz.sha256">gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">108 B</td><td><details class="hash"><summary>3daed9069410…</summary><code>3daed90694105eecfa27773d4cbdd92f8f6822c200fdc9d203ae287c7b111e4c</code></details></td></tr><tr data-cat="集群"><td><span class="type">集群</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz">gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz</a><div>6 个集群镜像。按运行节点架构选择。</div></td><td class="size">438.64 MiB</td><td><details class="hash"><summary>e957dd63a6d9…</summary><code>e957dd63a6d9cb805f29d4591e9be04eec194a1c9cd2d34d4f93a9f9bbf0b655</code></details></td></tr><tr data-cat="集群"><td><span class="type">集群</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz.sha256">gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">110 B</td><td><details class="hash"><summary>21b84f220066…</summary><code>21b84f2200662120f5ba41857b8ba3e8ef84b3b12ae579e0f768fa071afcbedf</code></details></td></tr><tr data-cat="集群"><td><span class="type">集群</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz">gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz</a><div>6 个集群镜像。按运行节点架构选择。</div></td><td class="size">439.39 MiB</td><td><details class="hash"><summary>370d1df53f63…</summary><code>370d1df53f633dc35c234fb759f0a30911d05a19d378d33ce001dc0c6a747285</code></details></td></tr><tr data-cat="集群"><td><span class="type">集群</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz.sha256">gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">110 B</td><td><details class="hash"><summary>ef362c280f65…</summary><code>ef362c280f6587b67a8c1f1a2d1f40f24e66ea55f664492a8d2c7fba6909cdd8</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release.yaml">release.yaml</a><div>发版台读取的版本、升级动作、6 个业务镜像的平台摘要及白名单。</div></td><td class="size">84.6 KiB</td><td><details class="hash"><summary>e64bdb71e4c8…</summary><code>e64bdb71e4c8b477efffefd1c65baeed520e54e5b16bb29855ae7b7121bcae5e</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release.yaml.sha256">release.yaml.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">79 B</td><td><details class="hash"><summary>2c5b9aea0cda…</summary><code>2c5b9aea0cda796ad0eb60b249f2329cfd9ea7b46eeaf8f91c25b43b276f0daa</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release-console.sh">release-console.sh</a><div>在跳板机运行，配合同架构发版台镜像包。</div></td><td class="size">7.2 KiB</td><td><details class="hash"><summary>aa62066debd8…</summary><code>aa62066debd8a291ae871ca79216317f782acd1270b13f0c4c8715cc91030bb6</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/rootspec-overlay.sh">rootspec-overlay.sh</a><div>在离线包副本内更新正式规范，重新生成清单与校验值。</div></td><td class="size">9.3 KiB</td><td><details class="hash"><summary>95610f7e50e9…</summary><code>95610f7e50e9169ef9bb5286726afbcf15a4bde8dcab6b549692bfd9562a4bdc</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz">gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz</a><div>独立启动发版台，匹配跳板机架构。</div></td><td class="size">63.42 MiB</td><td><details class="hash"><summary>3d7646f2d648…</summary><code>3d7646f2d6489cd17b82cba1bd308f8ef61e00045b86debdf79af4705845ec45</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz.sha256">gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">118 B</td><td><details class="hash"><summary>d8503d289e5c…</summary><code>d8503d289e5c95118c9203e3a1223d04bfb762c351d4c4f06725015d78b0e77d</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz">gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz</a><div>独立启动发版台，匹配跳板机架构。</div></td><td class="size">61.28 MiB</td><td><details class="hash"><summary>8578a90d51f7…</summary><code>8578a90d51f73cb54c41918f47833c8462c112b4fd412d1facc5d8d2d474fd35</code></details></td></tr><tr data-cat="发布"><td><span class="type">发布</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz.sha256">gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">118 B</td><td><details class="hash"><summary>338192d28713…</summary><code>338192d28713f6b7b7497d1d18b862ce71b974d82d39007cccf860630e57c908</code></details></td></tr><tr data-cat="模板"><td><span class="type">模板</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/e2b-agent-v1.7.6.tar.gz">e2b-agent-v1.7.6.tar.gz</a><div>模板注册脚本、本地 OCI 服务、救援脚本和 Dockerfile.e2b。</div></td><td class="size">11.8 KiB</td><td><details class="hash"><summary>3127c25e0cf2…</summary><code>3127c25e0cf2cad29ac58e3acf7a0183cfecfecfa062a7494d2e315cdfb6ab19</code></details></td></tr><tr data-cat="模板"><td><span class="type">模板</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/fuyao-host-keys-v1.7.6.patch">fuyao-host-keys-v1.7.6.patch</a><div>由标签源码构建 Fuyao 模板前应用。已发布的 OCI 包已处理。</div></td><td class="size">1.4 KiB</td><td><details class="hash"><summary>9bd1cc28d5bb…</summary><code>9bd1cc28d5bb7eefa0b8c780a93ca99ab43cc803e837046a886ee7c78678bfab</code></details></td></tr><tr data-cat="模板"><td><span class="type">模板</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar">gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar</a><div>内含诊断与导入两种 Fuyao 模板，交给模板构建服务所在主机。</div></td><td class="size">897.72 MiB</td><td><details class="hash"><summary>e1e5537d5934…</summary><code>e1e5537d5934179991f3576d69bfc77bd83a20e5f4c7712ced72c13e55b41c89</code></details></td></tr><tr data-cat="模板"><td><span class="type">模板</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar.sha256">gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">115 B</td><td><details class="hash"><summary>d7204935d7ac…</summary><code>d7204935d7ac9fd69cadbc4b63ec44b9cbb138883dc7197644350a482da36480</code></details></td></tr><tr data-cat="模板"><td><span class="type">模板</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar">gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar</a><div>内含诊断与导入两种 Fuyao 模板，交给模板构建服务所在主机。</div></td><td class="size">897.60 MiB</td><td><details class="hash"><summary>7e6a43e5ca96…</summary><code>7e6a43e5ca969a29c4405e75ab510abdbc49474e7dc5cf7d798426e239e33377</code></details></td></tr><tr data-cat="模板"><td><span class="type">模板</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar.sha256">gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar.sha256</a><div>核对同名主文件的 SHA-256，放在同一目录。</div></td><td class="size">115 B</td><td><details class="hash"><summary>c3e80cddf99a…</summary><code>c3e80cddf99ac5aef666d8e7572699e7ff2f3684c00c1f02a3f251e4fd85245a</code></details></td></tr><tr data-cat="源码"><td><span class="type">源码</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/inspect-v1.7.6.tar.gz">inspect-v1.7.6.tar.gz</a><div>23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。</div></td><td class="size">2.91 MiB</td><td><details class="hash"><summary>ac6a93c97474…</summary><code>ac6a93c97474310b7339f5982285c63044a7a1dd58c6084889e28db26cee18be</code></details></td></tr><tr data-cat="源码"><td><span class="type">源码</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/diag-v1.7.6.tar.gz">diag-v1.7.6.tar.gz</a><div>22 个技能目录，含知识库检索、公共库、白名单和根规范检索。</div></td><td class="size">2.89 MiB</td><td><details class="hash"><summary>920bf29841b9…</summary><code>920bf29841b9488e4af6f1fb9dd93c6f4487debf7e37cda51d33ccd50afe9240</code></details></td></tr><tr data-cat="源码"><td><span class="type">源码</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/kbimport-v1.7.6.tar.gz">kbimport-v1.7.6.tar.gz</a><div>导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。</div></td><td class="size">404.3 KiB</td><td><details class="hash"><summary>5f555b60f9bc…</summary><code>5f555b60f9bc112b41ab40ded6e47e2c00a85862790f48ea2ab6b2a8072f3ce3</code></details></td></tr><tr data-cat="登记"><td><span class="type">登记</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/scripts-align.sql">scripts-align.sql</a><div>184 条 SQL 的对齐脚本。由中间件团队按现场差异处理。</div></td><td class="size">424.4 KiB</td><td><details class="hash"><summary>a7997d2eaf17…</summary><code>a7997d2eaf17be80217b474515f48bd026dfb7256db60c4c1483442a9275cf47</code></details></td></tr><tr data-cat="登记"><td><span class="type">登记</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/scripts-api.sql">scripts-api.sql</a><div>104 条管控 API 登记。按中间件能力和授权使用。</div></td><td class="size">140.4 KiB</td><td><details class="hash"><summary>1fd55e212b1a…</summary><code>1fd55e212b1a1fb9b4e1868753ab3b96121c591b46ae5783a1032b4ee2597a92</code></details></td></tr><tr data-cat="文档"><td><span class="type">文档</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/delivery-v1.7.6.html">delivery-v1.7.6.html</a><div>发布当日的接口说明、升级步骤、示例和验收台账。</div></td><td class="size">65.9 KiB</td><td><details class="hash"><summary>98b9db39c0d7…</summary><code>98b9db39c0d74adcb565149d6d7b8558fb4ab25b81af8b61b025d9d0b16811e6</code></details></td></tr><tr data-cat="文档"><td><span class="type">文档</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/v1.7.6-changes.md">v1.7.6-changes.md</a><div>改动、兼容范围和验证结果。</div></td><td class="size">2.5 KiB</td><td><details class="hash"><summary>2268df849d7d…</summary><code>2268df849d7d9e211b87ab719c55d6b3d6a64026109b1639c5debc176d2389ae</code></details></td></tr><tr data-cat="文档"><td><span class="type">文档</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/v1.7.6-install-env.md">v1.7.6-install-env.md</a><div>部署前提、前端契约、配置、验收与回退。</div></td><td class="size">35.0 KiB</td><td><details class="hash"><summary>334202c87ee0…</summary><code>334202c87ee0f9915d03ee0a175978562df28660503e89f1b50f59ed88f4deeb</code></details></td></tr><tr data-cat="差异"><td><span class="type">差异</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/diag-v1.7.5-r1.v1.7.6.diff">diag-v1.7.5-r1.v1.7.6.diff</a><div>从 diag-v1.7.5-r1 到 diag-v1.7.6。供对照，部署使用完整包。</div></td><td class="size">72.0 KiB</td><td><details class="hash"><summary>eaff2001828c…</summary><code>eaff2001828c2ad4776660fb4690cc08530489e6c9aa397ddcdc94df8fe7297d</code></details></td></tr><tr data-cat="差异"><td><span class="type">差异</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/inspect-v1.7.5-r1.v1.7.6.diff">inspect-v1.7.5-r1.v1.7.6.diff</a><div>从 inspect-v1.7.5-r1 到 inspect-v1.7.6。供对照，部署使用完整包。</div></td><td class="size">167.9 KiB</td><td><details class="hash"><summary>87b159a7b3eb…</summary><code>87b159a7b3ebc688be749a107c625eb79fd19904a2414a76a1ce11458e46da71</code></details></td></tr><tr data-cat="差异"><td><span class="type">差异</span></td><td><a class="filename" href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/main-agent-v1.7.5.v1.7.6-gateway-docker.diff">main-agent-v1.7.5.v1.7.6-gateway-docker.diff</a><div>仅覆盖 v1.7.5 到 v1.7.6 的 gateway/ 与 docker/。</div></td><td class="size">74.9 KiB</td><td><details class="hash"><summary>a307decc3820…</summary><code>a307decc38208e0cdf4554ce941f0624d993ea77e514c9e1abaf056b2ac20387</code></details></td></tr></tbody></table></div><p class="empty" id="noFiles" hidden>没有符合条件的附件。清空筛选或查看源码与镜像清单。</p>
+<h3>下载后如何校验</h3>
+<p><code>SHA256SUMS</code> 列出其余 32 个附件的摘要。先在本页或 GitHub 核对校验表本身的 SHA-256。只下载部分文件时，使用上方选包工具生成的校验命令，或核对同名 <code>.sha256</code> 文件。下载全部 33 件后，在干净的交付目录执行以下命令。</p>
+<pre><code class="language-bash"># Linux
+sha256sum -c SHA256SUMS
+# macOS 可改用
+shasum -a 256 -c SHA256SUMS
+</code></pre>
+<p>遇到缺件、校验失败或文件名被浏览器追加序号时，先恢复正确文件名并重新核对。完整主仓的 GitHub 自动源码包与独立分支的自动快照单列在<a href="#source">源码清单</a>，它们不在 <code>SHA256SUMS</code> 中。镜像清单摘要也与压缩文件摘要分开核对。</p>
+</section><section id="images"><h2><span class="serial">03</span>9 类镜像与架构</h2><p><strong>集群使用前六种。</strong> 发版台运行在跳板机。最后两种用于 Fuyao 模板注册。镜像仓库前缀为 <code>ghcr.io/sqlrush/</code>，统一版本为 <code>agent-v1.7.6-oc1.18.27</code>。点击架构查看镜像引用和完整摘要。</p>
+<div class="grid imggrid"><table><thead><tr><th>镜像名</th><th>运行位置与用途</th><th>标签与镜像摘要</th></tr></thead><tbody><tr><td><code>gaussdb-agent-inspect</code></td><td>巡检服务。含技能、收尾插件、归档进程和 4097 网关。</td><td><details class="hash"><summary>双架构索引</summary><code>ghcr.io/sqlrush/gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27</code><code>sha256:35b47098716bf85d063022e5a9c5d9df540dd2a9a80dc2674f66691ba44603d3</code></details><details class="hash"><summary>AMD64</summary><code>ghcr.io/sqlrush/gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27-amd64</code><code>sha256:8e673c0442e7b7375f4db4012caa24cb14878a24e112aa2ff0d76596bd708e8b</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:5194a2a81d7e2a6b40abec32126a1cd7d3acb8d030e1c3505362e018b7ebe1a5</code></details></td></tr><tr><td><code>gaussdb-agent-runtime</code></td><td>按需诊断 Pod 与固定池槽位。Fuyao 的状态服务和凭据代理也复用此镜像。</td><td><details class="hash"><summary>双架构索引</summary><code>ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.7.6-oc1.18.27</code><code>sha256:79c470720cb1cd39557f85e3698fe5a0576a88fbe974d8dafd465817dbe6cae2</code></details><details class="hash"><summary>AMD64</summary><code>ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.7.6-oc1.18.27-amd64</code><code>sha256:a5c7df42aad90beb76e595f8859a74580b507a2d9ae11a0bfbb89f316710bc6f</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:bd7b2f488ee5dbd0b1e00a4583091c83dd181ead279df853a6d4795a44c2e8f0</code></details></td></tr><tr><td><code>gaussdb-agent-kb-import</code></td><td>知识库导入工作负载。升级时重建，保留 NAS 数据。</td><td><details class="hash"><summary>双架构索引</summary><code>ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.7.6-oc1.18.27</code><code>sha256:20980af22a8adbb59cefb80d9c9ae11b52117f49ce9b86897110ff41b18f2929</code></details><details class="hash"><summary>AMD64</summary><code>ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.7.6-oc1.18.27-amd64</code><code>sha256:c7e3699338dd4299779439cf135ace335da3a551d83f2b0af49486f920f88cb0</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:b05eb9a59744057b1a04cdd255c3fc2e1a40413806ef23965ef9a7ba723e05cb</code></details></td></tr><tr><td><code>gaussdb-agent-gateway</code></td><td>统一入口、身份转发与环境分配。巡检另有专用网关。</td><td><details class="hash"><summary>双架构索引</summary><code>ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.7.6-oc1.18.27</code><code>sha256:2832907d545e6da1e944dbad4a1bd3213125fa13c201420ace9360981e462526</code></details><details class="hash"><summary>AMD64</summary><code>ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.7.6-oc1.18.27-amd64</code><code>sha256:135ab4caae76de734c2a607cf33b45f5f4fbf994bac09814eda8d3704ad7e4db</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:8fbe5660c2eadb900af1146d9718f6088f8b3eb2966852ada7550f9c2955ca88</code></details></td></tr><tr><td><code>gaussdb-agent-frontend</code></td><td>大盘静态页面，由接入网关代理。</td><td><details class="hash"><summary>双架构索引</summary><code>ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.7.6-oc1.18.27</code><code>sha256:aa8f1a3684b3bcb1b8fd57af45df095be76b7622d3ba25c5ce92512bf5dc79c7</code></details><details class="hash"><summary>AMD64</summary><code>ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.7.6-oc1.18.27-amd64</code><code>sha256:059250ac1e312e9ca26f82111dd1d0fe77910ed1bf178b99ef25212f9eb07486</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:e8b603c7a8b6c1d2646013d439cd3c080d9aa25617df7a2fda611101cf474279</code></details></td></tr><tr><td><code>gaussdb-agent-kbstd</code></td><td>官方标准文档集，由一次性 Job 安装到 NAS。</td><td><details class="hash"><summary>双架构索引</summary><code>ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.7.6-oc1.18.27</code><code>sha256:c27fc9f0f95edfd17444bd1ca846a48889c9d234df5c67637fdeafa7d8959d35</code></details><details class="hash"><summary>AMD64</summary><code>ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.7.6-oc1.18.27-amd64</code><code>sha256:c20fe27fb6fcb6b1816ea63e03228663501709d64a40b875b44005d8a4f91be0</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:4aac505a8e83692124632feef487caa2d57ae955a45f73454a9b6d9ede7354ac</code></details></td></tr><tr><td><code>gaussdb-agent-release</code></td><td>跳板机发版台。与集群分开选架构，替换根规范时也需要。</td><td><details class="hash"><summary>双架构索引</summary><code>ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.7.6-oc1.18.27</code><code>sha256:9f6293c686179354038fce934003d4c832d91518c02a40c75e9eb065aa200b5d</code></details><details class="hash"><summary>AMD64</summary><code>ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.7.6-oc1.18.27-amd64</code><code>sha256:263b2f2ed0251b60a7a890b64e749ec901020c70f2839a1ce0392542a620cd5b</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:d532f61aa44155aea8e99c78c6c2eb1f6da5e351b64436bc7f680b332b4a3d2f</code></details></td></tr><tr><td><code>gaussdb-agent-runtime-e2b</code></td><td>Fuyao 诊断模板。注册后在 gateway-config 填模板名。</td><td><details class="hash"><summary>默认 · ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-runtime-e2b:agent-v1.7.6-oc1.18.27</code><code>sha256:31d1548b51e4315d0721cff0b1bf87e517e5f1e2fbb3f0cb6e6747f81fc8f168</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-runtime-e2b:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:31d1548b51e4315d0721cff0b1bf87e517e5f1e2fbb3f0cb6e6747f81fc8f168</code></details></td></tr><tr><td><code>gaussdb-agent-kb-import-e2b</code></td><td>Fuyao 导入模板。与诊断模板分别注册。</td><td><details class="hash"><summary>默认 · ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b:agent-v1.7.6-oc1.18.27</code><code>sha256:fb460caacd45360e4efdd650633a312d8af8ecbed22973df196da5cf525c3cc0</code></details><details class="hash"><summary>ARM64</summary><code>ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b:agent-v1.7.6-oc1.18.27-arm64</code><code>sha256:fb460caacd45360e4efdd650633a312d8af8ecbed22973df196da5cf525c3cc0</code></details></td></tr></tbody></table></div>
+<h3>在线拉取与内网转存</h3>
+<p>以下命令适用于单架构。把 <code>ARCH</code> 设为目标节点架构。使用内网镜像库时，保留原镜像名，按现场命名空间重新打标签，推送后核对目标仓库的平台清单。跨架构复制时同时保留两个平台的清单。凭据通过主机的受控登录机制管理。</p>
+<pre><code class="language-bash">set -eu
+TAG=agent-v1.7.6-oc1.18.27
+ARCH=amd64
+for role in runtime kb-import inspect gateway frontend kbstd; do
+  img=&quot;ghcr.io/sqlrush/gaussdb-agent-$role:$TAG&quot;
+  docker pull --platform &quot;linux/$ARCH&quot; &quot;$img&quot;
+  docker image inspect --format '{{.Os}}/{{.Architecture}}' &quot;$img&quot;
+done
+</code></pre>
+<h3>离线导入</h3>
+<p>从已通过校验的交付目录操作。业务镜像包不包含发版台或 Fuyao 模板。将业务镜像和清单分别导入与解压。直接在 containerd 节点导入时，按现场运行时核对命名空间、镜像名和拉取策略。</p>
+<pre><code class="language-bash">set -eu
+TAG=agent-v1.7.6-oc1.18.27
+ARCH=amd64
+PKG=&quot;gaussdb-$TAG&quot;
+docker load -i &quot;$PKG-$ARCH.tar.gz&quot;
+tar -xzf &quot;$PKG-k8s.tar.gz&quot;
+docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -F &quot;$TAG&quot;
+</code></pre>
+<p><strong>注意导入后的标签。</strong> 本次业务包中 AMD64 的本地引用带 <code>-amd64</code> 后缀，ARM64 的本地引用使用无后缀标签。以下示例只生成内网目标标签，先确认 <code>REGISTRY</code> 已设为现场批准的仓库前缀，不含协议和结尾斜杠。推送前确认目标仓库中没有要保留的同名标签。</p>
+<pre><code class="language-bash">: &quot;${REGISTRY:?请先设置内网仓库前缀}&quot;
+case &quot;$ARCH&quot; in
+  amd64) SRC=&quot;$TAG-amd64&quot; ;;
+  arm64) SRC=&quot;$TAG&quot; ;;
+  *) exit 1 ;;
+esac
+for role in runtime kb-import inspect gateway frontend kbstd; do
+  name=&quot;gaussdb-agent-$role&quot;
+  test &quot;$(docker image inspect --format '{{.Architecture}}' &quot;$name:$SRC&quot;)&quot; = &quot;$ARCH&quot;
+  docker tag &quot;$name:$SRC&quot; &quot;$REGISTRY/$name:$TAG&quot;
+done
+</code></pre>
+<p>核准后对六个目标引用分别执行 <code>docker push</code>。单架构只在对应节点运行。离线文件的 SHA-256、OCI 索引摘要、平台清单摘要和本机 IMAGE ID 各有用途。<code>release.yaml</code> 的 <code>images</code> 按平台列出六个业务镜像，核对平台清单时使用对应平台行。</p>
+</section><section id="source"><h2><span class="serial">04</span>4 套源码与独立包</h2><div class="grid srcgrid"><table><thead><tr><th>版本与提交</th><th>适用范围</th><th>GitHub 快照与说明</th></tr></thead><tbody><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6" class="filename">agent-v1.7.6</a><small>4441 个文件 · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/commit/167a2557cc0888c3bdfe504ccd36a076569ad498" class="">167a255</a></small></td><td>构建标准镜像与模板。含运行代码、插件、入口、脚本、K8s 清单、发版台与文档。</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/agent-v1.7.6.zip" class="">ZIP</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/agent-v1.7.6.tar.gz" class="">tar.gz</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect-v1.7.6" class="filename">inspect-v1.7.6</a><small>1027 个文件 · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/commit/d9f26f2d794a64bb1978c49963373e64bf523dd1" class="">d9f26f2</a></small></td><td>23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/inspect-v1.7.6.zip" class="">ZIP</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/inspect-v1.7.6.tar.gz" class="">tar.gz</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/%E8%A1%A5%E5%85%85%E8%AF%B4%E6%98%8E.md" class="">补充说明</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/.delivery.json" class="">文件清单</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/diag-v1.7.6" class="filename">diag-v1.7.6</a><small>1018 个文件 · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/commit/35aac99d33b4b8437b24ad1fa5fcc91108e9e7d1" class="">35aac99</a></small></td><td>22 个技能目录，含知识库检索、公共库、白名单和根规范检索。</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/diag-v1.7.6.zip" class="">ZIP</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/diag-v1.7.6.tar.gz" class="">tar.gz</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/diag-v1.7.6/%E8%A1%A5%E5%85%85%E8%AF%B4%E6%98%8E.md" class="">补充说明</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/diag-v1.7.6/.delivery.json" class="">文件清单</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/kbimport-v1.7.6" class="filename">kbimport-v1.7.6</a><small>115 个文件 · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/commit/feb29a8696f5516303a79fb9e357e765da9dc818" class="">feb29a8</a></small></td><td>导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/kbimport-v1.7.6.zip" class="">ZIP</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/kbimport-v1.7.6.tar.gz" class="">tar.gz</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/kbimport-v1.7.6/%E8%A1%A5%E5%85%85%E8%AF%B4%E6%98%8E.md" class="">补充说明</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/kbimport-v1.7.6/.delivery.json" class="">文件清单</a></td></tr></tbody></table></div>
+<p><strong>选择固定版本。</strong> 分支 <code>main</code>、<code>inspect</code>、<code>diag</code>、<code>kbimport</code> 会继续更新。复现此次交付用表中标签。<code>release.yaml</code> 与独立包 <code>.delivery.json</code> 记录的是打包来源提交 <code>f176b5ee</code>，联合仓库完整源码标签对应 <code>167a255</code>，二者用于不同仓库的追溯。独立包自带 <code>.delivery.json</code> 与 <code>补充说明.md</code>，请连同隐藏文件一起保留。三个 <code>.diff</code> 只用于比对。</p>
+<pre><code class="language-bash">REPO=https://github.com/sqlrush/gh_gs_k8s_agent.git
+# 按需选取，分别放入全新目录
+git clone --depth 1 --branch agent-v1.7.6 &quot;$REPO&quot; gaussdb-agent
+git clone --depth 1 --branch inspect-v1.7.6 &quot;$REPO&quot; gaussdb-inspect
+git clone --depth 1 --branch diag-v1.7.6 &quot;$REPO&quot; gaussdb-diag
+git clone --depth 1 --branch kbimport-v1.7.6 &quot;$REPO&quot; gaussdb-kbimport
+git -C gaussdb-agent rev-parse HEAD
+</code></pre>
+<h3>独立包的运行依赖</h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>范围</th>
+<th>准备与版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>三种独立环境</td>
+<td>Python 3.12、OpenCode 1.18.27。核对 <code>psycopg2-binary==2.9.10</code>、<code>cryptography&gt;=41</code>、<code>PyYAML&gt;=6</code>、<code>sqlite-vec==0.1.9</code>。缺少 sqlite-vec 时只能使用关键词检索</td>
+</tr>
+<tr>
+<td>诊断和巡检</td>
+<td>仅直连并选择 gsql 驱动时另备 gsql。使用中间件时校验 GRMP 配置。技能加载插件无须安装 rg</td>
+</tr>
+<tr>
+<td>知识库导入</td>
+<td>另备 <code>pillow==12.3.0</code>、<code>pillow-heif==1.8.1</code>、Poppler 的 <code>pdftotext</code> 和 <code>pdftoppm</code>、7-Zip 的 <code>7zz</code>。按实际导入类型核对可执行文件</td>
+</tr>
+</tbody>
+</table></div>
+<p>隔离网环境提前准备与操作系统、Python 版本和 CPU 架构匹配的依赖及安装介质。主仓的 <a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/agent/requirements.txt">agent/requirements.txt</a> 和各独立包《补充说明》列出依赖范围。使用标准镜像时按镜像内置环境验收。</p>
+<h3>主仓里去哪里找</h3>
+<div class="grid mapgrid"><table><thead><tr><th>固定标签下的目录或文件</th><th>对应内容</th></tr></thead><tbody><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/agent" class="filename">agent</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/agent/common" class="filename">agent/common</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/agent/skills" class="filename">agent/skills</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/agent/scripts/registry" class="filename">agent/scripts/registry</a></td><td>角色提示词、技能、公共组件、脚本定义与安装材料。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/docker" class="filename">docker</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/entrypoint.sh" class="filename">docker/entrypoint.sh</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/podctl.py" class="filename">docker/podctl.py</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectrole.py" class="filename">docker/inspectrole.py</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/docker/opencode-plugins" class="filename">docker/opencode-plugins</a></td><td>镜像、启动编排、巡检角色、凭据代理与插件。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/gateway" class="filename">gateway</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/frontend" class="filename">frontend</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/release" class="filename">release</a></td><td>接入网关、前端大盘和跳板机发版台源码。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/k8s/base" class="filename">k8s/base</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/k8s/overlays" class="filename">k8s/overlays</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/k8s/templates" class="filename">k8s/templates</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/k8s/tools" class="filename">k8s/tools</a></td><td>资源清单、环境覆盖、动态 Pod 模板、固定池与诊断工具。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/k8s/fuyao" class="filename">k8s/fuyao</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/e2b" class="filename">e2b</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/Dockerfile.e2b" class="filename">docker/Dockerfile.e2b</a></td><td>平台侧清单、模板构建与注册工具。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/scripts/build-images.sh" class="filename">scripts/build-images.sh</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/scripts/package-images.sh" class="filename">scripts/package-images.sh</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/scripts/smoke-image.sh" class="filename">scripts/smoke-image.sh</a></td><td>镜像构建、离线封包、测试环境冒烟。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/scripts/release-console.sh" class="filename">scripts/release-console.sh</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/scripts/rootspec-overlay.sh" class="filename">scripts/rootspec-overlay.sh</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/k8s/release/changes.yaml" class="filename">k8s/release/changes.yaml</a></td><td>发版台、根规范替换、版本迁移。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/docs" class="filename">docs</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/docs/delivery" class="filename">docs/delivery</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/delivery" class="filename">delivery</a></td><td>部署文档、白名单和独立包生成工具。</td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/acceptance" class="filename">acceptance</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/eval" class="filename">eval</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/harbor" class="filename">harbor</a><br><a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6/harbor-eval" class="filename">harbor-eval</a></td><td>验收及回放工程。生产运行无需整体安装。</td></tr></tbody></table></div>
+<h3>独立环境怎样放文件</h3>
+<ol>
+<li>在目标角色的专用目录备份已有 <code>common/config.yaml</code>、凭据引用、插件、白名单、根规范和自定义文件。请分开安装诊断、导入和巡检，三个角色的 <code>AGENTS.md</code> 不可互相覆盖。</li>
+<li>把包内 <code>skills/</code> 的子目录与 <code>common/</code> 放到实际技能根目录。诊断和巡检还要放入 <code>scripts/registry/</code>。保留 <code>whitelist/</code> 给登记人员。导入包不带诊断白名单。<code>rootspec/</code> 按对应包的《补充说明》配置。</li>
+<li>将 <code>plugins/gaussdb-skill.js</code> 放入与 <code>skills/</code> 同级的 <code>plugins/</code>。选择项目发现或在 OpenCode 的 <code>plugin</code> 数组中显式引用，避免重复加载。把 <code>GSDB_SKILLS_DIR</code> 写进服务的启动环境。保留无 rg 的加载方式。</li>
+<li>恢复现场配置，重启对应服务并新建会话。检查 <code>common/VERSION</code>，用诊断自检确认实际读取的技能目录、脚本登记和依赖。巡检还须完成<a href="#s5">归档与网关接入</a>。</li>
+</ol>
+<pre><code class="language-text">/workspace/.opencode/                独立环境示例
+├── AGENTS.md                        对应角色的根提示词
+├── plugins/gaussdb-skill.js         技能加载插件
+└── skills/                          GSDB_SKILLS_DIR 指向这里
+    ├── common/
+    ├── scripts/registry/            诊断、巡检
+    └── gaussdb-*/                   该角色的技能目录
+</code></pre>
+</section><section id="s5"><h2><span class="serial">05</span>自建巡检与短回复</h2><p><strong>客户已有自建镜像时，先确认启动链路。</strong> 标准 <code>gaussdb-agent-inspect</code> 已内置下面八个文件。自建镜像从 <code>inspect-v1.7.6</code> 同步 <code>archiver/</code>，配套使用主仓同标签的启动脚本、巡检角色、只读权限和收尾插件。旧环境自行加入的 <code>archive_once.py</code> 不在标准清单内。保留原文件和调用配置，确认由哪一个进程归档，避免重复写入同一报告。</p>
+<div class="process"><div><small>容器内部 · 4096</small><b>OpenCode</b>会话与详细分析</div><i>→</i><div><small>归档进程 · 4093</small><b>NAS 全文</b>报告、证据与状态</div><i>→</i><div><small>业务后端 · 4097</small><b>前端两行</b>总结 ＋ 状态注释</div></div>
+<h3>八个文件放在哪里</h3>
+<p>独立包的 <code>archiver/</code> 对应完整主仓的 <code>docker/</code> 下同名相对路径。将 <code>archiver/</code> <strong>里面的内容</strong>安装到 <code>/opt/agent/</code>。<code>inspect_archiver.py</code>、<code>inspectgw.py</code> 与 <code>inspectlib/</code> 同级。不要把归档进程放入 <code>skills/</code>。</p>
+<div class="grid arcgrid"><table><thead><tr><th>独立包路径</th><th>职责</th><th>主仓对照</th></tr></thead><tbody><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspect_archiver.py" class="filename">archiver/inspect_archiver.py</a></td><td>收尾、归档与失败补发入口</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspect_archiver.py" class="">主仓同名文件</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspectgw.py" class="filename">archiver/inspectgw.py</a></td><td>对外提供 4097，校验归档后的短回复</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectgw.py" class="">主仓同名文件</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspectlib/__init__.py" class="filename">archiver/inspectlib/__init__.py</a></td><td>共享库入口</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectlib/__init__.py" class="">主仓同名文件</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspectlib/assemble.py" class="filename">archiver/inspectlib/assemble.py</a></td><td>组装完整报告与元数据</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectlib/assemble.py" class="">主仓同名文件</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspectlib/brief.py" class="filename">archiver/inspectlib/brief.py</a></td><td>生成分界线、总结并校验两行格式</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectlib/brief.py" class="">主仓同名文件</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspectlib/nudge.py" class="filename">archiver/inspectlib/nudge.py</a></td><td>处理尚未完成的巡检</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectlib/nudge.py" class="">主仓同名文件</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspectlib/ocapi.py" class="filename">archiver/inspectlib/ocapi.py</a></td><td>访问本机 OpenCode 会话</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectlib/ocapi.py" class="">主仓同名文件</a></td></tr><tr><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/inspect-v1.7.6/archiver/inspectlib/publish.py" class="filename">archiver/inspectlib/publish.py</a></td><td>发布归档目录并处理写入失败</td><td><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/inspectlib/publish.py" class="">主仓同名文件</a></td></tr></tbody></table></div>
+<pre><code class="language-dockerfile"># 仅展示归档文件的位置。在已有的巡检构建阶段、以独立包为上下文时使用
+COPY archiver/inspect_archiver.py archiver/inspectgw.py /opt/agent/
+COPY archiver/inspectlib/ /opt/agent/inspectlib/
+</code></pre>
+<h3>自建镜像还要核对什么</h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>核对要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>agent/AGENTS-inspect.md</code>、<code>docker/inspectrole.py</code></td>
+<td>只读巡检角色、权限边界与根提示词。<code>plugins/gaussdb-skill.js</code> 管技能加载，主仓 <code>docker/opencode-plugins/inspect-turn.js</code> 负责收尾</td>
+</tr>
+<tr>
+<td><code>docker/Dockerfile</code>、<code>docker/entrypoint.sh</code>、<code>docker/podctl.py</code></td>
+<td>设置 <code>AGENT_ROLE=inspect</code>。启动 OpenCode、<code>serve-inspect-archiver</code> 和 <code>serve-inspectgw</code>，按标准入口处理退出与补发。只复制 Python 文件不会自动启动服务</td>
+</tr>
+<tr>
+<td><code>GSDB_SKILLS_DIR</code> 与 <code>INSPECT_WORK</code></td>
+<td>镜像中技能预装在 <code>/opt/agent/config/opencode/skills</code>，标准入口启动时复制到 <code>/data/config/opencode/skills</code>。默认工作区 <code>/var/lib/gsdb/inspect</code>。三个进程共享同一会话与配置</td>
+</tr>
+<tr>
+<td><code>INSPECT_NAS</code> 与 <code>GSDB_KB_DIR</code></td>
+<td>默认写入 <code>/nas/inspect</code>，读取 <code>/nas/kb</code>。知识库只读，归档目录可写且可改名。归档失败时按同一会话重试</td>
+</tr>
+<tr>
+<td><code>k8s/base/inspect.yaml</code></td>
+<td><code>check-nas</code> 初始化容器、<code>inspect</code> 主容器、<code>credproxy</code> 伴生容器都用同版巡检镜像。保持单副本与 Recreate，预留切换时间</td>
+</tr>
+</tbody>
+</table></div>
+<h3>用下载的两个源码目录比对</h3>
+<pre><code class="language-bash"># 在 gaussdb-agent 与 gaussdb-inspect 的共同上级执行
+set -eu
+for f in inspect_archiver.py inspectgw.py inspectlib/__init__.py \
+  inspectlib/assemble.py inspectlib/brief.py inspectlib/nudge.py \
+  inspectlib/ocapi.py inspectlib/publish.py; do
+  cmp &quot;gaussdb-inspect/archiver/$f&quot; &quot;gaussdb-agent/docker/$f&quot;
+done
+echo &quot;8 files match&quot;
+</code></pre>
+<h3>现场查证</h3>
+<pre><code class="language-bash">NS=gaussdb-agent
+kubectl -n &quot;$NS&quot; get deployment inspect -o jsonpath='{range .spec.template.spec.initContainers[*]}{.name}{&quot; &quot;}{.image}{&quot;\n&quot;}{end}{range .spec.template.spec.containers[*]}{.name}{&quot; &quot;}{.image}{&quot;\n&quot;}{end}'
+kubectl -n &quot;$NS&quot; get service inspect
+kubectl -n &quot;$NS&quot; exec deploy/inspect -c inspect -- python3 -c \
+  'import urllib.request as u; print(u.urlopen(&quot;http://127.0.0.1:4093/health&quot;,timeout=5).read().decode())'
+</code></pre>
+<p>网关通过业务后端接入 <code>4097</code>。<code>4096</code> 是容器内 OpenCode，<code>4093</code> 是归档内部接口。用新会话逐字比对网关 <code>parts[0].text</code> 与 <code>report.md</code> 唯一分界线 <code>#################</code> 之后的两行。第一行总结一至两句、至多 120 字，第二行完整保留八字段状态，状态行不计入字数。版式固定，结论随证据变化。展示层只显示第一行，程序读取状态行。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>先检查什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>仍返回完整分析</td>
+<td>代理是否绕过 4097、是否读取原始事件、是否复用了旧会话。核对实际运行镜像和终端前的最后一次转发</td>
+</tr>
+<tr>
+<td>总结缺失或格式松散</td>
+<td>确认 <code>brief.py</code> 与 <code>assemble.py</code> 同版，收尾插件已启用，归档进程正在运行。再比较 NAS 和网关结果</td>
+</tr>
+<tr>
+<td>NAS 没有报告、反复 503</td>
+<td>检查挂载、容量、权限、归档积压和服务日志。已受理的请求等待后读取原会话，禁止回退到 4096 展示原文</td>
+</tr>
+<tr>
+<td>报告重复或覆盖</td>
+<td>排查历史定时任务、现场自写归档程序和重复触发。保留证据，再确认唯一写入方</td>
+</tr>
+</tbody>
+</table></div>
+</section><section id="s6"><h2><span class="serial">06</span>验收清单</h2><div class="grid"><table>
+<thead>
+<tr>
+<th>用例</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同步与异步</td>
+<td>两个入口均只有一段短文本。轮询未完成时为空，重复提交同一会话不产生第二份报告</td>
+</tr>
+<tr>
+<td>SSE 与重连</td>
+<td>不含原始消息、工具结果、模型草稿或错误体。已归档后才通知空闲，重连可轮询</td>
+</tr>
+<tr>
+<td>多会话与分页</td>
+<td>不互串，不可通过分页取回原始材料。会话只返回必要元数据</td>
+</tr>
+<tr>
+<td>NAS 一致性</td>
+<td>每次一目录，固定分界线一处，末行仅一条状态。正文与内部定稿相符，后两行与前端完全一致</td>
+</tr>
+<tr>
+<td>拒绝、忙碌、中止及超时</td>
+<td>可读的失败原因或操作建议，未完成不报正常。先核实服务状态，禁止用空答抵通过</td>
+</tr>
+<tr>
+<td>断盘、补发及提前删除</td>
+<td>写入异常时不提早报完成，恢复后只发布一次，补发完成前阻止清理</td>
+</tr>
+<tr>
+<td>高风险与恢复</td>
+<td>同步备缺失、同节点故障及集中提交等待同时成立才保留紧急影响。普通复制延迟或告警已恢复不得误升</td>
+</tr>
+<tr>
+<td>历史格式</td>
+<td>新报告按新格式核验，旧报告不回写。核查程序仍以完整详细分析判定必答点</td>
+</tr>
+</tbody>
+</table></div><p><strong>本次本地验证</strong>　覆盖 19 道巡检题的 166 份可比历史定稿均通过协议回放。第二轮诊断、巡检和脚本组合测试通过 1,085 项。实测后生成的独立包在不含 rg 的路径下分别实测加载 22、23、3 个技能。评测工具自检共 656 项，先前受本机端口限制的 7 项已补测通过。</p><p><strong>补充测试</strong>　13 个场景在进程内用模拟数据运行了 73 条技能命令。12 个场景的冒烟检查通过。仅传实例名的对账巡检按预设登录 postgres，业务表位于另一库，获取执行计划时按预期出现一次 HTTP 400。该项保留原始异常记录，执行历史、巡检收尾和状态生成均已完成。另 4 个依赖数据库的场景仅验证了模拟行或缺证时的处理逻辑。已修正较长的索引定义遮住索引可用状态的问题，38 项相关测试通过。以上均不计作模型新成绩。</p><p><strong>巡检镜像验证</strong>　真实模型在隔离的 Harbor 回放环境完成两轮作答。巡检归档校验通过 24/24 次，其中 3 次是兜底报告。核对了详细正文或兜底说明、17 个井号、总结、状态与目录。兜底归档通过不代表诊断通过。评测使用完整分析判断诊断质量，前端用户只读短回复。每轮均确认 47 个案例文件所在目录只读挂载，沿用相同的回放服务、184 条 SQL、104 条 API 与数据库镜像。</p><p>另在本机两版巡检容器的 4097 端口分别验证同步、异步及兜底三种响应。正常路径使用模拟模型和预置状态，兜底路径缺少收尾状态。同步和异步请求并发执行，核对每份 NAS 报告仅有一道分界线，分界线后的两行与前端逐字相同，删除会话后报告仍可读取。此项只验证接口与存储行为，不计模型通过数。</p><p><strong>实测后的修订</strong>　同步了回答出口对写作提示语的过滤，补齐备库参数取舍说明，修正了会话限额的类型检查。增加了复制槽处置的证据边界测试。相关 57 项本地测试和类型检查通过。后续修订没有重新调用模型，第 7、8 节成绩仅对应两轮实测时的镜像。</p><p><strong>生产切换前</strong>　按现场环境复测 NAS 断盘补发、超时、回退和新增时延。交付前核对实际发布镜像的版本与摘要。本次未改生产环境。</p></section><section id="site"><h2><span class="serial">07</span>现场另备与登记</h2><p><strong>以下项目需要现场提供、确认或按需申请。</strong> 发布包提供程序、清单与示例，环境地址、业务数据、证书和授权由各责任方保管。本页不采集账号或密钥。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>责任方</th>
+<th>要准备的内容</th>
+<th>交接时核对</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>平台与网络</td>
+<td>目标集群、命名空间、受控 kubeconfig、镜像仓库前缀、仓库 CA 与拉取授权，节点架构、配额、DNS 与出入口策略</td>
+<td>执行 <code>kubectl config current-context</code> 确认环境。验证模型、GRMP、存储、SSO 和必要的 Kubernetes API 路径</td>
+</tr>
+<tr>
+<td>存储</td>
+<td>RWX 卷、存储类或静态 PV、备份与容量告警。<code>nas-pvc.yaml</code> 示例为 <code>nas</code> 类、500 Gi，按实际容量调整</td>
+<td>PVC <code>nas</code> 已 Bound。准备 <code>users/</code>、<code>kb/</code>、<code>inspect/</code> 子目录。巡检 UID/GID 1000:1000 可创建、写入并重命名归档目录，巡检读取的知识库为只读</td>
+</tr>
+<tr>
+<td>模型团队</td>
+<td><code>MODEL_BASE_URL</code>、<code>MODEL_ID</code>、上下文和输出上限、访问密钥。按知识库方案准备向量检索服务或确认降级策略</td>
+<td><code>agent-config</code> 的模型参数与模型能力一致，<code>model-api</code> 中的 <code>MODEL_API_KEY</code> 由服务端使用</td>
+</tr>
+<tr>
+<td>中间件与 DBA</td>
+<td>GRMP 主机、端口、路径、应用标识、认证模式、用户授权和实例映射。按需要提供签名密钥及巡检专用令牌</td>
+<td>使用授权的非生产实例做只读取数。检查执行库、脚本版本、数据范围与错误回传</td>
+</tr>
+<tr>
+<td>身份与安全</td>
+<td>SSO 入口、可信用户头、角色映射、管理员权限与服务认证。浏览器到业务后端使用现场加密入口</td>
+<td>入口清除外部伪造的身份头。前端不嵌入管理员令牌、模型密钥或巡检口令</td>
+</tr>
+<tr>
+<td>知识库与规范负责人</td>
+<td>官方标准文档由 <code>kbstd</code> 交付。业务知识库材料、正式根规范、现有索引与导入进度由现场单独备份、授权和交接</td>
+<td>区分标准文档、业务材料和根规范。核对 <code>kb/docsets/</code> 与一条已知文档的检索结果</td>
+</tr>
+<tr>
+<td>Fuyao 运维</td>
+<td>启用时准备模板构建服务、平台 API、受控配置、网络路由和状态服务授权</td>
+<td>模板构建机可访问本机临时 OCI 服务，平台可调度对应 CPU 架构</td>
+</tr>
+</tbody>
+</table></div>
+<h3>配置与 Secret 对照</h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>清单或资源</th>
+<th>用途与关键字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>agent-config</code>、<code>agent-roles</code></td>
+<td>中间件、模型、白名单、知识库限制与角色映射。核对 <code>GRMP_API_HOST</code>、<code>GRMP_API_PORT</code>、<code>GRMP_PATH_PREFIX</code>、<code>GRMP_APPKEY</code> 和 <code>GRMP_SIGN_MODE</code></td>
+</tr>
+<tr>
+<td><code>gateway-config</code></td>
+<td><code>USER_IMAGE_REGISTRY</code>、<code>USER_IMAGE_TAG</code> 决定新建用户环境的镜像。另核对 <code>RUNTIME_MODE</code>、<code>PULL_POLICY</code>、角色和身份头配置</td>
+</tr>
+<tr>
+<td><code>inspect-config</code></td>
+<td><code>INSPECT_MAX_CONCURRENT=4</code>、<code>INSPECT_ARCHIVE_SETTLE_S=5</code>、<code>INSPECT_SESSION_RETAIN_DAYS=7</code> 为默认值。会话清理不删除 NAS 报告</td>
+</tr>
+<tr>
+<td><code>model-api</code>、<code>gateway-auth</code></td>
+<td>模型服务密钥和网关 <code>TRUST_SECRET</code>、<code>ADMIN_TOKEN</code>。对应 <code>secret-model.example.yaml</code>、<code>secret-gateway.example.yaml</code></td>
+</tr>
+<tr>
+<td><code>inspect-auth</code>、<code>grmp-token-inspect</code></td>
+<td>业务后端调用 4097 需要 <code>OPENCODE_SERVER_PASSWORD</code>。中间件令牌按现场认证模式提供 <code>GRMP_AUTH_TOKEN</code>。参照 <code>secret-inspect.example.yaml</code></td>
+</tr>
+<tr>
+<td><code>grmp-sm2</code>、<code>sandbox-control</code></td>
+<td>前者用于对应签名模式。后者用于固定池和 Fuyao 控制认证，按需运行模式无需此项。参照 <code>secret-grmp-sm2.example.yaml</code> 和 <code>secret-sandbox-control.example.yaml</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>普通用户按实际授权核对 <code>grmp-token-&lt;工号&gt;</code>。知识库管理员由受信角色头或 <code>agent-roles</code> 映射。请确认普通账号无法获得导入或管理权限。</p>
+<h3>单独取得的知识库和根规范</h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>材料</th>
+<th>来源与处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标准文档集</td>
+<td>直接使用同版本 <code>gaussdb-agent-kbstd</code>。仅自建该镜像时才需要 <code>kb-std-*.tar.gz</code> 输入目录</td>
+</tr>
+<tr>
+<td>生产问题知识库（按需）</td>
+<td>既有独立包 <code>kb-prod47-2026.12.tar.gz</code> 与 <code>kb-prod47-2026.12.tar.gz.sha256</code>，经授权渠道另取。含 47 个生产问题，共 56 个文件，压缩包 241,752 字节。它与本次 33 个发布附件分开交付</td>
+</tr>
+<tr>
+<td>现场知识库</td>
+<td>保留 <code>kb.yaml</code>、已有 <code>VERSION</code>、业务材料、原索引和未发布改动。独立包不提供现场配置。管理员在导入环境完成备份、合并、建索引和验证</td>
+</tr>
+<tr>
+<td>正式根规范</td>
+<td><code>docker/rootspec/</code> 内三份为预置模板。正式文本由规范负责人交付，在<a href="#fuyao">根规范替换步骤</a>处理</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>47 个问题的独立包。</strong> 使用 2026.12 批次时，按原交付说明核对 SHA-256 <code>145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5</code>。先检查现场是否已导入，核对重复条目，备份后由管理员按<a href="https://sqlrush.github.io/gh_gs_k8s_agent/kb-prod47/">独立包部署图解</a>完成导入和 <code>kb.py index</code>，再切换诊断账号做只读检索。此处引用原独立包的校验值，新批次按随包清单核对。</p>
+<h3>哪些 SQL 需要执行</h3>
+<p>首装时由中间件团队核准 <code>scripts-align.sql</code>（184 条 SQL）和 <code>scripts-api.sql</code>（104 条管控 API）。在指定的中间件登记环境按既有流程导入，保留导入前备份和核对结果。不要在被巡检的业务实例直接运行登记脚本。从 v1.7.5 升级无新增登记项、无新增必填配置。已有全量登记时先比对差异，保留现场白名单开关和权限策略。</p>
+</section><section id="k8s"><h2><span class="serial">08</span>集群安装与发版台</h2><h3>先选择一种发布方式</h3>
+<p><strong>发版台。</strong> 在受控 Linux 跳板机将 <code>release.yaml</code>、业务包、清单包、配套校验文件、与跳板机架构一致的发版台镜像和 <code>release-console.sh</code> 放在同一个版本目录。保留发版台历史状态目录。启动后在本机打开 <code>http://127.0.0.1:8090</code>，远程操作使用受控隧道。按版本识别、资源扫描、参数核对、镜像入库、清单预览、执行和验收的顺序操作。发版台自身无需部署到集群。</p>
+<pre><code class="language-bash"># 在版本包目录执行，事先确认 KUBECONFIG 指向正确集群
+bash release-console.sh --help
+bash release-console.sh
+# 查看启动日志
+bash release-console.sh logs
+</code></pre>
+<p><strong>手工部署。</strong> 先把清单复制到独立工作区，选择 <code>k8s/overlays/prod</code> 或对应现场 overlay。使用 Fuyao 时核对专用 overlay。下方步骤面向手工路径。发版台已经管理的资源应从同一流程更新，避免两边重复发布。</p>
+<ol>
+<li>确认目标命名空间，创建或复用现场命名空间、RWX 存储与 Secret。<code>k8s/base/kustomization.yaml</code> 未自动创建示例 Secret 或示例 PV。根据环境注入真实值，禁止把密钥写入交付文档或提交到 Git。</li>
+<li>调整 <code>k8s/base/</code>、环境 overlay、动态模板、服务账号权限与 NetworkPolicy。替换网关、前端、巡检和知识库安装 Job 的镜像引用。核实 <code>gateway-config</code> 中新建用户 Pod 使用的仓库与版本。固定池另按池化手册生成和更新槽位。</li>
+<li>渲染现场清单，确认节点架构、PVC、镜像和凭据引用。对已运行环境先比对变更。使用批准后的清单执行应用，保存发布记录。下方 <code>apply</code> 命令会修改当前目标集群。</li>
+<li>等待知识库安装 Job 完成。核对前端和网关，使用授权测试用户验证身份、诊断 Pod 或池化槽位。由知识库管理员验证导入环境，最后从业务后端验收巡检。</li>
+</ol>
+<pre><code class="language-bash"># 在受控工作区执行。先完成现场配置，再渲染和预检
+kubectl config current-context
+kubectl get nodes -L kubernetes.io/arch
+kubectl kustomize k8s/overlays/prod &gt; rendered-v1.7.6.yaml
+kubectl apply --dry-run=server -f rendered-v1.7.6.yaml
+</code></pre>
+<pre><code class="language-bash"># 仅在变更窗口内应用已核准的清单
+kubectl apply -f rendered-v1.7.6.yaml
+</code></pre>
+<h3>部署后逐项确认</h3>
+<pre><code class="language-bash">NS=gaussdb-agent
+kubectl -n &quot;$NS&quot; get pvc nas
+kubectl -n &quot;$NS&quot; get deploy,svc,job,pod -o wide
+kubectl -n &quot;$NS&quot; wait --for=condition=complete job/kbstd-install-v1-7-6 --timeout=600s
+for name in gateway frontend inspect; do
+  kubectl -n &quot;$NS&quot; rollout status &quot;deployment/$name&quot; --timeout=300s
+done
+kubectl -n &quot;$NS&quot; get configmap gateway-config -o jsonpath='{.data.USER_IMAGE_REGISTRY}{&quot; &quot;}{.data.USER_IMAGE_TAG}{&quot;\n&quot;}'
+</code></pre>
+<p><code>kbstd-install-v1-7-6</code> 使用 <code>kbstd</code> 和 <code>kb-import</code> 两个镜像完成标准文档安装。若 Job 已按现场策略清理，查看历史日志并核验 NAS 文档目录。新建诊断或导入环境后再检查实际镜像，避免只检查常驻服务。</p>
+</section><section id="build"><h2><span class="serial">09</span>从源码构建镜像</h2><h3>先备齐构建输入</h3>
+<p>使用完整主仓的 Git 检出目录，保持目录结构与可执行位。构建机准备 Git、Bash、Docker Buildx、目标平台构建能力和项目 Dockerfile 所需的基础镜像与依赖源。隔离网环境可直接使用已交付镜像，或在联网构建机完成构建与封包后再转运。版本采用 OpenCode 1.18.27。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th>构建入口</th>
+<th>产物与外部输入</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>docker/Dockerfile</code></td>
+<td>目标 <code>runtime</code>、<code>kb-import</code>、<code>inspect</code>。按角色安装技能、插件、启动脚本与服务</td>
+</tr>
+<tr>
+<td><code>docker/Dockerfile.gateway</code>、<code>docker/Dockerfile.frontend</code></td>
+<td>接入网关与前端静态页面</td>
+</tr>
+<tr>
+<td><code>docker/Dockerfile.release</code></td>
+<td>跳板机使用的发版台</td>
+</tr>
+<tr>
+<td><code>docker/Dockerfile.kbstd</code></td>
+<td>标准知识库。需要独立的 <code>kb-std-*.tar.gz</code> 输入目录，Git 源码中没有文档数据包</td>
+</tr>
+<tr>
+<td><code>docker/Dockerfile.e2b</code></td>
+<td>Fuyao 两个模板使用同版运行镜像和标准文档集。先应用<a href="#fuyao">构建补丁</a></td>
+</tr>
+</tbody>
+</table></div>
+<h3>在本机架构构建</h3>
+<pre><code class="language-bash">cd gaussdb-agent
+TAG=agent-v1.7.6-oc1.18.27
+# 已取得标准知识库构建输入时
+bash scripts/build-images.sh &quot;$TAG&quot; --kbstd /path/to/kbstd
+</code></pre>
+<p>缺少该输入时，使用 <code>bash scripts/build-images.sh &quot;$TAG&quot;</code> 构建五个应用镜像和一个发版台镜像，再从同版镜像仓库或离线包取 <code>gaussdb-agent-kbstd</code>，在本机构建目录使用的标签下备齐。只执行无 <code>--kbstd</code> 的构建命令会缺少标准知识库。</p>
+<h3>生成本机单架构交付包</h3>
+<pre><code class="language-bash"># 在 Git 工作树内执行。示例为 AMD64 构建机
+bash scripts/package-images.sh &quot;$TAG&quot; --arch amd64
+</code></pre>
+<p>脚本会重建 <code>dist/gaussdb-$TAG/</code> 目录。先把原交付包保存到独立目录。跨架构时按 <code>scripts/package-images.sh</code> 的输入约定，另一架构使用带 <code>-amd64</code> 或 <code>-arm64</code> 的本机镜像标签。自建后的摘要以新生成的清单为准，给自建产物使用可区分的仓库路径，保留官方原包便于回退。</p>
+</section><section id="fuyao"><h2><span class="serial">10</span>Fuyao 与正式根规范</h2><h3>模板注册</h3>
+<p><code>runtime-e2b</code> 与 <code>kb-import-e2b</code> 用于诊断和导入。GHCR 的两种模板仅提供 ARM64。AMD64 请取对应离线 OCI 包。<code>inspect</code> 继续使用标准巡检部署。基础服务与 Fuyao 的 <code>statesvc</code>、<code>credproxy</code> 仍需相应业务镜像。平台侧准备受控 API 配置、网络与调度资源，按 <code>k8s/overlays/fuyao</code> 和 <code>k8s/fuyao/</code> 核对环境。</p>
+<ol>
+<li>升级前确认旧导入环境有无尚未发布的知识库改动。需要救援时先依照 Fuyao 部署手册使用 <code>fuyao-kb-rescue-save.py</code> 保存，再处理旧环境。</li>
+<li>在模板服务所在的构建机解开 <code>e2b-agent-v1.7.6.tar.gz</code>，保留 <code>e2b/scripts/</code> 与 <code>e2b/docker/</code> 的相对位置。<code>oci-serve.py</code> 由构建脚本启动，为平台提供本机临时只读仓库。</li>
+<li>选择平台目标架构和对应的 <code>.oci.tar</code>，检查参数后注册。命令会在指定平台创建模板，执行前核对当前平台配置。离线模板已做主机密钥清理。</li>
+<li>两个模板均就绪后，把返回的名称分别写入 <code>gateway-config</code> 的 <code>FUYAO_RUNTIME_TEMPLATE</code>、<code>FUYAO_IMPORT_TEMPLATE</code>。默认名称为 <code>gsdb-runtime-v1-7-6</code> 和 <code>gsdb-import-v1-7-6</code>。验证诊断与导入会话以及状态回写。</li>
+</ol>
+<pre><code class="language-bash">TAG=agent-v1.7.6-oc1.18.27
+ARCH=amd64
+tar -xzf e2b-agent-v1.7.6.tar.gz
+python3 e2b/scripts/build-e2b-template.py --help
+python3 e2b/scripts/build-e2b-template.py --tag &quot;$TAG&quot; --arch &quot;$ARCH&quot; \
+  --kind all --from-oci &quot;gaussdb-$TAG-e2b-$ARCH.oci.tar&quot;
+</code></pre>
+<h3>自行重建模板时</h3>
+<p>发布标签生成后，交付模板额外应用 <code>fuyao-host-keys-v1.7.6.patch</code>，在压层前移除 OpenSSH 安装时产生的主机密钥，SSH 服务启动时按需生成。<strong>只在从源码重新构建模板时</strong>，把补丁放在完整工程根目录，检查通过后应用一次。以下示例在已经构建好业务镜像和 kbstd 的 AMD64 主机执行。封包脚本会重建同名产物目录。</p>
+<pre><code class="language-bash">git apply --check fuyao-host-keys-v1.7.6.patch
+git apply fuyao-host-keys-v1.7.6.patch
+bash scripts/package-images.sh agent-v1.7.6-oc1.18.27 --arch amd64 --e2b
+</code></pre>
+<h3>需要替换根规范时</h3>
+<p>正式规范由现场提供。使用 Docker 25 或更高版本，在与业务镜像同架构的主机准备原始版本包、对应发版台镜像和 <code>rootspec-overlay.sh</code>。正式文件支持 Markdown、TXT、DOCX 或有文字层的 PDF。若同时使用 Fuyao，先准备同架构模板 OCI 包和解压好的 <code>e2b/</code> 工具目录。脚本会处理模板镜像。</p>
+<pre><code class="language-bash"># 在离线包目录运行。将示例输入目录改为正式路径
+bash rootspec-overlay.sh --docs /path/to/approved-docs --arch amd64
+</code></pre>
+<p>使用新生成的 <code>-rootspec</code> 目录。替换影响 <code>runtime</code> 与 <code>kb-import</code>，并会更新配套清单和校验值。检查新目录的 <code>release.yaml</code>、配套 <code>.sha256</code> 和实际规范检索结果。官方 <code>SHA256SUMS</code> 仅针对原始发布附件。现场定制包单独编号并保管，避免把定制内容推送到公开仓库。</p>
+</section><section id="upgrade"><h2><span class="serial">11</span>升级、回退与交接</h2><h3>从 v1.7.5 升级</h3>
+<ol>
+<li><strong>记录基线。</strong> 保存旧镜像的完整引用、平台摘要、渲染清单、现场配置、发版台状态、旧模板名和自定义脚本清单。备份 NAS、业务知识库和未完成的导入任务。不要把明文 Secret 放入交接表。</li>
+<li><strong>检查版本路径。</strong> 本次 <code>release.yaml</code> 的 <code>min_upgrade_from</code> 为 <code>agent-v1.4.0</code>，<code>mixed_with</code> 仅列 <code>agent-v1.7.5</code>。更早版本需要检查中间各版的迁移项，不可据此假设所有版本都能混跑。</li>
+<li><strong>先改调用方。</strong> 前端按两行解析，拒收旧版全文。关停新增巡检，等待在途会话结束，并在 4093 健康接口核对 <code>pending=0</code>。记录仍需补发的任务。</li>
+<li><strong>按清单切换。</strong> 更新六类业务镜像和实际模板引用。执行本版 <code>rebuild_kb_import</code> 步骤，重建知识库导入环境并保留其持久数据。升级独立包时同步公共库、插件和角色文件。使用现场根规范时基于新版本重新处理。</li>
+<li><strong>小范围验收。</strong> 使用新会话完成诊断、导入、巡检和前端回显验证。记录 NAS 的 <code>folder</code>、实际耗时、状态行和报告是否匹配，合格后再恢复入口。</li>
+</ol>
+<h3>回退触发与顺序</h3>
+<p>如发现归档持续失败、越权返回全文、用户无法认证、模板无法就绪或知识库不可读，先暂停新增流量并保留现场日志。确认没有未保存的导入改动，等待归档结束或记录待处理项。恢复上一版经过验证的镜像摘要、模板引用和配套配置。独立包按需要退回保留无 rg 修复的 <code>v1.7.5-r1</code>。保留 NAS 数据、报告和凭据，不要清空持久卷。</p>
+<p>旧版接口可能返回全文。先阻断直接展示原文的路径，再切换兼容的调用端。复核登录、知识库读写、巡检落盘和访问边界，通过后再开放入口。</p>
+<h3>交接单</h3>
+<div class="handover"><label><input type="checkbox">记录环境、目标平台、发布标签和实际镜像摘要</label><label><input type="checkbox">备份旧镜像引用、现场配置与业务数据，明确回退负责人</label><label><input type="checkbox">核对所选交付文件、校验结果与内网镜像仓库地址</label><label><input type="checkbox">核对 NAS、Secret、白名单、路由和角色权限</label><label><input type="checkbox">记录网关、前端、诊断与知识库导入验证结果</label><label><input type="checkbox">核对 4097 的两行回复与 NAS 报告尾部完全一致</label><label><input type="checkbox">登记升级窗口、遗留项、验收人员与恢复入口时间</label><div class="row"><output id="progress">已核对 0 / 7</output><button id="saveCheck">下载交接记录</button></div></div><p class="footnote">按本次上线范围确认，未涉及的项目在记录中标明。勾选仅在本页有效，刷新前请下载记录。</p>
+<h3>相关文档</h3>
+<div class="refs"><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E4%BB%8E%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA%E5%88%B0K8s%E8%BF%90%E8%A1%8C-%E5%AE%8C%E6%95%B4%E6%89%8B%E5%86%8C.md" class="">从源码构建到K8s运行-完整手册</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E9%83%A8%E7%BD%B2%E6%89%8B%E5%86%8C-%E4%BB%8E%E9%9B%B6%E5%88%B0%E4%B8%8A%E7%BA%BF.md" class="">部署手册-从零到上线</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E5%8F%91%E7%89%88%E5%8F%B0-%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C.md" class="">发版台-运维手册</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E5%8F%82%E6%95%B0%E6%89%8B%E5%86%8C.md" class="">参数手册</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E5%9B%BA%E5%AE%9A%E6%B1%A0%E5%8C%96%E6%89%8B%E5%86%8C.md" class="">固定池化手册</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/Fuyao%E6%B2%99%E7%AE%B1%E9%83%A8%E7%BD%B2%E6%89%8B%E5%86%8C.md" class="">Fuyao沙箱部署手册</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E6%8E%A5%E5%85%A5%E6%89%8B%E5%86%8C-SSO%E4%B8%8EK8s.md" class="">接入手册-SSO与K8s</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E5%89%8D%E7%AB%AF%E5%AF%B9%E6%8E%A5%E6%8E%A5%E5%8F%A3%E8%AF%B4%E6%98%8E.md" class="">前端对接接口说明</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E5%AF%B9%E6%8E%A5%E6%B8%85%E5%8D%95-%E5%90%84%E6%96%B9%E8%A6%81%E5%81%9A%E4%BB%80%E4%B9%88.md" class="">对接清单-各方要做什么</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E4%BB%93%E5%BA%93%E7%BB%93%E6%9E%84%E8%AF%B4%E6%98%8E.md" class="">仓库结构说明</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/%E7%89%88%E6%9C%AC%E8%AF%B4%E6%98%8E.md" class="">版本说明</a><a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docs/delivery/v1.7.6-%E4%BA%A4%E4%BB%98%E6%89%8B%E5%86%8C.md" class="">delivery/v1.7.6-交付手册</a></div><p>早期通用文档里的示例标签仅作流程参考。v1.7.6 的下载地址、镜像名和参数以本次发布清单及固定标签下的部署文件为准。</p>
+</section><section id="s1"><h2><span class="serial">12</span>巡检人员看到什么</h2><p>以下用脱敏的 CPU 告警场景说明。实例名称和数值仅供联调，示例回复由归档代码生成。总结控制在 120 字内，状态行另计。即使未查项较多，也要完整返回。</p><div class="casebox"><div class="buttons" id="choose"><button aria-pressed="true" data-value="0">CPU 告警待核实</button><button aria-pressed="false" data-value="1">同步备故障</button><button aria-pressed="false" data-value="2">CPU 已回落</button><button aria-pressed="false" data-value="3">巡检正常</button><button aria-pressed="false" data-value="4">超时未完成</button></div><div class="switcher"><button aria-pressed="true" data-value="short">前端回复</button><button aria-pressed="false" data-value="report">NAS 全文</button><button id="copy">复制正文</button></div><pre aria-live="polite" id="preview"><code>P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
+&lt;!-- inspect-status {"folder":"2026-12-24/巡检_示例实例_155630_af1c26","status":"issues","top_severity":"P2","alert_verdict":"n/a","needs_human":2,"unchecked":["api.gaussdb.instance.list","api.gaussdb.instance.components","api.gaussdb.instance.ha_balance","api.tpops.host.list","api.tpops.alarm.records","api.tpops.alarm.counts","api.gaussdb.instance.volume_usage","api.gaussdb.inspection.records","api.gaussdb.inspection.item_results","api.tpops.monitor.metrics","lockwait.pairs","health.stale_stats","change.recent_ddl","change.recent_stats"],"elapsed_s":223,"fallback":false} --&gt;</code></pre><p class="note" id="description"></p></div><div class="printoriginal"><h3>前端收到的完整正文</h3><pre><code class="language-text">P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。
 &lt;!-- inspect-status {"folder":"2026-12-24/巡检_示例实例_155630_af1c26","status":"issues","top_severity":"P2","alert_verdict":"n/a","needs_human":2,"unchecked":["api.gaussdb.instance.list","api.gaussdb.instance.components","api.gaussdb.instance.ha_balance","api.tpops.host.list","api.tpops.alarm.records","api.tpops.alarm.counts","api.gaussdb.instance.volume_usage","api.gaussdb.inspection.records","api.gaussdb.inspection.item_results","api.tpops.monitor.metrics","lockwait.pairs","health.stale_stats","change.recent_ddl","change.recent_stats"],"elapsed_s":223,"fallback":false} --&gt;
 </code></pre><p>页面默认只显示第一行。第二行是原有机器状态，调用方在 Markdown 渲染前解析。告警是否已确认、是否需要人工复核，均以该状态与完整报告为准。</p><h3>同次巡检在 NAS 上的 report.md</h3><pre><code class="language-text">**分析结论**
 采样窗口为 14:53:29 至 15:57:34，比指定窗口略宽。在本次连接的库中，高频写入居 CPU 消耗前列。其中一条 MERGE 执行 1,739,120 次，累计消耗 493.7 秒 CPU。单次执行很快，累计开销主要来自调用量。
@@ -145,7 +731,7 @@ P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。
 <td>本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。</td>
 </tr>
 </tbody>
-</table></div></div></section><section id="s2"><h2><span class="serial">02</span>前端接入</h2><p>巡检服务在默认命名空间中的地址为 <code>http://inspect.gaussdb-agent.svc:4097</code>。调用方通过受信业务后端转发，使用 HTTP Basic，用户名为 <code>opencode</code>。密码由服务端从现有 <code>inspect-auth</code> 读取，禁止写入浏览器脚本、URL 或业务日志。跨网络访问须经过现场加密入口。Pod 内的 4096 和 4093 不对外开放。</p><div class="grid"><table>
+</table></div></div></section><section id="s2"><h2><span class="serial">13</span>前端接入</h2><p>巡检服务在默认命名空间中的地址为 <code>http://inspect.gaussdb-agent.svc:4097</code>。调用方通过受信业务后端转发，使用 HTTP Basic，用户名为 <code>opencode</code>。密码由服务端从现有 <code>inspect-auth</code> 读取，禁止写入浏览器脚本、URL 或业务日志。跨网络访问须经过现场加密入口。Pod 内的 4096 和 4093 不对外开放。</p><div class="grid"><table>
 <thead>
 <tr>
 <th>方式</th>
@@ -240,7 +826,7 @@ jq -e 'type=="array" and length==1 and .[0].info.role=="assistant"' "$reply" &gt
       !Number.isInteger(status.needs_human)) throw Error("巡检状态错误")
   return {summary, status}
 }
-</code></pre><p>显示总结时使用 <code>textContent</code>。保留状态对象用于图标、筛选和按权限查询归档。<code>limit=0</code> 或有效 <code>before</code> 游标返回空数组，不提供原始历史消息。</p></section><section id="s3"><h2><span class="serial">03</span>八个状态字段</h2><div class="grid"><table>
+</code></pre><p>显示总结时使用 <code>textContent</code>。保留状态对象用于图标、筛选和按权限查询归档。<code>limit=0</code> 或有效 <code>before</code> 游标返回空数组，不提供原始历史消息。</p></section><section id="s3"><h2><span class="serial">14</span>八个状态字段</h2><div class="grid"><table>
 <thead>
 <tr>
 <th>字段</th>
@@ -290,7 +876,7 @@ jq -e 'type=="array" and length==1 and .[0].info.role=="assistant"' "$reply" &gt
 <td>兜底收尾标识。为 true 时须关注未完成部分，不据此判定业务已恢复</td>
 </tr>
 </tbody>
-</table></div><p>HTTP 状态说明调用是否成功。巡检结论在 <code>status</code> 字段中。HTTP 200 也可能对应 busy、rejected、failed 或 fallback。未知值转人工核查，不按正常处理。</p></section><section id="s4"><h2><span class="serial">04</span>NAS 保存与故障处理</h2><pre><code class="language-text">/nas/inspect/&lt;folder&gt;/
+</table></div><p>HTTP 状态说明调用是否成功。巡检结论在 <code>status</code> 字段中。HTTP 200 也可能对应 busy、rejected、failed 或 fallback。未知值转人工核查，不按正常处理。</p></section><section id="s4"><h2><span class="serial">15</span>NAS 保存与故障处理</h2><pre><code class="language-text">/nas/inspect/&lt;folder&gt;/
   report.md       详细分析 + 分界线 + 总结 + 状态行
   report.json     inspect-report/v1，含会话、发现、文件摘要和时间
   trigger.json    原始巡检输入
@@ -328,97 +914,9 @@ jq -e 'type=="array" and length==1 and .[0].info.role=="assistant"' "$reply" &gt
 <td>暂停切流，核对会话、目录、文件摘要、当前镜像和代理缓存</td>
 </tr>
 </tbody>
-</table></div><p>NAS 写入最多尝试 3 次，仍失败时进入本地待补发区，约每 30 秒重试。待补发期间不发送完成通知，不清理唯一副本。默认待补发区位于 <code>emptyDir</code>，Pod 重建可能丢失积压。<strong>积压未归零时不得主动重建 Pod。</strong> 如需跨 Pod 保留积压，应事先将 <code>INSPECT_PENDING</code> 指到独立持久卷，并验证断盘恢复。</p></section><section id="s5"><h2><span class="serial">05</span>安装、升级与回退</h2><h3>交付范围</h3><div class="grid"><table>
-<thead>
-<tr>
-<th>组件</th>
-<th>核对项</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>巡检镜像</td>
-<td><code>gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27</code>，含 4097 网关、归档进程、收尾插件和巡检技能</td>
-</tr>
-<tr>
-<td>诊断运行镜像</td>
-<td>增加实测依据和处置路径。普通诊断接口保持原样</td>
-</tr>
-<tr>
-<td>独立包</td>
-<td>diag 含 22 个技能，inspect 含 23 个，kbimport 含 3 个。三包均包含 <code>plugins/gaussdb-skill.js</code></td>
-</tr>
-<tr>
-<td>配置</td>
-<td>沿用 184 条 SQL 与 104 条管控 API，无增量登记和新增必填变量。原有白名单开关保持现场策略</td>
-</tr>
-<tr>
-<td>兼容性</td>
-<td>OpenCode 1.18.27。保留 v1.7.5-r1 的无 rg 加载方式。独立巡检包附带归档与网关源码，自建镜像须自行接入进程和 NAS</td>
-</tr>
-</tbody>
-</table></div><p><a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.6">下载 v1.7.6</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect-v1.7.6">巡检包与归档组件</a></p><h3>自建巡检镜像如何接入短回复</h3><p><strong>安装范围</strong>　本版 <code>inspect</code> 包新增 <code>archiver/</code>，包含 8 个文件。使用标准 <code>gaussdb-agent-inspect</code> 镜像时已内置这些文件。自建镜像须同时更新同版技能、归档进程和网关。自建环境原有的 <code>archive_once.py</code> 不属于标准发布文件，升级前保留现场副本并核对其调用关系，避免两个写入程序重复归档。</p><ol>
-<li>按<a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/Dockerfile#L140-L167">标准镜像构建文件</a>保留巡检角色、只读权限和收尾插件。将 <code>archiver/</code> 内两个 Python 入口文件与完整的 <code>inspectlib/</code> 一并复制到 <code>/opt/agent/</code>。它们与 <code>skills/</code> 分开安装。<code>GSDB_SKILLS_DIR</code> 应指向可同时找到 <code>common/</code> 和 <code>gaussdb-inspect/</code> 等技能目录的安装位置。</li>
-<li>对照<a href="https://github.com/sqlrush/gh_gs_k8s_agent/blob/agent-v1.7.6/docker/entrypoint.sh#L46-L90">标准启动脚本</a>启动 OpenCode、归档进程和网关。三个进程共享同一巡检工作目录、会话和服务端认证配置。将 <code>INSPECT_NAS</code> 指向可写的 NAS 挂载目录，默认 <code>/nas/inspect</code>。不要把密码写入镜像。OpenCode 的 4096 和归档接口的 4093 仅监听本机。业务后端通过受保护的 4097 网关接入。</li>
-<li>用新会话验收。完整 <code>report.md</code> 含单独一行 <code>#################</code>。其后的两行须与 4097 返回的 <code>parts[0].text</code> 逐字一致。第一行展示一至两句总结，第二行保留完整 <code>inspect-status</code>。只有技能文件更新或直接访问 4096 时，仍可能读到全文。归档暂不可用时在原会话重试，禁止回退到读取原始回复。</li>
-</ol><p><a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.6/">交付手册与接口示例</a></p><h3>上线前准备</h3><ol>
-<li>从已核准的交付清单确认镜像版本、架构和摘要。留存原镜像摘要、配置和调用端版本。对照当前挂载及凭据，保留原知识库和 NAS 数据。</li>
-<li>先升级调用端，验证只接受短回复。确认生产入口只指向 4097，任何反向代理都不直接暴露 4096、4093。</li>
-<li>暂停新增巡检，让现有会话完成。通过巡检容器内的只读健康接口确认 <code>pending=0</code>，检查未完成任务。默认单副本和 Recreate 策略需要预留切换时间。</li>
-<li>核对 NAS 的 <code>inspect/</code> 子目录存在，容器 UID/GID 为 1000:1000，检查写入和目录改名权限，保持知识库挂载只读。</li>
-<li>独立包升级前备份本地配置、白名单和自定义插件。按包内《补充说明》更新 <code>skills/</code>、<code>common/</code>、登记脚本与 <code>plugins/</code>。插件应与实际技能目录配套。</li>
-</ol><h3>构建与部署核对</h3><p>以下构建示例供离线验证环境使用，需先满足仓库的镜像构建与模拟服务前提。本手册不包含真实生产凭据。</p><pre><code class="language-bash">tag=agent-v1.7.6-oc1.18.27
-scripts/build-images.sh "$tag"
-scripts/smoke-image.sh "$tag"
-</code></pre><p>通过现场发版流程更新镜像和对应清单。巡检 Deployment 的 <code>check-nas</code> 初始化容器、<code>inspect</code> 主容器及 <code>credproxy</code> 伴生容器均引用同版镜像。知识库导入更新保留持久卷。以下只读命令用于切换前后核实实际状态。</p><pre><code class="language-bash">ns=gaussdb-agent
-kubectl -n "$ns" get deployment inspect
-kubectl -n "$ns" get service inspect
-kubectl -n "$ns" get pods -l app=gaussdb-inspect -o wide
-kubectl -n "$ns" exec deploy/inspect -c inspect -- python3 -c \
-  'import urllib.request as u; print(u.urlopen("http://127.0.0.1:4093/health",timeout=5).read().decode())'
-kubectl -n "$ns" rollout status deployment/inspect --timeout=300s
-</code></pre><p>默认 <code>INSPECT_MAX_CONCURRENT=4</code>，<code>INSPECT_ARCHIVE_SETTLE_S=5</code>，<code>INSPECT_SESSION_RETAIN_DAYS=7</code>。会话清理不删除 NAS 报告。巡检时限默认 300 秒、最长 600 秒，75% 时提示收尾，85% 停止取证。需另计归档稳定等待和写盘耗时。</p><h3>回退</h3><p>暂停新请求，待积压归零后恢复已验证的 v1.7.5 镜像及对应配置，保留既有 NAS 报告。旧版本接口会返回全文，<strong>先阻断直接展示旧回复的路径</strong>，确认前端兼容策略再恢复业务。独立包回退使用保留无 rg 修复的 v1.7.5-r1。按下节重新做一轮调用验证。</p></section><section id="s6"><h2><span class="serial">06</span>验收清单</h2><div class="grid"><table>
-<thead>
-<tr>
-<th>用例</th>
-<th>通过标准</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>同步与异步</td>
-<td>两个入口均只有一段短文本。轮询未完成时为空，重复提交同一会话不产生第二份报告</td>
-</tr>
-<tr>
-<td>SSE 与重连</td>
-<td>不含原始消息、工具结果、模型草稿或错误体。已归档后才通知空闲，重连可轮询</td>
-</tr>
-<tr>
-<td>多会话与分页</td>
-<td>不互串，不可通过分页取回原始材料。会话只返回必要元数据</td>
-</tr>
-<tr>
-<td>NAS 一致性</td>
-<td>每次一目录，固定分界线一处，末行仅一条状态。正文与内部定稿相符，后两行与前端完全一致</td>
-</tr>
-<tr>
-<td>拒绝、忙碌、中止及超时</td>
-<td>可读的失败原因或操作建议，未完成不报正常。先核实服务状态，禁止用空答抵通过</td>
-</tr>
-<tr>
-<td>断盘、补发及提前删除</td>
-<td>写入异常时不提早报完成，恢复后只发布一次，补发完成前阻止清理</td>
-</tr>
-<tr>
-<td>高风险与恢复</td>
-<td>同步备缺失、同节点故障及集中提交等待同时成立才保留紧急影响。普通复制延迟或告警已恢复不得误升</td>
-</tr>
-<tr>
-<td>历史格式</td>
-<td>新报告按新格式核验，旧报告不回写。核查程序仍以完整详细分析判定必答点</td>
-</tr>
-</tbody>
-</table></div><p><strong>本次本地验证</strong>　覆盖 19 道巡检题的 166 份可比历史定稿均通过协议回放。第二轮诊断、巡检和脚本组合测试通过 1,085 项。实测后生成的独立包在不含 rg 的路径下分别实测加载 22、23、3 个技能。评测工具自检共 656 项，先前受本机端口限制的 7 项已补测通过。</p><p><strong>补充测试</strong>　13 个场景在进程内用模拟数据运行了 73 条技能命令。12 个场景的冒烟检查通过。仅传实例名的对账巡检按预设登录 postgres，业务表位于另一库，获取执行计划时按预期出现一次 HTTP 400。该项保留原始异常记录，执行历史、巡检收尾和状态生成均已完成。另 4 个依赖数据库的场景仅验证了模拟行或缺证时的处理逻辑。已修正较长的索引定义遮住索引可用状态的问题，38 项相关测试通过。以上均不计作模型新成绩。</p><p><strong>巡检镜像验证</strong>　真实模型在隔离的 Harbor 回放环境完成两轮作答。巡检归档校验通过 24/24 次，其中 3 次是兜底报告。核对了详细正文或兜底说明、17 个井号、总结、状态与目录。兜底归档通过不代表诊断通过。评测使用完整分析判断诊断质量，前端用户只读短回复。每轮均确认 47 个案例文件所在目录只读挂载，沿用相同的回放服务、184 条 SQL、104 条 API 与数据库镜像。</p><p>另在本机两版巡检容器的 4097 端口分别验证同步、异步及兜底三种响应。正常路径使用模拟模型和预置状态，兜底路径缺少收尾状态。同步和异步请求并发执行，核对每份 NAS 报告仅有一道分界线，分界线后的两行与前端逐字相同，删除会话后报告仍可读取。此项只验证接口与存储行为，不计模型通过数。</p><p><strong>实测后的修订</strong>　同步了回答出口对写作提示语的过滤，补齐备库参数取舍说明，修正了会话限额的类型检查。增加了复制槽处置的证据边界测试。相关 57 项本地测试和类型检查通过。后续修订没有重新调用模型，第 7、8 节成绩仅对应两轮实测时的镜像。</p><p><strong>生产切换前</strong>　按现场环境复测 NAS 断盘补发、超时、回退和新增时延。交付前核对实际发布镜像的版本与摘要。本次未改生产环境。</p></section><section id="s7"><h2><span class="serial">07</span>两轮优化与统一评分</h2><p><strong>第 11 轮基线</strong>　58 题中最终通过 41 题，程序未过 9 题，另有 8 题程序达标但裁判未达标。19 道巡检题属于同一套 58 题。程序目标为未过不超过 3 题，即至少 55/58 道程序达标。最终通过目标为超过 45 题，至少 46/58。最终通过数和程序通过数分别统计，需分别净增至少 5 题和 6 题。</p><p><strong>第一轮代码优化</strong>　保留同一对象、同一快照的冲突分布、计划变化、参数和外键列序，给出人工处置条件与复验路径。对同步备事故分开记录当前影响和根因置信度。已用上一轮 18 份巡检台账复核，3 份满足同步备故障的严格条件，其余 15 份未触发这条规则。</p><p><strong>第二轮代码优化</strong>　按同实例、时间和属主复核调度作业，按采样窗口区分批次连接、连接池与实例总量。跟踪调用、历史计划、临时文件和告警恢复按时段核对。在时间预算内补查用户明确询问的昨天同期和参数变化。收尾保留热点等待、实例连接余量、复制槽水位、作业内存和外键列序。区分库级超时与会话覆盖、实例上下文与单会话用量。</p><div class="grid"><table>
+</table></div><p>NAS 写入最多尝试 3 次，仍失败时进入本地待补发区，约每 30 秒重试。待补发期间不发送完成通知，不清理唯一副本。默认待补发区位于 <code>emptyDir</code>，Pod 重建可能丢失积压。<strong>积压未归零时不得主动重建 Pod。</strong> 如需跨 Pod 保留积压，应事先将 <code>INSPECT_PENDING</code> 指到独立持久卷，并验证断盘恢复。</p></section><section id="s7"><h2><span class="serial">16</span>两轮优化与统一评分</h2><blockquote>
+<p><strong>验收结果</strong>　两轮实测已结束。58 题滚动台账中，程序通过 50 题，未过 8 题（目标最多 3 题，未达标）。最终通过 41 题（目标至少 46 题，未达标）。巡检归档校验 24/24。双模型盲测一致性未达标。以上模型成绩对应两轮实测镜像。发布版未重跑全部 58 题，生产部署须另行验收。</p>
+</blockquote><p><strong>第 11 轮基线</strong>　58 题中最终通过 41 题，程序未过 9 题，另有 8 题程序达标但裁判未达标。19 道巡检题属于同一套 58 题。程序目标为未过不超过 3 题，即至少 55/58 道程序达标。最终通过目标为超过 45 题，至少 46/58。最终通过数和程序通过数分别统计，需分别净增至少 5 题和 6 题。</p><p><strong>第一轮代码优化</strong>　保留同一对象、同一快照的冲突分布、计划变化、参数和外键列序，给出人工处置条件与复验路径。对同步备事故分开记录当前影响和根因置信度。已用上一轮 18 份巡检台账复核，3 份满足同步备故障的严格条件，其余 15 份未触发这条规则。</p><p><strong>第二轮代码优化</strong>　按同实例、时间和属主复核调度作业，按采样窗口区分批次连接、连接池与实例总量。跟踪调用、历史计划、临时文件和告警恢复按时段核对。在时间预算内补查用户明确询问的昨天同期和参数变化。收尾保留热点等待、实例连接余量、复制槽水位、作业内存和外键列序。区分库级超时与会话覆盖、实例上下文与单会话用量。</p><div class="grid"><table>
 <thead>
 <tr>
 <th>维度</th>
@@ -644,7 +1142,7 @@ kubectl -n "$ns" rollout status deployment/inspect --timeout=300s
 <td>全部达到程序门槛，部分回答把已取得的平台故障记录列入缺口。故障已发生、提交等待与吞吐下降的直接因果需分别核实。</td>
 </tr>
 </tbody>
-</table></div></section><section id="s8"><h2><span class="serial">08</span>逐题验收台账</h2><p>每个成绩单元格依次列出<strong>程序通过次数 · 最终通过次数</strong>，分母为该题计划试次。横线表示该轮未复测。结论按最后一次完整复测计算。</p><div class="buttons" id="filters" aria-label="按验收结论筛选"><button data-value="all" aria-pressed="true">全部 58</button><button data-value="gate">程序未过 8</button><button data-value="judge">裁判未过 9</button><button data-value="pass">最终通过 41</button><input class="search" id="query" aria-label="查找题号或主题" placeholder="查找题号或主题"/><output id="count">58 / 58</output></div><div class="grid"><table>
+</table></div></section><section id="s8"><h2><span class="serial">17</span>逐题验收台账</h2><p>每个成绩单元格依次列出<strong>程序通过次数 · 最终通过次数</strong>，分母为该题计划试次。横线表示该轮未复测。结论按最后一次完整复测计算。</p><div aria-label="按验收结论筛选" class="buttons" id="filters"><button aria-pressed="true" data-value="all">全部 58</button><button data-value="gate">程序未过 8</button><button data-value="judge">裁判未过 9</button><button data-value="pass">最终通过 41</button><input aria-label="查找题号或主题" class="search" id="query" placeholder="查找题号或主题"/><output id="count">58 / 58</output></div><div class="grid"><table>
 <thead>
 <tr>
 <th>题号</th>
@@ -1121,8 +1619,12 @@ kubectl -n "$ns" rollout status deployment/inspect --timeout=300s
 <td>历史通过</td>
 </tr>
 </tbody>
-</table></div></section><section id="s9"><h2><span class="serial">09</span>交接记录</h2><p>上线记录请保留实际镜像架构与摘要、调用端版本、匿名会话号、NAS 相对目录、首次可读时间、补发积压、回退结果和评测版本。完整分析仅在授权存储内查阅。不要将原始输入、凭据、生产实例标识或工具回包发到公开问题单。</p><p><a href="https://github.com/sqlrush/gh_gs_k8s_agent">联合仓库</a> · <a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.5/">上一版交付手册</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases">既有发布清单</a></p></section><footer>GaussDB Agent · v1.7.6　／　交付与联调　 <a href="#top">回到顶部 ↑</a></footer></main></div>
-<script type="application/json" id="examples">[{"report": "**分析结论**\n采样窗口为 14:53:29 至 15:57:34，比指定窗口略宽。在本次连接的库中，高频写入居 CPU 消耗前列。其中一条 MERGE 执行 1,739,120 次，累计消耗 493.7 秒 CPU。单次执行很快，累计开销主要来自调用量。\n\n**处置方向**\n先核对写入批次和告警时间。若两者吻合，再由应用团队评估合并提交与限速，变更前验证对业务时延的影响。\n\n**下一步**\n在目标业务库按相同时段复查 Top SQL 和慢 SQL，与当前库的读数对照。\n\n**查不了的部分**\n本次未取得主机监控曲线，缺少可对照的 WDR 快照。单凭库内 CPU 排名无法确认主机告警的原因。\n\n**待人工确认**\n运维核对主机峰值与告警时刻。应用团队核对同一时段的批量写入记录。\n\n#################\nP2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_155630_af1c26\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"n/a\",\"needs_human\":2,\"unchecked\":[\"api.gaussdb.instance.list\",\"api.gaussdb.instance.components\",\"api.gaussdb.instance.ha_balance\",\"api.tpops.host.list\",\"api.tpops.alarm.records\",\"api.tpops.alarm.counts\",\"api.gaussdb.instance.volume_usage\",\"api.gaussdb.inspection.records\",\"api.gaussdb.inspection.item_results\",\"api.tpops.monitor.metrics\",\"lockwait.pairs\",\"health.stale_stats\",\"change.recent_ddl\",\"change.recent_stats\"],\"elapsed_s\":223,\"fallback\":false} -->", "short": "P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_155630_af1c26\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"n/a\",\"needs_human\":2,\"unchecked\":[\"api.gaussdb.instance.list\",\"api.gaussdb.instance.components\",\"api.gaussdb.instance.ha_balance\",\"api.tpops.host.list\",\"api.tpops.alarm.records\",\"api.tpops.alarm.counts\",\"api.gaussdb.instance.volume_usage\",\"api.gaussdb.inspection.records\",\"api.gaussdb.inspection.item_results\",\"api.tpops.monitor.metrics\",\"lockwait.pairs\",\"health.stale_stats\",\"change.recent_ddl\",\"change.recent_stats\"],\"elapsed_s\":223,\"fallback\":false} -->"}, {"report": "**分析结论**\n当前 TPS 约 12，低于告警阈值 500，告警仍在持续。唯一同步备在复制视图中消失，平台确认该节点故障。约 180 个会话停在 COMMIT，同步确认等待仍在增长。\n\n**处置方向**\n值班团队优先恢复同步备的主机和进程。若需临时调整同步策略，必须先评估数据丢失风险并按预案审批。\n\n**下一步**\n确认备机重回 Sync 状态，并复查等待会话数与写入吞吐量。\n\n**待人工确认**\n由值班团队确认主机故障范围和恢复进度。\n\n#################\nP0｜告警已确认，同步备异常，写入提交受阻，180 个活跃会话集中在提交阶段，部分信息待核实。请立即通知值班团队优先恢复同步备，再复核提交等待和写入吞吐量。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_101530_c32e48\",\"status\":\"issues\",\"top_severity\":\"P0\",\"alert_verdict\":\"confirmed\",\"needs_human\":1,\"unchecked\":[],\"elapsed_s\":136,\"fallback\":false} -->", "short": "P0｜告警已确认，同步备异常，写入提交受阻，180 个活跃会话集中在提交阶段，部分信息待核实。请立即通知值班团队优先恢复同步备，再复核提交等待和写入吞吐量。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_101530_c32e48\",\"status\":\"issues\",\"top_severity\":\"P0\",\"alert_verdict\":\"confirmed\",\"needs_human\":1,\"unchecked\":[],\"elapsed_s\":136,\"fallback\":false} -->"}, {"report": "**分析结论**\n平台显示 CPU 告警已恢复，峰值 93.4%，当前 36.5%。对账查询的历史计划发生变化，峰值时段单次耗时约为基线的 6.5 倍。\n\n**处置方向**\n核对数据装载完成时间、表统计更新时间和计划变化顺序，评估下次作业的复发风险。\n\n**查不了的部分**\n尚未取得自动统计的触发阈值，无法确认统计未更新的原因。\n\n**待人工确认**\n由 DBA 在下一批对账前核实统计信息及执行计划。\n\n#################\nP2｜CPU 告警已恢复，仍需排查计划变化带来的复发风险，部分信息待核实。请下批作业前核对统计更新时间和执行计划。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_110513_f57d41\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"recovered\",\"needs_human\":1,\"unchecked\":[\"自动统计触发阈值\"],\"elapsed_s\":181,\"fallback\":false} -->", "short": "P2｜CPU 告警已恢复，仍需排查计划变化带来的复发风险，部分信息待核实。请下批作业前核对统计更新时间和执行计划。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_110513_f57d41\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"recovered\",\"needs_human\":1,\"unchecked\":[\"自动统计触发阈值\"],\"elapsed_s\":181,\"fallback\":false} -->"}, {"report": "**分析结论**\n本次计划内检查均已完成，未发现活跃告警、持续阻塞或超出阈值的资源指标。主备复制正常。\n\n**处置方向**\n按既定周期继续巡检。\n\n#################\n本次巡检未发现需处理的异常，按原计划继续巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_091214_be12a0\",\"status\":\"healthy\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":0,\"unchecked\":[],\"elapsed_s\":84,\"fallback\":false} -->", "short": "本次巡检未发现需处理的异常，按原计划继续巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_091214_be12a0\",\"status\":\"healthy\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":0,\"unchecked\":[],\"elapsed_s\":84,\"fallback\":false} -->"}, {"report": "**巡检未完成**\n到达时限后仍未拿到主机监控曲线与故障窗口内的 SQL 明细，现有证据无法确定告警是否持续。已采集内容随本次报告归档。\n\n**待人工确认**\n请值班人员核查监控接口的可用性，并在恢复后重新巡检。\n\n#################\n本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_165438_ed63bd\",\"status\":\"failed\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":1,\"unchecked\":[\"主机监控曲线\",\"故障窗口内的 SQL 明细\"],\"elapsed_s\":330,\"fallback\":true} -->", "short": "本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_165438_ed63bd\",\"status\":\"failed\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":1,\"unchecked\":[\"主机监控曲线\",\"故障窗口内的 SQL 明细\"],\"elapsed_s\":330,\"fallback\":true} -->"}]</script><script>const one=s=>document.querySelector(s)
+</table></div></section><section id="s9"><h2><span class="serial">18</span>版本记录与参考</h2><p>上线记录请保留实际镜像架构与摘要、调用端版本、匿名会话号、NAS 相对目录、首次可读时间、补发积压、回退结果和评测版本。完整分析仅在授权存储内查阅。不要将原始输入、凭据、生产实例标识或工具回包发到公开问题单。</p><p><a href="https://github.com/sqlrush/gh_gs_k8s_agent">联合仓库</a> · <a href="https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.5/">上一版交付手册</a> · <a href="https://github.com/sqlrush/gh_gs_k8s_agent/releases">既有发布清单</a></p></section>
+<footer><span>GaussDB Agent　/　v1.7.6 部署与交付手册</span><a href="#top">返回顶部 ↑</a></footer>
+</main></div>
+<script type="application/json" id="examples">[{"report": "**分析结论**\n采样窗口为 14:53:29 至 15:57:34，比指定窗口略宽。在本次连接的库中，高频写入居 CPU 消耗前列。其中一条 MERGE 执行 1,739,120 次，累计消耗 493.7 秒 CPU。单次执行很快，累计开销主要来自调用量。\n\n**处置方向**\n先核对写入批次和告警时间。若两者吻合，再由应用团队评估合并提交与限速，变更前验证对业务时延的影响。\n\n**下一步**\n在目标业务库按相同时段复查 Top SQL 和慢 SQL，与当前库的读数对照。\n\n**查不了的部分**\n本次未取得主机监控曲线，缺少可对照的 WDR 快照。单凭库内 CPU 排名无法确认主机告警的原因。\n\n**待人工确认**\n运维核对主机峰值与告警时刻。应用团队核对同一时段的批量写入记录。\n\n#################\nP2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_155630_af1c26\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"n/a\",\"needs_human\":2,\"unchecked\":[\"api.gaussdb.instance.list\",\"api.gaussdb.instance.components\",\"api.gaussdb.instance.ha_balance\",\"api.tpops.host.list\",\"api.tpops.alarm.records\",\"api.tpops.alarm.counts\",\"api.gaussdb.instance.volume_usage\",\"api.gaussdb.inspection.records\",\"api.gaussdb.inspection.item_results\",\"api.tpops.monitor.metrics\",\"lockwait.pairs\",\"health.stale_stats\",\"change.recent_ddl\",\"change.recent_stats\"],\"elapsed_s\":223,\"fallback\":false} -->", "short": "P2｜高频写入是排查线索，缺少主机曲线，告警根因待核实。请先比对主机 CPU 峰值和批量写入时刻，再复查目标业务库的高耗时 SQL。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_155630_af1c26\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"n/a\",\"needs_human\":2,\"unchecked\":[\"api.gaussdb.instance.list\",\"api.gaussdb.instance.components\",\"api.gaussdb.instance.ha_balance\",\"api.tpops.host.list\",\"api.tpops.alarm.records\",\"api.tpops.alarm.counts\",\"api.gaussdb.instance.volume_usage\",\"api.gaussdb.inspection.records\",\"api.gaussdb.inspection.item_results\",\"api.tpops.monitor.metrics\",\"lockwait.pairs\",\"health.stale_stats\",\"change.recent_ddl\",\"change.recent_stats\"],\"elapsed_s\":223,\"fallback\":false} -->"}, {"report": "**分析结论**\n当前 TPS 约 12，低于告警阈值 500，告警仍在持续。唯一同步备在复制视图中消失，平台确认该节点故障。约 180 个会话停在 COMMIT，同步确认等待仍在增长。\n\n**处置方向**\n值班团队优先恢复同步备的主机和进程。若需临时调整同步策略，必须先评估数据丢失风险并按预案审批。\n\n**下一步**\n确认备机重回 Sync 状态，并复查等待会话数与写入吞吐量。\n\n**待人工确认**\n由值班团队确认主机故障范围和恢复进度。\n\n#################\nP0｜告警已确认，同步备异常，写入提交受阻，180 个活跃会话集中在提交阶段，部分信息待核实。请立即通知值班团队优先恢复同步备，再复核提交等待和写入吞吐量。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_101530_c32e48\",\"status\":\"issues\",\"top_severity\":\"P0\",\"alert_verdict\":\"confirmed\",\"needs_human\":1,\"unchecked\":[],\"elapsed_s\":136,\"fallback\":false} -->", "short": "P0｜告警已确认，同步备异常，写入提交受阻，180 个活跃会话集中在提交阶段，部分信息待核实。请立即通知值班团队优先恢复同步备，再复核提交等待和写入吞吐量。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_101530_c32e48\",\"status\":\"issues\",\"top_severity\":\"P0\",\"alert_verdict\":\"confirmed\",\"needs_human\":1,\"unchecked\":[],\"elapsed_s\":136,\"fallback\":false} -->"}, {"report": "**分析结论**\n平台显示 CPU 告警已恢复，峰值 93.4%，当前 36.5%。对账查询的历史计划发生变化，峰值时段单次耗时约为基线的 6.5 倍。\n\n**处置方向**\n核对数据装载完成时间、表统计更新时间和计划变化顺序，评估下次作业的复发风险。\n\n**查不了的部分**\n尚未取得自动统计的触发阈值，无法确认统计未更新的原因。\n\n**待人工确认**\n由 DBA 在下一批对账前核实统计信息及执行计划。\n\n#################\nP2｜CPU 告警已恢复，仍需排查计划变化带来的复发风险，部分信息待核实。请下批作业前核对统计更新时间和执行计划。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_110513_f57d41\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"recovered\",\"needs_human\":1,\"unchecked\":[\"自动统计触发阈值\"],\"elapsed_s\":181,\"fallback\":false} -->", "short": "P2｜CPU 告警已恢复，仍需排查计划变化带来的复发风险，部分信息待核实。请下批作业前核对统计更新时间和执行计划。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_110513_f57d41\",\"status\":\"issues\",\"top_severity\":\"P2\",\"alert_verdict\":\"recovered\",\"needs_human\":1,\"unchecked\":[\"自动统计触发阈值\"],\"elapsed_s\":181,\"fallback\":false} -->"}, {"report": "**分析结论**\n本次计划内检查均已完成，未发现活跃告警、持续阻塞或超出阈值的资源指标。主备复制正常。\n\n**处置方向**\n按既定周期继续巡检。\n\n#################\n本次巡检未发现需处理的异常，按原计划继续巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_091214_be12a0\",\"status\":\"healthy\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":0,\"unchecked\":[],\"elapsed_s\":84,\"fallback\":false} -->", "short": "本次巡检未发现需处理的异常，按原计划继续巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_091214_be12a0\",\"status\":\"healthy\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":0,\"unchecked\":[],\"elapsed_s\":84,\"fallback\":false} -->"}, {"report": "**巡检未完成**\n到达时限后仍未拿到主机监控曲线与故障窗口内的 SQL 明细，现有证据无法确定告警是否持续。已采集内容随本次报告归档。\n\n**待人工确认**\n请值班人员核查监控接口的可用性，并在恢复后重新巡检。\n\n#################\n本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_165438_ed63bd\",\"status\":\"failed\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":1,\"unchecked\":[\"主机监控曲线\",\"故障窗口内的 SQL 明细\"],\"elapsed_s\":330,\"fallback\":true} -->", "short": "本次巡检超时，现有证据不足以确认实例状态。请核实采集通道并重新巡检。\n\u003c!-- inspect-status {\"folder\":\"2026-12-24/巡检_示例实例_165438_ed63bd\",\"status\":\"failed\",\"top_severity\":\"none\",\"alert_verdict\":\"n/a\",\"needs_human\":1,\"unchecked\":[\"主机监控曲线\",\"故障窗口内的 SQL 明细\"],\"elapsed_s\":330,\"fallback\":true} -->"}]</script>
+<script type="application/json" id="catalog">{"assets":[{"file":"MANIFEST.txt","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/MANIFEST.txt","size":"3.1 KiB","bytes":3188,"digest":"da34dec1a08762b2a3248489856d71e6a51267692d2a9c23c8f25da0ac954094","cat":"索引","title":"离线清单","desc":"核对打包提交、架构、镜像 ID 和导入说明。"},{"file":"SHA256SUMS","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/SHA256SUMS","size":"3.1 KiB","bytes":3224,"digest":"af993191d725f303ac5ea21ee25912a767fd346d5c2d3c613022c8c43d076901","cat":"索引","title":"全量校验表","desc":"覆盖其余 32 个附件。子集下载时只检查已选文件。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz","size":"1.44 MiB","bytes":1507496,"digest":"f007c7098a22be3e4e9d198a3303d6ddd465a88a9c47365fc48c8482bf00d103","cat":"集群","title":"K8s 清单与文档","desc":"含 k8s/ 与 docs/，两种架构通用。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz.sha256","size":"108 B","bytes":108,"digest":"3daed90694105eecfa27773d4cbdd92f8f6822c200fdc9d203ae287c7b111e4c","cat":"集群","title":"K8s 清单与文档 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz","size":"438.64 MiB","bytes":459944156,"digest":"e957dd63a6d9cb805f29d4591e9be04eec194a1c9cd2d34d4f93a9f9bbf0b655","cat":"集群","title":"业务镜像 · AMD64","desc":"6 个集群镜像。按运行节点架构选择。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz.sha256","size":"110 B","bytes":110,"digest":"21b84f2200662120f5ba41857b8ba3e8ef84b3b12ae579e0f768fa071afcbedf","cat":"集群","title":"业务镜像 · AMD64 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz","size":"439.39 MiB","bytes":460732663,"digest":"370d1df53f633dc35c234fb759f0a30911d05a19d378d33ce001dc0c6a747285","cat":"集群","title":"业务镜像 · ARM64","desc":"6 个集群镜像。按运行节点架构选择。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz.sha256","size":"110 B","bytes":110,"digest":"ef362c280f6587b67a8c1f1a2d1f40f24e66ea55f664492a8d2c7fba6909cdd8","cat":"集群","title":"业务镜像 · ARM64 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"release.yaml","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release.yaml","size":"84.6 KiB","bytes":86630,"digest":"e64bdb71e4c8b477efffefd1c65baeed520e54e5b16bb29855ae7b7121bcae5e","cat":"发布","title":"版本清单","desc":"发版台读取的版本、升级动作、6 个业务镜像的平台摘要及白名单。"},{"file":"release.yaml.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release.yaml.sha256","size":"79 B","bytes":79,"digest":"2c5b9aea0cda796ad0eb60b249f2329cfd9ea7b46eeaf8f91c25b43b276f0daa","cat":"发布","title":"版本清单 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"release-console.sh","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release-console.sh","size":"7.2 KiB","bytes":7412,"digest":"aa62066debd8a291ae871ca79216317f782acd1270b13f0c4c8715cc91030bb6","cat":"发布","title":"发版台入口","desc":"在跳板机运行，配合同架构发版台镜像包。"},{"file":"rootspec-overlay.sh","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/rootspec-overlay.sh","size":"9.3 KiB","bytes":9525,"digest":"95610f7e50e9169ef9bb5286726afbcf15a4bde8dcab6b549692bfd9562a4bdc","cat":"发布","title":"替换根规范","desc":"在离线包副本内更新正式规范，重新生成清单与校验值。"},{"file":"gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz","size":"63.42 MiB","bytes":66502451,"digest":"3d7646f2d6489cd17b82cba1bd308f8ef61e00045b86debdf79af4705845ec45","cat":"发布","title":"发版台镜像 · AMD64","desc":"独立启动发版台，匹配跳板机架构。"},{"file":"gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz.sha256","size":"118 B","bytes":118,"digest":"d8503d289e5c95118c9203e3a1223d04bfb762c351d4c4f06725015d78b0e77d","cat":"发布","title":"发版台镜像 · AMD64 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz","size":"61.28 MiB","bytes":64256307,"digest":"8578a90d51f73cb54c41918f47833c8462c112b4fd412d1facc5d8d2d474fd35","cat":"发布","title":"发版台镜像 · ARM64","desc":"独立启动发版台，匹配跳板机架构。"},{"file":"gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz.sha256","size":"118 B","bytes":118,"digest":"338192d28713f6b7b7497d1d18b862ce71b974d82d39007cccf860630e57c908","cat":"发布","title":"发版台镜像 · ARM64 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"e2b-agent-v1.7.6.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/e2b-agent-v1.7.6.tar.gz","size":"11.8 KiB","bytes":12044,"digest":"3127c25e0cf2cad29ac58e3acf7a0183cfecfecfa062a7494d2e315cdfb6ab19","cat":"模板","title":"Fuyao 工具包","desc":"模板注册脚本、本地 OCI 服务、救援脚本和 Dockerfile.e2b。"},{"file":"fuyao-host-keys-v1.7.6.patch","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/fuyao-host-keys-v1.7.6.patch","size":"1.4 KiB","bytes":1422,"digest":"9bd1cc28d5bb7eefa0b8c780a93ca99ab43cc803e837046a886ee7c78678bfab","cat":"模板","title":"模板构建补丁","desc":"由标签源码构建 Fuyao 模板前应用。已发布的 OCI 包已处理。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar","size":"897.72 MiB","bytes":941325824,"digest":"e1e5537d5934179991f3576d69bfc77bd83a20e5f4c7712ced72c13e55b41c89","cat":"模板","title":"模板镜像 · AMD64","desc":"内含诊断与导入两种 Fuyao 模板，交给模板构建服务所在主机。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar.sha256","size":"115 B","bytes":115,"digest":"d7204935d7ac9fd69cadbc4b63ec44b9cbb138883dc7197644350a482da36480","cat":"模板","title":"模板镜像 · AMD64 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar","size":"897.60 MiB","bytes":941203968,"digest":"7e6a43e5ca969a29c4405e75ab510abdbc49474e7dc5cf7d798426e239e33377","cat":"模板","title":"模板镜像 · ARM64","desc":"内含诊断与导入两种 Fuyao 模板，交给模板构建服务所在主机。"},{"file":"gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar.sha256","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar.sha256","size":"115 B","bytes":115,"digest":"c3e80cddf99ac5aef666d8e7572699e7ff2f3684c00c1f02a3f251e4fd85245a","cat":"模板","title":"模板镜像 · ARM64 · 校验","desc":"核对同名主文件的 SHA-256，放在同一目录。"},{"file":"inspect-v1.7.6.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/inspect-v1.7.6.tar.gz","size":"2.91 MiB","bytes":3055156,"digest":"ac6a93c97474310b7339f5982285c63044a7a1dd58c6084889e28db26cee18be","cat":"源码","title":"独立巡检包","desc":"23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。"},{"file":"diag-v1.7.6.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/diag-v1.7.6.tar.gz","size":"2.89 MiB","bytes":3030509,"digest":"920bf29841b9488e4af6f1fb9dd93c6f4487debf7e37cda51d33ccd50afe9240","cat":"源码","title":"独立诊断包","desc":"22 个技能目录，含知识库检索、公共库、白名单和根规范检索。"},{"file":"kbimport-v1.7.6.tar.gz","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/kbimport-v1.7.6.tar.gz","size":"404.3 KiB","bytes":414001,"digest":"5f555b60f9bc112b41ab40ded6e47e2c00a85862790f48ea2ab6b2a8072f3ce3","cat":"源码","title":"知识库导入包","desc":"导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。"},{"file":"scripts-align.sql","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/scripts-align.sql","size":"424.4 KiB","bytes":434545,"digest":"a7997d2eaf17be80217b474515f48bd026dfb7256db60c4c1483442a9275cf47","cat":"登记","title":"SQL 全量登记","desc":"184 条 SQL 的对齐脚本。由中间件团队按现场差异处理。"},{"file":"scripts-api.sql","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/scripts-api.sql","size":"140.4 KiB","bytes":143735,"digest":"1fd55e212b1a1fb9b4e1868753ab3b96121c591b46ae5783a1032b4ee2597a92","cat":"登记","title":"API 全量登记","desc":"104 条管控 API 登记。按中间件能力和授权使用。"},{"file":"delivery-v1.7.6.html","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/delivery-v1.7.6.html","size":"65.9 KiB","bytes":67437,"digest":"98b9db39c0d74adcb565149d6d7b8558fb4ab25b81af8b61b025d9d0b16811e6","cat":"文档","title":"首版离线手册","desc":"发布当日的接口说明、升级步骤、示例和验收台账。"},{"file":"v1.7.6-changes.md","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/v1.7.6-changes.md","size":"2.5 KiB","bytes":2580,"digest":"2268df849d7d9e211b87ab719c55d6b3d6a64026109b1639c5debc176d2389ae","cat":"文档","title":"版本变化","desc":"改动、兼容范围和验证结果。"},{"file":"v1.7.6-install-env.md","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/v1.7.6-install-env.md","size":"35.0 KiB","bytes":35822,"digest":"334202c87ee0f9915d03ee0a175978562df28660503e89f1b50f59ed88f4deeb","cat":"文档","title":"安装与环境","desc":"部署前提、前端契约、配置、验收与回退。"},{"file":"diag-v1.7.5-r1.v1.7.6.diff","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/diag-v1.7.5-r1.v1.7.6.diff","size":"72.0 KiB","bytes":73707,"digest":"eaff2001828c2ad4776660fb4690cc08530489e6c9aa397ddcdc94df8fe7297d","cat":"差异","title":"诊断差异","desc":"从 diag-v1.7.5-r1 到 diag-v1.7.6。供对照，部署使用完整包。"},{"file":"inspect-v1.7.5-r1.v1.7.6.diff","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/inspect-v1.7.5-r1.v1.7.6.diff","size":"167.9 KiB","bytes":171935,"digest":"87b159a7b3ebc688be749a107c625eb79fd19904a2414a76a1ce11458e46da71","cat":"差异","title":"巡检差异","desc":"从 inspect-v1.7.5-r1 到 inspect-v1.7.6。供对照，部署使用完整包。"},{"file":"main-agent-v1.7.5.v1.7.6-gateway-docker.diff","url":"https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/main-agent-v1.7.5.v1.7.6-gateway-docker.diff","size":"74.9 KiB","bytes":76741,"digest":"a307decc38208e0cdf4554ce941f0624d993ea77e514c9e1abaf056b2ac20387","cat":"差异","title":"主仓局部差异","desc":"仅覆盖 v1.7.5 到 v1.7.6 的 gateway/ 与 docker/。"}],"images":[{"id":"inspect","name":"ghcr.io/sqlrush/gaussdb-agent-inspect","role":"巡检服务。含技能、收尾插件、归档进程和 4097 网关。","digests":{"":"sha256:35b47098716bf85d063022e5a9c5d9df540dd2a9a80dc2674f66691ba44603d3","-amd64":"sha256:8e673c0442e7b7375f4db4012caa24cb14878a24e112aa2ff0d76596bd708e8b","-arm64":"sha256:5194a2a81d7e2a6b40abec32126a1cd7d3acb8d030e1c3505362e018b7ebe1a5"}},{"id":"runtime","name":"ghcr.io/sqlrush/gaussdb-agent-runtime","role":"按需诊断 Pod 与固定池槽位。Fuyao 的状态服务和凭据代理也复用此镜像。","digests":{"":"sha256:79c470720cb1cd39557f85e3698fe5a0576a88fbe974d8dafd465817dbe6cae2","-amd64":"sha256:a5c7df42aad90beb76e595f8859a74580b507a2d9ae11a0bfbb89f316710bc6f","-arm64":"sha256:bd7b2f488ee5dbd0b1e00a4583091c83dd181ead279df853a6d4795a44c2e8f0"}},{"id":"kb-import","name":"ghcr.io/sqlrush/gaussdb-agent-kb-import","role":"知识库导入工作负载。升级时重建，保留 NAS 数据。","digests":{"":"sha256:20980af22a8adbb59cefb80d9c9ae11b52117f49ce9b86897110ff41b18f2929","-amd64":"sha256:c7e3699338dd4299779439cf135ace335da3a551d83f2b0af49486f920f88cb0","-arm64":"sha256:b05eb9a59744057b1a04cdd255c3fc2e1a40413806ef23965ef9a7ba723e05cb"}},{"id":"gateway","name":"ghcr.io/sqlrush/gaussdb-agent-gateway","role":"统一入口、身份转发与环境分配。巡检另有专用网关。","digests":{"":"sha256:2832907d545e6da1e944dbad4a1bd3213125fa13c201420ace9360981e462526","-amd64":"sha256:135ab4caae76de734c2a607cf33b45f5f4fbf994bac09814eda8d3704ad7e4db","-arm64":"sha256:8fbe5660c2eadb900af1146d9718f6088f8b3eb2966852ada7550f9c2955ca88"}},{"id":"frontend","name":"ghcr.io/sqlrush/gaussdb-agent-frontend","role":"大盘静态页面，由接入网关代理。","digests":{"":"sha256:aa8f1a3684b3bcb1b8fd57af45df095be76b7622d3ba25c5ce92512bf5dc79c7","-amd64":"sha256:059250ac1e312e9ca26f82111dd1d0fe77910ed1bf178b99ef25212f9eb07486","-arm64":"sha256:e8b603c7a8b6c1d2646013d439cd3c080d9aa25617df7a2fda611101cf474279"}},{"id":"kbstd","name":"ghcr.io/sqlrush/gaussdb-agent-kbstd","role":"官方标准文档集，由一次性 Job 安装到 NAS。","digests":{"":"sha256:c27fc9f0f95edfd17444bd1ca846a48889c9d234df5c67637fdeafa7d8959d35","-amd64":"sha256:c20fe27fb6fcb6b1816ea63e03228663501709d64a40b875b44005d8a4f91be0","-arm64":"sha256:4aac505a8e83692124632feef487caa2d57ae955a45f73454a9b6d9ede7354ac"}},{"id":"release","name":"ghcr.io/sqlrush/gaussdb-agent-release","role":"跳板机发版台。与集群分开选架构，替换根规范时也需要。","digests":{"":"sha256:9f6293c686179354038fce934003d4c832d91518c02a40c75e9eb065aa200b5d","-amd64":"sha256:263b2f2ed0251b60a7a890b64e749ec901020c70f2839a1ce0392542a620cd5b","-arm64":"sha256:d532f61aa44155aea8e99c78c6c2eb1f6da5e351b64436bc7f680b332b4a3d2f"}},{"id":"runtime-e2b","name":"ghcr.io/sqlrush/gaussdb-agent-runtime-e2b","role":"Fuyao 诊断模板。注册后在 gateway-config 填模板名。","digests":{"":"sha256:31d1548b51e4315d0721cff0b1bf87e517e5f1e2fbb3f0cb6e6747f81fc8f168","-arm64":"sha256:31d1548b51e4315d0721cff0b1bf87e517e5f1e2fbb3f0cb6e6747f81fc8f168"}},{"id":"kb-import-e2b","name":"ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b","role":"Fuyao 导入模板。与诊断模板分别注册。","digests":{"":"sha256:fb460caacd45360e4efdd650633a312d8af8ecbed22973df196da5cf525c3cc0","-arm64":"sha256:fb460caacd45360e4efdd650633a312d8af8ecbed22973df196da5cf525c3cc0"}}],"sources":[{"id":"agent","title":"完整工程","desc":"构建标准镜像与模板。含运行代码、插件、入口、脚本、K8s 清单、发版台与文档。","ref":"agent-v1.7.6","commit":"167a2557cc0888c3bdfe504ccd36a076569ad498","n":4441,"url":"https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6","zip":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/agent-v1.7.6.zip","tar":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/agent-v1.7.6.tar.gz"},{"id":"inspect","title":"独立巡检","desc":"23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。","ref":"inspect-v1.7.6","commit":"d9f26f2d794a64bb1978c49963373e64bf523dd1","n":1027,"url":"https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect-v1.7.6","zip":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/inspect-v1.7.6.zip","tar":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/inspect-v1.7.6.tar.gz"},{"id":"diag","title":"独立诊断","desc":"22 个技能目录，含知识库检索、公共库、白名单和根规范检索。","ref":"diag-v1.7.6","commit":"35aac99d33b4b8437b24ad1fa5fcc91108e9e7d1","n":1018,"url":"https://github.com/sqlrush/gh_gs_k8s_agent/tree/diag-v1.7.6","zip":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/diag-v1.7.6.zip","tar":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/diag-v1.7.6.tar.gz"},{"id":"kbimport","title":"知识库导入","desc":"导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。","ref":"kbimport-v1.7.6","commit":"feb29a8696f5516303a79fb9e357e765da9dc818","n":115,"url":"https://github.com/sqlrush/gh_gs_k8s_agent/tree/kbimport-v1.7.6","zip":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/kbimport-v1.7.6.zip","tar":"https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/kbimport-v1.7.6.tar.gz"}],"tag":"agent-v1.7.6-oc1.18.27","repo":"https://github.com/sqlrush/gh_gs_k8s_agent"}</script>
+<script>const one=s=>document.querySelector(s)
 const many=s=>[...document.querySelectorAll(s)]
 function fill(el, value, cls) {
   const span=document.createElement("span")
@@ -1168,7 +1670,7 @@ for(const b of many("#choose button")) b.onclick=()=>{index=Number(b.dataset.val
 for(const b of many(".switcher button[data-value]")) b.onclick=()=>{mode=b.dataset.value;select(b);update()}
 one("#copy").onclick=e=>copyText(e.currentTarget,scenes[index][mode])
 update()
-for(const pre of many("section:not(#s1) pre")){
+for(const pre of many("section:not(#s1):not(#pick) pre")){
  const head=document.createElement("div"),btn=document.createElement("button")
  head.className="codehead"
  fill(head,(pre.firstElementChild.className||"text").replace("language-","").toUpperCase(),"")
@@ -1200,4 +1702,145 @@ function highlight(){
 window.addEventListener("scroll",highlight,{passive:true})
 highlight()
 one("#print").onclick=()=>window.print()
+
+</script><script>const allCsv="类型,内容,文件或引用,架构 / 标签,字节,校验依据,摘要或提交,获取地址,使用说明\r\n发布附件,离线清单,MANIFEST.txt,,3188,文件 SHA-256,da34dec1a08762b2a3248489856d71e6a51267692d2a9c23c8f25da0ac954094,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/MANIFEST.txt,核对打包提交、架构、镜像 ID 和导入说明。\r\n发布附件,全量校验表,SHA256SUMS,,3224,文件 SHA-256,af993191d725f303ac5ea21ee25912a767fd346d5c2d3c613022c8c43d076901,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/SHA256SUMS,覆盖其余 32 个附件。子集下载时只检查已选文件。\r\n发布附件,K8s 清单与文档,gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz,,1507496,文件 SHA-256,f007c7098a22be3e4e9d198a3303d6ddd465a88a9c47365fc48c8482bf00d103,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz,含 k8s/ 与 docs/，两种架构通用。\r\n发布附件,K8s 清单与文档 · 校验,gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz.sha256,,108,文件 SHA-256,3daed90694105eecfa27773d4cbdd92f8f6822c200fdc9d203ae287c7b111e4c,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-k8s.tar.gz.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,业务镜像 · AMD64,gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz,,459944156,文件 SHA-256,e957dd63a6d9cb805f29d4591e9be04eec194a1c9cd2d34d4f93a9f9bbf0b655,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz,6 个集群镜像。按运行节点架构选择。\r\n发布附件,业务镜像 · AMD64 · 校验,gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz.sha256,,110,文件 SHA-256,21b84f2200662120f5ba41857b8ba3e8ef84b3b12ae579e0f768fa071afcbedf,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-amd64.tar.gz.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,业务镜像 · ARM64,gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz,,460732663,文件 SHA-256,370d1df53f633dc35c234fb759f0a30911d05a19d378d33ce001dc0c6a747285,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz,6 个集群镜像。按运行节点架构选择。\r\n发布附件,业务镜像 · ARM64 · 校验,gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz.sha256,,110,文件 SHA-256,ef362c280f6587b67a8c1f1a2d1f40f24e66ea55f664492a8d2c7fba6909cdd8,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-arm64.tar.gz.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,版本清单,release.yaml,,86630,文件 SHA-256,e64bdb71e4c8b477efffefd1c65baeed520e54e5b16bb29855ae7b7121bcae5e,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release.yaml,发版台读取的版本、升级动作、6 个业务镜像的平台摘要及白名单。\r\n发布附件,版本清单 · 校验,release.yaml.sha256,,79,文件 SHA-256,2c5b9aea0cda796ad0eb60b249f2329cfd9ea7b46eeaf8f91c25b43b276f0daa,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release.yaml.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,发版台入口,release-console.sh,,7412,文件 SHA-256,aa62066debd8a291ae871ca79216317f782acd1270b13f0c4c8715cc91030bb6,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/release-console.sh,在跳板机运行，配合同架构发版台镜像包。\r\n发布附件,替换根规范,rootspec-overlay.sh,,9525,文件 SHA-256,95610f7e50e9169ef9bb5286726afbcf15a4bde8dcab6b549692bfd9562a4bdc,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/rootspec-overlay.sh,在离线包副本内更新正式规范，重新生成清单与校验值。\r\n发布附件,发版台镜像 · AMD64,gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz,,66502451,文件 SHA-256,3d7646f2d6489cd17b82cba1bd308f8ef61e00045b86debdf79af4705845ec45,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz,独立启动发版台，匹配跳板机架构。\r\n发布附件,发版台镜像 · AMD64 · 校验,gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz.sha256,,118,文件 SHA-256,d8503d289e5c95118c9203e3a1223d04bfb762c351d4c4f06725015d78b0e77d,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-amd64.tar.gz.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,发版台镜像 · ARM64,gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz,,64256307,文件 SHA-256,8578a90d51f73cb54c41918f47833c8462c112b4fd412d1facc5d8d2d474fd35,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz,独立启动发版台，匹配跳板机架构。\r\n发布附件,发版台镜像 · ARM64 · 校验,gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz.sha256,,118,文件 SHA-256,338192d28713f6b7b7497d1d18b862ce71b974d82d39007cccf860630e57c908,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-release-v1.7.6-oc1.18.27-arm64.tar.gz.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,Fuyao 工具包,e2b-agent-v1.7.6.tar.gz,,12044,文件 SHA-256,3127c25e0cf2cad29ac58e3acf7a0183cfecfecfa062a7494d2e315cdfb6ab19,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/e2b-agent-v1.7.6.tar.gz,模板注册脚本、本地 OCI 服务、救援脚本和 Dockerfile.e2b。\r\n发布附件,模板构建补丁,fuyao-host-keys-v1.7.6.patch,,1422,文件 SHA-256,9bd1cc28d5bb7eefa0b8c780a93ca99ab43cc803e837046a886ee7c78678bfab,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/fuyao-host-keys-v1.7.6.patch,由标签源码构建 Fuyao 模板前应用。已发布的 OCI 包已处理。\r\n发布附件,模板镜像 · AMD64,gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar,,941325824,文件 SHA-256,e1e5537d5934179991f3576d69bfc77bd83a20e5f4c7712ced72c13e55b41c89,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar,内含诊断与导入两种 Fuyao 模板，交给模板构建服务所在主机。\r\n发布附件,模板镜像 · AMD64 · 校验,gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar.sha256,,115,文件 SHA-256,d7204935d7ac9fd69cadbc4b63ec44b9cbb138883dc7197644350a482da36480,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,模板镜像 · ARM64,gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar,,941203968,文件 SHA-256,7e6a43e5ca969a29c4405e75ab510abdbc49474e7dc5cf7d798426e239e33377,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar,内含诊断与导入两种 Fuyao 模板，交给模板构建服务所在主机。\r\n发布附件,模板镜像 · ARM64 · 校验,gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar.sha256,,115,文件 SHA-256,c3e80cddf99ac5aef666d8e7572699e7ff2f3684c00c1f02a3f251e4fd85245a,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar.sha256,核对同名主文件的 SHA-256，放在同一目录。\r\n发布附件,独立巡检包,inspect-v1.7.6.tar.gz,,3055156,文件 SHA-256,ac6a93c97474310b7339f5982285c63044a7a1dd58c6084889e28db26cee18be,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/inspect-v1.7.6.tar.gz,23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。\r\n发布附件,独立诊断包,diag-v1.7.6.tar.gz,,3030509,文件 SHA-256,920bf29841b9488e4af6f1fb9dd93c6f4487debf7e37cda51d33ccd50afe9240,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/diag-v1.7.6.tar.gz,22 个技能目录，含知识库检索、公共库、白名单和根规范检索。\r\n发布附件,知识库导入包,kbimport-v1.7.6.tar.gz,,414001,文件 SHA-256,5f555b60f9bc112b41ab40ded6e47e2c00a85862790f48ea2ab6b2a8072f3ce3,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/kbimport-v1.7.6.tar.gz,导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。\r\n发布附件,SQL 全量登记,scripts-align.sql,,434545,文件 SHA-256,a7997d2eaf17be80217b474515f48bd026dfb7256db60c4c1483442a9275cf47,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/scripts-align.sql,184 条 SQL 的对齐脚本。由中间件团队按现场差异处理。\r\n发布附件,API 全量登记,scripts-api.sql,,143735,文件 SHA-256,1fd55e212b1a1fb9b4e1868753ab3b96121c591b46ae5783a1032b4ee2597a92,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/scripts-api.sql,104 条管控 API 登记。按中间件能力和授权使用。\r\n发布附件,首版离线手册,delivery-v1.7.6.html,,67437,文件 SHA-256,98b9db39c0d74adcb565149d6d7b8558fb4ab25b81af8b61b025d9d0b16811e6,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/delivery-v1.7.6.html,发布当日的接口说明、升级步骤、示例和验收台账。\r\n发布附件,版本变化,v1.7.6-changes.md,,2580,文件 SHA-256,2268df849d7d9e211b87ab719c55d6b3d6a64026109b1639c5debc176d2389ae,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/v1.7.6-changes.md,改动、兼容范围和验证结果。\r\n发布附件,安装与环境,v1.7.6-install-env.md,,35822,文件 SHA-256,334202c87ee0f9915d03ee0a175978562df28660503e89f1b50f59ed88f4deeb,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/v1.7.6-install-env.md,部署前提、前端契约、配置、验收与回退。\r\n发布附件,诊断差异,diag-v1.7.5-r1.v1.7.6.diff,,73707,文件 SHA-256,eaff2001828c2ad4776660fb4690cc08530489e6c9aa397ddcdc94df8fe7297d,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/diag-v1.7.5-r1.v1.7.6.diff,从 diag-v1.7.5-r1 到 diag-v1.7.6。供对照，部署使用完整包。\r\n发布附件,巡检差异,inspect-v1.7.5-r1.v1.7.6.diff,,171935,文件 SHA-256,87b159a7b3ebc688be749a107c625eb79fd19904a2414a76a1ce11458e46da71,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/inspect-v1.7.5-r1.v1.7.6.diff,从 inspect-v1.7.5-r1 到 inspect-v1.7.6。供对照，部署使用完整包。\r\n发布附件,主仓局部差异,main-agent-v1.7.5.v1.7.6-gateway-docker.diff,,76741,文件 SHA-256,a307decc38208e0cdf4554ce941f0624d993ea77e514c9e1abaf056b2ac20387,https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6/main-agent-v1.7.5.v1.7.6-gateway-docker.diff,仅覆盖 v1.7.5 到 v1.7.6 的 gateway/ 与 docker/。\r\n镜像,inspect,ghcr.io/sqlrush/gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27,双架构,,索引摘要,sha256:35b47098716bf85d063022e5a9c5d9df540dd2a9a80dc2674f66691ba44603d3,https://github.com/users/sqlrush/packages/container/gaussdb-agent-inspect,巡检服务。含技能、收尾插件、归档进程和 4097 网关。\r\n镜像,inspect,ghcr.io/sqlrush/gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27-amd64,amd64,,平台清单摘要,sha256:8e673c0442e7b7375f4db4012caa24cb14878a24e112aa2ff0d76596bd708e8b,https://github.com/users/sqlrush/packages/container/gaussdb-agent-inspect,巡检服务。含技能、收尾插件、归档进程和 4097 网关。\r\n镜像,inspect,ghcr.io/sqlrush/gaussdb-agent-inspect:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:5194a2a81d7e2a6b40abec32126a1cd7d3acb8d030e1c3505362e018b7ebe1a5,https://github.com/users/sqlrush/packages/container/gaussdb-agent-inspect,巡检服务。含技能、收尾插件、归档进程和 4097 网关。\r\n镜像,runtime,ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.7.6-oc1.18.27,双架构,,索引摘要,sha256:79c470720cb1cd39557f85e3698fe5a0576a88fbe974d8dafd465817dbe6cae2,https://github.com/users/sqlrush/packages/container/gaussdb-agent-runtime,按需诊断 Pod 与固定池槽位。Fuyao 的状态服务和凭据代理也复用此镜像。\r\n镜像,runtime,ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.7.6-oc1.18.27-amd64,amd64,,平台清单摘要,sha256:a5c7df42aad90beb76e595f8859a74580b507a2d9ae11a0bfbb89f316710bc6f,https://github.com/users/sqlrush/packages/container/gaussdb-agent-runtime,按需诊断 Pod 与固定池槽位。Fuyao 的状态服务和凭据代理也复用此镜像。\r\n镜像,runtime,ghcr.io/sqlrush/gaussdb-agent-runtime:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:bd7b2f488ee5dbd0b1e00a4583091c83dd181ead279df853a6d4795a44c2e8f0,https://github.com/users/sqlrush/packages/container/gaussdb-agent-runtime,按需诊断 Pod 与固定池槽位。Fuyao 的状态服务和凭据代理也复用此镜像。\r\n镜像,kb-import,ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.7.6-oc1.18.27,双架构,,索引摘要,sha256:20980af22a8adbb59cefb80d9c9ae11b52117f49ce9b86897110ff41b18f2929,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kb-import,知识库导入工作负载。升级时重建，保留 NAS 数据。\r\n镜像,kb-import,ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.7.6-oc1.18.27-amd64,amd64,,平台清单摘要,sha256:c7e3699338dd4299779439cf135ace335da3a551d83f2b0af49486f920f88cb0,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kb-import,知识库导入工作负载。升级时重建，保留 NAS 数据。\r\n镜像,kb-import,ghcr.io/sqlrush/gaussdb-agent-kb-import:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:b05eb9a59744057b1a04cdd255c3fc2e1a40413806ef23965ef9a7ba723e05cb,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kb-import,知识库导入工作负载。升级时重建，保留 NAS 数据。\r\n镜像,gateway,ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.7.6-oc1.18.27,双架构,,索引摘要,sha256:2832907d545e6da1e944dbad4a1bd3213125fa13c201420ace9360981e462526,https://github.com/users/sqlrush/packages/container/gaussdb-agent-gateway,统一入口、身份转发与环境分配。巡检另有专用网关。\r\n镜像,gateway,ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.7.6-oc1.18.27-amd64,amd64,,平台清单摘要,sha256:135ab4caae76de734c2a607cf33b45f5f4fbf994bac09814eda8d3704ad7e4db,https://github.com/users/sqlrush/packages/container/gaussdb-agent-gateway,统一入口、身份转发与环境分配。巡检另有专用网关。\r\n镜像,gateway,ghcr.io/sqlrush/gaussdb-agent-gateway:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:8fbe5660c2eadb900af1146d9718f6088f8b3eb2966852ada7550f9c2955ca88,https://github.com/users/sqlrush/packages/container/gaussdb-agent-gateway,统一入口、身份转发与环境分配。巡检另有专用网关。\r\n镜像,frontend,ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.7.6-oc1.18.27,双架构,,索引摘要,sha256:aa8f1a3684b3bcb1b8fd57af45df095be76b7622d3ba25c5ce92512bf5dc79c7,https://github.com/users/sqlrush/packages/container/gaussdb-agent-frontend,大盘静态页面，由接入网关代理。\r\n镜像,frontend,ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.7.6-oc1.18.27-amd64,amd64,,平台清单摘要,sha256:059250ac1e312e9ca26f82111dd1d0fe77910ed1bf178b99ef25212f9eb07486,https://github.com/users/sqlrush/packages/container/gaussdb-agent-frontend,大盘静态页面，由接入网关代理。\r\n镜像,frontend,ghcr.io/sqlrush/gaussdb-agent-frontend:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:e8b603c7a8b6c1d2646013d439cd3c080d9aa25617df7a2fda611101cf474279,https://github.com/users/sqlrush/packages/container/gaussdb-agent-frontend,大盘静态页面，由接入网关代理。\r\n镜像,kbstd,ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.7.6-oc1.18.27,双架构,,索引摘要,sha256:c27fc9f0f95edfd17444bd1ca846a48889c9d234df5c67637fdeafa7d8959d35,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kbstd,官方标准文档集，由一次性 Job 安装到 NAS。\r\n镜像,kbstd,ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.7.6-oc1.18.27-amd64,amd64,,平台清单摘要,sha256:c20fe27fb6fcb6b1816ea63e03228663501709d64a40b875b44005d8a4f91be0,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kbstd,官方标准文档集，由一次性 Job 安装到 NAS。\r\n镜像,kbstd,ghcr.io/sqlrush/gaussdb-agent-kbstd:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:4aac505a8e83692124632feef487caa2d57ae955a45f73454a9b6d9ede7354ac,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kbstd,官方标准文档集，由一次性 Job 安装到 NAS。\r\n镜像,release,ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.7.6-oc1.18.27,双架构,,索引摘要,sha256:9f6293c686179354038fce934003d4c832d91518c02a40c75e9eb065aa200b5d,https://github.com/users/sqlrush/packages/container/gaussdb-agent-release,跳板机发版台。与集群分开选架构，替换根规范时也需要。\r\n镜像,release,ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.7.6-oc1.18.27-amd64,amd64,,平台清单摘要,sha256:263b2f2ed0251b60a7a890b64e749ec901020c70f2839a1ce0392542a620cd5b,https://github.com/users/sqlrush/packages/container/gaussdb-agent-release,跳板机发版台。与集群分开选架构，替换根规范时也需要。\r\n镜像,release,ghcr.io/sqlrush/gaussdb-agent-release:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:d532f61aa44155aea8e99c78c6c2eb1f6da5e351b64436bc7f680b332b4a3d2f,https://github.com/users/sqlrush/packages/container/gaussdb-agent-release,跳板机发版台。与集群分开选架构，替换根规范时也需要。\r\n镜像,runtime-e2b,ghcr.io/sqlrush/gaussdb-agent-runtime-e2b:agent-v1.7.6-oc1.18.27,arm64,,平台清单摘要,sha256:31d1548b51e4315d0721cff0b1bf87e517e5f1e2fbb3f0cb6e6747f81fc8f168,https://github.com/users/sqlrush/packages/container/gaussdb-agent-runtime-e2b,Fuyao 诊断模板。注册后在 gateway-config 填模板名。\r\n镜像,runtime-e2b,ghcr.io/sqlrush/gaussdb-agent-runtime-e2b:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:31d1548b51e4315d0721cff0b1bf87e517e5f1e2fbb3f0cb6e6747f81fc8f168,https://github.com/users/sqlrush/packages/container/gaussdb-agent-runtime-e2b,Fuyao 诊断模板。注册后在 gateway-config 填模板名。\r\n镜像,kb-import-e2b,ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b:agent-v1.7.6-oc1.18.27,arm64,,平台清单摘要,sha256:fb460caacd45360e4efdd650633a312d8af8ecbed22973df196da5cf525c3cc0,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kb-import-e2b,Fuyao 导入模板。与诊断模板分别注册。\r\n镜像,kb-import-e2b,ghcr.io/sqlrush/gaussdb-agent-kb-import-e2b:agent-v1.7.6-oc1.18.27-arm64,arm64,,平台清单摘要,sha256:fb460caacd45360e4efdd650633a312d8af8ecbed22973df196da5cf525c3cc0,https://github.com/users/sqlrush/packages/container/gaussdb-agent-kb-import-e2b,Fuyao 导入模板。与诊断模板分别注册。\r\n源码,完整工程,仓库,agent-v1.7.6,,Git 提交,167a2557cc0888c3bdfe504ccd36a076569ad498,https://github.com/sqlrush/gh_gs_k8s_agent/tree/agent-v1.7.6,构建标准镜像与模板。含运行代码、插件、入口、脚本、K8s 清单、发版台与文档。\r\n源码,完整工程,ZIP 快照,agent-v1.7.6,,Git 提交,167a2557cc0888c3bdfe504ccd36a076569ad498,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/agent-v1.7.6.zip,构建标准镜像与模板。含运行代码、插件、入口、脚本、K8s 清单、发版台与文档。\r\n源码,完整工程,tar.gz 快照,agent-v1.7.6,,Git 提交,167a2557cc0888c3bdfe504ccd36a076569ad498,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/agent-v1.7.6.tar.gz,构建标准镜像与模板。含运行代码、插件、入口、脚本、K8s 清单、发版台与文档。\r\n源码,独立巡检,仓库,inspect-v1.7.6,,Git 提交,d9f26f2d794a64bb1978c49963373e64bf523dd1,https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect-v1.7.6,23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。\r\n源码,独立巡检,ZIP 快照,inspect-v1.7.6,,Git 提交,d9f26f2d794a64bb1978c49963373e64bf523dd1,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/inspect-v1.7.6.zip,23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。\r\n源码,独立巡检,tar.gz 快照,inspect-v1.7.6,,Git 提交,d9f26f2d794a64bb1978c49963373e64bf523dd1,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/inspect-v1.7.6.tar.gz,23 个技能目录，含诊断、知识库检索和巡检编排，另有 8 个归档与网关文件。\r\n源码,独立诊断,仓库,diag-v1.7.6,,Git 提交,35aac99d33b4b8437b24ad1fa5fcc91108e9e7d1,https://github.com/sqlrush/gh_gs_k8s_agent/tree/diag-v1.7.6,22 个技能目录，含知识库检索、公共库、白名单和根规范检索。\r\n源码,独立诊断,ZIP 快照,diag-v1.7.6,,Git 提交,35aac99d33b4b8437b24ad1fa5fcc91108e9e7d1,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/diag-v1.7.6.zip,22 个技能目录，含知识库检索、公共库、白名单和根规范检索。\r\n源码,独立诊断,tar.gz 快照,diag-v1.7.6,,Git 提交,35aac99d33b4b8437b24ad1fa5fcc91108e9e7d1,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/diag-v1.7.6.tar.gz,22 个技能目录，含知识库检索、公共库、白名单和根规范检索。\r\n源码,知识库导入,仓库,kbimport-v1.7.6,,Git 提交,feb29a8696f5516303a79fb9e357e765da9dc818,https://github.com/sqlrush/gh_gs_k8s_agent/tree/kbimport-v1.7.6,导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。\r\n源码,知识库导入,ZIP 快照,kbimport-v1.7.6,,Git 提交,feb29a8696f5516303a79fb9e357e765da9dc818,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/kbimport-v1.7.6.zip,导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。\r\n源码,知识库导入,tar.gz 快照,kbimport-v1.7.6,,Git 提交,feb29a8696f5516303a79fb9e357e765da9dc818,https://github.com/sqlrush/gh_gs_k8s_agent/archive/refs/tags/kbimport-v1.7.6.tar.gz,导入、初始化和检索 3 个技能，另有公共库、角色提示词与根规范检索。\r\n另备材料,按需核对,kb-prod47-2026.12.tar.gz,,241752,原批次 SHA-256,145e8af12e1ca01a156eb47e8a21805e30b00d94d48a3eaae3b7b558eec4fce5,https://sqlrush.github.io/gh_gs_k8s_agent/kb-prod47/,需要已有生产问题集时，按授权另取 2026.12 原批次。\r\n另备材料,按需核对,kb-prod47-2026.12.tar.gz.sha256,,,,,https://sqlrush.github.io/gh_gs_k8s_agent/kb-prod47/,上项的随包校验文件。\r\n另备材料,按需核对,kb-std-*.tar.gz,,,,,,仅自行构建标准知识库镜像时需要。\r\n另备材料,按需核对,正式根规范,,,,,,由现场提供，按需替换模板。\r\n另备材料,按需核对,现场配置与授权,,,,,,集群、存储、证书、模型服务、GRMP、SSO、角色及 Secret。请勿把密钥填入清单。\r\n另备材料,按需核对,构建与运行依赖,,,,,,按手册第 4、9 节准备镜像基础层或对应架构的独立环境依赖。\r\n";
+(()=>{
+const catalog=JSON.parse(one('#catalog').textContent), {assets,images,sources,tag,repo}=catalog;
+const get=id=>document.getElementById(id), val=id=>get(id).value;
+const fileByName=n=>assets.find(x=>x.file===n);
+const folder='gaussdb-'+tag;
+function exportText(name,body,format='text/plain'){
+ const link=document.createElement('a'),tmp=URL.createObjectURL(new Blob([body],{type:format+';charset=utf-8'}));
+ link.download=name;link.href=tmp;document.body.appendChild(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(tmp),5000)
+}
+get('export').onclick=()=>exportText('GaussDB-Agent-v1.7.6-部署物清单.csv','\ufeff'+allCsv,'text/csv')
+let slip='';
+function choose(){
+ const mode=val('route'), ar=val('arch'), h=val('host'), plant=val('plant');
+ const bare=['diag','kbimport'].includes(mode),withConsole=['offline','fuyao'].includes(mode),rel=withConsole&&get('consolePick').checked;
+ get('consoleBox').hidden=!withConsole;get('jump').hidden=!rel;get('tpl').hidden=mode!=='fuyao';get('target').hidden=bare||mode==='whole';
+ one('#target span').textContent=mode==='root'?'替换主机架构':['build','rebuild','custom'].includes(mode)?'构建目标架构':'集群节点架构';
+ const selected=new Set(),pull=[],refs=[];
+ const add=(...names)=>names.forEach(n=>{
+   if(!fileByName(n))throw Error('缺少发布文件 '+n)
+   selected.add(n);if(fileByName(n+'.sha256'))selected.add(n+'.sha256')
+ })
+ const consoleTar=a=>'gaussdb-agent-release-v1.7.6-oc1.18.27-'+a+'.tar.gz'
+ const archive=a=>folder+'-'+a+'.tar.gz'
+ const template=a=>folder+'-e2b-'+a+'.oci.tar'
+ const sql=()=>add('scripts-align.sql','scripts-api.sql')
+ const k8s=()=>add('MANIFEST.txt',folder+'-k8s.tar.gz','release.yaml')
+ const tool='e2b-agent-v1.7.6.tar.gz'
+ const recompile='fuyao-host-keys-v1.7.6.patch'
+ add('SHA256SUMS','v1.7.6-install-env.md','v1.7.6-changes.md');
+ let advice='',anchor='k8s';
+ if(mode==='whole'){
+   add(...assets.map(x=>x.file));refs.push(...sources.map(x=>x.id));anchor='files'
+   advice='整版归档含 33 个发布附件和四个固定标签的 Git 检出目录。两种架构的镜像已在离线包内。业务知识库、现场配置和正式根规范等另备项请按第 7 节核对。'
+ }else if(['offline','online','fuyao'].includes(mode)){
+   k8s();sql();
+   if(mode==='online'){
+    pull.push(...images.slice(0,6).map(i=>i.id))
+    advice='拉取 6 个业务镜像。内网转存后同步更新静态清单和新建用户环境的镜像配置。'
+   }else{
+    add(archive(ar))
+    advice='业务包内含 6 个集群镜像。'+(rel?'发版台在跳板机启动，按跳板机架构单独取包。':'手工部署请先在工作区渲染现场清单。')
+   }
+   if(rel)add(consoleTar(h),'release-console.sh')
+   if(mode==='fuyao'){
+    anchor='fuyao';add(template(plant),tool)
+    advice='此清单含完整基础环境。仅新增模板时，另核对现有基础服务与平台清单，取模板 OCI 包、校验文件和工具包。'
+   }
+ }else if(mode==='inspect'){
+   anchor='s5';pull.push('inspect');k8s()
+   advice='适用于已有集群。沿用已核准的认证与 NAS 配置。离线环境改取目标架构业务包，单独更新其中的巡检镜像。'
+ }else if(mode==='custom'){
+   anchor='s5';refs.push('agent');add('inspect-v1.7.6.tar.gz');sql()
+   advice='以完整主仓构建为基准，独立包用于同步客户目录。另备基础镜像、构建依赖和现场配置，核对 8 个归档文件、收尾插件与启动入口。'
+ }else if(bare){
+   anchor='source';add(mode+'-v1.7.6.tar.gz');if(mode==='diag')sql()
+   advice='解包后阅读《补充说明》，保留 .delivery.json 和隐藏文件。另备 OpenCode、Python 依赖和角色所需的现场配置。'
+ }else if(mode==='root'){
+   anchor='fuyao';k8s();add(archive(ar),consoleTar(ar),'rootspec-overlay.sh')
+   advice='另备正式根规范和 Docker 25 或以上。若现场使用 Fuyao，同目录补齐对应模板包和工具，重新生成后按新清单验收。'
+ }else{
+   refs.push('agent');pull.push('kbstd');anchor='build';sql();add('MANIFEST.txt','release.yaml')
+   advice='此处按缺少标准知识库数据包的情况提供同版镜像。使用本机构建架构并把 kbstd 打上对应本地标签。其余构建依赖另备。'
+   if(mode==='rebuild'){
+    add(recompile,tool);anchor='fuyao'
+    advice='在完整工程根目录先应用主机密钥补丁。构建模板还需要同版 runtime、kb-import、kbstd 和外部构建依赖。'
+   }
+ }
+ const files=assets.filter(x=>selected.has(x.file)),git=refs.map(id=>sources.find(x=>x.id===id)),imgs=pull.map(id=>images.find(x=>x.id===id))
+ const list=get('picklist');list.replaceChildren()
+ const txt=[]
+ const item=(kind,href,name,check)=>{
+   const line=document.createElement('div');line.className='item';
+   fill(line,kind,'label');
+   const file=document.createElement(href?'a':'code');file.textContent=name;if(href)file.href=href;line.append(file)
+   const side=document.createElement(check?'a':'span');side.textContent=check?'+ .sha256':'';if(check){side.href=check;side.setAttribute('aria-label','下载 '+name+' 的校验文件')};line.append(side)
+   list.append(line)
+ }
+ for(const r of git){
+   item('源码',r.url,r.ref);txt.push('Git '+r.ref+'  '+r.commit+'\n'+r.url)
+ }
+ for(const img of imgs){
+   item('镜像',null,img.name+':'+tag);txt.push(img.name+':'+tag+'  linux/'+ar+'  '+img.digests['-'+ar])
+ }
+ for(const f of files){
+   if(!f.file.endsWith('.sha256'))item(f.cat,f.url,f.file,fileByName(f.file+'.sha256')?.url)
+   txt.push(f.file+'  '+f.size+'\n'+f.url+'\nSHA-256  '+f.digest)
+ }
+ const total=files.reduce((s,x)=>s+x.bytes,0)
+ const size=total>1073741824?(total/1073741824).toFixed(2)+' GiB':(total/1048576).toFixed(2)+' MiB'
+ const title=get('route').selectedOptions[0].textContent
+ const scopes=[title];if(!bare&&mode!=='whole')scopes.push(ar.toUpperCase());if(rel)scopes.push('跳板机 '+h.toUpperCase());if(mode==='fuyao')scopes.push('模板 '+plant.toUpperCase())
+ get('picktitle').textContent=title
+ get('volume').textContent=[git.length?git.length+' 套源码':'',imgs.length?imgs.length+' 个镜像':'',files.length+' 个附件 · '+size].filter(Boolean).join(' ＋ ')
+ get('advice').textContent=advice
+ get('goto').href='#'+anchor;get('goto').textContent=mode==='whole'?'查看全部附件 →':'查看安装步骤 →'
+ const script=['# 在新的空目录执行，检查各项下载结果后再进行部署','set -eu','base=https://github.com/sqlrush/gh_gs_k8s_agent/releases/download/agent-v1.7.6','if command -v sha256sum >/dev/null 2>&1; then','  verify() { sha256sum -c -; }','else','  verify() { shasum -a 256 -c -; }','fi']
+ script.push('for name in '+files.map(f=>f.file).join(' \\\n  ')+'; do','  test ! -e "$name" || { echo "文件已存在  $name"; exit 1; }','  curl -fLsS --retry 3 "$base/$name" -o "$name"','done',"verify <<'SHA256_EOF'",...files.map(f=>f.digest+'  '+f.file),'SHA256_EOF')
+ for(const r of git)script.push('git clone --branch '+r.ref+' --depth 1 '+repo+'.git gaussdb-'+r.id,'test "$(git -C gaussdb-'+r.id+' rev-parse HEAD)" = '+r.commit)
+ for(const img of imgs){
+   const remote=img.name+'@'+img.digests['-'+ar]
+   script.push('docker pull --platform linux/'+ar+' '+remote,"image_id=\"$(docker image inspect --format '{{.Id}}' "+remote+")\"",'docker tag "$image_id" '+img.name+':'+tag)
+   if(['build','rebuild'].includes(mode))script.push('docker tag "$image_id" gaussdb-agent-kbstd:'+tag)
+ }
+ get('cmd').textContent=script.join('\n')
+ slip='GaussDB Agent v1.7.6  /  '+scopes.join(' · ')+'\n'+get('volume').textContent+'\n'+advice+'\n\n'+txt.join('\n\n')+'\n\n获取命令\n'+get('cmd').textContent+'\n'
+}
+many('.settings input,.settings select').forEach(el=>el.onchange=choose)
+get('gettxt').onclick=()=>exportText('v1.7.6-'+val('route')+'-取件单.txt',slip)
+get('getcmd').onclick=()=>{
+ const panel=get('cmdArea');panel.hidden=!panel.hidden
+ get('getcmd').setAttribute('aria-expanded',String(!panel.hidden))
+ get('getcmd').textContent=panel.hidden?'查看获取命令':'收起获取命令'
+}
+get('copycmd').onclick=()=>copyText(get('copycmd'),get('cmd').textContent)
+choose()
+const rows=many('#filebody tr')
+function search(){
+ const cat=val('category'),q=val('fileQuery').trim().toLowerCase()
+ let n=0
+ rows.forEach(r=>{r.hidden=!!((cat&&r.dataset.cat!==cat)||!r.textContent.toLowerCase().includes(q));if(!r.hidden)n++})
+ get('nfiles').textContent=n+' / '+rows.length;get('noFiles').hidden=n!==0
+}
+get('fileQuery').oninput=search;get('category').onchange=search
+get('clearFile').onclick=()=>{get('fileQuery').value='';get('category').value='';search()}
+const checks=many('.handover label input')
+function progress(){get('progress').textContent='已核对 '+checks.filter(x=>x.checked).length+' / '+checks.length}
+for(const c of checks)c.onchange=progress
+get('saveCheck').onclick=()=>exportText('GaussDB-Agent-v1.7.6-交接记录.txt','环境与时间\n执行人 / 验收人\n发布与回退记录\n未涉及项及原因\n\n'+checks.map(c=>(c.checked?'[x] ':'[ ] ')+c.parentElement.textContent).join('\n')+'\n\n'+slip)
+function menu(state){get('sidebar').classList.toggle('shown',state);get('menu').setAttribute('aria-expanded',String(state))}
+get('menu').onclick=()=>menu(!get('sidebar').classList.contains('shown'))
+many('nav a').forEach(l=>l.onclick=()=>menu(false))
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape')menu(false)})
+let folded=[]
+window.addEventListener('beforeprint',()=>{folded=many('details:not([open])');folded.forEach(x=>x.open=true)})
+window.addEventListener('afterprint',()=>folded.forEach(x=>x.open=false))
+})()
+
+
 </script></body></html>
