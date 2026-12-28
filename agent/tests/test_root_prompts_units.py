@@ -96,7 +96,7 @@ def test_fast_root_cause_request_reserves_a_step_to_submit_the_judgment():
     route = next(line for line in prompt.splitlines() if line.startswith("| 应急止血 |"))
     assert "明确要求先留证、先止血" in route
     assert "正在卡死" not in route and "线上故障" not in route
-    assert "登录、首诊、`render`" in prompt and "最后一个工具步留给提交" in prompt
+    assert "最短两步：首诊（首诊命令自带登录" in prompt and "最后一个工具步留给提交" in prompt
     assert "最后一步始终留给提交" in skill and "取得本轮写作素材后" in skill
 
 
@@ -152,3 +152,20 @@ def test_red_lines_forbid_system_sql_in_answers():
 def test_the_system_sql_guard_can_actually_fail(line, is_sql):
     """守卫本身要能红:真语句认得出,正文里提到系统表名不误报。"""
     assert bool(SYSTEM_SQL.search(line)) is is_sql, line
+
+
+@pytest.mark.parametrize("rel", ["AGENTS.md", "skills/gaussdb-lockwait/SKILL.md", "skills/gaussdb-sqltune/SKILL.md",
+                                 "skills/gaussdb-inspect/SKILL.md"])
+def test_every_production_change_carries_the_five_items(rel):
+    """校准集处置维度失分最集中的是缺「回退」(v1.7.7:23 份里 12 份):每条生产变更建议写齐五项,只读查询和登记申请不写。"""
+    text = (_ROOT / rel).read_text(encoding="utf-8")
+    assert "每一条生产变更建议都写齐五项：执行人、审批、风险、回退、复验" in text, rel
+    assert "「不可回退及代价」或「一般无需回退及理由」" in text and "只读查询和白名单登记申请不写这五项" in text, rel
+    assert "结束会话、暂停作业、补数、ANALYZE" in text, rel
+
+
+def test_numbers_and_object_names_are_written_without_backticks():
+    """v1.7.7 P6(H-WL-03 写「`82` 个」):提示词在源头要求数字、对象名不加反引号;出口 answer-tone.js 再兜一道。"""
+    for rel in ("AGENTS.md", "skills/gaussdb-health/SKILL.md", "skills/gaussdb-vacuum/SKILL.md"):
+        text = (_ROOT / rel).read_text(encoding="utf-8")
+        assert "数字和表名、索引名这类对象名直接写进正文，不加反引号" in text, rel

@@ -45,6 +45,16 @@ if(selected==="first"){
  assert.equal(await route("有几条锁阻塞关系？", [...one,bot("q",locks)]),"")
  assert.equal(await route("有几条锁阻塞关系？", [user("q"),bot("q",login,login)]),"")
  assert.equal(await route("有几条锁阻塞关系？", [user("q"),bot("q",tool("echo",login.state.output))]),"")
+} else if(selected==="session"){
+ // 同一会话:首问按登录回包代发 timing,timing 报错退出;追问昨天同期代发只带句柄的 compare --last-hour
+ const first = await route("上一个完整小时 DB time 和锁等待各多少？",one)
+ assert.match(first,/diagnose.py timing --session ap9orders$/)
+ const ran = tool(first,"error: 最近完整小时缺少可比的整点快照，不能用更宽的时段替代。",2)
+ const follow = await route("和昨天同期比呢？",[user("q"),bot("q",login,ran),user("f")])
+ assert.equal(follow,"python3 $GSDB_SKILLS_DIR/gaussdb-diagnose/scripts/diagnose.py compare --session ap9orders --last-hour")
+ // 首问 timing 取到了读数:仍按它末行给的四个快照编号代发
+ const done = tool(first,"数据库时间 10:00\n仅追问昨天同期时使用：compare "+prior)
+ assert.ok((await route("和昨天同期比呢？",[user("q"),bot("q",login,done),user("f")])).endsWith("compare --session ap9orders "+prior))
 } else {
  const next = t => [...one,bot("q",t),user("f")]
  assert.match(await route("客户端已经处理了，现在恢复了吗？",next(locks)),/diagnose.py recheck --session ap9orders --lockwait$/)
@@ -53,12 +63,18 @@ if(selected==="first"){
  assert.equal(await route("另一个库恢复了吗？",next(locks)),"")
  assert.equal(await route("现在恢复了吗？",[...next(locks),bot("f",locks)]),"")
  assert.equal(await route("和昨天同期比呢？",next(tool(timing.state.input.command,timing.state.output+";echo"))),"")
- assert.equal(await route("和昨天同期比呢？",next(tool(timing.state.input.command,timing.state.output,2))),"")
+ // 首问 timing 没取到读数(退出码非 0)时追问昨天同期(v1.7.8):照样代发,不给快照编号,按会话与 timing 同口径定两段
+ const failedTiming = tool(timing.state.input.command, "error: 最近完整小时缺少可比的整点快照，不能用更宽的时段替代。", 2)
+ assert.ok((await route("和昨天同期比呢？",next(failedTiming))).endsWith("diagnose.py compare --session ap9orders --last-hour"))
+ assert.equal(await route("现在恢复了吗？",next(failedTiming)),"")
+ assert.equal(await route("和昨天同期比呢？",next(tool(timing.state.input.command+";echo","error",2))),"")
+ assert.equal(await route("和昨天同期比呢？",next(tool(locks.state.input.command,"error",2))),"")
+ assert.equal(await route("和昨天同期比呢？",[...next(failedTiming),bot("f",login)]),"")
 }
 """
 
 
-@pytest.mark.parametrize("case", ["first", "next"])
+@pytest.mark.parametrize("case", ["first", "next", "session"])
 def test_only_specific_read_or_original_same_session_followup(case):
     result = subprocess.run(["node", "--input-type=module", "-", PLUGIN.as_uri(), case],
                             input=PROGRAM, text=True, capture_output=True, timeout=15)

@@ -5,6 +5,16 @@ GaussDB 数据库智能体的**后端**：把 opencode 与 GaussDB / openGauss �
 
 本仓库是**联合项目**：我方负责后端，前端方负责前端，双方（含各自的编码智能体）在同一个仓库里协作。
 
+## v1.7.8 · 2026-12-27
+
+[修改说明](docs/delivery/v1.7.8-修改说明.md) · [安装与环境变量说明](docs/delivery/v1.7.8-安装与环境变量说明.md) · [下载 v1.7.8](https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.8)
+
+首诊命令自带登录并当场执行只读必查。个别地方没过核对时只去掉那一部分，已查实的读数、对象和结论照常写出。生产变更写齐执行人、审批、风险、回退和复验。巡检报告正文开头先交代依据和对象，到时限按已取得的数据交兜底报告。Fuyao 模板镜像不再带构建时生成的 SSH 主机密钥，两种模板要重新注册。
+
+同一套 58 道验收题、同一判定标准下，程序检查通过率由 v1.7.6 的 86.2% 升到 96.6%，严格通过率由 27.6% 升到 47.0%。有 6 道题的匿名对比分低于 v1.7.6，故障诊断类仍然最弱，详见修改说明。
+
+从 v1.7.6 升级沿用 184 条 SQL 和 104 条管控 API，接口和必填配置没有变化。v1.7.7 没有单独对外发布，它的改动都包含在本版里。
+
 ## v1.7.6 · 2026-12-25
 
 [交付手册与接口示例](docs/delivery/v1.7.6-交付手册.md) · [在线手册与 58 题台账](https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.6/)
@@ -29,20 +39,20 @@ GaussDB 数据库智能体的**后端**：把 opencode 与 GaussDB / openGauss �
 
 | 内容 | 位置 | 标签 |
 |---|---|---|
-| 完整源码（构建全部镜像所需） | `main` 的 `agent/`、`docker/`、`frontend/`、`gateway/`、`k8s/`、`release/`、`scripts/`、`acceptance/`、`delivery/` | `agent-v1.7.6` |
-| Fuyao 沙箱模板材料 | `main` 的 [`e2b/`](e2b/)（模板注册脚本、临时仓库、`Dockerfile.e2b`；与离线包的 `e2b/` 逐字节相同；`Dockerfile.e2b` 预装平台建模板要的系统包） | `agent-v1.7.6` |
-| 对外手册与白名单 | `main` 的 [`docs/`](docs/)（白名单在 `docs/delivery/`） | `agent-v1.7.6` |
-| 诊断技能包 / 知识库导入技能包 / 巡检技能包 | 分支 `diag` / `kbimport` / `inspect`（见下表） | `diag-v1.7.6` / `kbimport-v1.7.6` / `inspect-v1.7.6` |
-| 容器镜像与沙箱模板镜像 | `ghcr.io/sqlrush/gaussdb-agent-*:agent-v1.7.6-oc1.18.27`（见下文「Fuyao 沙箱运行模式」） | — |
-| 离线交付包（全部文件：镜像、沙箱模板 OCI 包、K8s 清单与手册、发版台、`release.yaml`、校验文件） | [发布页 agent-v1.7.6](https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.6) 的附件，下载后 `shasum -a 256 -c *.sha256` 核对 | `agent-v1.7.6` |
+| 完整源码（构建全部镜像所需） | `main` 的 `agent/`、`docker/`、`frontend/`、`gateway/`、`k8s/`、`release/`、`scripts/`、`acceptance/`、`delivery/` | `agent-v1.7.8` |
+| Fuyao 沙箱模板材料 | `main` 的 [`e2b/`](e2b/)（模板注册脚本、临时仓库、`Dockerfile.e2b`；与离线包的 `e2b/` 逐字节相同；`Dockerfile.e2b` 预装平台建模板要的系统包） | `agent-v1.7.8` |
+| 对外手册与白名单 | `main` 的 [`docs/`](docs/)（白名单在 `docs/delivery/`） | `agent-v1.7.8` |
+| 诊断技能包 / 知识库导入技能包 / 巡检技能包 | 分支 `diag` / `kbimport` / `inspect`（见下表） | `diag-v1.7.8` / `kbimport-v1.7.8` / `inspect-v1.7.8` |
+| 容器镜像与沙箱模板镜像 | `ghcr.io/sqlrush/gaussdb-agent-*:agent-v1.7.8-oc1.18.27`（见下文「Fuyao 沙箱运行模式」） | — |
+| 离线交付包（全部文件：镜像、沙箱模板 OCI 包、K8s 清单与手册、发版台、`release.yaml`、校验文件） | [发布页 agent-v1.7.8](https://github.com/sqlrush/gh_gs_k8s_agent/releases/tag/agent-v1.7.8) 的附件，下载后 `shasum -a 256 -c *.sha256` 核对 | `agent-v1.7.8` |
 
 代码在开发仓库 [gh_agent_k8s](https://github.com/sqlrush/gh_agent_k8s) 开发，每次发版整体同步到本仓库 `main` 并打同名标签；三个技能包分支（v1.7.0 起多了巡检技能包 `inspect`）由转化脚本 `delivery/transform.py` 从同一发布标签自动生成。**不要在本仓库直接改代码或这三个分支**（转化脚本发现手改会停下），改动在开发仓库做、下次发版同步过来：
 
 | 分支 / 标签 | 内容 | 用在 |
 |---|---|---|
-| [`diag`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/diag) / `diag-v1.7.6` | 诊断技能包：`AGENTS.md`、`common/`、21 个诊断技能（v1.7.1 起多了白名单取数 `gaussdb-whitelist`）+ `gaussdb-kb`、`scripts/registry/`（白名单脚本定义）、`whitelist/`（184 条白名单 DML、对齐 SQL `scripts-align.sql`、管控 API 登记 `scripts-api.sql`（104 条，本行 GRMP 支持管控 API 转发后整份导入一次，没导时不影响运行）、历次增量与清单；历史长事务增量见本页开头） | 自有环境中的诊断 |
-| [`kbimport`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/kbimport) / `kbimport-v1.7.6` | 知识库导入技能包：`AGENTS.md`、`common/`、`gaussdb-kb-import`、`gaussdb-kb-init`、`gaussdb-kb`、`rootspec/search_docs.py`、`补充说明.md` | 知识库导入环境 |
-| [`inspect`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect) / `inspect-v1.7.6` | 巡检技能、只读根提示词、技能加载插件、白名单和 [`archiver/`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect-v1.7.6/archiver)。目录内含 NAS 归档进程、4097 网关和共享库，共 8 个文件。自建镜像还需接入主仓的巡检角色、[收尾插件](docker/opencode-plugins/inspect-turn.js)和[启动脚本](docker/entrypoint.sh)。 | [巡检镜像与自建接入](https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.6/#s5) |
+| [`diag`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/diag) / `diag-v1.7.8` | 诊断技能包：`AGENTS.md`、`common/`、21 个诊断技能（v1.7.1 起多了白名单取数 `gaussdb-whitelist`）+ `gaussdb-kb`、`scripts/registry/`（白名单脚本定义）、`whitelist/`（184 条白名单 DML、对齐 SQL `scripts-align.sql`、管控 API 登记 `scripts-api.sql`（104 条，本行 GRMP 支持管控 API 转发后整份导入一次，没导时不影响运行）、历次增量与清单；历史长事务增量见本页开头） | 自有环境中的诊断 |
+| [`kbimport`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/kbimport) / `kbimport-v1.7.8` | 知识库导入技能包：`AGENTS.md`、`common/`、`gaussdb-kb-import`、`gaussdb-kb-init`、`gaussdb-kb`、`rootspec/search_docs.py`、`补充说明.md` | 知识库导入环境 |
+| [`inspect`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect) / `inspect-v1.7.8` | 巡检技能、只读根提示词、技能加载插件、白名单和 [`archiver/`](https://github.com/sqlrush/gh_gs_k8s_agent/tree/inspect-v1.7.8/archiver)。目录内含 NAS 归档进程、4097 网关和共享库，共 8 个文件。自建镜像还需接入主仓的巡检角色、[收尾插件](docker/opencode-plugins/inspect-turn.js)和[启动脚本](docker/entrypoint.sh)。 | [巡检镜像与自建接入](https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.6/#s5) |
 
 <details><summary>早期版本变更记录</summary>
 
@@ -52,9 +62,9 @@ v1.4.7 起诊断站在应用 DBA / 运维 DBA 的角度（指标异常追到引�
 根规范目录约定、变更摘要。
 
 ```bash
-git clone -b diag-v1.7.6 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-diag          # 诊断技能包
-git clone -b kbimport-v1.7.6 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-kbimport  # 知识库导入技能包
-git clone -b inspect-v1.7.6 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-inspect     # 巡检技能与归档组件
+git clone -b diag-v1.7.8 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-diag          # 诊断技能包
+git clone -b kbimport-v1.7.8 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-kbimport  # 知识库导入技能包
+git clone -b inspect-v1.7.8 https://github.com/sqlrush/gh_gs_k8s_agent.git gaussdb-inspect     # 巡检技能与归档组件
 ```
 
 **巡检自建镜像**请按[手册第 5 节](https://sqlrush.github.io/gh_gs_k8s_agent/delivery-v1.7.6/#s5)安装 `archiver/`、启动网关和归档进程并挂载 NAS。通过 4097 验收，返回的两行内容应与 NAS 报告分界线后的两行完全一致。
@@ -68,7 +78,7 @@ cp -r gaussdb-diag/common/. $SK/common/
 cp -r gaussdb-diag/scripts/. $SK/scripts/
 cp -r gaussdb-diag/skills/* $SK/
 cp /tmp/config.yaml.bak $SK/common/config.yaml          # 还原本地配置
-cat $SK/common/VERSION                                 # v1.7.6 显示 agent-v1.7.6
+cat $SK/common/VERSION                                 # v1.7.8 显示 agent-v1.7.8
 ```
 
 `AGENTS.md` 放进 opencode 的配置目录。换完**新开对话**（旧对话里读进来的还是旧版技能说明）。
@@ -77,7 +87,7 @@ cat $SK/common/VERSION                                 # v1.7.6 显示 agent-v1.
 
 装完后登录任一实例，在对话里说「做一次部署自检」（或运行 `python3 $SK/gaussdb-login/scripts/selfcheck.py --session <句柄>`）：它核对技能包版本、白名单是否导全、关键脚本能否执行（含执行账号权限）、数据库监控开关，以及（v1.4.11 起）本会话是否切到了业务库、行方白名单里各脚本的执行库与本版是否一致，逐项写明结论和找谁。
 
-`main` 上的代码与发布标签 `agent-v1.7.6` 一致：`git clone -b agent-v1.7.6 https://github.com/sqlrush/gh_gs_k8s_agent.git`，按《[从源码构建到K8s运行-完整手册](docs/从源码构建到K8s运行-完整手册.md)》可以自己构建全部镜像。v1.4.6 及以前的部署上线方案照旧按各自的标签使用。
+`main` 上的代码与发布标签 `agent-v1.7.8` 一致：`git clone -b agent-v1.7.8 https://github.com/sqlrush/gh_gs_k8s_agent.git`，按《[从源码构建到K8s运行-完整手册](docs/从源码构建到K8s运行-完整手册.md)》可以自己构建全部镜像。v1.4.6 及以前的部署上线方案照旧按各自的标签使用。
 
 | 文档 | 给谁 | 内容 |
 |---|---|---|
@@ -114,12 +124,14 @@ cat $SK/common/VERSION                                 # v1.7.6 显示 agent-v1.
 
 | 交付物 | 内容 | 用在 |
 |---|---|---|
-| 7 个 Docker 镜像（含发版台） | `ghcr.io/sqlrush/gaussdb-agent-{gateway,frontend,runtime,kb-import,kbstd,inspect}:agent-v1.7.6-oc1.18.27`（amd64 / arm64 双架构；`inspect` 是 v1.7.0 新增的巡检镜像），发版台 `gaussdb-agent-release`；离线包里同样有 | K8s 集群：网关、前端、状态服务与凭据代理服务（runtime 镜像不同入口）、标准知识库安装 Job、巡检（普通 Deployment，不进沙箱） |
-| 2 个沙箱模板镜像 | `ghcr.io/sqlrush/gaussdb-agent-{runtime-e2b,kb-import-e2b}:agent-v1.7.6-oc1.18.27`（GHCR 上只出 arm64）；离线包里是同内容的 OCI 包 `gaussdb-agent-v1.7.6-oc1.18.27-e2b-arm64.oci.tar`，v1.7.0 起另有 amd64 的 `gaussdb-agent-v1.7.6-oc1.18.27-e2b-amd64.oci.tar`。从 GHCR 拉的要先导出成 OCI 包，做法见部署手册 §2.3。两个模板镜像预装了平台建模板要的系统包，模板构建主机不通外网也能注册 | 在平台的模板构建主机上注册成诊断、导入两种沙箱模板 |
+| 7 个 Docker 镜像（含发版台） | `ghcr.io/sqlrush/gaussdb-agent-{gateway,frontend,runtime,kb-import,kbstd,inspect}:agent-v1.7.8-oc1.18.27`（amd64 / arm64 双架构；`inspect` 是 v1.7.0 新增的巡检镜像），发版台 `gaussdb-agent-release`；离线包里同样有 | K8s 集群：网关、前端、状态服务与凭据代理服务（runtime 镜像不同入口）、标准知识库安装 Job、巡检（普通 Deployment，不进沙箱） |
+| 2 个沙箱模板镜像 | `ghcr.io/sqlrush/gaussdb-agent-{runtime-e2b,kb-import-e2b}:agent-v1.7.8-oc1.18.27`（GHCR 上只出 arm64）；离线包里是同内容的 OCI 包 `gaussdb-agent-v1.7.8-oc1.18.27-e2b-arm64.oci.tar`，v1.7.0 起另有 amd64 的 `gaussdb-agent-v1.7.8-oc1.18.27-e2b-amd64.oci.tar`。从 GHCR 拉的要先导出成 OCI 包，做法见部署手册 §2.3。两个模板镜像预装了平台建模板要的系统包，模板构建主机不通外网也能注册 | 在平台的模板构建主机上注册成诊断、导入两种沙箱模板 |
 | 模板注册脚本 | 本仓库 [`e2b/`](e2b/)（两个脚本与离线包 `e2b/` 相同，`Dockerfile.e2b` 含 2026-11-28 补发修复）：`e2b/scripts/build-e2b-template.py`、`e2b/scripts/oci-serve.py`、`e2b/docker/Dockerfile.e2b`（`--from-oci` 用上面的 OCI 包，本机起临时只读仓库供平台拉取） | 模板构建主机（root） |
 
 | 文档 | 给谁 | 内容 |
 |---|---|---|
+| [v1.7.8 修改说明](docs/delivery/v1.7.8-修改说明.md) | 实施 / 运维 / 前端 | 相对 v1.7.6 的变化、现场怎么验证、验收题对比结果与边界 |
+| [v1.7.8 安装与环境变量说明](docs/delivery/v1.7.8-安装与环境变量说明.md) | 实施 / 运维 | 升级步骤、Fuyao 模板重新注册、自检与回退 |
 | [v1.7.6 交付手册](docs/delivery/v1.7.6-交付手册.md) | 实施 / 运维 / 前端 | 巡检短回复、NAS 完整报告、自建镜像接入、升级回退和验收记录 |
 | [v1.7.5 安装与环境变量说明](docs/delivery/v1.7.5-安装与环境变量说明.md) | 实施 / 运维 | 升级分支、巡检权限、取证预算、知识库只读挂载、自检与回退 |
 | [docs/delivery/v1.7.3-安装与环境变量说明.md](docs/delivery/v1.7.3-安装与环境变量说明.md) | 运维 / 自有环境安装人员 | **环境变量全表与安装要点**（v1.7.3，以 v1.7.1 那份为底稿更新；v1.7.1 那份仍在 `docs/delivery/`）：生产问题知识库包的安装（第五节）、按发布代码核对的 98 个环境变量（起始版本、默认值、容器版与自有环境各自怎么设）、容器版 `agent-config` 全部键与 Secret、自有环境的 `export` 示例与 opencode 权限规则（含 `$GSDB_SKILLS_DIR` 变量写法）、常见报错对照 |

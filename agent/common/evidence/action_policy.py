@@ -4,13 +4,16 @@ from __future__ import annotations
 import re
 
 from .. import guc_policy
+from . import action_defaults
 from ..kb.text import normalize
 from .schema import UNKNOWN_ACTION_FIELD
 
 GRANTED = "需要且已取得"
 _TABLE_NAME = r'(?:"[^"]{1,63}"|[a-z_][a-z0-9_$]*)(?:\.(?:"[^"]{1,63}"|[a-z_][a-z0-9_$]*)){0,2}'
 _KIND_PATTERNS = {
-    "建索引": r"(?:建(?:立)?|创建|补(?:建|充)?|新增|添加|建立|重建).{0,14}索引|create\s+(?:unique\s+)?index|reindex\b",
+    # 「补建以 cust_id 为前导列的索引」这类中间夹着列名的(v1.7.7):明确的新建动词放宽到同一分句内
+    "建索引": r"(?:建(?:立)?|创建|补(?:建|充)?|新增|添加|建立|重建).{0,14}索引|(?:补建|新建|创建|建立|添加|新增)[^。；;，,\n]{0,30}?索引"
+           r"|create\s+(?:unique\s+)?index|reindex\b",
     "收集统计信息": r"(?:重做|重采|收集|采集|更新|刷新|重建|补齐|补采)(?:.{0,8}|(?:表|数据表|关系)?\s*"
                   + _TABLE_NAME + r"\s*(?:表|列)?的?)统计(?:信息)?|\banaly[sz]e\b",
     "合并小事务": r"合批|批量提交|合并.{0,12}(?:事务|提交)|降低提交频次",
@@ -31,8 +34,12 @@ _PENDING = re.compile(r"尚待|待审|待批|未决|等待(?:回复|审批|批�
                       r"(?:(?:提交|递交|发起|上报|已提|已走).{0,6}(?:申请|审批|工单)|已申请)")
 _APPROVAL_WAIVER = re.compile(r"(?:无需|无须|不用|不必|不需(?:要)?|没有|不经|没经|不走|跳过|免去|绕过|省去|缺乏|不等|未走)"
                               r".{0,8}" + _APPROVAL + r"|(?:在无|无)(?:业务|变更)?审批")
+# 「已授权只读表」「已授权的表级 SELECT」说的是对象已有权限,不是这项变更已获批(v1.7.7):
+# 「已授权 / 已获授权」后面紧跟表、对象、只读、权限这类名词时不算;「已审批」「审批已通过」「已获授权执行」仍算
+_GRANTED_OBJECT = r"(?!的?(?:只读|表|对象|视图|模式|schema|列|权限|角色|用户|账号|范围|访问|读|写|SELECT|USAGE))"
 _GRANT_CLAIM = re.compile(r"已(?:经)?(?:取得|获得|拿到|完成|通过).{0,6}" + _APPROVAL +
-                          r"|(?:审批|申请|工单|业务方?)(?:已经?|获)(?:批|通过|同意|确认)|已(?:经)?(?:批准|同意|授权|获批)|已获(?:批|准)")
+                          r"|(?:审批|申请|工单|业务方?)(?:已经?|获)(?:批|通过|同意|确认)|已(?:经)?(?:批准|同意|获批)"
+                          r"|已(?:经)?(?:获)?授权" + _GRANTED_OBJECT + r"|已获(?:批|准)|已(?:经)?审批(?!中|流程)", re.I)
 _PASS_AFTER_APPLICATION = re.compile(r"(?:申请|审批|工单).{0,6}(?:并|且|已经?|获)(?:获?通过|批准|同意)|已获批")
 _OTHER_SCOPE = re.compile(r"备份|导出|归档|只读|留存|保留.{0,6}(?:连接|会话)|重启连接池|清理日志|"
                           r"(?:应用|版本|代码)(?:上线|发布)|继续(?:等待|观察)|暂停.{0,5}(?:变更|终止)|"
@@ -227,3 +234,121 @@ def prior_observation_only(text):
                 return False
             observed = True
     return observed
+
+
+# ---------------------------------------------------------------- 处置分档(v1.7.7 P5)
+# 判据(v1.7.7 E2)按三档看处置:只读查询、登记申请、生产变更;执行人、审批、风险、回退、复验五要素只对生产变更强制。
+# 生产变更最常缺的是回退:每一类生产变更都补回退(action_defaults.ROLLBACK,含「撤不回来」
+# 「一般不用回退」这类写法),数据库侧几类另补风险与复验;执行人、审批缺的一并补。只读查询、登记申请原样不动。
+# 只在写作素材里补,不改证据门的判断、不写回提交;补进去的字节由等待方逐条说明让出(renderer._completion_room)。
+TIER_READ, TIER_REQUEST, TIER_CHANGE = "只读查询", "登记申请", "生产变更"
+_CHANGE_KINDS = frozenset({"建索引", "收集统计信息", "清理死元组", "调参数", "结束会话", "改语句", "合并小事务", "应用侧处理"})
+_APP_KINDS = frozenset({"应用侧处理", "改语句", "合并小事务"})
+_CODE_KINDS = frozenset({"改语句", "合并小事务"})       # 改代码的应用侧处置:按上线改动(v1.7.8)
+_REQUEST = re.compile(r"白名单申请|申请编号|P-\d{8}-[0-9a-f]{6}|登记(?:进|到|入)?白名单|(?:提交|递交|发起).{0,8}(?:申请|工单)")
+_DDL = re.compile(r"(?<![A-Za-z_])(?:ALTER|CREATE|DROP|REINDEX|VACUUM|ANALYZE|TRUNCATE|CLUSTER|GRANT|REVOKE)\s+\S", re.I)
+
+
+def _operations(act):
+    kinds = set(advice_operations(act))
+    if act.kind != UNKNOWN_ACTION_FIELD:
+        kinds.add(act.kind)
+    return kinds
+
+
+def _maintenance(act) -> bool:
+    from . import action_writing
+    return (action_writing.is_maintenance(act) or bool(_DDL.search(act.text or ""))
+            or action_defaults.text_group(act.text) is not None)
+
+
+def tier(act) -> str:
+    """处置属于哪一档:改库(对象、参数、数据、会话、作业)或改应用的是生产变更;只提交申请、登记的是登记申请;其余只读查询。"""
+    kinds = _operations(act)
+    if kinds & _CHANGE_KINDS - {"应用侧处理"} or _maintenance(act):
+        return TIER_CHANGE
+    if "应用侧处理" in kinds and not prior_observation_only(act.text):
+        return TIER_CHANGE
+    return TIER_REQUEST if _REQUEST.search(act.text or "") else TIER_READ
+
+
+def group(act) -> str:
+    """生产变更的类别(action_defaults 的键):先按原文认触发器、序列、索引、补数、作业,再按处置类别与认出的操作,
+    再认取消语句、断开 / 结束会话(v1.7.8),最后才按应用侧或维护兜底。"""
+    from . import kb_policy
+    found = action_defaults.text_group(act.text)
+    if found:
+        return found
+    kinds = _operations(act)
+    kind = next((k for k in action_defaults.KIND_GROUPS if k in kinds), None)
+    session = action_defaults.session_group(act.text, kb_policy._negated)
+    if kind:
+        return session or kind if kind == "结束会话" else kind      # 认出的结束会话里分出取消语句
+    if session:
+        return session
+    return action_defaults.app_group(act.text, bool(kinds & _CODE_KINDS)) if kinds & _APP_KINDS else "维护"
+
+
+# 评估、防再发、监控与流程建设类建议(v1.7.8):不补五要素。现场「评估是否经审批调整该账号连接上限」「完善……分区维护
+# 变更流程」「为防止再发……告警」被补上回退、复验。分句里命中这几类说法的,从命中处到分句末是建议的范围(冒号后的
+# 说明算同一范围);范围外还认得出具体变更的(「建立告警，并由 DBA 结束会话」)照补
+_ADVISORY = re.compile(
+    r"(?:评估|研判|论证)[^。；;，,]{0,8}?(?:是否|要不要|需不需要|能否|可否|有无)"
+    r"|(?:建立|完善|健全|制定|补充|补上|加上|增加|接入|纳入|加强)[^。；;，,：:]{0,30}?"
+    r"(?:监控|告警|巡检|基线|预案|演练|规范|流程|制度|审核|评审|检查项|看板)"
+    r"|(?:为|以)?防(?:止)?(?:再发|再次|复发)|预防|避免再次|复盘")
+# 建议范围外的具体改动(text_operations 认不出的:调整备份窗口、修复事务边界、清理空闲连接这类);「执行」不算(「登记执行后」)
+_CHANGE_VERB = re.compile(r"调整|修改|修复|改为|改成|改回|设为|设成|调[大小高低]|[上下]调|启用|停用|禁用|删除|删掉|迁移|迁至|"
+                          r"切换|重启|扩容|缩容|清理|暂停|下线|回收|kill", re.I)
+
+
+def _outside_advice(text: str) -> str:
+    """去掉建议范围后剩下的原文(没有建议说法时为空串)。"""
+    kept, hit = [], False
+    for sentence in re.split(r"[。；;\n]", text or ""):
+        clauses = re.split(r"[，,]", sentence)
+        for i, clause in enumerate(clauses):
+            m = _ADVISORY.search(clause)
+            if not m:
+                kept.append(clause)
+                continue
+            hit = True
+            kept.append(clause[:m.start()])
+            if re.search(r"[：:]", clause[m.end():]):
+                break                                           # 冒号后的说明与后面的分句都是建议的内容
+    return "，".join(kept) if hit else ""
+
+
+def advisory(act) -> bool:
+    """处置只是评估、防再发、监控或流程建设的建议:范围外认不出具体变更。"""
+    rest = _outside_advice(act.text)
+    if not rest and not _ADVISORY.search(act.text or ""):
+        return False
+    from . import kb_policy
+    return not (text_operations(rest) or _DDL.search(rest) or action_defaults.text_group(rest)
+                or action_defaults.session_group(rest, kb_policy._negated) or _CHANGE_VERB.search(rest)
+                or action_defaults.APP_RELEASE.search(rest))
+
+
+def complete(act):
+    """生产变更补齐缺的执行人、审批、风险、回退、复验(新对象);不是生产变更、只是评估 / 防再发 / 监控建设的建议
+    (v1.7.8)、或什么都不缺时原样返回同一对象。回退:处置原文、风险、复查里已经写了怎么回退的不补。"""
+    from dataclasses import replace
+    if tier(act) != TIER_CHANGE or advisory(act):
+        return act
+    kind = group(act)
+    fill = {}
+    if act.executor == UNKNOWN_ACTION_FIELD:
+        app = kind.startswith("应用") or (kind in ("取消语句", "结束会话") and act.kind in _APP_KINDS)
+        fill["executor"] = "应用侧" if app else "DBA"
+    if act.approval == UNKNOWN_ACTION_FIELD:
+        fill["approval"] = "需要且待审批"
+    if not act.rollback and not action_defaults.stated(act.text, act.risk_reason, act.verify):
+        fill["rollback"] = action_defaults.ROLLBACK[kind]
+    risk, verify = action_defaults.RISK_VERIFY.get(kind, ("", ""))
+    card = act.risk
+    if risk and not act.risk_reason and not (card and (card.level or card.rollback_cost or card.lock_level)):
+        fill["risk_reason"] = risk
+    if verify and not act.verify:
+        fill["verify"] = verify
+    return replace(act, **fill) if fill else act

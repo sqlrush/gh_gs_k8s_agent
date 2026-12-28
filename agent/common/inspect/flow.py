@@ -21,8 +21,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from .. import config as gconfig
 from ..evidence.ledger import save_ledger
 from ..triage import budget
-from . import (analysis, connect, ending, factlog, health_round, levels, lock as lockmod, mem_round, platform_probe,
-               readings, receipt, rounds, seed, slots, workdir)
+from . import (analysis, call_gaps, connect, ending, factlog, health_round, levels, lock as lockmod, mem_round,
+               platform_probe, readings, receipt, rounds, seed, slots, workdir)
 from .facts import SLOT_TIME
 from .trigger import Trigger, TriggerError, normalized as normalized_trigger, parse as parse_trigger
 
@@ -154,6 +154,15 @@ def _unchecked(g: Gathered) -> Tuple[List[str], List[str]]:
     return list(dict.fromkeys(names)), list(dict.fromkeys(lines))
 
 
+def _not_run(g: Gathered) -> Tuple[str, ...]:
+    """_unchecked 里本次没执行的接口:有管控会话、取证时间内没来得及调(called=False)。收尾写「本次未执行」,
+    不当成调用报错(call_gaps)。没有管控会话时整体记成 mgmt,那是授权 / 配置问题,不在这里。"""
+    if g.mgmt is None:
+        return ()
+    covered = {cov.api for cov in g.mgmt.coverage()}
+    return tuple(dict.fromkeys(out.api for out in g.one.probe.failed if not out.called and out.api not in covered))
+
+
 def _verdict(trig: Trigger, g: Gathered) -> Tuple[str, str]:
     alert = g.one.alert
     if alert is None or not alert.ok:
@@ -207,6 +216,7 @@ class Summary:
     facts: Tuple[Any, ...]
     onset_line: str
     claims: Tuple[Dict[str, Any], ...]
+    not_run: Tuple[str, ...] = ()        # names 里本次没执行的(时间内没来得及调的接口、没跑的分析)
 
     @property
     def onset_found(self) -> bool:
@@ -232,7 +242,7 @@ def _summarize(run: Run, board: slots.SlotBoard) -> Summary:
     facts = _facts(g)
     onset_line = analysis.onset_text(g.onset.value) if g.onset is not None and g.onset.ok else ""
     return Summary(g, begin, end, tuple(names), tuple(lines), verdict, basis, facts, onset_line,
-                   _claims(board, facts))
+                   _claims(board, facts), not_run=_not_run(g))
 
 
 def _topics(profile: analysis.Bridged) -> List[str]:
@@ -320,8 +330,10 @@ def _inspect(work: pathlib.Path, session: workdir.SessionInfo, trig: Trigger, ta
     board = slots.absorb_login(slots.from_trigger(trig), run.role, run.version)
     sm = _summarize(run, board)
     ledger, path, mem_note = _ledger_of(run, sm)
-    if mem_note:                  # 内存分析没做成:记进查不了的部分(不静默)
-        sm = dataclasses.replace(sm, names=sm.names + (mem_round.UNCHECKED_NAME,), lines=sm.lines + (mem_note,))
+    if mem_note:                  # 内存分析没做成:记进查不了的部分(不静默);时间不够没跑的记成本次没执行
+        skipped = (mem_round.UNCHECKED_NAME,) if call_gaps.TIME_SHORT.search(mem_note) else ()
+        sm = dataclasses.replace(sm, names=sm.names + (mem_round.UNCHECKED_NAME,), lines=sm.lines + (mem_note,),
+                                 not_run=sm.not_run + skipped)
     board = slots.absorb_items(slots.absorb_facts(board, sm.facts), ledger.items)
     text = receipt.render(_head(run, sm, board, path, rt, ledger), sm.gathered.one.pack, ledger)
     workdir.save_state(work, _state(run, sm, board, path, text, ledger))
@@ -335,7 +347,8 @@ def _state(run: Run, sm: Summary, board: slots.SlotBoard, path: pathlib.Path, te
         "db": run.target.database, "role": run.role, "version": run.version, "level": run.level.code,
         "level_reason": run.level.reason, "trigger": run.trig.to_dict(), "slots": board.to_dict(),
         "alert_verdict": sm.verdict, "alert_basis": sm.basis, "onset": sm.onset_line, "onset_found": sm.onset_found,
-        "unchecked": list(sm.names), "claims": list(sm.claims), "ledger": str(path), "handle": run.login.handle,
+        "unchecked": list(sm.names), call_gaps.NOT_RUN_KEY: list(sm.not_run), call_gaps.ERRORS_KEY: list(sm.lines),
+        "claims": list(sm.claims), "ledger": str(path), "handle": run.login.handle,
         "instance_key": run.opened.instance_key, "deadline_s": run.limit, "check_rounds": 0, "supplements": [],
         "probed": list(sm.gathered.one.probe.called),       # 调过的平台探查项:check 补采时不重复调
         "health_ids": list(health_round.health_ids(ledger)),  # 第 1 轮体检记进台账的编号(日检;没跑为空)

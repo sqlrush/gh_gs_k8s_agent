@@ -82,7 +82,9 @@ await triage("LA", "ia")
 const out = await write("LA", ["甲实例素材"], "甲兜底")
 assert.equal(out.output, "甲实例素材", "回执输出不多一个字")
 const closed = await turns.final(call)
-assert.deepEqual(Object.keys(closed).sort(), ["agent", "environment", "fallback", "file", "ledger", "question", "sections"])
+// writeBy(v1.7.8):本轮写作时限,写作返回 4xx / 5xx 时据此决定还能不能再写一次
+assert.deepEqual(Object.keys(closed).sort(), ["agent", "environment", "fallback", "file", "ledger", "question", "sections", "writeBy"])
+assert.ok(Number.isFinite(closed.writeBy) && closed.writeBy > Date.now())
 assert.deepEqual([closed.sections, closed.fallback, closed.ledger, closed.file], [["甲实例素材"], "甲兜底", "LA", fileOf("LA")])
 assert.equal(await turns.writtenLedger(call), fileOf("LA"), "出口核对仍给一份台账(字符串)")
 reply = TEXT

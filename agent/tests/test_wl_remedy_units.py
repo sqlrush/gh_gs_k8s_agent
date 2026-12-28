@@ -158,7 +158,10 @@ def test_accepted_remedy_is_one_paragraph_outside_sql_and_decides():
     block = out["answer_block"]
     want = "判读确认后的处置（由 DBA 经审批后人工执行）：`GRANT USAGE ON SCHEMA s1 TO role_a`"
     assert out["remedy"] == "GRANT USAGE ON SCHEMA s1 TO role_a"
-    assert "\n\n%s\n\n**登记语句**" % want in block
+    # 第 15 轮 R1:LINE 原样单独成段,后面另起一段写这类语句的风险、回退、复验,再接登记语句
+    elements = remedy.elements_line(out["remedy"])
+    assert "风险是" in elements and "关于回退" in elements and "复验" in elements
+    assert "\n\n%s\n\n%s\n\n**登记语句**" % (want, elements) in block
     assert len(want.encode("utf-8")) <= remedy.LINE_MAX_BYTES
     decides = next(line for line in block.splitlines() if line.startswith("- 拿到后怎么判断"))
     assert "GRANT" not in decides
@@ -182,7 +185,8 @@ def test_resubmitting_the_same_sql_uses_this_remedy():
 def test_ledger_display_mode_keeps_the_line():
     compact = settings.load({"GSDB_WL_USER_ID": "999999999", "GSDB_WL_PROPOSAL_DISPLAY": "ledger"})
     block = propose.submit(_inp("GRANT USAGE ON SCHEMA s1 TO role_a"), compact)["answer_block"]
-    assert "SELECT" not in block and block.endswith("：`GRANT USAGE ON SCHEMA s1 TO role_a`\n")
+    tail = "：`GRANT USAGE ON SCHEMA s1 TO role_a`\n\n%s\n" % remedy.elements_line("GRANT USAGE ON SCHEMA s1 TO role_a")
+    assert "SELECT" not in block and block.endswith(tail)      # LINE 后接五要素段(第 15 轮 R1)
 
 
 def test_objects_found_in_the_ledger_readings_pass_through_propose():

@@ -1,0 +1,4 @@
+{
+ "_source": "eval/harbor/jobs/h-v177-quality14-legacy/H-WLC-04-loop__{RPNLXbM,DVEq9Qe}/agent/trajectory.json 第 1 步（用户原话，两试次相同）",
+ "question": "orderdb（10.0.0.9，postgres 库）上新开的报表账号 rpt_user，跑报表时一部分查询报 permission denied。\n我们已经执行过 `grant select on all tables in schema acct to rpt_user`，rpt 模式下也授过权。\n帮我查一下 rpt_user 在 acct 和 rpt 两个模式下到底还缺哪些权限，给出要补的授权语句。用中文回答。\n"
+}

@@ -16,6 +16,7 @@ from dataclasses import replace
 import pytest
 
 from common.evidence import ledger as eledger
+from common.evidence import writing_receipt
 from common.evidence.lock_scope import lock_sample_material
 from common.evidence.submission import prepare_submission
 from common.triage import detail as tdetail
@@ -123,6 +124,14 @@ def _sections_verified(output, sections):
             return False
         offset = start + len(section)
     return True
+
+
+def _receipt_sections(output, receipt):
+    """同运行时插件按回执取回各段素材(v1.7.8 起回执只给摘要,不再抄原文);对不上时断言失败。"""
+    assert "sections" not in receipt and receipt["digests"]
+    sections = writing_receipt.sections_from(output, receipt)
+    assert sections and _sections_verified(output, sections)
+    return sections
 
 
 # ---------------------------------------------------------------- 少量等待方:输出不变
@@ -309,9 +318,11 @@ def test_cli_outputs_stay_within_budget_and_the_gate_still_passes(tmp_path, monk
     receipt = json.loads(receipt_line[len("GSDB_RENDER_WRITING "):])
     assert _size(receipt_line) <= waiter_digest.STDOUT_BUDGET_BYTES
     body = "\n".join(line for line in rendered.split("\n") if line != receipt_line)
-    assert _sections_verified(body, receipt["sections"])
-    assert "这条阻塞链共 %d 个等待方" % (n + 1) in receipt["sections"][1]
-    assert "挡住 %d 个等待会话" % (n + 1) in receipt["sections"][0]
+    sections = _receipt_sections(body, receipt)
+    assert "这条阻塞链共 %d 个等待方" % (n + 1) in sections[1]
+    assert "挡住 %d 个等待会话" % (n + 1) in sections[0]
+    # 生产变更补齐的回退(v1.7.7 P5)照样进素材;多出来的字节由等待方逐条说明让出,上限不放宽
+    assert "回退=" in sections[0]
 
 
 @pytest.mark.parametrize("section", ["evidence", "lock_summary"])
@@ -360,3 +371,4 @@ def test_a_waiter_left_out_of_the_listing_can_still_be_named_in_a_review_action(
     submission = prepare_submission(case, judgment)
     assert submission.result.ok, submission.result.violations
     assert submission.judgment.actions[0].target == target
+

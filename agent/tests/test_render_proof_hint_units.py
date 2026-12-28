@@ -77,7 +77,8 @@ def _render(tmp_path, monkeypatch, capsys, ledger):
     path = save_ledger(ledger)
     raw = {"status": "confirmed", "actions": [], "root_causes": [{
         "title": "备库查询被取消", "primary_object": DB, "evidence_ids": ["E2"],
-        "confirm_check": {"exists_ids": ["E2"], "time_match_ids": ["E2"], "magnitude_ids": ["E2"],
+        # 时段依据没写:v1.7.7 P3 起问反复出现的问题时这一行读数本身就能当时段依据,退回要换个没填的条件来触发
+        "confirm_check": {"exists_ids": ["E2"], "time_match_ids": [], "magnitude_ids": ["E2"],
                           "chain_closed_ids": ["E2"]}}]}
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(raw)))
     _cli().main(["render", "--ledger", str(path), "--judgment", "-"])

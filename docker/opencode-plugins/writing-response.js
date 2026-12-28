@@ -98,13 +98,24 @@ function nativeResponse(raw, response) {
 // （v1.6.1：压缩后模型不必再查用法；技能读数由 record 记进台账、拿到编号再提交，不靠模型转述数字）。
 const RECORD_HINT = "技能实测用 record 记进台账再提交（record 自己执行技能，读数记入台账并编号，判断里引用这些编号；白名单取数 gaussdb-whitelist run 同样用 record 记）："
 
+// 只够再走一步时(v1.7.8):剩余时间不到上一步模型往返的两倍(没量到时按 30 秒一步),最少按 45 秒算。
+// 这时再取数、看台账、查知识库,提交就赶不上截止,收尾只能写成「根因还没确证」;直接提交,证据门不过还有收口挽救。
+export const LAST_STEP_NOTE = "只够再走一步：这一步就提交本轮判断（照抄下面的提交命令，判断 JSON 按台账里已有的实测改写），" +
+  "不要再取数、查看台账或检索知识库。"
+
+export function lastStep(pending, left) {
+  const step = Number.isFinite(pending.stepMs) && pending.stepMs > 0 ? pending.stepMs / 1000 : 30
+  return left > 0 && left <= Math.max(45, 2 * step + 5)
+}
+
 export function submissionReminder(pending) {
   const head = (pending.ledger ? "" : "先登录并用原问题运行首诊。") +
     "本轮还没有通过证据门。只发起必要的查证工具调用，查证齐备就提交本轮判断。"
   const record = pending.record ? "\n" + RECORD_HINT + "\n" + pending.record : ""
   const left = Number.isFinite(pending.deadline) ? Math.ceil((pending.deadline - Date.now()) / 1000) : 0
-  const timing = pending.ledger && left > 0 && left <= 90 ?
-    "\n本轮剩余取证时间约 " + left + " 秒。先完成能改变结论的那一次取数或申请，已有回包即按实测提交，勿重复查看相同材料。" : ""
+  const timing = !pending.ledger || left <= 0 ? "" : lastStep(pending, left) ?
+    "\n本轮剩余取证时间约 " + left + " 秒，" + LAST_STEP_NOTE :
+    left <= 90 ? "\n本轮剩余取证时间约 " + left + " 秒。先完成能改变结论的那一次取数或申请，已有回包即按实测提交，勿重复查看相同材料。" : ""
   return head + timing + record + (pending.submit ? "\n提交命令（照抄执行，判断 JSON 按本轮实测改写）：\n" + pending.submit : "")
 }
 
@@ -148,10 +159,22 @@ export async function awaitingSubmission(send, request, localReply, pending, exh
   return exhausted ? exhausted() : localReply(MISSING_MATERIAL, request, usage)
 }
 
+// 模型服务返回 4xx / 5xx 时响应体的摘要(v1.7.8):记进日志便于查是哪类拒绝,只留开头一小段、空白压成一格
+export const ERROR_BODY_CHARS = 300
+
+export async function responseSummary(response, limit = ERROR_BODY_CHARS) {
+  try {
+    return (await response.text()).replace(/\s+/gu, " ").trim().slice(0, limit)
+  } catch (error) {
+    return "响应体无法读取：" + (error?.name || error?.message || error)
+  }
+}
+
 // 原始正文可能跨多个 SSE 事件，连最后一个事件也可能是调用标记。
 // 在交给引擎前核对整条回复，保留正常回复的原始事件、用量和结束原因。
+// localReply 的第 4 个参数是失败情况({status, reason}):HTTP 4xx / 5xx 时带状态码,writeOnceMore 据此决定是否再写一次
 export async function writingResponse(send, request, fallback, localReply, signal, environment) {
-  let usage
+  let usage, status
   let reason = "写作正文为空、未完成或含工具协议"
   try {
     const response = await send()
@@ -163,8 +186,8 @@ export async function writingResponse(send, request, fallback, localReply, signa
       }
       usage = result.usage
     } else {
-      reason = "模型服务返回 HTTP " + response.status
-      await response.body?.cancel()
+      status = response.status
+      reason = "模型服务返回 HTTP " + status + "，响应体：" + (await responseSummary(response) || "（空）")
     }
   } catch (error) {
     if (signal?.aborted || error?.name === "AbortError") throw error
@@ -173,5 +196,5 @@ export async function writingResponse(send, request, fallback, localReply, signa
   if (signal?.aborted) throw signal.reason
   const answer = typeof fallback === "string" && fallback.trim() && !TOOL_MARKER.test(fallback) ? fallback : UNAVAILABLE
   console.warn("gsdb-diagnosis-writing " + reason)
-  return localReply(answer, request, usage)
+  return localReply(answer, request, usage, { status, reason })
 }

@@ -1,0 +1,234 @@
+{
+ "phase": "started",
+ "session": {
+  "id": "ses_d56eb3f9effeRdk3qHIJ5V8nyY",
+  "title": "New session - 2026-12-24T17:23:59.201Z",
+  "created_ms": 1798133039201,
+  "local": false
+ },
+ "instance": "10.0.0.9",
+ "db": "postgres",
+ "role": "主库",
+ "version": "GaussDB 505.2.1.SPC0800",
+ "level": "L0",
+ "level_reason": "只给了实例",
+ "trigger": {
+  "instance": "10.0.0.9",
+  "db": "",
+  "text": "",
+  "alert": {},
+  "window": {},
+  "hints": {},
+  "source": "",
+  "ref": "",
+  "deadline_s": 300.0,
+  "form": "json",
+  "notes": []
+ },
+ "slots": {
+  "object": {
+   "slot": "object",
+   "label": "对象",
+   "state": "measured",
+   "basis": [
+    "触发方给的实例：10.0.0.9",
+    "登录实测：主库，GaussDB 505.2.1.SPC0800",
+    "api:api.gaussdb.instance.list：管控平台上的实例 gauss-713c（2cbf1e208fec37e6c5ce657963f904a3in14）状态 ACTIVE，版本 505.2.1.SP",
+    "api:api.gaussdb.instance.components：组件 9 个，状态分布 Standby×4，Primary×2，StateFollower×2，StateLeader×1；cm_1(CM,primary) P"
+   ]
+  },
+  "time": {
+   "slot": "time",
+   "label": "时间",
+   "state": "measured",
+   "basis": [
+    "sql:diag.stmt_hist_series：库内拐点 2026-12-25 10:03:00:每分钟记下语句的总耗时由约 369000.0毫秒 升到 27373100.0毫秒(突增,峰值为基线 74.18",
+    "api:api.tpops.monitor.metrics：平台监控拐点 2026-12-25 10:04:00:节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_u",
+    "E1：本次前台采样：活跃会话 39 个，等锁会话 0 个",
+    "E20：库内拐点 2026-12-25 10:03:00:每分钟记下语句的总耗时由约 369000.0毫秒 升到 27373100.0毫秒(突增,峰值为基线 74.18"
+   ]
+  },
+  "phenomenon": {
+   "slot": "phenomenon",
+   "label": "现象",
+   "state": "measured",
+   "basis": [
+    "api:api.gaussdb.backup.list：时间窗内本实例的备份 3 次：auto COMPLETED（2026-12-25 01:33:59 ~ 2026-12-25 01:59:32，用时 26 分钟",
+    "api:api.gaussdb.backup.restore_windows：可恢复时间段 1 段（新到旧）：2026-12-23 17:30:00 ~ 2026-12-25 10:53:21（未给起点,取终点前 24 小时;最近可恢复到",
+    "api:api.tpops.alarm.records：时间窗内本实例告警 1 条，其中仍激活 0 条：[major]CPU使用率过高（首次 2026-12-25 10:05:50，最近 2026-12-25 10:",
+    "api:api.tpops.alarm.counts：平台当前告警数（全平台口径，不分实例）：系统/notice 0 条，系统/minor 0 条，系统/major 0 条，系统/critical 0 条，实例/n"
+   ]
+  },
+  "scope": {
+   "slot": "scope",
+   "label": "范围",
+   "state": "measured",
+   "basis": [
+    "sql:diag.asp_sql_series：拐点后涨得最多的语句 2718406935(SELECT t.txn_no, t.ref_no, t.mch_no, t.amount, c.amount AS",
+    "sql:sqlfetch.from_statement：语句 2718406935 的执行用户 rpt_user",
+    "E2：当前连接配置 statement_timeout = 60 秒",
+    "E23：拐点后涨得最多的语句 2718406935(SELECT t.txn_no, t.ref_no, t.mch_no, t.amount, c.amount AS"
+   ]
+  },
+  "change": {
+   "slot": "change",
+   "label": "变化",
+   "state": "measured",
+   "basis": [
+    "sql:sqltune.exec_history：所问时段 10:03–10:54 里活跃会话涨得最多的语句 2718406935（SELECT t.txn_no, t.ref_no, t.mch_no, t.",
+    "E2：当前连接配置 statement_timeout = 60 秒",
+    "E4：近 24 小时：DDL 0 项 ｜ 统计/回收更新 0 表 ｜ GUC 参数变化未取数",
+    "E24：所问时段 10:03–10:54 里活跃会话涨得最多的语句 2718406935（SELECT t.txn_no, t.ref_no, t.mch_no, t."
+   ]
+  },
+  "cause": {
+   "slot": "cause",
+   "label": "因果证据",
+   "state": "empty",
+   "basis": []
+  },
+  "exclusion": {
+   "slot": "exclusion",
+   "label": "排除",
+   "state": "empty",
+   "basis": []
+  }
+ },
+ "alert_verdict": "n/a",
+ "alert_basis": "",
+ "onset": "约从 2026-12-25 10:03:00 开始，突增，库内与平台两侧拐点一致(相差 60 秒),起点按库内时刻 2026-12-25 10:03:00:库内每分钟记下语句的总耗时由约 369000.0毫秒 升到 27373100.0毫秒(突增,峰值为基线 74.18 倍)，时段末（10:04）18025300.0毫秒;平台节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_usage由约 35.1% 升到 93.36%(突增,峰值为基线 2.59 倍)，时段末（10:54）36.25%；拐点后涨得最多的语句 2718406935（执行用户 rpt_user）换了执行计划，单次平均为此前的 6.5 倍（执行历史见台账）",
+ "onset_found": true,
+ "unchecked": [
+  "api.gaussdb.sql_patch.list",
+  "api.gaussdb.plan.bindings"
+ ],
+ "claims": [],
+ "ledger": "ledger.json",
+ "handle": "2yzqvb6tnguk",
+ "instance_key": "10.0.0.9__postgres",
+ "deadline_s": 300.0,
+ "check_rounds": 0,
+ "supplements": [
+  {
+   "skill": "gaussdb-changes",
+   "why": "补查GUC参数变化与统计/DDL变更，核实2026-12-25 10:00前后语句2718406935执行计划变化及CPU突增原因",
+   "evidence_ids": [
+    "E42",
+    "E43",
+    "E44",
+    "E45",
+    "E46"
+   ]
+  },
+  {
+   "skill": "gaussdb-config",
+   "why": "核查实例级参数及库级/用户级(rpt_user)参数覆盖，区分2026-12-25 10:00执行计划Hash Join转Nested Loop是否由参数配置引起",
+   "evidence_ids": [
+    "E47",
+    "E48",
+    "E49"
+   ]
+  },
+  {
+   "skill": "platform param_history",
+   "why": "核查管控平台近72小时参数修改历史，确认2026-12-25 10:00执行计划变化前是否有参数改动",
+   "evidence_ids": [
+    "E50"
+   ]
+  },
+  {
+   "skill": "platform operations",
+   "why": "核查管控平台操作日志，排查变更、重启、主备切换或SQL Patch等库外操作",
+   "evidence_ids": [
+    "E51"
+   ]
+  },
+  {
+   "skill": "platform tasks",
+   "why": "核查管控平台任务列表，排查2026-12-25 10:00前后是否有后台任务影响",
+   "evidence_ids": [
+    "E52"
+   ]
+  },
+  {
+   "skill": "platform sql_patches",
+   "why": "核查管控平台是否存在影响语句2718406935执行计划的SQL Patch",
+   "evidence_ids": []
+  },
+  {
+   "skill": "platform plan_bindings",
+   "why": "核查管控平台是否存在影响语句2718406935执行计划的Plan Binding",
+   "evidence_ids": []
+  }
+ ],
+ "probed": [
+  "backups",
+  "restorable_window",
+  "instance_info",
+  "components",
+  "ha_balance",
+  "hosts",
+  "alarms",
+  "alarm_counts",
+  "storage_usage",
+  "platform_inspections",
+  "platform_inspection_items",
+  "param_history",
+  "operations",
+  "tasks",
+  "sql_patches",
+  "plan_bindings"
+ ],
+ "health_ids": [
+  "E26",
+  "E27",
+  "E28",
+  "E29",
+  "E30",
+  "E31",
+  "E32",
+  "E33",
+  "E34",
+  "E35",
+  "E36",
+  "E37",
+  "E38",
+  "E39",
+  "E40",
+  "E41"
+ ],
+ "started_wall": 1798133091.5066967,
+ "platform_calls": [
+  {
+   "key": "param_history|||",
+   "ids": [
+    "E50"
+   ],
+   "api": ""
+  },
+  {
+   "key": "operations|||",
+   "ids": [
+    "E51"
+   ],
+   "api": ""
+  },
+  {
+   "key": "tasks|||",
+   "ids": [
+    "E52"
+   ],
+   "api": ""
+  },
+  {
+   "key": "sql_patches|||",
+   "ids": [],
+   "api": "api.gaussdb.sql_patch.list"
+  },
+  {
+   "key": "plan_bindings|||",
+   "ids": [],
+   "api": "api.gaussdb.plan.bindings"
+  }
+ ]
+}

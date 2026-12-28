@@ -167,7 +167,9 @@ def test_degraded_answer_names_the_cited_readings_in_plain_words():
     """v1.7.3:所引读数写进结论那一段(中文说法、不带台账编号),不再逐行照抄台账摘要。"""
     ledger = _iit_ledger()
     plain = renderer.render_degraded_inconclusive(ledger, ())
-    assert degraded.NO_CLUE in plain, "不给 cited、也没有别的线索时只说还指不出方向"
+    # v1.7.7:台账非空时不再交「目前取到的读数还指不出明确的方向」,改为逐条列出对题的读数(或说明不对题)和可执行的下一步
+    assert "指不出明确的方向" not in plain and "请补充故障时段" not in plain, plain
+    assert "`gaussdb-" in plain.split("**下一步**", 1)[1], plain
     md = renderer.render_degraded_inconclusive(ledger, (), cited=("E75", "E8", "E99"))
     head, _, rest = md.partition("**下一步**")
     assert head.startswith("**结论**") and rest.strip()

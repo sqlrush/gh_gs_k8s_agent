@@ -210,11 +210,13 @@ def _db_skew(here: dt.datetime) -> dt.timedelta:
 
 
 def local_now(db_timezone: str, now: Optional[dt.datetime] = None) -> dt.datetime:
-    """数据库所在时区的此刻(不带时区)。给了 now 就按它算(调用方自带时钟,不再校正);
-    不给时取本机钟,再加上库钟与本机钟的差(_db_skew),即库此刻的钟点。"""
+    """数据库所在时区的此刻(不带时区)。给了 now 就按它算(调用方自带时钟,不再校正):带时区的换到库时区;
+    不带时区的就是库所在时区的钟点,原样用 —— 不按本机时区解释(v1.7.7:原先用 astimezone,本机是太平洋时间时
+    「昨天」错了一天)。不给时取本机钟,再加上库钟与本机钟的差(_db_skew),即库此刻的钟点。"""
     zone = tl.resolve_tz(db_timezone)
     if now is not None:
-        return now.astimezone(zone).replace(tzinfo=None, microsecond=0)
+        local = now.astimezone(zone) if now.tzinfo is not None else now
+        return local.replace(tzinfo=None, microsecond=0)
     here = _container_now(zone)
     return (here + _db_skew(here)).astimezone(zone).replace(tzinfo=None, microsecond=0)
 

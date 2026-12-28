@@ -163,3 +163,20 @@ def test_rootspec_overlay_rebuilds_templates_on_the_shipped_template_images():
     assert '--build-arg "$prep=$SRC-rootspec-src"' in sh
     assert 'docker load -i "$ETAR"' in sh, "换规范要在包里已出的模板镜像上做"
     assert not [ln for ln in sh.splitlines() if "apt-get" in ln and not ln.lstrip().startswith("#")], "换规范不能联网装包"
+
+
+def test_ssh_host_keys_of_the_build_are_removed_before_flattening():
+    """预装 openssh-server 时 apt 会当场生成主机密钥;压成单层后所有沙箱共用同一套,等于没有主机身份。
+    两个准备阶段都要在最后删掉,并让 ssh 服务启动时为本机补齐(沙箱里没有密钥 sshd 起不来)。"""
+    stages = _stages(_E2B)
+    steps = []
+    for name in ("runtime-prep", "kbimport-prep"):
+        runs = [a for op, a in stages[name][1] if op == "RUN"]
+        last = runs[-1]
+        assert "rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub" in last, name
+        assert "ExecCondition=/usr/bin/ssh-keygen -A" in last, name
+        assert "/etc/systemd/system/ssh.service.d/" in last, name
+        installs = [i for i, a in enumerate(runs) if "apt-get install" in a]
+        assert installs and max(installs) < len(runs) - 1, name      # 删密钥之后不再装包,免得又生成一套
+        steps.append(last)
+    assert steps[0] == steps[1]

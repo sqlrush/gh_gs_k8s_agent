@@ -65,7 +65,7 @@ def test_ledger_deadline_too_close_closes_out_as_potential_at_once(diagnose, mon
     assert _render(diagnose, monkeypatch, ledger) == 0
     out = capsys.readouterr()
     assert "潜在根因（共 1 个，尚未确证）" in out.out
-    assert "按潜在根因" in out.err and "剩下的时间不够再修正一次" in out.err and "退回" not in out.err
+    assert diagnose.POTENTIAL_CLOSE_NOTE in out.err and "退回" not in out.err      # 第一次提交就收口:按剩余时间
     saved = load_latest(ledger.instance_key)
     assert saved.status == "potential" and not saved.degraded
 
@@ -75,7 +75,7 @@ def test_turn_closing_time_from_the_plugin_counts_when_it_is_earlier(diagnose, m
     monkeypatch.setenv("GSDB_RENDER_UNTIL_MS", str(int((time.time() + 20) * 1000)))
     assert _render(diagnose, monkeypatch, _ledger(_ANALYSIS, time.time() - 10)) == 0
     out = capsys.readouterr()
-    assert "潜在根因（共 1 个，尚未确证）" in out.out and "剩下的时间不够再修正一次" in out.err
+    assert "潜在根因（共 1 个，尚未确证）" in out.out and diagnose.POTENTIAL_CLOSE_NOTE in out.err and "退回" not in out.err
 
 
 @pytest.mark.parametrize("raw", ["", "abc", "-5", "1.5e12"])
@@ -129,4 +129,4 @@ def test_a_multi_instance_extension_still_returns_for_a_fix(diagnose, monkeypatc
 def test_without_the_plugin_time_a_late_ledger_closes_out_as_before(diagnose, monkeypatch, capsys):
     assert _render(diagnose, monkeypatch, _ledger(_ANALYSIS, time.time() - 160)) == 0
     err = capsys.readouterr().err
-    assert "采集时间已到" in err and "第 1 次退回" not in err
+    assert diagnose.POTENTIAL_CLOSE_NOTE in err and "第 1 次退回" not in err      # 过了截止线:当场收口

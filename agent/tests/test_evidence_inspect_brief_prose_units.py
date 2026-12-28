@@ -40,8 +40,9 @@ def test_inspect_material_reads_as_sentences_without_losing_facts():
         facts = text.split("### 写作要求")[0].split("以下提交原文未作为写作依据")[0]
         assert not [f for f in FIELDS if f in facts], (status, [f for f in FIELDS if f in facts])
         assert "\n  对象=" not in facts and "\n  影响=" not in facts, status
+        assert "属于应用侧处理" not in facts, "处置类别不写成「属于……」标签(v1.7.8)"
         for must in ("由 DBA 取消（或由发起方撤回）这条排队中的 DDL", "这一步由 DBA 经审批后人工执行",
-                     "这一步由应用方经审批后人工执行，属于应用侧处理",
+                     "这一步由应用方经审批后人工执行",
                      "对象是 会话 8", "做完后，", "依据的实测是 E1", "涉及的对象是 "):
             assert must in facts, (status, must)
         assert brief_prose.NO_LABELS in text and brief_prose.MANUAL_RULE in text

@@ -59,4 +59,5 @@ def test_inconclusive_proposals_allow_statements_only_for_grants_and_maintenance
     rule = renderer.INCONCLUSIVE_STATEMENT_RULE      # (rc8)单独成条,给照抄句式
     assert "授权、推进序列、启停触发器、重建索引这类处置照抄「若……，由 DBA 经审批后人工执行：`语句`」" in rule
     assert "对象照申请区块或读数原样写" in rule and "不写「人工补授」这类" in rule
+    assert "用户点名的模式、表、账号逐个写进语句、不写成占位" in rule      # (v1.7.8)点名的模式曾写成占位
     assert "结束会话、删除、DROP、TRUNCATE、REVOKE、调参只写方向" in rule

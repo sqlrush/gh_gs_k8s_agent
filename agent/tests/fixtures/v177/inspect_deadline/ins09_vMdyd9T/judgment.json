@@ -1,0 +1,106 @@
+{
+ "status": "issues_found",
+ "data_interpretation": "锁与 CPU：拐点（2026-12-25 07:50:00）后活跃会话突增主要来自在 CPU 上（无等待事件）的会话，平均活跃会话从 6.12 升至 13.2 个（E12），同次前台采样中在 CPU 上 19 个多于 acquire lock 8 个和 acquire lwlock 8 个（E6），且等锁会话为 0 个（E1），故本次活跃会话突增以 CPU 执行为主，排除常规行锁/表锁阻塞主导；但快照维度 LWLOCK_EVENT 耗时占 DB_TIME 达 12.2%（近 5 个快照窗口持续超 10.0% 阈值，E18），说明实例同时存在持续性轻量级锁争用，需与 CPU 波动区分处理。",
+ "health_issues": [
+  {
+   "severity": "P1",
+   "title": "非活跃复制槽 cdc_slot 保留 WAL 达 376.1G",
+   "impact": "复制槽 cdc_slot 未活跃，restart_lsn=41E/2AAC2EE8，保留 WAL 376.07 GiB（403806898720 字节，健康检查发现 WAL_SLOT_INACTIVE，见 E15、E27），持续占用 WAL 空间并存在磁盘写满风险",
+   "action": "先确认下游是否还需要复制槽 cdc_slot（restart_lsn=41E/2AAC2EE8），确认链路已下线后由 DBA 经审批删除复制槽 cdc_slot，并复查 cdc_slot 是否已清理（需人工执行）",
+   "evidence_ids": [
+    "E15",
+    "E27"
+   ],
+   "exemption_code": "WAL_SLOT_INACTIVE"
+  },
+  {
+   "severity": "P1",
+   "title": "存在长时间事务中空闲会话（11564s）",
+   "impact": "会话 pid 140226871195392（用户 notify_user、应用 notify-svc）处于 idle in transaction 状态已达 11564s（健康检查发现 XACT_IDLE，阈值 >30m0s，见 E14、E24），且当前库级 idle_in_transaction_session_timeout = 0 秒（见 E8）",
+   "action": "确认会话 pid 140226871195392（notify-svc、notify_user）所属事务状态后，由 DBA 经审批断开会话 pid 140226871195392，并复查会话 pid 140226871195392 已退出（需人工执行）",
+   "evidence_ids": [
+    "E14",
+    "E24",
+    "E8"
+   ],
+   "exemption_code": "XACT_IDLE"
+  },
+  {
+   "severity": "P1",
+   "title": "存在长事务/复制槽阻塞死元组回收",
+   "impact": "实例存在 1 个阻塞回收的事务/复制槽：会话 140226871195392（应用 notify-svc、用户 notify_user，已持续 11565 秒，健康检查发现 VACUUM_XMIN_BLOCKED，见 E19），拖慢旧版本清理",
+   "action": "先处理阻塞源会话 140226871195392（notify-svc），经应用方确认与审批后结束该长事务，随后复核实例阻塞回收的事务/复制槽数是否降为 0（需人工执行）",
+   "evidence_ids": [
+    "E19"
+   ],
+   "exemption_code": "VACUUM_XMIN_BLOCKED"
+  },
+  {
+   "severity": "P1",
+   "title": "LWLOCK_EVENT 等待占比偏高（12.2%）",
+   "impact": "实例 LWLOCK_EVENT 耗时占 DB_TIME 达 12.2%（健康检查发现 WAIT_LWLOCK_HEAVY，阈值 >=10.0%，近几个快照窗口有 5 个越过阈值，见 E18）；同次采样中 acquire lwlock 8 个，主要集中在 query-svc 4 个、batch-svc 2 个（E6）",
+   "action": "复查实例近 5 个快照窗口 LWLOCK_EVENT 占比（当前 12.2%），运行 gaussdb-waitevent 与 gaussdb-topsql 核查实例等待事件（需人工执行）",
+   "evidence_ids": [
+    "E18",
+    "E6"
+   ],
+   "exemption_code": "WAIT_LWLOCK_HEAVY"
+  },
+  {
+   "severity": "P1",
+   "title": "活跃会话数高于阈值（50）",
+   "impact": "健康检查时刻活跃会话数达 50（发现 ACTIVE_HIGH，阈值 >20，见 E21），且约从 2026-12-25 07:50:00 起平均活跃会话由约 11.55 个升至 48.15 个（E11），拐点后在 CPU 上增至 13.2 个（E12），增长最多的语句为 1021684732(COMMIT)（E13）",
+   "action": "复查实例活跃会话数（当前 50）及 2026-12-25 07:50:00 后增长语句 1021684732，运行 gaussdb-topsql 核查实例热点会话（需人工执行）",
+   "evidence_ids": [
+    "E21",
+    "E11",
+    "E12",
+    "E13"
+   ],
+   "exemption_code": "ACTIVE_HIGH"
+  },
+  {
+   "severity": "P2",
+   "title": "存在高平均耗时慢 SQL（Top1 avg 2514944ms ×9）",
+   "impact": "慢 SQL Top1 平均耗时 2514944ms、执行 9 次（健康检查发现 SLOWSQL_TOP，阈值 >500ms，共 2 条超阈值，见 E20、E23）",
+   "action": "由 DBA 针对超阈值的 2 条慢 SQL 运行执行计划与慢 SQL 调优排查，核对业务调用频率与索引使用情况（需人工执行）",
+   "evidence_ids": [
+    "E20",
+    "E23"
+   ],
+   "exemption_code": "SLOWSQL_TOP"
+  },
+  {
+   "severity": "P2",
+   "title": "表空间 pg_default 占用量较大（1498.1G）",
+   "impact": "表空间 pg_default 占用 1498.1G（健康检查发现 STORAGE_LARGE，阈值 >500.0G，见 E16；仅采集占用量，未取到文件系统剩余空间）",
+   "action": "复查表空间 pg_default（当前占用 1498.1G）所在文件系统剩余空间与增长趋势（需人工执行）",
+   "evidence_ids": [
+    "E16"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  },
+  {
+   "severity": "P2",
+   "title": "数据库 coredb 占用量较大（1498.0G）",
+   "impact": "数据库 coredb 占用 1498.0G（健康检查发现 STORAGE_LARGE，阈值 >500.0G，见 E17；仅采集占用量，未取到文件系统剩余空间）",
+   "action": "复查数据库 coredb（当前占用 1498.0G）所在文件系统剩余空间与增长趋势（需人工执行）",
+   "evidence_ids": [
+    "E17"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  }
+ ],
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+  "not_adopted_reason": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程：先例是 503.1.0.SPC2000 版本下 1-2 分钟内数千次新建连接（login_success 激增）、在线会话数打满超过 max_connections，且会话打满之前没有锁等待和慢 SQL 积压；本次实测实例为 505.2.1.SPC0800，当前客户端连接 408/1000（使用率 40.8%，含后台线程 417/1000），主要应用最晚一条连接建立于 3.7 天前（E7、E25），未出现集中建连打满连接数，且存在 acquire lock 8 个、acquire lwlock 8 个（E6）及慢 SQL Top1 avg 2514944ms ×9（E20），与先例特征不符。",
+  "rejected_precedent_evidence_ids": [
+   "E7",
+   "E25",
+   "E6",
+   "E20"
+  ],
+  "adopted_rule_ids": []
+ }
+}

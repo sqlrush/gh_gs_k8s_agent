@@ -34,7 +34,7 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import (factlog, health_grade, health_round, issue_aids, load_attribution, param_attribution, probe_plan,
-               readings, severity, worsening)
+               readings, severity, workdir, worsening)
 from .slots import INSPECT_CATEGORY
 
 SUBMIT_TITLE = ("提交块（已按台账实测预填并在本地过了证据门；照抄执行即提交，可按实测改写措辞，"
@@ -52,6 +52,9 @@ NEED_HEALTH_STEPS = ("- 先补一次整体体检（几十秒），补完再跑 c
                      "- 已过取证截止线或补采轮次已用完，不再补体检：照抄下面按「查不全」预填的命令提交（不能写 healthy），"
                      "在「查不了的部分」写明体检没做成：")
 NO_WINDOW_ALERT = ("", "n/a")
+# 预填只差首诊命中的先例没采用时(本地预检已按「关系尚未核清」核对过):第一次 render 会因先例退回,原样重交即按同一机制核对
+WAIVER_HINT = ("；首诊命中的先例 %s 与本次的健康发现对不上，第一次 render 若只因这几条先例被退回，原样再交一次"
+               "（第二次按「与先例的关系尚未核清」核对）")
 # 几类发现会让证据门要求在 data_interpretation 里对混淆对表态;下面这几种的表态由发现本身的含义就能写出
 # (实测编号 {id}、对象 {obj}),其余的不替模型写 —— 过不了证据门就不预填这条
 PAIR_NOTES: Mapping[str, str] = {
@@ -66,10 +69,30 @@ PAIR_NOTES: Mapping[str, str] = {
 }
 
 
-def _gate_ok(ledger: Any, judgment: Mapping[str, Any]) -> bool:
+def pending_precedents(ledger: Any, judgment: Mapping[str, Any]) -> Tuple[str, ...]:
+    """预填判断原样过证据门时还要求采用或说明区别的先例(首诊自动命中、与本次信号对不上的高分先例);
+    原样就过、或预检出错时为空。"""
+    from ..evidence import kb_policy
     from ..evidence.submission import prepare_submission
     try:
-        return bool(prepare_submission(ledger, dict(judgment)).result.ok)
+        got = prepare_submission(ledger, dict(judgment))
+    except Exception:                 # noqa: BLE001 —— 预检出错按没有先例要豁免,由 _gate_ok 判不过
+        return ()
+    return () if got.result.ok else kb_policy.pending_precedents(got.result.violations)
+
+
+def _gate_ok(ledger: Any, judgment: Mapping[str, Any]) -> bool:
+    """本地预检:原样过证据门;只因首诊命中的先例没采用被拒的,把这几条先例记成「与先例的关系尚未核清」再核对一次
+    (与收口、重交时同一机制:submission 的 waived_precedents,其余规则照旧)。与本次信号对不上的先例不该把整份预填拒掉,
+    原来所有健康发现的预填都因此被拒,只剩过不了门的「查不全」。"""
+    from ..evidence.submission import prepare_submission
+    try:
+        got = prepare_submission(ledger, dict(judgment))
+        if got.result.ok:
+            return True
+        from ..evidence import kb_policy
+        pids = kb_policy.pending_precedents(got.result.violations)
+        return bool(pids) and bool(prepare_submission(ledger, dict(judgment), waived_precedents=pids).result.ok)
     except Exception:                 # noqa: BLE001 —— 预检本身出错就当没过,不把可能被退回的样例交出去
         return False
 
@@ -293,6 +316,11 @@ def _spiked(state: Mapping[str, Any]) -> bool:
     return bool(state.get("onset_found"))
 
 
+def _waiver_hint(ledger: Any, judgment: Mapping[str, Any]) -> str:
+    pids = pending_precedents(ledger, judgment)
+    return WAIVER_HINT % "、".join(pids) if pids else ""
+
+
 def _health_block(ledger: Any, health: Mapping[str, Any], daily: bool, candidates: bool, script_path: str,
                   handle: str, ledger_path: str, spiked: bool = False) -> str:
     codes = "、".join(i["exemption_code"] for i in health["health_issues"])
@@ -300,9 +328,10 @@ def _health_block(ledger: Any, health: Mapping[str, Any], daily: bool, candidate
     if calm is not None:
         return _block(calm, script_path, handle, ledger_path,
                       "日检的体检发现（%s）都没有偏离基线、没有恶化，按健康申报、列作观察项；"
-                      "有要处理的问题就改成 issues_found" % codes)
+                      "有要处理的问题就改成 issues_found" % codes + _waiver_hint(ledger, calm))
     return _block(health, script_path, handle, ledger_path,
-                  "健康检查的发现（%s），按脚本分级申报；最终级别由脚本按偏离 / 恶化的实测定" % codes)
+                  "健康检查的发现（%s），按脚本分级申报；最终级别由脚本按偏离 / 恶化的实测定" % codes
+                  + _waiver_hint(ledger, health))
 
 
 def _change_trigger(state: Mapping[str, Any]) -> bool:
@@ -364,6 +393,35 @@ def block(ledger: Any, state: Mapping[str, Any], script_path: str, collect_ok: O
     return _ledger_block(ledger, script_path, handle, ledger_path)
 
 
+# 取证截止后插件替模型提交预填判断(inspect.py submit --render,v1.7.8)时不提交的原因
+CONCLUDED = "本次巡检已有结论（status.json 已写），不再替模型提交"
+TOO_EARLY = "还没到取证截止线，按提交块自己提交（第一次返回同行复核清单）"
+NO_LEDGER = "本次巡检还没有建立证据台账"
+NO_PREFILL = "按台账预填的判断没过本地核对，留给模型按提交块改写后提交"
+
+
+def render_args(work: pathlib.Path) -> Tuple[Optional[List[str]], str, str]:
+    """(render 参数, 判断 JSON, 不提交的原因)。参数与提交块里那条命令同一写法(带 --session、--ledger),
+    另加 --peer-reviewed:预填判断是程序按台账实测写的、已在本地过了证据门,同行复核清单是给模型自检的。
+    只在过了取证截止线之后提交(之前模型还能取证、按复核清单自检);已有结论、没建账、预填没过本地核对(_gate_ok)时
+    参数为 None。"""
+    from . import close_out, closing
+    work = pathlib.Path(work)
+    if (work / workdir.STATUS_FILE).exists():
+        return None, "", CONCLUDED
+    state, ledger = closing.load(work)
+    if ledger is None:
+        return None, "", NO_LEDGER
+    if _collect_ok(state):
+        return None, "", TOO_EARLY
+    judgment = close_out.prefilled_judgment(ledger)
+    if not judgment or not _gate_ok(ledger, judgment):
+        return None, "", NO_PREFILL
+    argv = ["--session", str(state.get("handle") or ""), "--ledger", str(state.get("ledger") or ""),
+            "--judgment", "-", "--peer-reviewed"]
+    return argv, json.dumps(judgment, ensure_ascii=False), ""
+
+
 def for_work(work: pathlib.Path, script_path: str) -> Tuple[int, str]:
     """inspect.py submit:读工作目录的 state.json 与台账,给出提交块。"""
     from . import closing
@@ -373,4 +431,5 @@ def for_work(work: pathlib.Path, script_path: str) -> Tuple[int, str]:
     return 0, block(ledger, state, script_path)
 
 
-__all__ = ["SUBMIT_TITLE", "attribution_judgment", "block", "findings", "for_work", "health_judgment"]
+__all__ = ["SUBMIT_TITLE", "attribution_judgment", "block", "findings", "for_work", "health_judgment",
+           "render_args"]

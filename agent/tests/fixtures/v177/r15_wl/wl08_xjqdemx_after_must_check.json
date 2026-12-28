@@ -1,0 +1,189 @@
+{
+ "instance_key": "10.0.0.11__coredb",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "query_text": "db-standby2(coredb 库)上 report-svc 跑的报表这几天老是跑到一半被取消，报错是 canceling statement due to conflict with recovery。我们主库每天夜里有个作业会 TRUNCATE 一张中间表，是不是它搞的？帮我确认一下到底是什么原因，该怎么处理。",
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 1 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:48"
+  },
+  {
+   "id": "E2",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 0 项 ｜ 统计/回收更新 0 表 ｜ GUC 参数变化未取数",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:48"
+  },
+  {
+   "id": "E3",
+   "source": "triage.wait_mix",
+   "kind": "measured",
+   "category": "wait_event",
+   "metric": "active_wait_mix",
+   "value": 1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "同次会话采样中活跃前台会话 1 个，按等待状态：wait io 1 个（report-svc 1 个）",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:48"
+  },
+  {
+   "id": "E4",
+   "source": "triage.standby_conflict_params",
+   "kind": "measured",
+   "category": "config",
+   "metric": "standby_conflict_params",
+   "value": {
+    "hot_standby_feedback": "off",
+    "max_standby_streaming_delay": "3000",
+    "max_standby_archive_delay": "3000",
+    "vacuum_defer_cleanup_age": "0"
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "备库查询被恢复冲突取消相关的参数（本机此刻的取值）：hot_standby_feedback=off；max_standby_streaming_delay=3000ms（3 秒）；max_standby_archive_delay=3000ms（3 秒）；vacuum_defer_cleanup_age=0",
+   "objects": [
+    "hot_standby_feedback",
+    "max_standby_streaming_delay",
+    "max_standby_archive_delay",
+    "vacuum_defer_cleanup_age"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:48"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-17 09:14:06",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-17 09:14:06",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-17 09:14:06"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_stat_database_conflicts_64816b",
+   "metric": "取数概况",
+   "value": 1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 15:26:49），白名单条目 #8021 ext.pg_stat_database_conflicts_64816b：来源 本行白名单条目；参数 db_name=coredb；原始 1 行；结果 1 行；执行库 postgres",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:49"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_stat_database_conflicts_64816b",
+   "metric": "confl_tablespace",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 15:26:49），条目 #8021：datname=coredb 的 confl_tablespace = 0（整行：confl_tablespace=0，confl_lock=3，confl_snapshot=412，confl_bufferpin=0，confl_deadlock=0，datname=coredb）",
+   "objects": [
+    "datname=coredb"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:49"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_stat_database_conflicts_64816b",
+   "metric": "confl_lock",
+   "value": 3,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 15:26:49），条目 #8021：datname=coredb 的 confl_lock = 3（整行：confl_tablespace=0，confl_lock=3，confl_snapshot=412，confl_bufferpin=0，confl_deadlock=0，datname=coredb）",
+   "objects": [
+    "datname=coredb"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:49"
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_stat_database_conflicts_64816b",
+   "metric": "confl_snapshot",
+   "value": 412,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 15:26:49），条目 #8021：datname=coredb 的 confl_snapshot = 412（整行：confl_tablespace=0，confl_lock=3，confl_snapshot=412，confl_bufferpin=0，confl_deadlock=0，datname=coredb）",
+   "objects": [
+    "datname=coredb"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:49"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_stat_database_conflicts_64816b",
+   "metric": "confl_bufferpin",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 15:26:49），条目 #8021：datname=coredb 的 confl_bufferpin = 0（整行：confl_tablespace=0，confl_lock=3，confl_snapshot=412，confl_bufferpin=0，confl_deadlock=0，datname=coredb）",
+   "objects": [
+    "datname=coredb"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:49"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_stat_database_conflicts_64816b",
+   "metric": "confl_deadlock",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 15:26:49），条目 #8021：datname=coredb 的 confl_deadlock = 0（整行：confl_tablespace=0，confl_lock=3，confl_snapshot=412，confl_bufferpin=0，confl_deadlock=0，datname=coredb）",
+   "objects": [
+    "datname=coredb"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 15:26:49"
+  }
+ ]
+}

@@ -1,0 +1,267 @@
+{
+ "ledger_id": "20261225-161101-d8dc8954ed8a",
+ "instance_key": "10.0.0.9__coredb",
+ "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798175459.509,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 57,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 57 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:01"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:10:56"
+  },
+  {
+   "id": "E5",
+   "source": "triage.wait_mix",
+   "kind": "measured",
+   "category": "wait_event",
+   "metric": "active_wait_mix",
+   "value": 57,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "同次会话采样中活跃前台会话 57 个，按等待状态：在 CPU 上（无等待） 33 个（trade-svc 11 个、query-svc 8 个）；acquire lwlock 13 个（trade-svc 8 个、query-svc 2 个）；wait wal sync 5 个（trade-svc 2 个、batch-svc 2 个）；acquire lock 3 个（query-svc 2 个、trade-svc 1 个）；flush data 2 个（trade-svc 1 个、order-svc 1 个）；其余 1 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:01"
+  },
+  {
+   "id": "E6",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "idle_in_transaction_session_timeout_seconds",
+   "value": 0.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+   "objects": [
+    "idle_in_transaction_session_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:10:56"
+  },
+  {
+   "id": "E7",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "session_timeout_seconds",
+   "value": 0.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "库级配置 session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+   "objects": [
+    "session_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:10:56"
+  },
+  {
+   "id": "E20",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Overview",
+   "metric": "概况",
+   "value": "命中率 99.3%、连接 499/1000、未在恢复、最老事务 11261s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Overview 概况：命中率 99.3%、连接 499/1000、未在恢复、最老事务 11261s",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E22",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "明细截断",
+   "value": "事务中空闲会话：明细只列前 10 条（共 90 条）；全量分布见「Idle-in-Transaction by Statement」",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Long & Idle Transactions 明细截断：事务中空闲会话：明细只列前 10 条（共 90 条）；全量分布见「Idle-in-Transaction by Statement」",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E23",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "概况",
+   "value": "事务中空闲会话共 90 个，按语句归并 2 类：`UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…` 这类会话有 78 个（最早一条事务 39 分钟前开始，最长空闲 2383 秒，近 10 分钟还新开 20 个）；`SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $… FOR UPDATE` 这类会话有 12 个（最早一条事务 3.1 小时前开始，最长空闲 11264 秒，最近一条也是 2.7 小时前开始，近 10 分钟没有新开）（新开个数按这一次取数里各会话的事务开始时刻数，只说明取数那一刻之前 10 分钟里开了几个，不是两次计数之差）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Idle-in-Transaction by Statement 概况：事务中空闲会话共 90 个，按语句归并 2 类：`UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…` 这类会话有 78 个（最早一条事务 39 分钟前开始，最长空闲 2383 秒，近 10 分钟还新开 20 个）；`SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $… FOR UPDATE` 这类会话有 12 个（最早一条事务 3.1 小时前开始，最长空闲 11264 秒，最近一条也是 2.7 小时前开始，近 10 分钟没有新开）（新开个数按这一次取数里各会话的事务开始时刻数，只说明取数那一刻之前 10 分钟里开了几个，不是两次计数之差）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E24",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "会话数",
+   "value": "78",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 会话数 = 78（最长空闲(s)=2383，近10分钟新开=20，最早一条事务开始于=39 分钟前，最近一条事务开始于=13 秒前，用户=ord_user）",
+   "objects": [
+    "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E25",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "最长空闲(s)",
+   "value": "2383",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 最长空闲(s) = 2383（会话数=78，近10分钟新开=20，最早一条事务开始于=39 分钟前，最近一条事务开始于=13 秒前，用户=ord_user）",
+   "objects": [
+    "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E26",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "近10分钟新开",
+   "value": "20",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 近10分钟新开 = 20（会话数=78，最长空闲(s)=2383，最早一条事务开始于=39 分钟前，最近一条事务开始于=13 秒前，用户=ord_user）",
+   "objects": [
+    "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E27",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "会话数",
+   "value": "12",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 会话数 = 12（最长空闲(s)=11264，近10分钟新开=0，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+   "objects": [
+    "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E28",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "最长空闲(s)",
+   "value": "11264",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 最长空闲(s) = 11264（会话数=12，近10分钟新开=0，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+   "objects": [
+    "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E29",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "近10分钟新开",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 近10分钟新开 = 0（会话数=12，最长空闲(s)=11264，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+   "objects": [
+    "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  },
+  {
+   "id": "E30",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "概况",
+   "value": "共 499：active 51、idle 358、IIT 90；连接最多的应用：order-svc 170 条（空闲 75，最晚一条 12 秒前建立）、trade-svc 160 条（空闲 139，最晚一条 3.7 天前建立）、query-svc 120 条（空闲 108，最晚一条 3.8 天前建立）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:11:04），Connections 概况：共 499：active 51、idle 358、IIT 90；连接最多的应用：order-svc 170 条（空闲 75，最晚一条 12 秒前建立）、trade-svc 160 条（空闲 139，最晚一条 3.7 天前建立）、query-svc 120 条（空闲 108，最晚一条 3.8 天前建立）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:11:04"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [],
+  "rules": [],
+  "runbooks": [],
+  "defects": [],
+  "docs": []
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：1.7s",
+ "query_text": "主库 db-primary(coredb 库)上 order-svc 的空闲事务会话（idle in transaction）越积越多，现在快一百个了。这些会话都停在哪条语句上、各有多少个？是哪段逻辑开了事务不提交？",
+ "session_digest": "2a319001f29c33190434cf8c7cb892bc7cbe961dc27a443b00966e057153c6af",
+ "compound_leads": []
+}

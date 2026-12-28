@@ -1,0 +1,165 @@
+{
+  "phase": "finished",
+  "session": {
+    "id": "ses_d506fcb7cffeMw25yFKD2D7BA2",
+    "title": "DAILY-20261226",
+    "created_ms": 1798241793155,
+    "local": false
+  },
+  "instance": "10.0.0.9",
+  "db": "postgres",
+  "role": "主库",
+  "version": "GaussDB 505.2.1.SPC0800",
+  "level": "L0",
+  "level_reason": "只给了实例",
+  "trigger": {
+    "instance": "10.0.0.9",
+    "db": "",
+    "text": "",
+    "alert": {},
+    "window": {},
+    "hints": {},
+    "source": "调度平台",
+    "ref": "DAILY-20261226",
+    "deadline_s": 300.0,
+    "form": "json",
+    "notes": []
+  },
+  "slots": {
+    "object": {
+      "slot": "object",
+      "label": "对象",
+      "state": "measured",
+      "basis": [
+        "触发方给的实例：10.0.0.9",
+        "登录实测：主库，GaussDB 505.2.1.SPC0800",
+        "api:api.gaussdb.instance.list：管控平台上的实例 gauss-713c（2cbf1e208fec37e6c5ce657963f904a3in14）状态 ACTIVE，版本 505.2.1.SP",
+        "api:api.gaussdb.instance.components：组件 9 个，状态分布 Standby×4，Primary×2，StateFollower×2，StateLeader×1；cm_1(CM,primary) P"
+      ]
+    },
+    "time": {
+      "slot": "time",
+      "label": "时间",
+      "state": "measured",
+      "basis": [
+        "sql:diag.asp_wait_series：库内拐点 2026-12-26 07:50:00:平均活跃会话由约 11.55个 升到 48.15个(突增,峰值为基线 8.48 倍)，时段末（08:37）38",
+        "api:api.tpops.monitor.metrics：平台监控拐点 2026-12-26 07:07:00:节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_u",
+        "E1：本次前台采样：活跃会话 46 个，等锁会话 0 个",
+        "E22：库内拐点 2026-12-26 07:50:00:平均活跃会话由约 11.55个 升到 48.15个(突增,峰值为基线 8.48 倍)，时段末（08:37）38"
+      ]
+    },
+    "phenomenon": {
+      "slot": "phenomenon",
+      "label": "现象",
+      "state": "measured",
+      "basis": [
+        "api:api.gaussdb.backup.list：时间窗内本实例的备份 3 次：auto COMPLETED（2026-12-26 01:36:26 ~ 2026-12-26 02:00:26，用时 24 分钟",
+        "api:api.gaussdb.backup.restore_windows：可恢复时间段 1 段（新到旧）：2026-12-24 09:00:00 ~ 2026-12-26 08:35:55（未给起点,取终点前 24 小时;最近可恢复到",
+        "api:api.tpops.alarm.records：时间窗内本实例没有告警记录（未给起点,取终点前 24 小时）",
+        "api:api.tpops.alarm.counts：平台当前告警数（全平台口径，不分实例）：系统/notice 0 条，系统/minor 0 条，系统/major 0 条，系统/critical 0 条，实例/n"
+      ]
+    },
+    "scope": {
+      "slot": "scope",
+      "label": "范围",
+      "state": "measured",
+      "basis": [
+        "sql:diag.asp_sql_series：拐点后涨得最多的语句 1021684732(COMMIT):平均活跃会话 1.7 → 3.43 个",
+        "E2：当前连接配置 statement_timeout = 60 秒",
+        "E8：库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+        "E9：库级配置 session_timeout = 0 秒（关闭）（个别会话可能单独设置）"
+      ]
+    },
+    "change": {
+      "slot": "change",
+      "label": "变化",
+      "state": "measured",
+      "basis": [
+        "E2：当前连接配置 statement_timeout = 60 秒",
+        "E4：近 24 小时：DDL 0 项 ｜ 统计/回收更新 0 表 ｜ GUC 参数变化未取数",
+        "E8：库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+        "E9：库级配置 session_timeout = 0 秒（关闭）（个别会话可能单独设置）"
+      ]
+    },
+    "cause": {
+      "slot": "cause",
+      "label": "因果证据",
+      "state": "empty",
+      "basis": []
+    },
+    "exclusion": {
+      "slot": "exclusion",
+      "label": "排除",
+      "state": "empty",
+      "basis": []
+    }
+  },
+  "alert_verdict": "n/a",
+  "alert_basis": "",
+  "onset": "库内约从 2026-12-26 07:50:00 开始，平台监控约从 2026-12-26 07:07:00 开始，突增，库内和平台的起点对不上:库内 2026-12-26 07:50:00(平均活跃会话由约 11.55个 升到 48.15个(突增,峰值为基线 8.48 倍)，时段末（08:37）38.0个),平台 2026-12-26 07:07:00(节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_usage由约 7.68% 升到 36.62%(突增,峰值为基线 4.73 倍)，时段末（08:37）36.57%);先出现变化的那一侧更可能是起因,两个时刻都写上",
+  "onset_found": true,
+  "unchecked": [],
+  "not_run": [],
+  "claims": [],
+  "ledger": "/data/gdaa/evidence/10.0.0.9__postgres/20261226-083657-7c0942f7d8e4.json",
+  "handle": "rudvwrktdaxv",
+  "instance_key": "10.0.0.9__postgres",
+  "deadline_s": 300.0,
+  "check_rounds": 0,
+  "supplements": [],
+  "probed": [
+    "backups",
+    "restorable_window",
+    "instance_info",
+    "components",
+    "ha_balance",
+    "hosts",
+    "alarms",
+    "alarm_counts",
+    "storage_usage",
+    "platform_inspections",
+    "platform_inspection_items"
+  ],
+  "health_ids": [
+    "E26",
+    "E27",
+    "E28",
+    "E29",
+    "E30",
+    "E31",
+    "E32",
+    "E33",
+    "E34",
+    "E35",
+    "E36",
+    "E37",
+    "E38",
+    "E39",
+    "E40",
+    "E41",
+    "E42",
+    "E43",
+    "E44"
+  ],
+  "started_wall": 1798241842.0795438,
+  "receipt": "## 巡检首诊回执\n- 实例：10.0.0.9 / 库 postgres（主库，GaussDB 505.2.1.SPC0800）\n- 级别：L0（只给了实例）\n- 时限：300 秒，取证截止在第 255 秒，已用 49 秒\n- 信息槽：对象✔ 时间✔ 现象✔ 范围✔ 变化✔ 因果证据✘ 排除✘（✔ 本次实测，△ 只有触发方说法，✘ 空）\n- 白名单补查关闭。不要尝试搜索、查看、执行或申请。缺的证据列入未查项。\n- 有先例线索时，先用 kb.py query --q 查现象，再用 kb.py show 核对原文、版本和必要条件。逐项比对本轮实测，条件不符不能套用。\n- 推断起点：库内约从 2026-12-26 07:50:00 开始，平台监控约从 2026-12-26 07:07:00 开始，突增，库内和平台的起点对不上:库内 2026-12-26 07:50:00(平均活跃会话由约 11.55个 升到 48.15个(突增,峰值为基线 8.48 倍)，时段末（08:37）38.0个),平台 2026-12-26 07:07:00(节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_usage由约 7.68% 升到 36.62%(突增,峰值为基线 4.73 倍)，时段末（08:37）36.57%);先出现变化的那一侧更可能是起因,两个时刻都写上\n- 台账：/data/gdaa/evidence/10.0.0.9__postgres/20261226-083657-7c0942f7d8e4.json\n- 工作目录：/var/lib/gsdb/inspect/ses_d506fcb7cffeMw25yFKD2D7BA2\n- 触发没有给库名，按 postgres 登录\n\n### 健康检查（start 已跑完整体检、结果已在台账，不用再 record gaussdb-health；正文报出关键健康数字并带编号）\n- 已跑整体体检：E26–E44 共 19 条\n- [E34] 总览（命中率、连接、最老事务）：命中率 99.3%、连接 417/1000、未在恢复、最老事务 11562s\n- [E37] 连接：共 417：active 44、idle 372、IIT 1；连接最多的应用：trade-svc 160 条（空闲 143，最晚一条 3.7 天前建立）、query-svc 12…\n- [E36] 最长事务：XACT_IDLE pid 140226871195392 11563s\n- [E41] 主备延迟：2 个备库；dn_6003 共落后 816.4K（发送 316.7K / 网络 68.8K / 备机写盘落盘 290.6K / 回放 140.3K），占比最大的是主库发送（延迟在…\n- [E43] 空间：3 个库、2 个表空间，最大 1498.1G（仅采集占用量，剩余空间不可知）\n- 发现：XACT_IDLE（E26）、WAL_SLOT_INACTIVE（E27）、STORAGE_LARGE（E28、E29）、WAIT_LWLOCK_HEAVY（E30）、VACUUM_XMIN_BLOCKED（E31）、SLOWSQL_TOP（E32）、ACTIVE_HIGH（E33）\n\n### 平台发现（管控接口实测；正文引用时数字照抄并注明接口）\n- GaussDB 管理面 查询备份列表：时间窗内本实例的备份 3 次：auto COMPLETED（2026-12-26 01:36:26 ~ 2026-12-26 02:00:26，用时 24 分钟，success）；auto COMPLETED（2026-12-25 01:36:33 ~ 2026-12-25 01:59:22，用时 23 分钟，succ…\n- GaussDB 管理面 查询可恢复时间段：可恢复时间段 1 段（新到旧）：2026-12-24 09:00:00 ~ 2026-12-26 08:35:55（未给起点,取终点前 24 小时;最近可恢复到 2026-12-26 08:35:55）；最近可恢复到 2026-12-26 08:35:55，离取数时刻 2026-12-26 08:36:55 约 0…\n- TPOPS 告警结果列表：时间窗内本实例没有告警记录（未给起点,取终点前 24 小时）\n- GaussDB 管理面 查询实例存储空间使用信息：存储已用 2024.7 GB，共 2500.0 GB，使用率 80.99%\n- 另有 7 条，全文与其余条目用 detail 加 --source platform 看（--session、--ledger 与下一步的命令相同）\n\n### 下一步（按顺序做，全程不向现场提问）\n   优先核实当下业务影响、平台告警和同一时段的库内读数。已有证据足够时提前提交，剩余时间不足以补采和成文时直接收尾，保留待核项，不反复打印整份台账。\n1. 针对下面的候选原因和竞争假设做区分性取证，每次只取能把一个假设和其他假设分开的证据：\n   `python3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py record --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-083657-7c0942f7d8e4.json --session rudvwrktdaxv --why \"<为什么取这一项>\" -- <技能> <参数>`\n2. 取证后跑充分性检查，按它列出的缺口补采（最多两轮）：`python3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py check`\n3. 提交判断：check 输出的末尾是按台账预填好、已在本地过了证据门的提交块（健康发现、候选、归因都已填好编号），照抄执行即可；不要读源码、不要先写文件，判断 JSON 直接写在命令后的 <<'JSON' 输入块里。第一次会返回同行复核清单，自检后加 --peer-reviewed 重交；通过后自动定级并给出状态注释。\n4. 到取证截止线（第 255 秒）还没确证的，写成潜在根因或「待人工确认」，不再取证。\n\n实例：10-0-0-9-postgres｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：3.6s\n调度计划：mode=single\n停止评估：STOP_HEALTH_NO_DRILLDOWN — 健康检查模式只做三档分级，不下钻故障根因\n知识库前置：缺陷 KD-0006(本环境 505.2.1.SPC0800 受影响)、KD-0007(本环境 505.2.1.SPC0800 受影响)、KD-0011(本环境 505.2.1.SPC0800 受影响)：版本适用不等于命中，鉴别条件逐条有实测读数前不得归为该缺陷，不归因就不提；要归因在 kb_adoption.defect_verdict 写结论、defect_evidence 按条号填实测编号（如 {\"1\":[\"E3\"]}）\n- [E1] 本次前台采样：活跃会话 46 个，等锁会话 0 个\n原文+图谱待核 S3-20250810｜对照本案的关键读数是:会话打满之前没有锁等待和慢 SQL 积压,先出现的是成批的新建连接(1–2 分钟内数千次 login_success),空闲会话一次性因 session timeou…。未核勿套用。\n- [E5] 备库 dn_6003（Streaming/Async）共落后 715.8K，在阈值 64.0M 内；备库 dn_6002（Streaming/Sync）共落后 278.5K，在阈值 64.0M 内\n…（详见明细）\n查明细：python3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py detail --session rudvwrktdaxv --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-083657-7c0942f7d8e4.json --section evidence\n台账文件：/data/gdaa/evidence/10.0.0.9__postgres/20261226-083657-7c0942f7d8e4.json\n本次还没有可选的根因和处置编号：查证后有了候选（查语句计划就照抄执行 python3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py plan-branch --session rudvwrktdaxv --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-083657-7c0942f7d8e4.json <sql_id>，把 <sql_id> 换成语句号；回包带计划证据与新模板）就按编号交 confirmed；有实测但确证不了交 potential，root_causes 各写 title、primary_object、evidence_ids（本次实测编号）和 missing，actions 可为 []；都没有就照下面交 inconclusive。\n判断模板（选择根因与处置编号，整段照抄执行即提交）：\npython3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py render --session rudvwrktdaxv --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-083657-7c0942f7d8e4.json --judgment=- <<'JSON'\n{\"status\":\"inconclusive\",\"kb_adoption\":{\"precedent_matched\":null,\"precedent_id\":\"S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程\",\"precedent_note\":\"<写实测同异>\",\"adopted_rule_ids\":[]}}\nJSON\n",
+  "status": {
+    "folder": "2026-12-26/巡检_10.0.0.9_DAILY-20261226_073633_2D7BA2",
+    "status": "issues",
+    "top_severity": "P2",
+    "alert_verdict": "n/a",
+    "needs_human": 1,
+    "unchecked": [],
+    "elapsed_s": 208,
+    "fallback": false
+  },
+  "readings": [],
+  "reasoning_gaps": [],
+  "call_gaps": [],
+  "after_change": [],
+  "findings": [],
+  "needs_human": [
+    "根因这次还定不下来（已用完修正机会）"
+  ],
+  "graded": []
+}

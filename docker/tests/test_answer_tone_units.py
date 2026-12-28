@@ -14,7 +14,7 @@
     申请区块与代码块里的照掩并在块前补提示,版本号与巡检状态行不动;
   · 口吻清理不动:申请区块、代码块、行内代码、HTML 注释、网址、正常的「=」与「对象」、不是台账编号的 E 写法、用户原话里的同名编号;
   · 每个用例都核对清理前后事实数字集合一致(编号本身除外),从不触发「对不上就原样交付」;
-  · tool-scope.js 在 experimental.text.complete 里接上(白名单出口之后),子代理、压缩摘要不动,巡检会话只掩地址,清理出错原样交付。
+  · tool-scope.js 在 experimental.text.complete 里接上(白名单出口之后),子代理、压缩摘要不动,巡检会话做保守版清理(引用编号照留,见 test_answer_tone_inspect_v178_units.py),清理出错原样交付。
 """
 import itertools
 import json
@@ -399,6 +399,7 @@ def test_writer_notes_and_template_english(tmp_path):
         ("要说成已确认还差的实测（用自己的话讲）：缺时段对得上的读数。还差什么才能确证（提交者）：锁明细。",
          "要确认还差这些实测：缺时段对得上的读数。还差什么才能确证：锁明细。"),
         ("### 本轮其他技能查到的关键事实（提交者转述，没有逐条核对）", "### 本轮其他技能查到的关键事实（没有逐条核对）"),
+        ("### 本轮其他技能查到的关键事实（提交者转述）", "### 本轮其他技能查到的关键事实"),
     ])
 
 
@@ -580,7 +581,7 @@ def test_only_answers_for_the_user_are_cleaned(tmp_path):
     assert got["logs"][0] == "gsdb-answer-tone 已清理：台账编号" and got["logs"][-1].startswith("gsdb-answer-tone 清理没跑成")
     assert got["addr"] == {"patrol": "来源 x.x.x.3（E13）。", "worker": "来源 10.1.2.3（E13）。",
                            "summary": "来源 10.1.2.3（E13）。", "main": "来源 x.x.x.3。", "mine": "来源 10.1.2.3。"}, \
-        "巡检会话只掩地址;子代理与摘要不动;用户自己给的地址不掩"
+        "巡检会话掩地址、引用编号照留;子代理与摘要不动;用户自己给的地址不掩"
     assert "gsdb-answer-tone 已清理：内网地址" in got["logs"]
 
 

@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 _HERE = pathlib.Path(__file__).resolve()
@@ -56,7 +57,7 @@ from common.evidence import (  # noqa: E402
 )
 from common.grmp.safe_call import SafeResult, format_unavailable, safe_run  # noqa: E402
 from common.evidence.corrections import Correction  # noqa: E402
-from common.evidence.submission import DefectCloseOut  # noqa: E402
+from common.evidence.submission import DefectCloseOut, waive_repeated_precedents  # noqa: E402
 from common.evidence.gate import (  # noqa: E402
     excerpt_items, gap_hint_lines, mechanism_only_hint, proof_gap, proof_hint_lines, ready_proof,
 )
@@ -65,7 +66,7 @@ from common.evidence import skillrec  # noqa: E402
 from common.evidence.public_answer import render_public_answer  # noqa: E402
 from common.wl import missing_hold  # noqa: E402
 from common.evidence import magnitude_hint, plan_gap, sqltune_gap  # noqa: E402
-from common.evidence import upgrade_hold  # noqa: E402
+from common.evidence import probe_first, upgrade_hold  # noqa: E402
 from common.kb import catalog as kbcatalog  # noqa: E402
 from common.kb import config as kbconfig  # noqa: E402
 from common.memory import store as mem_store  # noqa: E402
@@ -86,6 +87,11 @@ from common.triage import pending as tpending  # noqa: E402
 from common.triage import runtime_plan as truntime  # noqa: E402
 from common.triage import kb_requery  # noqa: E402
 from common.triage import waiter_digest  # noqa: E402
+from common.triage import must_check as tmust  # noqa: E402
+from common.triage import must_check_run as tmc_run  # noqa: E402
+from common.triage import checked_submission as tchecked  # noqa: E402
+from common.triage import change_lead as tchange_lead  # noqa: E402
+from common.triage import autologin as tautologin  # noqa: E402
 
 
 def _read_json_input(path_or_dash: str) -> Any:
@@ -174,11 +180,23 @@ def _window_on_db_clock(args: argparse.Namespace, profile: Any, db_timezone: str
 
 
 def _cmd_triage(args: argparse.Namespace) -> int:
+    # 首诊自带登录(v1.7.7):点名了目标时先登录;没点名时先按现有会话 / 连接取,取不到(未登录)才按默认实例登录
+    explicit = bool(args.alias or args.ip or args.database)
+    if explicit and not _autologin(args):
+        return 2
     try:
         runner, inst_key, profile = _resolve_runner_and_key(args.conn, timeout=args.timeout)
     except (ConfigError, access.AccessError) as exc:
-        print("error: %s" % exc, file=sys.stderr)
-        return 2
+        if explicit or args.conn or gsession.current_handle():
+            print("error: %s" % exc, file=sys.stderr)
+            return 2
+        if not _autologin(args):
+            return 2
+        try:
+            runner, inst_key, profile = _resolve_runner_and_key(args.conn, timeout=args.timeout)
+        except (ConfigError, access.AccessError) as again:
+            print("error: %s" % again, file=sys.stderr)
+            return 2
     if getattr(args, "query_stdin", False):
         args.query = sys.stdin.read().strip()
     db_timezone = getattr(getattr(profile, "version_layer", None), "db_timezone", "")
@@ -221,14 +239,36 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     ledger = from_triage_pack(pack, triage_summary=summary_txt.splitlines()[0] if summary_txt else "",
                               query_text=args.query or "", session_handle=handle)
     ledger_path = save_ledger(ledger).resolve()
+    # 首诊内置必查(v1.7.7,common/triage/must_check.py):按问题类型当场跑只读检查,输出插在提交块之前。
+    # 摘要、提交块与白名单检索提示在必查之后生成(v1.7.8,common/triage/checked_submission.py):原先先生成,
+    # 必查已执行的条目、已凑齐的确证条件都进不了提示和提交块
+    checked = _must_checks(args, pack, ledger, ledger_path, handle)
     stdout, submission = tsummary.triage_stdout_parts(
         pack, str(ledger_path), session_handle=handle, script_path=os.path.abspath(__file__))
+    # 问写入停了、维护或升级之后、没发版却变了时(v1.7.8,common/triage/change_lead.py):补取变更的命令排在必查之前,
+    # 写明用途;给了它就不再在提交块前另给补取参数变化的那条(同一个技能)
+    lead = _change_lead(args.query or "", stdout, str(ledger_path), handle)
+    after = ""
+    if checked is not None:
+        stdout = tmc_run.drop_executed(stdout, tmc_run.superseded(checked), lambda argv: tnextrec.command(
+            tnextrec.Suggestion(tuple(argv), ""), "python3 " + os.path.abspath(__file__), str(ledger_path), handle),
+            tsummary.RECORD_HINT)
+        # 首诊已有候选时并入必查模板里新增的根因与处置(v1.7.7):原先整份不用,plan-branch 记下的计划证据进不了提交块
+        final_submission = tmc_run.final_submission(submission, checked.seeds, has_candidates=bool(pack.candidate_causes))
+        # 首诊没有候选、必查读数让台账有了候选或现成确证组合时,提交块按台账现算(过本地证据门预检)
+        after = "" if pack.candidate_causes or not checked.executed else tchecked.submission_after(
+            _ledger_after_checks(ledger_path), str(ledger_path), handle, os.path.abspath(__file__), original=submission)
+        final_submission = after or final_submission
+        stdout = tmc_run.compose(stdout, submission, lead + checked.text, final_submission)
+        submission = final_submission
     # 白名单检索提示(v1.7.2):一句短话,放在提交块之前,不计入首诊输出的字节上限(摘要与提交块一字不动);
-    # 只在证据不足、且没有核实候选(摘要里没有「已核实证据组」)时给
-    hint = wl_search_hint(pack.stop_decision.code, args.query or "", str(ledger_path),
-                          verified=bool(pack.candidate_causes))
+    # 只在证据不足、且没有核实候选(摘要里没有「已核实证据组」,必查之后台账也没有候选或现成组合)时给;
+    # 必查已执行了白名单条目时改说那几条已执行、不要重跑
+    hint = ("" if checked is not None else lead) + tchecked.whitelist_hint(wl_search_hint(
+        pack.stop_decision.code, args.query or "", str(ledger_path), verified=bool(pack.candidate_causes) or bool(after)),
+        checked)
     # 参数变化没取数、问题拿平时作对照时点名补取(v1.7.3 rc8,common/triage/nextrec.py):同样不计入字节上限
-    hint += tnextrec.guc_tail(pack, "python3 " + os.path.abspath(__file__), handle, str(ledger_path))
+    hint += "" if lead else tnextrec.guc_tail(pack, "python3 " + os.path.abspath(__file__), handle, str(ledger_path))
     if args.format == "json":
         print(json.dumps({
             "ledger_file": str(ledger_path),
@@ -256,13 +296,154 @@ def _cmd_triage(args: argparse.Namespace) -> int:
                 and handle and args.intent == "diagnose" and args.format == "md"):
             from common.wl import settings as wl_settings
             cfg = wl_settings.load()
+            done = set(checked.done) if checked is not None else set()
             if not cfg.inspect:
-                if cfg.allowed("search") and pack.stop_decision.code in (WL_HINT_STOP, "STOP_DB_NORMAL"):
+                # 首诊里已经按同一类型查过的(白名单类、同一项补查),插件不再自动补一次
+                if (cfg.allowed("search") and pack.stop_decision.code in (WL_HINT_STOP, "STOP_DB_NORMAL")
+                        and not done & tmust.LOOKUP_KINDS):
                     clock["catalog_search"] = True
-                if pack.stop_decision.code in (WL_HINT_STOP, "CONTINUE"):
-                    clock["first_read"] = tsummary.first_read(pack)
+                if pack.stop_decision.code in (WL_HINT_STOP, *_CONTINUE):
+                    first = tsummary.first_read(pack)
+                    clock["first_read"] = () if first and tuple(first) in checked_argv(checked) else first
         print("GSDB_TRIAGE_CLOCK " + json.dumps(clock, separators=(",", ":")), flush=True)
     return 0
+
+
+def _autologin(args: argparse.Namespace) -> bool:
+    """没有会话(或追问换了实例)时首诊自己登录(common/triage/autologin.py):登录段打在首诊输出最前面。
+    登录失败返回 False(原因已写到标准错误);不需要登录时返回 True。"""
+    try:
+        aliases = gconfig.instance_aliases()
+    except ConfigError:
+        aliases = []
+    current = gsession.current_handle() or ""
+    try:
+        conn = gsession.current() if current else None
+    except ConfigError:
+        conn = None
+        if not (args.alias or args.ip or args.database):
+            return True               # 句柄已过期又没说目标:不猜实例,照旧由取数报「重新登录」
+    if not tautologin.needed(args, current, conn, aliases):
+        return True
+    script = pathlib.Path(__file__).resolve().parents[2] / "gaussdb-login" / "scripts" / "login.py"
+    got = tautologin.login(tautologin.target_of(args, conn), str(script), aliases=aliases)
+    if not got.handle:
+        print(got.error, file=sys.stderr)
+        return False
+    tautologin.select(got.handle)
+    args.session = got.handle
+    print(got.banner, end="", file=sys.stdout if args.format == "md" else sys.stderr, flush=True)
+    return True
+
+
+def _change_lead(query: str, shown: str, ledger_path: str, handle: str) -> str:
+    """必查之前补取近期变更的两行(以换行结尾);别的问法、record 用不了该技能、回包里已有同一条命令时为空串。"""
+    command = tnextrec.command(tnextrec.Suggestion(tchange_lead.ARGV, tchange_lead.PURPOSE),
+                               "python3 " + os.path.abspath(__file__), ledger_path, handle)
+    lines = tchange_lead.lead_lines(query, command, shown, tnextrec.available_skills())
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def _ledger_after_checks(ledger_path):
+    """必查记过读数之后的台账(必查经 record 加锁写回同一文件);读不了时为 None(提交块照旧)。"""
+    try:
+        return load_ledger(str(ledger_path))
+    except (OSError, ValueError) as exc:
+        print("warn: 必查之后的台账读不了(%s)" % exc, file=sys.stderr)
+        return None
+
+
+def checked_argv(checked) -> set:
+    """插件不必再提前补跑的 record 参数:首诊必查已执行的,检索给了申请或下一步时再加通用体检(must_check_run.superseded)。"""
+    return {tuple(argv) for argv in (tmc_run.superseded(checked) if checked is not None else ())}
+
+
+# 必查只在要交判断的诊断题、Markdown 回包、已登录时跑;首诊已解释、体检收敛、复合题、巡检不跑
+_NO_MUST_CHECK = ("STOP_EXPLAINED", "STOP_HEALTH_NO_DRILLDOWN")
+# 停止评估「CONTINUE」在回执里的停止码是空串(budget.STOP_NONE);摘要里才写成 CONTINUE
+_CONTINUE = ("", "CONTINUE")
+
+
+def _must_checks(args, pack, ledger, ledger_path, handle):
+    """按问题类型挑出必查并当场执行(common/triage/must_check_run.py);不该跑或挑不出时返回 None。"""
+    code = pack.stop_decision.code
+    if (args.format != "md" or args.intent != "diagnose" or not handle or ledger.compound_leads
+            or ledger.is_inspect or code in _NO_MUST_CHECK or fact_question(args.query or "")
+            or os.environ.get("GSDB_MUST_CHECK", "1") == "0"):
+        return None
+    plan = getattr(pack, "dispatch_plan", None)
+    branches = plan.branches if plan is not None and plan.mode == "single" and code in _CONTINUE else ()
+    checks = tmust.plan(args.query or "", branches, tnextrec.available_skills())
+    if pack.candidate_causes or code not in (WL_HINT_STOP, "STOP_DB_NORMAL"):
+        checks = tuple(c for c in checks if not c.lookup)
+    if checks and not _lookup_allowed():
+        checks = tuple(c for c in checks if not c.lookup)
+    if not checks:
+        return None
+    return _run_must_checks(checks, ledger, str(ledger_path), handle)
+
+
+def _session_database() -> str:
+    """本会话登录的业务库(Connection.database,必查的白名单条目 db_name / datname 参数填它);读不到返回空串。"""
+    try:
+        conn = gsession.current()
+    except ConfigError:
+        return ""
+    return str(getattr(conn, "database", "") or "") if conn is not None else ""
+
+
+def _lookup_allowed() -> bool:
+    try:
+        from common.wl import settings as wl_settings
+        cfg = wl_settings.load()
+        return not cfg.inspect and cfg.allowed("search") and cfg.allowed("run")
+    except Exception:  # noqa: BLE001 —— 开关读不了时不自动检索,首诊照常
+        return False
+
+
+def _run_must_checks(checks, ledger, ledger_path, handle):
+    script = os.path.abspath(__file__)
+    skills_dir = pathlib.Path(script).parents[2]
+    state = {"ledger": ledger}
+    enrich = kb_requery.record_hook(kbconfig.resolve_kb_dir(None), entry="python3 " + script, ledger_path=ledger_path,
+                                    session_handle=handle, available=tnextrec.available_skills)
+
+    def update(fn):
+        updated, _path = update_ledger(ledger_path, state["ledger"], fn)
+        state["ledger"] = updated
+        return updated
+
+    def collect(argv, budget_s, cap):
+        from common.triage import follow_read
+        return follow_read.collect(["--", *argv], enabled=False, ledger=state["ledger"], ledger_ref=ledger_path,
+                                   budget_s=budget_s, update=update, skills_dir=skills_dir, session=handle, dims=[],
+                                   script_path=script, enrich=enrich, timeout_cap=cap)
+
+    def plan_branch(sql_id, cap):
+        until = int(time.time() + cap)
+        argv = [sys.executable, script, "plan-branch", "--session", handle, "--ledger", ledger_path, sql_id,
+                "--branch-deadline", str(until)]
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=cap + 5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return 3, "plan-branch 没有完成（%s）" % type(exc).__name__
+        finally:
+            state["ledger"] = load_ledger(ledger_path)
+        return proc.returncode, proc.stdout
+
+    runner = tmc_run.Runner(
+        collect=collect,
+        search=lambda need, cap, draft="": tmc_run.search(str(skills_dir), handle, ledger_path, need, cap, draft=draft),
+        plan_branch=plan_branch,
+        render_left=lambda: max(0.0, render_deadline_s(state["ledger"]) - elapsed_since_start(state["ledger"])),
+        env=os.environ, database=_session_database(), ledger_items=lambda: state["ledger"].items)
+    outcome = runner.run(checks)
+    if outcome.skipped:
+        try:
+            update(lambda current: tmc_run.skipped_items(current, outcome.skipped))
+        except (OSError, ValueError) as exc:
+            print("warn: 必查跳过项没记进台账(%s)" % exc, file=sys.stderr)
+    return outcome
 
 
 # 首诊没有直接解释所报现象时的白名单检索提示(v1.7.2,rc5 R8)。1.7.2 rc7 改成不带整条命令的一句短话(不超过
@@ -532,13 +713,20 @@ def _cmd_render(args: argparse.Namespace) -> int:
     profile = ep_store.load_profile(ledger.instance_key)
     cat = _load_kb_catalog(args.kb)
     submission = prepare_submission(ledger, raw, env_profile=profile, catalog=cat, initial_corrections=corrections)
+    # 已退回过一次后再交,先例没说清不再单独占一次退回(v1.7.8):记成「关系尚未核清」,其余退回项照旧
+    submission = waive_repeated_precedents(ledger, submission, raw, env_profile=profile, catalog=cat,
+                                           initial_corrections=corrections)
     judgment, res = submission.judgment, submission.result
 
     if res.ok:
         past_deadline = _past_deadline(ledger, args.deadline)
         # 潜在根因的「还差什么」点名了检索已确认读不到、还没申请的数据:先提醒申请一次(不出素材、不计修正次数)
         held = "" if past_deadline else missing_hold.hold(args.ledger, ledger, judgment)
-        # 放行的是潜在根因、台账里却有现成确证组合:先提示升级一次(不出素材、不计修正次数);剩的不够再交一次时不拦
+        # 「还差什么」点到的数据有可执行的只读入口、剩余时间够再取一轮:先退回补查一次(v1.7.7 P2,不出素材、不计修正次数)
+        if not held and not past_deadline:
+            held = probe_first.hold(args.ledger, ledger, judgment, _seconds_left(ledger, args.deadline))
+        # 放行的是潜在根因、台账里却有现成确证组合(含 v1.7.7 B 的持久状态):先提示升级一次(不出素材、不计修正次数);
+        # 排在补查之后:补查取到的读数一并带进升级后的判断。剩的不够再交一次时不拦
         if not held and not past_deadline and _seconds_left(ledger, args.deadline) >= _retry_window_s(ledger, args.deadline):
             held = upgrade_hold.hold(args.ledger, ledger, judgment)
         if held:
@@ -562,15 +750,15 @@ def _cmd_render(args: argparse.Namespace) -> int:
 
 
 def _emit_writing(ledger, submission, cat):
-    """证据门通过:输出写作素材、存结论包,并给运行时回执。"""
+    """证据门通过:输出写作素材、存结论包,并给运行时回执。缺口里能补查的写明「可用 … 补查」(v1.7.7 P2)。"""
+    submission = replace(submission, judgment=probe_first.annotate(submission.judgment, ledger, ledger.ledger_id))
     md, sections = renderer.render_writing_views(ledger, submission, catalog=cat)
     pack = build_pack(ledger, md, judgment=submission.judgment, degraded=False, corrections=submission.corrections)
     save_pack(pack)
     mem_store.record_conclusion(ledger.instance_key, pack)
     print(md, end="", flush=True)
-    if os.environ.get("GSDB_RENDER_CALL"):
-        _print_render_receipt("GSDB_RENDER_WRITING ", pack, sections=sections,
-                              environment=renderer.ledger_environment(ledger), fallback=render_public_answer(submission))
+    if os.environ.get("GSDB_RENDER_CALL"):     # 回执只给素材摘要、环境与后备正文,不再抄素材原文(v1.7.8)
+        _print_render_receipt("GSDB_RENDER_WRITING ", pack, **renderer.writing_receipt(sections, ledger, submission))
     return 0
 
 
@@ -582,6 +770,13 @@ def _print_render_receipt(prefix, conclusion, **data):
         print(prefix + json.dumps(receipt, ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
+# 收口后打在素材之后的写作提示(v1.7.8):原来「本次采证已收口」「确证四条件未齐，已按潜在根因（最多 3 个）收口：<原因>。」
+# 排在素材前面,外部核对按固定前缀才认得出素材(原因写成「剩下的时间不够再修正一次」时认不出),模型还把「收口」
+# 「修正机会」照抄进正文。现在素材在前、提示在后,只说不必再提交、要讲清还差哪些证据,不带内部流程词与原因。
+DEGRADED_FOOTER = "请现在按以上已知事实和缺口写给用户，不必再提交；用户补充了下一步所需信息后再开新一轮。"
+POTENTIAL_CLOSE_NOTE = "以上判断还缺确证读数，已按可能性整理成潜在根因（最多 3 个），不必再提交；写给用户时逐个说清还差哪些证据。"
+
+
 def _degrade(ledger, violations, reason, cited=(), primary=()):
     """按「还不能确定根因」收口。cited:最后一次提交所引的实测编号,降级输出附上其中前几条的摘要;
     primary:最后一次提交的根因对象,这些对象的读数先当线索(v1.7.3 rc9)。"""
@@ -590,7 +785,7 @@ def _degrade(ledger, violations, reason, cited=(), primary=()):
     save_pack(pack)
     mem_store.record_conclusion(ledger.instance_key, pack)
     print(md, end="", flush=True)
-    print("本次采证已收口，请现在根据以上已知事实和缺口写给用户。用户补充了下一步所需信息后再开新一轮。", file=sys.stderr)
+    print(DEGRADED_FOOTER, file=sys.stderr)
     _print_render_receipt("GSDB_RENDER_FINAL ", pack, markdown=md)
     return 0
 
@@ -646,11 +841,12 @@ def _close_out(ledger, violations, reason, fallback, cat, cited=(), primary=()):
     """最后一次机会:已确证根因凑不齐四条件但各有实测支撑时按潜在根因收口(v1.6.1),否则按「还不能确定根因」。"""
     accepted = fallback() if fallback else None
     if accepted is not None:
-        # 巡检档按台账预填的提交块收尾时,回调带着自己的说法(common/inspect/close_out.py);诊断档照旧
-        note = getattr(fallback, "close_note", "") or "确证四条件未齐，已按潜在根因（最多 3 个）收口：%s。"
-        print(note % reason, file=sys.stderr)
-        # 用提交所绑定的那份台账渲染(退回计数加过一次后台账对象已换,渲染器会核对两者是同一份)
-        return _emit_writing(accepted.ledger or ledger, accepted, cat)
+        # 巡检档按台账预填的提交块收尾时,回调带着自己的说法(common/inspect/close_out.py);诊断档用 POTENTIAL_CLOSE_NOTE。
+        # 用提交所绑定的那份台账渲染(退回计数加过一次后台账对象已换,渲染器会核对两者是同一份);提示打在素材之后(v1.7.8)
+        code = _emit_writing(accepted.ledger or ledger, accepted, cat)
+        note = getattr(fallback, "close_note", "") or POTENTIAL_CLOSE_NOTE
+        print(note % reason if "%s" in note else note, file=sys.stderr, flush=True)
+        return code
     return _degrade(ledger, violations, reason, cited, primary)
 
 
@@ -753,16 +949,35 @@ def _return_judgment(args, ledger, violations, *, fallback=None, catalog=None, c
     call = os.environ.get("GSDB_RENDER_CALL")
     if call:
         reason = "首诊采集时间已到"
-        # 备选包只能是已核验的缺证结论(common/evidence/deferred.py 只发布 degraded+inconclusive);
-        # 按潜在根因收口要模型在截止前重新提交,由 _close_out 处理。
-        md = render_degraded_inconclusive(bumped, violations, reason=reason, cited=cited, primary=primary)
-        snapshot = build_pack(bumped, md, degraded=True, degrade_reason=reason)
+        # 备选包(截止前没等到下一次提交时由插件交给用户):先按收口回调去掉没过核对的部分(v1.7.8 close_salvage),
+        # 过了就用这份判断的成稿;不过才用已核验的缺证结论(common/evidence/deferred.py 两种都只发布已核验的)。
+        snapshot = _backup_pack(bumped, violations, reason, fallback, cited, primary)
         # 每个工具调用单独命名，避免同秒内的其他有效结论与备选包共用物理文件。
         from dataclasses import replace
         snapshot = replace(snapshot, pack_id=snapshot.pack_id + "-" + call)
         _print_render_receipt("GSDB_RENDER_RETRY ", snapshot, pack=snapshot.to_dict(),
                               deadline_ms=_deadline_ms(bumped, args.deadline), repair=repair)
     return 2
+
+
+def _backup_pack(ledger, violations, reason, fallback, cited=(), primary=()):
+    """退回时给插件的备选包(v1.7.8):诊断档先试收口回调(潜在根因 / 先例尚未核清 / 去掉没过核对的部分),
+    过了交这份判断的成稿(render_public_answer,与写作失败时的兜底同一出口);巡检档、有伪造类退回项、都不过时
+    照旧交缺证结论。"""
+    accepted = None
+    forged = any(str(v.rule).startswith("gate5.") for v in violations)   # 引了不存在的实测 / 候选:整份不再可信
+    if fallback is not None and not ledger.is_inspect and not forged:
+        try:
+            accepted = fallback()
+        except Exception:  # noqa: BLE001  备选包只是兜底:挽救失败照旧交缺证结论,退回本身不受影响
+            logging.getLogger(__name__).debug("备选包的收口挽救失败", exc_info=True)
+    if accepted is not None and accepted.result.ok:
+        md = render_public_answer(accepted)
+        if md.strip():
+            return build_pack(accepted.ledger or ledger, md, judgment=accepted.judgment, degraded=False,
+                              corrections=accepted.corrections)
+    md = render_degraded_inconclusive(ledger, violations, reason=reason, cited=cited, primary=primary)
+    return build_pack(ledger, md, degraded=True, degrade_reason=reason)
 
 
 def _cmd_trace(args: argparse.Namespace) -> int:
@@ -871,9 +1086,27 @@ def _cmd_record(args: argparse.Namespace) -> int:
         enrich=enrich, timeout_cap=args.timeout)
 
 
-def _cmd_compare(args: argparse.Namespace) -> int:
+COMPARE_ARGS = "error: 给出 --cur-begin、--cur-end、--base-begin、--base-end 四个快照编号，或只用 --last-hour 按最近完整小时对比昨天同期"
+
+
+def _compare_snaps(args: argparse.Namespace):
+    """给了的四个快照编号;用 --last-hour 时为 None。写法不对时打印原因并返回 False。"""
+    snaps = (args.cur_begin, args.cur_end, args.base_begin, args.base_end)
+    given = [v is not None for v in snaps]
+    if getattr(args, "last_hour", False) == any(given) or (any(given) and not all(given)):
+        print(COMPARE_ARGS, file=sys.stderr)
+        return False
+    if not any(given):
+        return None
     if args.cur_end <= args.cur_begin or args.base_end <= args.base_begin:
         print("error: 快照编号必须满足 cur_end > cur_begin 且 base_end > base_begin", file=sys.stderr)
+        return False
+    return snaps
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    snaps = _compare_snaps(args)
+    if snaps is False:
         return 2
     try:
         ledger = load_ledger(args.ledger, instance_key=args.instance_key) if args.ledger else None
@@ -889,10 +1122,18 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     timeout = _collection_budget(ledger, args.timeout)
     if not timeout:
         return _skip_collection(args)
+    note = ""
+    if snaps is None:          # --last-hour:与首问 timing 同口径定两段(common/triage/compare.py last_hour_compare_window)
+        try:
+            window, note = tcompare.last_hour_compare_window(runner, _db_clock_now(_profile))
+        except ValueError as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            return 2
+        snaps = (*window.cur, *window.prior)
     report = tcompare.collect_compare(
         runner,
-        cur_begin=int(args.cur_begin), cur_end=int(args.cur_end),
-        base_begin=int(args.base_begin), base_end=int(args.base_end),
+        cur_begin=int(snaps[0]), cur_end=int(snaps[1]),
+        base_begin=int(snaps[2]), base_end=int(snaps[3]),
         timeout_s=timeout,
     )
     if ledger is not None:
@@ -901,9 +1142,9 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             print("warn: 追加台账失败(%s)" % exc, file=sys.stderr)
     if args.format == "json":
-        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        print(json.dumps({**report.to_dict(), **({"window_note": note} if note else {})}, ensure_ascii=False, indent=2))
     else:
-        print(tcompare.render_compare_markdown(report), end="")
+        print((note + "\n" if note else "") + tcompare.render_compare_markdown(report), end="")
     return 0
 
 
@@ -1054,6 +1295,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_tri = sub.add_parser("triage", help="执行首诊包并发采集并初始化证据台账")
     _add_conn_args(p_tri)
+    # 首诊自带登录(v1.7.7):没有会话时按别名 / 实例 IP 与库名登录;别名没登记或没说目标时按默认实例登录
+    p_tri.add_argument("--alias", default="", help="没有会话时按部署登记的实例别名登录（gaussdb-login 的 --alias）")
+    p_tri.add_argument("--ip", default="", help="没有会话时按实例 IP 登录，要同时给 --database")
+    p_tri.add_argument("--database", default="", help="要诊断的库名（配合 --alias 或 --ip）")
     request = p_tri.add_mutually_exclusive_group()
     request.add_argument("--query", default="", help="用户故障现象描述(用于知识库前置检索)")
     request.add_argument("--query-stdin", action="store_true", help="从标准输入原样读取现象与所附查询")
@@ -1078,10 +1323,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cmp = sub.add_parser("compare", help="深挖:故障时段与基线时段四维对比")
     _add_conn_args(p_cmp)
-    p_cmp.add_argument("--cur-begin", type=int, required=True)
-    p_cmp.add_argument("--cur-end", type=int, required=True)
-    p_cmp.add_argument("--base-begin", type=int, required=True)
-    p_cmp.add_argument("--base-end", type=int, required=True)
+    p_cmp.add_argument("--cur-begin", type=int, default=None)
+    p_cmp.add_argument("--cur-end", type=int, default=None)
+    p_cmp.add_argument("--base-begin", type=int, default=None)
+    p_cmp.add_argument("--base-end", type=int, default=None)
+    # 只凭会话定窗口(v1.7.8):追问昨天同期、首问 timing 没取到读数时用,本时段与 timing 同口径
+    p_cmp.add_argument("--last-hour", action="store_true",
+                       help="不给快照编号:本时段取库钟上一个完整小时(与 timing 同口径),基线取昨天同一时段")
     p_cmp.add_argument("--ledger", default=None, help="可选:将对比证据追加至既有台账")
     p_cmp.add_argument("--instance-key", default=None)
     p_cmp.add_argument("--timeout", type=float, default=None)

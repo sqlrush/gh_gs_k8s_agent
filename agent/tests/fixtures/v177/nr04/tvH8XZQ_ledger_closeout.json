@@ -1,0 +1,127 @@
+{
+ "ledger_id": "20261225-102110-158f69504816",
+ "instance_key": "10.0.0.9__coredb",
+ "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "2026-12-25 08:00:00",
+  "end": "2026-12-25 10:21:00",
+  "mode": "window"
+ },
+ "started_at": 1798185060.405,
+ "items": [
+  {
+   "id": "E10",
+   "source": "record:gaussdb-topsql span --by time",
+   "kind": "measured",
+   "category": "Top SQL（时段增量）",
+   "metric": "avg_ms",
+   "value": 6.65,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "评估时段 2026-12-25 07:04:18 – 2026-12-25 10:21:11（所问 2026-12-25 08:00:00 – 2026-12-25 10:21:00），Top SQL（时段增量）：2650917384 的 avg_ms（平均耗时(毫秒)）= 6.65（query=SELECT n.notice_id, n.title, n.pub_time FROM mch.t_notice_box n WHERE n.cust_id）",
+   "objects": [
+    "2650917384"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:21:11"
+  },
+  {
+   "id": "E22",
+   "source": "record:gaussdb-topsql span --by time",
+   "kind": "measured",
+   "category": "Top SQL（时段增量）",
+   "metric": "avg_ms",
+   "value": 1.29,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "评估时段 2026-12-25 07:04:18 – 2026-12-25 10:21:11（所问 2026-12-25 08:00:00 – 2026-12-25 10:21:00），Top SQL（时段增量）：2240718853 的 avg_ms（平均耗时(毫秒)）= 1.29（query=SELECT bal, avail_bal, frz_amt FROM acct.t_acct_bal WHERE acct_no = $1）",
+   "objects": [
+    "2240718853"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:21:11"
+  },
+  {
+   "id": "E44",
+   "source": "record:gaussdb-sqltune",
+   "kind": "measured",
+   "category": "计划条件里的自定义函数",
+   "metric": "易变性",
+   "value": "不是 immutable（volatile 或 stable；没声明易变性时默认 volatile）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（现做的 EXPLAIN 估算，未执行），计划条件里的自定义函数：mch.f_split_part_n、2650917384 的 易变性 = 不是 immutable（volatile 或 stable；没声明易变性时默认 volatile）（依据：参数全是常量，函数调用仍原样留在过滤条件里；IMMUTABLE 函数在生成计划时会被折叠成常量。VOLATILE / STABLE 函数在过滤条件里对节点处理的每一行各求值一次）",
+   "objects": [
+    "mch.f_split_part_n",
+    "2650917384"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E75",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "GUC 参数变化（快照区间）",
+   "metric": "新值",
+   "value": "all",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "WDR 快照 9207 → 9208（2026-12-24 20:04:18 – 2026-12-24 21:04:18）之间，GUC 参数变化（快照区间）：instr_unique_sql_track_type 的 新值 = all（旧值=top，生效方式=user）（由 WDR 快照 9197 → 9221 逐段比对缩小）",
+   "objects": [
+    "instr_unique_sql_track_type"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-24 21:04:18"
+  },
+  {
+   "id": "E104",
+   "source": "record:gaussdb-topsql span --by time",
+   "kind": "measured",
+   "category": "Top SQL（时段增量）",
+   "metric": "avg_ms",
+   "value": 2.42,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "评估时段 2026-12-24 07:04:18 – 2026-12-24 11:04:18（所问 2026-12-24 08:00:00 – 2026-12-24 10:21:00），Top SQL（时段增量）：2650917384 的 avg_ms（平均耗时(毫秒)）= 2.42（query=SELECT n.notice_id, n.title, n.pub_time FROM mch.t_notice_box n WHERE n.cust_id）",
+   "objects": [
+    "2650917384"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-24 11:04:18"
+  },
+  {
+   "id": "E110",
+   "source": "record:gaussdb-topsql span --by time",
+   "kind": "measured",
+   "category": "Top SQL（时段增量）",
+   "metric": "avg_ms",
+   "value": 1.29,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "评估时段 2026-12-24 07:04:18 – 2026-12-24 11:04:18（所问 2026-12-24 08:00:00 – 2026-12-24 10:21:00），Top SQL（时段增量）：2240718853 的 avg_ms（平均耗时(毫秒)）= 1.29（query=SELECT bal, avail_bal, frz_amt FROM acct.t_acct_bal WHERE acct_no = $1）",
+   "objects": [
+    "2240718853"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-24 11:04:18"
+  }
+ ],
+ "kb_hits": {
+  "precedents": []
+ },
+ "timeline": [],
+ "skipped_items": [
+  "kb:超时(>0s)"
+ ],
+ "reliability_warnings": [],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：2026-12-25 08:00:00 ~ 2026-12-25 10:21:00 ｜ 首诊耗时：10.5s",
+ "query_text": "掌上银行这边从今天早上上班起，数据库 CPU 就一直在 85% 到 90% 之间，昨天同一时间才五十出头。今天没发版，业务量跟昨天差不多，就是消息中心那边反馈查询明显变慢了。帮忙看下是哪里的问题，怎么处理。",
+ "session_digest": "413f3a99048edd7305127123dee39595e06e2c283eff397f004aba715136b5d3",
+ "compound_leads": [],
+ "wl_found": []
+}

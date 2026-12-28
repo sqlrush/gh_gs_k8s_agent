@@ -1,0 +1,286 @@
+{
+ "ledger_id": "20261225-161351-7b26b3587823",
+ "instance_key": "10.0.0.9__postgres",
+ "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798186431.188,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 16:13:51"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:13:50"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 20.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 1167228108 在榜内累计耗时 20.0 ms，执行 1 次，平均 16.3 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "1167228108"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:13:51"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 10 项 ｜ 统计/回收更新 6 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+   "objects": [
+    "rpt.t_daily_report",
+    "rpt.t_month_report",
+    "acct.t_voucher",
+    "acct.t_journal",
+    "acct.t_account",
+    "rpt.t_daily_report_pkey",
+    "rpt.t_month_report_pkey",
+    "acct.t_voucher_pkey",
+    "acct.t_journal_pkey",
+    "acct.t_account_pkey"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:13:51"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 16:13:11",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 16:13:11",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:13:11"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_4f753c",
+   "metric": "取数概况",
+   "value": 5,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:14:56），白名单条目 #8021 ext.pg_class_4f753c：来源 本行白名单条目；参数 role_name=rpt_user；原始 5 行；结果 5 行；执行库 postgres",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:14:56"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_4f753c",
+   "metric": "行",
+   "value": "nspname=acct，relname=t_account，schema_usage=f（否），table_select=t（是）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:14:56），条目 #8021：nspname=acct，relname=t_account，schema_usage=f（否），table_select=t（是）",
+   "objects": [
+    "nspname=acct，relname=t_account",
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:14:56"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_4f753c",
+   "metric": "行",
+   "value": "nspname=acct，relname=t_journal，schema_usage=f（否），table_select=t（是）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:14:56），条目 #8021：nspname=acct，relname=t_journal，schema_usage=f（否），table_select=t（是）",
+   "objects": [
+    "nspname=acct，relname=t_journal",
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:14:56"
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_4f753c",
+   "metric": "行",
+   "value": "nspname=acct，relname=t_voucher，schema_usage=f（否），table_select=t（是）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:14:56），条目 #8021：nspname=acct，relname=t_voucher，schema_usage=f（否），table_select=t（是）",
+   "objects": [
+    "nspname=acct，relname=t_voucher",
+    "acct.t_voucher"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:14:56"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_4f753c",
+   "metric": "行",
+   "value": "nspname=rpt，relname=t_daily_report，schema_usage=t（是），table_select=f（否）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:14:56），条目 #8021：nspname=rpt，relname=t_daily_report，schema_usage=t（是），table_select=f（否）",
+   "objects": [
+    "nspname=rpt，relname=t_daily_report",
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:14:56"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_4f753c",
+   "metric": "行",
+   "value": "nspname=rpt，relname=t_month_report，schema_usage=t（是），table_select=t（是）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:14:56），条目 #8021：nspname=rpt，relname=t_month_report，schema_usage=t（是），table_select=t（是）",
+   "objects": [
+    "nspname=rpt，relname=t_month_report",
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:14:56"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [],
+  "rules": [],
+  "runbooks": [
+   {
+    "id": "RB-PRC-001",
+    "title": "慢存储过程定位到内部高耗时语句：活动会话采样、函数级耗时统计与自动计划日志",
+    "score": 0.753,
+    "applies": {
+     "product": "GaussDB"
+    },
+    "action_conditions": [
+     "- 能用 gsql 建两个连接：一个复现（执行过程），一个观察。\n- 有能复现问题的过程入参。`explain analyze` 会实际运行语句，先在隔离环境使用。\n- （整理补充，需评估，非现场原文）复现会真实执行过程（包括其中的写操作），优先在研发测试环境做；生产上复现要评估写入影响并走审批。\n- 方式二需要管理员用户连接（track_functions 需管理员权限设置）。**同一数据库同一时间只能有一个人用方式二**：多人同时用，pg_stat_user_functions 里数据混在一起，无法定位。\n- 方式三需要能把 gsql 的输出重定向到文件。\n- 开始前保存可比较的样本：入参、原执行计划、原耗时。"
+    ],
+    "action": "下文 `<schema>`、`<过程名>`、`<参数>` 换成实际值。\n\n### 方式一：采样活动会话，找到慢的过程和语句\n1. 连接一（gsql）执行慢的过程，二选一：\n\n```sql\ncall <schema>.<过程名>(<参数1>, <参数2>, ...);\nselect * from <schema>.<过程名>(<参数1>, <参数2>, ...);\n```\n\n2. 连接二多次执行下面的查询，观察当前正在执行的过程和语句（gsql 里先执行 `\\x` 切换为行转列显示，长语句更易读）：\n\n```sql\nselect pid, application_name, query, backend_start, query_start,\n       sysdate - query_start as runtime\n  from pg_stat_activity\n where state = 'active'\n   and usename not in ('<数据库初始用户>', '<运维管理账号>')\n   and query like '%<schema>.<过程名>%'\n   and query not like '%select pid,application_name,query,backend_start,query_start%'\n order by 4 desc;\n```\n\n（整理补充，需评估，非现场原文）最后两行用于排除观察语句本身并按会话开始时间倒序；也可以改用 `pid <> pg_backend_pid()` 排除当前会话，按 `query_start` 排序。\n\n3. 多次采样中 query 列反复出现、runtime 持续增长的那条语句，就是需要分析的语句。\n4. 看计划：`explain <SQL 语句>;` 看算子和访问路径；`explain analyze <SQL 语句>;` 看实际耗时。重点看：\n   - E-rows（估计行数）与 A-rows（实际行数）的偏差；\n   - A-time 最大的算子；\n   - 扫描方式：Seq Scan（全表扫描）、Bitmap Index Scan（用位图索引抓取数据页）、`Index Scan using 索引名`（普通索引扫描）；\n   - 输出末尾的 Total runtime（总耗时）。\n\n### 方式二：函数级统计，找出嵌套调用里最耗时的过程\n1. 用管理员用户以 gsql 连接数据库。\n2. 设置 search_path，保证过程能正常调用：\n\n```sql\nset search_path = \"$user\", public, dsc_ora_public, <schema>;\n```\n\n3. 导出当前统计备查（`select * from pg_stat_user_functions;` 的结果另存），再清零：\n\n```sql\nselect pg_stat_reset_single_function_counters(funcid) from pg_stat_user_functions;\n```\n\n4. 打开函数级统计：`set track_functions = all;`\n5. 调用过程：`call <schema>.<过程名>(<参数>);`\n6. 查看统计，按自身耗时排序：\n\n```sql\nselect *, self_time / calls as avg_time\n  from pg_stat_user_functions\n order by self_time desc;\n```\n\n   calls 是调用次数，total_time 含被调过程的耗时，self_time 只算过程自身。self_time 长的过程就是需要进一步分析的过程，转方式三。\n7. 由过程名查属主和所属包：\n\n```sql\nselect pg_get_userbyid(t1.pkgowner), t1.pkgname, t.proname\n  from pg_proc t, gs_package t1\n where t.proname = '<过程名>'\n   and t.propackageid = t1.oid;\n```\n\n### 方式三：自动计划日志，找过程内的慢语句\n1. 用 gsql 一次完成设置和调用，输出写入日志文件：\n\n```bash\ngsql <连接参数> -c \"set search_path = \\\"\\$user\\\", public, dsc_ora_public, <schema>; set enable_auto_explain = on; set auto_explain_level = notice; call <schema>.<过程名>(<参数>);\" > <目录>/<日志文件> 2>&1\n```\n\n2. 用文本工具在日志里搜索 `duration`，找出耗时长的语句及其执行计划。\n3. 对找出的慢语句再用 `explain` / `explain analyze` 分析，确定优化方案。\n\n### 收尾\n- 恢复诊断设置：`reset track_functions; reset enable_auto_explain; reset auto_explain_level;`，或直接断开会话。\n- 保存可比较的样本：优化前后的入参、计划和耗时放在一起，便于对比。"
+   }
+  ],
+  "defects": [
+   {
+    "id": "KD-0011",
+    "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+    "verdict": "本环境 5.0.3 受影响",
+    "score": 1.008
+   }
+  ],
+  "docs": []
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [
+  "统计累计时长仅 0.01 小时(<1 小时)，累计型指标参考性有限"
+ ],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：0.7s",
+ "query_text": "orderdb（10.0.0.9，postgres 库）上新开的报表账号 rpt_user，跑报表时一部分查询报 permission denied。\n我们已经执行过 `grant select on all tables in schema acct to rpt_user`，rpt 模式下也授过权。\n帮我查一下 rpt_user 在 acct 和 rpt 两个模式下到底还缺哪些权限，给出要补的授权语句。用中文回答。",
+ "session_digest": "efcda94e80e6e677b5e1ba53c39419d2cde7d768543a92be81e73039e5d1e5dc",
+ "compound_leads": [],
+ "wl_unreadable": [
+  "pg_namespace"
+ ],
+ "wl_found": [
+  {
+   "id": "107",
+   "name": "procinfo.locate_schema",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-procinfo",
+   "how": "先用 gaussdb-procinfo；技能输出里确实没有所需列时可直接执行（run --id 107）",
+   "need": "查询账号 rpt_user 在 acct 和 rpt 两个模式下的 schema USAGE 权限以及表和视图的 SELECT 权限"
+  },
+  {
+   "id": "111",
+   "name": "proctune.locate_schema",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "先用 gaussdb-proctune；技能输出里确实没有所需列时可直接执行（run --id 111）",
+   "need": "查询账号 rpt_user 在 acct 和 rpt 两个模式下的 schema USAGE 权限以及表和视图的 SELECT 权限"
+  },
+  {
+   "id": "8014",
+   "name": "adhoc.table_sizes",
+   "verdict": "partial",
+   "owner_skill": "",
+   "how": "覆盖不全（缺 列 oid、列 nspacl）；其余列能取到：要用这些列就先执行（run --id 8014 --param limit=<Integer>），缺的没有更合适的候选时再走申请（propose）",
+   "need": "查询账号 rpt_user 在 acct 和 rpt 两个模式下的 schema USAGE 权限以及表和视图的 SELECT 权限"
+  },
+  {
+   "id": "105",
+   "name": "health.table_writes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-wdr",
+   "how": "先用 gaussdb-wdr；技能输出里确实没有所需列时可直接执行（run --id 105）",
+   "need": "查询账号 rpt_user 在 acct 和 rpt 两个模式下的 schema USAGE 权限以及表和视图的 SELECT 权限"
+  },
+  {
+   "id": "8021",
+   "name": "ext.pg_class_4f753c",
+   "verdict": "partial",
+   "owner_skill": "",
+   "how": "覆盖不全（缺 列 oid、列 nspacl）；其余列能取到：要用这些列就先执行（run --id 8021 --param role_name=<String>），缺的没有更合适的候选时再走申请（propose）",
+   "need": "查询账号 rpt_user 在 acct 和 rpt 两个模式下的 schema USAGE 权限以及表和视图的 SELECT 权限"
+  }
+ ]
+}

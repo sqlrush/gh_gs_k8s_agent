@@ -1,0 +1,22 @@
+{
+ "need": "备库回放冲突分类 pg_stat_database_conflicts confl_snapshot confl_lock",
+ "candidates": [
+  {
+   "id": "8021",
+   "name": "ext.pg_stat_database_conflicts_64816b",
+   "verdict": "direct",
+   "owner_skill": "",
+   "how": "填参数后直接执行：run --id 8021 --param db_name=<String>",
+   "summary": {
+    "params": [
+     {
+      "name": "db_name",
+      "type": "String",
+      "required": true
+     }
+    ]
+   }
+  }
+ ],
+ "next": "#8021 是此前按申请登记的条目（为同类缺口拟的 SQL，已由人工加进白名单）：先执行它，把输出记进台账，再按申请时写的判读方法下结论。用首选的直接可用 / 超集可用候选执行（记证据用 record 的写法）；不必再换说法检索"
+}

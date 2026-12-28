@@ -1,0 +1,936 @@
+{
+ "ledger_id": "20261225-155831-31e2292c6a63",
+ "instance_key": "10.0.0.9__postgres",
+ "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798185510.442,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 15:58:31"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:58:30"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 10.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 1167228108 在榜内累计耗时 10.0 ms，执行 1 次，平均 14.5 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "1167228108"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 15:58:31"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 6 项 ｜ 统计/回收更新 3 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+   "objects": [
+    "acct.t_account",
+    "acct.t_trade",
+    "acct.ix_account_name",
+    "acct.t_account_pkey",
+    "acct.ix_trade_date",
+    "acct.ux_trade_no"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:58:31"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 15:57:37",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_487027",
+   "metric": "取数概况",
+   "value": 2,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 15:58:33），白名单条目 #8021 ext.pg_class_487027：来源 本行白名单条目；参数 dbName=postgres，limit=200；原始 2 行；结果 2 行；执行库 business；说明：这个会话没有核实过切库，业务库条目按 postgres 执行",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:58:33"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_487027",
+   "metric": "行",
+   "value": "schema_name=acct，table_name=t_trade，index_name=ux_trade_no，index_kind=I，index_usable=f（否），index_def=CREATE UNIQUE INDEX ux_trade_no ON acct.…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 15:58:33），条目 #8021：schema_name=acct，table_name=t_trade，index_name=ux_trade_no，index_kind=I，index_usable=f（否），index_def=CREATE UNIQUE INDEX ux_trade_no ON acct.…",
+   "objects": [
+    "schema_name=acct，table_name=t_trade，index_name=ux_trade_no",
+    "acct.t_trade",
+    "acct.ux_trade_no"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:58:33"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_class_487027",
+   "metric": "行",
+   "value": "schema_name=acct，table_name=t_trade，index_name=ix_trade_date，index_kind=i，index_usable=t（是），index_def=CREATE INDEX ix_trade_date ON acct.t_tra…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 15:58:33），条目 #8021：schema_name=acct，table_name=t_trade，index_name=ix_trade_date，index_kind=i，index_usable=t（是），index_def=CREATE INDEX ix_trade_date ON acct.t_tra…",
+   "objects": [
+    "schema_name=acct，table_name=t_trade，index_name=ix_trade_date",
+    "acct.t_trade",
+    "acct.ix_trade_date"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:58:33"
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "DDL 条数",
+   "value": 6,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时回溯窗口（截至检查时刻；输出里没有检查时刻），变更概况：实例 的 DDL 条数 = 6",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计/回收更新表数",
+   "value": 3,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时回溯窗口（截至检查时刻；输出里没有检查时刻），变更概况：实例 的 统计/回收更新表数 = 3",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "GUC 参数变化项数",
+   "value": 1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时回溯窗口（截至检查时刻；输出里没有检查时刻），变更概况：实例 的 GUC 参数变化项数 = 1",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "实例启动时刻（在回溯窗口内，期间重启过）",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "实例启动那一刻，变更概况：实例 的 实例启动时刻（在回溯窗口内，期间重启过） = 2026-12-25 15:57:37",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 15:57:37",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E14",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "DDL 变更",
+   "metric": "修改时刻",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "DDL 修改时刻 2026-12-25 15:57:37，DDL 变更：acct.t_account 的 修改时刻 = 2026-12-25 15:57:37（类型=r，创建时刻=2026-12-25 15:57:37，账号=omm）",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E15",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "DDL 变更",
+   "metric": "修改时刻",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "DDL 修改时刻 2026-12-25 15:57:37，DDL 变更：acct.t_trade 的 修改时刻 = 2026-12-25 15:57:37（类型=r，创建时刻=2026-12-25 15:57:37，账号=omm）",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E16",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "DDL 变更",
+   "metric": "修改时刻",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "DDL 修改时刻 2026-12-25 15:57:37，DDL 变更：acct.ix_account_name 的 修改时刻 = 2026-12-25 15:57:37（类型=i，主键=0，创建时刻=2026-12-25 15:57:37，账号=omm）",
+   "objects": [
+    "acct.ix_account_name"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E17",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "GUC 参数变化（快照区间）",
+   "metric": "新值",
+   "value": "0.0.0.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "WDR 快照 1 → 2（2026-12-25 15:57:34 – 2026-12-25 15:57:37）之间，GUC 参数变化（快照区间）：listen_addresses 的 新值 = 0.0.0.0（生效方式=sighup）",
+   "objects": [
+    "listen_addresses"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E18",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "last_analyze",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_account 的 last_analyze = 2026-12-25 15:57:37",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E19",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_live_tup",
+   "value": "40000",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_account 的 n_live_tup = 40000",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E20",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_dead_tup",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_account 的 n_dead_tup = 0",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E21",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "reltuples",
+   "value": "20000",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_account 的 reltuples = 20000",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E22",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "relpages",
+   "value": "129.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_account 的 relpages = 129.0",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E23",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "curpages",
+   "value": "129.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_account 的 curpages = 129.0",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E24",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "total_bytes",
+   "value": "2523136",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_account 的 total_bytes = 2523136",
+   "objects": [
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E25",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "last_analyze",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_trade 的 last_analyze = 2026-12-25 15:57:37",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E26",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_live_tup",
+   "value": "260190",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_trade 的 n_live_tup = 260190",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E27",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_dead_tup",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_trade 的 n_dead_tup = 0",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E28",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "reltuples",
+   "value": "130095",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_trade 的 reltuples = 130095",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E29",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "relpages",
+   "value": "1228.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_trade 的 relpages = 1228.0",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E30",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "curpages",
+   "value": "1228.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_trade 的 curpages = 1228.0",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E31",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "total_bytes",
+   "value": "13115392",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：acct.t_trade 的 total_bytes = 13115392",
+   "objects": [
+    "acct.t_trade"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E32",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "last_analyze",
+   "value": "2026-12-25 15:57:37",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：snapshot.tables_snap_timestamp 的 last_analyze = 2026-12-25 15:57:37",
+   "objects": [
+    "snapshot.tables_snap_timestamp"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E33",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_live_tup",
+   "value": "131",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：snapshot.tables_snap_timestamp 的 n_live_tup = 131",
+   "objects": [
+    "snapshot.tables_snap_timestamp"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E34",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_dead_tup",
+   "value": "72",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：snapshot.tables_snap_timestamp 的 n_dead_tup = 72",
+   "objects": [
+    "snapshot.tables_snap_timestamp"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E35",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "reltuples",
+   "value": "59",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：snapshot.tables_snap_timestamp 的 reltuples = 59",
+   "objects": [
+    "snapshot.tables_snap_timestamp"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E36",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "relpages",
+   "value": "2.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：snapshot.tables_snap_timestamp 的 relpages = 2.0",
+   "objects": [
+    "snapshot.tables_snap_timestamp"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E37",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "curpages",
+   "value": "3.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：snapshot.tables_snap_timestamp 的 curpages = 3.0",
+   "objects": [
+    "snapshot.tables_snap_timestamp"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E38",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "total_bytes",
+   "value": "57344",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 15:57:37，统计/回收更新：snapshot.tables_snap_timestamp 的 total_bytes = 57344",
+   "objects": [
+    "snapshot.tables_snap_timestamp"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 15:57:37"
+  },
+  {
+   "id": "E39",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "库级/用户级参数覆盖（当前状态）",
+   "metric": "覆盖值",
+   "value": "on",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻的覆盖设置（系统表里没有设置时间，不能据此判断是不是回溯窗口内设的），库级/用户级参数覆盖（当前状态）：default_transaction_read_only 的 覆盖值 = on（作用范围=用户 dbmon_ro（所有库））",
+   "objects": [
+    "default_transaction_read_only"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E40",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "库级/用户级参数覆盖（当前状态）",
+   "metric": "覆盖值",
+   "value": "15000",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻的覆盖设置（系统表里没有设置时间，不能据此判断是不是回溯窗口内设的），库级/用户级参数覆盖（当前状态）：statement_timeout 的 覆盖值 = 15000（作用范围=用户 dbmon_ro（所有库））",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E41",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "新建索引扫描次数",
+   "metric": "idx_scan",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（自统计重置以来的累计；输出里没有检查时刻），新建索引扫描次数：acct.ix_account_name 的 idx_scan = 0",
+   "objects": [
+    "acct.ix_account_name"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E42",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "新建索引扫描次数",
+   "metric": "idx_scan",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（自统计重置以来的累计；输出里没有检查时刻），新建索引扫描次数：acct.t_account_pkey 的 idx_scan = 0",
+   "objects": [
+    "acct.t_account_pkey"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E43",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "新建索引扫描次数",
+   "metric": "idx_scan",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（自统计重置以来的累计；输出里没有检查时刻），新建索引扫描次数：acct.ix_trade_date 的 idx_scan = 0",
+   "objects": [
+    "acct.ix_trade_date"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E44",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "新建索引扫描次数",
+   "metric": "idx_scan",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（自统计重置以来的累计；输出里没有检查时刻），新建索引扫描次数：acct.ux_trade_no 的 idx_scan = 0",
+   "objects": [
+    "acct.ux_trade_no"
+   ],
+   "confirmed": true,
+   "ts": ""
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "GPLAN",
+     "Nested Loop",
+     "Hash Join",
+     "wait index scan",
+     "autovacuum analyze",
+     "pg_stats",
+     "n_distinct",
+     "hint"
+    ],
+    "signals": [
+     "凌晨批量语句多次执行到 5 分钟超时被取消,慢 SQL 视图中等待事件都是 wait index scan",
+     "变慢紧跟在相关表的 autovacuum analyze 之后开始(00:01 分析、00:02:08 起变慢),下一次 analyze 后自动恢复(00:11 分析、00:13:42 恢复)",
+     "执行计划从 Hash Join 变为 Nested Loop,语句走 GPLAN,外表估算约 1000 行、实际约 2 万行",
+     "外表过滤列有一个值约占 66%(共 30 个不同值),数据量没有明显变化",
+     "同一现象隔天再次出现,前后同样有统计信息更新"
+    ],
+    "anti_patterns": [],
+    "action_conditions": [
+     "固定计划前,用高频值和普通值分别验证该计划的耗时"
+    ],
+    "id": "S3-20260322-APP-统计信息变化使批处理从哈希连接跳到嵌套循环",
+    "title": "统计信息变化使批处理从哈希连接跳到嵌套循环",
+    "score": 1.608,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 两次都是在下一次统计信息更新后计划重新生成、自动恢复(3 月 22 日 00:13:42,3 月 25 日 00:04 前后),期间没有人工干预的记录。\n\n**建议**\n\n1. 应用侧:用 hint 为这条语句固定已验证的快计划(Hash Join),不让它随统计信息的小幅变化在两种计划之间跳变。固定前分别用高频值和普通值验证计划耗时。\n2. 应用侧:可评估内表复合索引的列顺序,让过滤性好的列在前,降低 Nested Loop 每次循环的回表量,即便计划再次跳变,代价也不至于失控。（整理补充，非现场原文）\n3. 运维侧:对这类批量语句建立执行计划基线,统计信息更新后对比计划是否变化;夜间批量窗口前后关注相关表的 autovacuum analyze 时间。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某批量作业系统(作业调度),GaussDB 内核 505.2.1.SPC0600。2026-03-22 凌晨,业务 SQL 执行变慢,业务语句超时被取消;2026-03-24 晚间再次出现。\n\n时间线:\n\n- 3 月 22 日 00:01,作业定义表(约 50 万行)和作业实例表(约 300 万行)分别做了 autovacuum analyze。\n- 00:02:08 起,同一条批量语句多次执行都在 5 分钟超时被取消(00:02:08、00:02:15、00:03:02、00:04:23 …… 00:08:15 开始的执行,耗时均为 00:05:00)。\n- 00:11,作业定义表第二次 autovacuum analyze;00:13:42 起语句恢复正常,之后一次执行约 3.8 秒。\n- 3 月 24 日 23:18:44 至 23:31:01,同一语句再次多次 5 分钟超时;作业实例表在 24 日 22:24:28 和 25 日 00:04:05 各做过一次统计信息更新,25 日 00:04:08 的执行约 3.8 秒,恢复正常。\n\n慢 SQL 视图中这条语句的等待事件都是 wait index scan。两次都没有数据量的明显变化。",
+     "处置": "**现场处置**\n\n- 两次都是在下一次统计信息更新后计划重新生成、自动恢复(3 月 22 日 00:13:42,3 月 25 日 00:04 前后),期间没有人工干预的记录。\n\n**建议**\n\n1. 应用侧:用 hint 为这条语句固定已验证的快计划(Hash Join),不让它随统计信息的小幅变化在两种计划之间跳变。固定前分别用高频值和普通值验证计划耗时。\n2. 应用侧:可评估内表复合索引的列顺序,让过滤性好的列在前,降低 Nested Loop 每次循环的回表量,即便计划再次跳变,代价也不至于失控。（整理补充，非现场原文）\n3. 运维侧:对这类批量语句建立执行计划基线,统计信息更新后对比计划是否变化;夜间批量窗口前后关注相关表的 autovacuum analyze 时间。（整理补充，非现场原文）",
+     "最终验证": "已有记录:测试环境复现了「Nested Loop 估算代价更低、实际执行更长」的计划(估算约 5 万,实际约 14 秒)。固定计划后的生产复验没有记录。\n\n建议复验:用高频值和普通值分别压测,比较两类计划的实际行数、回表次数和耗时;在统计信息刷新后复测,确认计划不再跳变。"
+    },
+    "distinguishing_evidence": "关键读数:变慢、恢复与 autovacuum analyze 时间一一对应,计划在 Hash Join 与 Nested Loop 之间切换,外表估 1000 行、实际 2 万行。\n\n- **与「外表少估与目录表膨胀叠加导致慢查询」(S3-20260122-APP-外表少估与目录表膨胀叠加导致慢查询)区分**:那一案是 NOT IN 反连接是否物化的切换,内表是顺序扫描,内表页数翻倍;本案内表走索",
+    "historical_observation": "某批量作业系统(作业调度),GaussDB 内核 505.2.1.SPC0600。2026-03-22 凌晨,业务 SQL 执行变慢,业务语句超时被取消;2026-03-24 晚间再次出现。\n\n时间线:\n\n- 3 月 22 日 00:01,作业定义表(约 50 万行)和作业实例表(约 300 万行)分别做了 autovacuum analyze。\n- 00:02:08 起,同一条批量语句多次执行都",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "ANALYZE",
+     "last_autoanalyze",
+     "statement_history",
+     "WDR",
+     "gplan",
+     "Seq Scan",
+     "Index Scan"
+    ],
+    "signals": [
+     "CPU 短暂冲高(本例 07:30 左右到约 50%)后自行回落,没有人工干预",
+     "冲高时段的 WDR 中某表基本都是全表扫描,其他时段同一张表全是索引扫描",
+     "statement_history 中该表相关语句的计划为 seqscan,代价估算很低(本例 275)",
+     "该表 last_autoanalyze 停在一个多月前(本例 10 月 15 日)"
+    ],
+    "anti_patterns": [],
+    "action_conditions": [],
+    "id": "S3-20241203-APP-统计信息低估表规模引发一次性全表扫描",
+    "title": "统计信息低估表规模引发一次性全表扫描",
+    "score": 1.536,
+    "conclusion": "已确认",
+    "action": "**现场处置**:12 月 3 日 19 点对该表手动执行了 ANALYZE(此时 CPU 冲高已在早上自行回落)。\n\n**建议**(规避方案):定期手动进行全库表分析 ANALYZE,建议至少一周一次,避免统计信息更新不及时引发的性能劣化。",
+    "sections": {
+     "现场": "某联机业务系统,GaussDB 集中式 503.1.0.SPC2000A;2024-12-03 早上。\n\n- 07:30 左右 CPU 使用率短暂冲高到约 50%,随后自行回落。",
+     "处置": "**现场处置**:12 月 3 日 19 点对该表手动执行了 ANALYZE(此时 CPU 冲高已在早上自行回落)。\n\n**建议**(规避方案):定期手动进行全库表分析 ANALYZE,建议至少一周一次,避免统计信息更新不及时引发的性能劣化。",
+     "最终验证": "CPU 冲高在下一次执行改选索引扫描后自行回落。未记录手动 ANALYZE 之后的复验。\n\n建议复验（整理补充，非现场原文）:更新统计后,用选择率不同的参数重复测试,核对首次执行与后续执行的计划、实际读页数和 CPU;定期确认该表 last_analyze / last_autoanalyze 是否推进。"
+    },
+    "distinguishing_evidence": "本案是一次性尖峰、自行回落:冲高时段 WDR 里同一张表由索引扫描变为全表扫描,statement_history 中计划为 seqscan 且代价估算极低(275),该表 last_autoanalyze 停在一个多月前。\n\n- 与「过滤条件逐行调用自定义函数放大统计开销」(S3-20241105-APP-过滤条件逐行调用自定义函数放大统计开销)区分:那一案在测试环境同等并发下可稳定复现,改写语",
+    "historical_observation": "某联机业务系统,GaussDB 集中式 503.1.0.SPC2000A;2024-12-03 早上。\n\n- 07:30 左右 CPU 使用率短暂冲高到约 50%,随后自行回落。",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "Nested Loop Anti Join",
+     "Materialize",
+     "NOT IN",
+     "pg_stats",
+     "null_frac",
+     "pg_stat_user_tables",
+     "GPI",
+     "autovacuum_vacuum_cost_delay",
+     "VACUUM ANALYZE"
+    ],
+    "signals": [
+     "业务反馈语句执行慢并出现阻塞,而 CPU、内存、DML 量等整体监控无明显异常",
+     "执行计划是 Nested Loop Anti Join,外表估算 rows=1,内表为顺序扫描且没有 Materialize",
+     "外表过滤条件里有 IS NULL 条件,该列 null_frac 极小(约 0.000267),实际满足条件的行有 7000 多",
+     "内表页数一周内翻倍(约 11 万页到约 21.7 万页),vacuum 日志显示它在问题当天上午之后一直没有被清理",
+     "库中大量分区表(多为 44–47 个分区)带 1–3 个全局索引,autovacuum 一直在工作但清理不及时",
+     "手动 VACUUM ANALYZE 后计划改为内表物化,语句恢复正常"
+    ],
+    "anti_patterns": [],
+    "action_conditions": [
+     "VACUUM FULL 只在无业务期间执行,事先评估锁表时长和所需空间",
+     "固定执行计划前,先在相同绑定值下验证该计划"
+    ],
+    "id": "S3-20260122-APP-外表少估与目录表膨胀叠加导致慢查询",
+    "title": "外表少估与目录表膨胀叠加导致慢查询",
+    "score": 1.354,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 22 日晚手动对相关表执行 VACUUM ANALYZE,刷新统计信息并回收死元组。之后执行计划中内表走物化,语句恢复正常。\n\n**建议**\n\n1. 应用侧:为问题语句固定已验证的执行计划(内表走物化),不随统计信息波动在物化与不物化之间切换。\n2. 应用侧:降低整库分区表的更新删除频率,或者减少表的分区数、全局索引数量,降低每轮清理的工作量。\n3. 运维侧:对高频更新的表定时手动 VACUUM ANALYZE;对已经膨胀的目录配置表,在无业务期间评估 VACUUM FULL(会锁表,需要额外空间)。\n4. 参数(最后):评估把 autovacuum_vacuum_cost_delay 调到 10,加快死行清理。\n5. 分区表带全局索引时清理效率与版本有关的部分,另见 KD-0021。",
+    "sections": {
+     "现场": "某数据服务(文件目录查询),GaussDB 内核 503.1.0.SPC1000,2026-01-22 日间。业务反馈有语句执行慢,业务有阻塞。整体监控(CPU、内存、动态内存、用户 DML 次数、活跃会话数)没有同等幅度的异常。\n\n关键读数:\n\n- 问题语句是一条带 NOT IN 子查询的多表查询。当天的执行计划为 Nested Loop,下层是 Nested Loop Anti Join:外表(源文件信息表)按索引扫描估算 rows=1,内表(目录配置表)走顺序扫描,估算代价约 21.7 万。\n- 外表实际满足条件的行有 7000 多行;外表过滤条件之一是压缩文件名字段 IS NULL,该列在 pg_stats 中 null_frac 约 0.000266667;另一条件是状态字段等于某值,其取值随业务处理不断变化。\n- 内表在 vacuum 日志中的页数:1 月 11 日约 10.5 万页,1 月 15 日约 11 万页,1 月 21–22 日约 21.7 万页。1 月 21 日上午一次清理回收约 25 万行死元组。从 22 日 09:57 起,该表死行不断累积,一直没有再被清理。\n- 库中分区表较多,多数为 44–47 个分区,每张分区表带 1–3 个全局索引(GPI);vacuum 日志显示清理线程一直在工作。\n\n22 日晚手动执行 VACUUM ANALYZE 后,语句恢复正常。",
+     "处置": "**现场处置**\n\n- 22 日晚手动对相关表执行 VACUUM ANALYZE,刷新统计信息并回收死元组。之后执行计划中内表走物化,语句恢复正常。\n\n**建议**\n\n1. 应用侧:为问题语句固定已验证的执行计划(内表走物化),不随统计信息波动在物化与不物化之间切换。\n2. 应用侧:降低整库分区表的更新删除频率,或者减少表的分区数、全局索引数量,降低每轮清理的工作量。\n3. 运维侧:对高频更新的表定时手动 VACUUM ANALYZE;对已经膨胀的目录配置表,在无业务期间评估 VACUUM FULL(会锁表,需要额外空间)。\n4. 参数(最后):评估把 autovacuum_vacuum_cost_delay 调到 10,加快死行清理。\n5. 分区表带全局索引时清理效率与版本有关的部分,另见 KD-0021。",
+     "最终验证": "已有记录:手动 VACUUM ANALYZE 后语句恢复正常,计划中内表走物化;1 月 23 日 vacuum 日志中目录配置表页数降到约 18.5 万页,此后清理正常进行。上述短期措施上线后的效果没有记录。\n\n建议复验:在相同绑定值下对比外表实际行数、内表 loops、读取页数和耗时;连续几天跟踪目录配置表的 n_dead_tup 和页数,确认死行不再累积。"
+    },
+    "distinguishing_evidence": "关键读数:Nested Loop Anti Join 外表估 1 行、实际数千行,内表没有 Materialize,且内表页数短期翻倍。\n\n- **与「统计信息变化使批处理从哈希连接跳到嵌套循环」(S3-20260322-APP-统计信息变化使批处理从哈希连接跳到嵌套循环)区分**:那一类是统计信息变化后计划从 Hash Join 跳到 Nested Loop,内表走的是索引,问题在内表索引首列过",
+    "historical_observation": "某数据服务(文件目录查询),GaussDB 内核 503.1.0.SPC1000,2026-01-22 日间。业务反馈有语句执行慢,业务有阻塞。整体监控(CPU、内存、动态内存、用户 DML 次数、活跃会话数)没有同等幅度的异常。\n\n关键读数:\n\n- 问题语句是一条带 NOT IN 子查询的多表查询。当天的执行计划为 Nested Loop,下层是 Nested Loop Anti Join:外表",
+    "superseded": [],
+    "related_runbooks": [
+     "KD-0021"
+    ]
+   }
+  ],
+  "rules": [],
+  "runbooks": [],
+  "defects": [
+   {
+    "id": "KD-0011",
+    "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+    "verdict": "本环境 5.0.3 受影响",
+    "score": 1.008
+   }
+  ],
+  "docs": [],
+  "graph_paths": [
+   {
+    "symptom": "SQL 变慢",
+    "cause": "外表行数低估且内表膨胀",
+    "cases": [
+     "S3-20260122-APP-外表少估与目录表膨胀叠加导致慢查询"
+    ]
+   },
+   {
+    "symptom": "SQL 变慢",
+    "cause": "数据倾斜使通用计划低估行数",
+    "cases": [
+     "S3-20260322-APP-统计信息变化使批处理从哈希连接跳到嵌套循环"
+    ]
+   }
+  ]
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [
+  "统计累计时长仅 0.02 小时(<1 小时)，累计型指标参考性有限"
+ ],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_DB_NORMAL",
+ "triage_summary": "实例：10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：1.0s",
+ "query_text": "orderdb（10.0.0.9，postgres 库）上按 trade_no 查 acct.t_trade 的接口从今天上午开始变得很慢，之前一直是毫秒级。\n上午 DBA 做过分区维护，把 2024 年的老分区删掉了。索引都还在，统计信息也刚收集过。帮我查一下为什么慢、怎么恢复。用中文回答。",
+ "session_digest": "53790f357f24f63997ac0d6bc2d5b15bb2717f90d708ecf3faea0dcaa94fb838",
+ "compound_leads": [],
+ "wl_unreadable": [
+  "pg_indexes",
+  "pg_publication_rel",
+  "pg_subscription_rel"
+ ],
+ "wl_found": [
+  {
+   "id": "8021",
+   "name": "ext.pg_class_487027",
+   "verdict": "direct",
+   "owner_skill": "",
+   "how": "填参数后直接执行：run --id 8021 --param limit=<Integer>",
+   "need": "分区表全局索引与可用性 pg_index indisusable index_usable acct.t_trade"
+  },
+  {
+   "id": "153",
+   "name": "env.top_tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 153）",
+   "need": "分区表全局索引与可用性 pg_index indisusable index_usable acct.t_trade"
+  },
+  {
+   "id": "6",
+   "name": "health.invalid_index",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 6）",
+   "need": "分区表全局索引与可用性 pg_index indisusable index_usable acct.t_trade"
+  },
+  {
+   "id": "110",
+   "name": "proctune.indexes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "need": "分区表全局索引与可用性 pg_index indisusable index_usable acct.t_trade"
+  },
+  {
+   "id": "114",
+   "name": "sqlreview.indexes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-sqlreview",
+   "how": "先用 gaussdb-sqlreview；技能输出里确实没有所需列时可直接执行（run --id 114）",
+   "need": "分区表全局索引与可用性 pg_index indisusable index_usable acct.t_trade"
+  }
+ ]
+}

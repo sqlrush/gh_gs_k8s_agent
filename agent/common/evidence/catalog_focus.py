@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
+from . import action_defaults
+
 _TRIGGER = re.compile(r"触发器|pg_trigger|tgenabled", re.I)
 _LOSS = re.compile(r"没有|没了|全没|为空|是空|空了|丢|清空|不见|消失|缺失|归零|没数据|没记录|无数据|没生效|未生效|不触发|停用|禁用|升级")
 _TABLE = re.compile(r"中间表|报表|非日志表|数据表|unlogged|relpersistence|重启|拉起来|表里|表中", re.I)
@@ -14,16 +16,19 @@ _CTIME = re.compile(r"(?:（|，)创建时刻=(" + _TIMESTAMP + r")(?=，|）)")
 
 TRIGGER_READ = ("请 DBA 在源表所在库只读核对 pg_trigger 的触发器名、tgenabled、触发事件、条件和函数，并对照写入会话角色与变更记录。"
                 "D 表示禁用，O 在普通会话触发，R 仅在复制会话触发，A 不限这两种角色。若查不到，先核实库、模式、权限及定义是否被移除。")
-TRIGGER_FIX = ("若确认禁用且业务仍需要，先核对函数依赖、暂停重复补写并评估锁影响。"
-               "经审批由 DBA 在维护窗口对已核实的单个触发器人工执行 ENABLE TRIGGER，异常时恢复原状态。"
-               "验证一笔新写入只产生一笔流水。重新启用不会补回旧记录，须按业务键逐笔对账、去重后由业务方审批补齐缺口。")
+# 生产变更的风险、回退、复验取 action_defaults.elements(v1.7.7:原先补写流水、补数没写回退,
+# 持久化改造只有「保留原表以便回退」)
+TRIGGER_FIX = ("若确认禁用且业务仍需要，先核对函数依赖、暂停重复补写，"
+               "经审批由 DBA 在维护窗口对已核实的单个触发器人工执行 ENABLE TRIGGER，" + action_defaults.elements("触发器")
+               + "重新启用不会补回旧记录：由业务方按业务键逐笔对账、去重，经审批后人工补齐缺口，" + action_defaults.elements("补数"))
 TABLE_READ = ("请 DBA 先核对目标库和模式，查 pg_class.relpersistence。u 表示 UNLOGGED，数据不受常规 WAL 回放保护，"
               "异常恢复时可能清空，p 是普通持久表，t 是临时表。登录账号与参数覆盖的目标角色需分别核对。仅有启动时刻或 u 标志都不能确认本次清空原因。"
               "对齐异常退出与恢复日志、上次成功批次、建表时点和清表或重建记录，核实是否在启动后重新建表。"
               "再查业务模式中其他同类表，排除系统和临时对象。统计估算为零不能代替实际行数。")
-TABLE_FIX = ("若确认数据缺失，业务方先核实源数据、批次边界和幂等性，经审批后人工从源头重跑汇总，核对行数及业务合计。"
-             "可重算的中间表可保留并增加恢复后自动重跑机制。若必须持久化，评估日志、空间和锁影响，"
-             "由 DBA 经审批在维护窗口新建普通表，迁移校验后切换表名并复核依赖，保留原表以便回退。")
+TABLE_FIX = ("若确认数据缺失，业务方先核实源数据、批次边界和幂等性，经审批后人工从源头重跑汇总，" + action_defaults.elements("补数")
+             + "可重算的中间表可保留并增加恢复后自动重跑机制。若必须持久化，由 DBA 经审批在维护窗口改成普通持久表："
+               "新建同结构的普通表，导入数据并核对行数和业务合计，再切换表名并复核依赖的视图、权限和作业，"
+             + action_defaults.elements("持久化改造"))
 
 
 def topic(query):

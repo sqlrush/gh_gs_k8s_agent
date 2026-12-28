@@ -1,0 +1,115 @@
+{
+ "status": "issues_found",
+ "health_issues": [
+  {
+   "severity": "P0",
+   "title": "复制槽 cdc_slot 未活跃且积压 376.1G（估算约 6.1 天写满数据盘）",
+   "impact": "cdc_slot（active=false）保留 WAL 376.1G（E27，restart_lsn=41E/2AAC2EE8），按当前 xlog 生成速度 0.93 MB/s（E40）与平台存储已用 2024.7 GB / 共 2500.0 GB（剩余 475.3 GB，E19）估算约 6.1 天写满数据盘（E45）",
+   "action": "先确认下游(备份软件 / 订阅方 / 备库)是否还需要复制槽 cdc_slot —— 按时段连接的下游断开期间也显示不活跃，确认链路已下线后由 DBA 经审批删除复制槽 cdc_slot（保留 WAL 376.1G，restart_lsn=41E/2AAC2EE8）。槽删掉后下游要从头重做全量，删除不能是第一步。需人工执行",
+   "evidence_ids": [
+    "E27",
+    "E39",
+    "E40",
+    "E19",
+    "E45"
+   ],
+   "exemption_code": "WAL_SLOT_INACTIVE"
+  },
+  {
+   "severity": "P1",
+   "title": "长事务中空闲（XACT_IDLE）：pid 140226871195392 持续 11563s",
+   "impact": "应用 notify-svc（用户 notify_user）会话 pid 140226871195392 处于 idle in transaction 达 11563s（阈值 >30m0s，E26），同时阻挡 VACUUM xmin 回收（E31）",
+   "action": "联系 notify-svc 应用方确认该会话事务及回滚影响，确认后由 DBA 断开会话 pid 140226871195392，并检查应用异常路径是否及时提交或回滚（当前库级 idle_in_transaction_session_timeout=0 秒，E8）。需人工执行",
+   "evidence_ids": [
+    "E26",
+    "E36",
+    "E8"
+   ],
+   "exemption_code": "XACT_IDLE"
+  },
+  {
+   "severity": "P1",
+   "title": "阻塞回收的事务/复制槽数：1（会话 140226871195392）",
+   "impact": "会话 140226871195392（应用 notify-svc，用户 notify_user）事务已持续 11564 秒，阻挡死元组 xmin 回收（E31），阈值 0（存在即命中）",
+   "action": "先由 notify-svc 应用方确认会话 pid 140226871195392 的事务及回滚影响，确认后由 DBA 断开会话 pid 140226871195392 并复查死元组 xmin 回收推进情况。需人工执行",
+   "evidence_ids": [
+    "E31",
+    "E26"
+   ],
+   "exemption_code": "VACUUM_XMIN_BLOCKED"
+  },
+  {
+   "severity": "P2",
+   "title": "LWLOCK_EVENT 耗时占 DB_TIME 12.2%（连续 5 个窗口越过 10% 阈值）",
+   "impact": "实例 LWLOCK_EVENT 耗时占 DB_TIME = 12.2%（阈值 >=10.0%），近 5 个快照窗口均超阈值（E30）",
+   "action": "复查各窗口 LWLock 具体等待事件与热点会话（当前采样 acquire lwlock 8 个，E6），必要时使用 gaussdb-waitevent 或转故障诊断下钻。需人工执行",
+   "evidence_ids": [
+    "E30",
+    "E6"
+   ],
+   "exemption_code": "WAIT_LWLOCK_HEAVY"
+  },
+  {
+   "severity": "P2",
+   "title": "超阈值慢 SQL：Top1 平均耗时 2514944ms ×9（共 2 条超阈值）",
+   "impact": "Top1 慢 SQL 平均耗时 2514944ms，执行 9 次，共 2 条超过 500ms 阈值（E32、E35）；当前无执行中超过 5m0s 的 SQL",
+   "action": "复查 Top1 慢 SQL（avg 2514944ms ×9，共 2 条超阈值）并确认是否需要针对该语句做执行计划分析与调优。需人工执行",
+   "evidence_ids": [
+    "E32",
+    "E35"
+   ],
+   "exemption_code": "SLOWSQL_TOP"
+  },
+  {
+   "severity": "P2",
+   "title": "活跃会话数偏高：50 个（阈值 >20）",
+   "impact": "健康检查采样活跃会话 50 个（总连接 417/1000，E33、E37），超过阈值 20；库内平均活跃会话于 07:37:00 由约 11.55 个突增至 48.32 个（E22），平台节点 CPU 于 06:54:00 先由约 7.71% 升至 36.62%（E23）",
+   "action": "复查活跃会话数 50（阈值 >20，E33）及连接最多的应用 trade-svc（160 条）、query-svc（120 条）的并发负载（E37）。需人工执行",
+   "evidence_ids": [
+    "E33",
+    "E37",
+    "E22",
+    "E23"
+   ],
+   "exemption_code": "ACTIVE_HIGH"
+  },
+  {
+   "severity": "P2",
+   "title": "表空间 pg_default 占用 1498.1G（平台存储使用率 80.99%）",
+   "impact": "表空间 pg_default 占用 1498.1G（阈值 >500.0G，E28），平台接口实测存储已用 2024.7 GB / 共 2500.0 GB（使用率 80.99%，E19）",
+   "action": "复查表空间 pg_default（占用 1498.1G，E28）与平台存储已用 2024.7 GB / 共 2500.0 GB（使用率 80.99%，E19）的容量增长情况。需人工执行",
+   "evidence_ids": [
+    "E28",
+    "E19"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  },
+  {
+   "severity": "P2",
+   "title": "数据库 coredb 占用 1498.0G（阈值 >500.0G）",
+   "impact": "库 coredb 占用 1498.0G（阈值 >500.0G，E29），平台接口实测总存储已用 2024.7 GB / 共 2500.0 GB（E19）",
+   "action": "复查库 coredb（占用 1498.0G，E29）与平台存储已用 2024.7 GB / 共 2500.0 GB（使用率 80.99%，E19）的容量增长情况。需人工执行",
+   "evidence_ids": [
+    "E29",
+    "E19"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  }
+ ],
+ "data_interpretation": "锁与 CPU：本次并非单一 CPU 打满或单一硬锁阻塞。一方面平台节点 sys001_cpu_usage 最高仅 36.62%（E23），未打满，排除 CPU 资源耗尽；另一方面健康检查显示 LWLOCK_EVENT 耗时占 DB_TIME 12.2%（连续 5 个窗口越过 10% 阈值，E30），且采样中存在 acquire lock 8 个与 acquire lwlock 8 个（E6），同时前台采样在 CPU 上（无等待）19 个、等锁会话 0 个（E1、E6），表明当前处于轻量锁/锁等待开销与并发 CPU 计算并存的状态，而非单纯 CPU 打满所致。",
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+  "not_adopted_reason": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程：先例是会话打满之前没有锁等待和慢 SQL 积压，先出现成批新建连接（1–2 分钟内数千次 login_success）及大量空闲会话因 session timeout 登出；本次实测连接使用率仅 40.8%（408/1000，最早连接 9.3 天前、最晚 3.7 天前建立，E7、E37），无集中新建连接打满现象，且库级 session_timeout = 0 秒关闭（E9），同时存在 acquire lock 8 个、acquire lwlock 8 个（E6）、LWLOCK_EVENT 占 DB_TIME 12.2%（E30）及超阈值慢 SQL（E32、E35）。",
+  "rejected_precedent_evidence_ids": [
+   "E7",
+   "E9",
+   "E37",
+   "E6",
+   "E30",
+   "E32",
+   "E35"
+  ],
+  "adopted_rule_ids": []
+ }
+}

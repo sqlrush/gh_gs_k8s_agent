@@ -107,7 +107,7 @@ def test_readers_of_a_skewed_table_are_cancelled_for_the_stats_reason(tmp_path):
     (cancel, *rest) = _ok(_of(result, reader.id))
     assert "统计信息与实际严重不符" in cancel.text and TABLE in cancel.text
     assert "等 %s 的统计信息收集完成后再重跑" % TABLE in cancel.risk_reason and "分批" not in cancel.risk_reason
-    assert "临时文件随即释放" in cancel.verify                         # 只读语句
+    assert "临时文件" not in cancel.verify, "v1.7.8:没有落盘读数的只读语句不写临时文件释放"
     assert all(a.kind != "改语句" for a in rest)
 
 
@@ -261,7 +261,7 @@ def test_plan_branch_pid_adds_pages_and_catalog_rows(tmp_path, monkeypatch):
 
 def test_only_read_only_cancels_mention_temp_files_and_rewrite_keeps_work_mem_to_the_session():
     def item(query):
-        return EvidenceItem("E1", running_sql.SOURCE, "会话 pid=9（app-r）的语句已执行 900 秒，语句 " + query,
+        return EvidenceItem("E1", running_sql.SOURCE, "会话 pid=9（app-r）的语句已执行 900 秒，等待 BufFileWrite 3 次，语句 " + query,
                             objects=("9", "5"))
     assert "临时文件随即释放" in running_sql.cancel_verify(item("SELECT * FROM s3.t_h ORDER BY k"))
     assert running_sql.cancel_verify(item("UPDATE s3.t_h SET v = 1")) == running_sql.CANCEL_VERIFY

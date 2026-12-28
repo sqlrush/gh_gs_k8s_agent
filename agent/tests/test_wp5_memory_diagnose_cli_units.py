@@ -31,6 +31,7 @@ from common.evidence import (  # noqa: E402
     save_pack,
     validate,
 )
+from common.evidence import writing_receipt  # noqa: E402
 from common.grmp import ops_cache  # noqa: E402
 from common.kb import catalog as kbcatalog  # noqa: E402
 from common.memory import (  # noqa: E402
@@ -304,7 +305,7 @@ def test_degraded_stdin_reply_matches_its_stored_conclusion_and_tool_call(tmp_pa
     saved = load_latest(ledger.instance_key)
     human, marker, receipt = out.partition("GSDB_RENDER_FINAL ")
     assert saved.degraded and human.rstrip() == saved.rendered_markdown.rstrip()
-    assert "本次采证已收口" in err
+    assert "不必再提交；用户补充了下一步所需信息后再开新一轮" in err
     if call:
         assert marker and len(receipt.splitlines()) == 1
         assert json.loads(receipt) == {
@@ -357,13 +358,16 @@ def test_successful_render_identifies_only_the_current_writing_material(tmp_path
         assert marker and len(payload.splitlines()) == 1
         receipt = json.loads(payload)
         assert (receipt["call"], receipt["ledger_id"], receipt["pack_id"]) == (call, ledger.ledger_id, stored.pack_id)
+        assert "sections" not in receipt          # 回执只给素材摘要,不再抄原文(v1.7.8)
+        sections = writing_receipt.sections_from(full, receipt)
+        assert len(sections) == len(receipt["digests"]) >= 2
         remaining = full
-        for block in receipt["sections"]:
+        for block in sections:
             assert block and block in remaining
             remaining = remaining.split(block, 1)[1]
-        writer = "\n".join(receipt["sections"])
-        assert receipt["sections"][0].splitlines()[1] == "- 实例环境：" + receipt["environment"]["sentence"]
-        assert receipt["environment"]["kernel"] == "505.2" and "第一句话" in receipt["sections"][-1]
+        writer = "\n".join(sections)
+        assert sections[0].splitlines()[1] == "- 实例环境：" + receipt["environment"]["sentence"]
+        assert receipt["environment"]["kernel"] == "505.2" and "第一句话" in sections[-1]
         assert "pid=1001" in writer and "回收持锁连接" in writer
         assert "### 正文禁提" not in writer and "以下提交原文未作为写作依据" not in writer
         fallback = receipt["fallback"]
@@ -391,7 +395,7 @@ def test_render_compact_status_returns_the_validated_receipt(tmp_path, monkeypat
     material, receipt = out.split("GSDB_RENDER_WRITING ")
     payload = json.loads(receipt)
     assert payload["ledger_id"] == ledger.ledger_id and expected in payload["fallback"]
-    assert all(section in material for section in payload["sections"])
+    assert "sections" not in payload and writing_receipt.sections_from(material, payload)
     if status == "db_normal":
         assert measured.summary in payload["fallback"]
 

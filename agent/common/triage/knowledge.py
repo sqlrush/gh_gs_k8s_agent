@@ -302,9 +302,16 @@ def manual_split(act, options, evidence_ids=()):
     return here, [o for o in options if o not in here]
 
 
+def manual_rollback() -> str:
+    """结束 / 断开会话的回退(五要素之一):与生产变更补齐的回退同一句(action_defaults.ROLLBACK["结束会话"],v1.7.7),
+    不另写一份,两处措辞不会走样。"""
+    from ..evidence.action_defaults import ROLLBACK
+    return ROLLBACK["结束会话"]
+
+
 def manual_brief(options):
     """写作素材「建议要素」里的条目(紧跟已通过的处置)。执行方并进「实施方式=由……经审批后人工执行」那句(v1.7.3 rc8,
-    与已通过的处置同一写法);后备都要先取得针对这个会话的审批。"""
+    与已通过的处置同一写法);后备都要先取得针对这个会话的审批;结束会话撤不回来,回退照 manual_rollback 写(v1.7.7)。"""
     from ..evidence.action_writing import manual_line
 
     lines = []
@@ -312,15 +319,15 @@ def manual_brief(options):
         lines.append("- " + MANUAL_TITLE)
         lines.extend("  " + part for part in (
             "动作要点=" + manual_text(o), "针对根因=" + o["cause"] if o.get("cause") else "",
-            "目标对象=" + o["target"], "前置要求=" + o["approval"], manual_line(o["executor"], True),
-            "所据记录=" + o["evidence_id"]) if part)
+            "目标对象=" + o["target"], "前置要求=" + o["approval"], "回退=" + manual_rollback(),
+            manual_line(o["executor"], True), "所据记录=" + o["evidence_id"]) if part)
     return lines
 
 
 def manual_paragraphs(options):
-    """写作服务没出正文时的交付正文里的段落。"""
-    return ["**止血（P0）的后备**\n\n%s，需人工执行，目标为持锁会话 %s。采取这一步前，%s。"
-            % (manual_text(o), o["target"], o["approval"]) for o in options]
+    """写作服务没出正文时的交付正文里的段落(回退与素材同一句)。"""
+    return ["**止血（P0）的后备**\n\n%s，需人工执行，目标为持锁会话 %s。采取这一步前，%s。关于回退，%s。"
+            % (manual_text(o), o["target"], o["approval"], manual_rollback()) for o in options]
 
 
 # 根会话的直接等待方是排队中的排他 DDL(v1.6.2):DDL 还没拿到锁、后面的读写都排在它后面。先由 DBA 取消(或发起方撤回)这条

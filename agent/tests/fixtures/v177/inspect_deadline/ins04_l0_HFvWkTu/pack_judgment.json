@@ -1,0 +1,83 @@
+{
+ "status": "potential",
+ "root_cause": {
+  "title": "",
+  "app_view": "",
+  "db_mechanism": "",
+  "primary_object": "2718406935",
+  "evidence_ids": [
+   "E15",
+   "E20",
+   "E21",
+   "E22",
+   "E23",
+   "E24",
+   "E25",
+   "E44",
+   "E45",
+   "E46",
+   "E47"
+  ],
+  "confirm_check": {
+   "exists_ids": [],
+   "time_match_ids": [],
+   "magnitude_ids": [],
+   "chain_closed_ids": []
+  },
+  "id": "RC1",
+  "missing": "EXPLAIN 取估算计划失败（HTTP 400），且未取到 acct.t_txn / acct.t_chan_txn 的统计信息与数据分布，无法进一步确认计划跳变的直接诱因（如绑定变量/统计倾斜）及当前是否已恢复原计划"
+ },
+ "root_causes": [
+  {
+   "title": "",
+   "app_view": "",
+   "db_mechanism": "",
+   "primary_object": "2718406935",
+   "evidence_ids": [
+    "E15",
+    "E20",
+    "E21",
+    "E22",
+    "E23",
+    "E24",
+    "E25",
+    "E44",
+    "E45",
+    "E46",
+    "E47"
+   ],
+   "confirm_check": {
+    "exists_ids": [],
+    "time_match_ids": [],
+    "magnitude_ids": [],
+    "chain_closed_ids": []
+   },
+   "id": "RC1",
+   "missing": "EXPLAIN 取估算计划失败（HTTP 400），且未取到 acct.t_txn / acct.t_chan_txn 的统计信息与数据分布，无法进一步确认计划跳变的直接诱因（如绑定变量/统计倾斜）及当前是否已恢复原计划"
+  }
+ ],
+ "secondary_cause": null,
+ "inconclusive": null,
+ "db_normal": null,
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+  "precedent_note": "",
+  "adopted_rule_ids": [],
+  "not_adopted_reason": "",
+  "defect_verdict": "",
+  "rejected_precedent_evidence_ids": []
+ },
+ "actions": [],
+ "health_issues": [],
+ "observations": [],
+ "investigation_trace": {
+  "triage_summary": "",
+  "branches_run": [],
+  "excluded": [],
+  "kb_hits": [],
+  "skipped_items": [],
+  "timing_ms": 0
+ },
+ "followups": []
+}

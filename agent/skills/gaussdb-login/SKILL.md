@@ -1,7 +1,7 @@
 ---
 name: gaussdb-login
 version: 1.4.1
-description: "登录并选定本次会话要连的 OpenGauss/GaussDB 数据库。**这是所有数据库操作的第一步**：其余 gaussdb-* skill 不带 -c 时都用这里选定的连接。用户说“连数据库”“登录数据库”“换一个库”“连哪个库”“看有哪些数据库可以连”“切到 app2 的库”，或在尚未登录的情况下要求做慢 SQL/健康检查/调优/WDR 等任何取数操作时使用。触发后运行 scripts/login.py：配置首行 connection_mode 是 gsql 就把可选连接列成菜单让用户挑，不要凭空假设连接名, 是 api 就一步登录：用户说的是别名就直接 --alias <别名>（要看某个业务库的表、执行计划再加 --database <库名>；Top SQL、慢 SQL、会话、WDR 是整个实例的，不用加），给的是 IP 就 --ip --database；用户没点名实例才 --list。"
+description: "登录并选定本次会话要连的 OpenGauss/GaussDB 数据库。**这是所有数据库操作的第一步**：其余 gaussdb-* skill 不带 -c 时都用这里选定的连接。用户说“连数据库”“登录数据库”“换一个库”“连哪个库”“看有哪些数据库可以连”“切到 app2 的库”，或在尚未登录的情况下要求做慢 SQL/健康检查/调优/WDR 等任何取数操作时使用。故障诊断题（问原因、要处置）不用先加载本技能：gaussdb-diagnose 的首诊命令自带登录（--alias / --ip --database）。触发后运行 scripts/login.py：配置首行 connection_mode 是 gsql 就把可选连接列成菜单让用户挑，不要凭空假设连接名, 是 api 就一步登录：用户说的是别名就直接 --alias <别名>（要看某个业务库的表、执行计划再加 --database <库名>；Top SQL、慢 SQL、会话、WDR 是整个实例的，不用加），给的是 IP 就 --ip --database；用户没点名实例才 --list。"
 allowed-tools: ["exec", "read"]
 compatibility: opencode
 metadata:
@@ -37,6 +37,8 @@ metadata:
 
 用户明确问此前会话是否仍有效时，**先查旧状态**。本对话之前的登录回包有对应句柄，用 `login.py --status --session <原句柄>`。否则先运行 `login.py --status`，让脚本读取平台上下文。不要把用户消息中的句柄直接传给脚本或写入 `GSDB_SESSION`。
 按对应旧会话的回包说明状态。显示「不存在或已过期」时按需重新登录，版本、主备和账号从新登录回包取。显示「本对话未登录」或对应不上所问会话时，只能说明无法确认旧状态。新登录成功不能证明旧句柄已过期或来自其他对话。
+
+故障诊断题（问原因、要处置）不在这里登录：直接用 gaussdb-diagnose 首诊，首诊命令自带登录（`triage --alias <别名>` 或 `--ip <实例IP> --database <库名>`，没说实例时按默认实例）。下表是其他取数的登录写法。
 
 | 用户说了什么 | 直接执行 |
 |---|---|

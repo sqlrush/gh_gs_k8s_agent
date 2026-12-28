@@ -6,6 +6,7 @@
 import datetime as dt
 import pathlib
 import sys
+import time
 
 import pytest
 
@@ -77,3 +78,27 @@ def test_previous_day_transaction_window(query):
 def test_previous_day_does_not_override_a_different_time_request(query):
     assert assessment.relative_window(query, "Asia/Shanghai", NOW) != (
         "2026-02-28 00:00:00", "2026-03-01 00:00:00")
+
+
+@pytest.fixture
+def host_tz(monkeypatch):
+    """临时换本机时区(TZ + time.tzset),测完还原。"""
+    def use(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+    yield use
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("host", ["America/Los_Angeles", "Asia/Shanghai", "UTC"])
+def test_a_naive_now_is_read_as_the_database_clock_whatever_the_host_timezone(host_tz, host):
+    """v1.7.7 复现:调用方给的不带时区的「此刻」就是库所在时区的钟点。原先按本机时区解释(astimezone),
+    本机是太平洋时间时「昨天」整整错了一天(执行器上 test_previous_day_transaction_window 4 个用例变红)。"""
+    host_tz(host)
+    assert reltime.local_now("Asia/Shanghai", NOW) == NOW
+    assert assessment.relative_window("昨天有没有长事务？", "Asia/Shanghai", NOW) == (
+        "2026-02-28 00:00:00", "2026-03-01 00:00:00")
+    assert reltime.absolute_times("85m-ago", "now", "Asia/Shanghai", NOW) == ("2026-03-01 09:05:00", "2026-03-01 10:30:00")
+    aware = dt.datetime(2026, 3, 1, 2, 30, tzinfo=dt.timezone.utc)          # 带时区的照旧换到库时区
+    assert reltime.local_now("Asia/Shanghai", aware) == dt.datetime(2026, 3, 1, 10, 30)

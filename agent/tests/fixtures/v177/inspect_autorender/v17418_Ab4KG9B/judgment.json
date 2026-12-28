@@ -1,0 +1,9 @@
+{
+ "status": "inconclusive",
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250724-APP-全量同步随机插入与增量修改导致索引膨胀",
+  "precedent_note": "案例 S3-20250724 记录版本为 505.2.1.SPC0600（本环境 505.2.1.SPC0800），场景为全量+增量同步导致大表索引占比约 64%、数据库只读。本案平台存储使用率 38.23%（1565.8 GB / 4096.0 GB，E17），未见只读告警；且白名单 #9371（ext.pg_class_4fde01）执行超时（task_id grmp-cd8e4c7e-ba20-4864-99d1-ea36358e182d，E-98BAB9），未取到 trade.t_order 全部索引合计占用字节数，缺少关键索引占比证据，暂不套用该先例。",
+  "adopted_rule_ids": []
+ }
+}

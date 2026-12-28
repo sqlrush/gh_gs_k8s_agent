@@ -269,9 +269,30 @@ def executed_entries(items: Iterable[Any]) -> List[str]:
     return list(dict.fromkeys(str(it.category) for it in items if is_wl(it) and it.metric == WL_OVERVIEW and it.category))
 
 
-def source_line(items: Sequence[Any], wl_involved: bool) -> List[str]:
-    """数据出处:只有执行过的条目能写成「白名单条目 #N 取到」。没执行过、本轮也没碰白名单时不出这一行。"""
+UNLISTED_SOURCE = "- 本轮执行过 %s，但所引读数都不出自白名单条目：正文不要把任何读数写成出自某个白名单条目。"
+_ENTRY_NO = re.compile(r"#(\d+)")
+
+
+def listed_entries(done: Sequence[str], listed: Iterable[Any], facts: Iterable[str] = ()) -> List[str]:
+    """执行过的条目里,素材列出了它的读数(listed 里有同一类目的白名单读数),或判断的 facts 点到了它编号的那几个。"""
+    shown = {str(it.category) for it in listed if is_wl(it)}
+    said = " ".join(str(fact) for fact in facts)
+    numbered = [(entry, _ENTRY_NO.search(entry)) for entry in done]
+    return [entry for entry, number in numbered
+            if entry in shown or (number and re.search(r"#%s(?!\d)" % number.group(1), said))]
+
+
+def source_line(items: Sequence[Any], wl_involved: bool, listed: Optional[Iterable[Any]] = None,
+                facts: Iterable[str] = ()) -> List[str]:
+    """数据出处:只有执行过的条目能写成「白名单条目 #N 取到」。没执行过、本轮也没碰白名单时不出这一行。
+    listed(v1.7.8):素材里实际列出的读数。给了时只点列出了读数(或 facts 点到编号)的条目;执行过、却一条读数也没进素材的,
+    改说所引读数都不出自白名单条目(原先照样写「只有 #N」,写作者把体检等别的检查取到的读数安到了这个条目头上)。"""
     done = executed_entries(items)
+    if done and listed is not None:
+        shown = listed_entries(done, listed, facts)
+        if not shown:
+            return [UNLISTED_SOURCE % "；".join(done)]
+        done = shown
     if done:
         return ["- 本轮执行过的白名单条目只有：%s。正文写「白名单条目 #编号 取到」只能用这几个编号，"
                 "其余读数按出自哪项检查（体检、锁等待、参数核对等）写。" % "；".join(done)]
@@ -414,8 +435,10 @@ def coverage_start(item: Any, items: Iterable[Any]) -> str:
     return stats_reset(items)[0]
 
 
-def covers_fault_period(item: Any, items: Iterable[Any], window_begin: str = "", query_text: str = "") -> bool:
-    """分项悬殊的读数(separates),统计区间覆盖了故障时期,其余各项又少到解释不了用户说的现象。"""
+def covers_fault_period(item: Any, items: Iterable[Any], window_begin: str = "", query_text: str = "",
+                        overall: bool = False) -> bool:
+    """分项悬殊的读数(separates),统计区间覆盖了故障时期,其余各项又少到解释不了用户说的现象。
+    overall:问的是总体主因(cumulative_scope,v1.7.7 P3),与「反复出现」的问法同样按其余各项的日均次数判。"""
     if not separates(item):
         return False
     rows = list(items)
@@ -429,7 +452,7 @@ def covers_fault_period(item: Any, items: Iterable[Any], window_begin: str = "",
     if rest == 0:
         return True
     days = (at - start).total_seconds() / 86400
-    return bool(RECURRING.search(str(query_text or ""))) and rest / days < CHAIN_REST_PER_DAY
+    return (overall or bool(RECURRING.search(str(query_text or "")))) and rest / days < CHAIN_REST_PER_DAY
 
 
 def same_run(a: Any, b: Any) -> bool:
@@ -553,11 +576,12 @@ def kb_line(kb_hits: Any, cited: bool = False) -> List[str]:
 
 def section_lines(cited: Sequence[Any], items: Sequence[Any], wl_involved: bool, *,
                   texts: Iterable[str] = (), kb_hits: Any = None, kb_cited: bool = False,
-                  confirmed_ids: Iterable[str] = ()) -> List[str]:
+                  confirmed_ids: Iterable[str] = (), listed: Optional[Iterable[Any]] = None,
+                  facts: Iterable[str] = ()) -> List[str]:
     """「读数与出处的口径」一节;没有要交代的口径时为空列表。kb_hits 为 None 表示不核对知识库出处;
     kb_cited 为真表示判断里引用了知识库条目(采纳的规范、先例,处置挂的知识库条目);
-    confirmed_ids 是已确证根因因果闭环引用的条目编号(见 breakdown_lines)。"""
+    confirmed_ids 是已确证根因因果闭环引用的条目编号(见 breakdown_lines);listed、facts 见 source_line。"""
     body = (breakdown_lines(cited, confirmed_ids) + moment_lines(cited) + opening_lines(items) + partial_rows_lines(cited, items)
             + job_lines(texts)
-            + source_line(items, wl_involved) + ([] if kb_hits is None else kb_line(kb_hits, kb_cited)))
+            + source_line(items, wl_involved, listed, facts) + ([] if kb_hits is None else kb_line(kb_hits, kb_cited)))
     return ["", SECTION_TITLE, *body] if body else []

@@ -1,0 +1,554 @@
+{
+ "ledger_id": "20261225-161735-8ab5534ed0af",
+ "instance_key": "10.0.0.9__postgres",
+ "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798186654.372,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:35"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:33"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 10.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 1167228108 在榜内累计耗时 10.0 ms，执行 1 次，平均 13.2 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "1167228108"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:17:35"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 8 项 ｜ 统计/回收更新 4 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+   "objects": [
+    "acct.t_account",
+    "rpt.t_month_report",
+    "acct.t_voucher",
+    "rpt.seq_report_id",
+    "acct.seq_voucher_id",
+    "rpt.t_month_report_pkey",
+    "acct.t_voucher_pkey",
+    "acct.t_account_pkey"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:35"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 16:16:45",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 16:16:45",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:16:45"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-health（gaussdb-waitevent）",
+   "kind": "measured",
+   "category": "DB Time",
+   "metric": "LWLOCK_EVENT 耗时占 DB_TIME",
+   "value": "12.4%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），DB Time：实例 的 LWLOCK_EVENT 耗时占 DB_TIME = 12.4%（发现 WAIT_LWLOCK_HEAVY，阈值 >=10.0%；snapshot.snap_global_wait_events wait_class=LWLOCK_EVENT 耗时之和/DB_TIME）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-health（gaussdb-waitevent）",
+   "kind": "measured",
+   "category": "DB Time",
+   "metric": "PARSE+PLAN+REWRITE 占 DB_TIME",
+   "value": "19.9%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），DB Time：实例 的 PARSE+PLAN+REWRITE 占 DB_TIME = 19.9%（发现 DBTIME_PARSE_HEAVY，阈值 >=10.0%，或比前一窗口涨到 5 倍且不低于 5.0%；解析、计划、改写合计占 DB_TIME 19.9%（PARSE_TIME 0.7%、PLAN_TIME 17.6%、REWRITE_TIME 1.5%，合计 0.0 秒）。时间花在解析和生成执行计划上，常见于大量只差常量、不带绑定变量的语句…）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-health（gaussdb-waitevent）",
+   "kind": "measured",
+   "category": "DB Time",
+   "metric": "CPU_TIME 占 DB_TIME",
+   "value": "90.0%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），DB Time：实例 的 CPU_TIME 占 DB_TIME = 90.0%（发现 DBTIME_CPU_HEAVY，阈值 >=70.0%；snapshot.snap_global_instance_time CPU_TIME/DB_TIME）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Overview",
+   "metric": "概况",
+   "value": "命中率 99.2%、连接 12/200、未在恢复、最老事务 无",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Overview 概况：命中率 99.2%、连接 12/200、未在恢复、最老事务 无",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Slow SQL",
+   "metric": "概况",
+   "value": "无超阈值慢 SQL；执行中超过 5m0s 的 SQL：无",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Slow SQL 概况：无超阈值慢 SQL；执行中超过 5m0s 的 SQL：无",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "概况",
+   "value": "无活动客户端事务",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Long & Idle Transactions 概况：无活动客户端事务",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "概况",
+   "value": "共 12：active 5、idle 7、IIT 0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Connections 概况：共 12：active 5、idle 7、IIT 0",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections by App",
+   "metric": "概况",
+   "value": "没有客户端连接（按应用名合计，不分客户端地址，不含内核后台线程）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Connections by App 概况：没有客户端连接（按应用名合计，不分客户端地址，不含内核后台线程）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E14",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Checkpoint / WAL / Archiving",
+   "metric": "概况",
+   "value": "checkpoint req 占比 样本不足（定时/请求 1/4）、归档 off",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Checkpoint / WAL / Archiving 概况：checkpoint req 占比 样本不足（定时/请求 1/4）、归档 off",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E15",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "WAL / Write Sources",
+   "metric": "概况",
+   "value": "采样 5.2 秒，xlog 0.00 MB/s；采样期间无表级写入",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），WAL / Write Sources 概况：采样 5.2 秒，xlog 0.00 MB/s；采样期间无表级写入",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E16",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Replication / Standby",
+   "metric": "概况",
+   "value": "无下游备库（单机，或本节点为备库）；单机部署（replconninfo 未配置），同步提交不生效、本项不适用（synchronous_commit=on、standby_names=*）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Replication / Standby 概况：无下游备库（单机，或本节点为备库）；单机部署（replconninfo 未配置），同步提交不生效、本项不适用（synchronous_commit=on、standby_names=*）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E17",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Schema / Objects",
+   "metric": "概况",
+   "value": "窗口内未使用的索引 0、失效索引 0、统计不足以支撑估算的表 0（观测窗口 自 2026-12-25 16:16:42 起 0.0 天）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Schema / Objects 概况：窗口内未使用的索引 0、失效索引 0、统计不足以支撑估算的表 0（观测窗口 自 2026-12-25 16:16:42 起 0.0 天）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E18",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Storage Usage",
+   "metric": "概况",
+   "value": "3 个库、2 个表空间，最大 513.0M（仅采集占用量，剩余空间不可知）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Storage Usage 概况：3 个库、2 个表空间，最大 513.0M（仅采集占用量，剩余空间不可知）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  },
+  {
+   "id": "E19",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Transactions / Concurrency",
+   "metric": "概况",
+   "value": "全实例各库合计（分不出是哪个库）：死锁 0、回滚率 0.8%（回滚 5 次）、2PC 0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:18:08），Transactions / Concurrency 概况：全实例各库合计（分不出是哪个库）：死锁 0、回滚率 0.8%（回滚 5 次）、2PC 0",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:18:08"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "max_connections",
+     "session_timeout",
+     "Too many clients",
+     "The account has been locked",
+     "login_success",
+     "user_logout",
+     "targetServerType",
+     "pg_stat_activity"
+    ],
+    "signals": [
+     "应用连主节点报 Too many clients,按连接串依次寻主时连到容灾节点报 The account has been locked、连到冷备节点报 connection refused",
+     "审计日志 login_success 在 1–2 分钟内激增(本例 10:03–10:04 近 3000 次),之后长时间几乎没有成功建连",
+     "主节点在线会话数持续超过 max_connections(本例 3200),pg_stat_activity 可见会话数与在线计数对不上",
+     "运行日志中 due to session timeout 的断连重试集中出现(本例 10:15、10:34 各 2000 次以上)",
+     "主机侧建连报错约每分钟 1 万次;应用侧同时出现 Redis 故障、容器资源瓶颈或批量重启"
+    ],
+    "anti_patterns": [
+     "建连风暴未停止时不要只靠数据库侧操作恢复,先让业务侧停止建连动作"
+    ],
+    "action_conditions": [
+     "主备切换前确认切换会中断全部在线业务,并已通知应用侧（整理补充，非现场原文）"
+    ],
+    "id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+    "title": "Redis 故障与容器重启引发集中建连并挤占会话处理线程",
+    "score": 1.66,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n- 10:03,主节点 CPU 升到 100%;应用连主节点报 Too many clients。JDBC 连接串配置了 targetServerType=Master,按地址顺序依次寻主:连到同城容灾节点时账户被锁,报 The account has been locked;连到冷备节点(没有数据库进程监听)报 connection refused。\n- 10:03–10:04,审计日志 login_success 近 3000 次;10:04–11:06 期间只有 3 次建连成功。\n- 10:04,主节点 CPU 回落;在线会话数仍持续打满。\n- 10:06 起,业务容器因资源瓶颈(内存满)陆续故障重启,重启后继续集中重连;日志中主机侧建连报错约每分钟 1 万次,实际建连请求更多。备节点审计记录的 login_success 每分钟 2 万–4 万次。据 JDBC 依次寻主的行为推断,寻主时会先登录备节点,这个数可近似反映重试的建连量（整理补充，非现场原文）。\n- 10:15、10:34,运行日志各出现一次 2000 次以上「因 session timeout 断连、重试 10 次」的高峰。\n- 11:06,现场手动对集群执行主备切换(switchover;事件时间线中另记为「手动重启数据库」),故障恢复;同一时刻审计日志中有 3109 个会话因 session timeout ",
+     "处置": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+     "最终验证": "已有记录:11:06 主备切换后故障恢复,3109 个会话因 session timeout 登出。未记录处置后的复验。\n\n建议复验:\n\n- 模拟分批重启与集中重启两种方式,观测每秒建连量、登出延迟、在线会话数、CPU 以及已有交易成功率;\n- 模拟缓存故障,验证应用侧限流和退避重试生效后,在线会话数不再超过 max_connections。（整理补充，非现场原文）"
+    },
+    "distinguishing_evidence": "本案的关键读数是:会话打满之前没有锁等待和慢 SQL 积压,先出现的是成批的新建连接(1–2 分钟内数千次 login_success),空闲会话一次性因 session timeout 退出时故障才解除。\n\n- **与「未提交事务阻塞函数变更并耗尽数据库连接」(S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接)区分**:那一案连接打满之前先有等锁会话数持续上涨,gs_asp",
+    "historical_observation": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n-",
+    "superseded": [],
+    "related_runbooks": [
+     "KD-0018"
+    ]
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "instr_unique_sql_track_type",
+     "gs_asp",
+     "unique_query_id",
+     "VOLATILE"
+    ],
+    "signals": [
+     "CPU 突然冲高(本例 09:20 起,峰值约 98%),冲高时段同一 unique_query_id 的语句大量并发",
+     "问题语句的 WHERE 条件里调用自定义函数(声明为易变),函数结果与行无关、可以提前算出,却按行求值",
+     "instr_unique_sql_track_type 为 all",
+     "压测火焰图中占比高的是语句执行信息统计部分"
+    ],
+    "anti_patterns": [],
+    "action_conditions": [
+     "改写前确认易变函数没有副作用、同一查询内多次求值结果一致（整理补充，非现场原文）"
+    ],
+    "id": "S3-20241105-APP-过滤条件逐行调用自定义函数放大统计开销",
+    "title": "过滤条件逐行调用自定义函数放大统计开销",
+    "score": 1.43,
+    "conclusion": "已确认",
+    "action": "**现场处置**:生产语句是否已改写、何时改写未见记录;测试环境改写后复测,CPU 未再升高。\n\n**建议**:\n\n1. 应用侧(规避方案):把现网语句中过滤条件调用该函数的部分改写为子查询——先用 SELECT 把函数结果提前算好,再在查询中复用提前算好的结果,避免高频调用同一函数。\n2. （整理补充，非现场原文）函数声明为易变,改写前确认它没有副作用、同一查询内多次求值结果一致。",
+    "sections": {
+     "现场": "某联机交易系统,GaussDB 集中式 503.1.0.SPC2000;2024-11-05 上午。\n\n- 09:20 左右业务 CPU 冲高,监控峰值约 98.41%(09:21:18)。\n- 冲高时段的问题语句,在查询条件里用一个自定义易变函数(按分隔符截取字符串)作过滤。",
+     "处置": "**现场处置**:生产语句是否已改写、何时改写未见记录;测试环境改写后复测,CPU 未再升高。\n\n**建议**:\n\n1. 应用侧(规避方案):把现网语句中过滤条件调用该函数的部分改写为子查询——先用 SELECT 把函数结果提前算好,再在查询中复用提前算好的结果,避免高频调用同一函数。\n2. （整理补充，非现场原文）函数声明为易变,改写前确认它没有副作用、同一查询内多次求值结果一致。",
+     "最终验证": "测试环境修改业务语句后再测试,CPU 未发生升高。未记录生产改写后的复验。\n\n建议复验（整理补充，非现场原文）:对相同参数和数据比较改写前后的结果集、函数实际执行次数、CPU 占比与并发吞吐;生产改写后观察同一时段的 CPU 曲线。"
+    },
+    "distinguishing_evidence": "本案表现为 CPU 冲高,语句 WHERE 条件里按行调用自定义函数,且 instr_unique_sql_track_type=all,火焰图里占比高的是语句执行信息统计。\n\n- 与「递归查询积压与数组内存累积引发主备切换」(S3-20250922-APP-递归查询积压与数组内存累积引发主备切换)区分:那一案过滤条件逐行调用的包函数每次生成 TABLE OF 对象,单会话内存暴涨到约 10 GB",
+    "historical_observation": "某联机交易系统,GaussDB 集中式 503.1.0.SPC2000;2024-11-05 上午。\n\n- 09:20 左右业务 CPU 冲高,监控峰值约 98.41%(09:21:18)。\n- 冲高时段的问题语句,在查询条件里用一个自定义易变函数(按分隔符截取字符串)作过滤。",
+    "superseded": [],
+    "related_runbooks": []
+   }
+  ],
+  "rules": [],
+  "runbooks": [],
+  "defects": [
+   {
+    "id": "KD-0018",
+    "title": "503.1.0 短时大量新建连接时,会话初始化反复读取时区文件推高 CPU,建连请求挤占工作线程使空闲会话断不开",
+    "verdict": "本环境 5.0.3 不受影响",
+    "applicability": "suspected",
+    "label": "疑似",
+    "fixed_in": "待核实(建连线程池:505.2.1.SPC0800)",
+    "rootcause": "大量新连接反复初始化",
+    "criteria": [
+     "版本读数:select version() 显示 503.1.0.x(现场 503.1.0.SPC2000)",
+     "CPU 冲高的时间与建连高峰逐分钟重合:审计日志按分钟统计 login_success,CPU 冲高的那一两分钟正是成功建连激增的时段;建连停下后 CPU 随即回落",
+     "CPU 开销来自会话初始化读取时区文件(OS 层为大量 getdents64 调用),而不是业务 SQL 执行;可用 perf、strace 等主机侧工具观测（整理补充，非现场原文）",
+     "同时段 TOP SQL 的 CPU 时间、执行业务 SQL 的活跃会话数没有同步上涨,可以排除业务 SQL 负载（整理补充，非现场原文）",
+     "空闲会话断不开这一部分:在线会话数超过 max_connections、pg_stat_activity 可见会话数对不上;运行日志 due to session timeout 断连重试成批出现;应用停止建连或主备切换后大量会话一次性因 session timeout 退出,可以排除应用连接泄漏",
+     "会话打满之前没有锁等待先行突增,可以排除锁阻塞导致的会话积压（整理补充，非现场原文）"
+    ],
+    "workarounds": [
+     "业务侧停止建连动作",
+     "应用侧控制建连并发与重试节奏"
+    ],
+    "conclusion": [
+     "规避：业务侧停止建连动作；应用侧控制建连并发与重试节奏",
+     "疑似 KD-0018（503.1.0 短时大量新建连接时,会话初始化反复读取时区文件推高 CPU,建连请求挤占工作线程使空闲会话断不开）：本环境 5.0.3 不受影响，下一步核对实例版本和补丁情况",
+     "修复版本需向厂商核实，升级需厂商评估、走变更审批"
+    ],
+    "source": "graph"
+   },
+   {
+    "id": "KD-0011",
+    "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+    "verdict": "本环境 5.0.3 受影响",
+    "score": 1.008
+   }
+  ],
+  "docs": [],
+  "graph_paths": [
+   {
+    "symptom": "在线会话数打满",
+    "cause": "应用短时集中建连挤占会话处理线程",
+    "cases": [
+     "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程"
+    ]
+   },
+   {
+    "symptom": "CPU 冲高",
+    "cause": "分区多导致 TOAST 附属表多,整点 WDR 快照集中写入",
+    "cases": [
+     "S3-20241125-APP-分区附属表过多使整点WDR快照产生写入高峰"
+    ]
+   }
+  ]
+ },
+ "timeline": [],
+ "skipped_items": [
+  "首诊必查未执行：主键序列与表里最大键值（acct.seq_voucher_id）（白名单里没有参数填得上的直接可用条目）"
+ ],
+ "reliability_warnings": [
+  "统计累计时长仅 0.01 小时(<1 小时)，累计型指标参考性有限"
+ ],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：0.7s",
+ "query_text": "orderdb（10.0.0.9，postgres 库）昨晚把凭证数据从老系统迁过来以后，今天新建凭证一直报错，应用自己重试了几次也不行。下面是早上第一次报的错：\n\nERROR:  duplicate key value violates unique constraint \"t_voucher_pkey\"\nDETAIL:  Key (voucher_id)=(118001) already exists.\n\n凭证号是用序列 acct.seq_voucher_id 自动取的（acct.t_voucher 的 voucher_id 默认值就是它）。帮我查一下原因，给出处理办法。",
+ "session_digest": "25f5fe5470377391a4fd00e9cc3b90e63ed0b34cb1f72b033b5fd2c003d115d9",
+ "compound_leads": [],
+ "wl_unreadable": [
+  "information_schema.sequences",
+  "pg_publication_rel",
+  "pg_subscription_rel",
+  "dbe_perf.local_rel_iostat",
+  "dbe_perf.global_rel_iostat"
+ ],
+ "wl_found": [
+  {
+   "id": "8012",
+   "name": "adhoc.statio_tables",
+   "verdict": "superset",
+   "owner_skill": "",
+   "how": "run --id 8012 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "need": "主键序列与表最大键值 last_value is_called increment_by max_id acct.seq_voucher_id"
+  },
+  {
+   "id": "8014",
+   "name": "adhoc.table_sizes",
+   "verdict": "superset",
+   "owner_skill": "",
+   "how": "run --id 8014 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "need": "主键序列与表最大键值 last_value is_called increment_by max_id acct.seq_voucher_id"
+  },
+  {
+   "id": "8018",
+   "name": "adhoc.user_tables",
+   "verdict": "superset",
+   "owner_skill": "",
+   "how": "run --id 8018 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "need": "主键序列与表最大键值 last_value is_called increment_by max_id acct.seq_voucher_id"
+  },
+  {
+   "id": "8020",
+   "name": "adhoc.xact_tables",
+   "verdict": "superset",
+   "owner_skill": "",
+   "how": "run --id 8020 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "need": "主键序列与表最大键值 last_value is_called increment_by max_id acct.seq_voucher_id"
+  },
+  {
+   "id": "113",
+   "name": "proctune.tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "need": "主键序列与表最大键值 last_value is_called increment_by max_id acct.seq_voucher_id"
+  }
+ ],
+ "wl_proposals": [
+  {
+   "type": "whitelist_proposal",
+   "proposal_id": "P-20261225-61f35d",
+   "status": "new",
+   "script_name": "ext.t_voucher_61f35d",
+   "sql": "SELECT s.last_value, s.is_called, s.increment_by, (SELECT max(voucher_id) FROM acct.t_voucher) AS max_voucher_id FROM acct.seq_voucher_id s LIMIT {{limit}};",
+   "purpose": "序列 acct.seq_voucher_id 的当前值（last_value）、已调用标志（is_called）、步长（increment_by）以及表 acct.t_voucher 中现有 voucher_id 的最大值（max_voucher_id）",
+   "gap": "首诊与健康检查均未覆盖序列当前状态及表内最大键值，白名单中也没有能直接读取它们的条目，无法确证新建凭证主键冲突是否由迁移后序列未推进导致",
+   "decides": "last_value 为序列当前记录值，is_called 为 true 时下次取号为 last_value + increment_by（false 时为 last_value），increment_by 为步长，max_voucher_id 为表 acct.t_voucher 现有最大 voucher_id。若下次取号值 <= max_voucher_id，确证序列落后于表内最大键值；若下次取号值 > max_voucher_id，则排除序列落后，转向排查显式指定主键写入或数据重复迁移",
+   "impact": "可确证或排除「序列落后导致主键冲突」，直接决定处置是推进序列 acct.seq_voucher_id 至大于 max_voucher_id，还是排查应用写入逻辑与迁移数据",
+   "exec_db": "postgres",
+   "dml": "INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, \"extend\", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'ext.t_voucher_61f35d', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT s.last_value, s.is_called, s.increment_by, (SELECT max(voucher_id) FROM acct.t_voucher) AS max_voucher_id FROM acct.seq_voucher_id s LIMIT {{limit}};\n', '[{\"key\":\"limit\",\"value\":\"\",\"type\":\"INTEGER\",\"autoAcquire\":false}]', 'AGENT', 1, '<工号>', now(), '<工号>', NULL, 0, NULL, 'ALL', uuid());",
+   "answer_block": "### 建议加入白名单的 SQL（申请编号 P-20261225-61f35d）\n\n**为什么需要**\n- 现在缺什么：首诊与健康检查均未覆盖序列当前状态及表内最大键值，白名单中也没有能直接读取它们的条目，无法确证新建凭证主键冲突是否由迁移后序列未推进导致\n- 这条 SQL 能拿到：序列 acct.seq_voucher_id 的当前值（last_value）、已调用标志（is_called）、步长（increment_by）以及表 acct.t_voucher 中现有 voucher_id 的最大值（max_voucher_id）\n- 拿到后怎么判断：last_value 为序列当前记录值，is_called 为 true 时下次取号为 last_value + increment_by（false 时为 last_value），increment_by 为步长，max_voucher_id 为表 acct.t_voucher 现有最大 voucher_id。若下次取号值 <= max_voucher_id，确证序列落后于表内最大键值；若下次取号值 > max_voucher_id，则排除序列落后，转向排查显式指定主键写入或数据重复迁移\n- 对结论的影响：可确证或排除「序列落后导致主键冲突」，直接决定处置是推进序列 acct.seq_voucher_id 至大于 max_voucher_id，还是排查应用写入逻辑与迁移数据\n\n**SQL**（只读；`{{ }}` 为参数）\n```sql\nSELECT s.last_value, s.is_called, s.increment_by, (SELECT max(voucher_id) FROM acct.t_voucher) AS max_voucher_id FROM acct.seq_voucher_id s LIMIT {{limit}};\n```\n- 参数：`limit`，整数，返回行数上限，例如 `1`\n- 执行库：postgres；预检：执行计划校验通过（只校验能生成计划，不保证执行时不报错）\n\n判读确认后的处置（由 DBA 经审批后人工执行）：`SELECT setval('acct.seq_voucher_id', (SELECT max(voucher_id) FROM acct.t_voucher), true)`\n\n**登记语句**（交给 GRMP 团队导入白名单；导入后再问同一问题即可自动使用）\n```sql\nINSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, \"extend\", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'ext.t_voucher_61f35d', 'postgres', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT s.last_value, s.is_called, s.increment_by, (SELECT max(voucher_id) FROM acct.t_voucher) AS max_voucher_id FROM acct.seq_voucher_id s LIMIT {{limit}};\n', '[{\"key\":\"limit\",\"value\":\"\",\"type\":\"INTEGER\",\"autoAcquire\":false}]', 'AGENT', 1, '<工号>', now(), '<工号>', NULL, 0, NULL, 'ALL', uuid());\n```\n",
+   "ledger_file": "/data/reports/sql-proposals/20261225/P-20261225-61f35d.json",
+   "missing": "首诊与健康检查均未覆盖序列当前状态及表内最大键值，白名单中也没有能直接读取它们的条目，无法确证新建凭证主键冲突是否由迁移后序列未推进导致",
+   "params": [
+    {
+     "name": "limit",
+     "type": "Integer",
+     "description": "返回行数上限",
+     "example": "1"
+    }
+   ],
+   "precheck": {
+    "status": "passed",
+    "detail": "条目 #1 生成了执行计划（只生成计划、不执行语句）"
+   },
+   "attached_at": "2026-12-25 16:18:39"
+  }
+ ]
+}

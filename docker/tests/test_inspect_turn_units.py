@@ -412,7 +412,8 @@ def test_inflight_evidence_crossing_cutoff_supplies_submit_without_more_collecti
     got = _run(steps, tmp_path, fallback_text=canned)
     first, second = [x["output"]["output"] for x in got["results"][-2:]]
     assert "补查超时" in first and "85%" in first and canned in first and second == "ok"
-    assert len([c for c in got["calls"] if "submit" in c["args"]]) == 1
+    # 先试过替模型提交(submit --render,桩的输出里没有状态注释 = 没跑成),再给一次提交块
+    assert len([c for c in got["calls"] if "submit" in c["args"] and "--render" not in c["args"]]) == 1
 
 
 def test_return_near_cutoff_supplies_submission_without_waiting_for_a_rejected_check(tmp_path):

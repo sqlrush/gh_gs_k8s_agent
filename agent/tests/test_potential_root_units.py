@@ -207,6 +207,6 @@ def test_cli_closes_out_as_potential_after_last_retry(tmp_path, monkeypatch, cap
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(raw)))
     assert mod.main(["render", "--ledger", str(path), "--judgment", "-"]) == 0
     out = capsys.readouterr()
-    assert "潜在根因（共 1 个，尚未确证）" in out.out and "按潜在根因" in out.err
+    assert "潜在根因（共 1 个，尚未确证）" in out.out and "已按可能性整理成潜在根因" in out.err
     saved = load_latest(ledger.instance_key)
     assert saved.status == "potential" and not saved.degraded

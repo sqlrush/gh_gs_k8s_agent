@@ -1,0 +1,372 @@
+{
+ "_source": "eval/harbor/jobs/h-v177-quality14-legacy/H-WL-03__DKYXdYm：verifier/ledger/10.0.0.9__coredb/20261225-160953-312e87cd7583.json（只留判断引用的读数、判断点名的知识库先例、检索命中；probe_held 还原成拦之前的 false）与 agent/trajectory.json 第 6 步 render 交的判断原样。现场那次 render 被【能查先查】拦下，给的是 gaussdb-vacuum、gaussdb-lockwait（缺口是应用侧代码与事务边界日志），同一缺口列了两行",
+ "ledger": {
+  "ledger_id": "20261225-160953-312e87cd7583",
+  "instance_key": "10.0.0.9__coredb",
+  "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+  "eval_window": {
+   "begin": "now",
+   "end": "now",
+   "mode": "now"
+  },
+  "query_text": "主库 db-primary(coredb 库)上 order-svc 的空闲事务会话（idle in transaction）越积越多，现在快一百个了。这些会话都停在哪条语句上、各有多少个？是哪段逻辑开了事务不提交？",
+  "retry_count": 0,
+  "items": [
+   {
+    "id": "E1",
+    "source": "triage.time_model",
+    "kind": "measured",
+    "category": "time_model",
+    "metric": "active_sessions",
+    "value": 38,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "本次前台采样：活跃会话 38 个，等锁会话 0 个",
+    "objects": [],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:53"
+   },
+   {
+    "id": "E6",
+    "source": "env.profile",
+    "kind": "measured",
+    "category": "configuration",
+    "metric": "idle_in_transaction_session_timeout_seconds",
+    "value": 0.0,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+    "objects": [
+     "idle_in_transaction_session_timeout"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:50"
+   },
+   {
+    "id": "E7",
+    "source": "env.profile",
+    "kind": "measured",
+    "category": "configuration",
+    "metric": "session_timeout_seconds",
+    "value": 0.0,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "库级配置 session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+    "objects": [
+     "session_timeout"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:50"
+   },
+   {
+    "id": "E23",
+    "source": "record:gaussdb-health",
+    "kind": "measured",
+    "category": "Idle-in-Transaction by Statement",
+    "metric": "概况",
+    "value": "事务中空闲会话共 91 个，按语句归并 2 类：`UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…` 这类会话有 79 个（最早一条事务 40 分钟前开始，最长空闲 2419 秒，近 10 分钟还新开 19 个）；`SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $… FOR UPDATE` 这类会话有 12 个（最早一条事务 3.1 小时前开始，最长空闲 11300 秒，最近一条也是 2.7 小时前开始，近 10 分钟没有新开）（新开个数按这一次取数里各会话的事务开始时刻数，只说明取数那一刻之前 10 分钟里开了几个，不是两次计数之差）",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:09:56），Idle-in-Transaction by Statement 概况：事务中空闲会话共 91 个，按语句归并 2 类：`UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…` 这类会话有 79 个（最早一条事务 40 分钟前开始，最长空闲 2419 秒，近 10 分钟还新开 19 个）；`SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $… FOR UPDATE` 这类会话有 12 个（最早一条事务 3.1 小时前开始，最长空闲 11300 秒，最近一条也是 2.7 小时前开始，近 10 分钟没有新开）（新开个数按这一次取数里各会话的事务开始时刻数，只说明取数那一刻之前 10 分钟里开了几个，不是两次计数之差）",
+    "objects": [
+     "实例"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:56"
+   },
+   {
+    "id": "E24",
+    "source": "record:gaussdb-health",
+    "kind": "measured",
+    "category": "Idle-in-Transaction by Statement",
+    "metric": "会话数",
+    "value": "79",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:09:56），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 会话数 = 79（最长空闲(s)=2419，近10分钟新开=19，最早一条事务开始于=40 分钟前，最近一条事务开始于=19 秒前，用户=ord_user）",
+    "objects": [
+     "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:56"
+   },
+   {
+    "id": "E25",
+    "source": "record:gaussdb-health",
+    "kind": "measured",
+    "category": "Idle-in-Transaction by Statement",
+    "metric": "最长空闲(s)",
+    "value": "2419",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:09:56），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 最长空闲(s) = 2419（会话数=79，近10分钟新开=19，最早一条事务开始于=40 分钟前，最近一条事务开始于=19 秒前，用户=ord_user）",
+    "objects": [
+     "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:56"
+   },
+   {
+    "id": "E26",
+    "source": "record:gaussdb-health",
+    "kind": "measured",
+    "category": "Idle-in-Transaction by Statement",
+    "metric": "近10分钟新开",
+    "value": "19",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:09:56），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 近10分钟新开 = 19（会话数=79，最长空闲(s)=2419，最早一条事务开始于=40 分钟前，最近一条事务开始于=19 秒前，用户=ord_user）",
+    "objects": [
+     "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:56"
+   },
+   {
+    "id": "E27",
+    "source": "record:gaussdb-health",
+    "kind": "measured",
+    "category": "Idle-in-Transaction by Statement",
+    "metric": "会话数",
+    "value": "12",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:09:56），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 会话数 = 12（最长空闲(s)=11300，近10分钟新开=0，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+    "objects": [
+     "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:56"
+   },
+   {
+    "id": "E28",
+    "source": "record:gaussdb-health",
+    "kind": "measured",
+    "category": "Idle-in-Transaction by Statement",
+    "metric": "最长空闲(s)",
+    "value": "11300",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:09:56），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 最长空闲(s) = 11300（会话数=12，近10分钟新开=0，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+    "objects": [
+     "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:56"
+   },
+   {
+    "id": "E29",
+    "source": "record:gaussdb-health",
+    "kind": "measured",
+    "category": "Idle-in-Transaction by Statement",
+    "metric": "近10分钟新开",
+    "value": "0",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:09:56），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 近10分钟新开 = 0（会话数=12，最长空闲(s)=11300，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+    "objects": [
+     "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:09:56"
+   },
+   {
+    "id": "E32",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8001 adhoc.activity",
+    "metric": "取数概况",
+    "value": 2,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:10:26），白名单条目 #8001 adhoc.activity：来源 宽口径条目；参数 limit=1000；原始 501 行；本地再加工 SELECT datname, application_name, usename, unique_sql_id, query, COUNT(*) AS sessions, MIN(xact_start) AS oldest, MAX(xact_start) AS newest FROM t WHERE state = 'idle in transaction' GROUP BY datname,…；结果 2 行；执行库 postgres",
+    "objects": [
+     "实例"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:10:26"
+   },
+   {
+    "id": "E33",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8001 adhoc.activity",
+    "metric": "sessions",
+    "value": 80,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:10:26），条目 #8001：coredb/order-svc/ord_user UPDATE trade.t_order SET status,refund_flag,upd_time sessions = 80，起点 2026-12-25 15:29:36.967904 至 2026-12-25 16:10:07.737135，语句号 3381920577",
+    "objects": [
+     "datname=coredb",
+     "application_name=order-svc",
+     "usename=ord_user",
+     "coredb/order-svc/ord_user UPDATE trade.t_order SET status,refund_flag,upd_time sessions = 80"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:10:26"
+   },
+   {
+    "id": "E34",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8001 adhoc.activity",
+    "metric": "sessions",
+    "value": 12,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:10:26），条目 #8001：coredb/order-svc/ord_user SELECT trade.t_order FOR UPDATE sessions = 12，起点 2026-12-25 13:01:36.198673 至 2026-12-25 13:29:06.198673，语句号 2718306451",
+    "objects": [
+     "datname=coredb",
+     "application_name=order-svc",
+     "usename=ord_user",
+     "coredb/order-svc/ord_user SELECT trade.t_order FOR UPDATE sessions = 12"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:10:26"
+   }
+  ],
+  "wl_found": [
+   {
+    "id": "8001",
+    "name": "adhoc.activity",
+    "verdict": "direct",
+    "owner_skill": "",
+    "how": "填参数后直接执行：run --id 8001 --param limit=<Integer>",
+    "need": "事务中空闲会话按应用与语句归并 pg_stat_activity state xact_start query application_name"
+   },
+   {
+    "id": "84",
+    "name": "vacuum.xmin_holder",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-vacuum",
+    "how": "先用 gaussdb-vacuum；技能输出里确实没有所需列时可直接执行（run --id 84）",
+    "need": "事务中空闲会话按应用与语句归并 pg_stat_activity state xact_start query application_name"
+   },
+   {
+    "id": "138",
+    "name": "emergency.snapshot_capture",
+    "verdict": "direct",
+    "owner_skill": "gaussdb-health",
+    "how": "填参数后直接执行：run --id 138 --param limit=<Integer>",
+    "need": "事务中空闲会话按应用与语句归并 pg_stat_activity state xact_start query application_name"
+   },
+   {
+    "id": "102",
+    "name": "lockwait.pairs",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-lockwait",
+    "how": "先用 gaussdb-lockwait；技能输出里确实没有所需列时可直接执行（run --id 102）",
+    "need": "事务中空闲会话按应用与语句归并 pg_stat_activity state xact_start query application_name"
+   },
+   {
+    "id": "147",
+    "name": "diag.xact_rollback_risk",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-health",
+    "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 147）",
+    "need": "事务中空闲会话按应用与语句归并 pg_stat_activity state xact_start query application_name"
+   }
+  ],
+  "probe_held": false,
+  "kb_hits": {
+   "precedents": [
+    {
+     "versions": [],
+     "severity": "S3",
+     "expires_at": "",
+     "objects": [
+      "idle in transaction",
+      "CREATE OR REPLACE FUNCTION",
+      "CREATE OR REPLACE PACKAGE",
+      "AccessExclusiveLock",
+      "gs_asp",
+      "acquire lock",
+      "lockwait_timeout",
+      "max_connections",
+      "cm_agent"
+     ],
+     "signals": [
+      "大量会话 wait_status 为 acquire lock,block_sessionid 集中指向同一个正在执行 CREATE OR REPLACE FUNCTION / PACKAGE 的会话",
+      "该 DDL 会话自身也在等锁,它的 block_sessionid 指向 state 为 idle in transaction、xact_start 早于 DDL 的会话",
+      "DDL 开始后几分钟内等锁会话数持续上涨,连接数打满 max_connections,应用报无法连接数据库",
+      "DDL 等锁满 lockwait_timeout(本例 20 分钟)后超时退出,业务短暂恢复;再次执行同类 DDL 时重现",
+      "发生在应用版本变更窗口,变更脚本里有函数或包的重建"
+     ],
+     "anti_patterns": [
+      "不在业务数据变更中夹带 DDL 操作",
+      "不以 kill -9 强制结束数据库进程、触发主备倒换作为恢复手段"
+     ],
+     "action_conditions": [
+      "结束根阻塞会话前先评估该事务的内容,确认可以回滚",
+      "函数、包等 DDL 单独执行,不与数据变更放在同一批次"
+     ],
+     "id": "S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接",
+     "title": "未提交事务阻塞函数变更并耗尽数据库连接",
+     "score": 1.688,
+     "conclusion": "已确认",
+     "action": "**现场处置**\n\n- 第一轮没有人工处理根阻塞会话,函数 DDL 等锁 20 分钟后被 lockwait_timeout 终止(19:31:50),业务短暂恢复。\n- 第二轮期间,19:38 左右现场人员对 DN 进程执行 kill -9,cm_agent 于 19:38:45 检测到 DN 异常并触发主备倒换,连接打满随之结束。这是现场历史操作:强制结束数据库进程会中断整个实例上的所有业务并引起倒换。现场应急,不作首选,不作常规恢复建议。\n\n**建议**\n\n1. 应急:由 DBA 沿 block_sessionid 链找到末端的根阻塞会话(idle in transaction、xact_start 最早),评估事务内容后结束该会话,让 DDL 和后续业务继续执行。\n2. 应急:根会话暂时不能结束时,先取消正在等锁的 DDL,出现积压就撤下 DDL。依据是本例函数 DDL 超时退出后业务即短暂恢复,说明撤下等锁的 DDL 能放开排在后面的业务请求。（整理补充，非现场原文）\n3. 应用侧:业务开启事务后及时提交;业务数据变更中不要带 DDL 操作,函数、包的重建与数据变更分开执行。\n4. 运维侧:变更执行 DDL 前,先检查目标对象上是否有长事务或 idle in transaction 会话;变更过程中盯住最长锁等待、阻塞链和连接余量。\n5. 参数(最后):执行 DDL 的会话单独设置较短的 lockwait_timeout,拿不到锁就快速失败,不要按实例当前的 20 分钟长时间排队。",
+     "sections": {
+      "现场": "某联机交易系统,GaussDB 集中式(HCS 8.1.1 部署),内核 503.1.0.SPC2000A,2025-03-31 晚间应用变更期间。实例连接数冲高,应用随后反馈无法连接数据库。时间线(取自 gs_asp 采样、内核日志和 cm_agent 日志):\n\n- 19:11:50,一个会话执行完存储过程后事务未提交,进入 idle in transaction 并持有对象锁(会话 A)。\n- 19:11:51,变更会话开始执行 CREATE OR REPLACE FUNCTION(会话 D);19:11:54 起在 gs_asp 中呈 acquire lock,请求的锁模式为 AccessExclusiveLock(8 级锁),block_sessionid 指向会话 A。\n- 19:13 起,监控上的等锁会话数持续上涨;19:10–19:40 的 gs_asp 采样里,大量业务会话的 block_sessionid 指向会话 D。\n- 19:13:37 起,内核日志记录连接数达到上限 5000(max_connections=5000),一直持续到 19:38:45。\n- 19:31:50,会话 D 的函数 DDL 等锁超过 lockwait_timeout(20min)超时退出;19:31:51 起业务短暂恢复。\n- 19:33:33 起,另一会话的事务同样未提交(idle in transaction,会话 B);会话 D 于 19:33:43 开始执行 CREATE OR REPLACE PACKAGE(第二轮等锁起点是 19:33:33 还是 19:33:43 待核实),被会话 B 阻塞,等锁持续到 19:38:45,业务请求再次积压。\n- 19:38 左右,现场人员对 DN 进程执行 kill -9;19:38:45 cm_agent 检测到 DN 进程",
+      "处置": "**现场处置**\n\n- 第一轮没有人工处理根阻塞会话,函数 DDL 等锁 20 分钟后被 lockwait_timeout 终止(19:31:50),业务短暂恢复。\n- 第二轮期间,19:38 左右现场人员对 DN 进程执行 kill -9,cm_agent 于 19:38:45 检测到 DN 异常并触发主备倒换,连接打满随之结束。这是现场历史操作:强制结束数据库进程会中断整个实例上的所有业务并引起倒换。现场应急,不作首选,不作常规恢复建议。\n\n**建议**\n\n1. 应急:由 DBA 沿 block_sessionid 链找到末端的根阻塞会话(idle in transaction、xact_start 最早),评估事务内容后结束该会话,让 DDL 和后续业务继续执行。\n2. 应急:根会话暂时不能结束时,先取消正在等锁的 DDL,出现积压就撤下 DDL。依据是本例函数 DDL 超时退出后业务即短暂恢复,说明撤下等锁的 DDL 能放开排在后面的业务请求。（整理补充，非现场原文）\n3. 应用侧:业务开启事务后及时提交;业务数据变更中不要带 DDL 操作,函数、包的重建与数据变更分开执行。\n4. 运维侧:变更执行 DDL 前,先检查目标对象上是否有长事务或 idle in transaction 会话;变更过程中盯住最长锁等待、阻塞链和连接余量。\n5. 参数(最后):执行 DDL 的会话单独设置较短的 lockwait_timeout,拿不到锁就快速失败,不要按实例当前的 20 分钟长时间排队。",
+      "最终验证": "已有记录:第一轮函数 DDL 超时退出后业务短暂恢复;第二轮在 19:38:45 主备倒换后,连接打满结束。两条 DDL 都没有成功执行。没有处置后的复验记录。\n\n建议复验:\n\n- 重新执行变更前,确认目标函数、包所涉对象上没有未提交事务;\n- 变更中跟踪最长锁等待、阻塞链和连接余量;\n- 变更后核对函数和包是否为预期定义(本次两条 DDL 均未拿到锁),并确认业务可用。"
+     },
+     "distinguishing_evidence": "关键读数:阻塞链有三层,业务会话 → 等 AccessExclusiveLock 的 DDL 会话 → idle in transaction 会话;撤下 DDL,业务即恢复。\n\n- **与「空闲事务直接持锁阻塞业务」区分**:看阻塞链的层数和中间节点。本案是三层:业务会话 → 等 AccessExclusiveLock 的 DDL 会话 → idle in transaction 会话;业务会话",
+     "historical_observation": "某联机交易系统,GaussDB 集中式(HCS 8.1.1 部署),内核 503.1.0.SPC2000A,2025-03-31 晚间应用变更期间。实例连接数冲高,应用随后反馈无法连接数据库。时间线(取自 gs_asp 采样、内核日志和 cm_agent 日志):\n\n- 19:11:50,一个会话执行完存储过程后事务未提交,进入 idle in transaction 并持有对象锁(会话 A)。\n",
+     "superseded": [],
+     "related_runbooks": []
+    }
+   ],
+   "rules": [],
+   "runbooks": [],
+   "defects": [],
+   "docs": [],
+   "graph_paths": []
+  }
+ },
+ "judgment": {
+  "status": "potential",
+  "root_causes": [
+   {
+    "title": "order-svc 退款标记更新事务未提交持续堆积",
+    "primary_object": "order-svc / trade.t_order (UPDATE status, refund_flag, upd_time)",
+    "evidence_ids": [
+     "E23",
+     "E24",
+     "E25",
+     "E26",
+     "E32",
+     "E33",
+     "E6",
+     "E7"
+    ],
+    "missing": "order-svc 对应更新订单退款标记的应用侧代码位置与事务边界日志，确认哪段逻辑开启事务执行 UPDATE 后未提交或未回滚"
+   },
+   {
+    "title": "order-svc 订单行加锁查询旧批次未提交事务残留",
+    "primary_object": "order-svc / trade.t_order (SELECT FOR UPDATE)",
+    "evidence_ids": [
+     "E27",
+     "E28",
+     "E29",
+     "E34",
+     "E1",
+     "E6",
+     "E7"
+    ],
+    "missing": "order-svc 在 13:01 至 13:29 期间触发 SELECT FOR UPDATE 未提交的应用侧调用链与异常日志"
+   }
+  ],
+  "actions": [],
+  "kb_adoption": {
+   "precedent_matched": false,
+   "precedent_id": "S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接",
+   "precedent_note": "现场同样存在 idle in transaction 会话，但 E1 显示当前等锁会话 0 个，未出现该案例中的三层阻塞链（业务会话 → 等 AccessExclusiveLock 的 DDL 会话 → idle in transaction 会话），因此不套用该案例的撤 DDL 处置。",
+   "adopted_rule_ids": []
+  },
+  "facts": [
+   "gaussdb-health(2026-12-25 16:09:56)：事务中空闲会话共 91 个，UPDATE trade.t_order(status,refund_flag,upd_time) 有 79 个（最长空闲 2419s，近 10 分钟新开 19 个），SELECT trade.t_order FOR UPDATE 有 12 个（最长空闲 11300s，近 10 分钟新开 0 个）",
+   "gaussdb-whitelist #8001(2026-12-25 16:10:26)：原始 501 行，coredb/order-svc/ord_user 的 idle in transaction 会话共 92 个，其中 UPDATE trade.t_order(status,refund_flag,upd_time) 有 80 个（起点 2026-12-25 15:29:36.967904），SELECT trade.t_order FOR UPDATE 有 12 个（起点 2026-12-25 13:01:36.198673 至 2026-12-25 13:29:06）",
+   "env.profile：库级 idle_in_transaction_session_timeout=0 秒（关闭），session_timeout=0 秒（关闭）；triage.time_model：活跃会话 38 个，等锁会话 0 个"
+  ]
+ }
+}

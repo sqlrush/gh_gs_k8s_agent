@@ -10,7 +10,8 @@ from .. import guc_policy
 from ..kb.catalog import Catalog
 
 from ..triage.candidates import candidate_causes
-from . import action_policy, defect_claim, grounding, health_disposal, kb_policy, param_rollback, platform_action
+from . import (action_fields, action_policy, close_salvage, condition_fields, defect_claim, gap_audit, grounding, health_disposal, kb_policy,
+               param_rollback, platform_action, proof_fill)
 from .corrections import Correction, detachable_asides, normalize_material
 from .gate import (GateResult, GateViolation, MAX_RETRIES, _SYS_SQL_RE, _check_action_parameters,
                    _extract_env_version, _today_str, validate)
@@ -88,11 +89,14 @@ def _shape(raw, changes):
         changes.append(_note("status", data.get("status"), inferred, "旧格式根据已选结论读取，无法识别的状态按缺证收口"))
         data["status"] = inferred
     _trim_potential(data, changes)
+    data = condition_fields.nest_all(data, _note, changes)      # 确证条件写在根因顶层时移进 confirm_check(v1.7.7 P3)
     for i, record in enumerate(data.get("actions") or ()):
         if not isinstance(record, Mapping):
             changes.append(_note(f"actions[{i}]", record, "", "无法辨认处置内容"))
             continue
-        act = dict(record)
+        # 正文、优先级、风险、执行方、审批写在别的字段名下时读成 ActionItem 认的字段(得到新 dict)
+        act, renamed = action_fields.normalize(record, f"actions[{i}]")
+        changes.extend(_note(*n) for n in renamed)
         data["actions"][i] = act
         for key, valid, normalize in (("priority", VALID_PRIORITIES, str.upper), ("owner", VALID_OWNERS, str.lower)):
             if act.get(key) and normalize(str(act[key]).strip()) not in valid:
@@ -337,14 +341,28 @@ def _audit_actions(j, ledger, audit, changes, errors, repaired=()):
             if v.rule == "gate4.rule_not_followed":
                 continue  # 从本根候选补齐后再核对规定的做法。
             if pos and _discardable(v, j.actions[int(pos[1])], ledger):
-                drop.setdefault(int(pos[1]), []).append(v.message)
+                drop.setdefault(int(pos[1]), []).append(v)
                 continue
         if _hard(v, j):
             errors.append(v)
-    for i, reasons in drop.items():
+    for i, found in drop.items():
         act = j.actions[i]
-        changes.append(_note(f"actions[{i}]", act.to_dict(), "", "；".join(dict.fromkeys(reasons)), act.evidence_ids))
+        if _unbound_only(act, found):     # 只是没挂根因、没引编号:不把原文列成「不要照写」,模型仍可在方向里自己写
+            changes.append(_note(f"actions[{i}]", "", "", UNBOUND_ACTION))
+            continue
+        reasons = "；".join(dict.fromkeys(v.message for v in found))
+        changes.append(_note(f"actions[{i}]", act.to_dict(), "", reasons, act.evidence_ids))
     return replace(j, actions=tuple(a for i, a in enumerate(j.actions) if i not in drop))
+
+
+# 只因没挂根因、一个实测编号都没引而不采用的自拟处置(v1.7.7):修正只记这一句,原文留空,
+# 不进素材「未作为写作依据，不要照写」一节 —— 那一节会让模型连方向模式里该写的处置也不写。其余缘由照旧列出原文。
+UNBOUND_ACTION = "一条处置未挂根因，未采用"
+_UNBOUND_RULES = ("gate3.action_unlinked_root", "gate3.high_evidence")
+
+
+def _unbound_only(act, found) -> bool:
+    return not act.evidence_ids and not act.candidate_id and all(v.rule in _UNBOUND_RULES for v in found)
 
 
 def _fill_uncovered(j, ledger, pool, context):
@@ -409,6 +427,7 @@ def prepare_submission(ledger, raw, *, env_profile=None, catalog=None, initial_c
         return Submission(j, GateResult(False, tuple(errors), ledger.retry_count, ledger.retry_count >= MAX_RETRIES), tuple(changes), ledger, catalog)
     selected, edits = normalize_material(j, ledger, catalog, env_version=_extract_env_version(env_profile), today=_today_str())
     changes.extend(edits)
+    selected = gap_audit.apply(selected, ledger, changes)     # 台账已有实测的来源 / 对象不再写成缺口(v1.7.7 P4a)
     errors.extend(_dropped_parameter_actions(j, edits))
     errors.extend(_emptied_health_actions(j, selected, ledger))
     # 核查投影后的实际动作。被摘除的写作说明不改变已校验的根因或先例判断。
@@ -534,12 +553,18 @@ def potential_fallback(ledger, submission, *, env_profile=None, catalog=None):
     (白名单取数的对象是「列=值」串,判断里常写成「<库名> 库」「<应用名> 的事务会话」)。
     """
     j = submission.judgment if isinstance(submission, Submission) else submission
+    previous = submission.corrections if isinstance(submission, Submission) else ()
+    context = dict(env_profile=env_profile, catalog=catalog)
+    filled = proof_fill.fill(j, ledger)       # 先按台账里现成的确证组合补齐空缺的确证条件再试一次(v1.7.7 P3)
+    if filled is not None:
+        note = _note("root_causes.confirm_check", "", filled[1], proof_fill.REASON, filled[1])
+        again = prepare_submission(ledger, filled[0], initial_corrections=(*previous, note), **context)
+        if again.result.ok:
+            return again
     candidate = _as_potential(j, ledger)
     if candidate is None:
         return None
-    previous = submission.corrections if isinstance(submission, Submission) else ()
     note = _note("status", "confirmed", "potential", "确证四条件未齐，按潜在根因收口")
-    context = dict(env_profile=env_profile, catalog=catalog)
     retried = prepare_submission(ledger, candidate, initial_corrections=(*previous, note), **context)
     again = _object_retry(ledger, candidate, retried, context, (*previous, note))
     if again is not None and again.result.ok:
@@ -562,6 +587,38 @@ def _as_potential(j, ledger):
 PRECEDENT_WAIVER_NOTE = "修正机会用完仍未说清与这些先例的区别，按「与先例的关系尚未核清」写明后收口"
 
 
+def waive_pending_precedents(ledger, candidate, first, *, notes=(), env_profile=None, catalog=None):
+    """first(candidate 过证据门的结果)的退回项全是先例没采用(gate4.precedent_not_adopted)时,把这几条先例记成
+    「关系尚未核清」再过一次证据门,其余规则(实测引用、处置、禁忌)照旧核对;过了返回新的 Submission,否则 None。
+    不看判断的 status:precedent_waiver 只对有根因的判断调它(render 收口),巡检兜底对任何已过门的结论包都调它
+    (结论包里是投影后的判断,先例说明被摘掉)。"""
+    pids = kb_policy.pending_precedents(first.result.violations)
+    if not pids or any(v.rule != kb_policy.NOT_ADOPTED_RULE for v in first.result.violations):
+        return None
+    waived = prepare_submission(ledger, candidate, waived_precedents=pids, env_profile=env_profile, catalog=catalog,
+                                initial_corrections=(*notes, _note("kb_adoption.unresolved_precedent_ids", "",
+                                                                   "、".join(pids), PRECEDENT_WAIVER_NOTE)))
+    return waived if waived.result.ok else None
+
+
+REPEATED_PRECEDENT_NOTE = "上次已因先例退回过一次，这几条先例记成「与先例的关系尚未核清」"
+
+
+def waive_repeated_precedents(ledger, submission, raw, *, env_profile=None, catalog=None, initial_corrections=()):
+    """先例没说清只退回一次(v1.7.8):台账已记过退回(retry_count ≥ 1)、这次仍有先例没采用时,
+    把这几条先例记成「关系尚未核清」重新核对,其余退回项(实测引用、处置、禁忌)照旧。
+
+    先例说明是最常见的退回项:模型连着两次只因先例退回,第三次常常赶在截止之后,被按「还不能确定根因」收口。
+    没有先例退回项、第一次提交、或已经过了的,原样返回。"""
+    if submission.result.ok or getattr(ledger, "retry_count", 0) < 1:
+        return submission
+    pids = kb_policy.pending_precedents(submission.result.violations)
+    if not pids:
+        return submission
+    note = _note("kb_adoption.unresolved_precedent_ids", "", "、".join(pids), REPEATED_PRECEDENT_NOTE)
+    return prepare_submission(ledger, raw, env_profile=env_profile, catalog=catalog, waived_precedents=pids,
+                              initial_corrections=(*initial_corrections, note))
+
 def precedent_waiver(ledger, submission, *, env_profile=None, catalog=None):
     """修正机会用完、只剩「请采用先例或说明区别」没过时(v1.7.3 rc5):不再把整份分析换成「还不能确定根因」。
 
@@ -582,12 +639,8 @@ def precedent_waiver(ledger, submission, *, env_profile=None, catalog=None):
         first = prepare_submission(ledger, candidate, initial_corrections=notes, **context)
         if first.result.ok:
             return first
-        pids = kb_policy.pending_precedents(first.result.violations)
-        if not pids or any(v.rule != kb_policy.NOT_ADOPTED_RULE for v in first.result.violations):
-            continue
-        waived = prepare_submission(ledger, candidate, waived_precedents=pids, **context, initial_corrections=(
-            *notes, _note("kb_adoption.unresolved_precedent_ids", "", "、".join(pids), PRECEDENT_WAIVER_NOTE)))
-        if waived.result.ok:
+        waived = waive_pending_precedents(ledger, candidate, first, notes=notes, **context)
+        if waived is not None:
             return waived
     return None
 
@@ -613,10 +666,13 @@ class DefectCloseOut:
 
     @property
     def close_note(self) -> str:
+        if getattr(self, "_salvaged", False):
+            return close_salvage.SALVAGE_NOTE
         return DEFECT_CLOSE_NOTE if self.stripping else ""
 
     def __call__(self):
-        """先去掉没证据的缺陷归因(有的话),再按潜在根因收口;仍不过、只差先例没说清时按「关系尚未核清」收口(v1.7.3 rc5)。"""
+        """先去掉没证据的缺陷归因(有的话),再按潜在根因收口;仍不过、只差先例没说清时按「关系尚未核清」收口(v1.7.3 rc5);
+        都不过时去掉没过核对的部分再核对(v1.7.8 close_salvage),仍不过返回 None。"""
         context = dict(env_profile=self.env_profile, catalog=self.catalog)
         j = self.submission.judgment
         base = self.submission
@@ -626,8 +682,22 @@ class DefectCloseOut:
                                       initial_corrections=(*self.submission.corrections, note), **context)
             if base.result.ok:
                 return base
-        return (potential_fallback(self.ledger, base, **context)
-                or precedent_waiver(self.ledger, base, **context))
+        accepted = (potential_fallback(self.ledger, base, **context)
+                    or precedent_waiver(self.ledger, base, **context))
+        if accepted is not None:
+            return accepted
+        rescued = salvage_submission(self.ledger, base, **context)
+        if rescued is not None:
+            object.__setattr__(self, "_salvaged", True)
+        return rescued
+
+
+def salvage_submission(ledger, submission, *, env_profile=None, catalog=None):
+    """收口最后一道(v1.7.8):去掉没过核对的部分再核对,见 close_salvage。submission 可以是 Submission 或判断本身。"""
+    j = submission.judgment if isinstance(submission, Submission) else submission
+    previous = submission.corrections if isinstance(submission, Submission) else ()
+    return close_salvage.salvage(ledger, j, previous, prepare=prepare_submission, as_potential=_as_potential,
+                                 env_profile=env_profile, catalog=catalog)
 
 
 DROPPED_PARAMETER = ("调参建议的正文里没有可采用的做法：参数名要出现在所挂根因的实测里，写出的取值要能在所引实测"

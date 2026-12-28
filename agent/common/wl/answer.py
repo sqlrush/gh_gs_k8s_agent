@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
+from .remedy import elements_line as remedy_elements
 from .remedy import line as remedy_line
 from .settings import WlSettings
 
@@ -58,26 +59,34 @@ def precheck_text(pre: Dict[str, Any]) -> str:
     return text + (UNCHECKED_TEXT % (source, unchecked) if unchecked else "")
 
 
+# 三种情形的处置句(v1.7.7):「由谁经审批后人工执行什么」+ 该类变更的风险、回退、复验
+# (action_defaults.elements,与 complete 补进处置的同一份措辞),原来只写「先评估……」、没写回退
+HANDOFF_FK = "若证实子表缺少以外键列为前导的可用索引，且关联检查确有扫描开销，由 DBA 经审批后在维护窗口人工执行建索引。"
+HANDOFF_PERSISTENCE = ("若确认目标为非日志表，还需核实是否发生异常恢复并排除作业清空。若确认数据缺失且上游可重放，"
+                       "由业务负责人核对备份、批次与幂等性，经审批后人工执行源头汇总重跑或补数。")
+HANDOFF_USABLE = "若确认相关索引不可用且影响执行计划，由 DBA 经审批后在维护窗口人工执行重建。"
+
+
 def _handoff(p):
-    """没有已核准的具体处置语句时，只说明读数确认后的人工判断和复核。"""
+    """没有已核准的具体处置语句时，只说明读数确认后的人工处置及其风险、回退、复验。"""
+    from ..evidence.action_defaults import elements
     if p.get("remedy") or (p.get("precheck") or {}).get("status") == "failed":
         return ""
     tokens = set(re.findall(r"\b[a-z_]+\b", str(p.get("sql") or "").lower()))
     if {"pg_constraint", "confrelid"} <= tokens and tokens.intersection({"conkey", "contype"}):
-        return ("若证实子表缺少以外键列为前导的可用索引，且关联检查确有扫描开销，"
-                "先评估写入、空间与锁影响。审批通过后由 DBA 在维护窗口人工执行建索引操作，再比较执行计划和同批次耗时。")
+        return HANDOFF_FK + elements("建索引")
     if {"relpersistence", "pg_class"} <= tokens:
-        return ("若确认目标为非日志表，还需核实是否发生异常恢复并排除作业清空。"
-                "若确认数据缺失且上游可重放，由业务负责人核对备份、批次与幂等性，审批后人工执行源头汇总重跑或补数，核对行数和业务合计。")
+        return HANDOFF_PERSISTENCE + elements("补数")
     if {"indisusable", "pg_index"} <= tokens:
-        return ("若确认相关索引不可用且影响执行计划，请 DBA 先评估锁与空间，审批后在维护窗口人工执行重建，"
-                "再核对索引状态和查询耗时。")
+        return HANDOFF_USABLE + elements("重建索引")
     return ""
 
 
 def answer_block(p: Dict[str, Any], settings: WlSettings) -> str:
     title = TITLE % p["proposal_id"]
     fix = ["", remedy_line(p["remedy"])] if p.get("remedy") else []
+    elements = remedy_elements(p["remedy"]) if p.get("remedy") else ""
+    fix += ["", elements] if elements else []       # LINE 后另起一段写风险、回退、复验
     if settings.proposal_display == "ledger":
         return "\n".join(["%s\n\n用途：%s。SQL 与登记语句已记入申请清单，由运维导出后交给 GRMP 团队。" % (
             title, _one(p["purpose"]).rstrip("。"))] + fix) + "\n"

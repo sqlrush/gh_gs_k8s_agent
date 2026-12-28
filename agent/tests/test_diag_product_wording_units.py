@@ -23,6 +23,15 @@ FILES = (
     "skills/gaussdb-config/scripts/config.py", "skills/gaussdb-config/scripts/render.py",
     # 此刻安静不能说明对象、数据、计划、报错类现象正常(assessment.py、summary.py 已在上面)
     "common/triage/quiet_scope.py",
+    # v1.7.8 收口挽救与备选包
+    "common/evidence/close_salvage.py", "common/evidence/deferred.py",
+    # v1.7.8 首诊必查的回包截断与必查之后的提交块、截止收尾固定句
+    "common/triage/must_check_run.py", "common/triage/checked_submission.py", "common/evidence/closing_facts.py",
+    "common/evidence/degraded.py",
+    # v1.7.8 近期变更进首诊摘要、写入停了这类问法先取变更,截止收尾按台账现算;系统目录类必查草稿
+    "common/triage/change_lead.py", "common/triage/closeout.py", "common/triage/must_check.py",
+    # v1.7.8 首诊自带登录的登录段保留连接水位
+    "common/triage/autologin.py",
 )
 TEST_WORDS = re.compile(r"评测|评委|打分|[Mm]ock|剧本|题号|对照题|题回归|白名单作业|\d+ 题|共 \d+ 次|\d+ 次里|trajectory|"
                         r"rubric|\b(?:H-)?(?:WL|MEM|IO|LOCK|CONN)-\d")

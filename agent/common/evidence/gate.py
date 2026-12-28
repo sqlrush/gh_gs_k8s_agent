@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from .. import guc_policy
 from ..kb import catalog as kbcatalog
 from ..kb import supersede as kbsup
+from ..kb import version_facts
 from ..kb import versions as kbversions
 from . import action_policy, defect_claim, grounding, health_disposal, kb_policy, param_rollback, platform_action, wl_proposals
 # 退回提示里的现成确证组合、还差哪一条与台账摘录顺序(v1.7.2 rc7 起在这里,rc9 搬到 proof_combo 并推广),照旧从 gate 导出
@@ -602,6 +603,9 @@ def _check_gate3_actions_and_guc(
                 violations.append(GateViolation(fld, "gate3.action_scope", error))
         violations.extend(GateViolation(f"{fld}.{key}", rule, message)
                           for key, rule, message in action_policy.field_errors(act))
+        # 本环境内核不支持的处置语句(v1.7.7 P5,例如 openGauss 5.0.3 没有 SET LOGGED):退回改写成可执行的做法
+        violations.extend(GateViolation(fld + ".text", "gate3.action_version", message) for message in
+                          version_facts.action_problems("。".join((act.text, act.rollback)), ledger.env_summary))
         if is_high:
             if _NON_ACTION_FACT_RE.match(act.text) and not act.target:
                 violations.append(GateViolation(

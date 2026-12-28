@@ -45,7 +45,7 @@ def test_renderer_labels_database_time():
     local = EvidenceItem.from_dict(dict(db.to_dict(), id="E2", ts="2030-01-02 03:04:05+08:00"))
     lines = renderer._format_evidence_detail(["E1", "E2"], {"E1": db, "E2": local})
     assert "采集时间（数据库时间）=2030-01-02 03:04:05" in lines[0]
-    assert "采集时间=2030-01-02 03:04:05+08:00" in lines[1]
+    assert "采集时间（容器钟，正文不写）=2030-01-02 03:04:05+08:00" in lines[1]
 
 
 def test_file_stamp_uses_the_same_clock_as_the_observed_time():

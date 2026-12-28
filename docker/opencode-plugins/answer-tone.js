@@ -21,18 +21,23 @@
 //      HTML 注释、网址,以及用户原话里出现过的同名编号(E12、R4 那可能是对象名)。
 // 清理前后的数字集合(编号本身与掩掉的地址段除外)必须一致,不一致就只交付掩过地址的原文:宁可不清理,不能改事实。
 // 逐字去掉的原话里的数字(「最多 3 个」「P0/P1」)与「阈值 0（存在即命中）」的门槛 0 不是事实,核对以去掉之后的为准。
-// 只清理交给用户的正文:子代理会话、上下文压缩摘要一律不动;巡检会话(写作要求是正文带编号)只掩地址。
-// 清理之后:回答给了处置(处置方向 / 处置建议 / 止血 / 根治小标题)却没交代人工执行的,在那一节末尾补一句(ensureManual,v1.7.2 rc9)。
+// 只清理交给用户的正文:子代理会话、上下文压缩摘要一律不动。
+// 巡检会话(v1.7.8 起)做保守版清理(cleanInspectAnswer):巡检写作要求正文带编号,「（E12）」「[E12]」这类引用照留,
+//   台账编号一步只把证据门退回原话里以编号作主语的写法(「E49 的对象是实例」「条件引用了另一个对象的记录（…）」)
+//   改成给用户的说法;其余各步照跑,另加巡检收尾的几处内部说法(「采证已收口」「按潜在根因收口」「已用完修正机会」);
+//   不补人工执行那句(巡检正文的结构由巡检写作要求定)。inspect-turn.js 换上的正文(补注释、兜底正文)也走这一个函数。
+// 诊断正文清理之后:回答给了处置(处置方向 / 处置建议 / 止血 / 根治小标题)却没交代人工执行的,在那一节末尾补一句
+// (ensureManual,v1.7.2 rc9)。
 //
 // 不依赖 npm 包;本文件不是入口插件(由 tool-scope.js 引入),导出的不是插件函数。
 
-import { addressesIn, isLoginCommand, loginAddresses, maskAddresses } from "./answer-address.js"
+import { addressesIn, loginAddresses, maskAddresses, mayLogIn } from "./answer-address.js"
 import { bareCode, codeRules, DIMENSION_RULES, RULE_RE, THRESHOLD_RULES } from "./answer-codes.js"
 import { scrubNotes } from "./answer-notes.js"
 
 const MAX_CHARS = 200_000
-const SKIP_AGENTS = new Set(["inspector", "gsdb-worker", "compaction"])
-const ADDRESS_ONLY_AGENT = "inspector"
+const SKIP_AGENTS = new Set(["gsdb-worker", "compaction"])
+const INSPECT_AGENT = "inspector"
 
 // ---------------------------------------------------------------- 台账编号
 
@@ -102,9 +107,19 @@ function bareId(match, before, _ids, after, offset, whole) {
   return (ascii[0] && ascii[1]) || ((ascii[0] || ascii[1]) && before && after) ? " " : ""
 }
 
+// 巡检正文(v1.7.8):写作要求是正文带编号,括注与方括号里的编号照留;只改证据门退回原话里以编号作主语的写法
+// (agent/common/evidence/grounding.py 的跨对象退回,经潜在根因的「还差」进正文)
+const INSPECT_ID_RULES = [
+  [new RegExp(String.raw`条件引用了另一个对象的记录[ \t]*[（(][ \t]*(${ID})[ \t]*的对象是[ \t]*([^（）()\n]{1,60})[）)]`, "gu"),
+    (_m, _id, what) => "与该对象直接对应的读数（现有读数的对象是" + what + "）"],
+  [/条件引用了另一个对象的记录/gu, () => "与该对象直接对应的读数"],
+  [new RegExp(String.raw`([ \t]*)(${ID})[ \t]*的对象是`, "gu"),
+    (_m, space, _id, offset, whole) => (space && ASCII_WORD.test(whole[offset - 1] || "") ? " " : "") + "该读数的对象是"],
+]
+
 // keep:用户原话里出现过的编号,不当台账编号处理
-function idRules(keep) {
-  return ID_RULES.map(([re, fn]) => [re, (...args) => {
+function idRules(keep, rules = ID_RULES) {
+  return rules.map(([re, fn]) => [re, (...args) => {
     const ids = String(args[0]).match(ID_RE) || []
     return ids.some(id => keep.has(id)) ? args[0] : fn(...args)
   }])
@@ -293,6 +308,7 @@ const NOTE_RULES = [
   [/（紧跟止血写成「若……，再由……」；/gu, () => "（"],
   [new RegExp(String.raw`${FREE}要说成已确认还差的实测（用自己的话讲）：`, "gu"), () => "要确认还差这些实测："],
   [/（提交者转述，/gu, () => "（"],
+  [/[ \t]*（提交者转述）/gu, () => ""],              // v1.7.8 起小标题不再带「没有逐条核对」
   // 写作要求「第一句话交代实例和环境」被说给了用户:「先交代核对的是哪个实例和环境：本次核对的是……」只留后面的环境句
   [new RegExp(String.raw`${FREE}先交代(?:一下)?(?:本次)?核对的是?哪个实例(?:和|与|及)环境[：:][ \t]*`, "gu"), () => ""],
   [/[ \t]*（提交者）/gu, () => ""],
@@ -360,6 +376,22 @@ const WORD_RULES = [
   [/条件后备(?:候选)?/gu, () => "备选做法"],
 ]
 
+// 巡检收尾的内部说法(v1.7.8;诊断脚本的收口回包与降级原因,巡检正文照抄进来):先于 WORD_RULES 跑,
+// 「已用完证据门修正机会」整段换掉,不剩「证据核对修正机会」。数字一个不删(「最多 3 个」照留)。
+// 只认这几种搭配:「在应用侧收口」「收口对应事务」「补采证据」是正常说法,不动
+const INSPECT_WORD_RULES = [
+  [/[ \t]*[（(][ \t]*已?用完(?:了)?(?:证据门)?(?:的)?修正机会[ \t]*[）)]/gu, () => ""],
+  [/(?:已?用完(?:了)?(?:证据门)?(?:的)?修正机会|(?:证据门)?(?:的)?修正机会(?:已经?|都已)?用完(?:了)?)/gu, () => "核对次数已用完"],
+  [/(?:证据门)?(?:的)?修正机会/gu, () => "核对机会"],
+  [/采证已收口/gu, () => "取证已结束"],
+  [/(按|作为)潜在根因((?:[ \t]*[（(][^（）()\n]{0,16}[）)])?)[ \t]*收口/gu,
+    (_m, verb, note) => verb + "可能的原因" + note + "给出方向"],
+  [/截止线收口/gu, () => "截止线停止取证"],
+  [/收口(?=时)/gu, () => "收尾"],
+  [/收口(?=统计|回执)/gu, () => ""],
+  [/(?<!补)采证(?!据)/gu, () => "取证"],
+]
+
 // 夹在中文之间的英文名词(词表里的才换)
 const CJK = String.raw`[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]`
 const ENGLISH_RULES = [
@@ -411,13 +443,38 @@ function replaceSpans(text, spans, fn) {
   return out + text.slice(pos)
 }
 
+// 行内代码里只有一个数字或一个对象名(v1.7.7 P6):给用户的正文里不包反引号(例如「`82` 个」写成「82 个」)。
+// 数字可带正负号、千分位、小数与一个单位;对象名是标识符,可带模式名 / 库名前缀(最多三段),得有小写字母。文件名、
+// 编号(E12、R4)、全大写的常量名与关键字(检查码、SQL 关键字)、带空格 / 符号 / 括号的写法(命令、SQL、参数赋值、
+// 函数调用、地址、版本号)照留反引号
+const PLAIN_NUMBER = /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[ \t]?(?:%|[KMGTP]i?B|[KMGTP]|B|ms|s|min|h|毫秒|秒|分钟|小时|天|行|个|条|次|页|万|亿))?$/u
+const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*){0,2}$/u
+const FILE_NAME = /\.(?:py|sh|js|mjs|ts|sql|ya?ml|json|md|log|txt|csv|conf|cfg|ini|xml|html?)$/iu
+const HAS_LOWER = /[a-z]/u
+export function plainValue(span) {
+  const inner = /^`([^`\n]+)`$/u.exec(span)?.[1]
+  if (inner === undefined) return ""
+  if (PLAIN_NUMBER.test(inner)) return inner
+  return PLAIN_NAME.test(inner) && HAS_LOWER.test(inner) && !FILE_NAME.test(inner) ? inner : ""
+}
+
 function mask(text, protect = PROTECT) {
   const saved = []
   const keep = piece => slot(saved.push(piece) - 1)
+  let unwrapped = false
+  // 只有一个数字 / 对象名的:去掉反引号,里面的字照旧保护起来,后面的口吻清理不动它
+  const inline = piece => {
+    const code = bareCode(piece)
+    if (code) return code
+    const value = plainValue(piece)
+    if (!value) return keep(piece)
+    unwrapped = true
+    return keep(value)
+  }
   let out = replaceSpans(text, blockSpans(text), keep)
   // 行内代码里只放了一个词表检查码的(`VACUUM_XMIN_BLOCKED`)去掉反引号,和正文里的一样换成规则名
-  for (const re of protect) out = out.replace(re, piece => (re === INLINE_CODE && bareCode(piece)) || keep(piece))
-  return { text: out, saved }
+  for (const re of protect) out = out.replace(re, piece => re === INLINE_CODE ? inline(piece) : keep(piece))
+  return { text: out, saved, unwrapped }
 }
 
 function unmask(text, saved) {
@@ -471,6 +528,21 @@ function applyRules(text, rules) {
   return rules.reduce((out, [re, fn]) => out.replace(re, fn), text)
 }
 
+// 劝阻句(v1.7.8):连接上限的劝阻写成假设句或光杆动词开头(「如果此时调大 max_connections，它不会消除……」
+// 「调大连接上限不仅无法消除……」),先讲动作、后讲否定,读的人容易看成建议。按写作要求(renderer.py WORDING_RULE)
+// 改成开头就否定、理由另起一句用「它」指代。只认连接上限这一类、后文紧跟否定理由的;正面说法(「就能放进更多会话」
+// 「它不会再拒连」)、别的参数、已经写了「不要」的都不动
+const CONN_KNOB = String.raw`(?:max_connections|最大连接数|连接数上限|连接上限)`
+const RAISE_KNOB = String.raw`(?:调大|加大|放大|增大|提高|扩大|上调|调高)\s*[^，,。；;！？\n]{0,12}?${CONN_KNOB}[^，,。；;！？\n]{0,8}?`
+const DOWNSIDE = String.raw`(?:也|并|都)?(?:不仅(?:无法|不能|不会)|并不能|不能|无法|不会(?!再)|解决不了|消除不了|只会|反而|没有?用|无济于事|于事无补|治标不治本)`
+const RASH = "(?:贸然|盲目|直接|单纯|一味)?"
+const DISSUADE_RULES = [
+  [new RegExp(String.raw`(?:如果|若|假如|要是|倘若)(?:此时|现在|这时|当前)?${RASH}(${RAISE_KNOB})[ \t]*[，,][ \t]*(?=((?:它|这样做|这)?)${DOWNSIDE})`, "gu"),
+    (_m, act, pronoun) => "不要" + act.replace(/\s+$/u, "") + "。" + (pronoun ? "" : "它")],
+  [new RegExp(String.raw`(^|[。！？；;\n]|\*\*)([ \t]*)${RASH}(${RAISE_KNOB})[ \t]*(?=${DOWNSIDE})`, "gmu"),
+    (_m, lead, space, act) => lead + space + "不要" + act.replace(/\s+$/u, "") + "。它"],
+]
+
 // 环境说明句(env_profile 的「本次核对的是……（……）。」,或模型改了开头的「这次核对的是」):去掉空白后一字不差的
 // 只留第一句,措辞有一点不同的(多了实例名、时刻、后半句)都不动。整行只有这一句时连同换行去掉,不多留空行
 const ENV_SENTENCE = /(?<=^|[。！？!?：:]|\*\*)[ \t]*(?:本次|这次)核对的是[^。！？!?\n]{1,200}。[ \t]*/gmu
@@ -512,12 +584,13 @@ function dropRepeatedEnvironment(text) {
  * 「阈值 0（存在即命中）」;其余口吻清理改动了数字集合时只交付掩过地址的文本、reverted 为真。数字集合以这两步之后的为准:
  * 原话里的数字(「最多 3 个」「P0/P1」)与检查门槛的 0 不是事实。
  * keep:不当编号处理的 E / R 编号集合(取自用户原话);keepAddresses:不掩的地址(用户原话里的、本会话登录过的实例)。
+ * inspect:巡检正文的保守版(见 cleanInspectAnswer)。
  */
-export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set() } = {}) {
+export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set(), inspect = false } = {}) {
   if (typeof text !== "string" || !text || text.length > MAX_CHARS) return { text, changed: [] }
   const base = maskPrivateAddresses(text, keepAddresses)
   const done = base === text ? [] : ["内网地址"]
-  const { text: masked, saved } = mask(base)
+  const { text: masked, saved, unwrapped } = mask(base)
   const expand = s => unmask(s, saved)
   // 只处理普通正文中的成对颜色标签。代码、申请原文与链接已经由 mask 保护。
   const plain = masked.replace(/<font\s+color\s*=\s*(?:"(?:#[a-f0-9]{3,8}|[a-z]+)"|'(?:#[a-f0-9]{3,8}|[a-z]+)'|#[a-f0-9]{3,8}|[a-z]+)\s*>([^<>]*)<\/font>/giu, "$1")
@@ -526,15 +599,17 @@ export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set() 
   const steps = [
     ["写给写作者的话", s => applyRules(s, NOTE_RULES)],
     ["台账字段", s => applyRules(ledgerDetails(s, expand), LABEL_RULES)],
-    ["台账编号", s => applyRules(s, idRules(keep))],
+    ["台账编号", s => applyRules(s, idRules(keep, inspect ? INSPECT_ID_RULES : ID_RULES))],
     ["规则编号与检查码", s => applyRules(s, codeRules(keep))],
-    ["内部流程词", s => applyRules(s, WORD_RULES)],
+    ["内部流程词", s => applyRules(inspect ? applyRules(s, INSPECT_WORD_RULES) : s, WORD_RULES)],
     ["英文残留", s => applyRules(s, [...DIMENSION_RULES, ...ENGLISH_RULES])],
+    ["劝阻句", s => applyRules(s, DISSUADE_RULES)],
     ["重复的环境句", dropRepeatedEnvironment],
     ["首尾标签", dropEdgeTags],
   ]
   let out = scrubbed
-  const changed = [...(plain === masked ? [] : ["颜色标签"]), ...(notes === plain ? [] : ["写给写作者的话"]), ...(scrubbed === notes ? [] : ["规则编号与检查码"])]
+  const changed = [...(unwrapped ? ["行内代码"] : []), ...(plain === masked ? [] : ["颜色标签"]),
+    ...(notes === plain ? [] : ["写给写作者的话"]), ...(scrubbed === notes ? [] : ["规则编号与检查码"])]
   for (const [name, step] of steps) {
     const next = step(out)
     if (next !== out && !changed.includes(name)) changed.push(name)
@@ -544,6 +619,15 @@ export function cleanAnswer(text, { keep = new Set(), keepAddresses = new Set() 
   const cleaned = unmask(out, saved)
   if (!sameSet(factNumbers(expand(scrubbed)), factNumbers(cleaned))) return { text: base, changed: done, reverted: true }
   return { text: cleaned, changed: [...done, ...changed] }
+}
+
+/**
+ * 巡检正文的保守版清理(v1.7.8):括注与方括号里的台账编号照留(巡检写作要求正文带编号),以编号作主语的退回原话
+ * 改成给用户的说法,另加巡检收尾的几处内部说法;其余与 cleanAnswer 相同(数字集合对不上时只交付掩过地址的文本)。
+ * 不补人工执行那句。出口(AnswerTone.text)与 inspect-turn.js 换上的正文都用它,落盘的 report.md 与回答是同一份。
+ */
+export function cleanInspectAnswer(text, { keep = new Set(), keepAddresses = new Set() } = {}) {
+  return cleanAnswer(text, { keep, keepAddresses, inspect: true })
 }
 
 // ---------------------------------------------------------------- 处置要人工执行(v1.7.2 rc9)
@@ -609,9 +693,9 @@ export class AnswerTone {
     remember(this.known, sessionID, new Set([...this.addresses(sessionID), ...found]))
   }
 
-  // 工具调用开始:只记 gaussdb-login 的命令
+  // 工具调用开始:只记 gaussdb-login 与自带登录的首诊命令
   toolStarted({ tool, callID }, args) {
-    if ((tool === "bash" || tool === "shell") && callID && isLoginCommand(args?.command)) {
+    if ((tool === "bash" || tool === "shell") && callID && mayLogIn(args?.command)) {
       remember(this.logins, callID, String(args.command))
     }
   }
@@ -668,16 +752,14 @@ export class AnswerTone {
     try {
       if (typeof text !== "string" || this.notForUser(input || {}, text)) return text
       const session = this.sessions.get(input?.sessionID)
-      // 巡检会话照样交给用户,红线的地址掩码照做;口吻清理不做(它的写作要求是正文带编号)
-      if (session?.agent === ADDRESS_ONLY_AGENT) {
-        const masked = maskPrivateAddresses(text, this.addresses(input.sessionID))
-        if (masked !== text) this.log("gsdb-answer-tone 已清理：内网地址")
-        return masked
-      }
+      // 巡检会话照样交给用户:地址照掩,口吻做保守版清理(正文里的引用编号照留),不补人工执行那句
+      const inspect = session?.agent === INSPECT_AGENT
       if (SKIP_AGENTS.has(session?.agent)) return text
-      const result = cleanAnswer(text, { keep: session?.keep, keepAddresses: this.addresses(input?.sessionID) })
+      const clean = inspect ? cleanInspectAnswer : cleanAnswer
+      const result = clean(text, { keep: session?.keep, keepAddresses: this.addresses(input?.sessionID) })
       if (result.reverted) this.log("gsdb-answer-tone 清理后数字对不上，只掩地址、其余原样交付")
       else if (result.changed.length) this.log("gsdb-answer-tone 已清理：" + result.changed.join("、"))
+      if (inspect) return result.text
       const out = ensureManual(result.text)
       if (out !== result.text) this.log("gsdb-answer-tone 处置一节补了人工执行的说明")
       return out

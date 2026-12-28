@@ -1,0 +1,537 @@
+{
+ "ledger_id": "20261225-163344-d14cc8567626",
+ "instance_key": "10.0.0.9__postgres",
+ "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798187623.004,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:44"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:42"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 20.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 1167228108 在榜内累计耗时 20.0 ms，执行 1 次，平均 16.8 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "1167228108"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:33:44"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 15 项 ｜ 统计/回收更新 7 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+   "objects": [
+    "acct.t_order",
+    "acct.t_invoice",
+    "acct.t_address",
+    "acct.t_customer",
+    "acct.t_payment",
+    "acct.t_order_item",
+    "acct.t_order_item_pkey",
+    "acct.ix_addr_cust",
+    "acct.t_address_pkey",
+    "acct.t_invoice_pkey"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:44"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 16:32:14",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 16:32:14",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:32:14"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "取数概况",
+   "value": 14,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），白名单条目 #8021 ext.pg_constraint_54bb20：来源 本行白名单条目；参数 dbName=postgres，limit=200；原始 14 行；结果 14 行；执行库 business；说明：这个会话没有核实过切库，业务库条目按 postgres 执行",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "外键列序对照",
+   "value": "t_order.fk_ord_c01 (cust_id) 引用 acct.t_customer，ix_ord_cust_time 前导匹配，可用性未核实（按同名表比较，子表模式待核实）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021列序核对：t_order.fk_ord_c01 (cust_id) 引用 acct.t_customer，ix_ord_cust_time 前导匹配，可用性未核实（按同名表比较，子表模式待核实）",
+   "objects": [
+    "t_order",
+    "fk_ord_c01"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "外键列序对照",
+   "value": "t_payment.fk_pay_c02 (cust_id) 引用 acct.t_customer，ix_pay_date_cust 非前导或列序不全，首列 pay_date，cust_id 在第 2 列，本批未确认前导覆盖，可用性未核实（按同名表比较，子表模式待核实）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021列序核对：t_payment.fk_pay_c02 (cust_id) 引用 acct.t_customer，ix_pay_date_cust 非前导或列序不全，首列 pay_date，cust_id 在第 2 列，本批未确认前导覆盖，可用性未核实（按同名表比较，子表模式待核实）",
+   "objects": [
+    "t_payment",
+    "fk_pay_c02"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "外键列序对照",
+   "value": "t_invoice.fk_inv_c03 (cust_id) 引用 acct.t_customer，本批未见匹配，不能断定无索引（按同名表比较，子表模式待核实）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021列序核对：t_invoice.fk_inv_c03 (cust_id) 引用 acct.t_customer，本批未见匹配，不能断定无索引（按同名表比较，子表模式待核实）",
+   "objects": [
+    "t_invoice",
+    "fk_inv_c03"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "外键列序对照",
+   "value": "t_address.fk_addr_c04 (cust_id) 引用 acct.t_customer，ix_addr_cust 前导匹配，可用性未核实（按同名表比较，子表模式待核实）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021列序核对：t_address.fk_addr_c04 (cust_id) 引用 acct.t_customer，ix_addr_cust 前导匹配，可用性未核实（按同名表比较，子表模式待核实）",
+   "objects": [
+    "t_address",
+    "fk_addr_c04"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "外键列序对照",
+   "value": "t_order_item.fk_item_o01 (order_id) 引用 acct.t_order，本批未见匹配，不能断定无索引（按同名表比较，子表模式待核实）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021列序核对：t_order_item.fk_item_o01 (order_id) 引用 acct.t_order，本批未见匹配，不能断定无索引（按同名表比较，子表模式待核实）",
+   "objects": [
+    "t_order_item",
+    "fk_item_o01"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "行",
+   "value": "obj_type=fk，object_name=fk_ord_c01，table_name=t_order，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021：obj_type=fk，object_name=fk_ord_c01，table_name=t_order，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "objects": [
+    "obj_type=fk，object_name=fk_ord_c01，table_name=t_order",
+    "fk_ord_c01"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "行",
+   "value": "obj_type=fk，object_name=fk_pay_c02，table_name=t_payment，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021：obj_type=fk，object_name=fk_pay_c02，table_name=t_payment，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "objects": [
+    "obj_type=fk，object_name=fk_pay_c02，table_name=t_payment",
+    "fk_pay_c02"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E14",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "行",
+   "value": "obj_type=fk，object_name=fk_inv_c03，table_name=t_invoice，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021：obj_type=fk，object_name=fk_inv_c03，table_name=t_invoice，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "objects": [
+    "obj_type=fk，object_name=fk_inv_c03，table_name=t_invoice",
+    "fk_inv_c03"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E15",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "行",
+   "value": "obj_type=fk，object_name=fk_addr_c04，table_name=t_address，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021：obj_type=fk，object_name=fk_addr_c04，table_name=t_address，definition=FOREIGN KEY (cust_id) REFERENCES acct.t_…",
+   "objects": [
+    "obj_type=fk，object_name=fk_addr_c04，table_name=t_address",
+    "fk_addr_c04"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:46"
+  },
+  {
+   "id": "E16",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+   "metric": "行",
+   "value": "obj_type=fk，object_name=fk_item_o01，table_name=t_order_item，definition=FOREIGN KEY (order_id) REFERENCES acct.t…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:33:46），条目 #8021：obj_type=fk，object_name=fk_item_o01，table_name=t_order_item，definition=FOREIGN KEY (order_id) REFERENCES acct.t…",
+   "objects": [
+    "obj_type=fk，object_name=fk_item_o01，table_name=t_order_item",
+    "fk_item_o01"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:33:46"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "Can't fit xid into page",
+     "oldest xmin is far in the past",
+     "pg_get_replication_slots",
+     "pg_drop_replication_slot",
+     "catalog_xmin",
+     "OldestXmin",
+     "pg_attribute",
+     "VACUUM FREEZE",
+     "txid_current",
+     "datfrozenxid64"
+    ],
+    "signals": [
+     "业务存储过程报 Can't fit xid into page. relation \"pg_attribute\", now xid is …, base is …",
+     "对报错的系统表执行 VACUUM FREEZE 报 oldest xmin is far in the past,oldestXmin 长时间不变",
+     "pg_get_replication_slots() 中有 active 长期为 f 的逻辑复制槽,其 catalog_xmin 与报错里的 oldestXmin 相同",
+     "当前事务号与 oldestXmin 相差 40 亿以上(本例约 43.8 亿)",
+     "集群整体状态正常,只有部分业务操作报错;实例是由备份恢复出来的"
+    ],
+    "anti_patterns": [
+     "不能只凭复制槽 inactive 就认定它已废弃并删除"
+    ],
+    "action_conditions": [
+     "删除复制槽前确认它属于原实例、在新实例上没有在用的订阅、数据同步、归档或备份依赖",
+     "确认后再由维护人员处置残留槽"
+    ],
+    "id": "S3-20250128-APP-恢复遗留的逻辑复制槽阻碍事务号回收",
+    "title": "恢复遗留的逻辑复制槽阻碍事务号回收",
+    "score": 1.608,
+    "conclusion": "已确认",
+    "action": "**解决方案**:清理残留的逻辑复制槽;未记录处置后的复验。\n\n- 运维:在备份恢复出的实例上执行 `select * from pg_get_replication_slots();`,除 gs_roach_inc、gs_roach_full、dn_xxx 等槽(归档槽为一段字符串)以外的即为多余逻辑复制槽(多以 drs 开头);确认它属于原实例、没有在用的订阅、归档或备份依赖后,由维护人员用 `select pg_drop_replication_slot('<slot_name>');` 删除。\n\n**补充建议**\n\n1. 删除后对报错的系统表执行 `VACUUM FREEZE pg_attribute`,确认不再报 oldest xmin is far in the past,再重跑报错的业务存储过程。（整理补充，非现场原文）\n2. 运维侧:把「备份恢复后检查并清理残留复制槽」加入恢复后的标准检查;日常监控复制槽 active 状态与 catalog_xmin 的推进、当前事务号与 datfrozenxid64 的差距,以及长事务和备机延迟。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某联机业务系统,实例由备份恢复而来,GaussDB 内核 503.1.0.SPC2000;发生日期取事件记录首页的 2025-01-28(文档标题日期为 2 月 28 日,待核实)。\n\n- 业务存储过程报错:`Can't fit xid into page. relation \"pg_attribute\", now xid is 8527405837, base is 4211960793, min is 3, max is 4075346055`。\n- 集群整体正常,只是业务执行存在报错。\n\n影响:调用该存储过程的业务报错;集群其余功能正常。",
+     "处置": "**解决方案**:清理残留的逻辑复制槽;未记录处置后的复验。\n\n- 运维:在备份恢复出的实例上执行 `select * from pg_get_replication_slots();`,除 gs_roach_inc、gs_roach_full、dn_xxx 等槽(归档槽为一段字符串)以外的即为多余逻辑复制槽(多以 drs 开头);确认它属于原实例、没有在用的订阅、归档或备份依赖后,由维护人员用 `select pg_drop_replication_slot('<slot_name>');` 删除。\n\n**补充建议**\n\n1. 删除后对报错的系统表执行 `VACUUM FREEZE pg_attribute`,确认不再报 oldest xmin is far in the past,再重跑报错的业务存储过程。（整理补充，非现场原文）\n2. 运维侧:把「备份恢复后检查并清理残留复制槽」加入恢复后的标准检查;日常监控复制槽 active 状态与 catalog_xmin 的推进、当前事务号与 datfrozenxid64 的差距,以及长事务和备机延迟。（整理补充，非现场原文）",
+     "最终验证": "已有记录:定位到残留槽并给出清理方案;未记录处置后的复验。\n\n建议复验:\n\n- 删除残留槽后,VACUUM FREEZE 报出的 oldestXmin(或系统视图中的最老事务边界)明显前移;\n- 对 pg_attribute 的 VACUUM FREEZE 成功完成;\n- 原报错的业务存储过程能正常执行;\n- 若槽原本有下游(订阅或同步链路),核实下游复制的连续性。"
+    },
+    "distinguishing_evidence": "关键读数是:VACUUM FREEZE 报出的 oldestXmin 与某个 inactive 逻辑复制槽的 catalog_xmin 逐位相同,且实例由备份恢复而来。\n\n- **与长事务阻碍回收区分**:长事务在 pg_stat_activity 中能看到 xact_start 很早的会话,结束该事务后 oldestXmin 即前移;本案没有对应的会话,oldestXmin 等于一个 inact",
+    "historical_observation": "某联机业务系统,实例由备份恢复而来,GaussDB 内核 503.1.0.SPC2000;发生日期取事件记录首页的 2025-01-28(文档标题日期为 2 月 28 日,待核实)。\n\n- 业务存储过程报错:`Can't fit xid into page. relation \"pg_attribute\", now xid is 8527405837, base is 4211960793, mi",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "DBE_LOB.LOB_WRITE_APPEND",
+     "PKG_UTIL.LOB_WRITEAPPEND_HUGE",
+     "PKG_UTIL",
+     "behavior_compat_options",
+     "proc_outparam_override",
+     "gs_get_history_memory_detail",
+     "gs_asp",
+     "JobWorker"
+    ],
+    "signals": [
+     "定时作业运行期间动态内存 5 分钟内冲到 800 GB 以上并触发主备切换",
+     "DN 日志在问题时间点出现大量内存不足告警",
+     "gs_get_history_memory_detail 显示绝大部分占用集中在存储过程执行内存",
+     "占内存的会话在 gs_asp 中 application_name 为 JobWorker(数据库定时任务)",
+     "作业追加的 LOB 已超过约 500 MB 且 behavior_compat_options 含 proc_outparam_override",
+     "过程报错后失败计数不断增加而作业不退出"
+    ],
+    "anti_patterns": [
+     "在 EXCEPTION WHEN OTHERS 里只累加失败计数、不退出循环",
+     "PKG_UTIL 已有对应接口时仍用 DBE_LOB 处理大对象",
+     "把约 500 MB 当成所有 LOB 的统一上限"
+    ],
+    "action_conditions": [
+     "用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 处理超过 1 GB 的 LOB 仅限 astore 表",
+     "ustore 表的 BLOB/CLOB 目前不能超过 1 GB"
+    ],
+    "id": "S3-20250701-APP-大对象追加异常被忽略导致动态内存迅速耗尽",
+    "title": "大对象追加异常被忽略导致动态内存迅速耗尽",
+    "score": 1.56,
+    "conclusion": "已确认",
+    "action": "**现场处置**:节点因动态内存耗尽自动主备切换,未记录其他应急动作。\n\n**建议**(按应急 → 应用侧 → 运维;标注的条目为整理补充):\n\n1. 应急:同类作业再次出现内存快速上涨时,先由应用暂停该定时作业,防止循环继续堆积内存。（整理补充，非现场原文）\n2. 应用侧,关键改法:不再把 LOB 读进 PL/SQL 变量追加后整列回写,改为在 SQL 中直接调用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 追加,不受 PL/SQL 变量限制,可处理超过 1 GB 的 LOB(仅 astore;ustore 的 BLOB/CLOB 目前不能超过 1 GB)。\n\n   ```sql\n   -- 修改前\n   DBE_LOB.LOB_WRITE_APPEND(v_filecontent, v_str_length, v_buffer);\n   UPDATE <作业文件表> SET <文件内容列> = v_filecontent WHERE <文件编号列> = <本次文件编号>;\n   -- 修改后\n   UPDATE <作业文件表>\n      SET <文件内容列> = PKG_UTIL.LOB_WRITEAPPEND_HUGE(<文件内容列>, v_str_length, v_buffer)\n    WHERE <文件编号列> = <本次文件编号>;\n   ```\n\n3. 应用侧:PKG_UTIL 中已有对应接口的,不再使用 DBE_LOB,PKG_UTIL 效率更高。\n4. 应用侧:异常处理遇到错误应退出循环并上报,不要在 `WHEN OTHERS` 里只累加失败计数后继续循环。（整理补充，非现场原文）\n5. 运维:确认实例 behavior_compat_options 是否含 proc_outparam_override,梳理用 DBE_LOB 在 ",
+    "sections": {
+     "现场": "现场背景:某应用系统的数据库定时作业(异步作业调度存储过程,逐段生成 CSV 文件内容,追加写入作业文件表的大对象字段),主备部署,发生版本待核实;问题作业会话 2025-07-01 20:25:04 开始执行,发生日期待核实。\n\n现象与影响:\n\n- 作业调度的存储过程运行期间,动态内存在 5 分钟内迅速冲到 800 GB 以上,突破最大可用动态内存,节点发生主备切换。\n- 问题时间点 DN 日志中有大量内存不足告警。\n- 用 gs_get_history_memory_detail 取冲高时段的内存明细,绝大部分占用集中在存储过程执行内存(线程级)上。\n- gs_asp 中该会话 application_name 为 JobWorker,即数据库定时任务;语句 20:25:04 开始,20:42:31 的采样仍在执行。",
+     "处置": "**现场处置**:节点因动态内存耗尽自动主备切换,未记录其他应急动作。\n\n**建议**(按应急 → 应用侧 → 运维;标注的条目为整理补充):\n\n1. 应急:同类作业再次出现内存快速上涨时,先由应用暂停该定时作业,防止循环继续堆积内存。（整理补充，非现场原文）\n2. 应用侧,关键改法:不再把 LOB 读进 PL/SQL 变量追加后整列回写,改为在 SQL 中直接调用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 追加,不受 PL/SQL 变量限制,可处理超过 1 GB 的 LOB(仅 astore;ustore 的 BLOB/CLOB 目前不能超过 1 GB)。\n\n   ```sql\n   -- 修改前\n   DBE_LOB.LOB_WRITE_APPEND(v_filecontent, v_str_length, v_buffer);\n   UPDATE <作业文件表> SET <文件内容列> = v_filecontent WHERE <文件编号列> = <本次文件编号>;\n   -- 修改后\n   UPDATE <作业文件表>\n      SET <文件内容列> = PKG_UTIL.LOB_WRITEAPPEND_HUGE(<文件内容列>, v_str_length, v_buffer)\n    WHERE <文件编号列> = <本次文件编号>;\n   ```\n\n3. 应用侧:PKG_UTIL 中已有对应接口的,不再使用 DBE_LOB,PKG_UTIL 效率更高。\n4. 应用侧:异常处理遇到错误应退出循环并上报,不要在 `WHEN OTHERS` 里只累加失败计数后继续循环。（整理补充，非现场原文）\n5. 运维:确认实例 behavior_compat_options 是否含 proc_outparam_override,梳理用 DBE_LOB 在 ",
+     "最终验证": "改造后的复验结果未见记录。\n\n**建议复验**:分档验证文件大小和边界值(500 MB、1 GB 前后),检查遇错能否及时退出、内存是否释放,并核对生成文件的内容与长度。"
+    },
+    "distinguishing_evidence": "单个定时作业会话几分钟内把动态内存推到 800 GB 以上,占用在存储过程执行内存,过程吞掉 LOB 追加报错后继续循环。忽略异常的是过程代码里的 `WHEN OTHERS` 分支,JobWorker 只是定时任务会话的线程名(application_name),本身不是原因。\n\n- 与 S3-20240616-APP-会话重复缓存与频繁清表使低峰负载超预算 区分:那里内存分散在大量联机会话上(单",
+    "historical_observation": "现场背景:某应用系统的数据库定时作业(异步作业调度存储过程,逐段生成 CSV 文件内容,追加写入作业文件表的大对象字段),主备部署,发生版本待核实;问题作业会话 2025-07-01 20:25:04 开始执行,发生日期待核实。\n\n现象与影响:\n\n- 作业调度的存储过程运行期间,动态内存在 5 分钟内迅速冲到 800 GB 以上,突破最大可用动态内存,节点发生主备切换。\n- 问题时间点 DN 日志",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "pg_toast",
+     "autovacuum",
+     "VACUUM FREEZE",
+     "ANALYZE",
+     "pg_stat_all_tables",
+     "pg_stat_user_tables",
+     "last_autovacuum",
+     "pg_stat_activity",
+     "pg_total_relation_size",
+     "pg_relation_size",
+     "VACUUM FULL"
+    ],
+    "signals": [
+     "某表数据量很少(n_live_tup 只有数百),磁盘占用却达 TB 级,空间几乎都在它的 pg_toast 附属表上",
+     "pg_stat_all_tables 中该 TOAST 表 last_autovacuum 停在两个多月前,主表 last_autovacuum 正常推进",
+     "pg_stat_activity 中 autovacuum 会话长时间在跑 \"VACUUM pg_toast.pg_toast_<oid> (freeze old tuple for recycle clog)\"",
+     "数据库日志中该 TOAST 表的 autovacuum 带 aggressively 字样,每天约 06:00、22:00 被取消,当月几乎每天至少两次",
+     "日志中搜不到该 TOAST 表 autovacuum 结束时打印的 found 统计行"
+    ],
+    "anti_patterns": [
+     "定时统计任务不对所有库的所有表(含 pg_toast 表和无权限的系统表)全量下发 ANALYZE"
+    ],
+    "action_conditions": [
+     "高权限用户手动 VACUUM 该 TOAST 表期间会阻塞表级 DDL",
+     "主表 VACUUM FULL 需取 8 级锁,须业务侧确认是否有时间窗"
+    ],
+    "id": "S3-20250808-APP-定时统计任务反复中断TOAST表冻结清理",
+    "title": "定时统计任务反复中断 TOAST 表冻结清理",
+    "score": 1.17,
+    "conclusion": "已确认",
+    "action": "**现场处置**:现场采用了下列哪一项、何时执行,未见记录;8 月 11 日的读数仍是处置前状态。\n\n**建议**(按顺序):\n\n1. 应用侧:停止每天 06:00 和 22:00 对该 TOAST 表下发的 ANALYZE(该定时任务每天两次对所有库的所有表执行,包括没有权限的系统表和 pg_toast 表)。\n2. 运维:由高权限用户手动执行该 TOAST 表的 VACUUM ANALYZE;该操作会阻塞表级 DDL。\n3. 运维(需窗口):回收表空间时对主表执行 VACUUM FULL,需要取 8 级锁,由业务侧确认是否有时间窗。\n4. （整理补充，非现场原文）定时统计任务只对有权限、需要统计的业务表执行;手动 VACUUM 后确认能完整跑完(日志出现清理完成的 found 行);VACUUM FULL 前评估临时空间。",
+    "sections": {
+     "现场": "某业务流程类联机系统;GaussDB 503.1.0.SPC2000;2025-08-08 业务反馈集群磁盘使用率高,分析读数取自 8 月 11 日。\n\n- 一张业务流程事件表数据量很少(pg_stat_user_tables 中 n_live_tup 约 406),磁盘占用却达到 TB 级。业务最初反馈为\"磁盘占用 4 TB 多\";按 pg_total_relation_size / pg_relation_size 分解实测:主表加索引(不含 TOAST)约 6 GB,它的 TOAST 附属表接近 5 TB。下文以实测值为准。\n- pg_class 中该 TOAST 表的 relpages 为 1.17 亿页(约 898 GB),低于实际占用,说明页数统计已经滞后。\n- 集群磁盘使用率随之升高。",
+     "处置": "**现场处置**:现场采用了下列哪一项、何时执行,未见记录;8 月 11 日的读数仍是处置前状态。\n\n**建议**(按顺序):\n\n1. 应用侧:停止每天 06:00 和 22:00 对该 TOAST 表下发的 ANALYZE(该定时任务每天两次对所有库的所有表执行,包括没有权限的系统表和 pg_toast 表)。\n2. 运维:由高权限用户手动执行该 TOAST 表的 VACUUM ANALYZE;该操作会阻塞表级 DDL。\n3. 运维(需窗口):回收表空间时对主表执行 VACUUM FULL,需要取 8 级锁,由业务侧确认是否有时间窗。\n4. （整理补充，非现场原文）定时统计任务只对有权限、需要统计的业务表执行;手动 VACUUM 后确认能完整跑完(日志出现清理完成的 found 行);VACUUM FULL 前评估临时空间。",
+     "最终验证": "未记录处置后的复验和空间数值。\n\n建议复验（整理补充，非现场原文）:分别核对该 TOAST 表的 last_vacuum / last_autovacuum 是否推进到处置之后;日志中是否出现该表清理完成的 found 行;06:00、22:00 的 cancel 记录是否消失;冻结进度;VACUUM FULL 之后表的占用和文件系统剩余容量。"
+    },
+    "distinguishing_evidence": "本案空间几乎全在 TOAST 附属表(主表加索引约 6 GB、TOAST 接近 5 TB),该 TOAST 表 last_autovacuum 停在两个多月前,日志每天约 06:00、22:00 出现取消记录。\n\n- 与「全量同步随机插入与增量修改导致索引膨胀」(S3-20250724-APP-全量同步随机插入与增量修改导致索引膨胀)区分:那一案 pg_total_relation_size 与 ",
+    "historical_observation": "某业务流程类联机系统;GaussDB 503.1.0.SPC2000;2025-08-08 业务反馈集群磁盘使用率高,分析读数取自 8 月 11 日。\n\n- 一张业务流程事件表数据量很少(pg_stat_user_tables 中 n_live_tup 约 406),磁盘占用却达到 TB 级。业务最初反馈为\"磁盘占用 4 TB 多\";按 pg_total_relation_size / pg_re",
+    "superseded": [],
+    "related_runbooks": []
+   }
+  ],
+  "rules": [],
+  "runbooks": [],
+  "defects": [
+   {
+    "id": "KD-0011",
+    "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+    "verdict": "本环境 5.0.3 受影响",
+    "score": 1.008,
+    "applicability": "confirmed",
+    "label": "确认适用",
+    "fixed_in": "待核实",
+    "rootcause": "索引页反复删空致自动清理重复回收空页",
+    "criteria": [
+     "实例使用了 Ustore 表:出问题的索引建在 Ustore 表上(厂商说明「Ustore 版本均涉及」);只有 Astore 表的实例不归到本缺陷",
+     "版本读数:`select version();` 落在受影响范围(现场 505.2.1.SPC0600)",
+     "内存读数:冲高时抓内存视图,占用冲高的是 query 以 `autovacuum: VACUUM` 开头的会话,集中在其事务级内存上下文;该会话结束后内存回落,峰值间隔与 autovacuum 调起周期一致(现场约 10 分钟)。复现时用 `gs_thread_memory_context` 关联 `pg_stat_a…",
+     "xlog 读数:同一时段 xlog 速率同步周期上涨;按 1 分钟粒度解析 xlog,修改记录集中在某个索引上(现场 1 分钟超过 1000 万条),同一页面重复出现",
+     "次数对页数:pg_log 中该索引单次 vacuum 的回收页数远大于索引总页数(现场 2000 万以上对约 100 万页)",
+     "确认 Ustore 表的查看方法:`\\d+ <表名>` 的 Options 里有 `storage_type=ustore`。（整理补充，需评估，非现场原文）",
+     "用回收页数与索引页数之比区分「重复回收」与「真实删除量大 / 索引膨胀」:两者没有数量级差距时不是本缺陷。（整理补充，需评估，非现场原文）",
+     "排除业务原因:同一时段业务会话的内存没有同步上涨;连接数、大排序、大事务没有同步变化;索引总页数本身没有成倍增长。（整理补充，需评估，非现场原文）"
+    ],
+    "workarounds": [
+     "应急:内存过高时主备切换释放部分内存"
+    ],
+    "conclusion": [
+     "规避：应急:内存过高时主备切换释放部分内存",
+     "确认是已知缺陷 KD-0011（Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大）",
+     "修复版本需向厂商核实，升级需厂商评估、走变更审批"
+    ],
+    "source": "graph"
+   }
+  ],
+  "docs": [],
+  "graph_paths": [
+   {
+    "symptom": "SQL 变慢",
+    "cause": "外表行数低估且内表膨胀",
+    "cases": [
+     "S3-20260122-APP-外表少估与目录表膨胀叠加导致慢查询"
+    ]
+   },
+   {
+    "symptom": "SQL 变慢",
+    "cause": "数据倾斜使通用计划低估行数",
+    "cases": [
+     "S3-20260322-APP-统计信息变化使批处理从哈希连接跳到嵌套循环"
+    ]
+   }
+  ]
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [
+  "统计累计时长仅 0.03 小时(<1 小时)，累计型指标参考性有限"
+ ],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_DB_NORMAL",
+ "triage_summary": "实例：10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：1.2s",
+ "query_text": "orderdb（10.0.0.9，postgres 库）上清理客户主表 acct.t_customer 的作业很慢，2000 个注销客户要删十几分钟。表不大，删的时候也没看到锁等待。\n帮我查一下为什么删得慢、该怎么改。用中文回答。",
+ "session_digest": "1c5636e9b47ce43e82ed10a084daaabdad616c5bcaf0aceccc75227000d8f8cc",
+ "compound_leads": [],
+ "wl_unreadable": [
+  "pg_indexes",
+  "information_schema.constraint_column_usage",
+  "information_schema.table_constraints"
+ ],
+ "wl_found": [
+  {
+   "id": "8021",
+   "name": "ext.pg_constraint_54bb20",
+   "verdict": "direct",
+   "owner_skill": "",
+   "how": "填参数后直接执行：run --id 8021 --param limit=<Integer>",
+   "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+  },
+  {
+   "id": "140",
+   "name": "diag.table_impact",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 140）",
+   "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+  },
+  {
+   "id": "153",
+   "name": "env.top_tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 153）",
+   "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+  },
+  {
+   "id": "6",
+   "name": "health.invalid_index",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 6）",
+   "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+  },
+  {
+   "id": "110",
+   "name": "proctune.indexes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+  }
+ ]
+}

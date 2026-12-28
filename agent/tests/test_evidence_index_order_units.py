@@ -28,7 +28,8 @@ def test_keeps_definitions_before_display_clips_and_checks_each_table():
     assert "orders" in a and "ix_owner" in a and "owner_id" in a and "前导匹配" in a and "可用性未核实" in a
     assert "invoice" in b and "ix_date" in b and "非前导" in b and "ix_owner" not in b
     assert "未见" in c and "item" in c and "不能断定" in c
-    assert "模式待核实" in a
+    assert "模式待核实" not in a and "app.orders.fk_sale" in a, "v1.7.8:索引定义给出与父表同一的模式时按它写"
+    assert "模式待核实" in c, "没有索引定义的子表照旧待核实"
     assert all(not x["confirmed"] for x in found)
     assert "前导" in "".join(row_guidance.guidance([skillrec._item(i, "") for i in found]))
 

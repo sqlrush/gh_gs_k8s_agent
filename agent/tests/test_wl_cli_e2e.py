@@ -574,7 +574,10 @@ def test_propose_remedy_refused_without_quota_then_written_as_one_line(fresh):
     code, out, _raw, err = fresh.wl("propose", "--json-stdin", stdin=json.dumps(good, ensure_ascii=False))
     assert code == 0, (out, err)
     line = "判读确认后的处置（由 DBA 经审批后人工执行）：`GRANT CONNECT ON DATABASE orders TO app_user`"
-    assert "\n\n%s\n\n**登记语句**" % line in out["answer_block"] and len(line.encode("utf-8")) <= 200
+    from common.wl import remedy  # noqa: E402
+    elements = remedy.elements_line("GRANT CONNECT ON DATABASE orders TO app_user")      # 第 15 轮 R1:LINE 后接五要素段
+    assert elements.startswith("按这条语句处置时，风险是") and "关于回退" in elements and "复验" in elements
+    assert "\n\n%s\n\n%s\n\n**登记语句**" % (line, elements) in out["answer_block"] and len(line.encode("utf-8")) <= 200
 
 
 def test_inspect_wl_uses_only_live_ledger_and_records_result(fresh, monkeypatch):

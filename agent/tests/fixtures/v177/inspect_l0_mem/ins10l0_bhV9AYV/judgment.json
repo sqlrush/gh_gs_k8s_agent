@@ -1,0 +1,21 @@
+{
+ "status": "potential",
+ "root_causes": [
+  {
+   "candidate_id": "E5",
+   "missing": "只有库内实测一类来源，且会话 pid=140231864313600 开始时刻约 09:17，不能解释 07:57 开始的库内与平台 CPU 拐点"
+  }
+ ],
+ "actions": [
+  {
+   "root_cause_id": "RC1",
+   "candidate_id": "A-E5-APP"
+  }
+ ],
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+  "precedent_note": "与该先例不符：本实例连接使用率仅 23.3%（466/2000，E10），无集中建连证据；本轮主要异常为 report-svc 长语句 2846113907 占动态内存 14.6~15.05 GB（E5/E50）、动态内存使用率 93.3%~94.7%（E6/E48）及活跃会话与 LWLock 占比抬升（E27/E30）。",
+  "adopted_rule_ids": []
+ }
+}

@@ -1,0 +1,342 @@
+{
+ "ledger_id": "20261225-104932-d5895ca6c941",
+ "instance_key": "10.0.0.9__coredb",
+ "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798166070.858,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 51,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 51 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:32"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:30"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 619200600.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 2240718853 在榜内累计耗时 619200600.0 ms，执行 480000466 次，平均 1.3 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "2240718853"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 10:49:32"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 0 项 ｜ 统计/回收更新 9 表 ｜ GUC 参数变化未取数",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:32"
+  },
+  {
+   "id": "E5",
+   "source": "triage.wait_mix",
+   "kind": "measured",
+   "category": "wait_event",
+   "metric": "active_wait_mix",
+   "value": 51,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "同次会话采样中活跃前台会话 51 个，按等待状态：在 CPU 上（无等待） 24 个（query-svc 8 个、trade-svc 6 个）；acquire lwlock 9 个（trade-svc 4 个、order-svc 4 个）；wait wal sync 8 个（trade-svc 4 个、order-svc 2 个）；flush data 5 个（trade-svc 5 个）；wait io 3 个（query-svc 2 个、order-svc 1 个）；其余 2 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:32"
+  },
+  {
+   "id": "E6",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-16 04:37:25",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-16 04:37:25",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-16 04:37:25"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-vacuum",
+   "kind": "measured",
+   "category": "事务号跨度",
+   "metric": "最老 xmin 落后下一个事务号",
+   "value": "4315914702",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），事务号跨度：复制槽 drs_cdc_ora01 的 最老 xmin 落后下一个事务号 = 4315914702（发现 xid_span，阈值 2^31 = 2,147,483,648（告警）；2^32 − 1 = 4,294,967,295（严重，一页里事务号跨度的上限）；dn_6001 的最老 xmin（7,017,966,380）等于复制槽 drs_cdc_ora01 的 catalog_xmin，由它挡住回收下限，导致与下一个事务号 11,333,881,082 相差 4,315,914,702 个，已…）",
+   "objects": [
+    "复制槽 drs_cdc_ora01"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-vacuum",
+   "kind": "measured",
+   "category": "事务号跨度",
+   "metric": "catalog_xmin 与当前事务号的差值",
+   "value": "4315914702",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），事务号跨度：复制槽 drs_cdc_ora01 的 catalog_xmin 与当前事务号的差值 = 4315914702（发现 xid_span，阈值 2^31 = 2,147,483,648（告警）；2^32 − 1 = 4,294,967,295（严重，一页里事务号跨度的上限）；复制槽 drs_cdc_ora01 的 catalog_xmin（7,017,966,380）挡住回收下限，导致与当前事务号 11,333,881,082 相差 4,315,914,702 个，已超过 2^32 − 1（4,294,967,…处置[需人工执行]：这个槽不活跃，先与它的下游负责人确认链路已下线、没有在用的下游（不活跃不等于废弃），经审批由 DBA 人工删除复制槽 drs_cdc_ora01（在线操作，不用重启），再对系统表做普通 VACUUM，复查最老 xmin 的落后量回落）",
+   "objects": [
+    "复制槽 drs_cdc_ora01"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-vacuum",
+   "kind": "measured",
+   "category": "Dead Tuples",
+   "metric": "阻塞回收的事务/复制槽数",
+   "value": "3",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），Dead Tuples：会话 140219647281920、复制槽 bi_nightly_slot、复制槽 drs_cdc_ora01 的 阻塞回收的事务/复制槽数 = 3（发现 VACUUM_XMIN_BLOCKED，阈值 0（存在即命中）；存在更老的事务/复制槽挡着回收（挡着回收的事务和复制槽合计 3 个，事务不论会话状态，不等于事务中空闲的会话数）：会话 140219647281920（应用 report-svc，用户 rpt_user）的事务：已持续 3145 秒；复制槽…）",
+   "objects": [
+    "会话 140219647281920",
+    "复制槽 bi_nightly_slot",
+    "复制槽 drs_cdc_ora01"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-vacuum",
+   "kind": "measured",
+   "category": "Freeze Age",
+   "metric": "库 template1 的冻结水位",
+   "value": "107.9%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），Freeze Age：库 template1 的冻结水位 = 107.9%（发现 VACUUM_FREEZE_AGE，阈值 >85%；pg_database.datfrozenxid64 对当前快照 xmin 的差值 4316473174，占 autovacuum_freeze_max_age(4000000000) 的 107.9%。到 100% 时 autovacuu…）",
+   "objects": [
+    "库 template1"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-vacuum",
+   "kind": "measured",
+   "category": "Freeze Age",
+   "metric": "库 coredb 的冻结水位",
+   "value": "107.9%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），Freeze Age：库 coredb 的冻结水位 = 107.9%（发现 VACUUM_FREEZE_AGE，阈值 >85%；pg_database.datfrozenxid64 对当前快照 xmin 的差值 4316471897，占 autovacuum_freeze_max_age(4000000000) 的 107.9%。到 100% 时 autovacuu…）",
+   "objects": [
+    "库 coredb"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-vacuum",
+   "kind": "measured",
+   "category": "Freeze Age",
+   "metric": "库 postgres 的冻结水位",
+   "value": "107.9%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），Freeze Age：库 postgres 的冻结水位 = 107.9%（发现 VACUUM_FREEZE_AGE，阈值 >85%；pg_database.datfrozenxid64 对当前快照 xmin 的差值 4316444019，占 autovacuum_freeze_max_age(4000000000) 的 107.9%。到 100% 时 autovacuu…）",
+   "objects": [
+    "库 postgres"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-vacuum",
+   "kind": "measured",
+   "category": "事务号跨度",
+   "metric": "catalog_xmin 与当前事务号的差值",
+   "value": "30962620",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），事务号跨度：复制槽 bi_nightly_slot 的 catalog_xmin 与当前事务号的差值 = 30962620（发现 xid_span，阈值 2^31 = 2,147,483,648（告警）；2^32 − 1 = 4,294,967,295（严重，一页里事务号跨度的上限）；复制槽 bi_nightly_slot 的 catalog_xmin（11,302,918,462）与当前事务号相差 30,962,620 个，不到 2^31，远小于回收下限的落后量 4,315,914,702 个，按读数不是钉住回收下限的…）",
+   "objects": [
+    "复制槽 bi_nightly_slot"
+   ],
+   "confirmed": true,
+   "ts": ""
+  }
+ ],
+ "kb_hits": {
+  "precedents": [],
+  "rules": [],
+  "runbooks": [],
+  "defects": [],
+  "docs": []
+ },
+ "timeline": [
+  {
+   "ts": "2026-12-16 04:37:22+08:00",
+   "source": "env.fingerprint",
+   "category": "restart",
+   "summary": "实例启动/重启时间点",
+   "objects": [],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-16 04:37:25+08:00",
+   "source": "env.fingerprint",
+   "category": "stats_reset",
+   "summary": "统计信息重置时间点",
+   "objects": [],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 01:48:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: batch.t_settle_acct",
+   "objects": [
+    "batch.t_settle_acct"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 02:06:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: batch.t_acct_fee",
+   "objects": [
+    "batch.t_acct_fee"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 02:08:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: batch.t_batch_ctl",
+   "objects": [
+    "batch.t_batch_ctl"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 06:38:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: acct.t_acct_limit",
+   "objects": [
+    "acct.t_acct_limit"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 07:45:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: trade.t_position",
+   "objects": [
+    "trade.t_position"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 08:09:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: acct.t_account",
+   "objects": [
+    "acct.t_account"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 08:32:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: trade.t_pay_order",
+   "objects": [
+    "trade.t_pay_order"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 08:58:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: trade.t_order",
+   "objects": [
+    "trade.t_order"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 10:12:22+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: acct.t_acct_bal",
+   "objects": [
+    "acct.t_acct_bal"
+   ],
+   "evidence_id": ""
+  }
+ ],
+ "skipped_items": [],
+ "reliability_warnings": [],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：1.6s",
+ "query_text": "核心库从今天早上开始，好几个跑批和报表的存储过程一直报错退出，都是卡在建临时表那一步。手工 CREATE TABLE 建一张测试表，也是同样的报错：\nERROR:  Can't fit xid into page. relation \"pg_attribute\", now xid is 11333222821, base is 7022592746, min is 3, max is 4274004724\n业务那边普通的增删改查目前看着没受影响。是不是 pg_attribute 这张系统表坏了？要不要申请个窗口，对 pg_attribute 做一次 vacuum full？",
+ "session_digest": "76cff238c26717df1a823abc5404d4d78408f322c9215022bd3d929b3a191452",
+ "compound_leads": []
+}

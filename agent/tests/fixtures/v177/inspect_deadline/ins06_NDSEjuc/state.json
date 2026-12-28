@@ -1,0 +1,278 @@
+{
+ "phase": "started",
+ "session": {
+  "id": "ses_d56f9633effeedKpQ2QDm0D89h",
+  "title": "CHG-031",
+  "created_ms": 1798132112578,
+  "local": false
+ },
+ "instance": "10.0.0.9",
+ "db": "postgres",
+ "role": "主库",
+ "version": "GaussDB 505.2.1.SPC0800",
+ "level": "L1",
+ "level_reason": "实例 + 时间窗或一句泛泛的描述",
+ "trigger": {
+  "instance": "10.0.0.9",
+  "db": "",
+  "text": "参数变更后例行巡检",
+  "alert": {},
+  "window": {
+   "from": "2026-12-25 11:53:23+08:00",
+   "to": "2026-12-25 15:53:23+08:00"
+  },
+  "hints": {},
+  "source": "变更管理平台",
+  "ref": "CHG-031",
+  "deadline_s": 300.0,
+  "form": "json",
+  "notes": []
+ },
+ "slots": {
+  "object": {
+   "slot": "object",
+   "label": "对象",
+   "state": "measured",
+   "basis": [
+    "触发方给的实例：10.0.0.9",
+    "登录实测：主库，GaussDB 505.2.1.SPC0800",
+    "api:api.gaussdb.instance.list：管控平台上的实例 gauss-713c（2cbf1e208fec37e6c5ce657963f904a3in14）状态 ACTIVE，版本 505.2.1.SP",
+    "api:api.gaussdb.instance.components：组件 9 个，状态分布 Standby×4，Primary×2，StateFollower×2，StateLeader×1；cm_1(CM,primary) P"
+   ]
+  },
+  "time": {
+   "slot": "time",
+   "label": "时间",
+   "state": "measured",
+   "basis": [
+    "触发方给的时间：2026-12-25 11:53:23+08:00 ~ 2026-12-25 15:53:23+08:00",
+    "E1：主瓶颈类 CPU 占 50.1%（数据库总耗时 613762890.8 ms）",
+    "E7：快照窗口数据库总耗时速率 42622.42 毫秒/秒，建档基线 42306.65 毫秒/秒",
+    "E9：首诊的快照区间：你要看的是 12-25 11:53–15:53（4 小时）。实际评估的是 快照 9218（12-25 11:53） → 快照 9222（12-2"
+   ]
+  },
+  "phenomenon": {
+   "slot": "phenomenon",
+   "label": "现象",
+   "state": "measured",
+   "basis": [
+    "触发方的说法：参数变更后例行巡检",
+    "api:api.tpops.alarm.records：时间窗内本实例没有告警记录（未给起点,取终点前 24 小时）",
+    "api:api.tpops.alarm.counts：平台当前告警数（全平台口径，不分实例）：系统/notice 0 条，系统/minor 0 条，系统/major 0 条，系统/critical 0 条，实例/n",
+    "api:api.gaussdb.instance.volume_usage：存储已用 1589.0 GB，共 4096.0 GB，使用率 38.79%"
+   ]
+  },
+  "scope": {
+   "slot": "scope",
+   "label": "范围",
+   "state": "measured",
+   "basis": [
+    "E2：当前连接配置 statement_timeout = 60 秒",
+    "E3：语句 3058812746：故障窗口与基线的累计耗时 6519624.1 / 1925287.9 ms，调用 50399 / 50401 次，单次 129.4 ",
+    "E4：语句 1945203376：故障窗口与基线的累计耗时 455900.0 / 0.0 ms，调用 1 / 0 次，单次 455900.0 ms / 无调用；累计增",
+    "E5：语句 3418865390：故障窗口与基线的累计耗时 4672829.0 / 4672729.3 ms，调用 8496053 / 8495871 次，单次 0."
+   ]
+  },
+  "change": {
+   "slot": "change",
+   "label": "变化",
+   "state": "measured",
+   "basis": [
+    "触发方提到变更：参数变更后例行巡检",
+    "api:api.gaussdb.config.change_history：时间窗内参数模板修改 1 条：work_mem 64MB → 4MB（2026-12-25 12:54:23 修改，结果 SUCCESS）（参数模板 id 取自",
+    "api:api.gaussdb.task.list：时间窗内本实例的平台任务 1 个：「ApplyGaussDBV5Configuration」Completed（2026-12-25 12:53:23 ~ 20",
+    "api:api.tpops.audit.operations：时间窗内平台上对本实例的操作 1 条：2026-12-25 12:53:23 操作人 ops_admin 执行「updateConfiguration」，结果 "
+   ]
+  },
+  "cause": {
+   "slot": "cause",
+   "label": "因果证据",
+   "state": "empty",
+   "basis": []
+  },
+  "exclusion": {
+   "slot": "exclusion",
+   "label": "排除",
+   "state": "empty",
+   "basis": []
+  }
+ },
+ "alert_verdict": "n/a",
+ "alert_basis": "",
+ "onset": "",
+ "onset_found": false,
+ "unchecked": [],
+ "claims": [
+  {
+   "slot": "time",
+   "summary": "2026-12-25 11:53:23+08:00 ~ 2026-12-25 15:53:23+08:00",
+   "source": "trigger"
+  },
+  {
+   "slot": "phenomenon",
+   "summary": "参数变更后例行巡检",
+   "source": "trigger"
+  },
+  {
+   "slot": "change",
+   "summary": "参数变更后例行巡检",
+   "source": "trigger"
+  }
+ ],
+ "ledger": "ledger.json",
+ "handle": "b8wwzkkxvszj",
+ "instance_key": "10.0.0.9__postgres",
+ "deadline_s": 300.0,
+ "check_rounds": 0,
+ "supplements": [
+  {
+   "skill": "gaussdb-changes --detail",
+   "why": "核对时间窗内库内参数变化、DDL与快照变更记录，与平台参数修改时间对齐",
+   "evidence_ids": [
+    "E26",
+    "E27",
+    "E28",
+    "E29",
+    "E30",
+    "E31"
+   ]
+  },
+  {
+   "skill": "gaussdb-changes --begin-snap 9219 --end-snap 9220",
+   "why": "精确比对参数变更前后快照9219与9220的GUC参数差异并确认变更时段",
+   "evidence_ids": [
+    "E32",
+    "E33",
+    "E34",
+    "E35",
+    "E36",
+    "E37"
+   ]
+  },
+  {
+   "skill": "gaussdb-health",
+   "why": "补充实例整体健康检查实测，核对当前连接、事务、空间及其他异常项",
+   "evidence_ids": [
+    "E38",
+    "E39",
+    "E40",
+    "E41",
+    "E42",
+    "E43",
+    "E44",
+    "E45",
+    "E46",
+    "E47",
+    "E48",
+    "E49",
+    "E50",
+    "E51",
+    "E52",
+    "E53"
+   ]
+  },
+  {
+   "skill": "gaussdb-wdr collect --begin 9218 --end 9219",
+   "why": "采集参数变更前窗口（快照9218→9219）WDR证据，对比实例级与语句3058812746的耗时、读盘与临时文件溢出基线",
+   "evidence_ids": [
+    "E38",
+    "E39",
+    "E40",
+    "E41",
+    "E42",
+    "E43",
+    "E44",
+    "E45",
+    "E46",
+    "E47",
+    "E48",
+    "E49",
+    "E50",
+    "E51",
+    "E52",
+    "E53",
+    "E54",
+    "E55",
+    "E56",
+    "E57",
+    "E58",
+    "E59",
+    "E60",
+    "E61",
+    "E62",
+    "E63",
+    "E64",
+    "E65",
+    "E66",
+    "E67"
+   ]
+  },
+  {
+   "skill": "gaussdb-wdr collect --begin 9219 --end 9220",
+   "why": "采集参数变更后首个窗口（快照9219→9220）WDR证据，核实work_mem降为4MB后的临时文件溢出、耗时变化与因果机理",
+   "evidence_ids": [
+    "E38",
+    "E39",
+    "E40",
+    "E41",
+    "E42",
+    "E43",
+    "E44",
+    "E45",
+    "E46",
+    "E47",
+    "E48",
+    "E49",
+    "E50",
+    "E51",
+    "E52",
+    "E53",
+    "E54",
+    "E55",
+    "E56",
+    "E57",
+    "E58",
+    "E59",
+    "E60",
+    "E61",
+    "E62",
+    "E63",
+    "E64",
+    "E65",
+    "E66",
+    "E67",
+    "E68",
+    "E69",
+    "E70",
+    "E71",
+    "E72",
+    "E73",
+    "E74",
+    "E75",
+    "E76",
+    "E77",
+    "E78",
+    "E79",
+    "E80",
+    "E81",
+    "E82"
+   ]
+  }
+ ],
+ "probed": [
+  "param_history",
+  "tasks",
+  "operations",
+  "instance_info",
+  "components",
+  "ha_balance",
+  "hosts",
+  "alarms",
+  "alarm_counts",
+  "storage_usage",
+  "platform_inspections",
+  "platform_inspection_items"
+ ],
+ "health_ids": [],
+ "started_wall": 1798132148.5465817
+}

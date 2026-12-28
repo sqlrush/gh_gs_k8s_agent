@@ -290,16 +290,23 @@ def cancel_risk(item: Any, skewed_table: str = "") -> str:
         head = "该语句只读，取消不改数据；这次执行的结果作废" if read_only(item) else "取消后该语句已做的修改随之撤销"
         return "%s，等 %s 的统计信息收集完成后再重跑，重跑的执行才会用新计划。" % (head, skewed_table)
     if read_only(item):
-        return "该语句只读，取消不改数据；这次执行的结果作废，需要时改成分批后在低峰重跑。"
+        again = "改成分批后在低峰重跑" if spills(item) else "在低峰重跑"
+        return "该语句只读，取消不改数据；这次执行的结果作废，需要时%s。" % again
     return "取消后该语句已做的修改随之撤销，需要时在低峰重跑。"
 
 
 CANCEL_VERIFY = "该会话的语句已结束，磁盘读写随之回落，其他业务语句的耗时恢复。"
 
 
+def spills(item: Any) -> bool:
+    """摘要里有读写临时文件的等待(BufFileRead / BufFileWrite,排序 / 哈希落盘)。"""
+    return "BufFile" in str(getattr(item, "summary", "") or "")
+
+
 def cancel_verify(item: Any) -> str:
-    """只读语句补一句:它写的临时文件(排序 / 哈希落盘)随语句结束释放。"""
-    if read_only(item):
+    """只读、且有落盘读数的语句补一句:它写的临时文件(排序 / 哈希落盘)随语句结束释放(v1.7.8:原先只看只读,
+    没有落盘读数也照写)。"""
+    if read_only(item) and spills(item):
         return "该会话的语句已结束（语句结束后它的临时文件随即释放），磁盘读写随之回落，其他业务语句的耗时恢复。"
     return CANCEL_VERIFY
 

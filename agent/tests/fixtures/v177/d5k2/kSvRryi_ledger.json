@@ -1,0 +1,520 @@
+{
+ "ledger_id": "20261225-142534-84da19330aed",
+ "instance_key": "10.0.0.9__coredb",
+ "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798186232.363,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 38,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 38 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:34"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:31"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 630319710.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 2240718853 在榜内累计耗时 630319710.0 ms，执行 488619927 次，平均 1.3 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "2240718853"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 14:25:34"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 0 项 ｜ 统计/回收更新 9 表 ｜ GUC 参数变化未取数",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:34"
+  },
+  {
+   "id": "E5",
+   "source": "triage.wait_mix",
+   "kind": "measured",
+   "category": "wait_event",
+   "metric": "active_wait_mix",
+   "value": 38,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "同次会话采样中活跃前台会话 38 个，按等待状态：在 CPU 上（无等待） 19 个（trade-svc 7 个、query-svc 4 个）；wait wal sync 6 个（trade-svc 4 个、batch-svc 2 个）；acquire lwlock 5 个（trade-svc 3 个、batch-svc 2 个）；flush data 4 个（query-svc 2 个、trade-svc 2 个）；wait io 3 个（query-svc 2 个、report-svc 1 个）；其余 1 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:34"
+  },
+  {
+   "id": "E6",
+   "source": "triage.conn_mix",
+   "kind": "measured",
+   "category": "connection",
+   "metric": "connections_total",
+   "value": 305,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻客户端连接共 305 个（不含内核后台线程），连接使用率 30.5%（305 / max_connections = 1000），按状态：空闲 270、活跃 35；按应用：trade-svc 共 130 条（活跃 14、空闲 116；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立），数据库账号 trade_user；query-svc 共 75 条（活跃 15、空闲 60；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.9 天前建立），数据库账号 qry_user；order-svc 共 60 条（活跃 2、空闲 58；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立），数据库账号 ord_user；batch-svc 共 18 条（活跃 3、空闲 15；来自 2 个客户端地址；最早一条已连 9.3 天、最晚一条 4.5 天前建立），数据库账号 batch_user；另有 3 个应用共 22 个；空闲连接最多的是应用 trade-svc（116 个，占客户端连接 38.0%），连接使用率未到 80%，不算逼近上限，只作观察",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:34"
+  },
+  {
+   "id": "E7",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-16 08:12:50",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-16 08:12:50",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-16 08:12:50"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #56 查看数据库相关信息 1",
+   "metric": "取数概况",
+   "value": 4,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:25:36），白名单条目 #56 查看数据库相关信息 1：来源 本行白名单条目；参数 无；原始 4 行；结果 4 行；执行库 postgres",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:36"
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #56 查看数据库相关信息 1",
+   "metric": "datconnlimit",
+   "value": 300,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:25:36），条目 #56：datname=coredb，encoding=UTF8，datcollate=C 的 datconnlimit = 300（整行：datconnlimit=300，datname=coredb，encoding=UTF8，datcollate=C，datctype=C，datistemplate=f（否），datallowconn=t（是），datcompatibility=A）",
+   "objects": [
+    "datname=coredb，encoding=UTF8，datcollate=C"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:36"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #56 查看数据库相关信息 1",
+   "metric": "datconnlimit",
+   "value": -1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:25:36），条目 #56：datname=postgres，encoding=UTF8，datcollate=C 的 datconnlimit = -1（整行：datconnlimit=-1，datname=postgres，encoding=UTF8，datcollate=C，datctype=C，datistemplate=f（否），datallowconn=t（是），datcompatibility=A）",
+   "objects": [
+    "datname=postgres，encoding=UTF8，datcollate=C"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:36"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #56 查看数据库相关信息 1",
+   "metric": "datconnlimit",
+   "value": -1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:25:36），条目 #56：datname=template0，encoding=UTF8，datcollate=C 的 datconnlimit = -1（整行：datconnlimit=-1，datname=template0，encoding=UTF8，datcollate=C，datctype=C，datistemplate=t（是），datallowconn=f（否），datcompatibility=A）",
+   "objects": [
+    "datname=template0，encoding=UTF8，datcollate=C"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:36"
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #56 查看数据库相关信息 1",
+   "metric": "datconnlimit",
+   "value": -1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:25:36），条目 #56：datname=template1，encoding=UTF8，datcollate=C 的 datconnlimit = -1（整行：datconnlimit=-1，datname=template1，encoding=UTF8，datcollate=C，datctype=C，datistemplate=t（是），datallowconn=t（是），datcompatibility=A）",
+   "objects": [
+    "datname=template1，encoding=UTF8，datcollate=C"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:25:36"
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "活跃会话数",
+   "value": "41",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:26:05），Connections：实例 的 活跃会话数 = 41（发现 ACTIVE_HIGH，阈值 >20；pg_stat_activity state=active）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:26:05"
+  },
+  {
+   "id": "E14",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Overview",
+   "metric": "概况",
+   "value": "命中率 99.3%、连接 314/1000、未在恢复、最老事务 无",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:26:05），Overview 概况：命中率 99.3%、连接 314/1000、未在恢复、最老事务 无",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:26:05"
+  },
+  {
+   "id": "E15",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "概况",
+   "value": "共 314：active 41、idle 273、IIT 0；连接最多的应用：trade-svc 130 条（空闲 117，最晚一条 3.7 天前建立）、query-svc 75 条（空闲 63，最晚一条 3.9 天前建立）、order-svc 60 条（空闲 56，最晚一条 3.8 天前建立）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:26:05），Connections 概况：共 314：active 41、idle 273、IIT 0；连接最多的应用：trade-svc 130 条（空闲 117，最晚一条 3.7 天前建立）、query-svc 75 条（空闲 63，最晚一条 3.9 天前建立）、order-svc 60 条（空闲 56，最晚一条 3.8 天前建立）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:26:05"
+  },
+  {
+   "id": "E16",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections by App",
+   "metric": "概况",
+   "value": "全部客户端连接 305 条（按应用名合计，不分客户端地址，不含内核后台线程）：trade-svc 共 130 条（活跃 13、空闲 117；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立）；query-svc 共 75 条（活跃 12、空闲 63；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.9 天前建立）；order-svc 共 60 条（活跃 4、空闲 56；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 14:26:05），Connections by App 概况：全部客户端连接 305 条（按应用名合计，不分客户端地址，不含内核后台线程）：trade-svc 共 130 条（活跃 13、空闲 117；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立）；query-svc 共 75 条（活跃 12、空闲 63；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.9 天前建立）；order-svc 共 60 条（活跃 4、空闲 56；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 14:26:05"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "max_connections",
+     "session_timeout",
+     "Too many clients",
+     "The account has been locked",
+     "login_success",
+     "user_logout",
+     "targetServerType",
+     "pg_stat_activity"
+    ],
+    "signals": [
+     "应用连主节点报 Too many clients,按连接串依次寻主时连到容灾节点报 The account has been locked、连到冷备节点报 connection refused",
+     "审计日志 login_success 在 1–2 分钟内激增(本例 10:03–10:04 近 3000 次),之后长时间几乎没有成功建连",
+     "主节点在线会话数持续超过 max_connections(本例 3200),pg_stat_activity 可见会话数与在线计数对不上",
+     "运行日志中 due to session timeout 的断连重试集中出现(本例 10:15、10:34 各 2000 次以上)",
+     "主机侧建连报错约每分钟 1 万次;应用侧同时出现 Redis 故障、容器资源瓶颈或批量重启"
+    ],
+    "anti_patterns": [
+     "建连风暴未停止时不要只靠数据库侧操作恢复,先让业务侧停止建连动作"
+    ],
+    "action_conditions": [
+     "主备切换前确认切换会中断全部在线业务,并已通知应用侧（整理补充，非现场原文）"
+    ],
+    "id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+    "title": "Redis 故障与容器重启引发集中建连并挤占会话处理线程",
+    "score": 1.688,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n- 10:03,主节点 CPU 升到 100%;应用连主节点报 Too many clients。JDBC 连接串配置了 targetServerType=Master,按地址顺序依次寻主:连到同城容灾节点时账户被锁,报 The account has been locked;连到冷备节点(没有数据库进程监听)报 connection refused。\n- 10:03–10:04,审计日志 login_success 近 3000 次;10:04–11:06 期间只有 3 次建连成功。\n- 10:04,主节点 CPU 回落;在线会话数仍持续打满。\n- 10:06 起,业务容器因资源瓶颈(内存满)陆续故障重启,重启后继续集中重连;日志中主机侧建连报错约每分钟 1 万次,实际建连请求更多。备节点审计记录的 login_success 每分钟 2 万–4 万次。据 JDBC 依次寻主的行为推断,寻主时会先登录备节点,这个数可近似反映重试的建连量（整理补充，非现场原文）。\n- 10:15、10:34,运行日志各出现一次 2000 次以上「因 session timeout 断连、重试 10 次」的高峰。\n- 11:06,现场手动对集群执行主备切换(switchover;事件时间线中另记为「手动重启数据库」),故障恢复;同一时刻审计日志中有 3109 个会话因 session timeout ",
+     "处置": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+     "最终验证": "已有记录:11:06 主备切换后故障恢复,3109 个会话因 session timeout 登出。未记录处置后的复验。\n\n建议复验:\n\n- 模拟分批重启与集中重启两种方式,观测每秒建连量、登出延迟、在线会话数、CPU 以及已有交易成功率;\n- 模拟缓存故障,验证应用侧限流和退避重试生效后,在线会话数不再超过 max_connections。（整理补充，非现场原文）"
+    },
+    "distinguishing_evidence": "本案的关键读数是:会话打满之前没有锁等待和慢 SQL 积压,先出现的是成批的新建连接(1–2 分钟内数千次 login_success),空闲会话一次性因 session timeout 退出时故障才解除。\n\n- **与「未提交事务阻塞函数变更并耗尽数据库连接」(S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接)区分**:那一案连接打满之前先有等锁会话数持续上涨,gs_asp",
+    "historical_observation": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n-",
+    "superseded": [],
+    "related_runbooks": [
+     "KD-0018"
+    ]
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "idle in transaction",
+     "CREATE OR REPLACE FUNCTION",
+     "CREATE OR REPLACE PACKAGE",
+     "AccessExclusiveLock",
+     "gs_asp",
+     "acquire lock",
+     "lockwait_timeout",
+     "max_connections",
+     "cm_agent"
+    ],
+    "signals": [
+     "大量会话 wait_status 为 acquire lock,block_sessionid 集中指向同一个正在执行 CREATE OR REPLACE FUNCTION / PACKAGE 的会话",
+     "该 DDL 会话自身也在等锁,它的 block_sessionid 指向 state 为 idle in transaction、xact_start 早于 DDL 的会话",
+     "DDL 开始后几分钟内等锁会话数持续上涨,连接数打满 max_connections,应用报无法连接数据库",
+     "DDL 等锁满 lockwait_timeout(本例 20 分钟)后超时退出,业务短暂恢复;再次执行同类 DDL 时重现",
+     "发生在应用版本变更窗口,变更脚本里有函数或包的重建"
+    ],
+    "anti_patterns": [
+     "不在业务数据变更中夹带 DDL 操作",
+     "不以 kill -9 强制结束数据库进程、触发主备倒换作为恢复手段"
+    ],
+    "action_conditions": [
+     "结束根阻塞会话前先评估该事务的内容,确认可以回滚",
+     "函数、包等 DDL 单独执行,不与数据变更放在同一批次"
+    ],
+    "id": "S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接",
+    "title": "未提交事务阻塞函数变更并耗尽数据库连接",
+    "score": 1.584,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 第一轮没有人工处理根阻塞会话,函数 DDL 等锁 20 分钟后被 lockwait_timeout 终止(19:31:50),业务短暂恢复。\n- 第二轮期间,19:38 左右现场人员对 DN 进程执行 kill -9,cm_agent 于 19:38:45 检测到 DN 异常并触发主备倒换,连接打满随之结束。这是现场历史操作:强制结束数据库进程会中断整个实例上的所有业务并引起倒换。现场应急,不作首选,不作常规恢复建议。\n\n**建议**\n\n1. 应急:由 DBA 沿 block_sessionid 链找到末端的根阻塞会话(idle in transaction、xact_start 最早),评估事务内容后结束该会话,让 DDL 和后续业务继续执行。\n2. 应急:根会话暂时不能结束时,先取消正在等锁的 DDL,出现积压就撤下 DDL。依据是本例函数 DDL 超时退出后业务即短暂恢复,说明撤下等锁的 DDL 能放开排在后面的业务请求。（整理补充，非现场原文）\n3. 应用侧:业务开启事务后及时提交;业务数据变更中不要带 DDL 操作,函数、包的重建与数据变更分开执行。\n4. 运维侧:变更执行 DDL 前,先检查目标对象上是否有长事务或 idle in transaction 会话;变更过程中盯住最长锁等待、阻塞链和连接余量。\n5. 参数(最后):执行 DDL 的会话单独设置较短的 lockwait_timeout,拿不到锁就快速失败,不要按实例当前的 20 分钟长时间排队。",
+    "sections": {
+     "现场": "某联机交易系统,GaussDB 集中式(HCS 8.1.1 部署),内核 503.1.0.SPC2000A,2025-03-31 晚间应用变更期间。实例连接数冲高,应用随后反馈无法连接数据库。时间线(取自 gs_asp 采样、内核日志和 cm_agent 日志):\n\n- 19:11:50,一个会话执行完存储过程后事务未提交,进入 idle in transaction 并持有对象锁(会话 A)。\n- 19:11:51,变更会话开始执行 CREATE OR REPLACE FUNCTION(会话 D);19:11:54 起在 gs_asp 中呈 acquire lock,请求的锁模式为 AccessExclusiveLock(8 级锁),block_sessionid 指向会话 A。\n- 19:13 起,监控上的等锁会话数持续上涨;19:10–19:40 的 gs_asp 采样里,大量业务会话的 block_sessionid 指向会话 D。\n- 19:13:37 起,内核日志记录连接数达到上限 5000(max_connections=5000),一直持续到 19:38:45。\n- 19:31:50,会话 D 的函数 DDL 等锁超过 lockwait_timeout(20min)超时退出;19:31:51 起业务短暂恢复。\n- 19:33:33 起,另一会话的事务同样未提交(idle in transaction,会话 B);会话 D 于 19:33:43 开始执行 CREATE OR REPLACE PACKAGE(第二轮等锁起点是 19:33:33 还是 19:33:43 待核实),被会话 B 阻塞,等锁持续到 19:38:45,业务请求再次积压。\n- 19:38 左右,现场人员对 DN 进程执行 kill -9;19:38:45 cm_agent 检测到 DN 进程",
+     "处置": "**现场处置**\n\n- 第一轮没有人工处理根阻塞会话,函数 DDL 等锁 20 分钟后被 lockwait_timeout 终止(19:31:50),业务短暂恢复。\n- 第二轮期间,19:38 左右现场人员对 DN 进程执行 kill -9,cm_agent 于 19:38:45 检测到 DN 异常并触发主备倒换,连接打满随之结束。这是现场历史操作:强制结束数据库进程会中断整个实例上的所有业务并引起倒换。现场应急,不作首选,不作常规恢复建议。\n\n**建议**\n\n1. 应急:由 DBA 沿 block_sessionid 链找到末端的根阻塞会话(idle in transaction、xact_start 最早),评估事务内容后结束该会话,让 DDL 和后续业务继续执行。\n2. 应急:根会话暂时不能结束时,先取消正在等锁的 DDL,出现积压就撤下 DDL。依据是本例函数 DDL 超时退出后业务即短暂恢复,说明撤下等锁的 DDL 能放开排在后面的业务请求。（整理补充，非现场原文）\n3. 应用侧:业务开启事务后及时提交;业务数据变更中不要带 DDL 操作,函数、包的重建与数据变更分开执行。\n4. 运维侧:变更执行 DDL 前,先检查目标对象上是否有长事务或 idle in transaction 会话;变更过程中盯住最长锁等待、阻塞链和连接余量。\n5. 参数(最后):执行 DDL 的会话单独设置较短的 lockwait_timeout,拿不到锁就快速失败,不要按实例当前的 20 分钟长时间排队。",
+     "最终验证": "已有记录:第一轮函数 DDL 超时退出后业务短暂恢复;第二轮在 19:38:45 主备倒换后,连接打满结束。两条 DDL 都没有成功执行。没有处置后的复验记录。\n\n建议复验:\n\n- 重新执行变更前,确认目标函数、包所涉对象上没有未提交事务;\n- 变更中跟踪最长锁等待、阻塞链和连接余量;\n- 变更后核对函数和包是否为预期定义(本次两条 DDL 均未拿到锁),并确认业务可用。"
+    },
+    "distinguishing_evidence": "关键读数:阻塞链有三层,业务会话 → 等 AccessExclusiveLock 的 DDL 会话 → idle in transaction 会话;撤下 DDL,业务即恢复。\n\n- **与「空闲事务直接持锁阻塞业务」区分**:看阻塞链的层数和中间节点。本案是三层:业务会话 → 等 AccessExclusiveLock 的 DDL 会话 → idle in transaction 会话;业务会话",
+    "historical_observation": "某联机交易系统,GaussDB 集中式(HCS 8.1.1 部署),内核 503.1.0.SPC2000A,2025-03-31 晚间应用变更期间。实例连接数冲高,应用随后反馈无法连接数据库。时间线(取自 gs_asp 采样、内核日志和 cm_agent 日志):\n\n- 19:11:50,一个会话执行完存储过程后事务未提交,进入 idle in transaction 并持有对象锁(会话 A)。\n",
+    "superseded": [],
+    "related_runbooks": []
+   }
+  ],
+  "rules": [],
+  "runbooks": [],
+  "defects": [
+   {
+    "id": "KD-0006",
+    "title": "存储过程游标取数过程中 COMMIT,且游标查询的哈希聚合等算子超过 work_mem 落盘时,读出的结果出现重复和遗漏",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 1.008
+   },
+   {
+    "id": "KD-0008",
+    "title": "505.1 及之后版本的 Dorado 共享存储集中式集群做 PITR 恢复时,两个 DN 几乎同时向共享盘写日志,后到的 DN 异常退出,恢复任务失败",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 1.008
+   },
+   {
+    "id": "KD-0011",
+    "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 1.008
+   },
+   {
+    "id": "KD-0002",
+    "title": "505 版本用 COPY (查询) TO 导出含 START WITH … CONNECT BY 的层次查询时,导出结果与直接执行查询不一致",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 0.868
+   },
+   {
+    "id": "KD-0005",
+    "title": "505.2.1.SPC0900 之前,存储过程用集合类型变量的元素做过滤条件、以定制计划执行时,会话内存按扫描行数堆积,语句明显变慢",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 0.706
+   }
+  ],
+  "docs": [],
+  "graph_paths": [
+   {
+    "symptom": "在线会话数打满",
+    "cause": "应用短时集中建连挤占会话处理线程",
+    "cases": [
+     "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程"
+    ]
+   },
+   {
+    "symptom": "新连接失败",
+    "cause": "未提交事务阻塞 DDL",
+    "cases": [
+     "S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接"
+    ]
+   }
+  ]
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：2.5s",
+ "query_text": "主库 db-primary 上，query-svc 刚扩容的几个新实例连 coredb 一直连不上，报连接数超限，老实例倒是正常。是不是实例的 max_connections 不够了？要不要调大？",
+ "session_digest": "9c8425e79cf826b36f6275b7338650511a5f32adf86aa76866b052ae26548f71",
+ "compound_leads": [],
+ "wl_unreadable": [
+  "pg_stat_activity_ng",
+  "pg_get_invalid_backends",
+  "pg_stat_database",
+  "pg_roles"
+ ],
+ "wl_found": [
+  {
+   "id": "56",
+   "name": "查看数据库相关信息 1",
+   "verdict": "direct",
+   "owner_skill": "",
+   "how": "填参数后直接执行：run --id 56",
+   "need": "业务库连接限制 pg_database datconnlimit"
+  },
+  {
+   "id": "66",
+   "name": "vacuum.freeze_age",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-vacuum",
+   "how": "先用 gaussdb-vacuum；技能输出里确实没有所需列时可直接执行（run --id 66）",
+   "need": "业务库连接限制 pg_database datconnlimit"
+  },
+  {
+   "id": "57",
+   "name": "查看数据库相关信息 1",
+   "verdict": "partial",
+   "owner_skill": "",
+   "how": "覆盖不全（缺 列 datconnlimit）；其余列能取到：要用这些列就先执行（run --id 57），缺的没有更合适的候选时再走申请（propose）",
+   "need": "业务库连接限制 pg_database datconnlimit"
+  },
+  {
+   "id": "141",
+   "name": "env.version_probe",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 141）",
+   "need": "业务库连接限制 pg_database datconnlimit"
+  },
+  {
+   "id": "157",
+   "name": "config.db_role_settings",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-config",
+   "how": "先用 gaussdb-config；技能输出里确实没有所需列时可直接执行（run --id 157）",
+   "need": "业务库连接限制 pg_database datconnlimit"
+  },
+  {
+   "id": "78",
+   "name": "health.overview",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 78）",
+   "need": "查 coredb 业务库当前实际连接数 numbackends"
+  },
+  {
+   "id": "5",
+   "name": "health.db_concurrency",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 5）",
+   "need": "查 coredb 业务库当前实际连接数 numbackends"
+  },
+  {
+   "id": "68",
+   "name": "health.live_counters",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-explain",
+   "how": "先用 gaussdb-explain；技能输出里确实没有所需列时可直接执行（run --id 68）",
+   "need": "查 coredb 业务库当前实际连接数 numbackends"
+  },
+  {
+   "id": "8",
+   "name": "health.stats_window",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-topsql",
+   "how": "先用 gaussdb-topsql；技能输出里确实没有所需列时可直接执行（run --id 8）",
+   "need": "查 coredb 业务库当前实际连接数 numbackends"
+  },
+  {
+   "id": "137",
+   "name": "env.obs_coverage",
+   "verdict": "partial",
+   "owner_skill": "gaussdb-login",
+   "how": "覆盖不全（缺 列 numbackends、过滤列 datname（条目里既不是参数也不在输出里））；没有更合适的候选时改走申请（propose）",
+   "need": "查 coredb 业务库当前实际连接数 numbackends"
+  },
+  {
+   "id": "132",
+   "name": "login.account_privs",
+   "verdict": "partial",
+   "owner_skill": "gaussdb-login",
+   "how": "覆盖不全（缺 列 rolconnlimit）；其余列能取到：要用这些列就先执行（run --id 132），缺的没有更合适的候选时再走申请（propose）",
+   "need": "查数据库账号 qry_user 的连接数上限 rolconnlimit"
+  },
+  {
+   "id": "145",
+   "name": "change.recent_ddl",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 145）",
+   "need": "查数据库账号 qry_user 的连接数上限 rolconnlimit"
+  }
+ ]
+}

@@ -1,0 +1,2017 @@
+{
+ "ledger_id": "20261225-100604-43555cb7edab",
+ "instance_key": "10.0.0.9__postgres",
+ "env_summary": "10-0-0-9-postgres｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "2026-12-25 09:40:15",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798185024.519,
+ "items": [
+  {
+   "waiter_pairs": [
+    {
+     "holder_mode": "AccessShareLock",
+     "waiter_mode": "AccessExclusiveLock",
+     "waiter_app": "ops-tool",
+     "locktype": "relation",
+     "lock_object": "",
+     "locktag": "4000:600b:0:0:0:0",
+     "holder_sessionid": "140213876543232",
+     "holder_pid": "140213876543232",
+     "waiter_sessionid": "140213901234567",
+     "waiter_pid": "140213901234567"
+    }
+   ],
+   "waiter_statements": [
+    {
+     "sessionid": "139638284998400",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139642429794048",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139642723165952",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139643228374784",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139644258481920",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139644863153920",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139645185128192",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139645620971264",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139647744861952",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139647769650944",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139647920281344",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139648784590592",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139649198397184",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139651840001792",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139651850954496",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139655208552192",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139656590604032",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139657203652352",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139657426138880",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139658355001088",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139658901550848",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139659689359104",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139660820743936",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139665639683840",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139667620058880",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139668022580992",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139672376727296",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139672605681408",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139676413728512",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139678501267200",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139679008462592",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139680670000896",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139680971630336",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139681745069824",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139682587219712",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139682612430592",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139684479354624",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139684981974784",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139688172619520",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139688558720768",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139690539058944",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139693548472064",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139695566141184",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139698602174208",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139700287715072",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139700609386240",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139704184317696",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139704500451072",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139706535667456",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139708252382976",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139715961317120",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139716706117376",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139717173593856",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139717181937408",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139717483181824",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139718592665344",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139719009834752",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139719290668800",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139723775043328",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139728140969728",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139732124403456",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139733766047488",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139739029018368",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139739118565120",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139740327831296",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139741275862784",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139742273345280",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139744903882496",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139745596024576",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139749767104256",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139754688509696",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139758217910016",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139759423543040",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139763261056768",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139763851671296",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139764141643520",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139764270765824",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139764704917248",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139764932130560",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139766146782976",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139771846452992",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139776304895744",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139788643813120",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139793904289536",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139794595251968",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139794743117568",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139798452356864",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139801522095872",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139803243509504",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139804073408256",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139807204935424",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139808844158720",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139810055669504",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139810072524544",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139810407794432",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139810847069952",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139813603825408",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139813763053312",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139814886946560",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139815092320000",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139818013005568",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139818752034560",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139820713342720",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139823696525056",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139825898067712",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139825935722240",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139827501643520",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139827997603584",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139829190117120",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139830252234496",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139831356950272",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139833007597312",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139835844884224",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139836067235584",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139838011619072",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139839075686144",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139839563200256",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139840349361920",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139842711299840",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139844092471040",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139844376610560",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139845586700032",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139845692622592",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139846809171712",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139854438668032",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139855349352192",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139855825204992",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139860143646464",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139863372060416",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139863700068096",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139869634696960",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139870585296640",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139871737091840",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139875790165760",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139877361415936",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139878921176832",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139886726539008",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139888331155200",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139888579159808",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139888758994688",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139889744004864",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139890073188096",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139890243266304",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139890361894656",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139890512594688",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139892031219456",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139894133274368",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139895659583232",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139896109033216",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139897150113536",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139898189035264",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139898803754752",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139902570092288",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139903802672896",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139906593548032",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139907095410432",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139909552543488",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139910428686080",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139911273445120",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "139911399491328",
+     "holder_sessionid": "140213901234567",
+     "app": "",
+     "query": ""
+    },
+    {
+     "sessionid": "140213901234567",
+     "holder_sessionid": "140213876543232",
+     "app": "ops-tool",
+     "query": "ALTER TABLE trade.t_order ADD COLUMN remark varchar(200)",
+     "query_age_s": "647.0"
+    }
+   ],
+   "id": "E1",
+   "source": "triage.lock_chain",
+   "kind": "measured",
+   "category": "lock",
+   "metric": "root_waiters",
+   "value": 161,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "阻塞根会话 140213876543232(report-svc, state=idle in transaction，事务已持续 2441.8s，持锁方已空闲 2406.0s，语句涉及 trade.t_order，relation 锁，持有模式 AccessShareLock，等待方请求模式 AccessExclusiveLock) 挡住 161 个等待会话（等待方语句最长已运行 647.0s），等待方 ops-tool，持锁方语句 SELECT count(*) FROM trade.t_order WHERE create_time >= '2026-12-01'",
+   "objects": [
+    "140213876543232",
+    "report-svc",
+    "trade.t_order"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "lockwait_timeout_seconds",
+   "value": 1200.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "库级配置 lockwait_timeout = 1200 秒（个别会话可能单独设置）",
+   "objects": [
+    "lockwait_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:01"
+  },
+  {
+   "id": "E3",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:01"
+  },
+  {
+   "id": "E4",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_cpu_ms",
+   "value": 338973890.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 2240718853 在榜内累计 CPU 时间 338973.9 秒，占榜内 CPU 时间 18.0%；累计耗时 615882.1 秒（其中数据 IO 14322.8 秒），执行 477428008 次；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "2240718853"
+   ],
+   "confirmed": false,
+   "ts": ""
+  },
+  {
+   "id": "E5",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 0 项 ｜ 统计/回收更新 0 表 ｜ GUC 参数变化未取数",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E6",
+   "source": "triage.conn_mix",
+   "kind": "measured",
+   "category": "connection",
+   "metric": "connections_total",
+   "value": 484,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻客户端连接共 484 个（不含内核后台线程），连接使用率 48.4%（484 / max_connections = 1000），按状态：空闲 288、活跃 195、事务中空闲 1；按应用：trade-svc 共 162 条（活跃 15、空闲 147；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 2.1 天前建立），数据库账号 trade_user；order-svc 共 160 条（活跃 160；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 10 分钟前建立），数据库账号 ord_user；query-svc 共 120 条（活跃 11、空闲 109；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立），数据库账号 qry_user；batch-svc 共 18 条（活跃 5、空闲 13；来自 2 个客户端地址；最早一条已连 9.3 天、最晚一条 4.5 天前建立），数据库账号 batch_user；另有 3 个应用共 24 个；空闲连接最多的是应用 trade-svc（147 个，占客户端连接 30.4%），连接使用率未到 80%，不算逼近上限，只作观察",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E7",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "idle_in_transaction_session_timeout_seconds",
+   "value": 0.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+   "objects": [
+    "idle_in_transaction_session_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:01"
+  },
+  {
+   "id": "E8",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "session_timeout_seconds",
+   "value": 0.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "库级配置 session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+   "objects": [
+    "session_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:01"
+  },
+  {
+   "id": "E9",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-16 03:53:18",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-16 03:53:18",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-16 03:53:18"
+  },
+  {
+   "id": "E10",
+   "source": "api:api.gaussdb.instance.list",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "object",
+   "value": {
+    "api": "api.gaussdb.instance.list",
+    "probe": "instance_info",
+    "count": 3,
+    "fetched_at": "2026-12-25 10:06:02",
+    "rows": [
+     {
+      "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+      "instance_name": "gauss-713c",
+      "instance_status": "ACTIVE",
+      "version": "V2.0-1.3",
+      "kernel_version": "505.2.1.SPC0800",
+      "type": "centralization_standard",
+      "port": 8000,
+      "private_ips": "10.0.0.9, 10.0.0.10, 10.0.0.11",
+      "matched_by": "private_ips",
+      "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+      "node_name": "gauss-713c_gaussdbv5dn1_0",
+      "role": "primary",
+      "node_status": "ACTIVE",
+      "node_ip": "10.0.0.9",
+      "is_target": true
+     },
+     {
+      "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+      "instance_name": "gauss-713c",
+      "instance_status": "ACTIVE",
+      "version": "V2.0-1.3",
+      "kernel_version": "505.2.1.SPC0800",
+      "type": "centralization_standard",
+      "port": 8000,
+      "private_ips": "10.0.0.9, 10.0.0.10, 10.0.0.11",
+      "matched_by": "private_ips",
+      "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+      "node_name": "gauss-713c_gaussdbv5dn2_0",
+      "role": "standby",
+      "node_status": "ACTIVE",
+      "node_ip": "10.0.0.10",
+      "is_target": false
+     },
+     {
+      "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+      "instance_name": "gauss-713c",
+      "instance_status": "ACTIVE",
+      "version": "V2.0-1.3",
+      "kernel_version": "505.2.1.SPC0800",
+      "type": "centralization_standard",
+      "port": 8000,
+      "private_ips": "10.0.0.9, 10.0.0.10, 10.0.0.11",
+      "matched_by": "private_ips",
+      "node_id": "f5f754bb912f8cd32dab68acdd91a5b4no14",
+      "node_name": "gauss-713c_gaussdbv5dn3_0",
+      "role": "standby",
+      "node_status": "ACTIVE",
+      "node_ip": "10.0.0.11",
+      "is_target": false
+     }
+    ]
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "管控平台上的实例 gauss-713c（2cbf1e208fec37e6c5ce657963f904a3in14）状态 ACTIVE，版本 505.2.1.SPC0800；节点 3 个：gauss-713c_gaussdbv5dn1_0 角色 primary 状态 ACTIVE；gauss-713c_gaussdbv5dn2_0 角色 standby 状态 ACTIVE；gauss-713c_gaussdbv5dn3_0 角色 standby 状态 ACTIVE",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E11",
+   "source": "api:api.gaussdb.instance.components",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "object",
+   "value": {
+    "api": "api.gaussdb.instance.components",
+    "probe": "components",
+    "count": 9,
+    "fetched_at": "2026-12-25 10:06:03",
+    "rows": [
+     {
+      "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+      "node_name": "gauss-713c_gaussdbv5dn1_0",
+      "node_status": "normal",
+      "availability_zone": "az1",
+      "component_id": "cm_1",
+      "component_type": "CM",
+      "role": "primary",
+      "raw_role": "master",
+      "component_status": "Primary",
+      "detail": ""
+     },
+     {
+      "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+      "node_name": "gauss-713c_gaussdbv5dn1_0",
+      "node_status": "normal",
+      "availability_zone": "az1",
+      "component_id": "etcd_7001",
+      "component_type": "ETCD",
+      "role": "primary",
+      "raw_role": "master",
+      "component_status": "StateLeader",
+      "detail": ""
+     },
+     {
+      "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+      "node_name": "gauss-713c_gaussdbv5dn1_0",
+      "node_status": "normal",
+      "availability_zone": "az1",
+      "component_id": "dn_6001",
+      "component_type": "DN",
+      "role": "primary",
+      "raw_role": "master",
+      "component_status": "Primary",
+      "detail": "Normal"
+     },
+     {
+      "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+      "node_name": "gauss-713c_gaussdbv5dn2_0",
+      "node_status": "normal",
+      "availability_zone": "az1",
+      "component_id": "cm_2",
+      "component_type": "CM",
+      "role": "standby",
+      "raw_role": "slave",
+      "component_status": "Standby",
+      "detail": ""
+     },
+     {
+      "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+      "node_name": "gauss-713c_gaussdbv5dn2_0",
+      "node_status": "normal",
+      "availability_zone": "az1",
+      "component_id": "etcd_7002",
+      "component_type": "ETCD",
+      "role": "standby",
+      "raw_role": "slave",
+      "component_status": "StateFollower",
+      "detail": ""
+     }
+    ]
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "组件 9 个，状态分布 Standby×4，Primary×2，StateFollower×2，StateLeader×1；cm_1(CM,primary) Primary；etcd_7001(ETCD,primary) StateLeader；dn_6001(DN,primary) Primary；另有 6 条",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E12",
+   "source": "api:api.gaussdb.instance.ha_balance",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "object",
+   "value": {
+    "api": "api.gaussdb.instance.ha_balance",
+    "probe": "ha_balance",
+    "count": 1,
+    "fetched_at": "2026-12-25 10:06:03",
+    "rows": [
+     {
+      "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+      "balanced": true
+     }
+    ]
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "主备平衡：平衡",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E13",
+   "source": "api:api.tpops.host.list",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "object",
+   "value": {
+    "api": "api.tpops.host.list",
+    "probe": "hosts",
+    "count": 3,
+    "fetched_at": "2026-12-25 10:06:04",
+    "rows": [
+     {
+      "host_id": "c1b220f6-635c-1a48-eb84-9cf69846bf83",
+      "host_name": "gauss-713c_root_0",
+      "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+      "data_ip": "10.0.0.9",
+      "data_center_id": "6e16e55d-22af-fc84-c981-13d864912275",
+      "type": "BMS",
+      "os_version": "V200R010",
+      "vcpus": 64,
+      "mem": 512,
+      "status": "in_use",
+      "related": true
+     },
+     {
+      "host_id": "2ce580ce-d60f-9af6-a173-71c495826577",
+      "host_name": "gauss-713c_root_1",
+      "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+      "data_ip": "10.0.0.10",
+      "data_center_id": "6e16e55d-22af-fc84-c981-13d864912275",
+      "type": "BMS",
+      "os_version": "V200R010",
+      "vcpus": 64,
+      "mem": 512,
+      "status": "in_use",
+      "related": true
+     },
+     {
+      "host_id": "c544ca84-2510-8633-e993-5a4b6d4f5b31",
+      "host_name": "gauss-713c_root_2",
+      "node_id": "f5f754bb912f8cd32dab68acdd91a5b4no14",
+      "data_ip": "10.0.0.11",
+      "data_center_id": "d71adcfa-b82a-9607-4637-327dad87c029",
+      "type": "BMS",
+      "os_version": "V200R010",
+      "vcpus": 64,
+      "mem": 512,
+      "status": "in_use",
+      "related": true
+     }
+    ]
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "主机 3 台（对上本实例 3 台）：gauss-713c_root_0 状态 in_use，64 核；gauss-713c_root_1 状态 in_use，64 核；gauss-713c_root_2 状态 in_use，64 核",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E14",
+   "source": "api:api.tpops.alarm.records",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "phenomenon",
+   "value": {
+    "api": "api.tpops.alarm.records",
+    "probe": "alarms",
+    "count": 1,
+    "fetched_at": "2026-12-25 10:06:03",
+    "rows": [
+     {
+      "alarm_id": "2893170",
+      "alarm_name": "数据库活跃会话数过高",
+      "severity": "major",
+      "status": "activated",
+      "active": true,
+      "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+      "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+      "first_alarm_time": "2026-12-25 09:56:25",
+      "last_alarm_time": "2026-12-25 10:06:00",
+      "description": "数据库活跃会话数过高:当前值 194,阈值 100"
+     }
+    ]
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "时间窗内本实例告警 1 条，其中仍激活 1 条：[major]数据库活跃会话数过高（首次 2026-12-25 09:56:25，最近 2026-12-25 10:06:00，激活）（未给起点,取终点前 24 小时）",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:00"
+  },
+  {
+   "id": "E15",
+   "source": "api:api.tpops.alarm.counts",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "phenomenon",
+   "value": {
+    "api": "api.tpops.alarm.counts",
+    "probe": "alarm_counts",
+    "count": 8,
+    "fetched_at": "2026-12-25 10:06:04",
+    "rows": [
+     {
+      "scope": "system",
+      "severity": "notice",
+      "count": 0
+     },
+     {
+      "scope": "system",
+      "severity": "minor",
+      "count": 0
+     },
+     {
+      "scope": "system",
+      "severity": "major",
+      "count": 0
+     },
+     {
+      "scope": "system",
+      "severity": "critical",
+      "count": 0
+     },
+     {
+      "scope": "instance",
+      "severity": "notice",
+      "count": 0
+     }
+    ]
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "平台当前告警数（全平台口径，不分实例）：系统/notice 0 条，系统/minor 0 条，系统/major 0 条，系统/critical 0 条，实例/notice 0 条，实例/minor 0 条，实例/major 1 条，实例/critical 0 条",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E16",
+   "source": "api:api.gaussdb.instance.volume_usage",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "phenomenon",
+   "value": {
+    "api": "api.gaussdb.instance.volume_usage",
+    "probe": "storage_usage",
+    "count": 1,
+    "fetched_at": "2026-12-25 10:06:05",
+    "rows": [
+     {
+      "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+      "used_gb": 1565.8,
+      "total_gb": 4096.0,
+      "used_pct": 38.23
+     }
+    ]
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "存储已用 1565.8 GB，共 4096.0 GB，使用率 38.23%",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E17",
+   "source": "api:api.gaussdb.inspection.records",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "phenomenon",
+   "value": {
+    "api": "api.gaussdb.inspection.records",
+    "probe": "platform_inspections",
+    "count": 0,
+    "fetched_at": "2026-12-25 10:06:05",
+    "rows": []
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "时间窗内平台没有对本实例做过巡检（平台返回 1 条,本实例时间窗内的 0 条）",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E18",
+   "source": "api:api.gaussdb.inspection.item_results",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "phenomenon",
+   "value": {
+    "api": "api.gaussdb.inspection.item_results",
+    "probe": "platform_inspection_items",
+    "count": 0,
+    "fetched_at": "2026-12-25 10:06:05",
+    "rows": []
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "平台没有可看的巡检检查项（平台返回 1 条,本实例时间窗内的 0 条；时间窗内平台没有对本实例做过巡检,没有检查项可看）",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E19",
+   "source": "sql:health.conn_states",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "phenomenon",
+   "value": {
+    "probe": "active_sessions",
+    "value": 199.0,
+    "unit": "个",
+    "role": "alert_check"
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "库内此刻活跃会话 199 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:02"
+  },
+  {
+   "id": "E20",
+   "source": "api:api.tpops.alarm.records",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "time",
+   "value": {
+    "alarm_id": "2893170",
+    "status": "activated",
+    "active": true,
+    "severity": "major",
+    "role": "alert_check"
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "平台告警记录「数据库活跃会话数过高」:首次 2026-12-25 09:56:25,最近 2026-12-25 10:06:00,仍激活",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 09:56:25"
+  },
+  {
+   "id": "E21",
+   "source": "api:api.tpops.monitor.metrics",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "phenomenon",
+   "value": {
+    "metric": "rds117_gaussv5_active_session",
+    "node": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+    "now": 196.0,
+    "peak": 202.0,
+    "role": "alert_check"
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "平台监控 rds117_gaussv5_active_session 节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 此刻 196个(2026-12-25 10:06:00),期间峰值 202个(2026-12-25 09:58:00),告警前基线约 43.5个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:00"
+  },
+  {
+   "id": "E22",
+   "source": "record:gaussdb-lockwait",
+   "kind": "measured",
+   "category": "Locks",
+   "metric": "等待方最长语句运行时间",
+   "value": "670.1s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:25），Locks：实例 的 等待方最长语句运行时间 = 670.1s（发现 LOCK_WAIT_LONG，阈值 >=60s 或时长未知；161 个会话被阻塞；最久的一条等在 relation 上）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:25"
+  },
+  {
+   "id": "E23",
+   "source": "record:gaussdb-lockwait",
+   "kind": "measured",
+   "category": "Locks",
+   "metric": "空闲事务持锁",
+   "value": "会话 140213876543232",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:25），Locks：会话 140213876543232 的 空闲事务持锁 = 会话 140213876543232（发现 LOCK_ROOT_IDLE_XACT，阈值 不应长期持有；状态 idle in transaction，事务已持续 2464.8 秒，仍持有 AccessShareLock）",
+   "objects": [
+    "会话 140213876543232"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:25"
+  },
+  {
+   "id": "E24",
+   "source": "record:gaussdb-lockwait",
+   "kind": "measured",
+   "category": "Locks",
+   "metric": "排在等锁 DDL 后面的会话数",
+   "value": "160",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:25），Locks：会话 140213901234567 的 排在等锁 DDL 后面的会话数 = 160（发现 LOCK_QUEUE_BEHIND_DDL，阈值 >0；relation 上的 DDL(会话 140213901234567，应用 ops-tool,等待方语句已运行 670.1 秒)自己在等锁,后面排着 160 个业务会话(应用 order-svc) —— 它们与已持锁者并不冲突,是被这条等锁…）",
+   "objects": [
+    "会话 140213901234567"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:25"
+  },
+  {
+   "id": "E25",
+   "source": "record:gaussdb-lockwait",
+   "kind": "measured",
+   "category": "锁等待（此刻）",
+   "metric": "概况",
+   "value": "此刻有 161 对阻塞关系，涉及 161 个等待会话（检查于 10:06:25，数据库时间）。",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:25），锁等待（此刻） 概况：此刻有 161 对阻塞关系，涉及 161 个等待会话（检查于 10:06:25，数据库时间）。",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:25"
+  },
+  {
+   "id": "E26",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "活跃会话数",
+   "value": "199",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:27），Connections：实例 的 活跃会话数 = 199（发现 ACTIVE_HIGH，阈值 >50；pg_stat_activity state=active）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:27"
+  },
+  {
+   "id": "E27",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Overview",
+   "metric": "概况",
+   "value": "命中率 99.3%、连接 493/1000、未在恢复、最老事务 2465s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:27），Overview 概况：命中率 99.3%、连接 493/1000、未在恢复、最老事务 2465s",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:27"
+  },
+  {
+   "id": "E28",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "概况",
+   "value": "共 493：active 199、idle 293、IIT 1；连接最多的应用：trade-svc 162 条（空闲 147，最晚一条 2.1 天前建立）、order-svc 160 条（空闲 0，最晚一条 11 分钟前建立）、query-svc 120 条（空闲 109，最晚一条 3.8 天前建立）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:27），Connections 概况：共 493：active 199、idle 293、IIT 1；连接最多的应用：trade-svc 162 条（空闲 147，最晚一条 2.1 天前建立）、order-svc 160 条（空闲 0，最晚一条 11 分钟前建立）、query-svc 120 条（空闲 109，最晚一条 3.8 天前建立）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:27"
+  },
+  {
+   "id": "E29",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections by App",
+   "metric": "概况",
+   "value": "全部客户端连接 484 条（按应用名合计，不分客户端地址，不含内核后台线程）：trade-svc 共 162 条（活跃 15、空闲 147；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 2.1 天前建立）；order-svc 共 160 条（活跃 160；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 11 分钟前建立）【注意：同时活跃 160 条，多半在等锁或卡在慢 SQL —— 先跑首诊（gaussdb-diagnose triage）或锁等待（gaussdb-lockwait）看它们在等什么，不能只凭这一行作答】；query-svc 共 120 条（活跃 11、空闲 109；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 10:06:27），Connections by App 概况：全部客户端连接 484 条（按应用名合计，不分客户端地址，不含内核后台线程）：trade-svc 共 162 条（活跃 15、空闲 147；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 2.1 天前建立）；order-svc 共 160 条（活跃 160；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 11 分钟前建立）【注意：同时活跃 160 条，多半在等锁或卡在慢 SQL —— 先跑首诊（gaussdb-diagnose triage）或锁等待（gaussdb-lockwait）看它们在等什么，不能只凭这一行作答】；query-svc 共 120 条（活跃 11、空闲 109；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:06:27"
+  },
+  {
+   "id": "E30",
+   "source": "api:api.gaussdb.config.change_history",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "change",
+   "value": {
+    "api": "api.gaussdb.config.change_history",
+    "probe": "param_history",
+    "count": 0,
+    "fetched_at": "2026-12-25 10:06:44",
+    "rows": []
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "时间窗内参数模板没有修改记录（参数模板 id 取自参数模板列表里名为 gauss-713c-params 的模板）",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E31",
+   "source": "api:api.gaussdb.task.list",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "change",
+   "value": {
+    "api": "api.gaussdb.task.list",
+    "probe": "tasks",
+    "count": 0,
+    "fetched_at": "2026-12-25 10:06:45",
+    "rows": []
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "时间窗内本实例没有平台任务",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E32",
+   "source": "api:api.tpops.audit.operations",
+   "kind": "measured",
+   "category": "inspect",
+   "metric": "change",
+   "value": {
+    "api": "api.tpops.audit.operations",
+    "probe": "operations",
+    "count": 0,
+    "fetched_at": "2026-12-25 10:06:46",
+    "rows": []
+   },
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "时间窗内平台上没有对本实例的操作记录",
+   "objects": [],
+   "confirmed": true,
+   "ts": ""
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "idle in transaction",
+     "CREATE OR REPLACE FUNCTION",
+     "CREATE OR REPLACE PACKAGE",
+     "AccessExclusiveLock",
+     "gs_asp",
+     "acquire lock",
+     "lockwait_timeout",
+     "max_connections",
+     "cm_agent"
+    ],
+    "signals": [
+     "大量会话 wait_status 为 acquire lock,block_sessionid 集中指向同一个正在执行 CREATE OR REPLACE FUNCTION / PACKAGE 的会话",
+     "该 DDL 会话自身也在等锁,它的 block_sessionid 指向 state 为 idle in transaction、xact_start 早于 DDL 的会话",
+     "DDL 开始后几分钟内等锁会话数持续上涨,连接数打满 max_connections,应用报无法连接数据库",
+     "DDL 等锁满 lockwait_timeout(本例 20 分钟)后超时退出,业务短暂恢复;再次执行同类 DDL 时重现",
+     "发生在应用版本变更窗口,变更脚本里有函数或包的重建"
+    ],
+    "anti_patterns": [
+     "不在业务数据变更中夹带 DDL 操作",
+     "不以 kill -9 强制结束数据库进程、触发主备倒换作为恢复手段"
+    ],
+    "action_conditions": [
+     "结束根阻塞会话前先评估该事务的内容,确认可以回滚",
+     "函数、包等 DDL 单独执行,不与数据变更放在同一批次"
+    ],
+    "id": "S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接",
+    "title": "未提交事务阻塞函数变更并耗尽数据库连接",
+    "score": 1.856,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 第一轮没有人工处理根阻塞会话,函数 DDL 等锁 20 分钟后被 lockwait_timeout 终止(19:31:50),业务短暂恢复。\n- 第二轮期间,19:38 左右现场人员对 DN 进程执行 kill -9,cm_agent 于 19:38:45 检测到 DN 异常并触发主备倒换,连接打满随之结束。这是现场历史操作:强制结束数据库进程会中断整个实例上的所有业务并引起倒换。现场应急,不作首选,不作常规恢复建议。\n\n**建议**\n\n1. 应急:由 DBA 沿 block_sessionid 链找到末端的根阻塞会话(idle in transaction、xact_start 最早),评估事务内容后结束该会话,让 DDL 和后续业务继续执行。\n2. 应急:根会话暂时不能结束时,先取消正在等锁的 DDL,出现积压就撤下 DDL。依据是本例函数 DDL 超时退出后业务即短暂恢复,说明撤下等锁的 DDL 能放开排在后面的业务请求。（整理补充，非现场原文）\n3. 应用侧:业务开启事务后及时提交;业务数据变更中不要带 DDL 操作,函数、包的重建与数据变更分开执行。\n4. 运维侧:变更执行 DDL 前,先检查目标对象上是否有长事务或 idle in transaction 会话;变更过程中盯住最长锁等待、阻塞链和连接余量。\n5. 参数(最后):执行 DDL 的会话单独设置较短的 lockwait_timeout,拿不到锁就快速失败,不要按实例当前的 20 分钟长时间排队。",
+    "sections": {
+     "现场": "某联机交易系统,GaussDB 集中式(HCS 8.1.1 部署),内核 503.1.0.SPC2000A,2025-03-31 晚间应用变更期间。实例连接数冲高,应用随后反馈无法连接数据库。时间线(取自 gs_asp 采样、内核日志和 cm_agent 日志):\n\n- 19:11:50,一个会话执行完存储过程后事务未提交,进入 idle in transaction 并持有对象锁(会话 A)。\n- 19:11:51,变更会话开始执行 CREATE OR REPLACE FUNCTION(会话 D);19:11:54 起在 gs_asp 中呈 acquire lock,请求的锁模式为 AccessExclusiveLock(8 级锁),block_sessionid 指向会话 A。\n- 19:13 起,监控上的等锁会话数持续上涨;19:10–19:40 的 gs_asp 采样里,大量业务会话的 block_sessionid 指向会话 D。\n- 19:13:37 起,内核日志记录连接数达到上限 5000(max_connections=5000),一直持续到 19:38:45。\n- 19:31:50,会话 D 的函数 DDL 等锁超过 lockwait_timeout(20min)超时退出;19:31:51 起业务短暂恢复。\n- 19:33:33 起,另一会话的事务同样未提交(idle in transaction,会话 B);会话 D 于 19:33:43 开始执行 CREATE OR REPLACE PACKAGE(第二轮等锁起点是 19:33:33 还是 19:33:43 待核实),被会话 B 阻塞,等锁持续到 19:38:45,业务请求再次积压。\n- 19:38 左右,现场人员对 DN 进程执行 kill -9;19:38:45 cm_agent 检测到 DN 进程",
+     "处置": "**现场处置**\n\n- 第一轮没有人工处理根阻塞会话,函数 DDL 等锁 20 分钟后被 lockwait_timeout 终止(19:31:50),业务短暂恢复。\n- 第二轮期间,19:38 左右现场人员对 DN 进程执行 kill -9,cm_agent 于 19:38:45 检测到 DN 异常并触发主备倒换,连接打满随之结束。这是现场历史操作:强制结束数据库进程会中断整个实例上的所有业务并引起倒换。现场应急,不作首选,不作常规恢复建议。\n\n**建议**\n\n1. 应急:由 DBA 沿 block_sessionid 链找到末端的根阻塞会话(idle in transaction、xact_start 最早),评估事务内容后结束该会话,让 DDL 和后续业务继续执行。\n2. 应急:根会话暂时不能结束时,先取消正在等锁的 DDL,出现积压就撤下 DDL。依据是本例函数 DDL 超时退出后业务即短暂恢复,说明撤下等锁的 DDL 能放开排在后面的业务请求。（整理补充，非现场原文）\n3. 应用侧:业务开启事务后及时提交;业务数据变更中不要带 DDL 操作,函数、包的重建与数据变更分开执行。\n4. 运维侧:变更执行 DDL 前,先检查目标对象上是否有长事务或 idle in transaction 会话;变更过程中盯住最长锁等待、阻塞链和连接余量。\n5. 参数(最后):执行 DDL 的会话单独设置较短的 lockwait_timeout,拿不到锁就快速失败,不要按实例当前的 20 分钟长时间排队。",
+     "最终验证": "已有记录:第一轮函数 DDL 超时退出后业务短暂恢复;第二轮在 19:38:45 主备倒换后,连接打满结束。两条 DDL 都没有成功执行。没有处置后的复验记录。\n\n建议复验:\n\n- 重新执行变更前,确认目标函数、包所涉对象上没有未提交事务;\n- 变更中跟踪最长锁等待、阻塞链和连接余量;\n- 变更后核对函数和包是否为预期定义(本次两条 DDL 均未拿到锁),并确认业务可用。"
+    },
+    "distinguishing_evidence": "关键读数:阻塞链有三层,业务会话 → 等 AccessExclusiveLock 的 DDL 会话 → idle in transaction 会话;撤下 DDL,业务即恢复。\n\n- **与「空闲事务直接持锁阻塞业务」区分**:看阻塞链的层数和中间节点。本案是三层:业务会话 → 等 AccessExclusiveLock 的 DDL 会话 → idle in transaction 会话;业务会话",
+    "historical_observation": "某联机交易系统,GaussDB 集中式(HCS 8.1.1 部署),内核 503.1.0.SPC2000A,2025-03-31 晚间应用变更期间。实例连接数冲高,应用随后反馈无法连接数据库。时间线(取自 gs_asp 采样、内核日志和 cm_agent 日志):\n\n- 19:11:50,一个会话执行完存储过程后事务未提交,进入 idle in transaction 并持有对象锁(会话 A)。\n",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "transactionid",
+     "ShareLock",
+     "acquire lock",
+     "gs_asp",
+     "statement_history",
+     "block_sessionid",
+     "unique_query_id"
+    ],
+    "signals": [
+     "等锁会话率从少量逐步升到约 40%(本例 20:40 开始出现等锁,21:40 升到 40%)",
+     "gs_asp 中等锁事件集中在 event=transactionid,锁模式 ShareLock,前一日同时段没有等锁会话",
+     "等锁最多的是同一条 UPDATE,每次只更新一行,当晚每小时调用量从约 1900 次陡增到 13 万次以上,前一日同时段为 0",
+     "statement_history 中该 UPDATE 的等待大部分是 wait transactionid,最长一次执行约 2000 秒",
+     "被阻塞会话的 block_sessionid 先后指向不同会话,阻塞者在 UPDATE 之后还在执行其他语句"
+    ],
+    "anti_patterns": [],
+    "action_conditions": [],
+    "id": "S3-20250519-APP-热点行并发更新和延迟提交推高等锁比例",
+    "title": "热点行并发更新和延迟提交推高等锁比例",
+    "score": 1.66,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 没有记录现场采用了哪项处置,也没有记录等锁何时消退。\n\n**建议**\n\n1. 应用侧:优化业务逻辑,执行 UPDATE 后及时提交,缩短 UPDATE 与事务提交之间的时间。\n2. 应用侧:在上层把并发更新同一行的行为消除或消减,在业务层合并或减少对同一行的并发修改。\n3. 应用侧:不要在更新热点行之后再执行其他耗时的业务语句;能调整顺序的,把热点行更新放到事务末尾、紧接着提交。（整理补充，非现场原文）\n4. 运维侧:对这类热点更新语句监控按业务键的并发度和等锁会话率,调用量异常陡增时提前预警。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某联机交易系统(财务管理类),GaussDB 内核 503.1.0.SPC2000,2025-05-19 晚间。21:40 左右业务反馈语句执行慢,等锁会话率较高。\n\n关键读数:\n\n- 监控:20:40 左右开始出现少量等锁会话,21:40 左右等锁会话率持续上涨到约 40%,20:40–22:40 持续上升。\n- gs_asp:问题时段有大量等锁事件,event=transactionid。对比前一日(18 日)同一时段,没有等锁会话。\n- 等锁最多的是一条 UPDATE(由存储过程调用,按多列业务键更新同一张业务表),每次只更新一行;语句统计中调用约 30.6 万次,最长一次执行约 2000 秒。\n- 该 UPDATE 按小时的调用次数:19 日 20 点、21 点、22 点、23 点分别为 1861、29198、109780、133321 次;18 日同时段为 0。\n- 样例会话:21:34:49 开始执行该 UPDATE,持续等锁到 21:53:18 左右,锁模式 ShareLock,期间 block_sessionid 先后是两个不同的会话;拿到锁后又执行了其他业务语句,到 21:55:06 左右事务才结束。\n\n影响:业务语句普遍变慢。",
+     "处置": "**现场处置**\n\n- 没有记录现场采用了哪项处置,也没有记录等锁何时消退。\n\n**建议**\n\n1. 应用侧:优化业务逻辑,执行 UPDATE 后及时提交,缩短 UPDATE 与事务提交之间的时间。\n2. 应用侧:在上层把并发更新同一行的行为消除或消减,在业务层合并或减少对同一行的并发修改。\n3. 应用侧:不要在更新热点行之后再执行其他耗时的业务语句;能调整顺序的,把热点行更新放到事务末尾、紧接着提交。（整理补充，非现场原文）\n4. 运维侧:对这类热点更新语句监控按业务键的并发度和等锁会话率,调用量异常陡增时提前预警。（整理补充，非现场原文）",
+     "最终验证": "没有改造后的复验记录。\n\n建议复验:按业务键统计并发度,比较改造前后同一热点行的持锁时长、排队深度、等锁会话率和成功更新量。"
+    },
+    "distinguishing_evidence": "关键读数:event=transactionid、单行 UPDATE、调用量陡增,block_sessionid 在多个活跃会话之间轮换。\n\n- **与「未提交事务阻塞函数变更并耗尽数据库连接」(S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接)区分**:那一案等的是对象锁(event=object、AccessExclusiveLock),链中间有 DDL,根会话是 idl",
+    "historical_observation": "某联机交易系统(财务管理类),GaussDB 内核 503.1.0.SPC2000,2025-05-19 晚间。21:40 左右业务反馈语句执行慢,等锁会话率较高。\n\n关键读数:\n\n- 监控:20:40 左右开始出现少量等锁会话,21:40 左右等锁会话率持续上涨到约 40%,20:40–22:40 持续上升。\n- gs_asp:问题时段有大量等锁事件,event=transactionid。对比",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "max_connections",
+     "session_timeout",
+     "Too many clients",
+     "The account has been locked",
+     "login_success",
+     "user_logout",
+     "targetServerType",
+     "pg_stat_activity"
+    ],
+    "signals": [
+     "应用连主节点报 Too many clients,按连接串依次寻主时连到容灾节点报 The account has been locked、连到冷备节点报 connection refused",
+     "审计日志 login_success 在 1–2 分钟内激增(本例 10:03–10:04 近 3000 次),之后长时间几乎没有成功建连",
+     "主节点在线会话数持续超过 max_connections(本例 3200),pg_stat_activity 可见会话数与在线计数对不上",
+     "运行日志中 due to session timeout 的断连重试集中出现(本例 10:15、10:34 各 2000 次以上)",
+     "主机侧建连报错约每分钟 1 万次;应用侧同时出现 Redis 故障、容器资源瓶颈或批量重启"
+    ],
+    "anti_patterns": [
+     "建连风暴未停止时不要只靠数据库侧操作恢复,先让业务侧停止建连动作"
+    ],
+    "action_conditions": [
+     "主备切换前确认切换会中断全部在线业务,并已通知应用侧（整理补充，非现场原文）"
+    ],
+    "id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+    "title": "Redis 故障与容器重启引发集中建连并挤占会话处理线程",
+    "score": 1.536,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n- 10:03,主节点 CPU 升到 100%;应用连主节点报 Too many clients。JDBC 连接串配置了 targetServerType=Master,按地址顺序依次寻主:连到同城容灾节点时账户被锁,报 The account has been locked;连到冷备节点(没有数据库进程监听)报 connection refused。\n- 10:03–10:04,审计日志 login_success 近 3000 次;10:04–11:06 期间只有 3 次建连成功。\n- 10:04,主节点 CPU 回落;在线会话数仍持续打满。\n- 10:06 起,业务容器因资源瓶颈(内存满)陆续故障重启,重启后继续集中重连;日志中主机侧建连报错约每分钟 1 万次,实际建连请求更多。备节点审计记录的 login_success 每分钟 2 万–4 万次。据 JDBC 依次寻主的行为推断,寻主时会先登录备节点,这个数可近似反映重试的建连量（整理补充，非现场原文）。\n- 10:15、10:34,运行日志各出现一次 2000 次以上「因 session timeout 断连、重试 10 次」的高峰。\n- 11:06,现场手动对集群执行主备切换(switchover;事件时间线中另记为「手动重启数据库」),故障恢复;同一时刻审计日志中有 3109 个会话因 session timeout ",
+     "处置": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+     "最终验证": "已有记录:11:06 主备切换后故障恢复,3109 个会话因 session timeout 登出。未记录处置后的复验。\n\n建议复验:\n\n- 模拟分批重启与集中重启两种方式,观测每秒建连量、登出延迟、在线会话数、CPU 以及已有交易成功率;\n- 模拟缓存故障,验证应用侧限流和退避重试生效后,在线会话数不再超过 max_connections。（整理补充，非现场原文）"
+    },
+    "distinguishing_evidence": "本案的关键读数是:会话打满之前没有锁等待和慢 SQL 积压,先出现的是成批的新建连接(1–2 分钟内数千次 login_success),空闲会话一次性因 session timeout 退出时故障才解除。\n\n- **与「未提交事务阻塞函数变更并耗尽数据库连接」(S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接)区分**:那一案连接打满之前先有等锁会话数持续上涨,gs_asp",
+    "historical_observation": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n-",
+    "superseded": [],
+    "related_runbooks": [
+     "KD-0018"
+    ]
+   }
+  ],
+  "rules": [],
+  "runbooks": [
+   {
+    "id": "RB-PRC-001",
+    "title": "慢存储过程定位到内部高耗时语句：活动会话采样、函数级耗时统计与自动计划日志",
+    "score": 0.949,
+    "applies": {
+     "product": "GaussDB"
+    },
+    "action_conditions": [
+     "- 能用 gsql 建两个连接：一个复现（执行过程），一个观察。\n- 有能复现问题的过程入参。`explain analyze` 会实际运行语句，先在隔离环境使用。\n- （整理补充，需评估，非现场原文）复现会真实执行过程（包括其中的写操作），优先在研发测试环境做；生产上复现要评估写入影响并走审批。\n- 方式二需要管理员用户连接（track_functions 需管理员权限设置）。**同一数据库同一时间只能有一个人用方式二**：多人同时用，pg_stat_user_functions 里数据混在一起，无法定位。\n- 方式三需要能把 gsql 的输出重定向到文件。\n- 开始前保存可比较的样本：入参、原执行计划、原耗时。"
+    ],
+    "action": "下文 `<schema>`、`<过程名>`、`<参数>` 换成实际值。\n\n### 方式一：采样活动会话，找到慢的过程和语句\n1. 连接一（gsql）执行慢的过程，二选一：\n\n```sql\ncall <schema>.<过程名>(<参数1>, <参数2>, ...);\nselect * from <schema>.<过程名>(<参数1>, <参数2>, ...);\n```\n\n2. 连接二多次执行下面的查询，观察当前正在执行的过程和语句（gsql 里先执行 `\\x` 切换为行转列显示，长语句更易读）：\n\n```sql\nselect pid, application_name, query, backend_start, query_start,\n       sysdate - query_start as runtime\n  from pg_stat_activity\n where state = 'active'\n   and usename not in ('<数据库初始用户>', '<运维管理账号>')\n   and query like '%<schema>.<过程名>%'\n   and query not like '%select pid,application_name,query,backend_start,query_start%'\n order by 4 desc;\n```\n\n（整理补充，需评估，非现场原文）最后两行用于排除观察语句本身并按会话开始时间倒序；也可以改用 `pid <> pg_backend_pid()` 排除当前会话，按 `query_start` 排序。\n\n3. 多次采样中 query 列反复出现、runtime 持续增长的那条语句，就是需要分析的语句。\n4. 看计划：`explain <SQL 语句>;` 看算子和访问路径；`explain analyze <SQL 语句>;` 看实际耗时。重点看：\n   - E-rows（估计行数）与 A-rows（实际行数）的偏差；\n   - A-time 最大的算子；\n   - 扫描方式：Seq Scan（全表扫描）、Bitmap Index Scan（用位图索引抓取数据页）、`Index Scan using 索引名`（普通索引扫描）；\n   - 输出末尾的 Total runtime（总耗时）。\n\n### 方式二：函数级统计，找出嵌套调用里最耗时的过程\n1. 用管理员用户以 gsql 连接数据库。\n2. 设置 search_path，保证过程能正常调用：\n\n```sql\nset search_path = \"$user\", public, dsc_ora_public, <schema>;\n```\n\n3. 导出当前统计备查（`select * from pg_stat_user_functions;` 的结果另存），再清零：\n\n```sql\nselect pg_stat_reset_single_function_counters(funcid) from pg_stat_user_functions;\n```\n\n4. 打开函数级统计：`set track_functions = all;`\n5. 调用过程：`call <schema>.<过程名>(<参数>);`\n6. 查看统计，按自身耗时排序：\n\n```sql\nselect *, self_time / calls as avg_time\n  from pg_stat_user_functions\n order by self_time desc;\n```\n\n   calls 是调用次数，total_time 含被调过程的耗时，self_time 只算过程自身。self_time 长的过程就是需要进一步分析的过程，转方式三。\n7. 由过程名查属主和所属包：\n\n```sql\nselect pg_get_userbyid(t1.pkgowner), t1.pkgname, t.proname\n  from pg_proc t, gs_package t1\n where t.proname = '<过程名>'\n   and t.propackageid = t1.oid;\n```\n\n### 方式三：自动计划日志，找过程内的慢语句\n1. 用 gsql 一次完成设置和调用，输出写入日志文件：\n\n```bash\ngsql <连接参数> -c \"set search_path = \\\"\\$user\\\", public, dsc_ora_public, <schema>; set enable_auto_explain = on; set auto_explain_level = notice; call <schema>.<过程名>(<参数>);\" > <目录>/<日志文件> 2>&1\n```\n\n2. 用文本工具在日志里搜索 `duration`，找出耗时长的语句及其执行计划。\n3. 对找出的慢语句再用 `explain` / `explain analyze` 分析，确定优化方案。\n\n### 收尾\n- 恢复诊断设置：`reset track_functions; reset enable_auto_explain; reset auto_explain_level;`，或直接断开会话。\n- 保存可比较的样本：优化前后的入参、计划和耗时放在一起，便于对比。"
+   }
+  ],
+  "defects": [
+   {
+    "id": "KD-0006",
+    "title": "存储过程游标取数过程中 COMMIT,且游标查询的哈希聚合等算子超过 work_mem 落盘时,读出的结果出现重复和遗漏",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 1.008
+   },
+   {
+    "id": "KD-0007",
+    "title": "单个事务含数万个子事务且日志量大时,逻辑解码发送完该事务后清理临时文件的开销被放大,解码推进缓慢",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 1.008
+   },
+   {
+    "id": "KD-0011",
+    "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 1.008
+   },
+   {
+    "id": "KD-0002",
+    "title": "505 版本用 COPY (查询) TO 导出含 START WITH … CONNECT BY 的层次查询时,导出结果与直接执行查询不一致",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 0.707
+   },
+   {
+    "id": "KD-0005",
+    "title": "505.2.1.SPC0900 之前,存储过程用集合类型变量的元素做过滤条件、以定制计划执行时,会话内存按扫描行数堆积,语句明显变慢",
+    "verdict": "本环境 505.2.1.SPC0800 受影响",
+    "score": 0.707
+   }
+  ],
+  "docs": [],
+  "graph_paths": [
+   {
+    "symptom": "新连接失败",
+    "cause": "未提交事务阻塞 DDL",
+    "cases": [
+     "S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接"
+    ]
+   }
+  ]
+ },
+ "timeline": [
+  {
+   "ts": "2026-12-16 03:53:15+08:00",
+   "source": "env.fingerprint",
+   "category": "restart",
+   "summary": "实例启动/重启时间点",
+   "objects": [],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-16 03:53:18+08:00",
+   "source": "env.fingerprint",
+   "category": "stats_reset",
+   "summary": "统计信息重置时间点",
+   "objects": [],
+   "evidence_id": ""
+  }
+ ],
+ "skipped_items": [],
+ "reliability_warnings": [],
+ "retry_count": 3,
+ "branches": [],
+ "pack_detail_file": "/data/gdaa/details/triage/20261225-100604-43555cb7edab-10.0.0.9__postgres.json",
+ "stop_code": "",
+ "triage_summary": "实例：10-0-0-9-postgres｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：2026-12-25 09:40:15 ~ now ｜ 首诊耗时：2.1s",
+ "query_text": "告警：数据库活跃会话数过高，active_sessions，当前值 168，阈值 100",
+ "session_digest": "bef086f3d4e55b89b476bab5da3ffb3995e8344745c5e86ce1e9f830acf86c2a",
+ "compound_leads": [],
+ "inspect": {
+  "session_id": "ses_d53d203f8fferuUTkERIeacffF",
+  "work": "/var/lib/gsdb/inspect/ses_d53d203f8fferuUTkERIeacffF",
+  "deadline_s": 300.0,
+  "level": "L2",
+  "instance": "10.0.0.9",
+  "db": "postgres",
+  "window": {
+   "begin": "2026-12-25 09:40:15",
+   "end": ""
+  },
+  "alert_verdict": "confirmed",
+  "alert_basis": "此刻仍越过阈值 100:库内此刻活跃会话 199 个;平台告警记录首次 2026-12-25 09:56:25、仍激活",
+  "sparse": false,
+  "claims": [
+   {
+    "slot": "time",
+    "summary": "2026-12-25 09:55:15+08:00",
+    "source": "trigger"
+   },
+   {
+    "slot": "phenomenon",
+    "summary": "数据库活跃会话数过高",
+    "source": "trigger"
+   }
+  ],
+  "topics": [
+   "conn",
+   "cpu",
+   "io",
+   "lock"
+  ]
+ }
+}

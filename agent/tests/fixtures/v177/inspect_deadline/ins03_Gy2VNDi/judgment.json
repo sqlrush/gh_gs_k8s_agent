@@ -1,0 +1,38 @@
+{
+ "status": "confirmed",
+ "root_causes": [
+  {
+   "candidate_id": "E1",
+   "evidence_ids": [
+    "E1",
+    "E2",
+    "E7",
+    "E20",
+    "E21",
+    "E23",
+    "E25"
+   ]
+  }
+ ],
+ "actions": [
+  {
+   "root_cause_id": "RC1",
+   "candidate_id": "A-E1-DDL"
+  },
+  {
+   "root_cause_id": "RC1",
+   "candidate_id": "A-E1-APP"
+  },
+  {
+   "root_cause_id": "RC1",
+   "candidate_id": "A-E1-APP-XACT"
+  }
+ ],
+ "data_interpretation": "本次「活跃会话数过高」属于锁等待阻塞，而非 CPU 瓶颈。依据：E1、E23、E25 实测此刻有 161 个会话被阻塞（E24 显示 160 个 order-svc 业务会话排在等待 AccessExclusiveLock 的 DDL 会话 140213901234567 后，根会话为 idle in transaction 的 report-svc 140213876543232），且平台监控 E21 显示活跃会话由告警前基线 43.5 升至峰值 202（增量约 158.5），与锁等待会话数 161 量级一致。排除 CPU 瓶颈：E4 为自统计重置 2026-12-16 03:53:18 以来的累计 CPU 耗时，不对应本次故障窗口；当前活跃会话激增直接源于锁队列积压，而非计算密集型 SQL 跑满 CPU。",
+ "kb_adoption": {
+  "precedent_matched": true,
+  "precedent_id": "S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接",
+  "precedent_note": "机制一致：均为三层阻塞链（160个业务会话 order-svc → 等 AccessExclusiveLock 的 DDL 会话 ops-tool 140213901234567 → idle in transaction 根会话 report-svc 140213876543232 持 AccessShareLock）。差异：先例版本为 503.1.0.SPC2000A（本例 505.2.1.SPC0800）；先例为 CREATE OR REPLACE FUNCTION/PACKAGE 且连接数打满 max_connections=5000，本例为 trade.t_order 上 DDL 等锁、连接 484/1000（48.4%）未耗尽，表现为活跃会话数由基线 43.5 升至峰值 202。",
+  "adopted_rule_ids": []
+ }
+}

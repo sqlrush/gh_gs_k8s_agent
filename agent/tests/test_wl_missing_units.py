@@ -310,6 +310,16 @@ def test_search_does_not_record_a_view_an_entry_reads(env):  # noqa: F811
     assert code == 0 and "pg_stat_bgwriter" not in load_ledger(path).wl_unreadable
 
 
+def test_search_records_runnable_hits_for_probe_first(env):  # noqa: F811
+    """v1.7.7 P2:检索带 --ledger 时命中的可执行条目记进台账(render 据此核对能查未查的缺口)。"""
+    env["runner"] = Runner(Client([Operation("8002", "后台写统计", "SQL", BGW_DRAFT)]))
+    path = str(save_ledger(_plain_ledger()))
+    code, _o, _t, _e = _run(["search", "--need", "后台写各类刷脏页次数", "--sql", BGW_DRAFT, "--ledger", path,
+                             "--format", "json"])
+    found = load_ledger(path).wl_found
+    assert code == 0 and [f["id"] for f in found] == ["8002"] and found[0]["need"] == "后台写各类刷脏页次数"
+
+
 def test_search_without_a_usable_ledger_keeps_its_result(env, tmp_path):  # noqa: F811
     path = str(save_ledger(_plain_ledger()))
     before = pathlib.Path(path).read_bytes()

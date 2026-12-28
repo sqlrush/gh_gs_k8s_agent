@@ -23,18 +23,30 @@
 //    (最后一段括号 / 引号 / 粗体没配对、代码块没收口、停在逗号顿号冒号上,或最后一行不是列表 / 表格 / 标题却没有句末标点)。
 //    误判:模型忘贴注释、又恰好以无标点的普通段落收尾时会被当成截断,交出的是兜底正文(级别、问题项、处置、待人工确认齐全,
 //    少了模型的展开);截断恰好停在句末、列表项或表格行上时认不出来,照旧补注释发布。
-// 4c. 内网地址(v1.7.2):本插件在 tool-scope.js 的回答出口之后跑,它换上的正文(补注释、兜底正文)不再经过那里。
-//    兜底正文会原样引用台账摘要(发现依据里的客户端地址、退回 client_addr 的备库名),交出前按同一规则
-//    (answer-tone.js 的 maskPrivateAddresses)再掩一次:触发原文里出现过的、出口记下的本会话不掩的地址
-//    (answer-tone.js 的 keptAddresses:用户原话里的、本会话登录过的实例)不掩;状态注释不动;
-//    别的 HTML 注释、代码块里的照掩,代码块前补一句「地址已隐去」的提示。
+// 4c. 内网地址与口吻(v1.7.2 / v1.7.8):本插件在 tool-scope.js 的回答出口之后跑,它换上的正文(补注释、兜底正文)
+//    不再经过那里。交出前按出口的同一规则(answer-tone.js 的 cleanInspectAnswer:先掩地址,再做巡检的保守版口吻清理,
+//    引用编号照留)再过一遍:触发原文里出现过的、出口记下的本会话不掩的地址(answer-tone.js 的 keptAddresses:
+//    用户原话里的、本会话登录过的实例)不掩,触发原文里出现过的编号不当台账编号;状态注释不动;别的 HTML 注释、
+//    代码块里的地址照掩,代码块前补一句「地址已隐去」的提示。落盘守护进程按这条消息组装 report.md,与回答逐字一致;
+//    出口已清理过的模型正文再过一遍不变。
+// 5. 到点交付(v1.7.7,inspect-deadline.js):巡检智能体的模型请求带会话标记;到点(时限前留出余量,不早于取证截止)
+//    还没回来的中止、到点后发起的不再发给模型,改交 inspect.py fallback 的兜底正文;模型接口回了不可重试的错误、
+//    取证截止后回了任何错误时也交兜底。兜底跑不出来时退回原来的结果。余量的推算见 inspect-deadline.js 文件头。
+//    请求发出时 finish 已跑(status.json 在、fallback=false)的,到点放宽到时限前 4 秒(写正文的请求多等一会儿)。
+// 5b. 截止后替模型提交(v1.7.8):过了取证截止线后的第一次工具结果(这次调用不是 render)、还没有结论、离时限还有
+//    时限的 5% 以上时,插件直接跑 inspect.py submit --work <目录> --render —— 按台账预填的判断(与 submit 给的同一份、
+//    已在本地过了证据门)走同一条 render 与 finish,输出带状态注释就算过门:工具结果后附写作素材与「直接写简短正文」,
+//    省掉模型读提交块、抄 JSON、等 render 那一轮(实测 15–17 秒,正文常因此赶不上到点交付)。跑不出来时照旧附提交块。
+//    status.json 是 finish 按真实过门的结论写的(fallback=false);之后写正文的请求到点被切,照旧交兜底、记 fallback=true。
+//    已有结论(模型自己的 render 过了门)时,提醒只说直接写简短正文,不再提 submit / render。
 //
 // 不依赖 npm 包;只导出一个插件函数(opencode 把每个导出都当插件加载)。
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { addressesIn } from "./answer-address.js"
-import { keptAddresses, maskPrivateAddresses } from "./answer-tone.js"
+import { cleanInspectAnswer, keptAddresses, keptIds } from "./answer-tone.js"
+import { FALLBACK_REPLY_MS, SESSION_HEADER, deliverAt, finishedDeliverAt, guardFetch, wrapProvider } from "./inspect-deadline.js"
 
 const AGENT = "inspector"
 const PYTHON = "/usr/local/bin/python3"
@@ -47,6 +59,8 @@ const EVIDENCE_SHARE = 0.85            // 与 common/triage/budget.py INSPECT_EV
 const SHELL_MS = 120_000
 const FALLBACK_MS = 20_000
 const SUBMIT_MS = 20_000
+const RENDER_MS = 20_000
+const RENDER_RESERVE_SHARE = 0.05      // 离时限不到这么多(300 秒时 15 秒)就不替模型提交:写正文来不及,到点交兜底
 const BODY_MIN_CHARS = 200             // 比这短又不带状态注释的文字当作中间过程的话,不动
 // 截断判定(4b):句末或结构收尾的字符;停在这些字符上一定是句中;成对的括号 / 引号
 const END_OK = /[。！？!?…．.」』）)》】”’"'`*|~]$/u
@@ -55,7 +69,8 @@ const STRUCTURAL = /^(?:[-*+]\s|\d+[.、)）]|\||#)/u
 const PAIRS = [["（", "）"], ["(", ")"], ["「", "」"], ["『", "』"], ["【", "】"], ["《", "》"], ["“", "”"]]
 const MAX_TRIGGER_CHARS = 64 * 1024
 const SESSION_ID = /^[A-Za-z0-9_-]{4,128}$/
-const STATUS_LINE = /^[ \t]*<!--\s*inspect-status\b.*?-->[ \t]*$/gm
+// 状态注释不论独占一行还是接在句尾都算(模型会把它接在最后一句后面);只留插件补在最后一行的那一条
+const STATUS_ANY = /[ \t]*<!--\s*inspect-status\b[^\n]*?-->/g
 const STATUS_PREFIX = "<!-- inspect-status "
 const STATUS_SUFFIX = " -->"
 const DIAGNOSE_SCRIPT = /gaussdb-diagnose\/scripts\/diagnose\.py/
@@ -71,6 +86,11 @@ const STOP_EVIDENCE = "巡检取证时间已到（时限的 85%）：不再取�
 const DEADLINE_PASSED = "巡检时限已到：不能再调用工具，立即按已有素材写正文，最后一行原样贴状态注释。"
 const WRAP_UP = "巡检快到步数上限（每轮最多 " + AGENT_STEPS + " 步，用完就调不了工具、走不到收尾）：不再取证、不读文件。" +
   "照抄 inspect.py submit 给出的提交块执行 render（第一次返回同行复核清单，第二次加 --peer-reviewed），通过后写正文，最后一行贴状态注释。"
+const AUTO_RENDERED = "已到时限的 85%，停止取证。插件已按台账预填的提交块替你提交了判断（已过核对并定级），" +
+  "不要再提交、不要再取数：直接按下面的写作素材写简短正文（先写级别和结论，再写问题项与处置、" +
+  "查不了的部分和待人工确认，每段两三句），最后一行原样贴状态注释。"
+const FINISHED_WRITE = "已到时限的 85%，结论已定级：不再取证、不再提交，直接按写作素材写简短正文（先写级别和结论，" +
+  "再写问题项与处置、待人工确认，每段两三句），最后一行原样贴状态注释。"
 const NO_QUESTION = "巡检会话不向现场提问、不派子代理：缺的信息自己取，取不到的写进「待人工确认」。"
 const NO_DIAGNOSE = "巡检会话不直接使用 gaussdb-diagnose：诊断子命令（record / detail / plan-branch / render）经 inspect.py 转交。"
 
@@ -99,7 +119,7 @@ function lastLine(text) {
 }
 
 function withComment(text, comment) {
-  const body = String(text || "").replace(STATUS_LINE, "").replace(/\s+$/, "")
+  const body = String(text || "").replace(STATUS_ANY, "").replace(/\s+$/, "")
   return (body ? body + "\n\n" : "") + comment + "\n"
 }
 
@@ -121,11 +141,36 @@ function runFallback(work) {
     { encoding: "utf8", timeout: FALLBACK_MS, stdio: ["ignore", "pipe", "pipe"] })
 }
 
+// 到点交付用:异步跑兜底(不阻塞事件循环),同一会话只跑一次,之后的请求交同一份正文
+function fallbackReply(s, work) {
+  s.fallbackReply ??= new Promise((resolve, reject) => {
+    execFile(PYTHON, ["-I", SCRIPT, "fallback", "--work", work],
+      { encoding: "utf8", timeout: FALLBACK_REPLY_MS, stdio: ["ignore", "pipe", "pipe"] },
+      (error, stdout) => error ? reject(error) : resolve(String(stdout || "")))
+  }).catch(error => {
+    delete s.fallbackReply
+    throw error
+  })
+  return s.fallbackReply
+}
+
 function submitBlock(work) {
   if (!work) return ""
   try {
     return execFileSync(PYTHON, ["-I", SCRIPT, "submit", "--work", work],
       { encoding: "utf8", timeout: SUBMIT_MS, stdio: ["ignore", "pipe", "pipe"] }).trim()
+  } catch {
+    return ""
+  }
+}
+
+// 截止后替模型提交(5b):输出里带状态注释(finish 给的)才算过门;报错、没过本地核对(退出码 2)、超时都当没跑成
+function prefilledRender(work, timeout) {
+  if (!work) return ""
+  try {
+    const out = execFileSync(PYTHON, ["-I", SCRIPT, "submit", "--work", work, "--render"],
+      { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] })
+    return String(out || "").includes(STATUS_PREFIX) ? String(out).trim() : ""
   } catch {
     return ""
   }
@@ -228,15 +273,49 @@ function finalText(state, s, text) {
   if (!hasComment && text.length < BODY_MIN_CHARS) return undefined
   if (!hasComment && status.fallback !== true && looksCut(text)) return fallbackOr(work, text, statusComment(status))
   const comment = statusComment(status)
-  const intact = lastLine(text) === comment && (text.match(STATUS_LINE) || []).length === 1
+  const intact = lastLine(text) === comment && (text.match(STATUS_ANY) || []).length === 1
   return intact ? undefined : withComment(text, comment)
+}
+
+// 截止线后第一次工具结果附的那段(5b):已有结论 → 直接写简短正文;能替模型提交 → 写作素材;否则提交块或停止取证提醒
+function cutoffNote(state, s, output, rendering) {
+  const work = state.work(s)
+  const status = work ? readStatus(work) : undefined
+  if (status) return status.fallback === false ? FINISHED_WRITE : STOP_EVIDENCE
+  if (state.phase(s) !== "cutoff" || !work) return STOP_EVIDENCE
+  const left = s.created + s.limit * 1000 - Date.now()
+  const rendered = !rendering && left >= s.limit * 1000 * RENDER_RESERVE_SHARE &&
+    prefilledRender(work, Math.max(1000, Math.min(RENDER_MS, left)))
+  if (rendered) return AUTO_RENDERED + "\n\n" + rendered
+  const block = !s.wrapNoted && !output.includes("inspect.py render") && submitBlock(work)
+  return block
+    ? "已到时限的 85%，停止取证。保留失败与未核实项，立即用下列预填提交块按原流程 render，写简短正文。无需再跑 submit。\n\n" + block
+    : STOP_EVIDENCE
 }
 
 export const GsdbInspectTurn = async () => {
   const state = inspectSessions()
   const mine = id => state.get(id)?.inspector === true
+  let provider = ""
+
+  // 到点按请求发出时的 status.json 定:finish 已跑(有 status.json、不是兜底写的)放宽到接近时限,否则照旧
+  function guardOf(id) {
+    const s = state.get(id)
+    const work = s?.inspector ? state.work(s) : ""
+    if (!work) return undefined
+    const finished = readStatus(work)?.fallback === false
+    const fireAt = (finished ? finishedDeliverAt : deliverAt)(s.created, s.limit, EVIDENCE_SHARE)
+    return { fireAt, cutoffAt: s.created + s.limit * 1000 * EVIDENCE_SHARE, deliver: () => fallbackReply(s, work) }
+  }
 
   return {
+    config: async config => {
+      provider = wrapProvider(config, upstream => guardFetch(upstream, guardOf)) || provider
+    },
+    "chat.headers": async (input, output) => {
+      if (!provider || input.model?.providerID !== provider || input.agent !== AGENT || !mine(input.sessionID)) return
+      output.headers[SESSION_HEADER] = input.sessionID
+    },
     event: async ({ event }) => {
       const p = event.properties || {}
       if (event.type === "session.created" && p.info?.id) {
@@ -277,9 +356,14 @@ export const GsdbInspectTurn = async () => {
       checkWrapUp(s, input.tool, args)
       if (input.tool === "bash" || input.tool === "shell") {
         checkCommand(state, s, args)
-        if (["record", "check", "detail"].includes(String(args.command || "").match(INSPECT_SCRIPT)?.[1])) {
+        const sub = String(args.command || "").match(INSPECT_SCRIPT)?.[1] || ""
+        if (["record", "check", "detail"].includes(sub)) {
           s.evidenceCalls ??= new Set()
           s.evidenceCalls.add(input.callID)
+        }
+        if (sub === "render" && input.callID) {
+          s.renderCalls ??= new Set()
+          s.renderCalls.add(input.callID)
         }
       }
     },
@@ -302,15 +386,10 @@ export const GsdbInspectTurn = async () => {
             " 秒。保留超时和缺口，不重试。核对下列提交块后直接 render，按返回要求完成复核，再写正文。\n" + block
         }
       }
+      const rendering = Boolean(input.callID) && Boolean(s.renderCalls?.delete(input.callID))
       if (s.reminded || state.phase(s) === "open") return
       s.reminded = true
-      const work = state.work(s)
-      const pending = !s.wrapNoted && state.phase(s) === "cutoff" && work && !readStatus(work)
-      const block = pending && !output.output.includes("inspect.py render") && submitBlock(work)
-      const note = block
-        ? "已到时限的 85%，停止取证。保留失败与未核实项，立即用下列预填提交块按原流程 render，写简短正文。无需再跑 submit。\n\n" + block
-        : STOP_EVIDENCE
-      output.output = output.output.replace(/\s+$/, "") + "\n\n" + note
+      output.output = output.output.replace(/\s+$/, "") + "\n\n" + cutoffNote(state, s, output.output, rendering)
     },
     "experimental.text.complete": async (input, output) => {
       if (!mine(input.sessionID) || typeof output?.text !== "string") return
@@ -318,7 +397,8 @@ export const GsdbInspectTurn = async () => {
       const s = state.get(input.sessionID)
       const fixed = finalText(state, s, output.text)
       if (typeof fixed !== "string" || !fixed.trim()) return
-      output.text = maskPrivateAddresses(fixed, new Set([...addressesIn(s.trigger), ...keptAddresses(input.sessionID)]))
+      const keepAddresses = new Set([...addressesIn(s.trigger), ...keptAddresses(input.sessionID)])
+      output.text = cleanInspectAnswer(fixed, { keep: keptIds(s.trigger), keepAddresses }).text
     },
   }
 }

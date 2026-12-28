@@ -155,6 +155,8 @@ COMMON = {
         "evidence/__init__.py", "evidence/action_policy.py", "evidence/deferred.py", "evidence/gate.py", "evidence/grounding.py", "evidence/kb_policy.py", "evidence/ledger.py", "evidence/lock_scope.py", "evidence/pack.py",
         "evidence/peer_review.py", "evidence/public_answer.py", "evidence/renderer.py", "evidence/schema.py", "evidence/corrections.py", "evidence/submission.py",
         "evidence/relayed_facts.py", "evidence/skillrec.py", "evidence/claim_support.py", "evidence/asked.py",
+        # render 的写作回执只给素材摘要、整份输出按上限先裁旧案原文再裁计划明细(v1.7.8);待核先例找回模型写过的排除理由
+        "evidence/writing_receipt.py", "evidence/precedent_note.py",
         # 巡检(v1.7.0):证据门的巡检档与巡检正文的写作规则;首诊按现象画像开关分项、知识库检索词
         "evidence/inspect_gate.py", "evidence/inspect_writing.py", "triage/kb_terms.py", "triage/switches.py",
         # 证据门(v1.7.0):数字核对拆出的 grounding_claims、参数变更作根因、参数回退核对、变更归因的参数结论
@@ -186,6 +188,8 @@ COMMON = {
         "evidence/proof_combo.py", "evidence/saturation.py", "evidence/upgrade_hold.py",
         # 根因是语句、台账里还没有它的计划或调优记录时,退回提示点名先跑调优(v1.7.3 rc9)
         "evidence/sqltune_gap.py",
+        # 收口时去掉没过核对的部分再核对,不把整份分析换成「还不能确定根因」(v1.7.8)
+        "evidence/close_salvage.py",
         # 写明起止的时段读数按「与所问窗口有重叠」判时间吻合(v1.7.3 rc9)
         "evidence/period_match.py",
         # 确证条件引了取数概况行时说它不是读数;量级只引文字状态行时点名同一次取数的计数读数(v1.7.3 rc9)
@@ -204,16 +208,39 @@ COMMON = {
         "evidence/asked_readings.py", "evidence/idle_timeouts.py", "triage/idle_txn.py",
         # 与根因同一对象或同一现象、讲清机制的关键读数单列进正文(v1.7.3 rc5)
         "evidence/key_readings.py",
+        # 首诊变更汇总里「未取数」、本轮已补取到的分项按补取的项数写进素材(v1.7.8)
+        "evidence/change_refresh.py",
         # 判断点了名、或同一对象同一时刻已在所引读数里的实测不进「正文禁提」(v1.7.3 rc8)
         "evidence/excluded_named.py",
         # 「还不能确定根因」的兜底正文写成人话:最强的线索、方向与具体的下一步(v1.7.3,从 renderer 拆出)
         "evidence/degraded.py", "evidence/closing_facts.py", "evidence/login_context.py", "evidence/row_closure.py", "evidence/catalog_focus.py",
         # 已知缺陷归因的证据门与写法:登记且命中、版本在受影响范围、鉴别条件逐条有实测才放「确认是已知缺陷」(v1.7.3)
         "evidence/defect_claim.py", "evidence/defect_writing.py",
+        # v1.7.7 WP2:缺口与台账交叉核对、潜在根因还差什么、读数口径、累计主次已确认、能查先查、给用户看的时点、
+        # 版本知识进 SQL 静态检查与写作素材、生产变更五要素的通用要求、持久状态已确认
+        "evidence/gap_audit.py", "evidence/missing_text.py", "evidence/reading_scope.py", "evidence/cumulative_scope.py",
+        "evidence/condition_fields.py", "evidence/proof_fill.py", "evidence/probe_first.py", "evidence/db_clock_text.py",
+        "evidence/action_defaults.py", "kb/version_facts.py", "evidence/persistent_state.py",
+        # 先例要求采用的范围:台账里没有先例所属类别的读数、问题也没说到这一类时不要求采用(v1.7.7);
+        # 自拟处置的字段别名(action / detail / tier / 字符串 risk / 自由文本执行方与审批)
+        "evidence/precedent_scope.py", "evidence/action_fields.py",
         # 高频短事务排队与自治事务的首诊判读、定时作业会话的两步止血、绑定参数的通用计划提示、
         # 处置写法(具体语句 / 人工执行 / 先后顺序)与布尔列读法、重建索引的处置句按原句采用(v1.7.3)
         "triage/lock_hot.py", "triage/autonomous.py", "jobstop.py", "bindplan.py",
         "evidence/action_writing.py", "evidence/bool_columns.py", "evidence/index_rebuild.py",
+        # 首诊自带登录、按问题类型当场执行的只读必查、截止收尾按台账逐条写读数与未查项、
+        # 截止收尾的「处置方向（需人工执行）」(v1.7.7)
+        "triage/autologin.py", "triage/closeout.py", "triage/must_check.py", "triage/must_check_run.py",
+        "triage/stopgap.py",
+        # 必查之后按台账现算的首诊提交块(现成确证组合给 confirmed 样例)与白名单「已执行，不要重跑」提示(v1.7.8)
+        "triage/checked_submission.py",
+        # 近期变更涉及的对象进首诊摘要;写入停了、维护或升级之后、没发版却变了这类问法在必查之前先取变更(v1.7.8)
+        "triage/change_lead.py",
+        # 证据门与写作素材(v1.7.7 WP2):给用户的时点按库钟写、缺口与台账交叉核对、能查先查、累计主次与读数口径、
+        # 潜在根因按缺的确证条件写、版本知识进 SQL 静态检查与写作素材
+        "evidence/condition_fields.py", "evidence/cumulative_scope.py", "evidence/db_clock_text.py", "evidence/gap_audit.py",
+        "evidence/missing_text.py", "evidence/probe_first.py", "evidence/proof_fill.py", "evidence/reading_scope.py",
+        "kb/version_facts.py",
         # 巡检编排与分析库(v1.7.0):与 runtime 共用(镜像里 runtime 也带,只是技能入口 gaussdb-inspect 只在巡检镜像)
         "inspect/*",
         # 管控 API 适配层(v1.7.0):库外数据(实例、拓扑、告警、监控、变更、备份……)按登记名经中间件取,两个诊断类包共用
@@ -331,6 +358,8 @@ ENV = {
     "GSDB_INSPECT_RECORD_LEDGER": (("diag",), "运行时注入", "巡检 record 转交子命令时提供本轮台账路径，无须手工设置"),
     "GSDB_RENDER_CALL": (("diag",), "运行时注入", "关联本次主诊工具调用与结论包。运行时为每次调用临时提供，普通命令行可省略"),
     "GSDB_RENDER_UNTIL_MS": (("diag",), "运行时注入", "本轮收尾时刻(毫秒时间戳):离它不够再修正一次时，结论包当场收口、不再退回。运行时为每次调用临时提供，普通命令行可省略"),
+    "GSDB_TURN_DEADLINE_MS": (("diag",), "运行时注入", "本轮收尾时刻(毫秒时间戳),交给首诊:首诊内置的只读必查按它给提交和写作留出时间，不够就不跑。运行时为每次首诊临时提供，普通命令行可省略"),
+    "GSDB_MUST_CHECK": (("diag",), "否", "设为 0 时首诊不按问题类型当场执行只读必查(排障用);不设为执行"),
     "GSDB_EVIDENCE_TURN": (("diag",), "运行时注入", "本次提问临时标识，仅用于复用相同范围的读数。巡检禁用，命令行缺省时不复用。"),
     "GSDB_ENV_QUESTION": (("diag",), "运行时注入", "变更追溯以本次问题核对可公开的实例名称"),
     "GSDB_ENV_NAMES": (("diag",), "运行时注入", "在当前对话按实例及数据库复用此前已确认公开的名称"),

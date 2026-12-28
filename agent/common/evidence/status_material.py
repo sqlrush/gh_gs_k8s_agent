@@ -2,6 +2,9 @@
 
 健康问题(issues_found)的处置:原来只收「复查 / 确认」类步骤;健康检查自己给出的处置原文、点名所引发现对象的处置、
 带人工确认前置条件的高风险动作,由 health_disposal 核对后原样采用(v1.7.0)。
+v1.7.8:结束会话只差「由 DBA」的补上(修正说明里记补了什么,原文不列进「不要照写」);对不上的分句逐句去掉、
+合格部分照用(去掉的分句列进素材的未采用原文,交给写作者衔接);巡检里只由带表态模板的发现触发的混淆对,
+由程序把表态补进 data_interpretation(inspect_gate.auto_pair_notes,证据门同一套判断)。
 """
 from __future__ import annotations
 
@@ -51,7 +54,39 @@ def status_material(m, judgment, rows):
                                       handoff_direction=m.followup("db_normal.handoff_direction", dn.handoff_direction, rows))
     elif status == "issues_found":
         fields["health_issues"] = tuple(_health_issue(m, issue, i) for i, issue in enumerate(judgment.health_issues))
+        notes = _pair_notes(m, judgment, rows)
+        if notes:
+            fields["data_interpretation"] = notes
     return fields
+
+
+PAIR_REASON = "补上混淆对的表态（由所引健康发现本身的含义写出）"
+
+
+def _pair_notes(m, judgment, rows) -> str:
+    """巡检里只由带表态模板的发现触发、模型没表态的混淆对:表态接在(过了核对的)数据解读后面。"""
+    from .inspect_gate import auto_pair_notes
+    notes = auto_pair_notes(m.ledger, judgment)
+    if not notes:
+        return ""
+    base = judgment.data_interpretation
+    kept = base if not base or _verbatim(base, rows, m.environment) else ""
+    added = "；".join(notes.values())
+    m.change("data_interpretation", "", added, PAIR_REASON)
+    return "；".join(x for x in (kept, added) if x)
+
+
+def _adopted(m, action, rows, field):
+    """按健康问题的处置写法采用(v1.7.0),补「由 DBA」、逐句取舍之后(v1.7.8);采用不了返回 None。"""
+    text = health_disposal.with_dba(action, rows)
+    kept, dropped = health_disposal.trimmed(text, rows)
+    if not kept or not health_disposal.accepted(kept, rows):
+        return None
+    if text != action:
+        m.change(field, "", health_disposal.DBA_CLAUSE, health_disposal.DBA_REASON, rows)
+    for clause in dropped:
+        m.change(field, clause, "", health_disposal.TRIMMED_REASON, rows)
+    return kept
 
 
 def _health_issue(m, issue, index):
@@ -59,12 +94,11 @@ def _health_issue(m, issue, index):
     path = f"health_issues[{index}]"
     # 健康检查给的处置原文、点名所引发现对象的处置、带前置条件的高风险动作原样采用(v1.7.0);
     # 其余仍只展示已选证据对应的复查,变更处置走完整的建议字段校验。
-    if health_disposal.accepted(issue.action, rows):
-        step = issue.action
-    else:
+    step = _adopted(m, issue.action, rows, path + ".action")
+    if step is None:
         step = action_step(issue.action, rows, ())
         if not _READ.search(step) or _METHOD.search(step) or grounding._named_facts(step, rows):
             step = ""
+        step = m.change(path + ".action", issue.action, step, "处置须关联实测并通过建议字段校验", rows)
     return replace(issue, title=m.fact(path + ".title", issue.title, rows),
-                   impact=m.fact(path + ".impact", issue.impact, rows),
-                   action=m.change(path + ".action", issue.action, step, "处置须关联实测并通过建议字段校验", rows))
+                   impact=m.fact(path + ".impact", issue.impact, rows), action=step)

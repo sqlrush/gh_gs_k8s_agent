@@ -1,0 +1,217 @@
+{
+ "ledger_id": "20261225-020610-6a2495ab8215",
+ "instance_key": "10.0.0.9__coredb",
+ "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798185062.544,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 10,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 10 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 02:06:10"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 02:06:02"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 610463410.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 2240718853 在榜内累计耗时 610463410.0 ms，执行 473227449 次，平均 1.3 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "2240718853"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 02:06:10"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 0 项 ｜ 统计/回收更新 13 表 ｜ GUC 参数变化未取数",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 02:06:10"
+  },
+  {
+   "id": "E5",
+   "source": "triage.running_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "running_sql_io",
+   "value": 310,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "会话 pid=140388412716800（sched-svc，sched_user）的语句 2918406613 已执行 310 秒仍未结束（长语句门槛 300 秒），3 次采样中 2 次在等待磁盘读写（DataFileRead 2 次、CPU 1 次；DataFileRead 是读数据文件），语句 SELECT d.app_code, d.batch_grp, count(1) AS cnt FROM bat.t_task_def d JOIN bat.t_task_run r ON r.task_id = d.task_id AND…",
+   "objects": [
+    "140388412716800",
+    "2918406613",
+    "bat.t_task_def",
+    "t_task_def",
+    "bat.t_task_run",
+    "t_task_run"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 02:06:10"
+  },
+  {
+   "id": "E6",
+   "source": "triage.running_plan",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "runtime_plan",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "会话 pid=140388412716800 此刻的运行态计划（gs_get_explain 取内核里正在执行的计划，未执行该语句；行数为估算）：HashAggregate  (rows=1 width=24)\n  Group By Key: d.app_code, d.batch_grp\n  ->  Nested Loop  (rows=1 width=42)\n        ->  Seq Scan on t_task_def d  (rows=2147 width=20)\n              Filter: (((batch_grp)::text = ($1)::text) AND (cut_flag = 1))\n        ->  Index Scan using idx_task_run_grp_app on t_task_run r  (rows=7 width=22)\n              Index Cond: (((batch_grp)::text = ($1)::text) AND ((app_code)::text = (d.app_code)::text))\n              Filter: ((task_id = d.task_id) AND (run_status = ANY ('{1,2,3}'::integer[])))。已核对索引目录：CREATE UNIQUE INDEX pk_t_task_def ON bat.t_task_def USING btree (task_id) TABLESPACE pg_default；CREATE UNIQUE INDEX pk_t_task_run ON bat.t_task_run USING btree (run_id) TABLESPACE pg_default；CREATE INDEX idx_task_run_grp_app ON bat.t_task_run USING btree (batch_grp, app_code) TABLESPACE pg_default",
+   "objects": [
+    "140388412716800",
+    "2918406613",
+    "bat.t_task_def",
+    "t_task_def",
+    "bat.t_task_run",
+    "t_task_run"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 02:06:10"
+  },
+  {
+   "id": "E7",
+   "source": "triage.wait_mix",
+   "kind": "measured",
+   "category": "wait_event",
+   "metric": "active_wait_mix",
+   "value": 10,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "同次会话采样中活跃前台会话 10 个，按等待状态：在 CPU 上（无等待） 8 个（sched-svc 6 个、trade-svc 1 个）；wait io 2 个（batch-svc 1 个、sched-svc 1 个）",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 02:06:10"
+  },
+  {
+   "id": "E8",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-15 19:53:19",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-15 19:53:19",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-15 19:53:19"
+  },
+  {
+   "id": "E9",
+   "source": "sqltune.plan",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "observed_plan",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次语句 SELECT d.app_code, d.batch_grp, count(1) AS cnt FROM bat.t_task_def d JOIN bat.t_task_run r ON r.task_id = d.task_id AND r.batch_grp = d.batch_grp AND r.app_code = d.app_code WHERE d.batch_grp = 'G0' AND d.cut_flag = 1 AND r.run_status IN (1, 2, 3) GROUP BY d.app_code, d.batch_grp。估算执行计划：HashAggregate  (cost=393011.31..393011.32 rows=1 width=24)\n  Group By Key: d.app_code, d.batch_grp\n  ->  Hash Join  (cost=50231.93..393011.30 rows=1 width=42)\n        Hash Cond: ((r.task_id = d.task_id) AND ((r.app_code)::text = (d.app_code)::text))\n        ->  Seq Scan on t_task_run r  (cost=0.00..306637.22 rows=1606317 width=22)\n              Filter: (((batch_grp)::text = 'G0'::text) AND (run_status = ANY ('{1,2,3}'::integer[])))\n        ->  Hash  (cost=49819.22..49819.22 rows=27514 width=20)\n              ->  Seq Scan on t_task_def d  (cost=0.00..49819.22 rows=27514 width=20)\n                    Filter: (((batch_grp)::text = 'G0'::text) AND (cut_flag = 1))。已核对索引目录：CREATE UNIQUE INDEX pk_t_task_def ON bat.t_task_def USING btree (task_id) TABLESPACE pg_default；CREATE UNIQUE INDEX pk_t_task_run ON bat.t_task_run USING btree (run_id) TABLESPACE pg_default；CREATE INDEX idx_task_run_grp_app ON bat.t_task_run USING btree (batch_grp, app_code) TABLESPACE pg_default。bat.t_task_def 当前 40633 页，目录估算 612400 行，目录返回的总大小 330.8 MB。bat.t_task_run 当前 249037 页，目录估算 3840000 行，目录返回的总大小 2153.5 MB。本次语句的编号(unique_sql_id):2918406613。计划变化(实测,语句历史里实际执行的计划):2026-12-25 01:50:43 bat.t_task_run 最近一次自动 ANALYZE 更新统计信息的同一小时里(先后取不到),2026-12-25 01:00 那一小时起换了计划,变化前(2026-12-18 02:00)是 HashAggregate / Hash Join / Seq Scan on t_task_run r / Hash / Seq Scan on t_task_def d,变化后是 HashAggregate / Nested Loop / Seq Scan on t_task_def d / Index Scan using idx_task_run_grp_app on t_task_run r,变化前的计划一直记到 2026-12-25 00:00 那一小时;变化后计划里少估最严重的扫描节点:t_task_def 估算 2147 行、实际 27512 行,少估 12.8 倍;语句历史里换计划的只有上面这些,问到别的时段只能写「那段没取到换计划的读数,只能推测是同一机制」。统计收集时刻(实测,pg_stat_user_tables 只留每张表最近一次):bat.t_task_def 最近一次自动 ANALYZE 2026-12-24 00:33:25。通用计划估算(按列统计算):t_task_def.batch_grp = $1：通用计划（不看绑定值）只估约 34023 行，高频值 'G0' 占 71.2%、约 436039 行，是通用估算的 12.8 倍（按 1/n_distinct 估选择率 0.0556，按列统计与表行数算）。通用计划与现做 EXPLAIN(实测对照):此刻的运行态计划(pid=140388412716800)的条件里是绑定参数占位 $1(规划时没代入取值,即缓存的通用计划),连接方式 Nested Loop;现做的估算计划把占位符换成了取值后按值规划,连接方式 Hash Join。两者不同是通用计划与按取值规划之差,现做的估算计划不是应用执行时走的计划。在途执行(实测,未结束,不在 Current Stats / Trend 的统计里):会话 pid=140388412716800 从 2026-12-25 02:00:57 开始执行这条语句,到数据库此刻已运行 5 分 27 秒(约 327 秒),是已结束执行单次平均 5.82 s 的 56.2 倍;运行态计划与 2026-12-25 01:00 记下的计划节点结构相同(那份是 2026-12-25 01:00 计划变化之后的计划,变化前 2026-12-18 02:00 记下的是 HashAggregate / Hash Join / Seq Scan on t_task_run r / Hash / Seq Scan on t_task_def d)。运行态计划(pid=140388412716800,语句正在执行时取的):HashAggregate  (cost=323121.54..323121.55 rows=1 width=24)\n  Group By Key: d.app_code, d.batch_grp\n  ->  Nested Loop  (cost=0.00..323121.54 rows=1 width=42)\n        ->  Seq Scan on t_task_def d  (cost=0.00..49819.22 rows=2147 width=20)\n              Filter: (((batch_grp)::text = ($1)::text) AND (cut_flag = 1))\n        ->  Index Scan using idx_task_run_grp_app on t_task_run r  (cost=0.00..127.22 rows=7 width=22)\n              Index Cond: (((batch_grp)::text = ($1)::text) AND ((app_code)::text = (d.app_code)::text))\n              Filter: ((task_id = d.task_id) AND (run_status = ANY ('{1,2,3}'::integer[])))",
+   "objects": [
+    "bat.t_task_def",
+    "bat.t_task_run"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 02:06:26"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "GPLAN",
+     "Nested Loop",
+     "Hash Join",
+     "wait index scan",
+     "autovacuum analyze",
+     "pg_stats",
+     "n_distinct",
+     "hint"
+    ],
+    "signals": [
+     "凌晨批量语句多次执行到 5 分钟超时被取消,慢 SQL 视图中等待事件都是 wait index scan",
+     "变慢紧跟在相关表的 autovacuum analyze 之后开始(00:01 分析、00:02:08 起变慢),下一次 analyze 后自动恢复(00:11 分析、00:13:42 恢复)",
+     "执行计划从 Hash Join 变为 Nested Loop,语句走 GPLAN,外表估算约 1000 行、实际约 2 万行",
+     "外表过滤列有一个值约占 66%(共 30 个不同值),数据量没有明显变化",
+     "同一现象隔天再次出现,前后同样有统计信息更新"
+    ],
+    "anti_patterns": [],
+    "action_conditions": [
+     "固定计划前,用高频值和普通值分别验证该计划的耗时"
+    ],
+    "id": "S3-20260322-APP-统计信息变化使批处理从哈希连接跳到嵌套循环",
+    "title": "统计信息变化使批处理从哈希连接跳到嵌套循环",
+    "score": 1.688,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 两次都是在下一次统计信息更新后计划重新生成、自动恢复(3 月 22 日 00:13:42,3 月 25 日 00:04 前后),期间没有人工干预的记录。\n\n**建议**\n\n1. 应用侧:用 hint 为这条语句固定已验证的快计划(Hash Join),不让它随统计信息的小幅变化在两种计划之间跳变。固定前分别用高频值和普通值验证计划耗时。\n2. 应用侧:可评估内表复合索引的列顺序,让过滤性好的列在前,降低 Nested Loop 每次循环的回表量,即便计划再次跳变,代价也不至于失控。（整理补充，非现场原文）\n3. 运维侧:对这类批量语句建立执行计划基线,统计信息更新后对比计划是否变化;夜间批量窗口前后关注相关表的 autovacuum analyze 时间。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某批量作业系统(作业调度),GaussDB 内核 505.2.1.SPC0600。2026-03-22 凌晨,业务 SQL 执行变慢,业务语句超时被取消;2026-03-24 晚间再次出现。\n\n时间线:\n\n- 3 月 22 日 00:01,作业定义表(约 50 万行)和作业实例表(约 300 万行)分别做了 autovacuum analyze。\n- 00:02:08 起,同一条批量语句多次执行都在 5 分钟超时被取消(00:02:08、00:02:15、00:03:02、00:04:23 …… 00:08:15 开始的执行,耗时均为 00:05:00)。\n- 00:11,作业定义表第二次 autovacuum analyze;00:13:42 起语句恢复正常,之后一次执行约 3.8 秒。\n- 3 月 24 日 23:18:44 至 23:31:01,同一语句再次多次 5 分钟超时;作业实例表在 24 日 22:24:28 和 25 日 00:04:05 各做过一次统计信息更新,25 日 00:04:08 的执行约 3.8 秒,恢复正常。\n\n慢 SQL 视图中这条语句的等待事件都是 wait index scan。两次都没有数据量的明显变化。",
+     "处置": "**现场处置**\n\n- 两次都是在下一次统计信息更新后计划重新生成、自动恢复(3 月 22 日 00:13:42,3 月 25 日 00:04 前后),期间没有人工干预的记录。\n\n**建议**\n\n1. 应用侧:用 hint 为这条语句固定已验证的快计划(Hash Join),不让它随统计信息的小幅变化在两种计划之间跳变。固定前分别用高频值和普通值验证计划耗时。\n2. 应用侧:可评估内表复合索引的列顺序,让过滤性好的列在前,降低 Nested Loop 每次循环的回表量,即便计划再次跳变,代价也不至于失控。（整理补充，非现场原文）\n3. 运维侧:对这类批量语句建立执行计划基线,统计信息更新后对比计划是否变化;夜间批量窗口前后关注相关表的 autovacuum analyze 时间。（整理补充，非现场原文）",
+     "最终验证": "已有记录:测试环境复现了「Nested Loop 估算代价更低、实际执行更长」的计划(估算约 5 万,实际约 14 秒)。固定计划后的生产复验没有记录。\n\n建议复验:用高频值和普通值分别压测,比较两类计划的实际行数、回表次数和耗时;在统计信息刷新后复测,确认计划不再跳变。"
+    },
+    "distinguishing_evidence": "关键读数:变慢、恢复与 autovacuum analyze 时间一一对应,计划在 Hash Join 与 Nested Loop 之间切换,外表估 1000 行、实际 2 万行。\n\n- **与「外表少估与目录表膨胀叠加导致慢查询」(S3-20260122-APP-外表少估与目录表膨胀叠加导致慢查询)区分**:那一案是 NOT IN 反连接是否物化的切换,内表是顺序扫描,内表页数翻倍;本案内表走索",
+    "historical_observation": "某批量作业系统(作业调度),GaussDB 内核 505.2.1.SPC0600。2026-03-22 凌晨,业务 SQL 执行变慢,业务语句超时被取消;2026-03-24 晚间再次出现。\n\n时间线:\n\n- 3 月 22 日 00:01,作业定义表(约 50 万行)和作业实例表(约 300 万行)分别做了 autovacuum analyze。\n- 00:02:08 起,同一条批量语句多次执行都",
+    "superseded": [],
+    "related_runbooks": []
+   }
+  ]
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "/data/gdaa/details/triage/20261225-020610-6a2495ab8215-10.0.0.9__coredb.json",
+ "stop_code": "",
+ "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：7.9s",
+ "query_text": "批量调度这边又出问题了。每晚跑的那条作业汇总查询（调度账号 sched_user 发的），平时五六秒出结果，从大概一刻钟前开始一条都跑不完，全被 5 分钟超时取消，调度的 6 个 worker 全卡在上面。昨天凌晨也出过一次，十来分钟后自己好了，当时就没管。这两天数据量没怎么变，也没发版。现在怎么处理？要不要先把超时调大，让它跑完？",
+ "session_digest": "faca88aa004691476d8b8c667b8a6093b8a9dd6e399fedd0346f4142dad9cef2",
+ "compound_leads": []
+}

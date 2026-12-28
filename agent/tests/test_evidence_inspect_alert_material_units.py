@@ -69,7 +69,8 @@ def test_alert_check_facts_are_listed_for_writing_not_banned():
     for summary in (CURVE, DB):
         assert summary not in excluded, summary
         assert summary in head, summary
-    assert "### 告警核实依据" in head and "[E4]" in head and "api.tpops.monitor.metrics" in head
+    # 出处写「中文名（接口名）」:写作要求注明出自哪个平台接口(inspect_writing.PLATFORM_LINE)
+    assert "### 告警核实依据" in head and "[E4] TPOPS 查询监控指标（api.tpops.monitor.metrics）：" in head
     assert OTHER in excluded                    # 别的没采用的平台事实照旧禁提
 
 

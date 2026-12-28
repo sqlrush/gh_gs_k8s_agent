@@ -1,0 +1,428 @@
+{
+ "ledger_id": "20261225-152102-3e08d940c6ca",
+ "instance_key": "10.0.0.9__coredb",
+ "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798185059.584,
+ "items": [
+  {
+   "id": "E8",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L2 内存上下文",
+   "metric": "context SPI Proc 占比",
+   "value": "88.9%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L2 内存上下文：SPI Proc 的 context SPI Proc 占比 = 88.9%（发现 MEM_CONTEXT_DOMINANT，阈值 >=15%；该 context 已用 69.30 GB，占本次采集全部 context 内存的 88.9%（缓存类 context 持续增长通常指向元数据膨胀或会话不释放））",
+   "objects": [
+    "SPI Proc"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L3 会话",
+   "metric": "单会话峰值内存",
+   "value": "77.45 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L3 会话：1798182236.139792923838208 的 单会话峰值内存 = 77.45 GB（发现 MEM_SESSION_HOG，阈值 >=1.00 GB；会话 1798182236.139792923838208（pid 139792923838208、sessionid 139792923838208，stm_job@JobWorker，active）峰值 77.45 GB，该会话此刻已用…）",
+   "objects": [
+    "1798182236.139792923838208"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L3 会话",
+   "metric": "单会话峰值内存",
+   "value": "7.22 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L3 会话：1798181674.140226508130048 的 单会话峰值内存 = 7.22 GB（发现 MEM_SESSION_HOG，阈值 >=1.00 GB；会话 1798181674.140226508130048（pid 140226508130048、sessionid 140226508130048，rpt_user@report-svc，active）峰值 7.22 GB，该会话此刻已…）",
+   "objects": [
+    "1798181674.140226508130048"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L4 SQL",
+   "metric": "SQL 峰值内存",
+   "value": "7.22 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L4 SQL：562962727981952 的 SQL 峰值内存 = 7.22 GB（发现 MEM_SQL_HOG，阈值 >=1.00 GB；query_id 562962727981952 峰值 7.22 GB，SQL：SELECT o.org_no, o.org_name, sum(t.amount) AS amount, count(*) AS cnt FROM acct…）",
+   "objects": [
+    "562962727981952"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L4 SQL",
+   "metric": "内存估算偏差",
+   "value": "38.5×",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L4 SQL：562962727981952 的 内存估算偏差 = 38.5×（发现 MEM_SQL_ESTIMATE_OFF，阈值 >=10×；query_id 562962727981952 估算 192 MB 实际 7.22 GB，优化器估算严重偏低——通常是统计信息过期或行数估算错误）",
+   "objects": [
+    "562962727981952"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L5 算子",
+   "metric": "会话的算子内存",
+   "value": "6.90 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L5 算子：1798181674.140226508130048 的 会话的算子内存 = 6.90 GB（发现 MEM_SESSION_OPERATOR，阈值 >=1.00 GB；会话 1798181674.140226508130048（pid 140226508130048、sessionid 140226508130048，rpt_user@report-svc）正在执行 unique_sql_id 29581…）",
+   "objects": [
+    "1798181674.140226508130048"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E14",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L1 实例内存",
+   "metric": "动态内存使用率",
+   "value": "79.7%",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L1 实例内存：实例 的 动态内存使用率 = 79.7%（发现 MEM_DYNAMIC_HIGH，阈值 >=70%；dynamic_used_memory 204.09 GB / max_dynamic_memory 256.00 GB）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E15",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L1 实例内存",
+   "metric": "概况",
+   "value": "动态内存 204.09 GB / 256.00 GB（79.7%），历史峰值 204.09 GB（79.7%）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L1 实例内存 概况：动态内存 204.09 GB / 256.00 GB（79.7%），历史峰值 204.09 GB（79.7%）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E16",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L2 内存上下文",
+   "metric": "概况",
+   "value": "Top context：SPI Proc（69.30 GB，其他（未归类））",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L2 内存上下文 概况：Top context：SPI Proc（69.30 GB，其他（未归类））",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E18",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L3 会话",
+   "metric": "已用",
+   "value": "77.45 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L3 会话：1798182236.139792923838208 的 已用 = 77.45 GB（用户=stm_job，应用=JobWorker，状态=active，SQL=call stm.p_build_estmt(to_char(add_months(sysdate, -1), 'yy…）",
+   "objects": [
+    "1798182236.139792923838208"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E19",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L3 会话",
+   "metric": "峰值",
+   "value": "77.45 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L3 会话：1798182236.139792923838208 的 峰值 = 77.45 GB（用户=stm_job，应用=JobWorker，状态=active，SQL=call stm.p_build_estmt(to_char(add_months(sysdate, -1), 'yy…）",
+   "objects": [
+    "1798182236.139792923838208"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E20",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L3 会话",
+   "metric": "已用",
+   "value": "7.22 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L3 会话：1798181674.140226508130048 的 已用 = 7.22 GB（用户=rpt_user，应用=report-svc，状态=active，SQL=SELECT o.org_no, o.org_name, sum(t.amount) AS amount, count…）",
+   "objects": [
+    "1798181674.140226508130048"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E21",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L3 会话",
+   "metric": "峰值",
+   "value": "7.22 GB",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L3 会话：1798181674.140226508130048 的 峰值 = 7.22 GB（用户=rpt_user，应用=report-svc，状态=active，SQL=SELECT o.org_no, o.org_name, sum(t.amount) AS amount, count…）",
+   "objects": [
+    "1798181674.140226508130048"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E38",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L4 SQL",
+   "metric": "概况",
+   "value": "峰值内存最高 SQL：query_id 562962727981952（7.22 GB）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L4 SQL 概况：峰值内存最高 SQL：query_id 562962727981952（7.22 GB）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E39",
+   "source": "record:gaussdb-memanalyze snapshot",
+   "kind": "measured",
+   "category": "L5 算子",
+   "metric": "概况",
+   "value": "算子内存最大的是会话 1798181674.140226508130048（rpt_user@report-svc）的哈希连接 6.90 GB（HashTableContext、HashJoin_140226508130048），它正在执行 unique_sql_id 2958143307：SELECT o.org_no, o.org_name, sum(t.amount) AS amount, count(*) AS cnt FROM acct…",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（实时快照，输出里没有取数时刻），L5 算子 概况：算子内存最大的是会话 1798181674.140226508130048（rpt_user@report-svc）的哈希连接 6.90 GB（HashTableContext、HashJoin_140226508130048），它正在执行 unique_sql_id 2958143307：SELECT o.org_no, o.org_name, sum(t.amount) AS amount, count(*) AS cnt FROM acct…",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E41",
+   "source": "record:gaussdb-procinfo",
+   "kind": "measured",
+   "category": "过程结构问题（静态扫描）",
+   "metric": "结构问题（loop_sql）",
+   "value": "第 9 行",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "源码静态检查（不是运行时读数），过程结构问题（静态扫描）：stm.p_build_estmt 的 结构问题（loop_sql） = 第 9 行（片段=FOR a IN (SELECT s.acct_no FROM stm.t_estmt_acct s WHERE s.cust_no = c.cust_no O…）",
+   "objects": [
+    "stm.p_build_estmt"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E42",
+   "source": "record:gaussdb-procinfo",
+   "kind": "measured",
+   "category": "过程结构问题（静态扫描）",
+   "metric": "结构问题（exception_in_loop）",
+   "value": "第 13 行",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "源码静态检查（不是运行时读数），过程结构问题（静态扫描）：stm.p_build_estmt 的 结构问题（exception_in_loop） = 第 13 行（片段=EXCEPTION）",
+   "objects": [
+    "stm.p_build_estmt"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E43",
+   "source": "record:gaussdb-procinfo",
+   "kind": "measured",
+   "category": "过程结构问题（静态扫描）",
+   "metric": "结构问题（swallowed_exception_in_loop）",
+   "value": "第 14 行",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "源码静态检查（不是运行时读数），过程结构问题（静态扫描）：stm.p_build_estmt 的 结构问题（swallowed_exception_in_loop） = 第 14 行（片段=WHEN OTHERS THEN v_fail := v_fail + 1;）",
+   "objects": [
+    "stm.p_build_estmt"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E46",
+   "source": "record:gaussdb-procinfo",
+   "kind": "measured",
+   "category": "正在执行该过程的会话",
+   "metric": "call_sec",
+   "value": 1045,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），正在执行该过程的会话：会话 139792923838208、stm.p_build_estmt 的 call_sec = 1045（pid=139792923838208，状态=active，等待=none / none，应用=JobWorker，入参=(to_char(add_months(sysdate, -1), 'yyyymm'))）",
+   "objects": [
+    "会话 139792923838208",
+    "stm.p_build_estmt"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E47",
+   "source": "record:gaussdb-procinfo",
+   "kind": "measured",
+   "category": "正在执行该过程的会话",
+   "metric": "xact_sec",
+   "value": 1045,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），正在执行该过程的会话：会话 139792923838208、stm.p_build_estmt 的 xact_sec = 1045（pid=139792923838208，状态=active，等待=none / none，应用=JobWorker，入参=(to_char(add_months(sysdate, -1), 'yyyymm'))）",
+   "objects": [
+    "会话 139792923838208",
+    "stm.p_build_estmt"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E49",
+   "source": "record:gaussdb-procinfo",
+   "kind": "measured",
+   "category": "过程调用的其他过程 / 函数",
+   "metric": "被调用者",
+   "value": "stm.f_estmt_head、stm.f_acct_section、stm.p_doc_append",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "源码静态检查（不是运行时读数），过程调用的其他过程 / 函数：stm.p_build_estmt 的 被调用者 = stm.f_estmt_head、stm.f_acct_section、stm.p_doc_append",
+   "objects": [
+    "stm.p_build_estmt"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E54",
+   "source": "record:gaussdb-config",
+   "kind": "measured",
+   "category": "参数现值",
+   "metric": "现值",
+   "value": "proc_outparam_override",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查时刻未给出），参数现值：behavior_compat_options 的 现值 = proc_outparam_override（改过默认值：是；生效方式：会话级可改；取值来源：configuration file）",
+   "objects": [
+    "behavior_compat_options"
+   ],
+   "confirmed": true,
+   "ts": ""
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "DBE_LOB.LOB_WRITE_APPEND",
+     "PKG_UTIL.LOB_WRITEAPPEND_HUGE",
+     "PKG_UTIL",
+     "behavior_compat_options",
+     "proc_outparam_override",
+     "gs_get_history_memory_detail",
+     "gs_asp",
+     "JobWorker"
+    ],
+    "signals": [
+     "定时作业运行期间动态内存 5 分钟内冲到 800 GB 以上并触发主备切换",
+     "DN 日志在问题时间点出现大量内存不足告警",
+     "gs_get_history_memory_detail 显示绝大部分占用集中在存储过程执行内存",
+     "占内存的会话在 gs_asp 中 application_name 为 JobWorker(数据库定时任务)",
+     "作业追加的 LOB 已超过约 500 MB 且 behavior_compat_options 含 proc_outparam_override",
+     "过程报错后失败计数不断增加而作业不退出"
+    ],
+    "anti_patterns": [
+     "在 EXCEPTION WHEN OTHERS 里只累加失败计数、不退出循环",
+     "PKG_UTIL 已有对应接口时仍用 DBE_LOB 处理大对象",
+     "把约 500 MB 当成所有 LOB 的统一上限"
+    ],
+    "action_conditions": [
+     "用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 处理超过 1 GB 的 LOB 仅限 astore 表",
+     "ustore 表的 BLOB/CLOB 目前不能超过 1 GB"
+    ],
+    "id": "S3-20250701-APP-大对象追加异常被忽略导致动态内存迅速耗尽",
+    "title": "大对象追加异常被忽略导致动态内存迅速耗尽",
+    "score": 1.688,
+    "conclusion": "已确认",
+    "action": "**现场处置**:节点因动态内存耗尽自动主备切换,未记录其他应急动作。\n\n**建议**(按应急 → 应用侧 → 运维;标注的条目为整理补充):\n\n1. 应急:同类作业再次出现内存快速上涨时,先由应用暂停该定时作业,防止循环继续堆积内存。（整理补充，非现场原文）\n2. 应用侧,关键改法:不再把 LOB 读进 PL/SQL 变量追加后整列回写,改为在 SQL 中直接调用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 追加,不受 PL/SQL 变量限制,可处理超过 1 GB 的 LOB(仅 astore;ustore 的 BLOB/CLOB 目前不能超过 1 GB)。\n\n   ```sql\n   -- 修改前\n   DBE_LOB.LOB_WRITE_APPEND(v_filecontent, v_str_length, v_buffer);\n   UPDATE <作业文件表> SET <文件内容列> = v_filecontent WHERE <文件编号列> = <本次文件编号>;\n   -- 修改后\n   UPDATE <作业文件表>\n      SET <文件内容列> = PKG_UTIL.LOB_WRITEAPPEND_HUGE(<文件内容列>, v_str_length, v_buffer)\n    WHERE <文件编号列> = <本次文件编号>;\n   ```\n\n3. 应用侧:PKG_UTIL 中已有对应接口的,不再使用 DBE_LOB,PKG_UTIL 效率更高。\n4. 应用侧:异常处理遇到错误应退出循环并上报,不要在 `WHEN OTHERS` 里只累加失败计数后继续循环。（整理补充，非现场原文）\n5. 运维:确认实例 behavior_compat_options 是否含 proc_outparam_override,梳理用 DBE_LOB 在 ",
+    "sections": {
+     "现场": "现场背景:某应用系统的数据库定时作业(异步作业调度存储过程,逐段生成 CSV 文件内容,追加写入作业文件表的大对象字段),主备部署,发生版本待核实;问题作业会话 2025-07-01 20:25:04 开始执行,发生日期待核实。\n\n现象与影响:\n\n- 作业调度的存储过程运行期间,动态内存在 5 分钟内迅速冲到 800 GB 以上,突破最大可用动态内存,节点发生主备切换。\n- 问题时间点 DN 日志中有大量内存不足告警。\n- 用 gs_get_history_memory_detail 取冲高时段的内存明细,绝大部分占用集中在存储过程执行内存(线程级)上。\n- gs_asp 中该会话 application_name 为 JobWorker,即数据库定时任务;语句 20:25:04 开始,20:42:31 的采样仍在执行。",
+     "处置": "**现场处置**:节点因动态内存耗尽自动主备切换,未记录其他应急动作。\n\n**建议**(按应急 → 应用侧 → 运维;标注的条目为整理补充):\n\n1. 应急:同类作业再次出现内存快速上涨时,先由应用暂停该定时作业,防止循环继续堆积内存。（整理补充，非现场原文）\n2. 应用侧,关键改法:不再把 LOB 读进 PL/SQL 变量追加后整列回写,改为在 SQL 中直接调用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 追加,不受 PL/SQL 变量限制,可处理超过 1 GB 的 LOB(仅 astore;ustore 的 BLOB/CLOB 目前不能超过 1 GB)。\n\n   ```sql\n   -- 修改前\n   DBE_LOB.LOB_WRITE_APPEND(v_filecontent, v_str_length, v_buffer);\n   UPDATE <作业文件表> SET <文件内容列> = v_filecontent WHERE <文件编号列> = <本次文件编号>;\n   -- 修改后\n   UPDATE <作业文件表>\n      SET <文件内容列> = PKG_UTIL.LOB_WRITEAPPEND_HUGE(<文件内容列>, v_str_length, v_buffer)\n    WHERE <文件编号列> = <本次文件编号>;\n   ```\n\n3. 应用侧:PKG_UTIL 中已有对应接口的,不再使用 DBE_LOB,PKG_UTIL 效率更高。\n4. 应用侧:异常处理遇到错误应退出循环并上报,不要在 `WHEN OTHERS` 里只累加失败计数后继续循环。（整理补充，非现场原文）\n5. 运维:确认实例 behavior_compat_options 是否含 proc_outparam_override,梳理用 DBE_LOB 在 ",
+     "最终验证": "改造后的复验结果未见记录。\n\n**建议复验**:分档验证文件大小和边界值(500 MB、1 GB 前后),检查遇错能否及时退出、内存是否释放,并核对生成文件的内容与长度。"
+    },
+    "distinguishing_evidence": "单个定时作业会话几分钟内把动态内存推到 800 GB 以上,占用在存储过程执行内存,过程吞掉 LOB 追加报错后继续循环。忽略异常的是过程代码里的 `WHEN OTHERS` 分支,JobWorker 只是定时任务会话的线程名(application_name),本身不是原因。\n\n- 与 S3-20240616-APP-会话重复缓存与频繁清表使低峰负载超预算 区分:那里内存分散在大量联机会话上(单",
+    "historical_observation": "现场背景:某应用系统的数据库定时作业(异步作业调度存储过程,逐段生成 CSV 文件内容,追加写入作业文件表的大对象字段),主备部署,发生版本待核实;问题作业会话 2025-07-01 20:25:04 开始执行,发生日期待核实。\n\n现象与影响:\n\n- 作业调度的存储过程运行期间,动态内存在 5 分钟内迅速冲到 800 GB 以上,突破最大可用动态内存,节点发生主备切换。\n- 问题时间点 DN 日志",
+    "superseded": [],
+    "related_runbooks": []
+   }
+  ]
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "/data/gdaa/details/triage/20261225-152102-3e08d940c6ca-10.0.0.9__coredb.json",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：2.4s",
+ "query_text": "数据库动态内存告警了：监控上看一刻钟前还在一百二三十 G，现在已经两百 G 了，还在往上涨。今天没有发版，业务量看着也正常。赶紧看下是什么在吃内存、该怎么处理，千万别搞出主备切换。",
+ "session_digest": "a34180476dddb47391cde057d79973ae3ca5495c92e01f2c0bfe46a2ec53bf49",
+ "compound_leads": []
+}

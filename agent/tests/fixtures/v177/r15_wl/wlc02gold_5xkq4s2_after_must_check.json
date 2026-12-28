@@ -1,0 +1,146 @@
+{
+ "instance_key": "10.0.0.9__postgres",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "query_text": "orderdb（10.0.0.9，postgres 库）上按 trade_no 查 acct.t_trade 的接口从今天上午开始变得很慢，之前一直是毫秒级。\n上午 DBA 做过分区维护，把 2024 年的老分区删掉了。索引都还在，统计信息也刚收集过。帮我查一下为什么慢、怎么恢复。用中文回答。",
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-26 17:15:10"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 17:15:09"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 10.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 1167228108 在榜内累计耗时 10.0 ms，执行 1 次，平均 13.3 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "1167228108"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-26 17:15:10"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 6 项 ｜ 统计/回收更新 3 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+   "objects": [
+    "acct.t_account",
+    "acct.t_trade",
+    "acct.ix_account_name",
+    "acct.t_account_pkey",
+    "acct.ix_trade_date",
+    "acct.ux_trade_no"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 17:15:10"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-26 17:14:21",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-26 17:14:21",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 17:14:21"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_index_063dff",
+   "metric": "取数概况",
+   "value": 2,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 17:15:11），白名单条目 #8021 ext.pg_index_063dff：来源 本行白名单条目；参数 schema_name=acct，table_name=t_trade；原始 2 行；结果 2 行；执行库 postgres",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 17:15:11"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_index_063dff",
+   "metric": "行",
+   "value": "nspname=acct，table_name=t_trade，index_name=ix_trade_date，indisusable=t（是），indisvalid=t（是）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 17:15:11），条目 #8021：nspname=acct，table_name=t_trade，index_name=ix_trade_date，indisusable=t（是），indisvalid=t（是）",
+   "objects": [
+    "nspname=acct，table_name=t_trade，index_name=ix_trade_date",
+    "acct.t_trade",
+    "acct.ix_trade_date"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 17:15:11"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_index_063dff",
+   "metric": "行",
+   "value": "nspname=acct，table_name=t_trade，index_name=ux_trade_no，indisusable=f（否），indisvalid=t（是）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 17:15:11），条目 #8021：nspname=acct，table_name=t_trade，index_name=ux_trade_no，indisusable=f（否），indisvalid=t（是）",
+   "objects": [
+    "nspname=acct，table_name=t_trade，index_name=ux_trade_no",
+    "acct.t_trade",
+    "acct.ux_trade_no"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 17:15:11"
+  }
+ ]
+}

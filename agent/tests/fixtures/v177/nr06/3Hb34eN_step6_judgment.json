@@ -1,0 +1,61 @@
+{
+ "status": "potential",
+ "root_causes": [
+  {
+   "id": "RC1",
+   "title": "JobWorker 定时作业 stm.p_build_estmt 循环吞异常持续累积 SPI Proc 内存",
+   "primary_object": "stm.p_build_estmt（会话 1798182236.139792923838208，pid 139792923838208）",
+   "evidence_ids": [
+    "E8",
+    "E9",
+    "E14",
+    "E15",
+    "E16",
+    "E18",
+    "E19",
+    "E41",
+    "E42",
+    "E43",
+    "E46",
+    "E47",
+    "E49",
+    "E54"
+   ],
+   "missing": "尚缺 stm.p_doc_append 是否调用 DBE_LOB.LOB_WRITE_APPEND 的源码核实、DN 日志中是否存在 LOB 追加超限或内存不足报错、stm.t_estmt_doc 的存储引擎类型（astore/ustore）及当前追加 LOB 大小、以及该定时作业的调度配置与任务状态",
+   "db_mechanism": "动态内存已达 204.09 GB / 256.00 GB（79.7%），Top context SPI Proc 占 69.30 GB（88.9%）。stm_job@JobWorker 会话（pid 139792923838208）单会话已用/峰值 77.45 GB，已持续执行 1045 秒，与一刻钟内内存上涨的时间吻合。过程 stm.p_build_estmt 在循环内存在 EXCEPTION WHEN OTHERS THEN v_fail := v_fail + 1; 吞掉异常继续循环的结构问题，并调用 stm.p_doc_append；实例 behavior_compat_options 已开启 proc_outparam_override，若内部涉及大对象追加超出返回结果上限报错被吞掉，会每轮累积未释放内存。",
+   "app_view": "stm_job 用户下的 JobWorker 定时作业正在执行过程 stm.p_build_estmt，已运行约 17 分钟未退出。"
+  },
+  {
+   "id": "RC2",
+   "title": "report-svc 报表查询哈希连接内存估算偏差 38.5×（次要叠加）",
+   "primary_object": "query_id 562962727981952（unique_sql_id 2958143307，会话 1798181674.140226508130048）",
+   "evidence_ids": [
+    "E10",
+    "E11",
+    "E12",
+    "E13",
+    "E20",
+    "E21",
+    "E38",
+    "E39"
+   ],
+   "missing": "尚缺该查询相关表的统计信息新鲜度与执行计划核实，以及它是否在告警前一刻钟内已开始执行（量级不足以单独解释约 70-80 GB 增量）",
+   "db_mechanism": "rpt_user@report-svc 的查询峰值内存 7.22 GB，HashJoin 算子占用 6.90 GB，优化器估算 192 MB 而实际 7.22 GB（偏差 38.5×），是除 JobWorker 外的第二大单会话内存占用。",
+   "app_view": "report-svc 业务报表汇总查询。"
+  }
+ ],
+ "actions": [],
+ "kb_adoption": {
+  "precedent_matched": null,
+  "precedent_id": "S3-20250701-APP-大对象追加异常被忽略导致动态内存迅速耗尽",
+  "precedent_note": "实测高度吻合：动态内存 204.09 GB/256.00 GB（79.7%）、SPI Proc 占 69.30 GB（88.9%）、单会话 stm_job@JobWorker 占用 77.45 GB 且已运行 1045 秒、过程 stm.p_build_estmt 存在循环内 WHEN OTHERS 吞异常仅累加 v_fail、实例 behavior_compat_options=proc_outparam_override；尚缺 stm.p_doc_append 内是否使用 DBE_LOB.LOB_WRITE_APPEND、DN 日志报错和目标表存储引擎类型（astore/ustore）及 LOB 大小的直接证据，因此暂标待进一步核实。",
+  "adopted_rule_ids": []
+ },
+ "facts": [
+  "gaussdb-memanalyze snapshot：实例动态内存 204.09 GB / 256.00 GB（79.7%），历史峰值 204.09 GB（79.7%）；work_mem 64 MB，max_process_memory 400.00 GB，max_connections 1000",
+  "gaussdb-memanalyze snapshot：Top context SPI Proc 69.30 GB（88.9%）；会话 1798182236.139792923838208（stm_job@JobWorker，active）已用/峰值 77.45 GB",
+  "gaussdb-memanalyze snapshot：会话 1798181674.140226508130048（rpt_user@report-svc，active）已用/峰值 7.22 GB，HashJoin 算子 6.90 GB，query_id 562962727981952（估算 192 MB，实际 7.22 GB，偏差 38.5×）",
+  "gaussdb-procinfo stm.p_build_estmt：call_sec=1045，xact_sec=1045；第 13-14 行存在 EXCEPTION WHEN OTHERS THEN v_fail := v_fail + 1;；被调用者含 stm.f_estmt_head、stm.f_acct_section、stm.p_doc_append",
+  "gaussdb-config --show behavior_compat_options：现值为 proc_outparam_override（库级/用户级覆盖条数 0）；statement_timeout=0，idle_in_transaction_session_timeout=0"
+ ]
+}

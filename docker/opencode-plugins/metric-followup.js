@@ -20,6 +20,12 @@ function success(state) {
   return state?.status === "completed" && state.metadata?.exit === 0 && typeof state.output === "string"
 }
 
+// 跑完了但退出码不是 0(脚本报错,例如最近完整小时缺整点快照)
+function failed(state) {
+  const exit = state?.metadata?.exit
+  return state?.status === "completed" && Number.isInteger(exit) && exit !== 0
+}
+
 export function metricCommand(history, id, op) {
   const users = history.filter(m => m.info.role === "user")
   if (users.at(-1)?.info.id !== id) return
@@ -34,9 +40,11 @@ export function metricCommand(history, id, op) {
   }
   if (current.length || users.length < 2) return
   const prev = shell(history, users.at(-2).info.id).at(-1)
-  if (!success(prev)) return
-  const match = String(prev.input?.command).match(/^python3?\s+["']?[^\s;|&]+\/gaussdb-diagnose\/scripts\/diagnose\.py["']? (timing|lock-count|recheck) --session ([a-z0-9]{4,16})( --lockwait)?$/u)
+  const match = String(prev?.input?.command).match(/^python3?\s+["']?[^\s;|&]+\/gaussdb-diagnose\/scripts\/diagnose\.py["']? (timing|lock-count|recheck) --session ([a-z0-9]{4,16})( --lockwait)?$/u)
   if (!match) return
+  // 首问 timing 没取到读数时追问昨天同期(v1.7.8):照样代发 compare,不给快照编号,由 --last-hour 凭会话按 timing 的口径定两段
+  if (!success(prev)) return op === "compare" && match[1] === "timing" && failed(prev) ?
+    DIAG + "compare --session " + match[2] + " --last-hour" : undefined
   if (op === "recheck" && (match[1] === "lock-count" || (match[1] === "recheck" && match[3])))
     return DIAG + "recheck --session " + match[2] + " --lockwait"
   if (op !== "compare" || match[1] !== "timing") return

@@ -2,7 +2,8 @@
 
 守这几条:
   · 有申请时,写作要求在「严禁输出 P0/P1 处置」那一行后面紧跟 INCONCLUSIVE_STATEMENT_RULE、INCONCLUSIVE_PROPOSAL_RULE
-    和 DISPOSAL_RULE:授权 / 维护类的例外单独成条、排在「不写具体语句」之前,给照抄句式(v1.7.3 rc8);
+    、DISPOSAL_RULE 与回退那一句(action_defaults.DIRECTION_RULE,v1.7.7 P5):授权 / 维护类的例外单独成条、
+    排在「不写具体语句」之前,给照抄句式(v1.7.3 rc8);
     按申请区块的判读结果各写一句附条件的处置方向、写明由谁经审批后人工执行,其余不写具体语句;
   · 没有申请时写作要求与之前逐字一致(不写处置);
   · 新句子不带题目专有词。
@@ -10,6 +11,7 @@
 from dataclasses import replace
 
 from common.evidence import renderer, wl_proposals
+from common.evidence.action_defaults import DIRECTION_RULE
 from common.evidence.ledger import EvidenceItem, EvidenceLedger
 from common.evidence.renderer import (DISPOSAL_RULE, INCONCLUSIVE_PROPOSAL_RULE, INCONCLUSIVE_STATEMENT_RULE,
                                       render_writing_views)
@@ -45,7 +47,8 @@ def test_with_a_proposal_each_reading_outcome_gets_a_conditional_direction():
     text = _instructions(_ledger(_proposal()))
     lines = text.splitlines()
     first = next(i for i, line in enumerate(lines) if line.endswith(NO_HIGH))
-    assert lines[first + 1:first + 4] == [INCONCLUSIVE_STATEMENT_RULE, INCONCLUSIVE_PROPOSAL_RULE, DISPOSAL_RULE], \
+    assert lines[first + 1:first + 5] == [INCONCLUSIVE_STATEMENT_RULE, INCONCLUSIVE_PROPOSAL_RULE, DISPOSAL_RULE,
+                                          DIRECTION_RULE], \
         "紧跟在严禁 P0/P1 那一行后面,例外排在「不写具体语句」之前"
     assert "按申请区块的判读结果，各写一句附条件的处置方向" in INCONCLUSIVE_PROPOSAL_RULE
     assert "写明由谁经审批后人工执行" in INCONCLUSIVE_PROPOSAL_RULE and "其余不写具体语句" in INCONCLUSIVE_PROPOSAL_RULE
@@ -56,9 +59,10 @@ def test_with_a_proposal_each_reading_outcome_gets_a_conditional_direction():
 
 def test_without_a_proposal_the_instructions_are_unchanged():
     plain = _instructions(_ledger())
-    assert INCONCLUSIVE_PROPOSAL_RULE not in plain and DISPOSAL_RULE not in plain
+    assert INCONCLUSIVE_PROPOSAL_RULE not in plain and DISPOSAL_RULE not in plain and DIRECTION_RULE not in plain
     with_one = _instructions(_ledger(_proposal()))
-    removed = with_one.replace(INCONCLUSIVE_STATEMENT_RULE + "\n" + INCONCLUSIVE_PROPOSAL_RULE + "\n" + DISPOSAL_RULE + "\n", "")
+    added = (INCONCLUSIVE_STATEMENT_RULE, INCONCLUSIVE_PROPOSAL_RULE, DISPOSAL_RULE, DIRECTION_RULE)
+    removed = with_one.replace("".join(rule + "\n" for rule in added), "")
     extra = [wl_proposals.MATERIAL_RULE, wl_proposals.CITE_RULE]
     assert [line for line in removed.splitlines() if line not in extra] == plain.splitlines(), \
         "除了这两句和申请本来就有的说明,其余逐字不变"
@@ -69,7 +73,7 @@ def test_the_brief_itself_only_adds_the_rule_when_proposals_exist():
     _lines, _excluded, plain = renderer._render_inconclusive_brief(_ledger(), judgment)
     _lines, _excluded, with_one = renderer._render_inconclusive_brief(replace(_ledger(), wl_proposals=(_proposal(),)),
                                                                       judgment)
-    rules = (INCONCLUSIVE_STATEMENT_RULE, INCONCLUSIVE_PROPOSAL_RULE, DISPOSAL_RULE)
+    rules = (INCONCLUSIVE_STATEMENT_RULE, INCONCLUSIVE_PROPOSAL_RULE, DISPOSAL_RULE, DIRECTION_RULE)
     assert [line for line in with_one if line not in rules] == plain
 
 

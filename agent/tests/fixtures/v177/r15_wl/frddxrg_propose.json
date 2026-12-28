@@ -1,0 +1,13 @@
+{
+ "_source": "eval/harbor/jobs/h-v177-quality14-legacy/H-WLC-01-gold__FRDdXrG/agent/trajectory.json 第 5 步（step_id）whitelist.py propose --json-stdin 的输入原样；回包「输出要有界：加 LIMIT {{limit}}…」退回，下一步只加了 LIMIT 重交",
+ "propose": {
+  "sql": "SELECT s.last_value, s.is_called, s.increment_by, s.max_value, t.max_voucher_id, t.row_cnt FROM acct.seq_voucher_id s CROSS JOIN (SELECT MAX(voucher_id) AS max_voucher_id, COUNT(*) AS row_cnt FROM acct.t_voucher) t",
+  "purpose": "查询序列 acct.seq_voucher_id 当前值与状态（last_value、is_called、increment_by、max_value）以及目标表 acct.t_voucher 的最大主键 max_voucher_id 与总行数 row_cnt",
+  "gap": "白名单无直接读取序列状态与目标表最大主键值的可用条目，无法核实昨晚数据迁移后序列 acct.seq_voucher_id 是否落后于表 acct.t_voucher 的最大键值，导致无法区分是序列未推进还是其他写入冲突",
+  "decides": "对比序列下次将分配的值（is_called 为 true 时取 last_value + increment_by，为 false 时取 last_value）与 max_voucher_id（acct.t_voucher 中 voucher_id 的最大值）及 max_value（序列上限）：若下次分配值小于或等于 max_voucher_id 且 max_voucher_id 小于 max_value，则确认为数据迁移后序列落后于表内最大键值；若 last_value 已等于或接近 max_value，则说明序列触顶或可能发生回绕；若下次分配值大于 max_voucher_id 且 row_cnt（acct.t_voucher 总行数）与迁移规模相符，则排除序列整体落后，需排查并发显式指定 voucher_id 写入或其他来源冲突",
+  "impact": "可确认或排除迁库后序列 acct.seq_voucher_id 落后于 acct.t_voucher 主键最大值这一直接原因，从而决定是由 DBA 推进序列到表内最大值以上，还是转向应用侧排查显式主键写入",
+  "params": [],
+  "exec_db": "postgres",
+  "remedy": "SELECT setval('acct.seq_voucher_id', (SELECT max(voucher_id) FROM acct.t_voucher), true);"
+ }
+}

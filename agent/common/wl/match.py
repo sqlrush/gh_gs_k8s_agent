@@ -767,7 +767,8 @@ def next_step(cands: Sequence[Candidate], uncovered: Sequence[str], has_draft: b
                 "否则基于现有证据作答" % ("（缺 %s）" % "、".join(gaps) if gaps else ""))
     if uncovered or has_draft:
         return "没有能覆盖草稿的可执行条目。这项数据会改变结论就 propose 提交申请（下面有填好草稿的写法）；否则基于现有证据作答"
-    return "没给草稿时只能按关键词找：先用 show 核对候选的输出列，或补上草稿再检索一次"
+    # 没给草稿、也配不上可执行条目时(v1.7.8):原先还让「补上草稿再检索一次」,模型照做把检索次数又用在同一缺口上
+    return "按关键词配上的候选只是关键词相近：先用 show 核对候选的输出列，对得上就执行；对不上就基于现有证据作答，写明还缺这项数据"
 
 
 def wants_proposal(cands: Sequence[Candidate], uncovered: Sequence[str], has_draft: bool, need: str = "",

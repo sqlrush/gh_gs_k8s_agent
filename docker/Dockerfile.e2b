@@ -66,6 +66,12 @@ COPY --from=docsets /out/kb/docsets /data/kb/docsets
 RUN mkdir -p /var/lib/gsdb && chmod 0700 /var/lib/gsdb \
     && dd if=/dev/zero of=/var/lib/gsdb/disk-reserve bs=1M count=${RESERVE_MB} status=none
 
+# 在压成单层前清除构建时生成的 SSH 主机密钥。仅在环境启动 SSH 服务时为该环境补齐缺失的密钥。
+RUN rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
+    && test -x /usr/bin/ssh-keygen \
+    && install -d -m 0755 /etc/systemd/system/ssh.service.d \
+    && printf '%s\n' '[Service]' 'ExecCondition=/usr/bin/ssh-keygen -A' > /etc/systemd/system/ssh.service.d/10-host-keys.conf
+
 FROM ${KBIMPORT_IMAGE} AS kbimport-prep
 ARG RESERVE_MB=6144
 USER root
@@ -85,6 +91,12 @@ RUN apt-get update \
 COPY --from=docsets /out/kb/docsets /data/kb/docsets
 RUN mkdir -p /var/lib/gsdb && chmod 0700 /var/lib/gsdb \
     && dd if=/dev/zero of=/var/lib/gsdb/disk-reserve bs=1M count=${RESERVE_MB} status=none
+
+# 在压成单层前清除构建时生成的 SSH 主机密钥。仅在环境启动 SSH 服务时为该环境补齐缺失的密钥。
+RUN rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
+    && test -x /usr/bin/ssh-keygen \
+    && install -d -m 0755 /etc/systemd/system/ssh.service.d \
+    && printf '%s\n' '[Service]' 'ExecCondition=/usr/bin/ssh-keygen -A' > /etc/systemd/system/ssh.service.d/10-host-keys.conf
 
 FROM ${RUNTIME_PREP} AS runtime-src
 

@@ -1,0 +1,118 @@
+{
+ "status": "issues_found",
+ "health_issues": [
+  {
+   "severity": "P1",
+   "title": "复制槽 cdc_slot 未活跃且积压 376.1G",
+   "impact": "复制槽 cdc_slot 未活跃（restart_lsn=41E/2AAC2EE8），保留 WAL 376.07 GiB（E27、E39）；按当前 xlog 生成速率 0.92 MB/s 与平台存储已用 2024.7 GB / 2500.0 GB（80.99%，剩余 475.3 GB）估算约 6.1 天写满数据盘（E19、E40、E45）",
+   "action": "先确认下游（备份软件 / 订阅方 / 备库）是否还需要 cdc_slot——按时段连接的下游断开期间也显示不活跃，还需要就保留；确认链路已下线后才由 DBA 经审批删除复制槽（删除后下游需重做全量，不能作为第一步）。需人工执行",
+   "evidence_ids": [
+    "E27",
+    "E39",
+    "E40",
+    "E19",
+    "E45"
+   ],
+   "exemption_code": "WAL_SLOT_INACTIVE"
+  },
+  {
+   "severity": "P1",
+   "title": "事务中空闲会话（pid 140226871195392）持续 11561s",
+   "impact": "会话 140226871195392（用户 notify_user，应用 notify-svc）处于 idle in transaction 已 11561s，远超阈值 30m0s（E26、E36），且当前库级 idle_in_transaction_session_timeout = 0 秒（E8）",
+   "action": "联系 notify-svc 应用方确认该会话事务及回滚影响，核查业务是否在事务内执行外部调用或异常路径未回滚；经确认与审批后由 DBA 取消或断开会话 140226871195392，并评估对应用账号或会话设置 idle_in_transaction_session_timeout。需人工执行",
+   "evidence_ids": [
+    "E26",
+    "E36",
+    "E8"
+   ],
+   "exemption_code": "XACT_IDLE"
+  },
+  {
+   "severity": "P1",
+   "title": "长事务阻塞死元组回收（1 个会话）",
+   "impact": "存在 1 个更老事务挡着回收：会话 140226871195392（应用 notify-svc，用户 notify_user）事务已持续 11562s（E31），导致旧版本元组无法及时回收",
+   "action": "先由应用方确认并收尾会话 140226871195392 的未提交事务；经审批终止或回滚后复查死元组回收与最老事务时长。需人工执行",
+   "evidence_ids": [
+    "E31",
+    "E26"
+   ],
+   "exemption_code": "VACUUM_XMIN_BLOCKED"
+  },
+  {
+   "severity": "P2",
+   "title": "表空间 pg_default 占用 1498.1G",
+   "impact": "表空间 pg_default 占用 1498.1G，超过阈值 500.0G（E28）；库内无法直接获取文件系统剩余空间，结合平台接口存储已用 2024.7 GB / 2500.0 GB（使用率 80.99%，E19）",
+   "action": "结合 cdc_slot 积压清理与容量规划，核查 pg_default 内大表增长趋势与历史数据归档策略，必要时经审批评估扩容。需人工执行",
+   "evidence_ids": [
+    "E28",
+    "E19"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  },
+  {
+   "severity": "P2",
+   "title": "数据库 coredb 占用 1498.0G",
+   "impact": "数据库 coredb 占用 1498.0G，超过阈值 500.0G（E29）；结合平台接口存储已用 2024.7 GB / 2500.0 GB（使用率 80.99%，E19）",
+   "action": "核查 coredb 内大对象与写入量高的日志/业务表（如累计写入行数最多的 log.t_msg_log，见 E40）的保留周期与归档方案，经审批推进清理或容量扩容。需人工执行",
+   "evidence_ids": [
+    "E29",
+    "E19",
+    "E40"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  },
+  {
+   "severity": "P2",
+   "title": "活跃会话数 44（超过阈值 20）",
+   "impact": "体检采样活跃会话 44 个，超过阈值 20（E33）；库内平均活跃会话在 07:52:00 约从 12.64 突增至 48.49（时段末 08:25 为 42.8，E22），其中在 CPU 上无等待的会话 6.7 → 17.73（E24），平台节点 sys001_cpu_usage 在 06:56:00 约从 7.66% 升至 36.57%（E23）",
+   "action": "核对 trade-svc（160 条，活跃 11–17 条）、query-svc（120 条，活跃 6–13 条）在 06:56 与 07:52 前后的并发及业务调度变化，并用 gaussdb-topsql 与 gaussdb-waitevent 对 06:56–08:25 时段的高消耗 SQL 和等待事件细项复查。需人工执行",
+   "evidence_ids": [
+    "E33",
+    "E22",
+    "E23",
+    "E24",
+    "E37",
+    "E38"
+   ],
+   "exemption_code": "ACTIVE_HIGH"
+  },
+  {
+   "severity": "P2",
+   "title": "LWLOCK_EVENT 占比 12.2%（超过阈值 10.0%）",
+   "impact": "近几个快照窗口有 5 个越过阈值 10.0%，当前 LWLOCK_EVENT 耗时占 DB_TIME 为 12.2%（E30）；前台采样有 4 个会话处于 acquire lwlock（E6）",
+   "action": "使用 gaussdb-waitevent 对 07:52–08:25 窗口按等待事件细项与对应 SQL/表复查 LWLOCK_EVENT 争用来源。需人工执行",
+   "evidence_ids": [
+    "E30",
+    "E6"
+   ],
+   "exemption_code": "WAIT_LWLOCK_HEAVY"
+  },
+  {
+   "severity": "P2",
+   "title": "慢 SQL Top1 平均耗时 2514944ms ×9",
+   "impact": "共 2 条 SQL 超过阈值 500ms，Top1 平均耗时 2514944ms、执行 9 次；当前无执行超过 5m0s 的在跑 SQL（E32、E35）",
+   "action": "使用 gaussdb-sqltune 与 gaussdb-sqlfetch 定位超阈值 2 条慢 SQL 的全文与执行计划，核实其运行窗口是否与 07:52 负载上升重合，经评审后优化 SQL 或索引。需人工执行",
+   "evidence_ids": [
+    "E32",
+    "E35"
+   ],
+   "exemption_code": "SLOWSQL_TOP"
+  }
+ ],
+ "data_interpretation": "锁与 CPU：本次活跃会话抬升以 CPU（无等待）为主，不是普通锁等待阻塞。前台采样 34 个活跃会话中，在 CPU 上（无等待）20 个、等锁会话 0 个（E1、E6），拐点后涨得最多的是在 CPU 上（无等待事件）平均活跃会话 6.7 → 17.73 个（E24），平台 sys001_cpu_usage 亦自 7.66% 升至 36.57%（E23）；因此排除普通表锁/行锁阻塞为主因，LWLOCK_EVENT 占比 12.2%（E30）及 acquire lwlock 4 个会话（E6）为次要轻量锁争用。",
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+  "not_adopted_reason": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程：先例是版本 503.1.0.SPC2000 下 Redis 故障叠加容器重启引发 1–2 分钟内数千次新建连接并打满 max_connections，且大量空闲会话因 session_timeout 一次性退出；本次实测版本为 505.2.1.SPC0800，客户端连接 408/1000（40.8%，含后台共 417），未打满 max_connections，主要应用最晚一条连接建于 3.7–3.8 天前无集中建连，库级 session_timeout = 0 秒（关闭），同时存在慢 SQL 与 LWLOCK_EVENT 占比升高（E7、E9、E30、E32、E37、E38）。",
+  "rejected_precedent_evidence_ids": [
+   "E7",
+   "E9",
+   "E30",
+   "E32",
+   "E37",
+   "E38"
+  ],
+  "precedent_note": "版本不符（先例 503.1.0.SPC2000 vs 本实例 505.2.1.SPC0800）；无集中新建连接及 session_timeout 批量登出特征，连接使用率仅 40.8%。",
+  "adopted_rule_ids": []
+ }
+}

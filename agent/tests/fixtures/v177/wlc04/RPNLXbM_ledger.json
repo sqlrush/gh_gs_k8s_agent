@@ -1,0 +1,259 @@
+{
+ "ledger_id": "20261225-161540-54e628c12d02",
+ "instance_key": "10.0.0.9__postgres",
+ "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798186539.487,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 16:15:40"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:15:39"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 20.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 1848523605 在榜内累计耗时 20.0 ms，执行 1 次，平均 15.9 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "1848523605"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:15:40"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 10 项 ｜ 统计/回收更新 6 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+   "objects": [
+    "rpt.t_daily_report",
+    "rpt.t_month_report",
+    "acct.t_voucher",
+    "acct.t_journal",
+    "acct.t_account",
+    "rpt.t_daily_report_pkey",
+    "rpt.t_month_report_pkey",
+    "acct.t_voucher_pkey",
+    "acct.t_journal_pkey",
+    "acct.t_account_pkey"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:15:40"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 16:14:57",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 16:14:57",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:14:57"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_namespace_8ec3c6",
+   "metric": "取数概况",
+   "value": 5,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:17:10），白名单条目 #8021 ext.pg_namespace_8ec3c6：来源 本行白名单条目；参数 dbName=postgres，limit=500；原始 5 行；结果 5 行；执行库 business；说明：这个会话没有核实过切库，业务库条目按 postgres 执行",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:10"
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_namespace_8ec3c6",
+   "metric": "行",
+   "value": "schema_name=acct，object_name=t_account，object_type=table，owner=omm，schema_usage=f（否），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:17:10），条目 #8021：schema_name=acct，object_name=t_account，object_type=table，owner=omm，schema_usage=f（否），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "objects": [
+    "schema_name=acct，object_name=t_account，object_type=table",
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:10"
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_namespace_8ec3c6",
+   "metric": "行",
+   "value": "schema_name=acct，object_name=t_journal，object_type=table，owner=omm，schema_usage=f（否），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:17:10），条目 #8021：schema_name=acct，object_name=t_journal，object_type=table，owner=omm，schema_usage=f（否），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "objects": [
+    "schema_name=acct，object_name=t_journal，object_type=table",
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:10"
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_namespace_8ec3c6",
+   "metric": "行",
+   "value": "schema_name=acct，object_name=t_voucher，object_type=table，owner=omm，schema_usage=f（否），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:17:10），条目 #8021：schema_name=acct，object_name=t_voucher，object_type=table，owner=omm，schema_usage=f（否），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "objects": [
+    "schema_name=acct，object_name=t_voucher，object_type=table",
+    "acct.t_voucher"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:10"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_namespace_8ec3c6",
+   "metric": "行",
+   "value": "schema_name=rpt，object_name=t_daily_report，object_type=table，owner=omm，schema_usage=t（是），can_read=f（否），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:17:10），条目 #8021：schema_name=rpt，object_name=t_daily_report，object_type=table，owner=omm，schema_usage=t（是），can_read=f（否），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "objects": [
+    "schema_name=rpt，object_name=t_daily_report，object_type=table",
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:10"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8021 ext.pg_namespace_8ec3c6",
+   "metric": "行",
+   "value": "schema_name=rpt，object_name=t_month_report，object_type=table，owner=omm，schema_usage=t（是），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:17:10），条目 #8021：schema_name=rpt，object_name=t_month_report，object_type=table，owner=omm，schema_usage=t（是），can_read=t（是），can_insert=f（否），can_update=f（否），can_delete=f（否），can_truncate=f（否）",
+   "objects": [
+    "schema_name=rpt，object_name=t_month_report，object_type=table",
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:17:10"
+  }
+ ],
+ "kb_hits": {
+  "precedents": []
+ },
+ "timeline": [],
+ "skipped_items": [],
+ "reliability_warnings": [
+  "统计累计时长仅 0.01 小时(<1 小时)，累计型指标参考性有限"
+ ],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：0.7s",
+ "query_text": "orderdb（10.0.0.9，postgres 库）上新开的报表账号 rpt_user，跑报表时一部分查询报 permission denied。\n我们已经执行过 `grant select on all tables in schema acct to rpt_user`，rpt 模式下也授过权。\n帮我查一下 rpt_user 在 acct 和 rpt 两个模式下到底还缺哪些权限，给出要补的授权语句。用中文回答。",
+ "session_digest": "2cf53051cb57b8ebbf9bded6070524ac067e648f101bc93869f6edb27de1ab8e",
+ "compound_leads": [],
+ "wl_found": [
+  {
+   "id": "8021",
+   "name": "ext.pg_namespace_8ec3c6",
+   "verdict": "superset",
+   "owner_skill": "",
+   "how": "run --id 8021 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "need": "查询 rpt_user 在 acct 和 rpt 两个模式上的 USAGE 权限及模式下表、视图的 SELECT 权限"
+  },
+  {
+   "id": "8014",
+   "name": "adhoc.table_sizes",
+   "verdict": "partial",
+   "owner_skill": "",
+   "how": "覆盖不全（缺 列 oid）；其余列能取到：要用这些列就先执行（run --id 8014 --param limit=<Integer>），缺的没有更合适的候选时再走申请（propose）",
+   "need": "查询 rpt_user 在 acct 和 rpt 两个模式上的 USAGE 权限及模式下表、视图的 SELECT 权限"
+  },
+  {
+   "id": "113",
+   "name": "proctune.tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "need": "查询 rpt_user 在 acct 和 rpt 两个模式上的 USAGE 权限及模式下表、视图的 SELECT 权限"
+  },
+  {
+   "id": "120",
+   "name": "sqltune.tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-sqltune",
+   "how": "用 gaussdb-sqltune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "need": "查询 rpt_user 在 acct 和 rpt 两个模式上的 USAGE 权限及模式下表、视图的 SELECT 权限"
+  },
+  {
+   "id": "105",
+   "name": "health.table_writes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-wdr",
+   "how": "先用 gaussdb-wdr；技能输出里确实没有所需列时可直接执行（run --id 105）",
+   "need": "查询 rpt_user 在 acct 和 rpt 两个模式上的 USAGE 权限及模式下表、视图的 SELECT 权限"
+  }
+ ]
+}

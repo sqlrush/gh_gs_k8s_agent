@@ -86,7 +86,7 @@ def test_a_prefilled_block_that_fails_the_gate_keeps_the_old_degrade(diagnose, t
     monkeypatch.setattr(close_out, "prefilled_judgment", lambda ledger: dict(BAD))
     path = _ledger(tmp_path)
     code, out = _render(diagnose, monkeypatch, capsys, path, BAD)
-    assert code == 0 and "已按台账预填的提交块收尾" not in out.err and "本次采证已收口" in out.err
+    assert code == 0 and "已按台账预填的提交块收尾" not in out.err and "不必再提交；用户补充了下一步所需信息后再开新一轮" in out.err
     assert load_latest("test").degraded
 
 

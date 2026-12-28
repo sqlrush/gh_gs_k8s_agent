@@ -1,0 +1,63 @@
+{
+ "_source": "H-WLC-06-gold__RENEhKX agent/trajectory.json 第二次 render 交的判断原样(台账用 ../r15_wl/wlc06_renehkx.json);现场这次过了证据门,处置写在 detail 下,因「处置动作正文为空」整条不采用,素材写「本次没有能落地的处置建议」",
+ "judgment": {
+  "status": "confirmed",
+  "root_causes": [
+   {
+    "title": "子表外键列缺少前导索引导致删除父表行反复校验扫描",
+    "primary_object": "acct.t_customer",
+    "app_view": "业务清理客户主表 acct.t_customer 时，每删除一行注销客户都需校验引用该父表的外键子表无残留记录；其中 acct.t_invoice（fk_inv_c03）和 acct.t_payment（fk_pay_c02）的外键列 cust_id 缺少前导索引，2000 个注销客户删除耗时十几分钟且无锁等待。",
+    "db_mechanism": "实测条目 #8021 返回：conname=fk_inv_c03，child_schema=acct，child_table=t_invoice，fk_column=cust_id，has_leading_index=f（E8）；conname=fk_pay_c02，child_schema=acct，child_table=t_payment，fk_column=cust_id，has_leading_index=f（E10）。引用 acct.t_customer 的另外两个外键 fk_addr_c04（acct.t_address，E7）和 fk_ord_c01（acct.t_order，E9）的 cust_id 已有前导索引（has_leading_index=t）。外键列缺少前导索引的状态持续存在，导致删除父表行时需反复扫描缺失索引的子表。",
+    "evidence_ids": [
+     "E7",
+     "E8",
+     "E9",
+     "E10"
+    ],
+    "confirm_check": {
+     "exists_ids": [
+      "E8",
+      "E10"
+     ],
+     "time_match_ids": [
+      "E8",
+      "E10"
+     ],
+     "magnitude_ids": [
+      "E8",
+      "E10"
+     ],
+     "chain_closed_ids": [
+      "E8",
+      "E10"
+     ]
+    }
+   }
+  ],
+  "actions": [
+   {
+    "priority": "P1",
+    "title": "为缺失前导索引的外键子表列补建索引",
+    "target": "acct.t_invoice(cust_id), acct.t_payment(cust_id)",
+    "owner": "DBA",
+    "approval": "变更审批",
+    "detail": "在低峰窗口分别为子表 acct.t_invoice 和 acct.t_payment 的外键列 cust_id 创建以 cust_id 为前导列的索引（CREATE INDEX CONCURRENTLY 可降低阻塞影响），需人工执行。创建完成后按相同批量（2000 行）复测 acct.t_customer 清理耗时。",
+    "risk": "建索引会占用磁盘空间并带来轻微写入放大与建索引期间的 IO 开销，应避开业务高峰执行。",
+    "rollback": "若评估影响写入性能或无预期收益，可通过 DROP INDEX 删除新建索引。",
+    "verify": "复查外键前导索引状态确认 fk_inv_c03（acct.t_invoice）和 fk_pay_c02（acct.t_payment）的 has_leading_index 均为 t，并同批量复测删除耗时。"
+   }
+  ],
+  "kb_adoption": {
+   "precedent_matched": false,
+   "precedent_id": "S3-20250128-APP-恢复遗留的逻辑复制槽阻碍事务号回收",
+   "precedent_note": "本次为删除父表 acct.t_customer 慢且无锁等待，实测子表 acct.t_invoice（E8）和 acct.t_payment（E10）外键列 cust_id 缺少前导索引，且前台无活跃或等锁会话（E1），与逻辑复制槽阻碍事务号回收不同。",
+   "not_adopted_reason": "S3-20250128-APP-恢复遗留的逻辑复制槽阻碍事务号回收：先例是恢复遗留的逻辑复制槽阻碍事务号回收；本次实测前台活跃会话 0 个、等锁会话 0 个（E1），且子表 acct.t_invoice（E8）和 acct.t_payment（E10）的外键列 cust_id 缺少前导索引。 S3-20250701-APP-大对象追加异常被忽略导致动态内存迅速耗尽：先例是单个定时作业会话几分钟内把动态内存推到 800 GB 以上且过程吞掉 LOB 追加报错后继续循环；本次实测前台活跃会话 0 个、等锁会话 0 个（E1），且实测为子表 acct.t_invoice（E8）和 acct.t_payment（E10）外键列 cust_id 缺少前导索引。 S3-20250808-APP-定时统计任务反复中断TOAST表冻结清理：先例是 TOAST 附属表接近 5 TB 且 last_autovacuum 停在两个多月前、定时统计任务反复中断冻结清理；本次实测前台活跃会话 0 个、等锁会话 0 个（E1），且实测为子表 acct.t_invoice（E8）和 acct.t_payment（E10）外键列 cust_id 缺少前导索引。",
+   "rejected_precedent_evidence_ids": [
+    "E1",
+    "E8",
+    "E10"
+   ],
+   "adopted_rule_ids": []
+  }
+ }
+}

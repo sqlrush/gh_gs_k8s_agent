@@ -1,0 +1,99 @@
+{
+ "status": "issues_found",
+ "health_issues": [
+  {
+   "severity": "P1",
+   "title": "复制槽 cdc_slot 未活跃，保留 376.1G WAL",
+   "impact": "复制槽 cdc_slot 当前未活跃（active=false），restart_lsn=41E/2AAC2EE8，当前写入位置 47C/2F422C50，落后并保留 376.1G（376.07 GiB）WAL（见 E15、E27）；若写入继续且槽位未推进，WAL 将持续堆积并占用磁盘空间。",
+   "action": "需人工执行：先确认下游（备份软件 / 订阅方 / 备库）是否仍需要复制槽 cdc_slot；仍需要则保留并恢复下游消费连接，确认链路已下线后才由 DBA 经审批处理（删除槽后下游需重新做全量备份或重新初始化，禁止未确认下游停用前直接删槽）。",
+   "evidence_ids": [
+    "E15",
+    "E27"
+   ],
+   "exemption_code": "WAL_SLOT_INACTIVE"
+  },
+  {
+   "severity": "P1",
+   "title": "存在超长事务中空闲会话（11561s）",
+   "impact": "会话 pid 140226871195392（应用 notify-svc，用户 notify_user）处于 idle in transaction 状态已持续 11561s（阈值 >30m0s，见 E14、E24、E19），同时该库级 idle_in_transaction_session_timeout = 0（关闭，见 E8）。",
+   "action": "需人工执行：先联系应用方 notify-svc 核对会话 pid 140226871195392 对应的未提交事务及回滚影响，确认后由应用侧回滚/提交或由 DBA 断开该会话（pid 140226871195392）；后续在应用侧确保异常路径及时回滚。",
+   "evidence_ids": [
+    "E14",
+    "E24",
+    "E8"
+   ],
+   "exemption_code": "XACT_IDLE"
+  },
+  {
+   "severity": "P1",
+   "title": "长事务阻塞死元组回收（1 个）",
+   "impact": "存在 1 个事务/复制槽阻塞死元组回收（阈值 0，见 E19）：会话 140226871195392（应用 notify-svc，用户 notify_user）的事务已持续 11561s，挡住旧版本回收，易引起表膨胀。",
+   "action": "需人工执行：结合 XACT_IDLE 处置，先由应用方 notify-svc 确认事务与回滚影响后结束或提交会话 140226871195392，再复查 VACUUM_XMIN_BLOCKED 是否归零；同时检查是否存在未推进复制槽的叠加影响。",
+   "evidence_ids": [
+    "E19",
+    "E14"
+   ],
+   "exemption_code": "VACUUM_XMIN_BLOCKED"
+  },
+  {
+   "severity": "P2",
+   "title": "活跃会话数偏高（44 个）",
+   "impact": "2026-12-26 08:33:27 健康检查采样活跃会话数 44（阈值 >20，见 E21），首诊采样 40（见 E1、E6）；库内拐点约从 2026-12-26 07:47:00 开始，平均活跃会话由约 11.56 升至 47.67（峰值为基线 8.18 倍），时段末（08:33）36.67（见 E11）。",
+   "action": "需人工执行：如业务有明显变慢，结合慢 SQL 与等待事件排查 07:47:00 拐点后的高峰负载来源（可按需调用 gaussdb-topsql、gaussdb-waitevent 细查）。",
+   "evidence_ids": [
+    "E21",
+    "E1",
+    "E6",
+    "E11"
+   ],
+   "exemption_code": "ACTIVE_HIGH"
+  },
+  {
+   "severity": "P2",
+   "title": "LWLOCK_EVENT 等待占比偏高（12.2%）",
+   "impact": "近几个快照窗口有 5 个越过阈值（>=10.0%），当前 LWLOCK_EVENT 耗时占 DB_TIME 为 12.2%（见 E18）。",
+   "action": "需人工执行：结合活跃会话上升时段及业务负载核查轻量级锁争用来源，评估是否需针对热点 SQL 或高频并发写入做应用侧优化。",
+   "evidence_ids": [
+    "E18"
+   ],
+   "exemption_code": "WAIT_LWLOCK_HEAVY"
+  },
+  {
+   "severity": "P2",
+   "title": "存在高平均耗时慢 SQL（Top1 avg 2514944ms ×9）",
+   "impact": "健康检查发现 Top1 慢 SQL 平均耗时 2514944ms、执行 9 次（阈值 >500ms，共 2 条超阈值，见 E20、E23）；当前无执行中超过 5m0s 的 SQL。",
+   "action": "需人工执行：在低峰期针对超阈值慢 SQL 使用 gaussdb-sqltune 进行深调并核对执行计划与索引。",
+   "evidence_ids": [
+    "E20",
+    "E23"
+   ],
+   "exemption_code": "SLOWSQL_TOP"
+  },
+  {
+   "severity": "P2",
+   "title": "表空间 pg_default 占用量较大（1498.1G）",
+   "impact": "表空间 pg_default 占用 1498.1G（阈值 >500.0G，见 E16）；本次仅采集占用量，取不到文件系统剩余空间，不能判定盘已满。",
+   "action": "需人工执行：由运维结合操作系统磁盘监控核对 pg_default 所在挂载点的剩余空间及增长趋势。",
+   "evidence_ids": [
+    "E16"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  },
+  {
+   "severity": "P2",
+   "title": "数据库 coredb 占用量较大（1498.0G）",
+   "impact": "数据库 coredb 占用 1498.0G（阈值 >500.0G，见 E17）；本次仅采集占用量，取不到文件系统剩余空间，不能判定盘已满。",
+   "action": "需人工执行：由运维结合操作系统磁盘监控核对 coredb 所在文件系统剩余空间，并关注历史大表与复制槽 WAL 占用。",
+   "evidence_ids": [
+    "E17"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  }
+ ],
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+  "precedent_note": "该案例版本为 503.1.0.SPC2000，核心特征为 Redis 故障与容器重启引发集中建连、会话打满超 max_connections、报错 Too many clients、audit 1-2 分钟内数千次 login_success 及大量 session timeout 断连；本实例 505.2.1.SPC0800 当前连接 408/1000（40.8%），无会话打满与建连风暴，且主要等待在 CPU/acquire lock/wait wal sync（见 E6、E7），条件不符，不套用该案例。",
+  "adopted_rule_ids": []
+ }
+}

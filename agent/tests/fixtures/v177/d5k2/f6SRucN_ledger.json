@@ -1,0 +1,1404 @@
+{
+ "ledger_id": "20261225-163659-e4e0e7361590",
+ "instance_key": "10.0.0.9__postgres",
+ "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798187818.392,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:59"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:57"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 20.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 1167228108 在榜内累计耗时 20.0 ms，执行 1 次，平均 16.9 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "1167228108"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 16:36:59"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 12 项 ｜ 统计/回收更新 5 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+   "objects": [
+    "rpt.t_daily_report",
+    "rpt.t_summary_mid",
+    "rpt.gtt_calc",
+    "rpt.t_month_report",
+    "acct.t_import_stage",
+    "acct.t_journal",
+    "acct.t_account",
+    "rpt.ix_summary_mid_date",
+    "rpt.t_daily_report_pkey",
+    "rpt.t_month_report_pkey"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:59"
+  },
+  {
+   "id": "E5",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 16:36:09",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E6",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "DDL 条数",
+   "value": 12,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时回溯窗口（截至检查时刻；输出里没有检查时刻），变更概况：实例 的 DDL 条数 = 12",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E7",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计/回收更新表数",
+   "value": 5,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时回溯窗口（截至检查时刻；输出里没有检查时刻），变更概况：实例 的 统计/回收更新表数 = 5",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E8",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "GUC 参数变化项数",
+   "value": 1,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时回溯窗口（截至检查时刻；输出里没有检查时刻），变更概况：实例 的 GUC 参数变化项数 = 1",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E9",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "实例启动时刻（在回溯窗口内，期间重启过）",
+   "value": "2026-12-25 16:36:08",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "实例启动那一刻，变更概况：实例 的 实例启动时刻（在回溯窗口内，期间重启过） = 2026-12-25 16:36:08",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:08"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 16:36:09",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "DDL 变更",
+   "metric": "修改时刻",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "DDL 修改时刻 2026-12-25 16:36:09，DDL 变更：rpt.t_daily_report 的 修改时刻 = 2026-12-25 16:36:09（类型=r，创建时刻=2026-12-25 16:36:09，账号=omm）",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "DDL 变更",
+   "metric": "修改时刻",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "DDL 修改时刻 2026-12-25 16:36:09，DDL 变更：rpt.t_summary_mid 的 修改时刻 = 2026-12-25 16:36:09（类型=r，创建时刻=2026-12-25 16:36:09，账号=omm）",
+   "objects": [
+    "rpt.t_summary_mid"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "DDL 变更",
+   "metric": "修改时刻",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "DDL 修改时刻 2026-12-25 16:36:09，DDL 变更：rpt.gtt_calc 的 修改时刻 = 2026-12-25 16:36:09（类型=r，创建时刻=2026-12-25 16:36:09，账号=omm）",
+   "objects": [
+    "rpt.gtt_calc"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E14",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "GUC 参数变化（快照区间）",
+   "metric": "新值",
+   "value": "0.0.0.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "WDR 快照 1 → 2（2026-12-25 16:36:05 – 2026-12-25 16:36:09）之间，GUC 参数变化（快照区间）：listen_addresses 的 新值 = 0.0.0.0（生效方式=sighup）",
+   "objects": [
+    "listen_addresses"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E15",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "last_analyze",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_daily_report 的 last_analyze = 2026-12-25 16:36:09",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E16",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_live_tup",
+   "value": "798",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_daily_report 的 n_live_tup = 798",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E17",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_dead_tup",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_daily_report 的 n_dead_tup = 0",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E18",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "reltuples",
+   "value": "399",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_daily_report 的 reltuples = 399",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E19",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "relpages",
+   "value": "3.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_daily_report 的 relpages = 3.0",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E20",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "curpages",
+   "value": "3.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_daily_report 的 curpages = 3.0",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E21",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "total_bytes",
+   "value": "65536",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_daily_report 的 total_bytes = 65536",
+   "objects": [
+    "rpt.t_daily_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E22",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "last_analyze",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_month_report 的 last_analyze = 2026-12-25 16:36:09",
+   "objects": [
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E23",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_live_tup",
+   "value": "46",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_month_report 的 n_live_tup = 46",
+   "objects": [
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E24",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_dead_tup",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_month_report 的 n_dead_tup = 0",
+   "objects": [
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E25",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "reltuples",
+   "value": "23",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_month_report 的 reltuples = 23",
+   "objects": [
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E26",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "relpages",
+   "value": "1.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_month_report 的 relpages = 1.0",
+   "objects": [
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E27",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "curpages",
+   "value": "1.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_month_report 的 curpages = 1.0",
+   "objects": [
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E28",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "total_bytes",
+   "value": "24576",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：rpt.t_month_report 的 total_bytes = 24576",
+   "objects": [
+    "rpt.t_month_report"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E29",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "last_analyze",
+   "value": "2026-12-25 16:36:09",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：acct.t_journal 的 last_analyze = 2026-12-25 16:36:09",
+   "objects": [
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E30",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_live_tup",
+   "value": "60000",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：acct.t_journal 的 n_live_tup = 60000",
+   "objects": [
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E31",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "n_dead_tup",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：acct.t_journal 的 n_dead_tup = 0",
+   "objects": [
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E32",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "reltuples",
+   "value": "30000",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：acct.t_journal 的 reltuples = 30000",
+   "objects": [
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E33",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "relpages",
+   "value": "222.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：acct.t_journal 的 relpages = 222.0",
+   "objects": [
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E34",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "curpages",
+   "value": "222.0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：acct.t_journal 的 curpages = 222.0",
+   "objects": [
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E35",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "统计/回收更新",
+   "metric": "total_bytes",
+   "value": "2531328",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "最近一次统计 / 回收 2026-12-25 16:36:09，统计/回收更新：acct.t_journal 的 total_bytes = 2531328",
+   "objects": [
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:36:09"
+  },
+  {
+   "id": "E36",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "库级/用户级参数覆盖（当前状态）",
+   "metric": "覆盖值",
+   "value": "on",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻的覆盖设置（系统表里没有设置时间，不能据此判断是不是回溯窗口内设的），库级/用户级参数覆盖（当前状态）：default_transaction_read_only 的 覆盖值 = on（作用范围=用户 dbmon_ro（所有库））",
+   "objects": [
+    "default_transaction_read_only"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E37",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "库级/用户级参数覆盖（当前状态）",
+   "metric": "覆盖值",
+   "value": "15000",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻的覆盖设置（系统表里没有设置时间，不能据此判断是不是回溯窗口内设的），库级/用户级参数覆盖（当前状态）：statement_timeout 的 覆盖值 = 15000（作用范围=用户 dbmon_ro（所有库））",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E38",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "新建索引扫描次数",
+   "metric": "idx_scan",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（自统计重置以来的累计；输出里没有检查时刻），新建索引扫描次数：rpt.t_daily_report_pkey 的 idx_scan = 0",
+   "objects": [
+    "rpt.t_daily_report_pkey"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E39",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "新建索引扫描次数",
+   "metric": "idx_scan",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（自统计重置以来的累计；输出里没有检查时刻），新建索引扫描次数：rpt.t_month_report_pkey 的 idx_scan = 0",
+   "objects": [
+    "rpt.t_month_report_pkey"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E40",
+   "source": "record:gaussdb-changes",
+   "kind": "measured",
+   "category": "新建索引扫描次数",
+   "metric": "idx_scan",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（自统计重置以来的累计；输出里没有检查时刻），新建索引扫描次数：rpt.ix_summary_mid_date 的 idx_scan = 0",
+   "objects": [
+    "rpt.ix_summary_mid_date"
+   ],
+   "confirmed": true,
+   "ts": ""
+  },
+  {
+   "id": "E41",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "取数概况",
+   "value": 67,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），白名单条目 #8014 adhoc.table_sizes：来源 宽口径条目；参数 dbName=postgres，limit=100；原始 67 行；结果 67 行；执行库 business；说明：结果 67 行，这里只列前 50 行，全部见 /data/reports/wl-results/20261225/v2e2bx8d568e-163824-801…；这个会话没有核实过切库，业务库条目按 postgres 执行",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E42",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "reltuples",
+   "value": 30000,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_journal，relkind=r 的 reltuples = 30000（整行：reltuples=30000，relpages=222，total_bytes=2531328，table_bytes=1818624，index_bytes=688128，schemaname=acct，relname=t_journal，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_journal，relkind=r",
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E43",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "relpages",
+   "value": 222,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_journal，relkind=r 的 relpages = 222（整行：reltuples=30000，relpages=222，total_bytes=2531328，table_bytes=1818624，index_bytes=688128，schemaname=acct，relname=t_journal，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_journal，relkind=r",
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E44",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "total_bytes",
+   "value": 2531328,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_journal，relkind=r 的 total_bytes = 2531328 字节（整行：reltuples=30000，relpages=222，total_bytes=2531328，table_bytes=1818624，index_bytes=688128，schemaname=acct，relname=t_journal，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_journal，relkind=r",
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E45",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "table_bytes",
+   "value": 1818624,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_journal，relkind=r 的 table_bytes = 1818624 字节（整行：reltuples=30000，relpages=222，total_bytes=2531328，table_bytes=1818624，index_bytes=688128，schemaname=acct，relname=t_journal，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_journal，relkind=r",
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E46",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "index_bytes",
+   "value": 688128,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_journal，relkind=r 的 index_bytes = 688128 字节（整行：reltuples=30000，relpages=222，total_bytes=2531328，table_bytes=1818624，index_bytes=688128，schemaname=acct，relname=t_journal，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_journal，relkind=r",
+    "acct.t_journal"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E47",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "reltuples",
+   "value": 5000,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_account，relkind=r 的 reltuples = 5000（整行：reltuples=5000，relpages=33，total_bytes=507904，table_bytes=270336，index_bytes=212992，schemaname=acct，relname=t_account，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_account，relkind=r",
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E48",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "relpages",
+   "value": 33,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_account，relkind=r 的 relpages = 33（整行：reltuples=5000，relpages=33，total_bytes=507904，table_bytes=270336，index_bytes=212992，schemaname=acct，relname=t_account，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_account，relkind=r",
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E49",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "total_bytes",
+   "value": 507904,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_account，relkind=r 的 total_bytes = 507904 字节（整行：reltuples=5000，relpages=33，total_bytes=507904，table_bytes=270336，index_bytes=212992，schemaname=acct，relname=t_account，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_account，relkind=r",
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E50",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "table_bytes",
+   "value": 270336,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_account，relkind=r 的 table_bytes = 270336 字节（整行：reltuples=5000，relpages=33，total_bytes=507904，table_bytes=270336，index_bytes=212992，schemaname=acct，relname=t_account，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_account，relkind=r",
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E51",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "index_bytes",
+   "value": 212992,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=acct，relname=t_account，relkind=r 的 index_bytes = 212992 字节（整行：reltuples=5000，relpages=33，total_bytes=507904，table_bytes=270336，index_bytes=212992，schemaname=acct，relname=t_account，relkind=r）",
+   "objects": [
+    "schemaname=acct，relname=t_account，relkind=r",
+    "acct.t_account"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E52",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "reltuples",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_config_settings，relkind=r 的 reltuples = 0（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=344064，index_bytes=65536，schemaname=snapshot，relname=snap_global_config_settings，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_config_settings，relkind=r",
+    "snapshot.snap_global_config_settings"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E53",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "relpages",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_config_settings，relkind=r 的 relpages = 0（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=344064，index_bytes=65536，schemaname=snapshot，relname=snap_global_config_settings，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_config_settings，relkind=r",
+    "snapshot.snap_global_config_settings"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E54",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "total_bytes",
+   "value": 442368,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_config_settings，relkind=r 的 total_bytes = 442368 字节（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=344064，index_bytes=65536，schemaname=snapshot，relname=snap_global_config_settings，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_config_settings，relkind=r",
+    "snapshot.snap_global_config_settings"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E55",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "table_bytes",
+   "value": 344064,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_config_settings，relkind=r 的 table_bytes = 344064 字节（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=344064，index_bytes=65536，schemaname=snapshot，relname=snap_global_config_settings，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_config_settings，relkind=r",
+    "snapshot.snap_global_config_settings"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E56",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "index_bytes",
+   "value": 65536,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_config_settings，relkind=r 的 index_bytes = 65536 字节（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=344064，index_bytes=65536，schemaname=snapshot，relname=snap_global_config_settings，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_config_settings，relkind=r",
+    "snapshot.snap_global_config_settings"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E57",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "reltuples",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r 的 reltuples = 0（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=360448，index_bytes=49152，schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r",
+    "snapshot.snap_global_stat_all_indexes"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E58",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "relpages",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r 的 relpages = 0（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=360448，index_bytes=49152，schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r",
+    "snapshot.snap_global_stat_all_indexes"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E59",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "total_bytes",
+   "value": 442368,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r 的 total_bytes = 442368 字节（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=360448，index_bytes=49152，schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r",
+    "snapshot.snap_global_stat_all_indexes"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E60",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "table_bytes",
+   "value": 360448,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r 的 table_bytes = 360448 字节（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=360448，index_bytes=49152，schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r",
+    "snapshot.snap_global_stat_all_indexes"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E61",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "index_bytes",
+   "value": 49152,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r 的 index_bytes = 49152 字节（整行：reltuples=0，relpages=0，total_bytes=442368，table_bytes=360448，index_bytes=49152，schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_global_stat_all_indexes，relkind=r",
+    "snapshot.snap_global_stat_all_indexes"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E62",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "reltuples",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_class_vital_info，relkind=r 的 reltuples = 0（整行：reltuples=0，relpages=0，total_bytes=425984，table_bytes=327680，index_bytes=65536，schemaname=snapshot，relname=snap_class_vital_info，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_class_vital_info，relkind=r",
+    "snapshot.snap_class_vital_info"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E63",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "relpages",
+   "value": 0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_class_vital_info，relkind=r 的 relpages = 0（整行：reltuples=0，relpages=0，total_bytes=425984，table_bytes=327680，index_bytes=65536，schemaname=snapshot，relname=snap_class_vital_info，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_class_vital_info，relkind=r",
+    "snapshot.snap_class_vital_info"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E64",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "total_bytes",
+   "value": 425984,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_class_vital_info，relkind=r 的 total_bytes = 425984 字节（整行：reltuples=0，relpages=0，total_bytes=425984，table_bytes=327680，index_bytes=65536，schemaname=snapshot，relname=snap_class_vital_info，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_class_vital_info，relkind=r",
+    "snapshot.snap_class_vital_info"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E65",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "table_bytes",
+   "value": 327680,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_class_vital_info，relkind=r 的 table_bytes = 327680 字节（整行：reltuples=0，relpages=0，total_bytes=425984，table_bytes=327680，index_bytes=65536，schemaname=snapshot，relname=snap_class_vital_info，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_class_vital_info，relkind=r",
+    "snapshot.snap_class_vital_info"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  },
+  {
+   "id": "E66",
+   "source": "record:gaussdb-whitelist run",
+   "kind": "measured",
+   "category": "白名单条目 #8014 adhoc.table_sizes",
+   "metric": "index_bytes",
+   "value": 65536,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-25 16:38:24），条目 #8014：schemaname=snapshot，relname=snap_class_vital_info，relkind=r 的 index_bytes = 65536 字节（整行：reltuples=0，relpages=0，total_bytes=425984，table_bytes=327680，index_bytes=65536，schemaname=snapshot，relname=snap_class_vital_info，relkind=r）",
+   "objects": [
+    "schemaname=snapshot，relname=snap_class_vital_info，relkind=r",
+    "snapshot.snap_class_vital_info"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 16:38:24"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "TRUNCATE",
+     "AccessExclusiveLock",
+     "gs_asp",
+     "block_sessionid",
+     "unique_query_id",
+     "pg_class",
+     "pg_locks",
+     "pg_stat_activity"
+    ],
+    "signals": [
+     "gs_asp 中大量会话在等同一张表的表级锁(relation 锁),block_sessionid 集中指向同一个会话",
+     "持锁会话在 pg_stat_activity 中仍是 active,正在执行的语句是调用存储过程,query_start 早于阻塞开始(本例 00:18 开始、00:30 起阻塞)",
+     "该存储过程里有对被锁表的 TRUNCATE,所在事务已运行数小时(本例观测时已约 7 小时)",
+     "阻塞从某一时刻开始后持续不消退,等锁会话数只增不减,直到持锁会话结束"
+    ],
+    "anti_patterns": [
+     "不在存储过程里对表执行 TRUNCATE 等 DDL 后迟迟不提交"
+    ],
+    "action_conditions": [
+     "改造存储过程的提交点需在业务一致性允许的边界内进行",
+     "结束持锁会话前先与应用确认该存储过程可以中断、事务回滚后可以重跑（整理补充，非现场原文）"
+    ],
+    "id": "S3-20250106-APP-长事务中的TRUNCATE长时间持有表锁",
+    "title": "长事务中的 TRUNCATE 长时间持有表锁",
+    "score": 1.608,
+    "conclusion": "已确认",
+    "action": "**现场处置**\n\n- 现场通过监控确认:将该业务用户的全部 active 会话删除后,业务恢复正常。现场应急,按用户一刀切删会话,不作首选:这会同时中断该用户下所有正常业务、回滚它们未提交的工作,而真正需要结束的只是持表锁的那一个会话。\n\n**报告规避措施**\n\n- 应用侧:存储过程中对表的 DDL(本例 TRUNCATE)及时提交,避免阻塞其他语句;在业务一致性允许的边界内缩短 DDL 所在的事务。\n\n**补充建议**\n\n1. 应急:由 DBA 沿 gs_asp 的 block_sessionid 找到持表锁的根会话(本例 unique_query_id 269458295 所在会话),与应用确认该过程可以中断、回滚后可以重跑,只结束这一个会话。（整理补充，非现场原文）\n2. 应用侧:核实该中间表的用途,若只是过程内部的中间结果,不应与其他业务共享同一张普通表。（整理补充，非现场原文）\n3. 运维侧:对长事务(xact_start 距今过久)和表级锁等待设监控;表级锁等待集中在同一关系 OID 且持续上涨时,按「取证顺序」第 3–6 步定位持锁会话,而不是按用户批量删会话。（整理补充，非现场原文）",
+    "sections": {
+     "现场": "某运维监控平台的数据库,内核版本 V500R002C10SPC620,部署形态未记录;2025-01-06 凌晨。业务反馈监控平台出现业务阻塞。时间线:\n\n- 00:18:00,一个会话开始执行一条语句(unique_query_id 269458295,调用的存储过程内含对一张中间表的 TRUNCATE);该语句的开始时间取自 pg_stat_activity。\n- 00:30 左右,监控上业务开始阻塞;该时段等待事件以表级锁(relation 锁)等待为主,等的是同一张表(关系 OID 129423574,经 pg_class 查得是该业务用户下一张表名带 temp 字样的告警计数中间表)。\n- 问题时段记录到「存在长事务(已运行 7h)语句」:约 7 小时是观测时该语句已运行的时长,观测时刻未记录;00:18:00 是该语句的开始时间。两者口径不同,不能互相推算解锁时刻。\n- 现场将该业务用户的全部 active 会话删除后,监控显示业务恢复正常;恢复的具体时刻未记录。\n\n影响:从 00:30 左右起,访问该表的业务语句持续排队,直到持锁会话被删除才恢复。",
+     "处置": "**现场处置**\n\n- 现场通过监控确认:将该业务用户的全部 active 会话删除后,业务恢复正常。现场应急,按用户一刀切删会话,不作首选:这会同时中断该用户下所有正常业务、回滚它们未提交的工作,而真正需要结束的只是持表锁的那一个会话。\n\n**报告规避措施**\n\n- 应用侧:存储过程中对表的 DDL(本例 TRUNCATE)及时提交,避免阻塞其他语句;在业务一致性允许的边界内缩短 DDL 所在的事务。\n\n**补充建议**\n\n1. 应急:由 DBA 沿 gs_asp 的 block_sessionid 找到持表锁的根会话(本例 unique_query_id 269458295 所在会话),与应用确认该过程可以中断、回滚后可以重跑,只结束这一个会话。（整理补充，非现场原文）\n2. 应用侧:核实该中间表的用途,若只是过程内部的中间结果,不应与其他业务共享同一张普通表。（整理补充，非现场原文）\n3. 运维侧:对长事务(xact_start 距今过久)和表级锁等待设监控;表级锁等待集中在同一关系 OID 且持续上涨时,按「取证顺序」第 3–6 步定位持锁会话,而不是按用户批量删会话。（整理补充，非现场原文）",
+     "最终验证": "已有记录:删除该业务用户的全部 active 会话后,监控上业务恢复正常;恢复的具体时刻未记录,未记录处置后的复验。\n\n建议复验:\n\n- 改造存储过程后,核对 TRUNCATE 所在事务的提交时点,确认表锁在 TRUNCATE 后很快释放;\n- 并发回放「过程清空中间表」与「业务查询该表」,观察对象锁释放时点和最长等锁时长;\n- 在 pg_class 核实该表的真实作用域(relpersistence)。"
+    },
+    "distinguishing_evidence": "本案是一次性、持续的阻塞:持锁方是仍在运行的长事务里已经拿到表锁的 TRUNCATE,阻塞从 00:30 起只增不减,结束持锁会话才恢复。\n\n- **与周期性短时持锁造成的尖刺区分**:看等锁会话数随时间的形状。本案是一次性持续阻塞,一个长事务持锁不放,等锁会话数从起点一路累积,不会自行回落;持锁会话的 xact_start 距今数小时。若表级锁等待呈周期性尖刺(按固定间隔出现,每次几秒到几分钟后",
+    "historical_observation": "某运维监控平台的数据库,内核版本 V500R002C10SPC620,部署形态未记录;2025-01-06 凌晨。业务反馈监控平台出现业务阻塞。时间线:\n\n- 00:18:00,一个会话开始执行一条语句(unique_query_id 269458295,调用的存储过程内含对一张中间表的 TRUNCATE);该语句的开始时间取自 pg_stat_activity。\n- 00:30 左右,监控上业务",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "DBE_LOB.LOB_WRITE_APPEND",
+     "PKG_UTIL.LOB_WRITEAPPEND_HUGE",
+     "PKG_UTIL",
+     "behavior_compat_options",
+     "proc_outparam_override",
+     "gs_get_history_memory_detail",
+     "gs_asp",
+     "JobWorker"
+    ],
+    "signals": [
+     "定时作业运行期间动态内存 5 分钟内冲到 800 GB 以上并触发主备切换",
+     "DN 日志在问题时间点出现大量内存不足告警",
+     "gs_get_history_memory_detail 显示绝大部分占用集中在存储过程执行内存",
+     "占内存的会话在 gs_asp 中 application_name 为 JobWorker(数据库定时任务)",
+     "作业追加的 LOB 已超过约 500 MB 且 behavior_compat_options 含 proc_outparam_override",
+     "过程报错后失败计数不断增加而作业不退出"
+    ],
+    "anti_patterns": [
+     "在 EXCEPTION WHEN OTHERS 里只累加失败计数、不退出循环",
+     "PKG_UTIL 已有对应接口时仍用 DBE_LOB 处理大对象",
+     "把约 500 MB 当成所有 LOB 的统一上限"
+    ],
+    "action_conditions": [
+     "用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 处理超过 1 GB 的 LOB 仅限 astore 表",
+     "ustore 表的 BLOB/CLOB 目前不能超过 1 GB"
+    ],
+    "id": "S3-20250701-APP-大对象追加异常被忽略导致动态内存迅速耗尽",
+    "title": "大对象追加异常被忽略导致动态内存迅速耗尽",
+    "score": 1.584,
+    "conclusion": "已确认",
+    "action": "**现场处置**:节点因动态内存耗尽自动主备切换,未记录其他应急动作。\n\n**建议**(按应急 → 应用侧 → 运维;标注的条目为整理补充):\n\n1. 应急:同类作业再次出现内存快速上涨时,先由应用暂停该定时作业,防止循环继续堆积内存。（整理补充，非现场原文）\n2. 应用侧,关键改法:不再把 LOB 读进 PL/SQL 变量追加后整列回写,改为在 SQL 中直接调用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 追加,不受 PL/SQL 变量限制,可处理超过 1 GB 的 LOB(仅 astore;ustore 的 BLOB/CLOB 目前不能超过 1 GB)。\n\n   ```sql\n   -- 修改前\n   DBE_LOB.LOB_WRITE_APPEND(v_filecontent, v_str_length, v_buffer);\n   UPDATE <作业文件表> SET <文件内容列> = v_filecontent WHERE <文件编号列> = <本次文件编号>;\n   -- 修改后\n   UPDATE <作业文件表>\n      SET <文件内容列> = PKG_UTIL.LOB_WRITEAPPEND_HUGE(<文件内容列>, v_str_length, v_buffer)\n    WHERE <文件编号列> = <本次文件编号>;\n   ```\n\n3. 应用侧:PKG_UTIL 中已有对应接口的,不再使用 DBE_LOB,PKG_UTIL 效率更高。\n4. 应用侧:异常处理遇到错误应退出循环并上报,不要在 `WHEN OTHERS` 里只累加失败计数后继续循环。（整理补充，非现场原文）\n5. 运维:确认实例 behavior_compat_options 是否含 proc_outparam_override,梳理用 DBE_LOB 在 ",
+    "sections": {
+     "现场": "现场背景:某应用系统的数据库定时作业(异步作业调度存储过程,逐段生成 CSV 文件内容,追加写入作业文件表的大对象字段),主备部署,发生版本待核实;问题作业会话 2025-07-01 20:25:04 开始执行,发生日期待核实。\n\n现象与影响:\n\n- 作业调度的存储过程运行期间,动态内存在 5 分钟内迅速冲到 800 GB 以上,突破最大可用动态内存,节点发生主备切换。\n- 问题时间点 DN 日志中有大量内存不足告警。\n- 用 gs_get_history_memory_detail 取冲高时段的内存明细,绝大部分占用集中在存储过程执行内存(线程级)上。\n- gs_asp 中该会话 application_name 为 JobWorker,即数据库定时任务;语句 20:25:04 开始,20:42:31 的采样仍在执行。",
+     "处置": "**现场处置**:节点因动态内存耗尽自动主备切换,未记录其他应急动作。\n\n**建议**(按应急 → 应用侧 → 运维;标注的条目为整理补充):\n\n1. 应急:同类作业再次出现内存快速上涨时,先由应用暂停该定时作业,防止循环继续堆积内存。（整理补充，非现场原文）\n2. 应用侧,关键改法:不再把 LOB 读进 PL/SQL 变量追加后整列回写,改为在 SQL 中直接调用 PKG_UTIL.LOB_WRITEAPPEND_HUGE 追加,不受 PL/SQL 变量限制,可处理超过 1 GB 的 LOB(仅 astore;ustore 的 BLOB/CLOB 目前不能超过 1 GB)。\n\n   ```sql\n   -- 修改前\n   DBE_LOB.LOB_WRITE_APPEND(v_filecontent, v_str_length, v_buffer);\n   UPDATE <作业文件表> SET <文件内容列> = v_filecontent WHERE <文件编号列> = <本次文件编号>;\n   -- 修改后\n   UPDATE <作业文件表>\n      SET <文件内容列> = PKG_UTIL.LOB_WRITEAPPEND_HUGE(<文件内容列>, v_str_length, v_buffer)\n    WHERE <文件编号列> = <本次文件编号>;\n   ```\n\n3. 应用侧:PKG_UTIL 中已有对应接口的,不再使用 DBE_LOB,PKG_UTIL 效率更高。\n4. 应用侧:异常处理遇到错误应退出循环并上报,不要在 `WHEN OTHERS` 里只累加失败计数后继续循环。（整理补充，非现场原文）\n5. 运维:确认实例 behavior_compat_options 是否含 proc_outparam_override,梳理用 DBE_LOB 在 ",
+     "最终验证": "改造后的复验结果未见记录。\n\n**建议复验**:分档验证文件大小和边界值(500 MB、1 GB 前后),检查遇错能否及时退出、内存是否释放,并核对生成文件的内容与长度。"
+    },
+    "distinguishing_evidence": "单个定时作业会话几分钟内把动态内存推到 800 GB 以上,占用在存储过程执行内存,过程吞掉 LOB 追加报错后继续循环。忽略异常的是过程代码里的 `WHEN OTHERS` 分支,JobWorker 只是定时任务会话的线程名(application_name),本身不是原因。\n\n- 与 S3-20240616-APP-会话重复缓存与频繁清表使低峰负载超预算 区分:那里内存分散在大量联机会话上(单",
+    "historical_observation": "现场背景:某应用系统的数据库定时作业(异步作业调度存储过程,逐段生成 CSV 文件内容,追加写入作业文件表的大对象字段),主备部署,发生版本待核实;问题作业会话 2025-07-01 20:25:04 开始执行,发生日期待核实。\n\n现象与影响:\n\n- 作业调度的存储过程运行期间,动态内存在 5 分钟内迅速冲到 800 GB 以上,突破最大可用动态内存,节点发生主备切换。\n- 问题时间点 DN 日志",
+    "superseded": [],
+    "related_runbooks": []
+   },
+   {
+    "versions": [],
+    "severity": "S3",
+    "expires_at": "",
+    "objects": [
+     "gs_asp",
+     "TABLE OF",
+     "pv_session_memory_detail",
+     "Temp File",
+     "sort",
+     "hashagg"
+    ],
+    "signals": [
+     "早高峰 CPU 与动态内存在同一时段一起持续升高约半小时,最终触发主备切换",
+     "gs_asp 某采样点活跃会话 185,同类递归查询同时 30 个以上",
+     "递归查询单次扫描超过 2 亿行并产生临时文件落盘",
+     "日志出现 sort / hashagg 内存不足报错,以及 TABLE OF 类型传参申请内存失败的报错",
+     "pv_session_memory_detail 中 TABLE OF 数组相关的内存上下文以每个约 8 KB 的粒度大量堆积,单会话内存约 10 GB"
+    ],
+    "anti_patterns": [],
+    "action_conditions": [],
+    "id": "S3-20250922-APP-递归查询积压与数组内存累积引发主备切换",
+    "title": "递归查询积压与数组内存累积引发主备切换",
+    "score": 1.337,
+    "conclusion": "已确认",
+    "action": "**现场处置**:CPU 与动态内存高触发主备切换后,业务回切;其他现场操作未见记录。\n\n**建议**(按顺序):\n\n1. 应用侧(CPU):针对递归语句慢 SQL,从业务逻辑上降低语句全表扫描的行数,避免触发落盘。\n2. 应用侧(内存):存储过程内用临时变量承接 TABLE OF 传参函数的计算结果,再作为查询条件,使内存可以复用。写法示例:把 `WHERE 列 = 包.取值函数(映射变量, '键')` 改为先 `v_val := 包.取值函数(映射变量, '键');` 再 `WHERE 列 = v_val`。\n3. 应用侧(限流):业务侧增加流控,限制涉及该类场景的语句并发量。\n4. 运维:对存储过程中使用 TABLE OF 类型的语句,重点关注单会话内存占用。",
+    "sections": {
+     "现场": "某财务类联机系统,主备部署;GaussDB 503.1.0.SPC2000B;2025-09-22 早高峰。\n\n- 08:00 至 08:35 CPU 与动态内存持续升高,CPU 高与动态内存高触发主备切换,之后业务回切。\n- gs_asp 按采样点统计 08:25–08:35 的活跃会话,最高一个采样点为 185;但 gs_asp 里这段数据最晚只到 08:26,CPU 实际最高点在 08:35 左右,采样没有覆盖峰值。\n- 该采样点执行较多的语句里有两条递归查询,同时 30 个以上。",
+     "处置": "**现场处置**:CPU 与动态内存高触发主备切换后,业务回切;其他现场操作未见记录。\n\n**建议**(按顺序):\n\n1. 应用侧(CPU):针对递归语句慢 SQL,从业务逻辑上降低语句全表扫描的行数,避免触发落盘。\n2. 应用侧(内存):存储过程内用临时变量承接 TABLE OF 传参函数的计算结果,再作为查询条件,使内存可以复用。写法示例:把 `WHERE 列 = 包.取值函数(映射变量, '键')` 改为先 `v_val := 包.取值函数(映射变量, '键');` 再 `WHERE 列 = v_val`。\n3. 应用侧(限流):业务侧增加流控,限制涉及该类场景的语句并发量。\n4. 运维:对存储过程中使用 TABLE OF 类型的语句,重点关注单会话内存占用。",
+     "最终验证": "未记录处置后的复验;gs_asp 未覆盖 CPU 最高时刻,采样并发数不能当作全过程峰值。\n\n建议复验（整理补充，非现场原文）:分开回放递归查询和数组调用两类负载,再联合压测,核对临时文件、单会话内存、CPU 和业务请求排队时间;改写后确认 TABLE OF 相关内存上下文数量不再随扫描行数增长。"
+    },
+    "distinguishing_evidence": "本案 CPU 与动态内存同时升高:CPU 来自递归查询扫描 2 亿行并落盘的积压,内存来自单会话内 TABLE OF 数组上下文逐行累积(单会话约 10 GB)。\n\n- 与「过滤条件逐行调用自定义函数放大统计开销」(S3-20241105-APP-过滤条件逐行调用自定义函数放大统计开销)区分:两者都是过滤条件里逐行调用函数,但那一案只有 CPU 冲高、动态内存不涨,火焰图里占比高的是语句执行信息统",
+    "historical_observation": "某财务类联机系统,主备部署;GaussDB 503.1.0.SPC2000B;2025-09-22 早高峰。\n\n- 08:00 至 08:35 CPU 与动态内存持续升高,CPU 高与动态内存高触发主备切换,之后业务回切。\n- gs_asp 按采样点统计 08:25–08:35 的活跃会话,最高一个采样点为 185;但 gs_asp 里这段数据最晚只到 08:26,CPU 实际最高点在 08:35",
+    "superseded": [],
+    "related_runbooks": [
+     "KD-0005"
+    ]
+   }
+  ],
+  "rules": [],
+  "runbooks": [],
+  "defects": [
+   {
+    "id": "KD-0018",
+    "title": "503.1.0 短时大量新建连接时,会话初始化反复读取时区文件推高 CPU,建连请求挤占工作线程使空闲会话断不开",
+    "verdict": "本环境 5.0.3 不受影响",
+    "applicability": "suspected",
+    "label": "疑似",
+    "fixed_in": "待核实(建连线程池:505.2.1.SPC0800)",
+    "rootcause": "大量新连接反复初始化",
+    "criteria": [
+     "版本读数:select version() 显示 503.1.0.x(现场 503.1.0.SPC2000)",
+     "CPU 冲高的时间与建连高峰逐分钟重合:审计日志按分钟统计 login_success,CPU 冲高的那一两分钟正是成功建连激增的时段;建连停下后 CPU 随即回落",
+     "CPU 开销来自会话初始化读取时区文件(OS 层为大量 getdents64 调用),而不是业务 SQL 执行;可用 perf、strace 等主机侧工具观测（整理补充，非现场原文）",
+     "同时段 TOP SQL 的 CPU 时间、执行业务 SQL 的活跃会话数没有同步上涨,可以排除业务 SQL 负载（整理补充，非现场原文）",
+     "空闲会话断不开这一部分:在线会话数超过 max_connections、pg_stat_activity 可见会话数对不上;运行日志 due to session timeout 断连重试成批出现;应用停止建连或主备切换后大量会话一次性因 session timeout 退出,可以排除应用连接泄漏",
+     "会话打满之前没有锁等待先行突增,可以排除锁阻塞导致的会话积压（整理补充，非现场原文）"
+    ],
+    "workarounds": [
+     "业务侧停止建连动作",
+     "应用侧控制建连并发与重试节奏"
+    ],
+    "conclusion": [
+     "规避：业务侧停止建连动作；应用侧控制建连并发与重试节奏",
+     "疑似 KD-0018（503.1.0 短时大量新建连接时,会话初始化反复读取时区文件推高 CPU,建连请求挤占工作线程使空闲会话断不开）：本环境 5.0.3 不受影响，下一步核对实例版本和补丁情况",
+     "修复版本需向厂商核实，升级需厂商评估、走变更审批"
+    ],
+    "source": "graph"
+   },
+   {
+    "id": "KD-0011",
+    "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+    "verdict": "本环境 5.0.3 受影响",
+    "score": 1.008
+   }
+  ],
+  "docs": [],
+  "graph_paths": [
+   {
+    "symptom": "CPU 冲高",
+    "cause": "分区多导致 TOAST 附属表多,整点 WDR 快照集中写入",
+    "cases": [
+     "S3-20241125-APP-分区附属表过多使整点WDR快照产生写入高峰"
+    ]
+   },
+   {
+    "symptom": "CPU 冲高",
+    "cause": "参数倾斜叠加本地索引",
+    "cases": [
+     "S3-20250206-APP-参数倾斜使嵌套循环遍历所有本地索引分区"
+    ]
+   }
+  ]
+ },
+ "timeline": [],
+ "skipped_items": [
+  "首诊必查未执行：表的持久性（是否非日志表）（rpt.t_summary_mid）（白名单里没有参数填得上的直接可用条目）"
+ ],
+ "reliability_warnings": [
+  "统计累计时长仅 0.01 小时(<1 小时)，累计型指标参考性有限"
+ ],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：1.4s",
+ "query_text": "orderdb（10.0.0.9，postgres 库）十来分钟前因为内存不足被系统杀掉，然后自动拉起来了。起来以后报表中间表 rpt.t_summary_mid 里的数据全没了，\n其他业务表都正常。是重启丢数据了吗？为什么只丢了这一张？库里还有没有别的表有同样的风险？用中文回答。",
+ "session_digest": "7910262f5535f8568adbe47a073e754d2537099aeb2abd610f48046f5ae700b7",
+ "compound_leads": [],
+ "wl_unreadable": [
+  "dbe_perf.summary_rel_iostat",
+  "dbe_perf.summary_stat_all_tables",
+  "dbe_perf.summary_stat_sys_tables",
+  "dbe_perf.summary_stat_user_tables",
+  "pg_class"
+ ],
+ "wl_found": [
+  {
+   "id": "8014",
+   "name": "adhoc.table_sizes",
+   "verdict": "partial",
+   "owner_skill": "",
+   "how": "覆盖不全（缺 列 relpersistence）；其余列能取到：要用这些列就先执行（run --id 8014 --param limit=<Integer>），缺的没有更合适的候选时再走申请（propose）",
+   "need": "表持久性和非日志表 pg_class relpersistence rpt.t_summary_mid"
+  },
+  {
+   "id": "105",
+   "name": "health.table_writes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-wdr",
+   "how": "先用 gaussdb-wdr；技能输出里确实没有所需列时可直接执行（run --id 105）",
+   "need": "表持久性和非日志表 pg_class relpersistence rpt.t_summary_mid"
+  },
+  {
+   "id": "153",
+   "name": "env.top_tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 153）",
+   "need": "表持久性和非日志表 pg_class relpersistence rpt.t_summary_mid"
+  },
+  {
+   "id": "156",
+   "name": "vacuum.table_freeze_age",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-vacuum",
+   "how": "先用 gaussdb-vacuum；技能输出里确实没有所需列时可直接执行（run --id 156）",
+   "need": "表持久性和非日志表 pg_class relpersistence rpt.t_summary_mid"
+  },
+  {
+   "id": "123",
+   "name": "vacuum.dead_tuples",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-vacuum",
+   "how": "先用 gaussdb-vacuum；技能输出里确实没有所需列时可直接执行（run --id 123）",
+   "need": "表持久性和非日志表 pg_class relpersistence rpt.t_summary_mid"
+  },
+  {
+   "id": "113",
+   "name": "proctune.tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "need": "查表持久性 relpersistence，确认 rpt.t_summary_mid 及库里其他表是否为 UNLOGGED 非日志表或临时表"
+  },
+  {
+   "id": "120",
+   "name": "sqltune.tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-sqltune",
+   "how": "用 gaussdb-sqltune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "need": "查表持久性 relpersistence，确认 rpt.t_summary_mid 及库里其他表是否为 UNLOGGED 非日志表或临时表"
+  },
+  {
+   "id": "122",
+   "name": "vacuum.bloat_estimate",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-vacuum",
+   "how": "先用 gaussdb-vacuum；技能输出里确实没有所需列时可直接执行（run --id 122）",
+   "need": "查表持久性 relpersistence，确认 rpt.t_summary_mid 及库里其他表是否为 UNLOGGED 非日志表或临时表"
+  }
+ ],
+ "wl_proposals": [
+  {
+   "type": "whitelist_proposal",
+   "proposal_id": "P-20261225-b42145",
+   "status": "new",
+   "script_name": "ext.pg_class_b42145",
+   "sql": "SELECT n.nspname, c.relname, c.relkind, c.parttype, c.relpersistence, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'dbe_perf', 'snapshot', 'cstore') AND n.nspname NOT LIKE 'pg_temp%' AND n.nspname NOT LIKE 'pg_toast_temp%' ORDER BY c.relpersistence, n.nspname, c.relname LIMIT {{limit}};",
+   "purpose": "获取业务模式下普通表的持久性类型（relpersistence）、表类型（relkind）、分区属性（parttype）及估算行数（reltuples），覆盖 rpt.t_summary_mid 及同库其他业务表",
+   "gap": "白名单检索确认当前没有包含 relpersistence 列的可用条目，本次未核对 rpt.t_summary_mid 及库内其他业务表的持久性属性，无法区分是 UNLOGGED 非日志表在异常重启后被内核自动清空，还是其他原因（如 TRUNCATE、临时表）导致数据清空，也无法排查同库还有哪些表存在同样风险",
+   "decides": "relpersistence 决定持久性类型：若 rpt.t_summary_mid 为 'u'（UNLOGGED 非日志表）而其他正常业务表为 'p'（普通持久表），则支持异常重启后仅非日志表被清空的方向（仍需异常恢复日志最终佐证）；若为 't' 则属于临时表；若为 'p' 则排除非日志表机制，转向检查 TRUNCATE 或应用写入问题。relkind='r' 确认属于普通表（含分区表），parttype='n' 为非分区表、其他值为分区表，reltuples 反映统计估算行数（为 0 或接近 0 印证空表状态）。同库其他 relpersistence='u' 的业务表即存在相同重启清空风险",
+   "impact": "可确认或排除 rpt.t_summary_mid 为 UNLOGGED 非日志表这一关键假设，并给出库内同风险业务表清单；但 relpersistence='u' 本身只证明表类型，要闭环确认本次丢失确由 OOM 异常恢复触发仍需配合数据库异常恢复日志",
+   "exec_db": "business",
+   "dml": "INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, \"extend\", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'ext.pg_class_b42145', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT n.nspname, c.relname, c.relkind, c.parttype, c.relpersistence, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = ''r'' AND n.nspname NOT IN (''pg_catalog'', ''information_schema'', ''pg_toast'', ''dbe_perf'', ''snapshot'', ''cstore'') AND n.nspname NOT LIKE ''pg_temp%'' AND n.nspname NOT LIKE ''pg_toast_temp%'' ORDER BY c.relpersistence, n.nspname, c.relname LIMIT {{limit}};\n', '[{\"key\":\"dbName\",\"value\":\"\",\"type\":\"String\",\"autoAcquire\":false},{\"key\":\"limit\",\"value\":\"\",\"type\":\"INTEGER\",\"autoAcquire\":false}]', 'AGENT', 1, '<工号>', now(), '<工号>', NULL, 0, NULL, 'ALL', uuid());",
+   "answer_block": "### 建议加入白名单的 SQL（申请编号 P-20261225-b42145）\n\n**为什么需要**\n- 现在缺什么：白名单检索确认当前没有包含 relpersistence 列的可用条目，本次未核对 rpt.t_summary_mid 及库内其他业务表的持久性属性，无法区分是 UNLOGGED 非日志表在异常重启后被内核自动清空，还是其他原因（如 TRUNCATE、临时表）导致数据清空，也无法排查同库还有哪些表存在同样风险\n- 这条 SQL 能拿到：获取业务模式下普通表的持久性类型（relpersistence）、表类型（relkind）、分区属性（parttype）及估算行数（reltuples），覆盖 rpt.t_summary_mid 及同库其他业务表\n- 拿到后怎么判断：relpersistence 决定持久性类型：若 rpt.t_summary_mid 为 'u'（UNLOGGED 非日志表）而其他正常业务表为 'p'（普通持久表），则支持异常重启后仅非日志表被清空的方向（仍需异常恢复日志最终佐证）；若为 't' 则属于临时表；若为 'p' 则排除非日志表机制，转向检查 TRUNCATE 或应用写入问题。relkind='r' 确认属于普通表（含分区表），parttype='n' 为非分区表、其他值为分区表，reltuples 反映统计估算行数（为 0 或接近 0 印证空表状态）。同库其他 relpersistence='u' 的业务表即存在相同重启清空风险\n- 对结论的影响：可确认或排除 rpt.t_summary_mid 为 UNLOGGED 非日志表这一关键假设，并给出库内同风险业务表清单；但 relpersistence='u' 本身只证明表类型，要闭环确认本次丢失确由 OOM 异常恢复触发仍需配合数据库异常恢复日志\n\n**SQL**（只读；`{{ }}` 为参数）\n```sql\nSELECT n.nspname, c.relname, c.relkind, c.parttype, c.relpersistence, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'dbe_perf', 'snapshot', 'cstore') AND n.nspname NOT LIKE 'pg_temp%' AND n.nspname NOT LIKE 'pg_toast_temp%' ORDER BY c.relpersistence, n.nspname, c.relname LIMIT {{limit}};\n```\n- 参数：`limit`，整数，返回行数上限，例如 `100`\n- 执行库：业务库（按会话的库名切换）；预检：执行计划校验通过（只校验能生成计划，不保证执行时不报错）\n\n若确认目标为非日志表，还需核实是否发生异常恢复并排除作业清空。若确认数据缺失且上游可重放，由业务负责人核对备份、批次与幂等性，审批后人工执行源头汇总重跑或补数，核对行数和业务合计。\n\n**登记语句**（交给 GRMP 团队导入白名单；导入后再问同一问题即可自动使用）\n```sql\nINSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, \"extend\", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'ext.pg_class_b42145', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT n.nspname, c.relname, c.relkind, c.parttype, c.relpersistence, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = ''r'' AND n.nspname NOT IN (''pg_catalog'', ''information_schema'', ''pg_toast'', ''dbe_perf'', ''snapshot'', ''cstore'') AND n.nspname NOT LIKE ''pg_temp%'' AND n.nspname NOT LIKE ''pg_toast_temp%'' ORDER BY c.relpersistence, n.nspname, c.relname LIMIT {{limit}};\n', '[{\"key\":\"dbName\",\"value\":\"\",\"type\":\"String\",\"autoAcquire\":false},{\"key\":\"limit\",\"value\":\"\",\"type\":\"INTEGER\",\"autoAcquire\":false}]', 'AGENT', 1, '<工号>', now(), '<工号>', NULL, 0, NULL, 'ALL', uuid());\n```\n",
+   "ledger_file": "/data/reports/sql-proposals/20261225/P-20261225-b42145.json",
+   "missing": "白名单检索确认当前没有包含 relpersistence 列的可用条目，本次未核对 rpt.t_summary_mid 及库内其他业务表的持久性属性，无法区分是 UNLOGGED 非日志表在异常重启后被内核自动清空，还是其他原因（如 TRUNCATE、临时表）导致数据清空，也无法排查同库还有哪些表存在同样风险",
+   "params": [
+    {
+     "name": "limit",
+     "type": "Integer",
+     "description": "返回行数上限",
+     "example": "100"
+    }
+   ],
+   "precheck": {
+    "status": "passed",
+    "detail": "条目 #1 生成了执行计划（只生成计划、不执行语句）"
+   },
+   "attached_at": "2026-12-25 16:38:24"
+  }
+ ]
+}

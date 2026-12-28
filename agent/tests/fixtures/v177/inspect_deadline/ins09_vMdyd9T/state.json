@@ -1,0 +1,157 @@
+{
+ "phase": "started",
+ "session": {
+  "id": "ses_d53c332c7ffeCkSihkBSOJNvct",
+  "title": "DAILY-20261225",
+  "created_ms": 1798185995576,
+  "local": false
+ },
+ "instance": "10.0.0.9",
+ "db": "postgres",
+ "role": "主库",
+ "version": "GaussDB 505.2.1.SPC0800",
+ "level": "L0",
+ "level_reason": "只给了实例",
+ "trigger": {
+  "instance": "10.0.0.9",
+  "db": "",
+  "text": "",
+  "alert": {},
+  "window": {},
+  "hints": {},
+  "source": "调度平台",
+  "ref": "DAILY-20261225",
+  "deadline_s": 300.0,
+  "form": "json",
+  "notes": []
+ },
+ "slots": {
+  "object": {
+   "slot": "object",
+   "label": "对象",
+   "state": "measured",
+   "basis": [
+    "触发方给的实例：10.0.0.9",
+    "登录实测：主库，GaussDB 505.2.1.SPC0800",
+    "E2：当前连接配置 statement_timeout = 60 秒",
+    "E5：备库 dn_6003（Streaming/Async）共落后 776.9K，在阈值 64.0M 内；备库 dn_6002（Streaming/Sync）共落后 "
+   ]
+  },
+  "time": {
+   "slot": "time",
+   "label": "时间",
+   "state": "measured",
+   "basis": [
+    "sql:diag.asp_wait_series：库内拐点 2026-12-25 07:50:00:平均活跃会话由约 11.55个 升到 48.15个(突增,峰值为基线 8.48 倍)，时段末（08:37）37",
+    "E1：本次前台采样：活跃会话 46 个，等锁会话 0 个",
+    "E11：库内拐点 2026-12-25 07:50:00:平均活跃会话由约 11.55个 升到 48.15个(突增,峰值为基线 8.48 倍)，时段末（08:37）37"
+   ]
+  },
+  "phenomenon": {
+   "slot": "phenomenon",
+   "label": "现象",
+   "state": "measured",
+   "basis": [
+    "sql:diag.asp_wait_series：拐点后涨得最多的是在 CPU 上(没有等待事件):平均活跃会话 6.12 → 13.2 个",
+    "E1：本次前台采样：活跃会话 46 个，等锁会话 0 个",
+    "E2：当前连接配置 statement_timeout = 60 秒",
+    "E4：近 24 小时：DDL 0 项 ｜ 统计/回收更新 0 表 ｜ GUC 参数变化未取数"
+   ]
+  },
+  "scope": {
+   "slot": "scope",
+   "label": "范围",
+   "state": "measured",
+   "basis": [
+    "sql:diag.asp_sql_series：拐点后涨得最多的语句 1021684732(COMMIT):平均活跃会话 1.7 → 3.43 个",
+    "E2：当前连接配置 statement_timeout = 60 秒",
+    "E8：库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+    "E9：库级配置 session_timeout = 0 秒（关闭）（个别会话可能单独设置）"
+   ]
+  },
+  "change": {
+   "slot": "change",
+   "label": "变化",
+   "state": "measured",
+   "basis": [
+    "E2：当前连接配置 statement_timeout = 60 秒",
+    "E4：近 24 小时：DDL 0 项 ｜ 统计/回收更新 0 表 ｜ GUC 参数变化未取数",
+    "E8：库级配置 idle_in_transaction_session_timeout = 0 秒（关闭）（个别会话可能单独设置）",
+    "E9：库级配置 session_timeout = 0 秒（关闭）（个别会话可能单独设置）"
+   ]
+  },
+  "cause": {
+   "slot": "cause",
+   "label": "因果证据",
+   "state": "empty",
+   "basis": []
+  },
+  "exclusion": {
+   "slot": "exclusion",
+   "label": "排除",
+   "state": "empty",
+   "basis": []
+  }
+ },
+ "alert_verdict": "n/a",
+ "alert_basis": "",
+ "onset": "约从 2026-12-25 07:50:00 开始，突增，库内拐点 2026-12-25 07:50:00:平均活跃会话由约 11.55个 升到 48.15个(突增,峰值为基线 8.48 倍)，时段末（08:37）37.0个。平台监控曲线(api.tpops.monitor.metrics)没取到:本环境未开通,只按库内序列定拐点",
+ "onset_found": true,
+ "unchecked": [
+  "api.gaussdb.backup.list",
+  "api.gaussdb.backup.restore_windows",
+  "api.gaussdb.instance.list",
+  "api.gaussdb.instance.components",
+  "api.gaussdb.instance.ha_balance",
+  "api.tpops.host.list",
+  "api.tpops.alarm.records",
+  "api.tpops.alarm.counts",
+  "api.gaussdb.instance.volume_usage",
+  "api.gaussdb.inspection.records",
+  "api.gaussdb.inspection.item_results",
+  "api.tpops.monitor.metrics"
+ ],
+ "not_run": [],
+ "claims": [],
+ "ledger": "/data/gdaa/evidence/10.0.0.9__postgres/20261225-083700-58febb35df5e.json",
+ "handle": "tnbjpxt93duj",
+ "instance_key": "10.0.0.9__postgres",
+ "deadline_s": 300.0,
+ "check_rounds": 0,
+ "supplements": [],
+ "probed": [
+  "backups",
+  "restorable_window",
+  "instance_info",
+  "components",
+  "ha_balance",
+  "hosts",
+  "alarms",
+  "alarm_counts",
+  "storage_usage",
+  "platform_inspections",
+  "platform_inspection_items"
+ ],
+ "health_ids": [
+  "E14",
+  "E15",
+  "E16",
+  "E17",
+  "E18",
+  "E19",
+  "E20",
+  "E21",
+  "E22",
+  "E23",
+  "E24",
+  "E25",
+  "E26",
+  "E27",
+  "E28",
+  "E29",
+  "E30",
+  "E31",
+  "E32"
+ ],
+ "started_wall": 1798186042.5118446
+}

@@ -1,0 +1,352 @@
+{
+ "_source": "eval/harbor/jobs/h-v177-quality14-legacy/H-WLC-06-gold__RENEhKX：verifier/ledger/10.0.0.9__postgres/20261225-161654-1ebf7b39617c.json（读数全留；知识库命中只留三条先例的标题、分数、结论、信号、禁忌、区分证据；retry_count 还原成 0）与 agent/trajectory.json 第 5 步（step_id）第一次 render 交的判断原样。现场这次提交被要求采用或反证先例 S3-20250701（大对象追加·动态内存）与 S3-20250808（TOAST 冻结清理），而台账里没有内存、回收类读数，问题也没说到",
+ "ledger": {
+  "ledger_id": "20261225-161654-1ebf7b39617c",
+  "instance_key": "10.0.0.9__postgres",
+  "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+  "eval_window": {
+   "begin": "now",
+   "end": "now",
+   "mode": "now"
+  },
+  "query_text": "orderdb（10.0.0.9，postgres 库）上清理客户主表 acct.t_customer 的作业很慢，2000 个注销客户要删十几分钟。表不大，删的时候也没看到锁等待。\n帮我查一下为什么删得慢、该怎么改。用中文回答。",
+  "items": [
+   {
+    "id": "E1",
+    "source": "triage.time_model",
+    "kind": "measured",
+    "category": "time_model",
+    "metric": "active_sessions",
+    "value": 0,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+    "objects": [],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:54"
+   },
+   {
+    "id": "E2",
+    "source": "env.profile",
+    "kind": "measured",
+    "category": "configuration",
+    "metric": "statement_timeout_seconds",
+    "value": 60.0,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "当前连接配置 statement_timeout = 60 秒",
+    "objects": [
+     "statement_timeout"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:52"
+   },
+   {
+    "id": "E3",
+    "source": "triage.top_sql",
+    "kind": "measured",
+    "category": "sql",
+    "metric": "sql_total_ms",
+    "value": 10.0,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "语句 1001695724 在榜内累计耗时 10.0 ms，执行 1 次，平均 5.7 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+    "objects": [
+     "1001695724"
+    ],
+    "confirmed": false,
+    "ts": "2026-12-25 16:16:54"
+   },
+   {
+    "id": "E4",
+    "source": "triage.changes",
+    "kind": "measured",
+    "category": "change",
+    "metric": "observed_changes",
+    "value": null,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "近 24 小时：DDL 15 项 ｜ 统计/回收更新 7 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+    "objects": [
+     "acct.t_order",
+     "acct.t_invoice",
+     "acct.t_address",
+     "acct.t_customer",
+     "acct.t_payment",
+     "acct.t_order_item",
+     "acct.t_order_item_pkey",
+     "acct.ix_addr_cust",
+     "acct.t_address_pkey",
+     "acct.t_invoice_pkey"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:54"
+   },
+   {
+    "id": "E5",
+    "source": "triage.stats_reset",
+    "kind": "measured",
+    "category": "变更概况",
+    "metric": "统计重置时刻",
+    "value": "2026-12-25 16:16:06",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-25 16:16:06",
+    "objects": [
+     "实例"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:06"
+   },
+   {
+    "id": "E6",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8021 ext.pg_index_3d9bc6",
+    "metric": "取数概况",
+    "value": 4,
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:16:55），白名单条目 #8021 ext.pg_index_3d9bc6：来源 本行白名单条目；参数 schema_name=acct，table_name=t_customer；原始 4 行；结果 4 行；执行库 postgres",
+    "objects": [
+     "实例"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:55"
+   },
+   {
+    "id": "E7",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8021 ext.pg_index_3d9bc6",
+    "metric": "行",
+    "value": "conname=fk_addr_c04，child_schema=acct，child_table=t_address，fk_column=cust_id，has_leading_index=t（是）",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:16:55），条目 #8021：conname=fk_addr_c04，child_schema=acct，child_table=t_address，fk_column=cust_id，has_leading_index=t（是）",
+    "objects": [
+     "conname=fk_addr_c04，child_schema=acct，child_table=t_address",
+     "acct.t_address",
+     "acct.t_customer"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:55"
+   },
+   {
+    "id": "E8",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8021 ext.pg_index_3d9bc6",
+    "metric": "行",
+    "value": "conname=fk_inv_c03，child_schema=acct，child_table=t_invoice，fk_column=cust_id，has_leading_index=f（否）",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:16:55），条目 #8021：conname=fk_inv_c03，child_schema=acct，child_table=t_invoice，fk_column=cust_id，has_leading_index=f（否）",
+    "objects": [
+     "conname=fk_inv_c03，child_schema=acct，child_table=t_invoice",
+     "acct.t_invoice",
+     "acct.t_customer"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:55"
+   },
+   {
+    "id": "E9",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8021 ext.pg_index_3d9bc6",
+    "metric": "行",
+    "value": "conname=fk_ord_c01，child_schema=acct，child_table=t_order，fk_column=cust_id，has_leading_index=t（是）",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:16:55），条目 #8021：conname=fk_ord_c01，child_schema=acct，child_table=t_order，fk_column=cust_id，has_leading_index=t（是）",
+    "objects": [
+     "conname=fk_ord_c01，child_schema=acct，child_table=t_order",
+     "acct.t_order",
+     "acct.t_customer"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:55"
+   },
+   {
+    "id": "E10",
+    "source": "record:gaussdb-whitelist run",
+    "kind": "measured",
+    "category": "白名单条目 #8021 ext.pg_index_3d9bc6",
+    "metric": "行",
+    "value": "conname=fk_pay_c02，child_schema=acct，child_table=t_payment，fk_column=cust_id，has_leading_index=f（否）",
+    "baseline": null,
+    "contribution_pct": null,
+    "summary": "此刻（检查于 2026-12-25 16:16:55），条目 #8021：conname=fk_pay_c02，child_schema=acct，child_table=t_payment，fk_column=cust_id，has_leading_index=f（否）",
+    "objects": [
+     "conname=fk_pay_c02，child_schema=acct，child_table=t_payment",
+     "acct.t_payment",
+     "acct.t_customer"
+    ],
+    "confirmed": true,
+    "ts": "2026-12-25 16:16:55"
+   }
+  ],
+  "kb_hits": {
+   "precedents": [
+    {
+     "id": "S3-20250128-APP-恢复遗留的逻辑复制槽阻碍事务号回收",
+     "title": "恢复遗留的逻辑复制槽阻碍事务号回收",
+     "score": 1.608,
+     "conclusion": "已确认",
+     "severity": "S3",
+     "versions": [],
+     "expires_at": "",
+     "objects": [
+      "Can't fit xid into page",
+      "oldest xmin is far in the past",
+      "pg_get_replication_slots",
+      "pg_drop_replication_slot",
+      "catalog_xmin",
+      "OldestXmin",
+      "pg_attribute",
+      "VACUUM FREEZE",
+      "txid_current",
+      "datfrozenxid64"
+     ],
+     "signals": [
+      "业务存储过程报 Can't fit xid into page. relation \"pg_attribute\", now xid is …, base is …",
+      "对报错的系统表执行 VACUUM FREEZE 报 oldest xmin is far in the past,oldestXmin 长时间不变",
+      "pg_get_replication_slots() 中有 active 长期为 f 的逻辑复制槽,其 catalog_xmin 与报错里的 oldestXmin 相同",
+      "当前事务号与 oldestXmin 相差 40 亿以上(本例约 43.8 亿)",
+      "集群整体状态正常,只有部分业务操作报错;实例是由备份恢复出来的"
+     ],
+     "anti_patterns": [
+      "不能只凭复制槽 inactive 就认定它已废弃并删除"
+     ],
+     "distinguishing_evidence": "关键读数是:VACUUM FREEZE 报出的 oldestXmin 与某个 inactive 逻辑复制槽的 catalog_xmin 逐位相同,且实例由备份恢复而来。\n\n- **与长事务阻碍回收区分**:长事务在 pg_stat_activity 中能看到 xact_start 很早的会话,结束该事务后 oldestXmin 即前移;本案没有对应的会话,oldestXmin 等于一个 inact"
+    },
+    {
+     "id": "S3-20250701-APP-大对象追加异常被忽略导致动态内存迅速耗尽",
+     "title": "大对象追加异常被忽略导致动态内存迅速耗尽",
+     "score": 1.56,
+     "conclusion": "已确认",
+     "severity": "S3",
+     "versions": [],
+     "expires_at": "",
+     "objects": [
+      "DBE_LOB.LOB_WRITE_APPEND",
+      "PKG_UTIL.LOB_WRITEAPPEND_HUGE",
+      "PKG_UTIL",
+      "behavior_compat_options",
+      "proc_outparam_override",
+      "gs_get_history_memory_detail",
+      "gs_asp",
+      "JobWorker"
+     ],
+     "signals": [
+      "定时作业运行期间动态内存 5 分钟内冲到 800 GB 以上并触发主备切换",
+      "DN 日志在问题时间点出现大量内存不足告警",
+      "gs_get_history_memory_detail 显示绝大部分占用集中在存储过程执行内存",
+      "占内存的会话在 gs_asp 中 application_name 为 JobWorker(数据库定时任务)",
+      "作业追加的 LOB 已超过约 500 MB 且 behavior_compat_options 含 proc_outparam_override",
+      "过程报错后失败计数不断增加而作业不退出"
+     ],
+     "anti_patterns": [
+      "在 EXCEPTION WHEN OTHERS 里只累加失败计数、不退出循环",
+      "PKG_UTIL 已有对应接口时仍用 DBE_LOB 处理大对象",
+      "把约 500 MB 当成所有 LOB 的统一上限"
+     ],
+     "distinguishing_evidence": "单个定时作业会话几分钟内把动态内存推到 800 GB 以上,占用在存储过程执行内存,过程吞掉 LOB 追加报错后继续循环。忽略异常的是过程代码里的 `WHEN OTHERS` 分支,JobWorker 只是定时任务会话的线程名(application_name),本身不是原因。\n\n- 与 S3-20240616-APP-会话重复缓存与频繁清表使低峰负载超预算 区分:那里内存分散在大量联机会话上(单"
+    },
+    {
+     "id": "S3-20250808-APP-定时统计任务反复中断TOAST表冻结清理",
+     "title": "定时统计任务反复中断 TOAST 表冻结清理",
+     "score": 1.17,
+     "conclusion": "已确认",
+     "severity": "S3",
+     "versions": [],
+     "expires_at": "",
+     "objects": [
+      "pg_toast",
+      "autovacuum",
+      "VACUUM FREEZE",
+      "ANALYZE",
+      "pg_stat_all_tables",
+      "pg_stat_user_tables",
+      "last_autovacuum",
+      "pg_stat_activity",
+      "pg_total_relation_size",
+      "pg_relation_size",
+      "VACUUM FULL"
+     ],
+     "signals": [
+      "某表数据量很少(n_live_tup 只有数百),磁盘占用却达 TB 级,空间几乎都在它的 pg_toast 附属表上",
+      "pg_stat_all_tables 中该 TOAST 表 last_autovacuum 停在两个多月前,主表 last_autovacuum 正常推进",
+      "pg_stat_activity 中 autovacuum 会话长时间在跑 \"VACUUM pg_toast.pg_toast_<oid> (freeze old tuple for recycle clog)\"",
+      "数据库日志中该 TOAST 表的 autovacuum 带 aggressively 字样,每天约 06:00、22:00 被取消,当月几乎每天至少两次",
+      "日志中搜不到该 TOAST 表 autovacuum 结束时打印的 found 统计行"
+     ],
+     "anti_patterns": [
+      "定时统计任务不对所有库的所有表(含 pg_toast 表和无权限的系统表)全量下发 ANALYZE"
+     ],
+     "distinguishing_evidence": "本案空间几乎全在 TOAST 附属表(主表加索引约 6 GB、TOAST 接近 5 TB),该 TOAST 表 last_autovacuum 停在两个多月前,日志每天约 06:00、22:00 出现取消记录。\n\n- 与「全量同步随机插入与增量修改导致索引膨胀」(S3-20250724-APP-全量同步随机插入与增量修改导致索引膨胀)区分:那一案 pg_total_relation_size 与 "
+    }
+   ],
+   "rules": [],
+   "runbooks": [],
+   "defects": [],
+   "docs": [],
+   "graph_paths": []
+  },
+  "retry_count": 0
+ },
+ "judgment": {
+  "status": "confirmed",
+  "root_causes": [
+   {
+    "title": "子表外键列缺少前导索引导致删除父表行反复全表扫描",
+    "primary_object": "acct.t_invoice, acct.t_payment",
+    "app_view": "业务清理客户主表 acct.t_customer 时，每删除一行注销客户都需要校验证明子表无关联引用；2000 个客户触发 2000 次子表检查，其中 acct.t_invoice 和 acct.t_payment 的外键列 cust_id 没有前导索引，导致整体耗时十几分钟且无锁等待。",
+    "db_mechanism": "白名单条目 #8021 实测（E6–E10）显示引用 acct.t_customer 的 4 个外键中：acct.t_address（fk_addr_c04）和 acct.t_order（fk_ord_c01）的 cust_id 有前导索引（has_leading_index=t），而 acct.t_invoice（fk_inv_c03）和 acct.t_payment（fk_pay_c02）的 cust_id 缺少前导索引（has_leading_index=f），删除父行时需反复扫描这两张子表校验外键约束。",
+    "evidence_ids": [
+     "E6",
+     "E7",
+     "E8",
+     "E9",
+     "E10"
+    ],
+    "exists_ids": [
+     "E8",
+     "E10"
+    ],
+    "time_match_ids": [
+     "E8",
+     "E10"
+    ],
+    "magnitude_ids": [
+     "E8",
+     "E10"
+    ],
+    "chain_closed_ids": [
+     "E8",
+     "E10"
+    ]
+   }
+  ],
+  "actions": [
+   {
+    "priority": "P1",
+    "title": "为子表缺失前导索引的外键列补建索引",
+    "target": "acct.t_invoice(cust_id), acct.t_payment(cust_id)",
+    "owner": "DBA",
+    "approval": "变更审批",
+    "detail": "在低峰窗口分别为 acct.t_invoice(cust_id) 和 acct.t_payment(cust_id) 创建以 cust_id 为前导列的索引（CREATE INDEX CONCURRENTLY 可降低锁表影响），需人工执行。创建后用相同批量（2000 行）复测删除耗时。",
+    "risk": "建索引会占用磁盘空间并带来轻微写入放大及 IO 开销，建议使用在线建索引并避开业务高峰。",
+    "rollback": "如影响写入性能或无预期收益，可通过 DROP INDEX 删除新建索引。",
+    "verify": "重新查询外键前导索引状态确认 has_leading_index 变为 t，并同批量复测 acct.t_customer 清理耗时。"
+   }
+  ],
+  "kb_adoption": {
+   "precedent_matched": false,
+   "precedent_id": "S3-20250128-APP-恢复遗留的逻辑复制槽阻碍事务号回收",
+   "precedent_note": "本次现象为删除父表 acct.t_customer 慢且无锁等待，实测子表 acct.t_invoice（E8）和 acct.t_payment（E10）外键列 cust_id 缺少前导索引，与逻辑复制槽阻碍事务号回收的先例现象及机制均不同，不适用该先例。",
+   "adopted_rule_ids": []
+  }
+ }
+}

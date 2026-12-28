@@ -179,11 +179,16 @@ def test_the_reset_record_stands_in_for_time_only_on_this_path():
     assert not any(text.startswith(grounding.CROSS_OBJECT) for _field, text in covered)
 
 
-def test_one_reading_still_cannot_carry_all_four_conditions():
-    reading, sibling = _row("E2"), _row("E3", 3, metric="confl_lock")
-    ledger = _ledger(reading, sibling, _reset())
+def test_one_reading_still_cannot_carry_all_four_conditions_for_a_single_incident():
+    """v1.7.7 P3 起:问总体主因 / 反复出现的问题时,这一行累计分项本身可以承担时段依据(见
+    test_gate_cumulative_scope_units);问到某一次事件时,照旧要另引统计重置那条或另一次取数。"""
+    reading, sibling = _row("E2", row=ZERO_REST), _row("E3", 0, row=ZERO_REST, metric="confl_lock")
+    ledger = _ledger(reading, sibling, _reset(), query=SINGLE_Q)
     assert CHAIN in _fields(_root("E2", timed=("E2",)), ledger), "时间也只引用这条读数本身"
     assert CHAIN in _fields(_root("E2", timed=("E3",)), ledger), "同一次取数的另一列不算另一条实测"
+    assert _fields(_root("E2"), ledger) == [], "引了统计重置那条照旧能确证"
+    overall = _ledger(_row("E2"), _row("E3", 3, metric="confl_lock"), _reset())
+    assert _fields(_root("E2", timed=("E2",)), overall) == [], "问的是反复出现的问题:累计分项本身就是时段依据"
 
 
 def test_a_reading_of_another_object_does_not_close():

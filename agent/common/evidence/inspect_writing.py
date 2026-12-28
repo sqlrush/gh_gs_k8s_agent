@@ -2,10 +2,13 @@
 
   1. 健康模板:有需处理的问题就钻到根因并给出处置;
   2. 不写对读者的话(追问提议、「请提供」之类),要人核实的集中写进末尾「待人工确认」一段;
-  3. 触发信息很少(L0/L1)时,开头用 1–2 句「本次依据」;
-  4. 告警触发:开头先回答告警本身,用库内与平台实测的值说清告警是否属实;
+  3. 触发信息很少(L0/L1)时,第一句的「本次依据」交代依据了什么;
+  4. 告警触发:第二句给级别并回答告警本身,用库内与平台实测的值说清告警是否属实;
   5. 起点是推断的:写「约从 X 开始」并给依据。
 另:库外数字照抄并注明平台接口;「查不了的部分」逐项写明是哪个接口或脚本。
+开头两句(v1.7.8,OPENING_LINE):每份巡检第一句交代本次依据、实例和库(取自巡检台账),第二句直接给巡检状态里的级别和
+结论;正文每段不超过约 400 字。原先只有上下文不足、告警触发时各说一种开头,点名对象的巡检没有要求,回答有的先铺现象、
+有的不写实例和库,级别只留在状态注释里,还有单段 800 字以上的文字墙。
 告警核实的依据(v1.7.0):告警核实记进台账的库内与平台读数(alertcheck 的事实,values 带 role=alert_check),
 不论判断有没有引用,都不进「正文禁提」,在素材里单列「告警核实依据」—— 写作要求让正文用它们说清告警是否属实。
 关键健康数字(v1.7.0):台账里有健康检查(日检 start 第 1 轮跑的整体体检,或 record -- gaussdb-health)时,
@@ -15,6 +18,11 @@
 排除内存泄漏的依据(v1.7.0):结论涉及内存、台账里有「内存是仍在执行的语句占着」的实测时(common/inspect/leak_basis),
 单列一段「排除内存泄漏的依据」并在写作要求里点明 —— 混淆对「泄漏与缓存」的表态一类,结论交成潜在根因时证据门不要求表态,
 正文就漏了「不是内存泄漏」;这些条目同样不进正文禁提。
+平台核实结果(v1.7.8):上下文不足、正文要写「本次依据」(近 24 小时平台告警、平台最近一次巡检)时,台账里平台告警记录、
+告警数、平台巡检与存储使用率的条目单列一节(标题以「库外实测（管控接口」开头,行形状同库外实测),不进正文禁提 ——
+原来它们全在禁提里,正文只写了依据名、没写结果。触发点名了具体对象的巡检不出这一节。
+排除内存泄漏依据与告警核实依据条目的对象(v1.7.8):和关键健康数字的对象一样不进禁提(原来内存上下文名
+HashBatchContext 被禁提,正文只能写「该内存上下文」);动态内存使用率有前后两次读数时,写作要求让正文按记录先后写变化。
 复发风险(v1.7.0):提交的根因(潜在或确证)是「换计划 + 所读表统计滞后 / 估算严重偏差」(按台账里的换计划实测认)或统计失真
 候选(按 candidate_id)时,写作要求固定带一句「统计、参数和数据分布不变时，下次执行仍可能选到同类计划」并要求写进正文 ——
 这句原来只在预填块的 missing 里,模型自己写判断时素材里就没有,正文漏了「会再犯」;照抄预填(missing 已带)时不重复。
@@ -40,11 +48,16 @@ MAX_UNCHECKED_NAMED = 8
 NO_READER_LINE = ("巡检正文不附追问提议（本条优先于通用写作规范），不写「请提供」「请确认后告诉我」「需要我……吗」这类对读者的话；"
                   "要现场人工核实的事，集中写进末尾「待人工确认」一段，条目见下方巡检状态。")
 DRILL_LINE = "有需要处理的问题，就钻到根因并给出处置（动作 + 对象 + 命令），不只罗列现象。"
-SPARSE_LINE = ("触发内容很少：开头用 1–2 句「本次依据」交代这次依据了什么（例行全量体检、近 24 小时平台告警、"
-               "平台最近一次巡检），再写结论。")
-ALERT_LINE = ("本次由告警触发：开头先回答告警本身——核实结论是「%s」，用库内实测和平台实测的值各一个说清告警是否属实%s，"
-              "再写原因与处置。")
+OPENING_LINE = ("开头两句：第一句交代本次依据、实例和库（如「本次依据……，对实例 %s（库 %s）查看了……」），"
+                "第二句直接给巡检状态里的级别（P0 / P1 / P2；没有需要处理的问题就直接说没有）和结论，再展开。"
+                "正文每段不超过约 400 字，超过的按现象、原因、处置拆开。")
+SPARSE_LINE = ("触发内容很少：第一句的「本次依据」写明这次依据了什么（例行全量体检、近 24 小时平台告警、"
+               "平台最近一次巡检），第二句再给级别和结论。")
+ALERT_LINE = ("本次由告警触发：第一句交代依据的告警、实例和库，第二句给级别并回答告警本身——核实结论是「%s」，"
+              "用库内实测和平台实测的值各一个说清告警是否属实%s，再写原因与处置。")
 ONSET_LINE = "起点是推断的：写「%s」这样的说法并带上依据，不写成确定的发生时刻。"
+SPLIT_ONSET = "起点对不上"            # common/inspect/onset.py 库内与平台拐点不一致时的依据
+SPLIT_ONSET_LINE = "库内和平台的起点对不上：两个时刻都写上，并说明先出现变化的那一侧更可能是起因。"
 PLATFORM_LINE = "引用管控接口的数字照抄原值，并注明出自哪个平台接口（如「TPOPS 告警结果列表（api.tpops.alarm.records）」）。"
 UNCHECKED_LINE = "正文写一段「查不了的部分」，逐项写明：%s。"
 PAIRS_LINE = "数据解读补充里对混淆对的表态（是哪一边、另一边为什么排除）照写进正文。"
@@ -52,19 +65,43 @@ VERDICT_TEXT = {"confirmed": "属实", "recovered": "曾经发生、此刻已恢
                 "metric_mismatch": "告警指标与实测口径对不上"}
 
 
+# 告警核实依据的出处(v1.7.8):库内脚本与插件算出来的对齐结果写给读者看的名字,不写脚本名
+# (与 common/inspect/alert_probe.py 的探针脚本一一对应,单测核对;没登记的写「库内实测」)
+SOURCE_NAMES = {
+    "env.os_runtime": "主机运行信息", "health.live_counters": "库内实时计数", "memanalyze.instance": "库内内存明细",
+    "health.conn_states": "库内会话状态", "health.overview": "库内概览", "health.replication": "库内复制状态",
+    "lockwait.chain": "库内锁等待链", "diag.stmt_hist_series": "库内语句执行历史",
+    "inspect.external_load": "库外负载对齐",
+}
+LOCAL_SOURCE = "库内实测"
+
+
 def _api_label(source: str) -> str:
+    """平台接口的出处:「中文名（接口名）」;没有中文名的只写一次接口名,不写成「接口名（接口名）」。"""
     api = source.split(":", 1)[1] if source.startswith("api:") else source
+    if api in SOURCE_NAMES:
+        return SOURCE_NAMES[api]
     try:
         from ..mgmt.apis import source as human
-        return "%s（%s）" % (human(api), api)
     except ImportError:
         return api
+    name = human(api)
+    return api if not name or name == api else "%s（%s）" % (name, api)
 
 
 ALERT_HEAD = "### 告警核实依据（库内与平台实测：开头回答告警是否属实时，数字照抄并注明来源）"
 HEALTH_HEAD = "### 关键健康数字（健康检查实测，正文照写并带编号）"
 LEAK_HEAD = "### 排除内存泄漏的依据（内存落在仍在执行的语句 / 会话上，语句结束随之释放：是这条语句在用，不是泄漏）"
 LEAK_LINE = "结论涉及内存：正文要明确写出「不是内存泄漏」，并用「排除内存泄漏的依据」里的实测说明依据（带编号）。"
+USAGE_LINE = ("动态内存使用率有前后两次读数：先 [%s] %s，后 [%s] %s（按记录先后；没有取数时刻的那次不写成某个时刻的读数）："
+              "正文按先后写出这个变化（如「从 %s 到 %s」）。")
+PLATFORM_CHECK_TITLE = "平台核实结果"
+PLATFORM_CHECK_HEAD = "### 库外实测（管控接口，%s：交代本次依据时把结果一并写出，数字照抄并注明接口）" % PLATFORM_CHECK_TITLE
+PLATFORM_CHECK_LINE = "「本次依据」里提到的平台告警、平台巡检与存储，按「%s」一节写出结果（带编号），不只列依据的名字。" \
+    % PLATFORM_CHECK_TITLE
+# 平台核实结果一节收的接口(登记名;以「.」结尾的按前缀认)
+PLATFORM_CHECK_APIS = ("api.tpops.alarm.records", "api.tpops.alarm.counts", "api.gaussdb.instance.volume_usage",
+                       "api.gaussdb.inspection.")
 RECUR_LINE = "根因是语句换了执行计划、所读表统计滞后或估算严重偏差：正文要写明复发风险「%s」。"
 PLAN_ROOT_LINE = "根因是语句 %s 换了执行计划：正文要%s。"
 APP_PART = "写明它涉及的应用 / 账号，照实测原意写（%s）"
@@ -124,7 +161,25 @@ def health_items(ledger: Any) -> List[Any]:
 
 
 def _health_objects(ledger: Any) -> set:
-    return {str(o).strip() for it in health_items(ledger) for o in (it.objects or ()) if str(o).strip()}
+    return _objects_of(health_items(ledger))
+
+
+def _objects_of(items: Sequence[Any]) -> set:
+    return {str(o).strip() for it in items for o in (it.objects or ()) if str(o).strip()}
+
+
+def _platform_api(item: Any) -> bool:
+    api = str(getattr(item, "source", "") or "").partition("api:")[2]
+    return bool(api) and any(api == name or (name.endswith(".") and api.startswith(name)) for name in PLATFORM_CHECK_APIS)
+
+
+def platform_check_items(ledger: Any) -> List[Any]:
+    """平台核实结果的条目(台账顺序):上下文不足、正文要写「本次依据」的巡检才有;告警核实已列的不重复。"""
+    if not getattr(ledger, "is_inspect", False) or not ledger.inspect.get("sparse"):
+        return []
+    shown = {it.id for it in alert_items(ledger)}
+    return [it for it in ledger.items if it.kind == "measured" and it.confirmed and _platform_api(it)
+            and it.id not in shown]
 
 
 def _names_shown(line: str, objects: set) -> bool:
@@ -145,15 +200,21 @@ def leak_items(ledger: Any, judgment: Any = None) -> List[Any]:
 
 
 def keep_excluded(ledger: Any, excluded: Sequence[str], judgment: Any = None) -> List[str]:
-    """「正文禁提」里去掉告警核实的依据、关键健康数字与排除内存泄漏的依据(它们是正文要写的数)。
-    judgment 是过门后的结论:排除内存泄漏的依据只在结论涉及内存时才算(与素材里列出的一致)。"""
-    banned = {"- " + it.summary for it in alert_items(ledger) + health_items(ledger) + leak_items(ledger, judgment)}
-    objects = _health_objects(ledger)
+    """「正文禁提」里去掉告警核实的依据、关键健康数字、排除内存泄漏的依据与平台核实结果(它们是正文要写的数),
+    以及前三类条目的对象名。judgment 是过门后的结论:排除内存泄漏的依据只在结论涉及内存时才算(与素材里列出的一致)。"""
+    alerts, health, leak = alert_items(ledger), health_items(ledger), leak_items(ledger, judgment)
+    banned = {"- " + it.summary for it in alerts + health + leak + platform_check_items(ledger)}
+    objects = _objects_of(alerts + health + leak)
     return [line for line in excluded if line not in banned and not _names_shown(line, objects)]
 
 
+SQL_SOURCE = LOCAL_SOURCE        # 没登记中文名的库内脚本(出处名见 SOURCE_NAMES)
+
+
 def _source_label(source: str) -> str:
-    return _api_label(source) if source.startswith("api:") else "库内脚本 %s" % source.split(":", 1)[-1]
+    if source.startswith("api:"):
+        return _api_label(source)
+    return SOURCE_NAMES.get(source.split(":", 1)[-1], LOCAL_SOURCE)
 
 
 def fact_lines(ledger: Any, judgment: Any) -> List[str]:
@@ -171,7 +232,12 @@ def fact_lines(ledger: Any, judgment: Any) -> List[str]:
     leak = [it for it in leak_items(ledger, judgment) if it.id not in {a.id for a in alerts}]
     if leak:
         lines += ["", LEAK_HEAD] + ["- [%s] %s" % (it.id, it.summary) for it in leak]
-    by_id, shown = ledger.by_id(), {it.id for it in alerts} | {it.id for it in health} | {it.id for it in leak}
+    platform = platform_check_items(ledger)
+    if platform:
+        lines += ["", PLATFORM_CHECK_HEAD] + ["- [%s] %s：%s" % (it.id, _api_label(it.source), it.summary)
+                                              for it in platform]
+    by_id = ledger.by_id()
+    shown = {it.id for it in alerts} | {it.id for it in health} | {it.id for it in leak} | {it.id for it in platform}
     rows = [by_id[e] for e in cited_ids(judgment) if e in by_id and by_id[e].source.startswith("api:") and e not in shown]
     if rows:
         lines += ["", "### 库外实测（管控接口，数字照抄并注明接口）"]
@@ -180,14 +246,17 @@ def fact_lines(ledger: Any, judgment: Any) -> List[str]:
 
 
 def _unchecked(ledger: Any) -> Sequence[str]:
-    """优先读工作目录里的 state.json(充分性检查可能新增了没查成的接口),读不到用台账标记里的。"""
+    """优先读工作目录里的 state.json(充分性检查可能新增了没查成的接口),读不到用台账标记里的。
+    收尾后 state.json 的未核实项里还有上一次结论推理上还差的证据(reasoning_gaps):那不是查不了的部分,剔掉
+    (v1.7.7 C:收尾后再 render,不能把潜在根因的 missing 写进「查不了的部分」)。"""
     work = str(ledger.inspect.get("work") or "")
     if work:
         try:
-            from ..inspect import workdir
+            from ..inspect import call_gaps, workdir
             state = workdir.load_state(pathlib.Path(work))
             if state.get("unchecked") is not None:
-                return tuple(state.get("unchecked") or ())
+                reasoning = set(state.get(call_gaps.REASONING_KEY) or ())
+                return tuple(u for u in state.get("unchecked") or () if u not in reasoning)
         except (OSError, ValueError):
             pass
     return tuple(ledger.inspect.get("unchecked") or ())
@@ -388,9 +457,32 @@ def focus_lines(ledger: Any, visible: Optional[set] = None) -> List[str]:
     return out
 
 
+def _usage_text(item: Any) -> str:
+    value = getattr(item, "value", None)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return "%s%%" % value
+    return str(value or "").strip()
+
+
+def _usage_line(leak: Sequence[Any]) -> List[str]:
+    """排除内存泄漏的依据里动态内存使用率有前后两次读数时的写作要求(按记录先后)。"""
+    from ..inspect.leak_basis import is_usage
+    usage = [it for it in leak if is_usage(it)]
+    if len(usage) < 2 or not all(_usage_text(it) for it in usage):
+        return []
+    first, last = usage[0], usage[-1]
+    a, b = _usage_text(first), _usage_text(last)
+    return [USAGE_LINE % (first.id, a, last.id, b, a, b)]
+
+
+def opening_line(mark: Mapping[str, Any]) -> str:
+    """开头两句的写作要求:实例与库取自巡检台账,没有时写成 X / Y。"""
+    return OPENING_LINE % (str(mark.get("instance") or "").strip() or "X", str(mark.get("db") or "").strip() or "Y")
+
+
 def instructions(ledger: Any, judgment: Any) -> List[str]:
     mark = ledger.inspect
-    out = [NO_READER_LINE]
+    out = [NO_READER_LINE, opening_line(mark)]
     if getattr(ledger, "is_inspect", False):
         from ..inspect.fact_sequence import history_hint
         for shift in history_hint(ledger):
@@ -406,6 +498,8 @@ def instructions(ledger: Any, judgment: Any) -> List[str]:
     onset = str(mark.get("onset") or "")
     if onset.startswith(("约从", "库内约从")):
         out.append(ONSET_LINE % onset)
+    if SPLIT_ONSET in onset:
+        out.append(SPLIT_ONSET_LINE)
     out.append(PLATFORM_LINE)
     names = [str(u) for u in _unchecked(ledger) if str(u).strip()]
     if names:
@@ -414,8 +508,12 @@ def instructions(ledger: Any, judgment: Any) -> List[str]:
         out.append(UNCHECKED_LINE % shown)
     if getattr(judgment, "data_interpretation", ""):
         out.append(PAIRS_LINE)
-    if leak_items(ledger, judgment):
+    leak = leak_items(ledger, judgment)
+    if leak:
         out.append(LEAK_LINE)
+        out += _usage_line(leak)
+    if platform_check_items(ledger):
+        out.append(PLATFORM_CHECK_LINE)
     extra = (HEALTH_LINE if _has_health(ledger) else "", now_line(ledger), plan_root_line(ledger, judgment),
              recur_line(ledger, judgment),
              calls_line(ledger, judgment), memory_hog_line(ledger, judgment), backup_change_line(ledger),

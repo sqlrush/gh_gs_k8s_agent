@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..grmp import routing, stale
 from ..grmp.client import Operation, OperationParam
+from ..kb import version_facts
 from . import catalog as cat
 from . import match, matchcols, proposals, propose_ext, propose_hold, regdml, remedy, runcache, sqlparse, syscols
 from .answer import answer_block
@@ -69,6 +70,16 @@ def _ledger_of(inp: ProposalInput) -> Any:
     return load_ledger(path)
 
 
+def _env_of(inp: ProposalInput) -> str:
+    """本问题台账里的环境摘要(版本知识按它判断适用);没给台账或读不了时为空串(按「认不出环境」算)。"""
+    try:
+        ledger = _ledger_of(inp)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        logger.warning("申请检查读台账失败,版本检查按认不出环境算: %s", exc)
+        return ""
+    return str(getattr(ledger, "env_summary", "") or "") if ledger is not None else ""
+
+
 def ledger_problems(inp: ProposalInput) -> List[str]:
     """带 --ledger 时按本问题台账核对四项说明(v1.7.2 rc7):台账里「未取数」的变更类型(corrections.change_coverage)
     不能写成「没有变更」。台账读不了时不在这里退回 —— 申请照常走,登记进台账那一步会如实报台账的问题。"""
@@ -94,6 +105,7 @@ def check(inp: ProposalInput, settings: WlSettings) -> Tuple[sqlparse.Parsed, st
     problems += structure_problems(inp.sql, parsed, inp.params, exec_db)
     problems += explanation_problems(inp.purpose, inp.gap, inp.decides, inp.impact, parsed, inp.sql)
     problems += ledger_problems(inp)
+    problems += version_facts.sql_problems(inp.sql, (inp.purpose, inp.decides), _env_of(inp))   # v1.7.7 P5
     if problems:
         raise ProposalRejected("申请检查不过", problems)
     return parsed, exec_db

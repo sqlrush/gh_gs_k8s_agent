@@ -23,7 +23,7 @@ import time
 from typing import Any, List, Mapping, Sequence, Tuple
 
 from ..triage import budget
-from . import (closing, connect, ending, factlog, health_round, mem_round, platform_probe, probe_plan, slots,
+from . import (call_gaps, closing, connect, ending, factlog, health_round, mem_round, platform_probe, probe_plan, slots,
                submit_block, sufficiency, workdir)
 
 API_BUDGET_CAP_S = 30.0
@@ -61,26 +61,28 @@ def _probe_groups(mgmt: Any, pending: Sequence[Tuple[probe_plan.Group, Tuple[pla
 
 
 def _api_supplement(state: Mapping[str, Any], ledger: Any, pending: Sequence[Any],
-                    remaining_s: float) -> Tuple[Any, List[str], List[str], Tuple[str, ...]]:
-    """(新台账, 补到的事实说明, 新增的没查成接口, 这次真调了的探查项)。没有可补的、时间不够或会话失效时原样返回。"""
+                    remaining_s: float) -> Tuple[Any, List[str], List[str], Tuple[str, ...], Tuple[str, ...]]:
+    """(新台账, 补到的事实说明, 新增的没查成接口, 这次真调了的探查项, 没查成里时间内没来得及调的接口)。
+    没有可补的、时间不够或会话失效时原样返回。"""
     budget_s = min(API_BUDGET_CAP_S, remaining_s - API_BUDGET_FLOOR_S)
     if not pending or budget_s <= 0:
-        return ledger, [], [], ()
+        return ledger, [], [], (), ()
     try:
         opened = connect.open_session(str(state.get("handle") or ""))
     except Exception as exc:          # noqa: BLE001 —— 会话过期等:库外补调做不了,库内补采命令照给
         print("warn: 会话不可用，库外补采跳过（%s）" % exc, file=sys.stderr)
-        return ledger, [], [], ()
+        return ledger, [], [], (), ()
     from ..evidence.ledger import update_ledger
     mgmt = connect.mgmt_session(opened)
     if mgmt is None:
-        return ledger, [], [platform_probe.NO_SESSION_NAME], ()
+        return ledger, [], [platform_probe.NO_SESSION_NAME], (), ()
     window = (ledger.inspect.get("window") or {}) if ledger.inspect else {}
     result = _probe_groups(mgmt, pending, window, time.monotonic() + budget_s)
     path = str(state.get("ledger") or "")
     updated, _p = update_ledger(path, ledger, lambda cur: factlog.record(cur, result.facts)[0])
     failed = [o.api for o in result.failed]
-    return updated, result.lines(), failed, result.called
+    skipped = tuple(dict.fromkeys(o.api for o in result.failed if not o.called))
+    return updated, result.lines(), failed, result.called, skipped
 
 
 def _health_supplement(state: Mapping[str, Any], ledger: Any, remaining_s: float,
@@ -149,6 +151,11 @@ def _with_memory(work: pathlib.Path, state: Mapping[str, Any], ledger: Any, rema
     return ledger, ("内存分析 %s–%s 共 %d 条" % (ids[0], ids[-1], len(ids)) if ids else ""), []
 
 
+def _time_short(failed: Sequence[str]) -> bool:
+    """体检 / 内存分析没做成的说明全是「时间不够，没有跑」:本次没执行,不是调用报错。"""
+    return bool(failed) and all(call_gaps.TIME_SHORT.search(f) for f in failed)
+
+
 def run(work: pathlib.Path, script_path: str) -> Tuple[int, str]:
     state, ledger = closing.load(pathlib.Path(work))
     if ledger is None:
@@ -169,15 +176,20 @@ def run(work: pathlib.Path, script_path: str) -> Tuple[int, str]:
     unchecked = list(dict.fromkeys(list(state.get("unchecked") or ())
                                    + ([health_round.UNCHECKED_NAME] if health_failed else [])
                                    + ([mem_round.UNCHECKED_NAME] if mem_failed else [])))
+    not_run = list(dict.fromkeys(list(state.get(call_gaps.NOT_RUN_KEY) or ())
+                                 + ([health_round.UNCHECKED_NAME] if _time_short(health_failed) else [])
+                                 + ([mem_round.UNCHECKED_NAME] if _time_short(mem_failed) else [])))
     probed = list(state.get("probed") or ())
     last_round = False
     if not report.sufficient and not report.wrap_up:
         used += 1
         last_round = used >= sufficiency.MAX_CHECK_ROUNDS
         groups = probe_plan.for_check(report.missing, report.second_slots, str(state.get("alert_verdict") or ""))
-        ledger, supplemented, failed, called = _api_supplement(state, ledger, probe_plan.pending(groups, probed),
-                                                               remaining)
+        ledger, supplemented, failed, called, skipped = _api_supplement(state, ledger,
+                                                                        probe_plan.pending(groups, probed), remaining)
         unchecked = list(dict.fromkeys(unchecked + failed))
+        errored = set(failed) - set(skipped)            # 这一轮真调了、报错的:不再算没执行
+        not_run = list(dict.fromkeys([n for n in not_run if n not in errored] + list(skipped)))
         probed = list(dict.fromkeys(probed + list(called)))
         board = slots.absorb_items(board, ledger.items)
         report = sufficiency.assess(ledger, board, candidates=_candidates(ledger), rounds_used=used,
@@ -189,7 +201,8 @@ def run(work: pathlib.Path, script_path: str) -> Tuple[int, str]:
     if report.health_missing:
         commands = ["`%s`" % health_round.record_command(script_path, str(state.get("ledger") or ""),
                                                          str(state.get("handle") or ""))] + commands
-    workdir.updated_state(work, slots=report.board.to_dict(), check_rounds=used, unchecked=unchecked, probed=probed)
+    workdir.updated_state(work, slots=report.board.to_dict(), check_rounds=used, unchecked=unchecked, probed=probed,
+                          **{call_gaps.NOT_RUN_KEY: not_run})
     workdir.copy_ledger(work, str(state.get("ledger") or ""), ledger.pack_detail_file)
     text = sufficiency.render(report, commands, supplemented, last_round=last_round and remaining > 0,
                               health_done=health_done)

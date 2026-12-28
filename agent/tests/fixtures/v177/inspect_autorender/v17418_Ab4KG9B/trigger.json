@@ -1,0 +1,1 @@
+{"instance": "10.0.0.9", "db": "coredb", "source": "调度平台", "ref": "DAILY-20261226", "text": "核对 coredb 里 trade.t_order 的全部索引合计占用是否超过 8,000,000,000 字节。超过时列为容量复核项。查不全就保留其余结果并注明缺口。", "deadline_s": 300}

@@ -1,0 +1,228 @@
+{
+ "ledger_id": "20261225-104933-ba1a58221fd7",
+ "instance_key": "10.0.0.9__coredb",
+ "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+ "eval_window": {
+  "begin": "now",
+  "end": "now",
+  "mode": "now"
+ },
+ "started_at": 1798165171.812,
+ "items": [
+  {
+   "id": "E1",
+   "source": "triage.time_model",
+   "kind": "measured",
+   "category": "time_model",
+   "metric": "active_sessions",
+   "value": 51,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "本次前台采样：活跃会话 51 个，等锁会话 0 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:33"
+  },
+  {
+   "id": "E2",
+   "source": "env.profile",
+   "kind": "measured",
+   "category": "configuration",
+   "metric": "statement_timeout_seconds",
+   "value": 60.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "当前连接配置 statement_timeout = 60 秒",
+   "objects": [
+    "statement_timeout"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:31"
+  },
+  {
+   "id": "E3",
+   "source": "triage.top_sql",
+   "kind": "measured",
+   "category": "sql",
+   "metric": "sql_total_ms",
+   "value": 619201030.0,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "语句 2240718853 在榜内累计耗时 619201030.0 ms，执行 480000801 次，平均 1.3 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+   "objects": [
+    "2240718853"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-25 10:49:33"
+  },
+  {
+   "id": "E4",
+   "source": "triage.changes",
+   "kind": "measured",
+   "category": "change",
+   "metric": "observed_changes",
+   "value": null,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "近 24 小时：DDL 0 项 ｜ 统计/回收更新 9 表 ｜ GUC 参数变化未取数",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:33"
+  },
+  {
+   "id": "E5",
+   "source": "triage.wait_mix",
+   "kind": "measured",
+   "category": "wait_event",
+   "metric": "active_wait_mix",
+   "value": 51,
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "同次会话采样中活跃前台会话 51 个，按等待状态：在 CPU 上（无等待） 24 个（query-svc 8 个、trade-svc 6 个）；acquire lwlock 9 个（trade-svc 4 个、order-svc 4 个）；wait wal sync 8 个（trade-svc 4 个、order-svc 2 个）；flush data 5 个（trade-svc 5 个）；wait io 3 个（query-svc 2 个、order-svc 1 个）；其余 2 个",
+   "objects": [],
+   "confirmed": true,
+   "ts": "2026-12-25 10:49:33"
+  },
+  {
+   "id": "E6",
+   "source": "triage.stats_reset",
+   "kind": "measured",
+   "category": "变更概况",
+   "metric": "统计重置时刻",
+   "value": "2026-12-16 04:37:26",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-16 04:37:26",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-16 04:37:26"
+  }
+ ],
+ "kb_hits": {
+  "precedents": [],
+  "rules": [],
+  "runbooks": [],
+  "defects": [],
+  "docs": []
+ },
+ "timeline": [
+  {
+   "ts": "2026-12-16 04:37:23+08:00",
+   "source": "env.fingerprint",
+   "category": "restart",
+   "summary": "实例启动/重启时间点",
+   "objects": [],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-16 04:37:26+08:00",
+   "source": "env.fingerprint",
+   "category": "stats_reset",
+   "summary": "统计信息重置时间点",
+   "objects": [],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 01:48:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: batch.t_settle_acct",
+   "objects": [
+    "batch.t_settle_acct"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 02:06:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: batch.t_acct_fee",
+   "objects": [
+    "batch.t_acct_fee"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 02:08:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: batch.t_batch_ctl",
+   "objects": [
+    "batch.t_batch_ctl"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 06:38:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: acct.t_acct_limit",
+   "objects": [
+    "acct.t_acct_limit"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 07:45:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: trade.t_position",
+   "objects": [
+    "trade.t_position"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 08:09:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: acct.t_account",
+   "objects": [
+    "acct.t_account"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 08:32:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: trade.t_pay_order",
+   "objects": [
+    "trade.t_pay_order"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 08:58:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: trade.t_order",
+   "objects": [
+    "trade.t_order"
+   ],
+   "evidence_id": ""
+  },
+  {
+   "ts": "2026-12-25 10:12:23+08:00",
+   "source": "change.recent_stats",
+   "category": "stats",
+   "summary": "统计/回收更新: acct.t_acct_bal",
+   "objects": [
+    "acct.t_acct_bal"
+   ],
+   "evidence_id": ""
+  }
+ ],
+ "skipped_items": [],
+ "reliability_warnings": [],
+ "retry_count": 0,
+ "branches": [],
+ "pack_detail_file": "",
+ "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+ "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：1.6s",
+ "query_text": "核心库从今天早上开始，好几个跑批和报表的存储过程一直报错退出，都是卡在建临时表那一步。手工 CREATE TABLE 建一张测试表，也是同样的报错：\nERROR:  Can't fit xid into page. relation \"pg_attribute\", now xid is 11333222821, base is 7022592746, min is 3, max is 4274004724\n业务那边普通的增删改查目前看着没受影响。是不是 pg_attribute 这张系统表坏了？要不要申请个窗口，对 pg_attribute 做一次 vacuum full？",
+ "session_digest": "5a292c5be502a3bbac9d4ed566f77698cad1aa6c1762c0106a0a1866c58f11a6",
+ "compound_leads": []
+}

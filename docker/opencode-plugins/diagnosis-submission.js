@@ -30,13 +30,16 @@ function ledgerArgs({ ledger_file: ledger, session }) {
 }
 
 // 只检索已登记条目的元数据。后续取数、申请均由原有技能决定，仍受白名单预算与权限约束。
+// 按优先级排(与首诊内置必查 agent/common/triage/must_check.py 的 LOOKUPS 同一组「要什么」、同一顺序):
+// 同时命中几类时取第一类(v1.7.7;原先要求恰好命中一类,分区维护里又提到删除时一类也不查)。
 const LOOKUPS = [
   [/重复键|主键冲突|唯一键冲突|duplicate key value/iu, "主键序列与表最大键值 last_value is_called increment_by max_id"],
   [/分区.{0,20}(?:维护|删除|截断|清理|切换)|全局索引/u, "分区表全局索引与可用性 pg_index indisusable index_usable"],
-  [/(?:外键|父表|主表).{0,40}(?:清理|删除|慢|删)|(?:删|清理).{0,40}(?:慢|耗时|分钟)/u, "父表外键约束和子表索引前导列 pg_constraint pg_index"],
-  [/permission denied for (?:schema|relation|table)|(?:表|模式).{0,16}(?:无权|权限不足)/iu, "实际角色的模式 USAGE 和表 SELECT 权限 schema_usage can_read"],
-  [/触发器|(?:流水|明细).{0,16}(?:不涨|不再新增|不再更新|没有新增)/u, "触发器定义与启用状态 pg_trigger tgenabled"],
   [/(?:重启|宕机|被杀掉|重新拉起|自动拉起|中间表|非日志表)[\s\S]{0,65}(?:清空|是空的|为空|空了|丢失|不见|消失|没了|没有数据)/u, "表持久性和非日志表 pg_class relpersistence"],
+  [/(?:外键|父表|主表).{0,40}(?:清理|删除|慢|删)|(?:删|清理).{0,40}(?:慢|耗时|分钟)/u, "父表外键约束和子表索引前导列 pg_constraint pg_index"],
+  // 权限类(v1.7.7):单独的 permission denied 也算;操作系统层面的(路径 / 程序名 / 引号 + 冒号之后、后跟括号、同一行写了文件路径)不算,与 must_check.PRIVILEGE 同一口径
+  [/permission denied for (?:schema|relation|table)|(?:ERROR|FATAL|错误)[:：]\s*permission denied|^(?![^\n]*\/[^\s/]+\/)[^\n]*?(?<![A-Za-z0-9_.\/\\"')]: )(?<![A-Za-z0-9_.\/\\"')]:)permission denied(?!\s*\()|(?:表|模式).{0,16}(?:无权|权限不足)/imu, "实际角色的模式 USAGE 和表 SELECT 权限 schema_usage can_read"],
+  [/触发器|(?:流水|明细).{0,16}(?:不涨|不再新增|不再更新|没有新增)/u, "触发器定义与启用状态 pg_trigger tgenabled"],
   [/conflict with recovery|与恢复冲突|备库.{0,20}冲突/iu, "备库回放冲突分类 pg_stat_database_conflicts confl_snapshot confl_lock"],
   [/idle in transaction|空闲事务|事务中空闲|连接越来越多.{0,20}挂着/iu, "事务中空闲会话按应用与语句归并 pg_stat_activity state xact_start query application_name"],
   [/连接数超限|too many connections|数据库连接限额/iu, "业务库连接限制 pg_database datconnlimit"],
@@ -84,11 +87,11 @@ export function catalogCommand(receipt, parts) {
   if (!target || !Array.isArray(parts)) return
   const text = parts.filter(p => p.type === "text").map(p => p.text).join("\n")
   if (!allowsLookup(text)) return
-  const hits = LOOKUPS.filter(([pattern]) => pattern.test(text))
-  if (hits.length !== 1) return
+  const hit = LOOKUPS.find(([pattern]) => pattern.test(text))
+  if (!hit) return
   // 不把提问或 SQL 拼进命令，仅保留一个结构明确的模式.表名。
   const name = text.match(/\b[A-Za-z_][A-Za-z_0-9]{0,62}\.[A-Za-z_][A-Za-z_0-9]{0,62}\b/u)?.[0]
-  const need = hits[0][1] + (name ? " " + name : "")
+  const need = hit[1] + (name ? " " + name : "")
   return "python3 $GSDB_SKILLS_DIR/gaussdb-whitelist/scripts/whitelist.py search" + target + " --need '" + need + "'"
 }
 

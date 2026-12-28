@@ -1,0 +1,1349 @@
+{
+  "ledger_id": "20261226-095443-6cddb9d65a46",
+  "instance_key": "10.0.0.9__coredb",
+  "env_summary": "10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库",
+  "eval_window": {
+    "begin": "now",
+    "end": "now",
+    "mode": "now"
+  },
+  "started_at": 1798277956.511,
+  "items": [
+    {
+      "id": "E1",
+      "source": "triage.time_model",
+      "kind": "measured",
+      "category": "time_model",
+      "metric": "active_sessions",
+      "value": 34,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "本次前台采样：活跃会话 34 个，等锁会话 0 个",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:43"
+    },
+    {
+      "id": "E2",
+      "source": "env.profile",
+      "kind": "measured",
+      "category": "configuration",
+      "metric": "statement_timeout_seconds",
+      "value": 60.0,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "当前连接配置 statement_timeout = 60 秒",
+      "objects": [
+        "statement_timeout"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:39"
+    },
+    {
+      "id": "E3",
+      "source": "triage.top_sql",
+      "kind": "measured",
+      "category": "sql",
+      "metric": "sql_total_cpu_ms",
+      "value": 338963650.0,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "语句 2240718853 在榜内累计 CPU 时间 338963.7 秒，占榜内 CPU 时间 19.6%；累计耗时 615863.5 秒（其中数据 IO 14322.4 秒），执行 477413591 次；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+      "objects": [
+        "2240718853"
+      ],
+      "confirmed": false,
+      "ts": "2026-12-26 09:54:43"
+    },
+    {
+      "id": "E4",
+      "source": "triage.changes",
+      "kind": "measured",
+      "category": "change",
+      "metric": "observed_changes",
+      "value": null,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "近 24 小时：DDL 0 项 ｜ 统计/回收更新 9 表 ｜ GUC 参数变化未取数",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:43"
+    },
+    {
+      "id": "E5",
+      "source": "triage.replication",
+      "kind": "measured",
+      "category": "replication",
+      "metric": "replication_lag_bytes",
+      "value": 688312,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "备库 dn_6003（Streaming/Async）共落后 672.2K，在阈值 64.0M 内；备库 dn_6002（Streaming/Sync）共落后 396.4K，在阈值 64.0M 内",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:43"
+    },
+    {
+      "id": "E6",
+      "source": "triage.wait_mix",
+      "kind": "measured",
+      "category": "wait_event",
+      "metric": "active_wait_mix",
+      "value": 34,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "同次会话采样中活跃前台会话 34 个，按等待状态：在 CPU 上（无等待） 14 个（query-svc 6 个、trade-svc 6 个）；acquire lock 7 个（query-svc 4 个、trade-svc 1 个）；wait wal sync 6 个（trade-svc 3 个、order-svc 2 个）；acquire lwlock 3 个（trade-svc 1 个、order-svc 1 个）；flush data 2 个（trade-svc 1 个、query-svc 1 个）；其余 2 个",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:43"
+    },
+    {
+      "id": "E7",
+      "source": "triage.conn_mix",
+      "kind": "measured",
+      "category": "connection",
+      "metric": "connections_total",
+      "value": 400,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻客户端连接共 400 个（不含内核后台线程），连接使用率 40.0%（400 / max_connections = 1000），按状态：空闲 364、活跃 36；按应用：trade-svc 共 160 条（活跃 13、空闲 147；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立），数据库账号 trade_user；query-svc 共 120 条（活跃 9、空闲 111；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立），数据库账号 qry_user；order-svc 共 80 条（活跃 5、空闲 75；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立），数据库账号 ord_user；batch-svc 共 18 条（活跃 6、空闲 12；来自 2 个客户端地址；最早一条已连 9.3 天、最晚一条 4.5 天前建立），数据库账号 batch_user；另有 3 个应用共 22 个；空闲连接最多的是应用 trade-svc（147 个，占客户端连接 36.8%），连接使用率未到 80%，不算逼近上限，只作观察",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:43"
+    },
+    {
+      "id": "E8",
+      "source": "triage.stats_reset",
+      "kind": "measured",
+      "category": "变更概况",
+      "metric": "统计重置时刻",
+      "value": "2026-12-17 03:42:10",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-17 03:42:10",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-17 03:42:10"
+    },
+    {
+      "id": "E9",
+      "source": "api:api.gaussdb.backup.list",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "api": "api.gaussdb.backup.list",
+        "probe": "backups",
+        "count": 3,
+        "fetched_at": "2026-12-26 09:54:40",
+        "rows": [
+          {
+            "backup_id": "1023f68f43c14ad7713f4e4a670d7acfbr14",
+            "type": "auto",
+            "status": "COMPLETED",
+            "begin_time": "2026-12-26 01:24:10",
+            "end_time": "2026-12-26 01:48:48",
+            "duration_s": 1478.0,
+            "size_mb": 583144.96,
+            "backup_method": "Physics",
+            "detail_message": "success"
+          },
+          {
+            "backup_id": "5e93a754f02e24aa8d932b2f21af5c93br14",
+            "type": "auto",
+            "status": "COMPLETED",
+            "begin_time": "2026-12-25 01:24:16",
+            "end_time": "2026-12-25 01:48:21",
+            "duration_s": 1445.0,
+            "size_mb": 583144.96,
+            "backup_method": "Physics",
+            "detail_message": "success"
+          },
+          {
+            "backup_id": "e619020f17fef1175270ab1e5552694abr14",
+            "type": "auto",
+            "status": "COMPLETED",
+            "begin_time": "2026-12-24 01:25:08",
+            "end_time": "2026-12-24 01:49:10",
+            "duration_s": 1442.0,
+            "size_mb": 583144.96,
+            "backup_method": "Physics",
+            "detail_message": "success"
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "时间窗内本实例的备份 3 次：auto COMPLETED（2026-12-26 01:24:10 ~ 2026-12-26 01:48:48，用时 25 分钟，success）；auto COMPLETED（2026-12-25 01:24:16 ~ 2026-12-25 01:48:21，用时 24 分钟，success）；auto COMPLETED（2026-12-24 01:25:08 ~ 2026-12-24 01:49:10，用时 24 分钟，success）（未给起点,取终点前 72 小时）",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 01:48:48"
+    },
+    {
+      "id": "E10",
+      "source": "api:api.gaussdb.backup.restore_windows",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "api": "api.gaussdb.backup.restore_windows",
+        "probe": "restorable_window",
+        "count": 1,
+        "fetched_at": "2026-12-26 09:54:41",
+        "rows": [
+          {
+            "start_time": "2026-12-25 00:15:00",
+            "end_time": "2026-12-26 09:53:41",
+            "span_hours": 33.64,
+            "query_date": "2026-12-26"
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "可恢复时间段 1 段（新到旧）：2026-12-25 00:15:00 ~ 2026-12-26 09:53:41（未给起点,取终点前 24 小时;最近可恢复到 2026-12-26 09:53:41）；最近可恢复到 2026-12-26 09:53:41，离取数时刻 2026-12-26 09:54:41 约 0.0 小时",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E11",
+      "source": "api:api.gaussdb.instance.list",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "object",
+      "value": {
+        "api": "api.gaussdb.instance.list",
+        "probe": "instance_info",
+        "count": 3,
+        "fetched_at": "2026-12-26 09:54:39",
+        "rows": [
+          {
+            "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+            "instance_name": "gauss-713c",
+            "instance_status": "ACTIVE",
+            "version": "V2.0-1.3",
+            "kernel_version": "505.2.1.SPC0800",
+            "type": "centralization_standard",
+            "port": 8000,
+            "private_ips": "10.0.0.9, 10.0.0.10, 10.0.0.11",
+            "matched_by": "private_ips",
+            "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+            "node_name": "gauss-713c_gaussdbv5dn1_0",
+            "role": "primary",
+            "node_status": "ACTIVE",
+            "node_ip": "10.0.0.9",
+            "is_target": true
+          },
+          {
+            "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+            "instance_name": "gauss-713c",
+            "instance_status": "ACTIVE",
+            "version": "V2.0-1.3",
+            "kernel_version": "505.2.1.SPC0800",
+            "type": "centralization_standard",
+            "port": 8000,
+            "private_ips": "10.0.0.9, 10.0.0.10, 10.0.0.11",
+            "matched_by": "private_ips",
+            "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+            "node_name": "gauss-713c_gaussdbv5dn2_0",
+            "role": "standby",
+            "node_status": "ACTIVE",
+            "node_ip": "10.0.0.10",
+            "is_target": false
+          },
+          {
+            "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+            "instance_name": "gauss-713c",
+            "instance_status": "ACTIVE",
+            "version": "V2.0-1.3",
+            "kernel_version": "505.2.1.SPC0800",
+            "type": "centralization_standard",
+            "port": 8000,
+            "private_ips": "10.0.0.9, 10.0.0.10, 10.0.0.11",
+            "matched_by": "private_ips",
+            "node_id": "f5f754bb912f8cd32dab68acdd91a5b4no14",
+            "node_name": "gauss-713c_gaussdbv5dn3_0",
+            "role": "standby",
+            "node_status": "ACTIVE",
+            "node_ip": "10.0.0.11",
+            "is_target": false
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "管控平台上的实例 gauss-713c（2cbf1e208fec37e6c5ce657963f904a3in14）状态 ACTIVE，版本 505.2.1.SPC0800；节点 3 个：gauss-713c_gaussdbv5dn1_0 角色 primary 状态 ACTIVE；gauss-713c_gaussdbv5dn2_0 角色 standby 状态 ACTIVE；gauss-713c_gaussdbv5dn3_0 角色 standby 状态 ACTIVE",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E12",
+      "source": "api:api.gaussdb.instance.components",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "object",
+      "value": {
+        "api": "api.gaussdb.instance.components",
+        "probe": "components",
+        "count": 9,
+        "fetched_at": "2026-12-26 09:54:41",
+        "rows": [
+          {
+            "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+            "node_name": "gauss-713c_gaussdbv5dn1_0",
+            "node_status": "normal",
+            "availability_zone": "az1",
+            "component_id": "cm_1",
+            "component_type": "CM",
+            "role": "primary",
+            "raw_role": "master",
+            "component_status": "Primary",
+            "detail": ""
+          },
+          {
+            "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+            "node_name": "gauss-713c_gaussdbv5dn1_0",
+            "node_status": "normal",
+            "availability_zone": "az1",
+            "component_id": "etcd_7001",
+            "component_type": "ETCD",
+            "role": "primary",
+            "raw_role": "master",
+            "component_status": "StateLeader",
+            "detail": ""
+          },
+          {
+            "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+            "node_name": "gauss-713c_gaussdbv5dn1_0",
+            "node_status": "normal",
+            "availability_zone": "az1",
+            "component_id": "dn_6001",
+            "component_type": "DN",
+            "role": "primary",
+            "raw_role": "master",
+            "component_status": "Primary",
+            "detail": "Normal"
+          },
+          {
+            "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+            "node_name": "gauss-713c_gaussdbv5dn2_0",
+            "node_status": "normal",
+            "availability_zone": "az1",
+            "component_id": "cm_2",
+            "component_type": "CM",
+            "role": "standby",
+            "raw_role": "slave",
+            "component_status": "Standby",
+            "detail": ""
+          },
+          {
+            "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+            "node_name": "gauss-713c_gaussdbv5dn2_0",
+            "node_status": "normal",
+            "availability_zone": "az1",
+            "component_id": "etcd_7002",
+            "component_type": "ETCD",
+            "role": "standby",
+            "raw_role": "slave",
+            "component_status": "StateFollower",
+            "detail": ""
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "组件 9 个，状态分布 Standby×4，Primary×2，StateFollower×2，StateLeader×1；cm_1(CM,primary) Primary；etcd_7001(ETCD,primary) StateLeader；dn_6001(DN,primary) Primary；另有 6 条",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E13",
+      "source": "api:api.gaussdb.instance.ha_balance",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "object",
+      "value": {
+        "api": "api.gaussdb.instance.ha_balance",
+        "probe": "ha_balance",
+        "count": 1,
+        "fetched_at": "2026-12-26 09:54:42",
+        "rows": [
+          {
+            "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+            "balanced": true
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "主备平衡：平衡",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E14",
+      "source": "api:api.tpops.host.list",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "object",
+      "value": {
+        "api": "api.tpops.host.list",
+        "probe": "hosts",
+        "count": 3,
+        "fetched_at": "2026-12-26 09:54:43",
+        "rows": [
+          {
+            "host_id": "c1b220f6-635c-1a48-eb84-9cf69846bf83",
+            "host_name": "gauss-713c_root_0",
+            "node_id": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+            "data_ip": "10.0.0.9",
+            "data_center_id": "6e16e55d-22af-fc84-c981-13d864912275",
+            "type": "BMS",
+            "os_version": "V200R010",
+            "vcpus": 64,
+            "mem": 512,
+            "status": "in_use",
+            "related": true
+          },
+          {
+            "host_id": "2ce580ce-d60f-9af6-a173-71c495826577",
+            "host_name": "gauss-713c_root_1",
+            "node_id": "3eb0ae33f7b6bc5961001b6fadb09377no14",
+            "data_ip": "10.0.0.10",
+            "data_center_id": "6e16e55d-22af-fc84-c981-13d864912275",
+            "type": "BMS",
+            "os_version": "V200R010",
+            "vcpus": 64,
+            "mem": 512,
+            "status": "in_use",
+            "related": true
+          },
+          {
+            "host_id": "c544ca84-2510-8633-e993-5a4b6d4f5b31",
+            "host_name": "gauss-713c_root_2",
+            "node_id": "f5f754bb912f8cd32dab68acdd91a5b4no14",
+            "data_ip": "10.0.0.11",
+            "data_center_id": "d71adcfa-b82a-9607-4637-327dad87c029",
+            "type": "BMS",
+            "os_version": "V200R010",
+            "vcpus": 64,
+            "mem": 512,
+            "status": "in_use",
+            "related": true
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "主机 3 台（对上本实例 3 台）：gauss-713c_root_0 状态 in_use，64 核；gauss-713c_root_1 状态 in_use，64 核；gauss-713c_root_2 状态 in_use，64 核",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E15",
+      "source": "api:api.tpops.alarm.records",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "api": "api.tpops.alarm.records",
+        "probe": "alarms",
+        "count": 0,
+        "fetched_at": "2026-12-26 09:54:43",
+        "rows": []
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "时间窗内本实例没有告警记录（未给起点,取终点前 24 小时）",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E16",
+      "source": "api:api.tpops.alarm.counts",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "api": "api.tpops.alarm.counts",
+        "probe": "alarm_counts",
+        "count": 8,
+        "fetched_at": "2026-12-26 09:54:44",
+        "rows": [
+          {
+            "scope": "system",
+            "severity": "notice",
+            "count": 0
+          },
+          {
+            "scope": "system",
+            "severity": "minor",
+            "count": 0
+          },
+          {
+            "scope": "system",
+            "severity": "major",
+            "count": 0
+          },
+          {
+            "scope": "system",
+            "severity": "critical",
+            "count": 0
+          },
+          {
+            "scope": "instance",
+            "severity": "notice",
+            "count": 0
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "平台当前告警数（全平台口径，不分实例）：系统/notice 0 条，系统/minor 0 条，系统/major 0 条，系统/critical 0 条，实例/notice 0 条，实例/minor 0 条，实例/major 0 条，实例/critical 0 条",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E17",
+      "source": "api:api.gaussdb.instance.volume_usage",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "api": "api.gaussdb.instance.volume_usage",
+        "probe": "storage_usage",
+        "count": 1,
+        "fetched_at": "2026-12-26 09:54:45",
+        "rows": [
+          {
+            "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+            "used_gb": 1565.8,
+            "total_gb": 4096.0,
+            "used_pct": 38.23
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "存储已用 1565.8 GB，共 4096.0 GB，使用率 38.23%",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E18",
+      "source": "api:api.gaussdb.inspection.records",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "api": "api.gaussdb.inspection.records",
+        "probe": "platform_inspections",
+        "count": 1,
+        "fetched_at": "2026-12-26 09:54:45",
+        "rows": [
+          {
+            "record_id": "3a0de90b-e799-fc4a-bdef-aa6542b23168",
+            "task_name": "daily",
+            "instance_id": "2cbf1e208fec37e6c5ce657963f904a3in14",
+            "start_time": "2026-12-26 00:14:07",
+            "status": "completed",
+            "abnormal_count": 0,
+            "failed_count": 0
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "时间窗内平台巡检 1 次；最近一次 2026-12-26 00:14:07「daily」状态 completed，异常项 0，执行失败项 0（未给起点,取终点前 168 小时）",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 00:14:07"
+    },
+    {
+      "id": "E19",
+      "source": "api:api.gaussdb.inspection.item_results",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "api": "api.gaussdb.inspection.item_results",
+        "probe": "platform_inspection_items",
+        "count": 17,
+        "fetched_at": "2026-12-26 09:54:46",
+        "rows": [
+          {
+            "record_id": "3a0de90b-e799-fc4a-bdef-aa6542b23168",
+            "item": "CPU使用率",
+            "category": "系统资源",
+            "status": "normal",
+            "normal": true,
+            "result": "CPU使用率:6.33,阈值 70。检查通过",
+            "possible_causes": "",
+            "suggestions": "",
+            "indicators": "name=CPU用户使用率, unit=%, node=None, remarks=CPU处理器被用户程序占用的时间比例。"
+          },
+          {
+            "record_id": "3a0de90b-e799-fc4a-bdef-aa6542b23168",
+            "item": "内存使用率",
+            "category": "系统资源",
+            "status": "normal",
+            "normal": true,
+            "result": "内存使用率:50.33,阈值 90。检查通过",
+            "possible_causes": "",
+            "suggestions": "",
+            "indicators": "name=内存使用率, unit=%, node=None, remarks=节点已用内存占总内存的比例。"
+          },
+          {
+            "record_id": "3a0de90b-e799-fc4a-bdef-aa6542b23168",
+            "item": "磁盘使用率",
+            "category": "系统资源",
+            "status": "normal",
+            "normal": true,
+            "result": "磁盘使用率:38.23,阈值 80。检查通过",
+            "possible_causes": "",
+            "suggestions": "",
+            "indicators": "name=磁盘使用率, unit=%, node=None, remarks=数据盘已用空间占总空间的比例。"
+          },
+          {
+            "record_id": "3a0de90b-e799-fc4a-bdef-aa6542b23168",
+            "item": "磁盘IO时延",
+            "category": "系统资源",
+            "status": "normal",
+            "normal": true,
+            "result": "磁盘IO时延:0.58,阈值 20。检查通过",
+            "possible_causes": "",
+            "suggestions": "",
+            "indicators": "name=磁盘读时延, unit=ms, node=None, remarks=磁盘每次读操作的平均耗时。"
+          },
+          {
+            "record_id": "3a0de90b-e799-fc4a-bdef-aa6542b23168",
+            "item": "实例状态",
+            "category": "实例状态",
+            "status": "normal",
+            "normal": true,
+            "result": "检查通过。",
+            "possible_causes": "",
+            "suggestions": "",
+            "indicators": null
+          }
+        ]
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "最近一次平台巡检检查项 17 项，不正常 0 项",
+      "objects": [],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E20",
+      "source": "sql:diag.asp_wait_series",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "time",
+      "value": {
+        "series": "active_sessions",
+        "node": "",
+        "shape": "sudden",
+        "ratio": 2.15,
+        "base": 23.1,
+        "peak": 48.83
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "库内拐点 2026-12-26 07:54:00:平均活跃会话由约 23.1个 升到 48.83个(突增,峰值为基线 2.15 倍)，时段末（09:54）41.67个",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 07:54:00"
+    },
+    {
+      "id": "E21",
+      "source": "api:api.tpops.monitor.metrics",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "time",
+      "value": {
+        "series": "sys069_iops",
+        "node": "b20fe1a6589f0d10ceb2f878b6530bfeno14",
+        "shape": "sudden",
+        "ratio": 12.02,
+        "base": 877.61,
+        "peak": 10471.45
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "平台监控拐点 2026-12-26 07:02:00:节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys069_iops由约 877.61次/秒 升到 10471.45次/秒(突增,峰值为基线 12.02 倍)，时段末（09:55）1046.08次/秒",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 07:02:00"
+    },
+    {
+      "id": "E22",
+      "source": "sql:diag.asp_wait_series",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "phenomenon",
+      "value": {
+        "wait_event": "none",
+        "before": 12.23,
+        "after": 22.1
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "拐点后涨得最多的是在 CPU 上(没有等待事件):平均活跃会话 12.23 → 22.1 个",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 07:54:00"
+    },
+    {
+      "id": "E23",
+      "source": "sql:diag.asp_sql_series",
+      "kind": "measured",
+      "category": "inspect",
+      "metric": "scope",
+      "value": {
+        "sql_id": "1021684732",
+        "before": 3.57,
+        "after": 6.73
+      },
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "拐点后涨得最多的语句 1021684732(COMMIT):平均活跃会话 3.57 → 6.73 个",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 07:54:00"
+    },
+    {
+      "id": "E24",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Connections",
+      "metric": "活跃会话数",
+      "value": "55",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Connections：实例 的 活跃会话数 = 55（发现 ACTIVE_HIGH，阈值 >50；pg_stat_activity state=active）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E25",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Storage Usage",
+      "metric": "表空间 pg_default",
+      "value": "1498.1G",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Storage Usage：pg_default 的 表空间 pg_default = 1498.1G（发现 STORAGE_LARGE，阈值 >500.0G；pg_tablespace_size —— 只采集占用量，**本次取不到文件系统剩余空间**，所以这不是「盘快满了」的判定，请结合操作系统侧的磁盘监控看）",
+      "objects": [
+        "pg_default"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E26",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Storage Usage",
+      "metric": "库 coredb",
+      "value": "1498.0G",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Storage Usage：coredb 的 库 coredb = 1498.0G（发现 STORAGE_LARGE，阈值 >500.0G；pg_database_size —— 只采集占用量，**本次取不到文件系统剩余空间**，所以这不是「盘快满了」的判定，请结合操作系统侧的磁盘监控看）",
+      "objects": [
+        "coredb"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E27",
+      "source": "record:gaussdb-health（gaussdb-waitevent）",
+      "kind": "measured",
+      "category": "DB Time",
+      "metric": "LWLOCK_EVENT 耗时占 DB_TIME",
+      "value": "12.3%",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），DB Time：实例 的 LWLOCK_EVENT 耗时占 DB_TIME = 12.3%（发现 WAIT_LWLOCK_HEAVY，阈值 >=10.0%；snapshot.snap_global_wait_events wait_class=LWLOCK_EVENT 耗时之和/DB_TIME；近几个快照窗口里有 5 个越过阈值（从早到晚依次 12.3%、12.3%、12.2%、12.3%、1…）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E28",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Slow SQL",
+      "metric": "慢 SQL",
+      "value": "Top1 avg 2514944ms ×9",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Slow SQL：实例 的 慢 SQL = Top1 avg 2514944ms ×9（发现 SLOWSQL_TOP，阈值 >500ms；dbe_perf.statement（/gaussdb-sqltune 深调））",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E29",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Overview",
+      "metric": "概况",
+      "value": "命中率 99.9%、连接 410/1000、未在恢复、最老事务 1s",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Overview 概况：命中率 99.9%、连接 410/1000、未在恢复、最老事务 1s",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E30",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Slow SQL",
+      "metric": "概况",
+      "value": "Top1 avg 2514944ms ×9（共2条超阈值）；执行中超过 5m0s 的 SQL：无",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Slow SQL 概况：Top1 avg 2514944ms ×9（共2条超阈值）；执行中超过 5m0s 的 SQL：无",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E31",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Long & Idle Transactions",
+      "metric": "概况",
+      "value": "10 个客户端事务，均在阈值内（最长 0s）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Long & Idle Transactions 概况：10 个客户端事务，均在阈值内（最长 0s）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E32",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Connections",
+      "metric": "概况",
+      "value": "共 409：active 55、idle 354、IIT 0；连接最多的应用：trade-svc 160 条（空闲 149，最晚一条 3.7 天前建立）、query-svc 120 条（空闲 97，最晚一条 3.8 天前建立）、order-svc 80 条（空闲 74，最晚一条 3.8 天前建立）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Connections 概况：共 409：active 55、idle 354、IIT 0；连接最多的应用：trade-svc 160 条（空闲 149，最晚一条 3.7 天前建立）、query-svc 120 条（空闲 97，最晚一条 3.8 天前建立）、order-svc 80 条（空闲 74，最晚一条 3.8 天前建立）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E33",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Connections by App",
+      "metric": "概况",
+      "value": "全部客户端连接 400 条（按应用名合计，不分客户端地址，不含内核后台线程）：trade-svc 共 160 条（活跃 11、空闲 149；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立）；query-svc 共 120 条（活跃 23、空闲 97；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）；order-svc 共 80 条（活跃 6、空闲 74；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Connections by App 概况：全部客户端连接 400 条（按应用名合计，不分客户端地址，不含内核后台线程）：trade-svc 共 160 条（活跃 11、空闲 149；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立）；query-svc 共 120 条（活跃 23、空闲 97；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）；order-svc 共 80 条（活跃 6、空闲 74；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E34",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Checkpoint / WAL / Archiving",
+      "metric": "概况",
+      "value": "checkpoint req 占比 1%、归档 on、复制槽 2 个；dn_6003 活跃 restart_lsn=47C/319604D0 保留 0.65 MiB（686648 字节）；dn_6002 活跃 restart_lsn=47C/319DEFE0 保留 0.16 MiB（167720 字节）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Checkpoint / WAL / Archiving 概况：checkpoint req 占比 1%、归档 on、复制槽 2 个；dn_6003 活跃 restart_lsn=47C/319604D0 保留 0.65 MiB（686648 字节）；dn_6002 活跃 restart_lsn=47C/319DEFE0 保留 0.16 MiB（167720 字节）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E35",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "WAL / Write Sources",
+      "metric": "概况",
+      "value": "采样 5.7 秒，xlog 1.90 MB/s；当前事务 xlog 用量最大的是会话 139736815703808（应用 query-svc）(978B,sql_id 2253966298);采样期间写入最多的表是 log.t_msg_log(插入 4147、更新 0、删除 0，其中大字段写入 1576 行);累计写入行数最多的 SQL 是 sql_id 1497562210（写入 314451399 行，调用 314451399 次，INSERT INTO log.t_msg_log (log_id, msg_t…）。每个事务包含几次调用须由应用或事务级记录确认",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），WAL / Write Sources 概况：采样 5.7 秒，xlog 1.90 MB/s；当前事务 xlog 用量最大的是会话 139736815703808（应用 query-svc）(978B,sql_id 2253966298);采样期间写入最多的表是 log.t_msg_log(插入 4147、更新 0、删除 0，其中大字段写入 1576 行);累计写入行数最多的 SQL 是 sql_id 1497562210（写入 314451399 行，调用 314451399 次，INSERT INTO log.t_msg_log (log_id, msg_t…）。每个事务包含几次调用须由应用或事务级记录确认",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E36",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Replication / Standby",
+      "metric": "概况",
+      "value": "2 个备库；dn_6003 共落后 1.0M（发送 286.0K / 网络 126.1K / 备机写盘落盘 219.4K / 回放 399.7K），占比最大的是备机回放（延迟在阈值内）；集群，1 个同步备在线（synchronous_commit=on、standby_names=dn_6002）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Replication / Standby 概况：2 个备库；dn_6003 共落后 1.0M（发送 286.0K / 网络 126.1K / 备机写盘落盘 219.4K / 回放 399.7K），占比最大的是备机回放（延迟在阈值内）；集群，1 个同步备在线（synchronous_commit=on、standby_names=dn_6002）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E37",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Schema / Objects",
+      "metric": "概况",
+      "value": "窗口内未使用的索引 0、失效索引 0、统计不足以支撑估算的表 0（观测窗口 自 2026-12-17 03:42:10 起 9.3 天）；分区表 2 张",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Schema / Objects 概况：窗口内未使用的索引 0、失效索引 0、统计不足以支撑估算的表 0（观测窗口 自 2026-12-17 03:42:10 起 9.3 天）；分区表 2 张",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E38",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Storage Usage",
+      "metric": "概况",
+      "value": "3 个库、2 个表空间，最大 1498.1G（仅采集占用量，剩余空间不可知）；coredb 大表总占用（含索引与大字段）trade.t_order 12000000000 字节",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Storage Usage 概况：3 个库、2 个表空间，最大 1498.1G（仅采集占用量，剩余空间不可知）；coredb 大表总占用（含索引与大字段）trade.t_order 12000000000 字节",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    },
+    {
+      "id": "E39",
+      "source": "record:gaussdb-health",
+      "kind": "measured",
+      "category": "Transactions / Concurrency",
+      "metric": "概况",
+      "value": "全实例各库合计（分不出是哪个库）：死锁 0、回滚率 0.0%（回滚 38398 次）、2PC 0",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查于 2026-12-26 09:54:58），Transactions / Concurrency 概况：全实例各库合计（分不出是哪个库）：死锁 0、回滚率 0.0%（回滚 38398 次）、2PC 0",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 09:54:58"
+    }
+  ],
+  "kb_hits": {
+    "precedents": [
+      {
+        "versions": [],
+        "severity": "S3",
+        "expires_at": "",
+        "objects": [
+          "pg_total_relation_size",
+          "pg_table_size",
+          "pg_relation_size",
+          "B-tree",
+          "VACUUM",
+          "REINDEX"
+        ],
+        "signals": [
+          "数据同步(全量 + 增量)导数期间数据库进入只读,排查发现磁盘主要被业务库占用",
+          "某大表 pg_total_relation_size 比 pg_table_size 多出约 500 GB,即索引合计约 500 GB",
+          "该表两个索引 pg_relation_size 分别为 175 GB 和 382 GB,表数据只占该表总占用约 36%",
+          "删除记录、VACUUM 之后索引大小不下降",
+          "膨胀表的主键是\"自增列 + 分区键\",同步任务按分区键分批写入"
+        ],
+        "anti_patterns": [],
+        "action_conditions": [
+          "同步前删除索引须确认同步期间的约束保障(主键 / 唯一约束),并核验同步后重建索引的窗口（整理补充，非现场原文）",
+          "在线重建索引前评估临时空间需求（整理补充，非现场原文）"
+        ],
+        "id": "S3-20250724-APP-全量同步随机插入与增量修改导致索引膨胀",
+        "title": "全量同步随机插入与增量修改导致索引膨胀",
+        "score": 1.688,
+        "conclusion": "已确认",
+        "action": "**现场处置**:解除只读的具体操作、是否已重建索引以及最终释放的容量,均未见记录。\n\n**建议**(按顺序):\n\n1. 同步方案(应用侧):全量同步大表前,先删除索引再进行同步。\n2. 运维:定期观察库中索引占比较大的表,使用在线重建索引功能回收空间。\n3. （整理补充，非现场原文）同步完成后重建索引;删除的若是主键或唯一索引,同步期间失去唯一性保障,执行前确认同步链路的去重方式,并核验同步后重建索引的窗口;在线重建索引前评估临时空间需求。\n4. （整理补充，非现场原文）不要指望 VACUUM 缩小索引文件;判断是否膨胀看索引大小与有效行数的比例,而不是看 VACUUM 之后大小是否下降。",
+        "sections": {
+          "现场": "某批量分析系统,数据经某数据同步链路从上游全量 + 增量同步导入;GaussDB 505.2.1.SPC0600;2025-07-24 同步导数期间。\n\n- 同步导数过程中数据库进入只读状态,写入受阻。\n- 排查磁盘占用:数据目录中业务库占用最多。按表统计,第一大表 pg_total_relation_size(含索引)与 pg_table_size(不含索引)相差约 500 GB,即该表索引合计约 500 GB。\n- 该表只有两个索引,pg_relation_size 分别为 175 GB 和 382 GB。\n- 膨胀后该表数据只占其总磁盘占用约 36%(313 GB / 816 GB)。\n- 当时库上正在进行全量 + 增量数据同步,涉及 INSERT、UPDATE、DELETE。",
+          "处置": "**现场处置**:解除只读的具体操作、是否已重建索引以及最终释放的容量,均未见记录。\n\n**建议**(按顺序):\n\n1. 同步方案(应用侧):全量同步大表前,先删除索引再进行同步。\n2. 运维:定期观察库中索引占比较大的表,使用在线重建索引功能回收空间。\n3. （整理补充，非现场原文）同步完成后重建索引;删除的若是主键或唯一索引,同步期间失去唯一性保障,执行前确认同步链路的去重方式,并核验同步后重建索引的窗口;在线重建索引前评估临时空间需求。\n4. （整理补充，非现场原文）不要指望 VACUUM 缩小索引文件;判断是否膨胀看索引大小与有效行数的比例,而不是看 VACUUM 之后大小是否下降。",
+          "最终验证": "未记录处置后的复验和最终释放容量。\n\n建议复验（整理补充，非现场原文）:对比重建前后每百万有效行对应的索引大小、可复用页比例、重建峰值空间和关键查询耗时;下一轮全量同步时跟踪索引增长,确认删除索引后再同步的方案是否抑制了膨胀。"
+        },
+        "distinguishing_evidence": "本案空间集中在索引上:pg_total_relation_size 减 pg_table_size 约 500 GB,表数据只占约 36%。\n\n- 与「定时统计任务反复中断 TOAST 表冻结清理」(S3-20250808-APP-定时统计任务反复中断TOAST表冻结清理)区分:那一案主表加索引只有约 6 GB,空间几乎全在 TOAST 附属表上,且该附属表的 last_autovacuum 停在",
+        "historical_observation": "某批量分析系统,数据经某数据同步链路从上游全量 + 增量同步导入;GaussDB 505.2.1.SPC0600;2025-07-24 同步导数期间。\n\n- 同步导数过程中数据库进入只读状态,写入受阻。\n- 排查磁盘占用:数据目录中业务库占用最多。按表统计,第一大表 pg_total_relation_size(含索引)与 pg_table_size(不含索引)相差约 500 GB,即该表索引合计",
+        "superseded": [],
+        "related_runbooks": []
+      },
+      {
+        "versions": [],
+        "severity": "S3",
+        "expires_at": "",
+        "objects": [
+          "last_autovacuum",
+          "pg_stat_user_tables",
+          "VACUUM FREEZE",
+          "GPI",
+          "gs_stat_get_partition_last_autovacuum_time",
+          "autovacuum_max_workers",
+          "autovacuum_vacuum_cost_delay",
+          "autovacuum_vacuum_cost_limit",
+          "cstore_prefetch_quantity"
+        ],
+        "signals": [
+          "库中大部分表的 last_autovacuum 停在同一天(本例 1 月 11 日)前后,之后一个月不再更新",
+          "正在运行的 autovacuum 线程全部在对少数几张大分区表做 VACUUM FREEZE",
+          "VACUUM 日志中单个分区 \"vacuum indexes\" 耗时约 5 万秒,而 \"scann heap\" 只有几百秒",
+          "同一张分区表的分区清理从 1 月 28 日持续到 2 月 11 日仍未结束",
+          "这些表带 1–5 个全局分区索引,单表索引总量超过表本身(本例表 1029 GB、索引 1267 GB)"
+        ],
+        "anti_patterns": [],
+        "action_conditions": [
+          "放宽清理休眠和 I/O 预算前,先确认业务 I/O 余量"
+        ],
+        "id": "S3-20260210-APP-大分区表反复清理全局索引拖慢自动维护",
+        "title": "大分区表反复清理全局索引拖慢自动维护",
+        "score": 1.584,
+        "conclusion": "已确认",
+        "action": "**现场处置**\n\n- 没有记录现场已执行的调整。2 月 11 日观察时,大分区表的清理仍在进行。\n\n**建议**\n\n1. 应用侧:减少大分区表的分区数;减少全局索引(GPI)的个数。每少一个分区就少一次全局索引全扫,每少一个全局索引就少一份扫描量。\n2. 运维侧:跟踪事务号年龄,在接近需要 freeze 的阈值之前,在业务低峰主动安排大表的 VACUUM FREEZE,不要等到多张大表同时被强制 freeze、占满全部线程。（整理补充，非现场原文）\n3. 参数(最后,需在业务 I/O 余量内评估):\n   - autovacuum_vacuum_cost_delay 调为 1(清理 n 个页面后的休眠时间);\n   - autovacuum_max_workers 从 3 调为 6,同时把 autovacuum_vacuum_cost_limit 调为 2000(它限制的是所有 worker 线程总的 I/O 消耗,只加线程不加预算,每个线程分到的预算反而变少);\n   - 开启分区表 GPI 索引清理优化:cstore_prefetch_quantity=200000(原始记录写作 sstore_prefetch_quantity,按官方文档 G25132C 更正)。该参数为 USERSET 整型参数,单位 KB,默认值 32768;取值落在 [200000, 300000) 时,「分区表 VACUUM 优化」和「TID Store 缓存优化」同时打开,200000 正好落在这一档。\n4. 分区表带全局索引的清理效率与版本有关,另见 KD-0021;本例版本 503.1.0.SPC2000c 不在该缺陷所写的 SPC2000b 之前的范围内。",
+        "sections": {
+          "现场": "某联机交易系统(账户类业务),GaussDB 内核 503.1.0.SPC2000c,2026-02-10。应用侧发现库中表的 last_autovacuum 时间大都没有更新,怀疑 autovacuum 功能失效。\n\n关键读数:\n\n- 业务库中大部分表的 last_autovacuum 停在 2026-01-11 凌晨 02:54–02:57 前后。\n- 当前 3 个 autovacuum 线程都在执行 VACUUM FREEZE,清理的是三张大分区表。按 relpages 排序,最大几张表约 1.3 亿页、9800 万页、6250 万页。\n- 这三张表每张约 300–400 个分区,带 1–5 个全局分区索引(GPI),表和索引的体量各在 500 GB 到 1.1 TB 之间。以其中一张明细表为例:总大小 2296 GB,表 1029 GB,三个全局索引合计 1267 GB。\n- 该明细表 VACUUM 日志:单个分区 \"vacuum indexes\" 耗时约 51200–51500 秒(约 14 小时),\"scann heap\" 约 110–750 秒,\"vacuum heap\" 约 120 秒。各分区的最近清理时间(gs_stat_get_partition_last_autovacuum_time)显示,这张表从 1 月 28 日开始清理,到 2 月 11 日仍在继续。\n- 另一张大表情况类似:2 月 11 日日志中单个分区清理耗时约 7340 秒,其中清理索引约 7080 秒。\n- 事务号在 11 日达到 40 亿(哪个月待核实),需要对表做 VACUUM FREEZE;日志中 2 月 11 日的 oldestxmin 约 45 亿。",
+          "处置": "**现场处置**\n\n- 没有记录现场已执行的调整。2 月 11 日观察时,大分区表的清理仍在进行。\n\n**建议**\n\n1. 应用侧:减少大分区表的分区数;减少全局索引(GPI)的个数。每少一个分区就少一次全局索引全扫,每少一个全局索引就少一份扫描量。\n2. 运维侧:跟踪事务号年龄,在接近需要 freeze 的阈值之前,在业务低峰主动安排大表的 VACUUM FREEZE,不要等到多张大表同时被强制 freeze、占满全部线程。（整理补充，非现场原文）\n3. 参数(最后,需在业务 I/O 余量内评估):\n   - autovacuum_vacuum_cost_delay 调为 1(清理 n 个页面后的休眠时间);\n   - autovacuum_max_workers 从 3 调为 6,同时把 autovacuum_vacuum_cost_limit 调为 2000(它限制的是所有 worker 线程总的 I/O 消耗,只加线程不加预算,每个线程分到的预算反而变少);\n   - 开启分区表 GPI 索引清理优化:cstore_prefetch_quantity=200000(原始记录写作 sstore_prefetch_quantity,按官方文档 G25132C 更正)。该参数为 USERSET 整型参数,单位 KB,默认值 32768;取值落在 [200000, 300000) 时,「分区表 VACUUM 优化」和「TID Store 缓存优化」同时打开,200000 正好落在这一档。\n4. 分区表带全局索引的清理效率与版本有关,另见 KD-0021;本例版本 503.1.0.SPC2000c 不在该缺陷所写的 SPC2000b 之前的范围内。",
+          "最终验证": "已有记录:2 月 11 日持续观察,大表仍在逐个分区清理,单个分区清理耗时约 7300 秒至 5 万秒。参数调整和表结构调整后的效果没有记录。\n\n建议复验:在业务 I/O 预算内,检查每个分区的索引清理耗时、等待清理的表数量、各表 last_autovacuum 是否恢复更新、freeze 进度及最老事务年龄。"
+        },
+        "distinguishing_evidence": "关键读数:autovacuum 线程都在工作,时间几乎全花在单个分区的 \"vacuum indexes\" 上(约 5 万秒),表带多个 TB 级全局索引。\n\n- **与「autovacuum 被关闭或不触发」区分**:本案有 autovacuum 会话在跑、日志持续输出;不触发时既没有 autovacuum 会话,也没有对应的 VACUUM 日志。\n- **与长事务导致死元组无法回收区分**:长事",
+        "historical_observation": "某联机交易系统(账户类业务),GaussDB 内核 503.1.0.SPC2000c,2026-02-10。应用侧发现库中表的 last_autovacuum 时间大都没有更新,怀疑 autovacuum 功能失效。\n\n关键读数:\n\n- 业务库中大部分表的 last_autovacuum 停在 2026-01-11 凌晨 02:54–02:57 前后。\n- 当前 3 个 autovacuum 线程",
+        "superseded": [],
+        "related_runbooks": [
+          "KD-0021"
+        ]
+      },
+      {
+        "versions": [],
+        "severity": "S3",
+        "expires_at": "",
+        "objects": [
+          "max_connections",
+          "session_timeout",
+          "Too many clients",
+          "The account has been locked",
+          "login_success",
+          "user_logout",
+          "targetServerType",
+          "pg_stat_activity"
+        ],
+        "signals": [
+          "应用连主节点报 Too many clients,按连接串依次寻主时连到容灾节点报 The account has been locked、连到冷备节点报 connection refused",
+          "审计日志 login_success 在 1–2 分钟内激增(本例 10:03–10:04 近 3000 次),之后长时间几乎没有成功建连",
+          "主节点在线会话数持续超过 max_connections(本例 3200),pg_stat_activity 可见会话数与在线计数对不上",
+          "运行日志中 due to session timeout 的断连重试集中出现(本例 10:15、10:34 各 2000 次以上)",
+          "主机侧建连报错约每分钟 1 万次;应用侧同时出现 Redis 故障、容器资源瓶颈或批量重启"
+        ],
+        "anti_patterns": [
+          "建连风暴未停止时不要只靠数据库侧操作恢复,先让业务侧停止建连动作"
+        ],
+        "action_conditions": [
+          "主备切换前确认切换会中断全部在线业务,并已通知应用侧（整理补充，非现场原文）"
+        ],
+        "id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+        "title": "Redis 故障与容器重启引发集中建连并挤占会话处理线程",
+        "score": 1.32,
+        "conclusion": "已确认",
+        "action": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+        "sections": {
+          "现场": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n- 10:03,主节点 CPU 升到 100%;应用连主节点报 Too many clients。JDBC 连接串配置了 targetServerType=Master,按地址顺序依次寻主:连到同城容灾节点时账户被锁,报 The account has been locked;连到冷备节点(没有数据库进程监听)报 connection refused。\n- 10:03–10:04,审计日志 login_success 近 3000 次;10:04–11:06 期间只有 3 次建连成功。\n- 10:04,主节点 CPU 回落;在线会话数仍持续打满。\n- 10:06 起,业务容器因资源瓶颈(内存满)陆续故障重启,重启后继续集中重连;日志中主机侧建连报错约每分钟 1 万次,实际建连请求更多。备节点审计记录的 login_success 每分钟 2 万–4 万次。据 JDBC 依次寻主的行为推断,寻主时会先登录备节点,这个数可近似反映重试的建连量（整理补充，非现场原文）。\n- 10:15、10:34,运行日志各出现一次 2000 次以上「因 session timeout 断连、重试 10 次」的高峰。\n- 11:06,现场手动对集群执行主备切换(switchover;事件时间线中另记为「手动重启数据库」),故障恢复;同一时刻审计日志中有 3109 个会话因 session timeout ",
+          "处置": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+          "最终验证": "已有记录:11:06 主备切换后故障恢复,3109 个会话因 session timeout 登出。未记录处置后的复验。\n\n建议复验:\n\n- 模拟分批重启与集中重启两种方式,观测每秒建连量、登出延迟、在线会话数、CPU 以及已有交易成功率;\n- 模拟缓存故障,验证应用侧限流和退避重试生效后,在线会话数不再超过 max_connections。（整理补充，非现场原文）"
+        },
+        "distinguishing_evidence": "本案的关键读数是:会话打满之前没有锁等待和慢 SQL 积压,先出现的是成批的新建连接(1–2 分钟内数千次 login_success),空闲会话一次性因 session timeout 退出时故障才解除。\n\n- **与「未提交事务阻塞函数变更并耗尽数据库连接」(S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接)区分**:那一案连接打满之前先有等锁会话数持续上涨,gs_asp",
+        "historical_observation": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n-",
+        "superseded": [],
+        "related_runbooks": [
+          "KD-0018"
+        ]
+      }
+    ],
+    "rules": [],
+    "runbooks": [],
+    "defects": [
+      {
+        "id": "KD-0006",
+        "title": "存储过程游标取数过程中 COMMIT,且游标查询的哈希聚合等算子超过 work_mem 落盘时,读出的结果出现重复和遗漏",
+        "verdict": "本环境 505.2.1.SPC0800 受影响",
+        "score": 1.008
+      },
+      {
+        "id": "KD-0011",
+        "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+        "verdict": "本环境 505.2.1.SPC0800 受影响",
+        "score": 1.008
+      },
+      {
+        "id": "KD-0005",
+        "title": "505.2.1.SPC0900 之前,存储过程用集合类型变量的元素做过滤条件、以定制计划执行时,会话内存按扫描行数堆积,语句明显变慢",
+        "verdict": "本环境 505.2.1.SPC0800 受影响",
+        "score": 0.867
+      },
+      {
+        "id": "KD-0008",
+        "title": "505.1 及之后版本的 Dorado 共享存储集中式集群做 PITR 恢复时,两个 DN 几乎同时向共享盘写日志,后到的 DN 异常退出,恢复任务失败",
+        "verdict": "本环境 505.2.1.SPC0800 受影响",
+        "score": 0.867
+      },
+      {
+        "id": "KD-0002",
+        "title": "505 版本用 COPY (查询) TO 导出含 START WITH … CONNECT BY 的层次查询时,导出结果与直接执行查询不一致",
+        "verdict": "本环境 505.2.1.SPC0800 受影响",
+        "score": 0.705
+      }
+    ],
+    "docs": [],
+    "graph_paths": [
+      {
+        "symptom": "数据库只读",
+        "cause": "随机写入和频繁增量变更",
+        "cases": [
+          "S3-20250724-APP-全量同步随机插入与增量修改导致索引膨胀"
+        ]
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "ts": "2026-12-17 03:42:07+08:00",
+      "source": "env.fingerprint",
+      "category": "restart",
+      "summary": "实例启动/重启时间点",
+      "objects": [],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-17 03:42:10+08:00",
+      "source": "env.fingerprint",
+      "category": "stats_reset",
+      "summary": "统计信息重置时间点",
+      "objects": [],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 00:53:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: batch.t_settle_acct",
+      "objects": [
+        "batch.t_settle_acct"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 01:11:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: batch.t_acct_fee",
+      "objects": [
+        "batch.t_acct_fee"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 01:13:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: batch.t_batch_ctl",
+      "objects": [
+        "batch.t_batch_ctl"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 05:43:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: acct.t_acct_limit",
+      "objects": [
+        "acct.t_acct_limit"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 06:50:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: trade.t_position",
+      "objects": [
+        "trade.t_position"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 07:14:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: acct.t_account",
+      "objects": [
+        "acct.t_account"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 07:37:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: trade.t_pay_order",
+      "objects": [
+        "trade.t_pay_order"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 08:03:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: trade.t_order",
+      "objects": [
+        "trade.t_order"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 09:17:07+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: acct.t_acct_bal",
+      "objects": [
+        "acct.t_acct_bal"
+      ],
+      "evidence_id": ""
+    }
+  ],
+  "skipped_items": [],
+  "reliability_warnings": [],
+  "retry_count": 0,
+  "branches": [],
+  "pack_detail_file": "/data/gdaa/details/triage/20261226-095443-6cddb9d65a46-10.0.0.9__coredb.json",
+  "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+  "triage_summary": "实例：10-0-0-9-coredb｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：3.7s",
+  "query_text": "核对 coredb 里 trade.t_order 的全部索引合计占用是否超过 8,000,000,000 字节。超过时列为容量复核项。查不全就保留其余结果并注明缺口。",
+  "session_digest": "d34c1046f5cb24f2e1d88c1d5545e1ebb36bdf8ac8d27ae1492dba873500ffa7",
+  "compound_leads": [],
+  "inspect": {
+    "session_id": "ses_d4e47fc60ffeQzQNhuKhtD4ING",
+    "work": "/var/lib/gsdb/inspect/ses_d4e47fc60ffeQzQNhuKhtD4ING",
+    "deadline_s": 300.0,
+    "level": "L3",
+    "instance": "10.0.0.9",
+    "db": "coredb",
+    "window": {
+      "begin": "",
+      "end": ""
+    },
+    "alert_verdict": "n/a",
+    "onset": "库内约从 2026-12-26 07:54:00 开始，平台监控约从 2026-12-26 07:02:00 开始，突增，库内和平台的起点对不上:库内 2026-12-26 07:54:00(平均活跃会话由约 23.1个 升到 48.83个(突增,峰值为基线 2.15 倍)，时段末（09:54）41.67个),平台 2026-12-26 07:02:00(节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys069_iops由约 877.61次/秒 升到 10471.45次/秒(突增,峰值为基线 12.02 倍)，时段末（09:55）1046.08次/秒);先出现变化的那一侧更可能是起因,两个时刻都写上",
+    "sparse": false,
+    "claims": [
+      {
+        "slot": "phenomenon",
+        "summary": "核对 coredb 里 trade.t_order 的全部索引合计占用是否超过 8,000,000,000 字节。超过时",
+        "source": "trigger"
+      }
+    ],
+    "topics": [
+      "conn",
+      "cpu",
+      "io",
+      "lock",
+      "memory",
+      "replication",
+      "slow",
+      "stats"
+    ]
+  },
+  "wl_found": [
+    {
+      "id": "113",
+      "name": "proctune.tables",
+      "verdict": "use_skill",
+      "owner_skill": "gaussdb-proctune",
+      "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+      "need": "核对业务库 trade.t_order 全部索引合计占用字节数 index_bytes"
+    },
+    {
+      "id": "120",
+      "name": "sqltune.tables",
+      "verdict": "use_skill",
+      "owner_skill": "gaussdb-sqltune",
+      "how": "用 gaussdb-sqltune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+      "need": "核对业务库 trade.t_order 全部索引合计占用字节数 index_bytes"
+    },
+    {
+      "id": "9371",
+      "name": "ext.pg_class_4fde01",
+      "verdict": "partial",
+      "owner_skill": "",
+      "how": "覆盖不全（缺 过滤列 relkind（条目里既不是参数也不在输出里））；没有更合适的候选时改走申请（propose）",
+      "need": "核对业务库 trade.t_order 全部索引合计占用字节数 index_bytes"
+    },
+    {
+      "id": "102",
+      "name": "lockwait.pairs",
+      "verdict": "use_skill",
+      "owner_skill": "gaussdb-lockwait",
+      "how": "先用 gaussdb-lockwait；技能输出里确实没有所需列时可直接执行（run --id 102）",
+      "need": "核对业务库 trade.t_order 全部索引合计占用字节数 index_bytes"
+    },
+    {
+      "id": "104",
+      "name": "health.partitions",
+      "verdict": "use_skill",
+      "owner_skill": "gaussdb-health",
+      "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 104）",
+      "need": "核对业务库 trade.t_order 全部索引合计占用字节数 index_bytes"
+    }
+  ]
+}

@@ -66,7 +66,7 @@ def _close_out(monkeypatch, accepted):
 def test_the_close_out_order_matches_the_note(monkeypatch, capsys):
     accepted = types.SimpleNamespace(ledger=None)
     assert _close_out(monkeypatch, accepted) == [("writing", accepted)]
-    assert "已按潜在根因（最多 3 个）收口" in capsys.readouterr().err
+    assert "已按可能性整理成潜在根因（最多 3 个）" in capsys.readouterr().err
     assert _close_out(monkeypatch, None) == [("degrade", "已用完修正机会")]
 
 

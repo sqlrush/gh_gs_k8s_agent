@@ -1,0 +1,373 @@
+{
+ "instance_key": "10.0.0.9__coredb",
+ "items": [
+  {
+   "id": "E9",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139758312109824 idle in transaction",
+   "value": "11297s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139758312109824 的 pid 139758312109824 idle in transaction = 11297s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139758312109824（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139758312109824"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E10",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139746961831680 idle in transaction",
+   "value": "11147s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139746961831680 的 pid 139746961831680 idle in transaction = 11147s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139746961831680（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139746961831680"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E11",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139675033175808 idle in transaction",
+   "value": "10997s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139675033175808 的 pid 139675033175808 idle in transaction = 10997s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139675033175808（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139675033175808"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E12",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139678184429312 idle in transaction",
+   "value": "10847s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139678184429312 的 pid 139678184429312 idle in transaction = 10847s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139678184429312（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139678184429312"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E13",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139732759815936 idle in transaction",
+   "value": "10697s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139732759815936 的 pid 139732759815936 idle in transaction = 10697s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139732759815936（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139732759815936"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E14",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139819358050048 idle in transaction",
+   "value": "10547s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139819358050048 的 pid 139819358050048 idle in transaction = 10547s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139819358050048（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139819358050048"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E15",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139671600408320 idle in transaction",
+   "value": "10397s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139671600408320 的 pid 139671600408320 idle in transaction = 10397s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139671600408320（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139671600408320"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E16",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139799838533376 idle in transaction",
+   "value": "10247s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139799838533376 的 pid 139799838533376 idle in transaction = 10247s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139799838533376（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139799838533376"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E17",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139639894497024 idle in transaction",
+   "value": "10097s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139639894497024 的 pid 139639894497024 idle in transaction = 10097s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139639894497024（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139639894497024"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E18",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "pid 139743930767104 idle in transaction",
+   "value": "9947s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions：139743930767104 的 pid 139743930767104 idle in transaction = 9947s（发现 XACT_IDLE，阈值 >30m0s；pg_stat_activity pid=139743930767104（用户 ord_user），从进入空闲状态计时。具体冲突行与历史阻塞链须另有采样）",
+   "objects": [
+    "139743930767104"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E19",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "活跃会话数",
+   "value": "43",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Connections：实例 的 活跃会话数 = 43（发现 ACTIVE_HIGH，阈值 >20；pg_stat_activity state=active）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E20",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Overview",
+   "metric": "概况",
+   "value": "命中率 99.3%、连接 500/1000、未在恢复、最老事务 11297s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Overview 概况：命中率 99.3%、连接 500/1000、未在恢复、最老事务 11297s",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E21",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "概况",
+   "value": "XACT_IDLE pid 139758312109824 11297s",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions 概况：XACT_IDLE pid 139758312109824 11297s",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E22",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Long & Idle Transactions",
+   "metric": "明细截断",
+   "value": "事务中空闲会话：明细只列前 10 条（共 91 条）；全量分布见「Idle-in-Transaction by Statement」",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Long & Idle Transactions 明细截断：事务中空闲会话：明细只列前 10 条（共 91 条）；全量分布见「Idle-in-Transaction by Statement」",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": false,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E23",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "概况",
+   "value": "事务中空闲会话共 91 个，按语句归并 2 类：`UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…` 这类会话有 79 个（最早一条事务 40 分钟前开始，最长空闲 2419 秒，近 10 分钟还新开 19 个）；`SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $… FOR UPDATE` 这类会话有 12 个（最早一条事务 3.1 小时前开始，最长空闲 11299 秒，最近一条也是 2.7 小时前开始，近 10 分钟没有新开）（新开个数按这一次取数里各会话的事务开始时刻数，只说明取数那一刻之前 10 分钟里开了几个，不是两次计数之差）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Idle-in-Transaction by Statement 概况：事务中空闲会话共 91 个，按语句归并 2 类：`UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…` 这类会话有 79 个（最早一条事务 40 分钟前开始，最长空闲 2419 秒，近 10 分钟还新开 19 个）；`SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $… FOR UPDATE` 这类会话有 12 个（最早一条事务 3.1 小时前开始，最长空闲 11299 秒，最近一条也是 2.7 小时前开始，近 10 分钟没有新开）（新开个数按这一次取数里各会话的事务开始时刻数，只说明取数那一刻之前 10 分钟里开了几个，不是两次计数之差）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E24",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "会话数",
+   "value": "79",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 会话数 = 79（最长空闲(s)=2419，近10分钟新开=19，最早一条事务开始于=40 分钟前，最近一条事务开始于=18 秒前，用户=ord_user）",
+   "objects": [
+    "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E25",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "最长空闲(s)",
+   "value": "2419",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 最长空闲(s) = 2419（会话数=79，近10分钟新开=19，最早一条事务开始于=40 分钟前，最近一条事务开始于=18 秒前，用户=ord_user）",
+   "objects": [
+    "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E26",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "近10分钟新开",
+   "value": "19",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Idle-in-Transaction by Statement：UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o… 的 近10分钟新开 = 19（会话数=79，最长空闲(s)=2419，最早一条事务开始于=40 分钟前，最近一条事务开始于=18 秒前，用户=ord_user）",
+   "objects": [
+    "UPDATE trade.t_order SET status = $1, refund_flag = $2, upd_time = now() WHERE o…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E27",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "会话数",
+   "value": "12",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 会话数 = 12（最长空闲(s)=11299，近10分钟新开=0，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+   "objects": [
+    "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E28",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "最长空闲(s)",
+   "value": "11299",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 最长空闲(s) = 11299（会话数=12，近10分钟新开=0，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+   "objects": [
+    "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E29",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Idle-in-Transaction by Statement",
+   "metric": "近10分钟新开",
+   "value": "0",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Idle-in-Transaction by Statement：SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT… 的 近10分钟新开 = 0（会话数=12，最长空闲(s)=11299，最早一条事务开始于=3.1 小时前，最近一条事务开始于=2.7 小时前，用户=ord_user）",
+   "objects": [
+    "SELECT order_id, status, amount FROM trade.t_order WHERE order_id = $1 FOR UPDAT…"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E30",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections",
+   "metric": "概况",
+   "value": "共 500：active 43、idle 366、IIT 91；连接最多的应用：order-svc 171 条（空闲 76，最晚一条 17 秒前建立）、trade-svc 160 条（空闲 145，最晚一条 3.7 天前建立）、query-svc 120 条（空闲 108，最晚一条 3.8 天前建立）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Connections 概况：共 500：active 43、idle 366、IIT 91；连接最多的应用：order-svc 171 条（空闲 76，最晚一条 17 秒前建立）、trade-svc 160 条（空闲 145，最晚一条 3.7 天前建立）、query-svc 120 条（空闲 108，最晚一条 3.8 天前建立）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  },
+  {
+   "id": "E31",
+   "source": "record:gaussdb-health",
+   "kind": "measured",
+   "category": "Connections by App",
+   "metric": "概况",
+   "value": "全部客户端连接 491 条（按应用名合计，不分客户端地址，不含内核后台线程）：order-svc 共 171 条（活跃 4、空闲 76、事务中空闲 91；来自 10 个客户端地址；最早一条已连 9.2 天、最晚一条 17 秒前建立）；trade-svc 共 160 条（活跃 15、空闲 145；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立）；query-svc 共 120 条（活跃 12、空闲 108；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+   "baseline": null,
+   "contribution_pct": null,
+   "summary": "此刻（检查于 2026-12-26 16:16:33），Connections by App 概况：全部客户端连接 491 条（按应用名合计，不分客户端地址，不含内核后台线程）：order-svc 共 171 条（活跃 4、空闲 76、事务中空闲 91；来自 10 个客户端地址；最早一条已连 9.2 天、最晚一条 17 秒前建立）；trade-svc 共 160 条（活跃 15、空闲 145；来自 10 个客户端地址；最早一条已连 9.3 天、最晚一条 3.7 天前建立）；query-svc 共 120 条（活跃 12、空闲 108；来自 8 个客户端地址；最早一条已连 9.2 天、最晚一条 3.8 天前建立）",
+   "objects": [
+    "实例"
+   ],
+   "confirmed": true,
+   "ts": "2026-12-26 16:16:33"
+  }
+ ]
+}

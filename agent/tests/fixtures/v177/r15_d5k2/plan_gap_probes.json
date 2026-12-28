@@ -1,0 +1,125 @@
+{
+ "_source": "eval/harbor/jobs/h-v177-quality14-legacy/<试次>/verifier/ledger 台账里的 wl_found 原样、执行过的白名单条目的取数概况那一条(只留 id、source、category、summary、metric、value、kind、confirmed),与 agent/trajectory.json 最后一次 render 交的判断里潜在根因的 missing 原文。现场兜底的下一步写「可用 gaussdb-health 补查」,体检取不到执行计划和索引定义",
+ "dZkFMW3": {
+  "trial": "H-WLC-06-loop__dZkFMW3",
+  "instance_key": "10.0.0.9__postgres",
+  "items": [
+   {
+    "id": "E6",
+    "source": "record:gaussdb-whitelist run",
+    "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+    "summary": "此刻（检查于 2026-12-25 16:33:46），白名单条目 #8021 ext.pg_constraint_54bb20：来源 本行白名单条目；参数 dbName=postgres，limit=200；原始 14 行；结果 14 行；执行库 business；说明：这个会话没有核实过切库，业务库条目按 postgres 执行",
+    "metric": "取数概况",
+    "value": 14,
+    "kind": "measured",
+    "confirmed": true
+   }
+  ],
+  "wl_found": [
+   {
+    "id": "8021",
+    "name": "ext.pg_constraint_54bb20",
+    "verdict": "direct",
+    "owner_skill": "",
+    "how": "填参数后直接执行：run --id 8021 --param limit=<Integer>",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "140",
+    "name": "diag.table_impact",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-health",
+    "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 140）",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "153",
+    "name": "env.top_tables",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-health",
+    "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 153）",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "6",
+    "name": "health.invalid_index",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-health",
+    "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 6）",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "110",
+    "name": "proctune.indexes",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-proctune",
+    "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   }
+  ],
+  "missing": [
+   "尚缺子表所属模式与精确表名核实、t_invoice/t_payment 等子表的全量索引清单与有效性（indisvalid）、各子表行数规模以及删除语句的实际执行计划/耗时。"
+  ]
+ },
+ "sGArYA3": {
+  "trial": "H-WLC-06-loop__sGArYA3",
+  "instance_key": "10.0.0.9__postgres",
+  "items": [
+   {
+    "id": "E6",
+    "source": "record:gaussdb-whitelist run",
+    "category": "白名单条目 #8021 ext.pg_constraint_54bb20",
+    "summary": "此刻（检查于 2026-12-25 16:17:30），白名单条目 #8021 ext.pg_constraint_54bb20：来源 本行白名单条目；参数 dbName=postgres，limit=200；原始 14 行；结果 14 行；执行库 business；说明：这个会话没有核实过切库，业务库条目按 postgres 执行",
+    "metric": "取数概况",
+    "value": 14,
+    "kind": "measured",
+    "confirmed": true
+   }
+  ],
+  "wl_found": [
+   {
+    "id": "8021",
+    "name": "ext.pg_constraint_54bb20",
+    "verdict": "direct",
+    "owner_skill": "",
+    "how": "填参数后直接执行：run --id 8021 --param limit=<Integer>",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "140",
+    "name": "diag.table_impact",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-health",
+    "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 140）",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "153",
+    "name": "env.top_tables",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-health",
+    "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 153）",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "6",
+    "name": "health.invalid_index",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-health",
+    "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 6）",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   },
+   {
+    "id": "110",
+    "name": "proctune.indexes",
+    "verdict": "use_skill",
+    "owner_skill": "gaussdb-proctune",
+    "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+    "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer"
+   }
+  ],
+  "missing": [
+   "尚缺各子表的准确模式、数据量、已有索引的有效性/可用性，以及删除 acct.t_customer 时的实际执行计划或耗时拆分；当前前台活跃与等锁会话均为 0（E1），统计重置仅约 0.01 小时（E5）。"
+  ]
+ }
+}

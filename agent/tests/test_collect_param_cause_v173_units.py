@@ -93,7 +93,8 @@ def test_gap_line_keeps_only_what_the_user_can_read():
 
 def test_public_text_drops_internal_clauses_and_keeps_the_lead():
     cross = "%s（E6 的对象是 实例）：%s" % (grounding.CROSS_OBJECT, grounding.CROSS_CONDITION)
-    assert public_gaps.public(cross) == "%s（E6 的对象是 实例）" % grounding.CROSS_OBJECT
+    # v1.7.8:跨对象的引子换成读者能懂的缺口,不再照留「E6 的对象是」(test_inspect_source_wording_v178_units.py)
+    assert public_gaps.public(cross) == "%s（现有读数记的是实例）" % public_gaps.CROSS_GAP
     untimed = ("参数变更作根因的证据不全：变更记录 E1 没有变更时刻（重新 record gaussdb-changes --begin-snap <前一次快照>；"
                "或引用平台参数修改历史）；primary_object 写受害对象（语句号 / 表），变更记录编号放进 evidence_ids")
     assert public_gaps.public(untimed) == "参数变更作根因的证据不全：变更记录 E1 没有变更时刻"

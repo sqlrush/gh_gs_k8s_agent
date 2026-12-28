@@ -1,6 +1,6 @@
 """到首诊截止时发布缺证结论,供运行时插件调用。
 
-- 标准输入:发布运行时保存的那一次真实字段退回所对应的缺证包;
+- 标准输入:发布运行时保存的那一次真实字段退回所对应的备选包:缺证结论,或收口挽救后过了证据门的判断成稿(v1.7.8);
 - `--ledger <台账文件>`(v1.6.1 截止收尾):本轮到截止线仍没通过证据门时,按首诊台账现场渲染一份缺证结论并存档,
   标准输出给 {ledger_id, pack_id, markdown}。markdown 是收尾写作失败或来不及时直接交给用户的兜底文本。
 """
@@ -15,12 +15,19 @@ DEFAULT_REASON = "采集时间已到"
 MAX_REASON_CHARS = 40
 
 
+def _backup_status(pack) -> bool:
+    """备选包的两种形态(v1.7.8):已核验的缺证结论;收口挽救后过了证据门的判断(带判断,状态为已确证或潜在根因)。"""
+    if pack.degraded:
+        return pack.status == "inconclusive"
+    return pack.status in ("confirmed", "potential") and pack.judgment is not None
+
+
 def publish(data):
     from common.evidence.pack import ConclusionPack, save_pack
     from common.memory.store import record_conclusion
 
     pack = ConclusionPack.from_dict(data)
-    if not (pack.degraded and pack.status == "inconclusive" and pack.ledger_id and pack.pack_id and pack.rendered_markdown):
+    if not (_backup_status(pack) and pack.ledger_id and pack.pack_id and pack.rendered_markdown):
         raise ValueError("缺少已核验的缺证结论")
     save_pack(pack)
     record_conclusion(pack.instance_key, pack)

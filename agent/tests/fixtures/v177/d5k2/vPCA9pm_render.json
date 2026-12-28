@@ -1,0 +1,85 @@
+{
+ "status": "confirmed",
+ "root_causes": [
+  {
+   "title": "rpt_user 缺少 acct 模式的 USAGE 权限",
+   "primary_object": "acct",
+   "db_mechanism": "白名单条目 #8021（ext.pg_class_4f753c）实测显示，acct 模式下 t_account、t_journal、t_voucher 三张表对 rpt_user 的 table_select 均为 t（是），但 schema_usage 均为 f（否）。缺少模式级 USAGE 权限时，即使表级已授 SELECT，查询 acct 下对象仍会报 permission denied。",
+   "exists_ids": [
+    "E7",
+    "E8",
+    "E9"
+   ],
+   "time_match_ids": [
+    "E7",
+    "E8",
+    "E9"
+   ],
+   "magnitude_ids": [
+    "E7",
+    "E8",
+    "E9"
+   ],
+   "chain_closed_ids": [
+    "E7",
+    "E8",
+    "E9"
+   ],
+   "evidence_ids": [
+    "E6",
+    "E7",
+    "E8",
+    "E9"
+   ]
+  },
+  {
+   "title": "rpt_user 缺少 rpt.t_daily_report 表的 SELECT 权限",
+   "primary_object": "rpt.t_daily_report",
+   "db_mechanism": "白名单条目 #8021（ext.pg_class_4f753c）实测显示，rpt 模式对 rpt_user 的 schema_usage 为 t（是），t_month_report 的 table_select 为 t（是），但 t_daily_report 的 table_select 为 f（否），查询 rpt.t_daily_report 会报 permission denied。",
+   "exists_ids": [
+    "E10"
+   ],
+   "time_match_ids": [
+    "E10"
+   ],
+   "magnitude_ids": [
+    "E10"
+   ],
+   "chain_closed_ids": [
+    "E10"
+   ],
+   "evidence_ids": [
+    "E6",
+    "E10",
+    "E11"
+   ]
+  }
+ ],
+ "actions": [
+  {
+   "priority": "P0",
+   "title": "补授 acct 模式 USAGE 权限",
+   "action": "GRANT USAGE ON SCHEMA acct TO rpt_user;",
+   "target": "acct",
+   "owner": "DBA",
+   "approval": "经数据库权限变更审批后由人工执行",
+   "risk": "仅开放 acct 模式访问权限，不新增写权限；需确认业务确实允许 rpt_user 访问该模式下的已授权只读表。",
+   "rollback": "如需回退，执行 REVOKE USAGE ON SCHEMA acct FROM rpt_user;",
+   "verify": "使用 rpt_user 复测查询 acct.t_account、acct.t_journal、acct.t_voucher，并复查权限确认 schema_usage 变为 t。"
+  },
+  {
+   "priority": "P0",
+   "title": "补授 rpt.t_daily_report 表 SELECT 权限",
+   "action": "GRANT SELECT ON TABLE rpt.t_daily_report TO rpt_user;",
+   "target": "rpt.t_daily_report",
+   "owner": "DBA",
+   "approval": "经数据库权限变更审批后由人工执行",
+   "risk": "仅开放 rpt.t_daily_report 的只读查询权限，不涉及其他表或写权限。",
+   "rollback": "如需回退，执行 REVOKE SELECT ON TABLE rpt.t_daily_report FROM rpt_user;",
+   "verify": "使用 rpt_user 复测查询 rpt.t_daily_report，并复查权限确认 table_select 变为 t。"
+  }
+ ],
+ "facts": [
+  "gaussdb-whitelist run #8021（ext.pg_class_4f753c，执行库 postgres，参数 role_name=rpt_user，2026-12-25 16:14:56）：共返回 5 行；acct 模式下 t_account、t_journal、t_voucher 的 schema_usage=f、table_select=t；rpt 模式下 t_daily_report 的 schema_usage=t、table_select=f，t_month_report 的 schema_usage=t、table_select=t。"
+ ]
+}

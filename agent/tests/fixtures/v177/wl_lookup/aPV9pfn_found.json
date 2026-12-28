@@ -1,0 +1,86 @@
+{
+ "need": "父表外键约束和子表索引前导列 pg_constraint pg_index acct.t_customer",
+ "candidates": [
+  {
+   "id": "140",
+   "name": "diag.table_impact",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 140）",
+   "summary": {
+    "params": [
+     {
+      "name": "names",
+      "type": "String",
+      "required": true,
+      "description": "逗号分隔的表名清单,例如 orders,customers"
+     }
+    ]
+   }
+  },
+  {
+   "id": "153",
+   "name": "env.top_tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 153）",
+   "summary": {
+    "params": [
+     {
+      "name": "limit",
+      "type": "Integer",
+      "required": true,
+      "description": "返回表条数上限"
+     }
+    ]
+   }
+  },
+  {
+   "id": "6",
+   "name": "health.invalid_index",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-health",
+   "how": "先用 gaussdb-health；技能输出里确实没有所需列时可直接执行（run --id 6）",
+   "summary": {
+    "params": []
+   }
+  },
+  {
+   "id": "110",
+   "name": "proctune.indexes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "summary": {
+    "params": [
+     {
+      "name": "names",
+      "type": "String",
+      "required": true,
+      "description": "带引号的表名字面量列表，如 'orders','items'。取值必须来自调用方已校验的标识符，不可直接取用户输入"
+     }
+    ]
+   }
+  },
+  {
+   "id": "114",
+   "name": "sqlreview.indexes",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-sqlreview",
+   "how": "先用 gaussdb-sqlreview；技能输出里确实没有所需列时可直接执行（run --id 114）",
+   "summary": {
+    "params": [
+     {
+      "name": "schema",
+      "type": "String",
+      "required": true,
+      "description": "模式名"
+     }
+    ]
+   }
+  }
+ ],
+ "next": "首选是我方技能在用、且覆盖所需数据的条目：先用 gaussdb-health；技能输出里确实没有所需列再直接执行它",
+ "propose_template": "",
+ "action": "先核对本次目标是否为被引用的父表。表大小和索引数量不能说明外键列的顺序。缺少联合读数且获准时，使用本次会话和台账执行一次 propose --json-stdin，输入以下通过本地结构检查的申请。尚未取数，不能断言缺索引。\n{\"sql\": \"SELECT f.conname, ns.nspname AS child_schema, ch.relname AS child_table, col.attname AS fk_column, f.conkey, EXISTS (SELECT 1 FROM pg_index ix WHERE ix.indrelid = ch.oid AND ix.indkey[0] = col.attnum AND ix.indisvalid AND ix.indpred IS NULL) AS has_leading_index FROM pg_class parent JOIN pg_namespace owner_ns ON owner_ns.oid = parent.relnamespace JOIN pg_constraint f ON f.confrelid = parent.oid JOIN pg_class ch ON f.conrelid = ch.oid JOIN pg_namespace ns ON ns.oid = ch.relnamespace JOIN pg_attribute col ON col.attrelid = ch.oid AND col.attnum = f.conkey[1] WHERE owner_ns.nspname = '{{schema_name}}' AND parent.relname = '{{table_name}}' AND f.contype = 'f' ORDER BY ns.nspname, ch.relname, f.conname LIMIT 200\", \"exec_db\": \"business\", \"purpose\": \"核对引用 acct.t_customer 的外键及子表索引首列\", \"gap\": \"现有结果不能逐项核对外键列和子表的前导索引。\", \"decides\": \"child_schema、child_table、conname 标识约束。conkey 是列号列表，fk_column 是首列，has_leading_index 表示存在以它开头的有效非部分索引。复合键另核列序和可用性，满 200 行不推断其余对象。\", \"impact\": \"若无前导索引，批量删除父行可能反复扫描子表，即使不等锁也会慢。先核对执行计划与调用次数。\", \"params\": [\"schema_name:String:模式名:acct\", \"table_name:String:表名:t_customer\"]}"
+}

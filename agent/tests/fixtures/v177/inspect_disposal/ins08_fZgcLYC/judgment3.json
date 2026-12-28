@@ -1,0 +1,77 @@
+{
+ "status": "issues_found",
+ "health_issues": [
+  {
+   "severity": "P1",
+   "title": "归档落后量 173.8G，归档目标空间不足导致连续两天自动备份失败",
+   "impact": "dn_6001 归档位置停在 450/C0000000，当前日志位置 47C/3140E948，落后 173.8G（E21）；平台巡检显示归档失败 3121 次（最后成功 2026-12-25 00:58:26，原因：归档目标空间不足，E19）；2026-12-25 与 2026-12-26 两次自动备份失败（归档日志不连续，E9），major 告警“备份失败”仍激活（E15），可恢复时间段停在 2026-12-25 00:58:26，距取数时刻约 27.0 小时（E10）",
+   "action": "由运维与存储团队检查归档目标端空间与归档命令报错日志，按保留策略清理无依赖旧归档或扩容目标端；归档追平前不要手工清理 xlog 目录；归档追平后人工触发全量备份并复验可恢复时间段推进与告警恢复[需人工执行]",
+   "evidence_ids": [
+    "E21",
+    "E9",
+    "E10",
+    "E15",
+    "E19"
+   ],
+   "exemption_code": "ARCHIVE_LAG"
+  },
+  {
+   "severity": "P2",
+   "title": "表空间 pg_default 与库 coredb 占用较大（1498.1G / 1498.0G）",
+   "impact": "pg_default 表空间占用 1498.1G（E22），coredb 库占用 1498.0G（E23）；库内未采集到文件系统剩余空间，管控平台显示实例存储已用 1734.4 GB / 4096.0 GB（使用率 42.34%，E17）",
+   "action": "由运维按周核查实例存储使用率（当前 42.34%）与 coredb 库（1498.0G）空间变化，与业务确认大表历史数据归档与清理周期；当前总使用率低于警戒线，暂无需紧急扩容[需人工执行]",
+   "evidence_ids": [
+    "E22",
+    "E23",
+    "E17"
+   ],
+   "exemption_code": "STORAGE_LARGE"
+  },
+  {
+   "severity": "P2",
+   "title": "LWLOCK_EVENT 等待占比偏高（12.3%）",
+   "impact": "近几个快照窗口有 5 个越过 10.0% 阈值，当前窗口 LWLOCK_EVENT 耗时占 DB_TIME 12.3%（E24）",
+   "action": "复查实例近 5 个快照窗口 LWLOCK_EVENT（当前占 DB_TIME 12.3%）的具体子事件与并发热点对象，确认是否需对热点 SQL 做并发控制或索引优化[需人工执行]",
+   "evidence_ids": [
+    "E24"
+   ],
+   "exemption_code": "WAIT_LWLOCK_HEAVY"
+  },
+  {
+   "severity": "P2",
+   "title": "存在慢 SQL（Top1 avg 2523850ms ×10）",
+   "impact": "Top1 慢 SQL 平均耗时 2523850ms、执行 10 次，超过 500ms 阈值（E25）",
+   "action": "复查实例 Top1 慢 SQL（avg 2523850ms ×10）的 sql_id、执行计划与索引使用情况，并使用 gaussdb-sqltune 深调[需人工执行]",
+   "evidence_ids": [
+    "E25"
+   ],
+   "exemption_code": "SLOWSQL_TOP"
+  },
+  {
+   "severity": "P2",
+   "title": "读盘类等待（数据文件读）占 DB_TIME 5.4%",
+   "impact": "读盘类等待合计 1188.8 秒，占 DB_TIME 5.4%，在本窗口等待事件里排第 3（E26）",
+   "action": "复查实例本窗口排第 3 的读盘类等待（数据文件读合计 1188.8 秒，占 DB_TIME 5.4%）对应的冷数据扫描 SQL 与缓存命中率变化[需人工执行]",
+   "evidence_ids": [
+    "E26"
+   ],
+   "exemption_code": "WAIT_DATAFILE_READ"
+  }
+ ],
+ "data_interpretation": "锁与 CPU：本次前台采样活跃会话 2 个、等锁会话 0 个（E1），另一次采样活跃会话 2 个中 acquire lock 1 个、在 CPU 上 1 个（E6）；E24 的 LWLOCK_EVENT 占 DB_TIME 12.3% 属内核轻量锁等待偏高而非行锁/表锁阻塞，同时未见 CPU 打满，二者均不是本次 P1 归档落后与备份失败的原因。",
+ "kb_adoption": {
+  "precedent_matched": false,
+  "precedent_id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+  "not_adopted_reason": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程：先例是会话打满之前没有锁等待和慢 SQL 积压，先出现成批新建连接（1–2 分钟内数千次 login_success）；本次实测客户端连接仅 400/1000（使用率 40.0%，E7；体检连接 409/1000，E27、E30），且主要应用连接最晚一条建于 3.7 天前（E7、E30、E31），不存在集中新建连接或会话打满；本次核心问题是归档目标空间不足导致归档落后 173.8G（E21）与连续两天自动备份失败（E9、E19），场景不符。",
+  "rejected_precedent_evidence_ids": [
+   "E7",
+   "E27",
+   "E30",
+   "E31",
+   "E21",
+   "E9",
+   "E19"
+  ],
+  "adopted_rule_ids": []
+ }
+}

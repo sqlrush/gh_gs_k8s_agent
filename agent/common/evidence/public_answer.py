@@ -7,6 +7,7 @@ from ..triage.knowledge import knowledge_guidance, manual_fallbacks, manual_para
 from ..triage.history import SOURCE as HISTORICAL_LOCK
 from ..triage import lock_hot
 from . import defect_writing
+from .degraded import object_label
 from .grounding import entries
 from .lock_scope import session_lock_total
 from .wl_proposals import answer_blocks as wl_answer_blocks, blocked_sentence as wl_blocked_sentence
@@ -67,7 +68,76 @@ def _queue_finding(row):
     return _sentence(reading) + _sentence(age) + _QUEUE_READING
 
 
-def _root_paragraph(root, ledger):
+# 后备正文的根因段(v1.7.8):写作服务没出正文时,已确证根因只剩标题和锁链读数,机理和过程名、调用方、账号全丢了。
+# 现在补上已校验的数据库侧机理和根因引用的实测读数;每条读数按分句截短(不在句中、括号里截断),一个根因有总长上限。
+MECHANISM_CHARS = 300
+READING_CHARS = 200
+READINGS_CHARS = 480
+MAX_READINGS = 4
+_SKIP_READINGS = ("env.profile", HISTORICAL_LOCK)      # 环境在开头已写;历史锁链已作结论句
+_OPEN, _CLOSE, _ENDS = "（(「“《[", "）)」”》]", "，；。"
+
+
+def _clauses(text):
+    """按括号外的「，；。」切分句,分句带着自己的标点。"""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch in _OPEN:
+            depth += 1
+        elif ch in _CLOSE:
+            depth = max(0, depth - 1)
+        elif ch in _ENDS and depth == 0:
+            out.append(text[start:i + 1])
+            start = i + 1
+    return out + ([text[start:]] if start < len(text) else [])
+
+
+def _clip(text, limit):
+    """截到 limit 字以内,只在括号外的分句边界截;第一个分句就超长时整句保留(不在句中截断)。"""
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text.rstrip("，；;。")
+    pieces = _clauses(text)
+    kept = pieces[0]
+    for piece in pieces[1:]:
+        if len(kept) + len(piece) > limit:
+            break
+        kept += piece
+    return kept.rstrip("，；;。")
+
+
+def _reading(item, written):
+    """一条实测读数:摘要截短后,读数对象里的名字(应用、账号、过程)没写到的补在括号里;会话号不补。"""
+    reading = _clip(item.summary, READING_CHARS)
+    if not reading or reading in written:
+        return ""
+    names = [object_label(o) for o in item.objects if o and not _SESSION_OBJ.fullmatch(str(o))]
+    missing = [n for n in dict.fromkeys(names) if n and n not in reading and n not in written]
+    return reading + ("（涉及 " + "、".join(missing) + "）" if missing else "")
+
+
+def _confirmed_details(root, ledger, written):
+    """已确证根因的机理句与实测读数句;已写过的不重复。"""
+    mechanism = _clip(root.db_mechanism, MECHANISM_CHARS)
+    text = _sentence(mechanism) if mechanism and mechanism not in written else ""
+    rows, used = [], 0
+    for item in entries(root.evidence_ids, ledger):
+        if item.source in _SKIP_READINGS or (item.source == "triage.lock_chain" and item.metric == "root_waiters"):
+            continue
+        reading = _reading(item, written + text)
+        if not reading or reading in rows or reading in written + text:
+            continue
+        if rows and used + len(reading) > READINGS_CHARS:
+            break
+        rows.append(reading)
+        used += len(reading)
+        if len(rows) >= MAX_READINGS:
+            break
+    return text + (_sentence("本次实测：" + "；".join(rows)) if rows else "")
+
+
+def _root_paragraph(root, ledger, confirmed=False):
+    """confirmed:已确证根因(v1.7.8),结论之后补机理与实测读数;潜在根因不补。"""
     subject = "（%s）" % root.primary_object if root.primary_object and root.title else ""
     rows = entries(root.evidence_ids + root.confirm_check.all_ids(), ledger)
     finding = _sentence(root_label(root, ledger.by_id()) + subject)
@@ -93,7 +163,8 @@ def _root_paragraph(root, ledger):
                 finding += "本次没采到等待方语句的文本。"
             break
     plan = _requested_plan_observation(ledger.query_text, rows)
-    return finding + _sentence(plan)
+    written = finding + _sentence(plan)
+    return written + _confirmed_details(root, ledger, written) if confirmed else written
 
 
 def _action_paragraph(action, ledger, catalog):
@@ -133,14 +204,43 @@ def _action_paragraph(action, ledger, catalog):
     return (f"**{heading}**\n\n" if heading else "") + text
 
 
+# 没采用的先例(v1.7.8):原来每条都整段写「两次都出现了…旧案记录的是…本次实测是…因此不能沿用旧案的根因判断」,
+# 三条先例就把同一段实测和结论句重复三遍。现在每条旧案只留一句区分(它记录的那一项),本次实测各写一次,结论句只说一次;
+# 整段有总长上限,超出的只交代还有几条。没采用的先例不上色,只注明出处(cite.md「拿不准的不上色」)。
+CASE_CHARS = 100
+KNOWLEDGE_CHARS = 600
+NOT_ADOPTED = "因此不能沿用旧案的根因判断。"
+MORE_CASES = "另有 %d 条旧案同样与本次实测不同，不逐条列出。"
+
+
+def _comparison_paragraph(comparisons):
+    seen, cases = set(), []
+    for case in comparisons:                     # 同一先例只写一次
+        if case["case_id"] not in seen:
+            seen.add(case["case_id"])
+            cases.append(case)
+    if not cases:
+        return ""
+    observed = list(dict.fromkeys(_clip(case["observed"], CASE_CHARS) for case in cases))
+    similar = list(dict.fromkeys(case["similarity"] for case in cases if case.get("similarity")))
+    head = (_sentence("两次都出现了" + "、".join(similar)) if len(similar) == 1 else "") + \
+        "".join(_sentence("本次实测是 " + o) for o in observed if o)
+    listed, used = [], len(head) + len(NOT_ADOPTED)
+    for case in cases:
+        previous = "旧案记录的是 " + _clip(case["expected"], CASE_CHARS)
+        line = _sentence(citestyle.format_ref(case["case_id"], previous, colored=False)
+                         or previous + "（" + case["case_id"] + "）")
+        if listed and used + len(line) > KNOWLEDGE_CHARS:
+            break
+        listed.append(line)
+        used += len(line)
+    more = MORE_CASES % (len(cases) - len(listed)) if len(listed) < len(cases) else ""
+    return head + "".join(listed) + more + NOT_ADOPTED
+
+
 def _knowledge_paragraphs(submission):
     guidance = knowledge_guidance(submission.judgment, submission.ledger, submission.catalog)
-    lines = []
-    for case in guidance["comparisons"]:
-        previous = f"旧案记录的是 {case['expected']}"
-        source = citestyle.format_ref(case["case_id"], previous) or previous + "（" + case["case_id"] + "）"
-        lines.append(f"两次都出现了{case['similarity']}。{source}。本次实测是 {case['observed']}，"
-                     "因此不能沿用旧案的根因判断。")
+    lines = [_comparison_paragraph(guidance["comparisons"])] if guidance["comparisons"] else []
     for option in guidance["fallbacks"]:
         backup = (f"只有在{option['condition']}时，才考虑由 {option['executor']} {option['operation']}"
                   f"（{option['target']}）。")
@@ -197,7 +297,7 @@ def render_public_answer(submission):
     ledger, judgment = submission.ledger, submission.judgment
     lines = []
     if judgment.status == "confirmed":
-        lines.extend(_root_paragraph(root, ledger) for root in judgment.confirmed_root_causes())
+        lines.extend(_root_paragraph(root, ledger, confirmed=True) for root in judgment.confirmed_root_causes())
         lines.append(_changes_paragraph(ledger, judgment))
     elif judgment.status == "potential":
         lines.extend(_potential_paragraphs(ledger, judgment))

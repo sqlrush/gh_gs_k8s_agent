@@ -1,0 +1,4 @@
+判断模板（先执行上方调度计划的分支；plan-branch 回包会给出含新证据的模板，用那份提交；时限不够时才用本模板）：
+python3 /opt/agent/config/opencode/skills/gaussdb-diagnose/scripts/diagnose.py render --session jsxase55sv94 --ledger /data/gdaa/evidence/10.0.0.9__coredb/20261225-020610-6a2495ab8215.json --judgment=- <<'JSON'
+{"status":"confirmed","root_causes":[{"candidate_id":"E5","db_mechanism":"长时间执行的语句以磁盘读写等待为主"}],"actions":[{"root_cause_id":"RC1","candidate_id":"A-E5-APP"}],"kb_adoption":{"precedent_matched":null,"precedent_id":"S3-20260322-APP-统计信息变化使批处理从哈希连接跳到嵌套循环","precedent_note":"<写实测同异>","adopted_rule_ids":[]}}
+JSON

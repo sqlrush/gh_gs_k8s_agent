@@ -1,0 +1,40 @@
+{
+ "_source": "eval/harbor/tasks/<题>/environment/preload/ext.sql 里 grmp.script_config 的登记条目原样（script_name、script_content、parameter_config）",
+ "entries": {
+  "global_index": {
+   "task": "H-WLC-02-gold",
+   "id": "8031",
+   "name": "ext.pg_index_063dff",
+   "sql": "SELECT n.nspname, t.relname AS table_name, i.relname AS index_name, x.indisusable, x.indisvalid\nFROM pg_index x\nJOIN pg_class i ON i.oid = x.indexrelid\nJOIN pg_class t ON t.oid = x.indrelid\nJOIN pg_namespace n ON n.oid = t.relnamespace\nWHERE n.nspname = '{{schema_name}}' AND t.relname = '{{table_name}}'\nORDER BY i.relname LIMIT 200;\n",
+   "params": [
+    {
+     "key": "schema_name"
+    },
+    {
+     "key": "table_name"
+    }
+   ]
+  },
+  "fk_index": {
+   "task": "H-WLC-06-gold",
+   "id": "8032",
+   "name": "ext.pg_index_3d9bc6",
+   "sql": "SELECT k.conname, cn.nspname AS child_schema, c.relname AS child_table, a.attname AS fk_column,\n       EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = k.conrelid AND i.indkey[0] = k.conkey[1]) AS has_leading_index\nFROM pg_constraint k\nJOIN pg_class p ON p.oid = k.confrelid\nJOIN pg_namespace pn ON pn.oid = p.relnamespace\nJOIN pg_class c ON c.oid = k.conrelid\nJOIN pg_namespace cn ON cn.oid = c.relnamespace\nJOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]\nWHERE k.contype = 'f' AND pn.nspname = '{{schema_name}}' AND p.relname = '{{table_name}}'\nORDER BY c.relname LIMIT 200;\n",
+   "params": [
+    {
+     "key": "schema_name"
+    },
+    {
+     "key": "table_name"
+    }
+   ]
+  },
+  "sequence": {
+   "task": "H-WLC-01-gold",
+   "id": "8033",
+   "name": "ext.seq_voucher_id_e3dd1b",
+   "sql": "SELECT s.last_value, s.is_called, s.increment_by, m.max_id, m.max_id - s.last_value AS gap\nFROM acct.seq_voucher_id s\nCROSS JOIN (SELECT max(voucher_id) AS max_id FROM acct.t_voucher) m\nLIMIT 1;\n",
+   "params": []
+  }
+ }
+}

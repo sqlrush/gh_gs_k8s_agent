@@ -62,9 +62,9 @@ def test_longest_material_with_one_defect_stays_within_budget(tmp_path, monkeypa
     receipt = json.loads(receipt_line[len("GSDB_RENDER_WRITING "):])
     assert _size(receipt_line) <= budget
     body = "\n".join(line for line in rendered.split("\n") if line != receipt_line)
-    assert W._sections_verified(body, receipt["sections"])
+    sections = W._receipt_sections(body, receipt)
     assert "修复版本需向厂商核实，升级需厂商评估、走变更审批" in receipt["fallback"]
-    assert "这条阻塞链共 %d 个等待方" % (n + 1) in receipt["sections"][1]
+    assert "这条阻塞链共 %d 个等待方" % (n + 1) in sections[1]
 
 
 def test_defect_hit_without_attribution_adds_no_defect_wording(tmp_path, monkeypatch, capsys):

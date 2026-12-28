@@ -1,0 +1,93 @@
+{
+ "need": "主键序列与表最大键值 last_value is_called increment_by max_id acct.seq_voucher_id",
+ "candidates": [
+  {
+   "id": "8012",
+   "name": "adhoc.statio_tables",
+   "verdict": "superset",
+   "owner_skill": null,
+   "how": "run --id 8012 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "summary": {
+    "params": [
+     {
+      "name": "limit",
+      "type": "Integer",
+      "required": true,
+      "description": "返回行数上限(1–1000)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "8014",
+   "name": "adhoc.table_sizes",
+   "verdict": "superset",
+   "owner_skill": null,
+   "how": "run --id 8014 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "summary": {
+    "params": [
+     {
+      "name": "limit",
+      "type": "Integer",
+      "required": true,
+      "description": "返回行数上限(1–1000)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "8018",
+   "name": "adhoc.user_tables",
+   "verdict": "superset",
+   "owner_skill": null,
+   "how": "run --id 8018 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "summary": {
+    "params": [
+     {
+      "name": "limit",
+      "type": "Integer",
+      "required": true,
+      "description": "返回行数上限(1–1000)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "8020",
+   "name": "adhoc.xact_tables",
+   "verdict": "superset",
+   "owner_skill": null,
+   "how": "run --id 8020 --param limit=<Integer> 取回后用本地 SQL（表名 t）再筛选 / 汇总：--local-sql \"…\"",
+   "summary": {
+    "params": [
+     {
+      "name": "limit",
+      "type": "Integer",
+      "required": true,
+      "description": "返回行数上限(1–1000)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "113",
+   "name": "proctune.tables",
+   "verdict": "use_skill",
+   "owner_skill": "gaussdb-proctune",
+   "how": "用 gaussdb-proctune 取这项数据；这条的参数 names 要填带引号的取值列表，白名单 run 传不了，不要 run 它",
+   "summary": {
+    "params": [
+     {
+      "name": "names",
+      "type": "String",
+      "required": true,
+      "description": "带引号的表名字面量列表，如 'orders','items'。取值必须来自调用方已校验的标识符，不可直接取用户输入"
+     }
+    ]
+   }
+  }
+ ],
+ "next": "按与现象相关的视图逐个看（下面的候选只是按现象猜的视图或关键词配上的，执行过才算取到了这项数据）：视图 information_schema.sequences：白名单里没有能读它的条目，这项数据会改变结论就 propose（下面有按它拟的草稿）；视图 pg_publication_rel：白名单里没有能读它的条目；它和现象的关联比前面的视图弱，前面的数据够下结论就不用为它申请；视图 pg_subscription_rel：白名单里没有能读它的条目；它和现象的关联比前面的视图弱，前面的数据够下结论就不用为它申请；不必再换说法检索",
+ "propose_template": "python3 $GSDB_SKILLS_DIR/gaussdb-whitelist/scripts/whitelist.py propose --session <句柄> --ledger <本轮台账> --json-stdin <<'JSON'\n{\"sql\": \"SELECT sequence_catalog, sequence_schema, sequence_name, data_type, numeric_precision, numeric_precision_radix, numeric_scale, start_value, minimum_value, maximum_value, increment, cycle_option FROM information_schema.sequences LIMIT {{limit}}\", \"purpose\": \"这条 SQL 能拿到什么（写列名）\", \"gap\": \"现在缺什么、要分清哪几种可能、为什么缺它就下不了结论（没取到的写「本次未核对」，不写成「无」）\", \"decides\": \"拿到后怎么判断（引用输出列名与取值）\", \"impact\": \"对结论的影响（能确认或排除什么；拿到后还有什么不能确定）\", \"params\": [\"limit:Integer:返回行数上限:200\"], \"remedy\": \"\"}\nJSON",
+ "action": "已有检索结果，不要为相同缺口重新 search。若缺口会改变结论，下一步只提交一次 propose --json-stdin，保留编号与待登记状态。还没有读数，不能断言故障。否则直接提交判断。"
+}

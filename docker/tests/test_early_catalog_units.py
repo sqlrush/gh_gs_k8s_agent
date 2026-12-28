@@ -17,6 +17,16 @@ assert.ok(cmd.includes('外键') && cmd.includes('shop.items'))
 assert.match(make('分区维护后查 orders.slow 很慢'), /索引/)
 assert.match(make('明细表 shop.orders 主键冲突'),/序列/)
 assert.match(make('表有权限仍报 permission denied for schema demo'),/USAGE/)
+// v1.7.7 第 15 轮(H-WLC-04 RPNLXbM / DVEq9Qe):只写「报 permission denied」也查权限;操作系统层面的不查
+const wlc04 = 'orderdb（10.0.0.9，postgres 库）上新开的报表账号 rpt_user，跑报表时一部分查询报 permission denied。\n' +
+  '我们已经执行过 `grant select on all tables in schema acct to rpt_user`，rpt 模式下也授过权。\n' +
+  '帮我查一下 rpt_user 在 acct 和 rpt 两个模式下到底还缺哪些权限，给出要补的授权语句。用中文回答。'
+assert.match(make(wlc04), /schema_usage can_read/)
+assert.match(make('应用日志里是 ERROR: permission denied'), /USAGE/)
+assert.equal(make('数据库起不来，日志里 FATAL:  could not open file "global/pg_filenode.map": Permission denied'), undefined)
+assert.equal(make('bash: ./gs_om: Permission denied'), undefined)
+assert.equal(make('跳板机 ssh 到数据库主机报 Permission denied (publickey,password)'), undefined)
+assert.equal(make('归档写不进 /data/archive/wal/ 目录，报 Permission denied'), undefined)
 assert.match(make('触发器升级后没有新增记录'),/触发器/)
 assert.match(make('重启后表里数据不见了'),/持久/)
 assert.match(make('日报的中间表 shop.orders 是空的'),/持久/)
@@ -25,6 +35,12 @@ assert.match(make('进程被杀掉后自动拉起来了，中间表没有数据�
 assert.match(make('报表在备库报 conflict with recovery'),/冲突/)
 assert.match(make('库上 idle in transaction 越积越多'),/事务/)
 assert.match(make('原有连接可用，新连接报连接数超限'),/连接/)
+// v1.7.7:同时命中几类时按优先级取第一类(原先要求恰好命中一类,分区维护里提到删除时一类也不查)
+const wlc02 = 'orderdb（10.0.0.9，postgres 库）上按 trade_no 查 acct.t_trade 的接口从今天上午开始变得很慢。\n' +
+  '上午 DBA 做过分区维护，把 2024 年的老分区删掉了。索引都还在，统计信息也刚收集过。帮我查一下为什么慢、怎么恢复。'
+assert.match(make(wlc02), /indisusable/)
+assert.ok(make(wlc02).includes(' acct.t_trade') && !make(wlc02).includes('外键'))
+assert.match(make('重启后中间表 rpt.mid 的数据没了，清理作业也很慢'), /relpersistence/)
 assert.equal(make(sample,{catalog_search:false}),undefined)
 assert.equal(make(sample,{session:''}),undefined)
 assert.equal(make(sample,{session:'xx;yy'}),undefined)
@@ -100,3 +116,15 @@ assert.equal(make(snapshot,undefined,{session:null}),undefined)
 assert.equal(make(top,undefined,{ledger_file:'/tmp/../fake.json'}),undefined)
 """
     subprocess.run(["node", "--input-type=module", "-e", script, src.as_uri()], check=True)
+
+
+def test_lookup_needs_and_priority_match_the_triage_must_checks():
+    """插件的自动检索与首诊内置必查(agent/common/triage/must_check.py)用同一组「要什么」、同一优先级。"""
+    import re
+    root = pathlib.Path(__file__).resolve().parents[2]
+    js = (root / "docker" / "opencode-plugins" / "diagnosis-submission.js").read_text(encoding="utf-8")
+    py = (root / "agent" / "common" / "triage" / "must_check.py").read_text(encoding="utf-8")
+    plugin = re.findall(r'^  \[/.*/[a-z]*, "([^"]+)"\],$', js, re.M)
+    triage = re.findall(r'^\s+"([^"]+)", "[^"]+"\),$', py, re.M)
+    assert len(triage) >= 8 and set(triage) <= set(plugin), (triage, plugin)
+    assert [need for need in plugin if need in triage] == triage

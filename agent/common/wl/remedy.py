@@ -28,6 +28,9 @@ from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
 LINE = "判读确认后的处置（由 DBA 经审批后人工执行）：`%s`"     # 区块里单独成段(前后空行)
 LINE_MAX_BYTES = 200
+# LINE 只写了执行人和审批(v1.7.7,例如 setval):后面另起一段按语句类别写风险、回退、复验,
+# 措辞取 action_defaults.elements(与 complete 补进处置的同一份)。LINE 原文与 LINE_MAX_BYTES 不动;这段不计入 LINE 的字节
+ELEMENTS_LEAD = "按这条语句处置时，%s"
 ERROR = "处置语句（remedy）不收"
 RETRY = "去掉 remedy，或改成可收的一类再交；这次退回不登记申请、不占申请次数"
 KINDS_TEXT = ("授权（GRANT）、推进序列（setval / ALTER SEQUENCE … RESTART）、启停触发器（ALTER TABLE … ENABLE|DISABLE TRIGGER）、"
@@ -38,6 +41,8 @@ _FORBIDDEN: Tuple[Tuple["re.Pattern[str]", str], ...] = (
     (re.compile(r"^truncate\b"), "TRUNCATE 会删掉表里全部数据"),
     (re.compile(r"^(?:insert|update|delete|merge|upsert|copy)\b"), "DML 会改业务数据"),
     (re.compile(r"^revoke\b"), "REVOKE 会收回权限"),
+    (re.compile(r"^alter\s+table\b.*\bset\s+logged\b"),      # v1.7.7 P5
+     "openGauss 5.0.3 不支持 SET LOGGED，非日志表改成普通持久表要新建普通表、导入数据、换名切换再复验，不是一条语句"),
     (re.compile(r"\b(?:pg_terminate_backend|pg_cancel_backend|pg_terminate_session)\b|\bkill\b"), "结束会话会中断业务"),
     (re.compile(r"^(?:set|reset)\b|^alter\s+system\b|\bset_config\s*\(|\bgs_guc\b|"
                 r"^alter\s+(?:database|role|user)\b.*\b(?:set|reset)\b"), "调参要走变更评估"),
@@ -83,6 +88,13 @@ def normalize(text: str) -> str:
 
 def line(statement: str) -> str:
     return LINE % statement
+
+
+def elements_line(statement: str) -> str:
+    """LINE 后面那一段:语句类别的风险、回退、复验;认不出类别时为空串(不另起段)。"""
+    from ..evidence import action_defaults
+    kind = action_defaults.text_group(statement)
+    return ELEMENTS_LEAD % action_defaults.elements(kind) if kind in action_defaults.ROLLBACK else ""
 
 
 def kind_of(statement: str) -> str:

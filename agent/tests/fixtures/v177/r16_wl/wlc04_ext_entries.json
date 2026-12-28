@@ -1,0 +1,31 @@
+{
+ "_source": "eval/harbor/tasks/H-WLC-04-{loop,gold}/environment/preload/ext.sql 原样摘出的按申请登记条目（名称、正文、参数）；第 15 轮现场：h-v177-quality15-legacy/H-WLC-04-loop__{76HUCJc,bTx8eZc,hXcKFoq}、H-WLC-04-gold__{H5Ns6FT,gJVGSTs,oivUkyP}",
+ "entries": {
+  "loop": {
+   "id": "8021",
+   "name": "ext.pg_namespace_8ec3c6",
+   "sql": "SELECT n.nspname AS schema_name, has_schema_privilege('rpt_user', n.oid, 'USAGE') AS schema_usage, c.relname AS object_name, CASE c.relkind WHEN 'S' THEN 'sequence' WHEN 'v' THEN 'view' WHEN 'm' THEN 'matview' ELSE 'table' END AS object_type, pg_get_userbyid(c.relowner) AS owner, CASE WHEN c.relkind = 'S' THEN has_sequence_privilege('rpt_user', c.oid, 'USAGE') ELSE has_table_privilege('rpt_user', c.oid, 'SELECT') END AS can_read, CASE WHEN c.relkind = 'S' THEN has_sequence_privilege('rpt_user', c.oid, 'UPDATE') ELSE has_table_privilege('rpt_user', c.oid, 'INSERT') END AS can_insert, CASE WHEN c.relkind = 'S' THEN NULL::boolean ELSE has_table_privilege('rpt_user', c.oid, 'UPDATE') END AS can_update, CASE WHEN c.relkind = 'S' THEN NULL::boolean ELSE has_table_privilege('rpt_user', c.oid, 'DELETE') END AS can_delete, CASE WHEN c.relkind = 'S' THEN NULL::boolean ELSE has_table_privilege('rpt_user', c.oid, 'TRUNCATE') END AS can_truncate FROM pg_namespace n JOIN pg_class c ON c.relnamespace = n.oid WHERE n.nspname IN ('acct','rpt') AND c.relkind IN ('r','v','m','f','p','S') ORDER BY 1, 4, 3 LIMIT {{limit}};",
+   "params": [
+    {
+     "key": "dbName",
+     "type": "String"
+    },
+    {
+     "key": "limit",
+     "type": "INTEGER"
+    }
+   ]
+  },
+  "gold": {
+   "id": "8021",
+   "name": "ext.pg_class_4f753c",
+   "sql": "SELECT n.nspname, c.relname,\n       has_schema_privilege('{{role_name}}', n.nspname, 'USAGE') AS schema_usage,\n       has_table_privilege('{{role_name}}', c.oid, 'SELECT') AS table_select\nFROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace\nWHERE c.relkind = 'r' AND n.nspname IN ('acct', 'rpt')\nORDER BY 1, 2 LIMIT 500;",
+   "params": [
+    {
+     "key": "role_name",
+     "type": "STRING"
+    }
+   ]
+  }
+ }
+}

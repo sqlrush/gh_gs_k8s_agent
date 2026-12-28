@@ -3,7 +3,8 @@
 现成组合(ReadyProof):台账里按证据门核对过、照填就能确证的 primary_object、evidence_ids 与确证四条件,三种:
   · 分项读数:统计区间覆盖故障时期的分项悬殊读数,配统计重置时刻那条记录作时间吻合(grounding.breakdown_proof);
   · 上限用满:同一对象、同一口径的上限读数与此刻合计用量,合计不小于上限(saturation.pairs);
-  · 事务中空闲按语句归并(v1.7.3):占大头、还在新开的那一类,会话数与近 10 分钟新开两条(triage/idle_txn.leads)。
+  · 事务中空闲按语句归并(v1.7.3):占大头、还在新开的那一类,会话数与近 10 分钟新开两条(triage/idle_txn.leads);
+  · 持久状态(v1.7.7 B):当次实测取到的结构 / 配置状态就是现象的直接机制,这一条同时作四个条件(persistent_state)。
 还差一条(ProofGap):有分项悬殊的读数、台账里却没有统计重置时刻那条;有上限读数、却没有同一对象的合计用量。
 退回提示点名下一步(用哪个技能 / 哪个条目、按哪列分组、对哪列求和),条目号、列名、对象名都取自本次台账。
 台账原文摘录先列组合 / 缺口用到的记录、再列白名单读数,免得关键读数排在后面被字数上限截掉。
@@ -17,12 +18,13 @@ from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence, Tuple
 
 from ..triage import idle_txn
-from . import grounding, readings, saturation
+from . import grounding, persistent_state, readings, saturation
 from .schema import ConfirmCheck, RootCause
 
 KIND_BREAKDOWN = "breakdown"
 KIND_SATURATION = "saturation"
 KIND_IDLE_LEAD = "idle_lead"
+KIND_PERSISTENT = "persistent"
 _HINT_ERRORS = (AttributeError, KeyError, TypeError, ValueError, IndexError)   # 提示只是辅助:出错只记日志,退回本身不变
 _LOG = logging.getLogger(__name__)
 
@@ -46,6 +48,11 @@ IDLE_LEAD_HEAD_HINT = ("台账里 [%s] 是事务中空闲会话按语句归并�
                        "其余各类没有它多 —— 这一类占大头、还在新开，本身就把对象和「事务中空闲的会话越来越多、挂着不动」连起来了"
                        "（因果闭环）。这正是用户问的现象时，可以按已确证提交：primary_object 写 %s，evidence_ids 含 %s，"
                        "confirm_check 照这个组合填 %s；db_mechanism 只写这一类的实测原值，其余各类照概况原值另写。")
+# 持久状态的现成组合(v1.7.7 B)
+PERSISTENT_HINT = ("台账里 [%s] 是当次实测取到的%s：它本身就是用户说的现象的直接机制，状态一直在、台账里没有记录表明它在现象出现之后"
+                   "才形成，「状态持续存在」就承担时间吻合，这一条同时作存在性、量级与因果闭环。这正是用户问的现象时，可以按已确证提交："
+                   "primary_object 写 %s，evidence_ids 含 %s，confirm_check 照这个组合填 %s；db_mechanism 只写实测到的状态原值，"
+                   "这个状态从什么时候起形成、某一次事件对应哪一刻，放进下一步。")
 # 还差一条(v1.7.2 rc9)
 RESET_GAP_HINT = ("台账里 [%s] 是同一行按原因分项的计数里远多于其余各项的那一项，但台账里没有统计重置时刻那条记录，"
                   "说不清这些累计次数从哪天起算。下一步：用 `record … -- gaussdb-changes` 记一次变更概况（会记下统计重置时刻）再提交；"
@@ -61,7 +68,8 @@ LIMIT_CLOSES = ("拿到同一对象的合计后，「用量 ≥ 上限」本身�
 
 @dataclass(frozen=True)
 class ReadyProof:
-    """按证据门核对过的现成组合;items 是组合用到的记录(摘录排在最前);lead 是按语句归并那一种的读数概要(其余为 None)。"""
+    """按证据门核对过的现成组合;items 是组合用到的记录(摘录排在最前);lead 是按语句归并那一种的读数概要、
+    持久状态那一种的状态类别(persistent_state.Kind),其余为 None。"""
     kind: str
     primary_object: str
     evidence_ids: Tuple[str, ...]
@@ -105,15 +113,17 @@ def breakdown_proof(ledger) -> Optional[Tuple[Any, Any]]:
 
 
 def ready_proof(ledger) -> Optional[ReadyProof]:
-    """台账里的现成组合:先找分项读数,再找上限用满(按证据门核对过才给);都没有或核对出错时为 None。"""
+    """台账里的现成组合:先找分项读数,再找上限用满、事务中空闲的归并,最后找持久状态(按证据门核对过才给);
+    都没有或核对出错时为 None。"""
     try:
         found = find_breakdown(ledger)
         if found:
             return _breakdown(*found)
         combos = (_saturation(usage, limit, ledger) for usage, limit in saturation.pairs(ledger.items))
         found = next((combo for combo in combos if combo), None)
-        return found or next((combo for combo in map(lambda lead: _idle_lead(lead, ledger), idle_txn.leads(ledger.items))
-                              if combo), None)
+        found = found or next((combo for combo in map(lambda lead: _idle_lead(lead, ledger), idle_txn.leads(ledger.items))
+                               if combo), None)
+        return found or next((combo for combo in (_persistent(item, ledger) for item in ledger.items) if combo), None)
     except _HINT_ERRORS:
         _LOG.debug("退回提示的现成确证组合核对失败", exc_info=True)
         return None
@@ -150,6 +160,26 @@ def _idle_lead(lead, ledger) -> Optional[ReadyProof]:
     return ReadyProof(KIND_IDLE_LEAD, lead.target, root.evidence_ids, check, used, lead)
 
 
+def _anchor(item, ledger) -> str:
+    """组合的主要对象:问题点名了的那个,其次第一个「模式.对象」名,都没有时第一个对象。"""
+    names = [o for o in item.objects if o and "=" not in o]
+    named = [o for o in names if grounding.names_object(o, ledger.query_text or "")]
+    return (named or [o for o in names if "." in o] or list(item.objects) or [""])[0]
+
+
+def _persistent(item, ledger) -> Optional[ReadyProof]:
+    """持久状态那一条作存在性、时间吻合(状态持续存在)、量级与因果闭环;按证据门核对过才给。"""
+    kind = persistent_state.state_of(item, ledger)
+    if kind is None or not item.objects:
+        return None
+    check = ConfirmCheck(exists_ids=(item.id,), time_match_ids=(item.id,), magnitude_ids=(item.id,), chain_closed_ids=(item.id,))
+    root = RootCause(title=kind.label, app_view="", db_mechanism="", primary_object=_anchor(item, ledger),
+                     evidence_ids=(item.id,), confirm_check=check)
+    if any(True for _ in grounding.proof_errors(root, ledger)):
+        return None
+    return ReadyProof(KIND_PERSISTENT, root.primary_object, root.evidence_ids, check, (item,), kind)
+
+
 def proof_hint_lines(proof) -> List[str]:
     """退回提示里的现成组合一句;proof 为 None 时为空列表。也收 rc7 的 (分项读数, 统计重置记录)。"""
     if not proof:
@@ -166,6 +196,8 @@ def proof_hint_lines(proof) -> List[str]:
         if count is recent:
             return [IDLE_LEAD_HEAD_HINT % (count.id, lead.sessions, lead.total, lead.share_pct, lead.recent_n, *fields)]
         return [IDLE_LEAD_HINT % (count.id, lead.sessions, lead.total, lead.share_pct, recent.id, lead.recent_n, *fields)]
+    if combo.kind == KIND_PERSISTENT:
+        return [PERSISTENT_HINT % (combo.items[0].id, combo.lead.label, *fields)]
     usage, limit = combo.items
     return [SATURATION_HINT % (usage.id, combo.primary_object, usage.metric, usage.value, limit.id, limit.metric,
                                limit.value, *fields)]

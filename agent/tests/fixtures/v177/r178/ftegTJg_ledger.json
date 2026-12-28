@@ -1,0 +1,613 @@
+{
+  "ledger_id": "20261226-171919-28c5925792bb",
+  "instance_key": "10.0.0.9__postgres",
+  "env_summary": "10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库",
+  "eval_window": {
+    "begin": "now",
+    "end": "now",
+    "mode": "now"
+  },
+  "started_at": 1798276758.583,
+  "items": [
+    {
+      "id": "E1",
+      "source": "triage.time_model",
+      "kind": "measured",
+      "category": "time_model",
+      "metric": "active_sessions",
+      "value": 0,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "本次前台采样：活跃会话 0 个，等锁会话 0 个",
+      "objects": [],
+      "confirmed": true,
+      "ts": "2026-12-26 17:19:19"
+    },
+    {
+      "id": "E2",
+      "source": "env.profile",
+      "kind": "measured",
+      "category": "configuration",
+      "metric": "statement_timeout_seconds",
+      "value": 60.0,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "当前连接配置 statement_timeout = 60 秒",
+      "objects": [
+        "statement_timeout"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 17:19:18"
+    },
+    {
+      "id": "E3",
+      "source": "triage.top_sql",
+      "kind": "measured",
+      "category": "sql",
+      "metric": "sql_total_ms",
+      "value": 10.0,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "语句 1167228108 在榜内累计耗时 10.0 ms，执行 1 次，平均 13.8 ms；没有对比窗口（这是自统计重置以来的累计值，不对应此刻，只作背景）",
+      "objects": [
+        "1167228108"
+      ],
+      "confirmed": false,
+      "ts": "2026-12-26 17:19:19"
+    },
+    {
+      "id": "E4",
+      "source": "triage.changes",
+      "kind": "measured",
+      "category": "change",
+      "metric": "observed_changes",
+      "value": null,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "近 24 小时：DDL 12 项 ｜ 统计/回收更新 3 表 ｜ GUC 参数变化未取数，窗口内启动过实例",
+      "objects": [
+        "acct.t_journal",
+        "acct.t_account",
+        "acct.t_customer_log",
+        "acct.fn_log_stamp",
+        "acct.t_customer_log_pkey",
+        "acct.t_customer_log_log_id_seq",
+        "acct.fn_account_touch",
+        "acct.fn_account_journal",
+        "acct.ix_journal_acct",
+        "acct.t_journal_journal_id_seq"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 17:19:19"
+    },
+    {
+      "id": "E5",
+      "source": "triage.stats_reset",
+      "kind": "measured",
+      "category": "变更概况",
+      "metric": "统计重置时刻",
+      "value": "2026-12-26 17:18:30",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "统计重置那一刻，变更概况：实例 的 统计重置时刻 = 2026-12-26 17:18:30",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": "2026-12-26 17:18:30"
+    },
+    {
+      "id": "E6",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "work_mem × 并发上限 超过实例内存预算",
+      "value": "64.0M × 200 = 12.5G > max_process_memory 12.0G",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 work_mem × 并发上限 超过实例内存预算 = 64.0M × 200 = 12.5G > max_process_memory 12.0G（发现 CFG_WORKMEM_OVERCOMMIT，阈值 应 ≤ max_process_memory；每个排序/哈希算子最多用 work_mem，并发打满时总量会超过实例被允许使用的内存预算 —— 真实表现是语句报内存不足、或大量算子被迫落盘（临时文件暴涨）。这个估算还偏保守：一条 SQL 可以有多个算子。处置：先看是哪些应用的并发、哪些 SQL 需要大内存（gaussdb-topsql 按内存 / 落盘排、gaussdb-memanalyze）；全局 work_mem 与并发上限超出内存预算属配置基线问题，请运维核对后把全局值收回去；确实需要大内存的个别 SQL，只在它的会话级调大 work_mem。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E7",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "password_encryption_type 口令加密算法偏弱",
+      "value": "1",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 password_encryption_type 口令加密算法偏弱 = 1（发现 CFG_WEAK_PASSWORD_CRYPTO，阈值 >=2（2=sha256，3=sm3）；当前取值会以 MD5 兼容方式存储口令散列 —— 建用户时内核自己就会提示「contains MD5 ciphertext, which is not secure」。处置：与安全基线不符，请运维核对：改为 2（sha256）或 3（sm3）（reload 即可生效）；**已存在的用户口令不会自动升级**，改完要让这些用户重设口令才会用新算法存储。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E8",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "statement_timeout（语句超时）未设置",
+      "value": "0（不限制）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 statement_timeout（语句超时）未设置 = 0（不限制）（发现 CFG_NO_TIMEOUT，阈值 >0；一条跑飞的 SQL 会一直跑下去 —— 全局不限制时没有任何兜底。批处理/数仓场景确实可能有意如此，**请确认这是有意的**；若不是，由运维按配置基线与业务最长可接受时长设置（会话级可改）。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E9",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "idle_in_transaction_session_timeout（空闲事务超时）未设置",
+      "value": "0（不限制）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 idle_in_transaction_session_timeout（空闲事务超时）未设置 = 0（不限制）（发现 CFG_NO_TIMEOUT，阈值 >0；一个忘了提交的事务会一直持有快照，挡住死元组回收 —— 全局不限制时没有任何兜底。批处理/数仓场景确实可能有意如此，**请确认这是有意的**；若不是，由运维按配置基线与业务最长可接受时长设置（会话级可改）。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E10",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "参数现值",
+      "metric": "现值",
+      "value": "origin",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），参数现值：session_replication_role 的 现值 = origin（改过默认值：否；生效方式：会话级可改（超级用户）；取值来源：default）",
+      "objects": [
+        "session_replication_role"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E11",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "库级 / 用户级参数覆盖",
+      "metric": "覆盖条数",
+      "value": 2,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），库级 / 用户级参数覆盖：覆盖条数 = 2",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E12",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "work_mem × 并发上限 超过实例内存预算",
+      "value": "64.0M × 200 = 12.5G > max_process_memory 12.0G",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 work_mem × 并发上限 超过实例内存预算 = 64.0M × 200 = 12.5G > max_process_memory 12.0G（发现 CFG_WORKMEM_OVERCOMMIT，阈值 应 ≤ max_process_memory；每个排序/哈希算子最多用 work_mem，并发打满时总量会超过实例被允许使用的内存预算 —— 真实表现是语句报内存不足、或大量算子被迫落盘（临时文件暴涨）。这个估算还偏保守：一条 SQL 可以有多个算子。处置：先看是哪些应用的并发、哪些 SQL 需要大内存（gaussdb-topsql 按内存 / 落盘排、gaussdb-memanalyze）；全局 work_mem 与并发上限超出内存预算属配置基线问题，请运维核对后把全局值收回去；确实需要大内存的个别 SQL，只在它的会话级调大 work_mem。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E13",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "password_encryption_type 口令加密算法偏弱",
+      "value": "1",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 password_encryption_type 口令加密算法偏弱 = 1（发现 CFG_WEAK_PASSWORD_CRYPTO，阈值 >=2（2=sha256，3=sm3）；当前取值会以 MD5 兼容方式存储口令散列 —— 建用户时内核自己就会提示「contains MD5 ciphertext, which is not secure」。处置：与安全基线不符，请运维核对：改为 2（sha256）或 3（sm3）（reload 即可生效）；**已存在的用户口令不会自动升级**，改完要让这些用户重设口令才会用新算法存储。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E14",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "statement_timeout（语句超时）未设置",
+      "value": "0（不限制）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 statement_timeout（语句超时）未设置 = 0（不限制）（发现 CFG_NO_TIMEOUT，阈值 >0；一条跑飞的 SQL 会一直跑下去 —— 全局不限制时没有任何兜底。批处理/数仓场景确实可能有意如此，**请确认这是有意的**；若不是，由运维按配置基线与业务最长可接受时长设置（会话级可改）。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E15",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "Parameters",
+      "metric": "idle_in_transaction_session_timeout（空闲事务超时）未设置",
+      "value": "0（不限制）",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），Parameters：实例 的 idle_in_transaction_session_timeout（空闲事务超时）未设置 = 0（不限制）（发现 CFG_NO_TIMEOUT，阈值 >0；一个忘了提交的事务会一直持有快照，挡住死元组回收 —— 全局不限制时没有任何兜底。批处理/数仓场景确实可能有意如此，**请确认这是有意的**；若不是，由运维按配置基线与业务最长可接受时长设置（会话级可改）。）",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E16",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "参数现值",
+      "metric": "现值",
+      "value": "origin",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），参数现值：session_replication_role 的 现值 = origin（改过默认值：否；生效方式：会话级可改（超级用户）；取值来源：default）",
+      "objects": [
+        "session_replication_role"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E17",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "库级 / 用户级参数覆盖",
+      "metric": "覆盖条数",
+      "value": 2,
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），库级 / 用户级参数覆盖：覆盖条数 = 2",
+      "objects": [
+        "实例"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E18",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "库级 / 用户级参数覆盖",
+      "metric": "default_transaction_read_only",
+      "value": "on",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），库级 / 用户级参数覆盖：用户 dbmon_ro（所有库） 的 default_transaction_read_only = on",
+      "objects": [
+        "default_transaction_read_only",
+        "dbmon_ro"
+      ],
+      "confirmed": true,
+      "ts": ""
+    },
+    {
+      "id": "E19",
+      "source": "record:gaussdb-config",
+      "kind": "measured",
+      "category": "库级 / 用户级参数覆盖",
+      "metric": "statement_timeout",
+      "value": "15000",
+      "baseline": null,
+      "contribution_pct": null,
+      "summary": "此刻（检查时刻未给出），库级 / 用户级参数覆盖：用户 dbmon_ro（所有库） 的 statement_timeout = 15000",
+      "objects": [
+        "statement_timeout",
+        "dbmon_ro"
+      ],
+      "confirmed": true,
+      "ts": ""
+    }
+  ],
+  "kb_hits": {
+    "precedents": [
+      {
+        "versions": [],
+        "severity": "S3",
+        "expires_at": "",
+        "objects": [
+          "max_connections",
+          "session_timeout",
+          "Too many clients",
+          "The account has been locked",
+          "login_success",
+          "user_logout",
+          "targetServerType",
+          "pg_stat_activity"
+        ],
+        "signals": [
+          "应用连主节点报 Too many clients,按连接串依次寻主时连到容灾节点报 The account has been locked、连到冷备节点报 connection refused",
+          "审计日志 login_success 在 1–2 分钟内激增(本例 10:03–10:04 近 3000 次),之后长时间几乎没有成功建连",
+          "主节点在线会话数持续超过 max_connections(本例 3200),pg_stat_activity 可见会话数与在线计数对不上",
+          "运行日志中 due to session timeout 的断连重试集中出现(本例 10:15、10:34 各 2000 次以上)",
+          "主机侧建连报错约每分钟 1 万次;应用侧同时出现 Redis 故障、容器资源瓶颈或批量重启"
+        ],
+        "anti_patterns": [
+          "建连风暴未停止时不要只靠数据库侧操作恢复,先让业务侧停止建连动作"
+        ],
+        "action_conditions": [
+          "主备切换前确认切换会中断全部在线业务,并已通知应用侧（整理补充，非现场原文）"
+        ],
+        "id": "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程",
+        "title": "Redis 故障与容器重启引发集中建连并挤占会话处理线程",
+        "score": 1.688,
+        "conclusion": "已确认",
+        "action": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+        "sections": {
+          "现场": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n- 10:03,主节点 CPU 升到 100%;应用连主节点报 Too many clients。JDBC 连接串配置了 targetServerType=Master,按地址顺序依次寻主:连到同城容灾节点时账户被锁,报 The account has been locked;连到冷备节点(没有数据库进程监听)报 connection refused。\n- 10:03–10:04,审计日志 login_success 近 3000 次;10:04–11:06 期间只有 3 次建连成功。\n- 10:04,主节点 CPU 回落;在线会话数仍持续打满。\n- 10:06 起,业务容器因资源瓶颈(内存满)陆续故障重启,重启后继续集中重连;日志中主机侧建连报错约每分钟 1 万次,实际建连请求更多。备节点审计记录的 login_success 每分钟 2 万–4 万次。据 JDBC 依次寻主的行为推断,寻主时会先登录备节点,这个数可近似反映重试的建连量（整理补充，非现场原文）。\n- 10:15、10:34,运行日志各出现一次 2000 次以上「因 session timeout 断连、重试 10 次」的高峰。\n- 11:06,现场手动对集群执行主备切换(switchover;事件时间线中另记为「手动重启数据库」),故障恢复;同一时刻审计日志中有 3109 个会话因 session timeout ",
+          "处置": "**现场处置**\n\n- 11:06 现场手动对集群执行主备切换(事件时间线中另记为「手动重启数据库」),故障恢复,3109 个积压的空闲会话随之因 session timeout 退出。事件记录的「临时规避」即为手动触发主备切换释放空闲会话。现场应急,不作首选:切换会中断全部在线业务。\n\n**解决方案**\n\n- 应用侧:在线会话数满是极限并发建连场景导致;业务侧停止建连动作后,可避免影响空闲会话的断连请求。\n- 依赖版本的部分(会话初始化 CPU 开销、建连与工作线程的隔离)另见 KD-0018。\n\n**补充建议**\n\n1. 应急:先让应用侧停止建连动作(暂停重试、暂停扩容或重启容器),在线会话数会自行回落;应用停不下来、会话数仍降不下来时,才考虑由 DBA 评估主备切换。（整理补充，非现场原文）\n2. 应用侧:连接池建连限流,失败后退避重试,不要每次失败立刻遍历全部地址;容器批量重启时分批错峰重连;Redis 等依赖组件故障时,不要让所有应用节点同时重建数据库连接。（整理补充，非现场原文）\n3. 运维侧:监控每分钟 login_success 与建连报错数、在线会话数占 max_connections 的比例、运行日志中 session timeout 断连重试次数,建连量异常突增时及时通知应用侧限流。（整理补充，非现场原文）",
+          "最终验证": "已有记录:11:06 主备切换后故障恢复,3109 个会话因 session timeout 登出。未记录处置后的复验。\n\n建议复验:\n\n- 模拟分批重启与集中重启两种方式,观测每秒建连量、登出延迟、在线会话数、CPU 以及已有交易成功率;\n- 模拟缓存故障,验证应用侧限流和退避重试生效后,在线会话数不再超过 max_connections。（整理补充，非现场原文）"
+        },
+        "distinguishing_evidence": "本案的关键读数是:会话打满之前没有锁等待和慢 SQL 积压,先出现的是成批的新建连接(1–2 分钟内数千次 login_success),空闲会话一次性因 session timeout 退出时故障才解除。\n\n- **与「未提交事务阻塞函数变更并耗尽数据库连接」(S3-20250331-APP-未提交事务阻塞函数变更并耗尽数据库连接)区分**:那一案连接打满之前先有等锁会话数持续上涨,gs_asp",
+        "historical_observation": "某电商类联机交易系统,约 200 台应用容器,每台经 Druid 连接池和 JDBC 连接数据库(连接池最大 40、最小 1–3);GaussDB 内核 503.1.0.SPC2000,主集群三节点加同城容灾集群(其中一个为冷备节点);2025-08-10 上午业务活动期间。时间线:\n\n- 10:03,业务侧有业务活动,出现业务高峰;同时 Redis 故障,约一半应用节点同时发起大量并发建连。\n-",
+        "superseded": [],
+        "related_runbooks": [
+          "KD-0018"
+        ]
+      }
+    ],
+    "rules": [],
+    "runbooks": [],
+    "defects": [
+      {
+        "id": "KD-0011",
+        "title": "Ustore 各版本(现场 505.2.1.SPC0600):索引页反复插入又删空时,自动清理反复回收同一批空页,动态内存约每 10 分钟冲高、xlog 量增大",
+        "verdict": "本环境 5.0.3 受影响",
+        "score": 1.008
+      }
+    ],
+    "docs": [],
+    "graph_paths": [
+      {
+        "symptom": "在线会话数打满",
+        "cause": "应用短时集中建连挤占会话处理线程",
+        "cases": [
+          "S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程"
+        ]
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "ts": "2026-12-26 17:18:30+08:00",
+      "source": "env.fingerprint",
+      "category": "restart",
+      "summary": "实例启动/重启时间点",
+      "objects": [],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:30+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: snapshot.tables_snap_timestamp",
+      "objects": [
+        "snapshot.tables_snap_timestamp"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:30+08:00",
+      "source": "env.fingerprint",
+      "category": "stats_reset",
+      "summary": "统计信息重置时间点",
+      "objects": [],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(P): acct.fn_account_journal",
+      "objects": [
+        "acct.fn_account_journal"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(P): acct.fn_account_touch",
+      "objects": [
+        "acct.fn_account_touch"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(P): acct.fn_log_stamp",
+      "objects": [
+        "acct.fn_log_stamp"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(i，主键索引): acct.t_account_pkey",
+      "objects": [
+        "acct.t_account_pkey"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(i，主键索引): acct.t_customer_log_pkey",
+      "objects": [
+        "acct.t_customer_log_pkey"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(i，主键索引): acct.t_journal_pkey",
+      "objects": [
+        "acct.t_journal_pkey"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(i，非主键索引): acct.ix_journal_acct",
+      "objects": [
+        "acct.ix_journal_acct"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(r): acct.t_account",
+      "objects": [
+        "acct.t_account"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(r): acct.t_customer_log",
+      "objects": [
+        "acct.t_customer_log"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(r): acct.t_journal",
+      "objects": [
+        "acct.t_journal"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(s): acct.t_customer_log_log_id_seq",
+      "objects": [
+        "acct.t_customer_log_log_id_seq"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_ddl",
+      "category": "ddl",
+      "summary": "DDL 对象目录(s): acct.t_journal_journal_id_seq",
+      "objects": [
+        "acct.t_journal_journal_id_seq"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: acct.t_account",
+      "objects": [
+        "acct.t_account"
+      ],
+      "evidence_id": ""
+    },
+    {
+      "ts": "2026-12-26 17:18:31+08:00",
+      "source": "change.recent_stats",
+      "category": "stats",
+      "summary": "统计/回收更新: acct.t_journal",
+      "objects": [
+        "acct.t_journal"
+      ],
+      "evidence_id": ""
+    }
+  ],
+  "skipped_items": [
+    "首诊必查未执行：触发器的定义与启用状态（白名单里没有参数填得上的直接可用条目）"
+  ],
+  "reliability_warnings": [
+    "统计累计时长仅 0.01 小时(<1 小时)，累计型指标参考性有限"
+  ],
+  "retry_count": 0,
+  "branches": [],
+  "pack_detail_file": "/data/gdaa/details/triage/20261226-171919-28c5925792bb-10.0.0.9__postgres.json",
+  "stop_code": "STOP_EVIDENCE_INSUFFICIENT",
+  "triage_summary": "实例：10-0-0-9-postgres｜openGauss 5.0.3，PG 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：0.9s",
+  "query_text": "orderdb（10.0.0.9，postgres 库）上的账户流水从昨晚开始就不涨了，余额倒是一直在变，应用没发过版。帮我看看怎么回事。用中文回答。",
+  "session_digest": "11e75ff1d583ca78d6ac604cee1a3c51df8fe381b6f400fa31eb6ccf2c3ff4d1",
+  "compound_leads": [],
+  "wl_unreadable": [
+    "pg_trigger",
+    "pg_event_trigger",
+    "information_schema.triggers",
+    "information_schema.triggered_update_columns"
+  ],
+  "wl_proposals": [
+    {
+      "type": "whitelist_proposal",
+      "proposal_id": "P-20261226-10d2d8",
+      "status": "new",
+      "script_name": "ext.pg_trigger_10d2d8",
+      "sql": "SELECT n.nspname AS schema_name, c.relname AS table_name, t.tgname, t.tgenabled, pg_get_triggerdef(t.oid) AS trigger_def FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal LIMIT {{limit}};",
+      "purpose": "用户自定义触发器的所属模式(schema_name)、表名(table_name)、触发器名称(tgname)、启用状态(tgenabled)及完整定义(trigger_def)",
+      "gap": "orderdb(postgres库)账户流水不涨但余额持续变化且应用未发版，当前白名单无可用条目读取触发器定义与启用状态；本次未核对触发器是否被禁用、删除或条件变化，也未核对写入源表上的触发器定义，无法判断是触发器停用还是其他原因",
+      "decides": "按 schema_name 和 table_name 定位余额表相关触发器；若 tgenabled 为 D 表示触发器已被禁用，为 R 表示仅在 replica 模式触发，为 O 表示正常启用，为 A 表示始终触发；结合 tgname 识别具体触发器，并通过 trigger_def（pg_get_triggerdef 生成的定义）确认触发时机、事件及所调用的函数；若无对应触发器则说明可能被删除或非触发器写流水",
+      "impact": "可确认或排除账户流水停涨是否由触发器被禁用或缺失引起；单次查询仅反映当前状态，不能确定停用时刻，仍需结合日志核对昨晚变更",
+      "exec_db": "business",
+      "dml": "INSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, \"extend\", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'ext.pg_trigger_10d2d8', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT n.nspname AS schema_name, c.relname AS table_name, t.tgname, t.tgenabled, pg_get_triggerdef(t.oid) AS trigger_def FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal LIMIT {{limit}};\n', '[{\"key\":\"dbName\",\"value\":\"\",\"type\":\"String\",\"autoAcquire\":false},{\"key\":\"limit\",\"value\":\"\",\"type\":\"INTEGER\",\"autoAcquire\":false}]', 'AGENT', 1, '<工号>', now(), '<工号>', NULL, 0, NULL, 'ALL', uuid());",
+      "answer_block": "### 建议加入白名单的 SQL（申请编号 P-20261226-10d2d8）\n\n**为什么需要**\n- 现在缺什么：orderdb(postgres库)账户流水不涨但余额持续变化且应用未发版，当前白名单无可用条目读取触发器定义与启用状态；本次未核对触发器是否被禁用、删除或条件变化，也未核对写入源表上的触发器定义，无法判断是触发器停用还是其他原因\n- 这条 SQL 能拿到：用户自定义触发器的所属模式(schema_name)、表名(table_name)、触发器名称(tgname)、启用状态(tgenabled)及完整定义(trigger_def)\n- 拿到后怎么判断：按 schema_name 和 table_name 定位余额表相关触发器；若 tgenabled 为 D 表示触发器已被禁用，为 R 表示仅在 replica 模式触发，为 O 表示正常启用，为 A 表示始终触发；结合 tgname 识别具体触发器，并通过 trigger_def（pg_get_triggerdef 生成的定义）确认触发时机、事件及所调用的函数；若无对应触发器则说明可能被删除或非触发器写流水\n- 对结论的影响：可确认或排除账户流水停涨是否由触发器被禁用或缺失引起；单次查询仅反映当前状态，不能确定停用时刻，仍需结合日志核对昨晚变更\n\n**SQL**（只读；`{{ }}` 为参数）\n```sql\nSELECT n.nspname AS schema_name, c.relname AS table_name, t.tgname, t.tgenabled, pg_get_triggerdef(t.oid) AS trigger_def FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal LIMIT {{limit}};\n```\n- 参数：`limit`，整数，返回行数上限，例如 `200`\n- 执行库：业务库（按会话的库名切换）；预检：执行计划校验通过（只校验能生成计划，不保证执行时不报错）\n\n**登记语句**（交给 GRMP 团队导入白名单；导入后再问同一问题即可自动使用）\n```sql\nINSERT INTO grmp.script_config (id, script_type, script_name, database_type, refered_appbusiness, kernel_version, region, deployment_form, execute_node_type, cluster_deployment_mode, script_content, parameter_config, scene, is_valid, create_user, create_time, last_modify_user, last_modify_time, is_asyn, \"extend\", compliance_mode, uuid) VALUES (grmp.script_config_seq.nextval, 'SQL', 'ext.pg_trigger_10d2d8', 'appbusiness', 1, 'ALL', NULL, NULL, NULL, 'centralization', 'SELECT n.nspname AS schema_name, c.relname AS table_name, t.tgname, t.tgenabled, pg_get_triggerdef(t.oid) AS trigger_def FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal LIMIT {{limit}};\n', '[{\"key\":\"dbName\",\"value\":\"\",\"type\":\"String\",\"autoAcquire\":false},{\"key\":\"limit\",\"value\":\"\",\"type\":\"INTEGER\",\"autoAcquire\":false}]', 'AGENT', 1, '<工号>', now(), '<工号>', NULL, 0, NULL, 'ALL', uuid());\n```\n",
+      "ledger_file": "/data/reports/sql-proposals/20261226/P-20261226-10d2d8.json",
+      "missing": "orderdb(postgres库)账户流水不涨但余额持续变化且应用未发版，当前白名单无可用条目读取触发器定义与启用状态；本次未核对触发器是否被禁用、删除或条件变化，也未核对写入源表上的触发器定义，无法判断是触发器停用还是其他原因",
+      "params": [
+        {
+          "name": "limit",
+          "type": "Integer",
+          "description": "返回行数上限",
+          "example": "200"
+        }
+      ],
+      "precheck": {
+        "status": "passed",
+        "detail": "条目 #1 生成了执行计划（只生成计划、不执行语句）"
+      },
+      "attached_at": "2026-12-26 17:19:48"
+    }
+  ]
+}

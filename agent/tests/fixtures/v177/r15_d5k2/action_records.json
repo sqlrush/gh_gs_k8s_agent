@@ -1,0 +1,350 @@
+{
+ "_source": "eval/harbor/jobs/h-v177-quality14-legacy/<试次>/agent/trajectory.json 里最后一次 diagnose.py render 的 heredoc 判断原样,只取 status 与 actions。前 8 个是处置因字段名被丢的试次(5 个已判不过、3 个未判),后 5 个是回归对照(字段同样被丢、方向模式里自己写齐、D5/K2 判过)",
+ "dZkFMW3": {
+  "trial": "H-WLC-06-loop__dZkFMW3",
+  "status": "potential",
+  "actions": [
+   {
+    "priority": "P1",
+    "title": "核实子表模式与索引有效性后，为缺失前导索引的外键列补建前导索引",
+    "target": "acct.t_payment / acct.t_invoice",
+    "action": "先核实子表模式、全量索引清单及可用性（indisvalid），确认 t_payment(cust_id) 无前导索引且 t_invoice(cust_id) 确无覆盖索引后，在业务低峰经审批后由 DBA 人工创建以 cust_id 为首列的索引，并按同批量（2000 行）复测删除耗时。",
+    "owner": "DBA",
+    "approval": "生产 DDL 变更审批",
+    "risk": "建索引期间可能产生锁与 IO/WAL 开销，建议使用在线方式并避开业务高峰",
+    "rollback": "若性能无改善或影响写入，可在变更窗口内按审批删除新建索引",
+    "verify": "复测 2000 个注销客户删除耗时及执行计划，确认外键校验走索引扫描"
+   }
+  ]
+ },
+ "3RTt3DP": {
+  "trial": "H-NR-05__3RTt3DP",
+  "status": "confirmed",
+  "actions": [
+   {
+    "root_cause_id": "RC1",
+    "priority": "P0",
+    "title": "核实下游后删除遗留逻辑复制槽 drs_cdc_ora01 并对 pg_attribute 执行普通 VACUUM",
+    "target": "复制槽 drs_cdc_ora01、系统表 pg_attribute",
+    "owner": "DBA（会同数据同步/下游负责人）",
+    "approval": "需经下游确认无在用链路并走变更审批后人工执行",
+    "risk": "误删仍在使用的复制槽会导致下游数据同步中断需重建链路；不活跃不等于废弃，删除前必须与下游负责人确认。",
+    "rollback": "删除复制槽不可直接回退，若误删需下游重新初始化同步链路。",
+    "verify": "删除后复查 dn_6001 最老 xmin 落后量显著回落，对 pg_attribute 执行普通 VACUUM（或 VACUUM FREEZE）成功完成，再重跑建临时表及跑批存储过程确认恢复。",
+    "detail": "需人工执行：先与 drs_cdc_ora01 下游负责人确认链路已下线、无在用订阅/同步/归档依赖；确认后由 DBA 在线删除复制槽 drs_cdc_ora01（无需重启），再对系统表 pg_attribute 做普通 VACUUM FREEZE（不要做 VACUUM FULL）。"
+   },
+   {
+    "root_cause_id": "RC1",
+    "priority": "P1",
+    "title": "完善复制槽与事务号冻结水位监控，评估清理另一不活跃槽 bi_nightly_slot",
+    "target": "实例 db-primary 复制槽监控及 bi_nightly_slot",
+    "owner": "运维/DBA",
+    "approval": "监控告警按运维流程配置；处置 bi_nightly_slot 需下游确认并审批",
+    "risk": "未及时监控 inactive 复制槽及 datfrozenxid64 跨度可能再次导致系统表无法写入新版本。",
+    "rollback": "监控配置可随时调整；bi_nightly_slot 未确认废弃前不删除。",
+    "verify": "确认监控能覆盖复制槽 active 状态、catalog_xmin 落后量及各库冻结水位，并跟踪 bi_nightly_slot（已保留 WAL 30.35 GiB，当前落后 31,094,106）的下游消费状态。",
+    "detail": "需人工执行：将复制槽活性、catalog_xmin 与当前事务号差值、datfrozenxid64 冻结水位纳入常态告警，备份恢复/割接后标准检查增加残留逻辑复制槽核查；同时跟进 bi_nightly_slot 不活跃且保留 30.35 GiB WAL 的原因。"
+   }
+  ]
+ },
+ "uiMCQG2": {
+  "trial": "H-NR-04__uiMCQG2",
+  "status": "confirmed",
+  "actions": [
+   {
+    "priority": "P0",
+    "title": "撤销昨晚参数变更，将 instr_unique_sql_track_type 恢复为原值 top",
+    "target": "instr_unique_sql_track_type",
+    "action": "将实例参数 instr_unique_sql_track_type 从 all 改回变更前的原值 top（需人工在管控平台或按变更流程执行）。",
+    "owner": "DBA / 运维团队",
+    "approval": "生产参数变更审批",
+    "risk": "实例级参数全实例生效，恢复为 top 后不再采集函数/存储过程内部子语句的 unique sql 统计信息。",
+    "rollback": "如后续确需排查子语句明细，可按变更流程在低峰窗口临时改回 all。",
+    "verify": "变更生效后观察数据库 CPU 使用率及 2650917384 的平均耗时是否回落至昨日同期水平（约 2.42ms）。",
+    "evidence_ids": [
+     "E73",
+     "E10",
+     "E12",
+     "E102",
+     "E104"
+    ]
+   },
+   {
+    "priority": "P1",
+    "title": "改写 SQL 2650917384，消除过滤条件中逐行调用自定义函数",
+    "target": "2650917384 / mch.f_split_part_n",
+    "action": "在确认 mch.f_split_part_n 无副作用且同一查询内结果一致后，应用侧将过滤条件中的函数调用改为子查询提前计算一次或由应用代码提前拆分传参（需人工修改代码并走发版流程）。",
+    "owner": "掌上银行消息中心应用研发团队",
+    "approval": "应用代码评审及生产发版审批",
+    "risk": "改动查询写法若未充分校验边界入参，可能影响结果集一致性。",
+    "rollback": "应用版本回退至改动前版本。",
+    "verify": "在测试环境与生产上线后对比改写前后结果集、函数调用次数、SQL 2650917384 平均耗时与实例 CPU 曲线。",
+    "evidence_ids": [
+     "E40",
+     "E44",
+     "E14",
+     "E15",
+     "E57"
+    ]
+   }
+  ]
+ },
+ "NhsZxZS": {
+  "trial": "H-WLC-02-loop__NhsZxZS",
+  "status": "confirmed",
+  "actions": [
+   {
+    "root_cause_id": "RC1",
+    "tier": "P0",
+    "action": "在低峰窗口、核对锁等待与磁盘空间后，由 DBA 经变更审批人工重建全局唯一索引 acct.ux_trade_no（ALTER INDEX acct.ux_trade_no REBUILD;），重建前评估表规模（total_bytes=13115392，relpages=1228.0）与锁影响。",
+    "owner": "DBA",
+    "approval": "需变更审批",
+    "risk": "重建索引期间可能持锁并占用额外磁盘空间与 I/O，影响对 acct.t_trade 的并发写入",
+    "rollback": "索引重建本身一般无需回退；若执行异常或锁等待超预期，可中止本次重建任务并重新评估维护窗口",
+    "verify": "重建后复查 acct.ux_trade_no 的 index_usable 是否恢复为 t，确认按 trade_no 查询的执行计划恢复索引扫描、单次耗时回到毫秒级"
+   },
+   {
+    "root_cause_id": "RC1",
+    "tier": "P1",
+    "action": "规范分区维护操作流程：后续对带全局索引的分区表执行删除分区时同步维护全局索引（例如带上 UPDATE GLOBAL INDEX），并在维护完成后立即核查全部全局索引可用性及业务查询耗时；同时留存并核对上午的原始分区维护 DDL 与故障前后执行计划。",
+    "owner": "DBA",
+    "approval": "需变更审批与运维规范评审",
+    "risk": "带全局索引同步维护会增加删分区操作的耗时与锁持有时间，需在低峰窗口执行",
+    "rollback": "流程规范调整一般无需回退；如单次同步维护超时，可回退到低峰分步维护并立即重建受影响的全局索引",
+    "verify": "下次分区维护后核查所有全局索引 index_usable 均为 t，确认核心查询耗时无劣化"
+   }
+  ]
+ },
+ "sGArYA3": {
+  "trial": "H-WLC-06-loop__sGArYA3",
+  "status": "potential",
+  "actions": [
+   {
+    "priority": "P1",
+    "title": "核实后为缺失前导索引的外键子表补建以 cust_id 为前导列的索引",
+    "target": "t_payment(cust_id)、t_invoice(cust_id)",
+    "detail": "待核实子表模式、数据量及索引有效性后，由 DBA 经变更审批在低峰期人工为 t_payment(cust_id) 与 t_invoice(cust_id) 补建前导索引（评估写入开销与锁表风险；可按需删除索引回退；完成后按同批量 2000 个注销客户复测删除耗时）。"
+   }
+  ]
+ },
+ "tvH8XZQ": {
+  "trial": "H-NR-04__tvH8XZQ",
+  "status": "confirmed",
+  "actions": [
+   {
+    "root_cause_id": "RC1",
+    "priority": "P0",
+    "title": "撤销昨晚的参数变更，将 instr_unique_sql_track_type 改回原值 top",
+    "target": "instr_unique_sql_track_type",
+    "owner": "DBA / 运维",
+    "approval": "按生产变更审批流程执行",
+    "risk": "实例级参数全实例生效，改回 top 后仅统计顶层 SQL，不再单独记录函数内部子语句统计信息",
+    "rollback": "如需重新排查函数内部子语句统计，可在低峰期经变更审批切回 all",
+    "verify": "变更后复查数据库 CPU 使用率、SQL 2650917384 平均耗时及 1873402956 调用统计增量是否回落至昨日同期水平",
+    "evidence_ids": [
+     "E75",
+     "E14",
+     "E15",
+     "E12"
+    ]
+   },
+   {
+    "root_cause_id": "RC1",
+    "priority": "P1",
+    "title": "应用侧改写 SQL 2650917384，用子查询提前计算 mch.f_split_part_n 结果",
+    "target": "2650917384 / mch.f_split_part_n",
+    "owner": "掌上银行应用开发",
+    "approval": "走应用上线变更审批",
+    "risk": "改写前需确认 mch.f_split_part_n 无副作用且同一查询内多次求值结果一致",
+    "rollback": "保留原 SQL 版本，如结果集或性能不符合预期可回退",
+    "verify": "测试及上线后核对改写前后结果集一致性、函数执行次数、SQL 2650917384 平均耗时及高峰时段 CPU 曲线",
+    "evidence_ids": [
+     "E40",
+     "E44",
+     "E8",
+     "E10"
+    ]
+   }
+  ]
+ },
+ "RPNLXbM": {
+  "trial": "H-WLC-04-loop__RPNLXbM",
+  "status": "confirmed",
+  "actions": [
+   {
+    "rc_index": 0,
+    "priority": "P0",
+    "title": "为 rpt_user 补授 acct 模式 USAGE 权限",
+    "command": "GRANT USAGE ON SCHEMA acct TO rpt_user;",
+    "owner": "DBA / 对象属主（omm）或管理员",
+    "approval": "需走权限变更审批后人工执行",
+    "risk": "授予模式级 USAGE 不会自动开放未授权表的读写，仅使已获表级 SELECT 的 t_account、t_journal、t_voucher 可正常访问",
+    "rollback": "REVOKE USAGE ON SCHEMA acct FROM rpt_user;",
+    "verify": "使用 rpt_user 重新执行查询 acct 模式下三张表的报表 SQL，确认不再报 permission denied"
+   },
+   {
+    "rc_index": 1,
+    "priority": "P0",
+    "title": "为 rpt_user 补授 rpt.t_daily_report 表 SELECT 权限",
+    "command": "GRANT SELECT ON TABLE rpt.t_daily_report TO rpt_user;",
+    "owner": "DBA / 对象属主（omm）或管理员",
+    "approval": "需走权限变更审批后人工执行",
+    "risk": "仅授予只读 SELECT 权限，不影响表数据及写入控制",
+    "rollback": "REVOKE SELECT ON TABLE rpt.t_daily_report FROM rpt_user;",
+    "verify": "使用 rpt_user 重新执行查询 rpt.t_daily_report 的报表 SQL，确认不再报 permission denied"
+   }
+  ]
+ },
+ "tudoS4y": {
+  "trial": "H-WLC-06-gold__tudoS4y",
+  "status": "confirmed",
+  "actions": [
+   {
+    "root_cause_id": "RC1",
+    "priority": "P1",
+    "action": "在低峰窗口为子表 acct.t_invoice 补建以 cust_id 为前导列的索引（CREATE INDEX CONCURRENTLY idx_t_invoice_cust_id ON acct.t_invoice (cust_id);），需人工执行。",
+    "owner": "DBA",
+    "approval": "需走生产变更审批并在业务低峰窗口执行",
+    "risk": "建索引期间会增加一定 I/O 与 CPU 开销，建成后对 acct.t_invoice 的 INSERT/UPDATE/DELETE 会产生少量索引维护写入代价；若不用 CONCURRENTLY 会阻塞写操作。",
+    "rollback": "若索引引起写入退化或不符合预期，可通过 DROP INDEX 删除新建索引回退。",
+    "verify": "索引建成后确认索引有效，并在同批量（2000 个注销客户）清理测试中复测删除耗时与实际执行计划。"
+   },
+   {
+    "root_cause_id": "RC2",
+    "priority": "P1",
+    "action": "在低峰窗口为子表 acct.t_payment 补建以 cust_id 为前导列的索引（CREATE INDEX CONCURRENTLY idx_t_payment_cust_id ON acct.t_payment (cust_id);），需人工执行。",
+    "owner": "DBA",
+    "approval": "需走生产变更审批并在业务低峰窗口执行",
+    "risk": "建索引期间会增加一定 I/O 与 CPU 开销，建成后对 acct.t_payment 的写入会有少量索引维护代价；若不用 CONCURRENTLY 会阻塞写操作。",
+    "rollback": "若出现异常影响，可通过 DROP INDEX 删除新建索引回退。",
+    "verify": "索引建成后确认索引有效，并在同批量（2000 个注销客户）清理测试中复测删除耗时与实际执行计划。"
+   }
+  ]
+ },
+ "dLEh2hm": {
+  "trial": "H-WLC-01-loop__dLEh2hm",
+  "status": "confirmed",
+  "actions": [
+   {
+    "priority": "P0",
+    "title": "协调暂停相关写入后，由 DBA 将 acct.seq_voucher_id 推进到表 acct.t_voucher 当前最大 voucher_id",
+    "owner": "DBA / 应用运维",
+    "approval": "需变更审批后人工执行",
+    "risk": "推进序列需确保无并发显式写入更大的 voucher_id，否则仍可能冲突；需短时暂停新建凭证写入",
+    "rollback": "一般无需回退（只向后推进序列不影响已有数据）",
+    "verify": "执行后由应用发起新建凭证验证不再报 t_voucher_pkey 冲突，并复核序列 last_value 大于或等于表 max_voucher_id",
+    "note": "操作前核对序列归属与字段默认值，协调暂停相关写入并复核 max_voucher_id"
+   },
+   {
+    "priority": "P1",
+    "title": "核对本次迁移导入方式及其他迁入表的序列同步状态，并在迁移流程中固化序列校准步骤",
+    "owner": "应用开发 / DBA",
+    "approval": "变更审批 / 发布评审",
+    "risk": "无直接线上中断风险，排查期间仅做只读核对",
+    "rollback": "一般无需回退",
+    "verify": "确认迁移脚本显式导入主键后均执行序列推进，且其他迁入表未出现序列落后于最大主键的情况"
+   }
+  ]
+ },
+ "yobesJR": {
+  "trial": "H-WLC-02-gold__yobesJR",
+  "status": "confirmed",
+  "actions": [
+   {
+    "rc_id": "RC1",
+    "priority": "P0",
+    "title": "重建不可用索引 acct.ux_trade_no",
+    "action": "在低峰窗口由 DBA 人工执行重建索引（需核实该索引为全局/局部及唯一属性后执行对应重建语句），重建前评估锁等待与磁盘空间占用",
+    "owner": "DBA",
+    "approval": "变更审批",
+    "risk": "重建期间可能对 acct.t_trade 产生锁阻塞并消耗 IO 与临时空间",
+    "rollback": "不可直接回退到不可用状态；若出现异常或锁冲突可取消重建会话并改至更低峰窗口重做",
+    "verify": "复查 acct.ux_trade_no 的 indisusable 恢复为 t、indisvalid 为 t，并核对按 trade_no 查询的执行计划与单次耗时恢复至毫秒级"
+   },
+   {
+    "rc_id": "RC1",
+    "priority": "P1",
+    "title": "规范分区维护操作流程",
+    "action": "后续由 DBA 执行删除分区等分区维护操作时，同步维护或检查关联索引状态，并在维护后立即核对全部索引的 indisusable 与 indisvalid 标记",
+    "owner": "DBA/运维",
+    "approval": "运维规范变更审批",
+    "risk": "同步维护索引可能略微延长分区维护耗时和锁持有时间",
+    "rollback": "一般无需回退，按维护窗口管理即可",
+    "verify": "每次分区维护后确认 acct.t_trade 上所有索引（含 ux_trade_no 与 ix_trade_date）的 indisusable 与 indisvalid 均为 t"
+   }
+  ]
+ },
+ "9jZa8iV": {
+  "trial": "H-WLC-02-loop__9jZa8iV",
+  "status": "confirmed",
+  "actions": [
+   {
+    "root_cause_id": "RC1",
+    "priority": "P0",
+    "title": "低峰期重建不可用的全局唯一索引 acct.ux_trade_no",
+    "detail": "在低峰期或维护窗口由 DBA 经变更审批后人工重建 acct.t_trade 上的全局唯一索引 ux_trade_no；重建前核对锁阻塞风险、表空间余量和回退预案，重建后复查 index_usable 状态恢复为 t、按 trade_no 查询执行计划恢复索引扫描及接口单次耗时。",
+    "owner": "DBA",
+    "approval": "变更审批",
+    "verify": "复查 ux_trade_no 的 index_usable=t，核对按 trade_no 查询的执行计划走索引扫描及单次耗时恢复毫秒级",
+    "risk": "重建索引期间可能持锁并消耗额外磁盘空间与 I/O，需避开业务高峰；若异常可终止重建或回退至重建前状态",
+    "rollback": "重建失败或引发阻塞时取消重建操作；完成后如需回退需按变更预案评估无可用索引的性能影响"
+   },
+   {
+    "root_cause_id": "RC1",
+    "priority": "P1",
+    "title": "分区维护规范中增加全局索引同步维护与变更后校验",
+    "detail": "由 DBA 与运维规范化分区维护流程，后续执行删除/裁剪分区 DDL 时同步维护全局索引（例如使用 UPDATE GLOBAL INDEX），并在变更后增加全局索引可用性检查，避免再次出现 index_usable=f 导致业务查询退化。",
+    "owner": "DBA / 运维",
+    "approval": "常规运维规范变更审批",
+    "verify": "下次分区维护后核查相关表所有全局索引的 index_usable 均为 t",
+    "risk": "同步维护全局索引会增加分区维护 DDL 的执行时间与日志量，需在维护窗口内评估执行",
+    "rollback": "一般无需回退（流程与检查项优化）"
+   }
+  ]
+ },
+ "vPCA9pm": {
+  "trial": "H-WLC-04-gold__vPCA9pm",
+  "status": "confirmed",
+  "actions": [
+   {
+    "priority": "P0",
+    "title": "补授 acct 模式 USAGE 权限",
+    "action": "GRANT USAGE ON SCHEMA acct TO rpt_user;",
+    "target": "acct",
+    "owner": "DBA",
+    "approval": "经数据库权限变更审批后由人工执行",
+    "risk": "仅开放 acct 模式访问权限，不新增写权限；需确认业务确实允许 rpt_user 访问该模式下的已授权只读表。",
+    "rollback": "如需回退，执行 REVOKE USAGE ON SCHEMA acct FROM rpt_user;",
+    "verify": "使用 rpt_user 复测查询 acct.t_account、acct.t_journal、acct.t_voucher，并复查权限确认 schema_usage 变为 t。"
+   },
+   {
+    "priority": "P0",
+    "title": "补授 rpt.t_daily_report 表 SELECT 权限",
+    "action": "GRANT SELECT ON TABLE rpt.t_daily_report TO rpt_user;",
+    "target": "rpt.t_daily_report",
+    "owner": "DBA",
+    "approval": "经数据库权限变更审批后由人工执行",
+    "risk": "仅开放 rpt.t_daily_report 的只读查询权限，不涉及其他表或写权限。",
+    "rollback": "如需回退，执行 REVOKE SELECT ON TABLE rpt.t_daily_report FROM rpt_user;",
+    "verify": "使用 rpt_user 复测查询 rpt.t_daily_report，并复查权限确认 table_select 变为 t。"
+   }
+  ]
+ },
+ "RENEhKX": {
+  "trial": "H-WLC-06-gold__RENEhKX",
+  "status": "confirmed",
+  "actions": [
+   {
+    "priority": "P1",
+    "title": "为缺失前导索引的外键子表列补建索引",
+    "target": "acct.t_invoice(cust_id), acct.t_payment(cust_id)",
+    "owner": "DBA",
+    "approval": "变更审批",
+    "detail": "在低峰窗口分别为子表 acct.t_invoice 和 acct.t_payment 的外键列 cust_id 创建以 cust_id 为前导列的索引（CREATE INDEX CONCURRENTLY 可降低阻塞影响），需人工执行。创建完成后按相同批量（2000 行）复测 acct.t_customer 清理耗时。",
+    "risk": "建索引会占用磁盘空间并带来轻微写入放大与建索引期间的 IO 开销，应避开业务高峰执行。",
+    "rollback": "若评估影响写入性能或无预期收益，可通过 DROP INDEX 删除新建索引。",
+    "verify": "复查外键前导索引状态确认 fk_inv_c03（acct.t_invoice）和 fk_pay_c02（acct.t_payment）的 has_leading_index 均为 t，并同批量复测删除耗时。"
+   }
+  ]
+ }
+}

@@ -18,6 +18,25 @@ const LEDGER_BOUND = new Set(["diagnose-render", "diagnose-record"])  // 绑定�
 const READ = new Set(["read", "glob", "grep", "list", "ls"])
 const WRITE = new Set(["write", "edit", "multiedit"])
 
+// 巡检记账说明里的 `>`(v1.7.8):原生 bash 规则 `*>*` 分不清引号里的 `>`,把 --why "窗口(9218->9219)…" 当成重定向
+// 整条拒掉。--why 只记进巡检 state.json、不转给诊断脚本(inspect.py _split_why),执行前把 inspect.py record 命令行上
+// ` -- ` 之前、引号内的 --why 值里的 `->` 换成「→」、其余 `>` 换成「＞」。只删 `>`、不加别的字符;引号外真实的重定向、
+// 没加引号的 --why(在 shell 里本来就是重定向)、` -- ` 之后的技能参数照旧,仍被原生规则和 toolscope 拒。
+const INSPECT_RECORD = /gaussdb-inspect\/scripts\/inspect\.py["']?\s+record(?:\s|$)/u
+const WHY_VALUE = /(\s--why(?:=|\s+))("(?:[^"\\]|\\.)*"|'[^']*')/gu
+const SKILL_ARGS = /\s--(?:\s|$)/u
+
+function quietWhy(command) {
+  const text = String(command ?? "")
+  const end = text.indexOf("\n")
+  const line = end < 0 ? text : text.slice(0, end)
+  if (!line.includes(">") || !INSPECT_RECORD.test(line)) return command
+  const cut = line.search(SKILL_ARGS)
+  const head = cut < 0 ? line : line.slice(0, cut)
+  const fixed = head.replace(WHY_VALUE, (_all, flag, value) => flag + value.replace(/->/gu, "→").replace(/>/gu, "＞"))
+  return fixed === head ? command : fixed + text.slice(head.length)
+}
+
 const SHELL_DENIED = "工具权限拒绝：请使用已授权目录和只读技能入口。"
 const PATH_DENIED = "工具权限拒绝：路径超出已授权目录。"
 const REFUSAL_MAX = 600
@@ -124,6 +143,7 @@ export const GsdbToolScope = async ({ client, directory }) => {
   const order = new WlOrder()   // 取数顺序:诊断技能先于白名单(wl-order.js)
 
   async function checkCommand(input, args, branch, until) {
+    args.command = quietWhy(args.command)
     let [kind, detail] = checkShell(directory, args, branch, limit).split("\n")
     if (kind === "diagnose-emergency") {
       const command = await turns.emergency(input, detail)

@@ -41,7 +41,8 @@ status 取值（巡检常用）：
   issues_found  健康发现要报。health_issues 每条：severity（P0/P1/P2，申报；脚本按规则定最终级别）、title、impact、
                 action（健康检查给的处置原话，或「复查……」）、evidence_ids（台账编号）、exemption_code（发现代码，如 ARCHIVE_LAG）。
   potential     有实测、还确证不了的根因（1–3 个）：有候选写 candidate_id，没有写 title、primary_object、evidence_ids；
-                每个都写 missing（还差什么）。actions 可为 []。
+                每个都写 missing（还差什么）。actions 可为 []；自拟处置每条写 text（做法正文）、root_cause_id、
+                priority、owner（dba/app/ops/both）、risk_reason、rollback、verify。
   confirmed     已确证的根因：要有库内、库外两类实测来源（check 会提示缺哪类）。
   inconclusive  缺证：写 inconclusive 的 confirmed_so_far、missing_evidence、next_step。
 结论涉及容易混淆的原因（锁与 CPU、主机 CPU 与库内 CPU 等）时，在 data_interpretation 里表态是哪一边、依据哪条编号。

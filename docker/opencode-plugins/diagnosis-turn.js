@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
+import { readFileSync, statSync } from "node:fs"
 import { awaitingSubmission, changesResponse, writingResponse } from "./writing-response.js"
 import {
   catalogCommand, diagnosisQuestion, directCommand, firstReadCommand, MISSING_MATERIAL, recordCommand, submitCommand, submitTool, triageCommand,
@@ -47,8 +48,41 @@ function localReply(markdown, request, usage) {
     { headers: { "Content-Type": "text/event-stream", "X-GSDB-Source": "diagnose-render" } })
 }
 
-function verifiedSections(output, sections) {
-  if (!Array.isArray(sections) || !sections.length) return
+// 写作素材核对:旧回执 sections 是各段原文,要按顺序原样出现在回包里;新回执(v1.7.8)只给每段的开头、UTF-8 字节数与
+// SHA-256(common/evidence/writing_receipt.py),按开头找到这一段、按字节数取出、哈希对上才算,取出的原文交给写作。
+const MAX_DIGEST_TRIES = 64
+
+function digestSections(output, digests) {
+  const data = Buffer.from(output, "utf8")
+  const sections = []
+  let offset = 0
+  for (const digest of digests) {
+    if (typeof digest?.head !== "string" || !digest.head || !Number.isSafeInteger(digest.bytes) || digest.bytes <= 0 ||
+        typeof digest.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(digest.sha256)) return
+    const head = Buffer.from(digest.head, "utf8")
+    let start = data.indexOf(head, offset), piece
+    for (let tries = 0; start >= 0 && tries < MAX_DIGEST_TRIES; tries++, start = data.indexOf(head, start + 1)) {
+      const candidate = data.subarray(start, start + digest.bytes)
+      if (candidate.length === digest.bytes && createHash("sha256").update(candidate).digest("hex") === digest.sha256) {
+        piece = candidate
+        break
+      }
+    }
+    if (!piece) return
+    const text = piece.toString("utf8")
+    if (!text.trim()) return
+    sections.push(text)
+    offset = start + digest.bytes
+  }
+  return sections
+}
+
+function verifiedSections(output, receipt) {
+  const sections = receipt?.sections
+  if (!Array.isArray(sections)) {
+    return Array.isArray(receipt?.digests) && receipt.digests.length ? digestSections(output, receipt.digests) : undefined
+  }
+  if (!sections.length) return
   let offset = 0
   for (const section of sections) {
     if (typeof section !== "string" || !section.trim()) return
@@ -57,6 +91,33 @@ function verifiedSections(output, sections) {
     offset = start + section.length
   }
   return sections
+}
+
+// 回包超过 opencode 单次工具输出上限时被截成「...output truncated... Full output saved to <路径>」(v1.7.8):
+// 只认 opencode 自己落盘的那个文件(metadata.truncated 为真时的 outputPath;没有时认截断提示里的路径,绝对路径、
+// tool-output 目录下 tool_ 开头、不带 ..),读全文核对回执;读不了、不像落盘文件时用回包本身。
+const TRUNCATED = /\.\.\.(?:\d+ \w+ |output )?truncated\.\.\./u
+const SAVED_OUTPUT = /Full output saved to:?\s+(\S+)/u
+const SAVED_PATH = /^\/(?:[^\n]*\/)?tool-output\/tool_[A-Za-z0-9]+$/u
+const MAX_SAVED_BYTES = 8 * 1024 * 1024
+
+function savedPath(result) {
+  const path = result.metadata?.truncated === true && typeof result.metadata.outputPath === "string" ?
+    result.metadata.outputPath : TRUNCATED.test(result.output) ? result.output.match(SAVED_OUTPUT)?.[1] : undefined
+  return path && SAVED_PATH.test(path) && !path.split("/").includes("..") ? path : undefined
+}
+
+export function fullOutput(result) {
+  const path = savedPath(result)
+  if (!path) return result.output
+  try {
+    const size = statSync(path).size
+    if (size <= MAX_SAVED_BYTES) return readFileSync(path, "utf8")
+    console.warn("gsdb-diagnosis-render 截断回包的全文过大，未读取 " + size)
+  } catch (error) {
+    console.warn("gsdb-diagnosis-render 读不到截断回包的全文 " + (error?.code || error?.message || error))
+  }
+  return result.output
 }
 
 function verifiedEnvironment(output, value) {
@@ -76,7 +137,9 @@ function rememberNames(session, environment) {
 
 function verifiedResult(result, call) {
   if (typeof result.output !== "string") return
-  const lines = result.output.split("\n")
+  // 回包被截断时按落盘的全文找回执、核对素材;给模型看的回包照旧是截断后的那份,只摘掉回执行
+  const full = call.kind === "diagnose-render" ? fullOutput(result) : result.output
+  const lines = full.split("\n")
   for (const line of lines) {
     const markers = call.kind === "changes-environment" ? [CHANGES_ENV] :
       call.kind === "diagnose-triage" ? [TRIAGE_CLOCK] : [FINAL_RECEIPT, WRITING_RECEIPT, RETRY_RECEIPT]
@@ -85,7 +148,8 @@ function verifiedResult(result, call) {
     let receipt
     try { receipt = JSON.parse(line.slice(prefix.length)) } catch { continue }
     if (receipt?.call !== call.nonce) continue
-    result.output = lines.filter(row => row !== line).join("\n")
+    const body = lines.filter(row => row !== line).join("\n")
+    result.output = full === result.output ? body : result.output.split("\n").filter(row => row !== line).join("\n")
     if (typeof result.metadata?.output === "string") {
       result.metadata.output = result.metadata.output.split("\n").filter(row => row !== line).join("\n")
     }
@@ -107,25 +171,31 @@ function verifiedResult(result, call) {
     if (prefix === RETRY_RECEIPT) {
       const pack = receipt.pack
       if (result.metadata?.exit === 2 && Number.isSafeInteger(receipt.deadline_ms) &&
-          pack?.ledger_id === receipt.ledger_id && pack.pack_id === receipt.pack_id && pack.degraded === true &&
-          pack.status === "inconclusive" && typeof pack.rendered_markdown === "string" && pack.rendered_markdown.trim() &&
-          typeof receipt.repair === "string" && receipt.repair && result.output.includes(receipt.repair)) {
+          pack?.ledger_id === receipt.ledger_id && pack.pack_id === receipt.pack_id && backupStatus(pack) &&
+          typeof pack.rendered_markdown === "string" && pack.rendered_markdown.trim() &&
+          typeof receipt.repair === "string" && receipt.repair && body.includes(receipt.repair)) {
         return { deadline: receipt.deadline_ms, pack, ledger: receipt.ledger_id }
       }
       return
     }
     if (result.metadata?.exit !== 0) return
     if (prefix === WRITING_RECEIPT) {
-      const sections = verifiedSections(result.output, receipt.sections)
+      const sections = verifiedSections(body, receipt)
       if (sections) return { sections, fallback: receipt.fallback, ledger: receipt.ledger_id,
         environment: verifiedEnvironment(sections[0], receipt.environment) }
     } else {
       const markdown = receipt.markdown
-      if (typeof markdown === "string" && markdown.trim() && result.output.includes(markdown.trimEnd())) {
+      if (typeof markdown === "string" && markdown.trim() && body.includes(markdown.trimEnd())) {
         return { answer: markdown, ledger: receipt.ledger_id }
       }
     }
   }
+}
+
+// 退回时的备选包(v1.7.8):已核验的缺证结论,或收口挽救后过了证据门的判断成稿(diagnose.py _backup_pack)
+export function backupStatus(pack) {
+  return (pack?.degraded === true && pack.status === "inconclusive") ||
+    (pack?.degraded === false && ["confirmed", "potential"].includes(pack.status) && !!pack.judgment)
 }
 
 // 这份台账(编号或文件)是不是本轮做过首诊的:最近一次首诊的那份,或本轮别的实例首诊的那份
@@ -193,15 +263,23 @@ function writingRequest(request, final, provider) {
 
 // 写作那一步偶发回了空的、没写完的或带工具协议的正文(v1.7.2 rc9):很快就失败的,按同一份素材再写一次,两次都不行
 // 才交后备正文;写了很久才失败的不再重写,免得拖过收尾时限。被取消的照旧往上抛,不重写。
+// 模型服务返回 HTTP 4xx / 5xx 的(v1.7.8),离本轮写作时限(writeUntil)还够写一次就再写一次:写作请求没有硬中止,
+// 剩余时间要不少于第一次实际写的时长(且不少于 MIN_REWRITE_MS),免得重写拖过整轮时限、连后备正文都交不出。
 // attempt(reply) 发一次写作请求,失败时用 reply 交后备正文;第一次失败先记下后备,不交。
 export const WRITING_RETRY_WITHIN_MS = 30000
+export const MIN_REWRITE_MS = 8000            // 与收尾写作的最短写作时间(turn-closing.js MIN_WRITE_MS)一致
 
-export async function writeOnceMore(attempt, localReply) {
+export async function writeOnceMore(attempt, localReply, until) {
   const started = Date.now()
   let failed
   const first = await attempt((...reply) => { failed = reply })
   if (!failed) return first
-  if (Date.now() - started > WRITING_RETRY_WITHIN_MS) return localReply(...failed)
+  const status = failed[3]?.status
+  const rejected = Number.isInteger(status) && status >= 400 && status < 600
+  const quick = Date.now() - started <= WRITING_RETRY_WITHIN_MS
+  const room = Number.isFinite(until) && until - Date.now() >= Math.max(MIN_REWRITE_MS, Date.now() - started)
+  if (!quick && !(rejected && room)) return localReply(...failed)
+  if (rejected) console.warn("gsdb-diagnosis-writing 写作返回 HTTP " + status + "，按同一份素材再写一次")
   return attempt(localReply)
 }
 
@@ -343,8 +421,10 @@ export class DiagnosisTurns {
       env.GSDB_ENV_NAMES = JSON.stringify(Object.fromEntries(session.knownNames))
     }
     // 本轮收尾时刻(以提问时刻封顶,比台账的首诊起点早)交给 render:退回后剩的时间不够再改一次时由它当场收口(v1.7.2 rc9)
-    const until = call?.kind === "diagnose-render" ? session.pending.get(call.user)?.deadline : undefined
-    if (Number.isFinite(until)) env.GSDB_RENDER_UNTIL_MS = String(Math.trunc(until))
+    const until = call ? session.pending.get(call.user)?.deadline : undefined
+    if (call?.kind === "diagnose-render" && Number.isFinite(until)) env.GSDB_RENDER_UNTIL_MS = String(Math.trunc(until))
+    // 首诊内置必查(v1.7.7,common/triage/must_check_run.py)按同一收尾时刻给提交和写作留出时间,不够就不跑
+    if (call?.kind === "diagnose-triage" && Number.isFinite(until)) env.GSDB_TURN_DEADLINE_MS = String(Math.trunc(until))
   }
 
   transport(config) {
@@ -401,7 +481,7 @@ export class DiagnosisTurns {
       }
       const writing = writingRequest(request, final, id)
       return writeOnceMore(reply => writingResponse(() => upstream(url, { ...init, headers, body: JSON.stringify(writing) }),
-        writing, final.fallback, reply, init?.signal || url?.signal, final.environment), localReply)
+        writing, final.fallback, reply, init?.signal || url?.signal, final.environment), localReply, final.writeBy)
     }
   }
 
@@ -494,7 +574,11 @@ export class DiagnosisTurns {
     }
     s.pending.delete(user)
     if ((final.sections || merged) && !question.length) throw new Error("无法关联本次写作素材与原用户问题")
-    if (!s.closed.has(user)) s.closed.set(user, merged ? { ...merged.closed, question, agent } : { ...final, question, agent, file })
+    // writeBy:本轮写作时限(提问后 175 / 295 秒),写作返回 4xx / 5xx 时据此决定还能不能再写一次(v1.7.8)
+    const writeBy = writeUntil({ started: turn.started, compound: Boolean(prev?.compound) })
+    if (!s.closed.has(user)) {
+      s.closed.set(user, merged ? { ...merged.closed, question, agent, writeBy } : { ...final, question, agent, file, writeBy })
+    }
   }
 
   // 复合题把本轮已有截止点顺延到复合档(与新回执取早者),再跑首诊不能二次顺延;两档都以提问时刻封顶。

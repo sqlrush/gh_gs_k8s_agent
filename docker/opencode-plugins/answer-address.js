@@ -9,6 +9,9 @@
 //         --status 的「| 句柄 | 应用 | 目标 | 数据库 | 最后使用 |」表的「目标」列。这几处是 login.py 的固定写法,
 //         单测与 login.py 源码逐字核对;登录输出里别的地址(按应用汇总的来源、可选实例清单)、同一条命令里
 //         接着跑的别的脚本输出的表格都不算。登录命令认整条路径,也认先 cd 到技能目录再跑 scripts/login.py 的写法。
+//       - 首诊自带登录(v1.7.7):diagnose.py triage --alias / --ip --database 没有会话时自己登录,登录段
+//         (agent/common/triage/autologin.py 的 compact)打在首诊输出最前面,前面最多一段按默认实例登录的说明。
+//         只认首诊命令是这条 bash 的第一条命令、且输出开头就是这一段的;首诊正文里的表格、标题一概不看。
 //     拿不到这两样事实时一律掩:漏掩违反红线,多掩一个实例地址不违反。
 //   · 版本号不是地址:紧跟在「版本 / 版本号 / version / 内核 / kernel / build / release」后面(中间可隔一个产品名)、
 //     紧跟在产品名(GaussDB / openGauss / PostgreSQL / MogDB,可带「Kernel / 内核」)后面、或后面紧跟「版」字的
@@ -40,6 +43,9 @@ const SECTION_STOP = /^[ \t]*(?:\||#)/u          // 「# 已登录」之后的�
 const STATUS_HEAD = new RegExp(String.raw`^\|[ \t]*${["句柄", "应用", "目标", "数据库", "最后使用"].join(String.raw`[ \t]*\|[ \t]*`)}` +
   String.raw`[ \t]*\|[ \t]*\n\|[-:| \t]+\|[ \t]*$`, "mu")
 const STATUS_TARGET = 3                 // 「| 句柄 | 应用 | 目标 |」按「|」切开后的下标
+// 首诊自带登录:首诊得是第一条命令(前面可带环境变量赋值);输出开头可有一段按默认实例登录的说明
+const TRIAGE_COMMAND = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*python3?\s+\S*gaussdb-diagnose\/scripts\/diagnose\.py[ \t]+triage\b/u
+const TRIAGE_LEAD = /^\s*(?:(?:别名「[^」\n]*」没有登记|问题里没指明实例)，已按默认实例「[^」\n]*」登录[^\n]*\n\n)?# 已登录[ \t]*(?=\n)/u
 
 /** 掩码写法:前三段换成 x,只留最后一段。 */
 export function maskedAddress(address) {
@@ -78,26 +84,46 @@ function statusTargets(output) {
 // login.py 自己那一段:「# 已登录」标题到它后面的第一张表(或下一个标题)为止。句柄行只认标题与这张表之间的;
 // 行只认这张表里连续的,且这张表得是「| 项 | 值 |」表。同一条命令里接着跑的别的脚本的输出一概不看
 function describedTargets(output) {
-  const values = []
-  for (const head of output.matchAll(LOGIN_HEAD)) {
-    const lines = output.slice(head.index + head[0].length).split("\n")
-    const stop = lines.findIndex(line => SECTION_STOP.test(line))
-    const first = stop < 0 ? lines.length : stop
-    for (const line of lines.slice(0, first)) values.push(LOGIN_BANNER.exec(line)?.[1])
-    if (stop < 0 || !LOGIN_TABLE.test(lines[stop])) continue
-    for (const line of tableRows(lines.slice(stop + 1))) values.push(LOGIN_ROW.exec(line)?.[1])
+  return [...output.matchAll(LOGIN_HEAD)].flatMap(head => sectionTargets(output.slice(head.index + head[0].length)))
+}
+
+// 「# 已登录」标题之后的一段:句柄行、紧跟的「| 项 | 值 |」表里的实例行
+function sectionTargets(rest) {
+  const lines = rest.split("\n")
+  const stop = lines.findIndex(line => SECTION_STOP.test(line))
+  const first = stop < 0 ? lines.length : stop
+  const values = lines.slice(0, first).map(line => LOGIN_BANNER.exec(line)?.[1])
+  if (stop >= 0 && LOGIN_TABLE.test(lines[stop])) {
+    values.push(...tableRows(lines.slice(stop + 1)).map(line => LOGIN_ROW.exec(line)?.[1]))
   }
   return values.filter(Boolean)
 }
 
-/** 一次 bash 调用若是 gaussdb-login,取出 login.py 报出的当前连接实例地址;别的命令、别的输出一律是空集。 */
+// 首诊自带登录:只看输出开头的那一段登录
+function triageTargets(output) {
+  const lead = TRIAGE_LEAD.exec(output)
+  return lead ? sectionTargets(output.slice(lead[0].length)) : []
+}
+
+/** 一次 bash 调用若是 gaussdb-login 或自带登录的首诊,取出报出的当前连接实例地址;别的命令、别的输出一律是空集。 */
 export function loginAddresses(command, output) {
-  if (!isLoginCommand(command) || typeof output !== "string") return new Set()
-  const values = [...statusTargets(output), ...describedTargets(output)]
+  if (typeof output !== "string") return new Set()
+  const values = isLoginCommand(command) ? [...statusTargets(output), ...describedTargets(output)]
+    : isTriageCommand(command) ? triageTargets(output) : []
   return new Set(values.flatMap(value => [...addressesIn(value)]))
 }
 
 export function isLoginCommand(command) {
   const text = String(command ?? "")
   return LOGIN_COMMAND.test(text) || (LOGIN_DIR.test(text) && LOGIN_SCRIPT.test(text))
+}
+
+/** 首诊命令(diagnose.py triage)是这条 bash 的第一条命令:没有会话时它自己登录,输出开头是登录段。 */
+export function isTriageCommand(command) {
+  return TRIAGE_COMMAND.test(String(command ?? ""))
+}
+
+/** 输出里可能报出登录实例的命令:gaussdb-login,或自带登录的首诊。 */
+export function mayLogIn(command) {
+  return isLoginCommand(command) || isTriageCommand(command)
 }

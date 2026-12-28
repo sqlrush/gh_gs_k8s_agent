@@ -4,7 +4,8 @@ finish / fallback。
 
   start     第 0–2 轮:校验触发、并发保护、登录、几路并行取证(日检带整体体检)、拐点定位、建账,输出巡检首诊回执
   check     第 4 轮:充分性检查,不足时程序补调库外接口并给出库内补采命令(最多两轮);末尾附按台账预填好的提交块
-  submit    只给出按台账预填好、已在本地过了证据门的提交块(照抄执行即提交)
+  submit    只给出按台账预填好、已在本地过了证据门的提交块(照抄执行即提交);带 --render 时直接按这份预填判断走
+            同一条 render(取证截止后巡检插件替模型提交,省掉抄写那一轮;已有结论或预填没过本地核对时退出码 2)
   record / detail / plan-branch / confirm / render
             转交诊断脚本执行(同一套证据台账与证据门);render 强制同行复核,通过后自动 finish;
             巡检台账里没有体检实测时 render 拒收 healthy(没查不等于没问题);start 已跑过整体体检时
@@ -39,7 +40,7 @@ for _anc in _HERE.parents:
         sys.path.insert(0, str(_anc))
         break
 
-from common.inspect import (checkflow, closing, fallback, flow, health_round, judgment_help,  # noqa: E402
+from common.inspect import (call_gaps, checkflow, closing, fallback, flow, health_round, judgment_help,  # noqa: E402
                             ledger_view, platform_record, submit_block, workdir)
 
 SKILLS_DIR = _HERE.parents[2]
@@ -104,7 +105,33 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_submit(args: argparse.Namespace) -> int:
-    return _emit(*submit_block.for_work(_work(args.work, args.ledger), str(_HERE)))
+    work = _work(args.work, args.ledger)
+    if getattr(args, "render", False):
+        return _prefilled_render(work)
+    return _emit(*submit_block.for_work(work, str(_HERE)))
+
+
+def _prefilled_render(work: pathlib.Path) -> int:
+    """submit --render:按台账预填的判断走 render(与模型照抄提交块同一条路:同一证据门、通过后自动 finish)。
+    首诊命中的无关先例让第一次只因先例被退回时,原样再交一次(第二次按「与先例的关系尚未核清」核对,同 render 规则)。"""
+    argv, judgment, why = submit_block.render_args(work)
+    if argv is None:
+        return _emit(2, "error: %s" % why)
+    ledger_ref = _option(argv, "--ledger")
+    waive = bool(_pending_precedents(ledger_ref, judgment))
+    code = cmd_forward("render", argv, judgment_text=judgment)
+    if code == 2 and waive and not (work / workdir.STATUS_FILE).exists():
+        code = cmd_forward("render", argv, judgment_text=judgment)
+    return code
+
+
+def _pending_precedents(ledger_ref: str, judgment: str) -> Tuple[str, ...]:
+    import json
+    from common.evidence.ledger import load_ledger
+    try:
+        return submit_block.pending_precedents(load_ledger(ledger_ref), json.loads(judgment))
+    except (OSError, ValueError):
+        return ()
 
 
 def cmd_finish(args: argparse.Namespace) -> int:
@@ -183,8 +210,11 @@ def _health_rerun(argv: Sequence[str], ledger_ref: str) -> str:
     return health_round.already_ran(state.get("health_ids") or ())
 
 
-def _read_judgment(argv: Sequence[str]) -> Tuple[Optional[str], str]:
-    """(转给子进程的标准输入, 判断原文)。--judgment 缺省或为 - 时读标准输入;是文件时读文件(子进程自己再读)。"""
+def _read_judgment(argv: Sequence[str], given: Optional[str] = None) -> Tuple[Optional[str], str]:
+    """(转给子进程的标准输入, 判断原文)。given:调用方已经备好的判断(submit --render);--judgment 缺省或为 - 时
+    读标准输入;是文件时读文件(子进程自己再读)。"""
+    if given is not None:
+        return given, given
     arg = _option(argv, "--judgment") or "-"
     if arg == "-":
         try:
@@ -216,10 +246,10 @@ def _ledger_detail(argv: Sequence[str], ledger_ref: str) -> Optional[Tuple[int, 
         return 2, "error: %s\n" % exc
 
 
-def _healthy_guard(argv: Sequence[str], ledger_ref: str) -> Tuple[Optional[str], str]:
+def _healthy_guard(argv: Sequence[str], ledger_ref: str, given: Optional[str] = None) -> Tuple[Optional[str], str]:
     """(转给子进程的标准输入, 退回说明)。巡检台账里没有体检实测却申报 healthy 时给退回说明。"""
     from common.evidence.ledger import load_ledger
-    stdin_text, text = _read_judgment(argv)
+    stdin_text, text = _read_judgment(argv, given)
     try:
         ledger = load_ledger(ledger_ref) if ledger_ref else None
     except (OSError, ValueError):
@@ -249,7 +279,7 @@ def _print(out: str, err: str) -> None:
         sys.stderr.flush()
 
 
-def cmd_forward(sub: str, argv: Sequence[str]) -> int:
+def cmd_forward(sub: str, argv: Sequence[str], judgment_text: Optional[str] = None) -> int:
     if sub == "render" and ("-h" in argv or "--help" in argv):
         return _emit(0, judgment_help.text())          # 巡检档的判断字段与最小样例(诊断的帮助不讲健康问题)
     argv, why = _split_why(argv) if sub == "record" else (list(argv), "")
@@ -259,7 +289,7 @@ def cmd_forward(sub: str, argv: Sequence[str]) -> int:
     before = _ledger_ids(ledger_ref) if sub == "record" else ()
     stdin_text = None
     if sub == "render":
-        stdin_text, refusal = _healthy_guard(argv, ledger_ref)
+        stdin_text, refusal = _healthy_guard(argv, ledger_ref, judgment_text)
         if refusal:
             return _emit(2, refusal)
     rerun = _health_rerun(argv, ledger_ref) if sub == "record" else ""
@@ -274,6 +304,8 @@ def cmd_forward(sub: str, argv: Sequence[str]) -> int:
         code, out, err = _forward(sub, argv) if stdin_text is None else _forward(sub, argv, stdin_text)
     _print(out, err)
     work = _ledger_work(ledger_ref) if ledger_ref else None
+    if work is not None and sub == "record" and not platform_record.wanted(argv):
+        _note_call(work, argv, code, err)
     if work is None or code != 0:
         return code
     if sub == "record":
@@ -290,6 +322,46 @@ def _ledger_ids(ledger_ref: str) -> Tuple[str, ...]:
         return tuple(it.id for it in load_ledger(ledger_ref).items)
     except (OSError, ValueError):
         return ()
+
+
+def _skill_call(argv: Sequence[str]) -> Tuple[str, str]:
+    """(技能名, 「技能 子命令」):` -- ` 之后的技能名与紧跟的子命令(紧跟的是选项时只有技能名)。"""
+    skill = list(argv[list(argv).index("--") + 1:]) if "--" in argv else []
+    if not skill:
+        return "", ""
+    sub = skill[1] if len(skill) > 1 and not skill[1].startswith("-") else ""
+    return skill[0], " ".join(x for x in (skill[0], sub) if x)
+
+
+def _of_skill(text: object, skill: str) -> bool:
+    """未核实项 / 失败说明是这个技能的(「gaussdb-wdr collect」「gaussdb-wdr collect:……」)。"""
+    return str(text) == skill or str(text).startswith((skill + " ", skill + ":"))
+
+
+def _note_call(work: pathlib.Path, argv: Sequence[str], code: int, err: str) -> None:
+    """record 转交的技能失败(退出码非 0)记进未核实项与失败说明(收尾按说明分参数不全 / 超时 / 被拒写);
+    同一技能后来成功了就撤掉这一条。"""
+    skill, name = _skill_call(argv)
+    if not skill:
+        return
+    try:
+        state = workdir.load_state(work)
+    except (OSError, ValueError):
+        return
+    unchecked = list(state.get("unchecked") or [])
+    errors = list(state.get(call_gaps.ERRORS_KEY) or [])
+    if code == 0:
+        unchecked = [u for u in unchecked if not _of_skill(u, skill)]
+        errors = [e for e in errors if not _of_skill(e, skill)]
+    else:
+        first = next((ln.strip() for ln in str(err or "").splitlines() if ln.strip()), "退出码 %d" % code)
+        first = first[len("error:"):].strip() if first.lower().startswith("error:") else first
+        unchecked = list(dict.fromkeys(unchecked + [name]))
+        errors = [e for e in errors if not str(e).startswith(name + ":")] + ["%s:%s" % (name, first[:160])]
+    try:
+        workdir.updated_state(work, unchecked=unchecked, **{call_gaps.ERRORS_KEY: errors})
+    except (OSError, ValueError) as exc:
+        print("warn: 调用结果没写进巡检状态（%s）" % exc, file=sys.stderr)
 
 
 def _note_supplement(work: pathlib.Path, ledger_ref: str, before: Sequence[str], argv: Sequence[str],
@@ -318,6 +390,9 @@ def build_parser() -> argparse.ArgumentParser:
         # 模型常照 record / render 的写法带上这两个:不需要,收下不报错(工作目录按会话环境推算)
         p.add_argument("--session", default="", help="可不写(按会话环境推算)")
         p.add_argument("--ledger", default="", help="可不写(按会话环境推算)")
+        if name == "submit":
+            p.add_argument("--render", action="store_true",
+                           help="直接按预填判断提交(取证截止后巡检插件用;已有结论时不提交)")
     return ap
 
 

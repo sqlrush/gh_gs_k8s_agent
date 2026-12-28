@@ -1,0 +1,203 @@
+{
+  "phase": "finished",
+  "session": {
+    "id": "ses_d4e3c6552ffefNonoAl54MYfY2",
+    "title": "New session - 2026-12-26T09:51:56.077Z",
+    "created_ms": 1798278716077,
+    "local": false
+  },
+  "instance": "10.0.0.9",
+  "db": "postgres",
+  "role": "主库",
+  "version": "GaussDB 505.2.1.SPC0800",
+  "level": "L0",
+  "level_reason": "只给了实例",
+  "trigger": {
+    "instance": "10.0.0.9",
+    "db": "",
+    "text": "",
+    "alert": {},
+    "window": {},
+    "hints": {},
+    "source": "",
+    "ref": "",
+    "deadline_s": 300.0,
+    "form": "json",
+    "notes": []
+  },
+  "slots": {
+    "object": {
+      "slot": "object",
+      "label": "对象",
+      "state": "measured",
+      "basis": [
+        "触发方给的实例：10.0.0.9",
+        "登录实测：主库，GaussDB 505.2.1.SPC0800",
+        "api:api.gaussdb.instance.list：管控平台上的实例 gauss-713c（2cbf1e208fec37e6c5ce657963f904a3in14）状态 ACTIVE，版本 505.2.1.SP",
+        "api:api.gaussdb.instance.components：组件 9 个，状态分布 Standby×4，Primary×2，StateFollower×2，StateLeader×1；cm_1(CM,primary) P"
+      ]
+    },
+    "time": {
+      "slot": "time",
+      "label": "时间",
+      "state": "measured",
+      "basis": [
+        "sql:diag.asp_wait_series：库内拐点 2026-12-26 07:57:00:平均活跃会话由约 18.94个 升到 49.0个(突增,峰值为基线 2.26 倍)，时段末（09:37）38.",
+        "api:api.tpops.monitor.metrics：平台监控拐点 2026-12-26 08:00:00:节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_u",
+        "E1：本次前台采样：活跃会话 48 个，等锁会话 0 个",
+        "E23：库内拐点 2026-12-26 07:57:00:平均活跃会话由约 18.94个 升到 49.0个(突增,峰值为基线 2.26 倍)，时段末（09:37）38."
+      ]
+    },
+    "phenomenon": {
+      "slot": "phenomenon",
+      "label": "现象",
+      "state": "measured",
+      "basis": [
+        "api:api.gaussdb.backup.list：时间窗内本实例的备份 3 次：auto COMPLETED（2026-12-26 01:26:49 ~ 2026-12-26 01:51:06，用时 24 分钟",
+        "api:api.gaussdb.backup.restore_windows：可恢复时间段 1 段（新到旧）：2026-12-24 23:45:00 ~ 2026-12-26 09:36:18（未给起点,取终点前 24 小时;最近可恢复到",
+        "api:api.tpops.alarm.records：时间窗内本实例没有告警记录（未给起点,取终点前 24 小时）",
+        "api:api.tpops.alarm.counts：平台当前告警数（全平台口径，不分实例）：系统/notice 0 条，系统/minor 0 条，系统/major 0 条，系统/critical 0 条，实例/n"
+      ]
+    },
+    "scope": {
+      "slot": "scope",
+      "label": "范围",
+      "state": "measured",
+      "basis": [
+        "sql:diag.asp_sql_series：拐点后涨得最多的语句 1021684732(COMMIT):平均活跃会话 2.84 → 6.63 个",
+        "E2：当前连接配置 statement_timeout = 60 秒",
+        "E5：会话 pid=140231864313600（report-svc，rpt_user）的语句 2846113907 已执行 1220 秒仍未结束（长语句门槛 3",
+        "E7：会话 pid=140231864313600 此刻的运行态计划（gs_get_explain 取内核里正在执行的计划，未执行该语句；行数为估算）：Hash Jo"
+      ]
+    },
+    "change": {
+      "slot": "change",
+      "label": "变化",
+      "state": "measured",
+      "basis": [
+        "E2：当前连接配置 statement_timeout = 60 秒",
+        "E4：近 24 小时：DDL 0 项 ｜ 统计/回收更新 0 表 ｜ GUC 参数变化未取数",
+        "E59：时间窗内参数模板没有修改记录（未给起点,取终点前 168 小时;参数模板 id 取自参数模板列表里名为 gauss-713c-params 的模板）",
+        "E60：时间窗内本实例的平台任务 1 个：「CreateGaussDBV5AutoBackup」Completed（2026-12-26 01:26:49 ~ 2026"
+      ]
+    },
+    "cause": {
+      "slot": "cause",
+      "label": "因果证据",
+      "state": "measured",
+      "basis": [
+        "候选「长时间执行的语句占着大量动态内存」"
+      ]
+    },
+    "exclusion": {
+      "slot": "exclusion",
+      "label": "排除",
+      "state": "empty",
+      "basis": []
+    }
+  },
+  "alert_verdict": "n/a",
+  "alert_basis": "",
+  "onset": "约从 2026-12-26 07:57:00 开始，突增，库内与平台两侧拐点一致(相差 180 秒),起点按库内时刻 2026-12-26 07:57:00:库内平均活跃会话由约 18.94个 升到 49.0个(突增,峰值为基线 2.26 倍)，时段末（09:37）38.5个;平台节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_usage由约 30.17% 升到 53.38%(突增,峰值为基线 1.84 倍)，时段末（09:37）52.63%",
+  "onset_found": true,
+  "unchecked": [
+    "只有库内实测一类来源，且会话 pid=140231864313600 开始时刻约 09:17，不能解释 07:57 开始的库内与平台 CPU 拐点"
+  ],
+  "not_run": [],
+  "claims": [],
+  "ledger": "/data/gdaa/evidence/10.0.0.9__postgres/20261226-093722-75d98f4ae927.json",
+  "handle": "4kky48dqu5dk",
+  "instance_key": "10.0.0.9__postgres",
+  "deadline_s": 300.0,
+  "check_rounds": 1,
+  "supplements": [],
+  "probed": [
+    "backups",
+    "restorable_window",
+    "instance_info",
+    "components",
+    "ha_balance",
+    "hosts",
+    "alarms",
+    "alarm_counts",
+    "storage_usage",
+    "platform_inspections",
+    "platform_inspection_items",
+    "param_history",
+    "tasks",
+    "operations",
+    "top_sql",
+    "slow_sql_list"
+  ],
+  "health_ids": [
+    "E27",
+    "E28",
+    "E29",
+    "E30",
+    "E31",
+    "E32",
+    "E33",
+    "E34",
+    "E35",
+    "E36",
+    "E37",
+    "E38",
+    "E39",
+    "E40",
+    "E41",
+    "E42",
+    "E43",
+    "E44",
+    "E45",
+    "E46",
+    "E47"
+  ],
+  "started_wall": 1798278782.4264193,
+  "receipt": "## 巡检首诊回执\n- 实例：10.0.0.9 / 库 postgres（主库，GaussDB 505.2.1.SPC0800）\n- 级别：L0（只给了实例）\n- 时限：300 秒，取证截止在第 255 秒，已用 66 秒\n- 信息槽：对象✔ 时间✔ 现象✔ 范围✔ 变化✔ 因果证据✘ 排除✘（✔ 本次实测，△ 只有触发方说法，✘ 空）\n- 白名单补查关闭。不要尝试搜索、查看、执行或申请。缺的证据列入未查项。\n- 有先例线索时，先用 kb.py query --q 查现象，再用 kb.py show 核对原文、版本和必要条件。逐项比对本轮实测，条件不符不能套用。\n- 推断起点：约从 2026-12-26 07:57:00 开始，突增，库内与平台两侧拐点一致(相差 180 秒),起点按库内时刻 2026-12-26 07:57:00:库内平均活跃会话由约 18.94个 升到 49.0个(突增,峰值为基线 2.26 倍)，时段末（09:37）38.5个;平台节点 b20fe1a6589f0d10ceb2f878b6530bfeno14 的sys001_cpu_usage由约 30.17% 升到 53.38%(突增,峰值为基线 1.84 倍)，时段末（09:37）52.63%\n- 台账：/data/gdaa/evidence/10.0.0.9__postgres/20261226-093722-75d98f4ae927.json\n- 工作目录：/var/lib/gsdb/inspect/ses_d4e3c6552ffefNonoAl54MYfY2\n- 触发没有给库名，按 postgres 登录\n\n### 健康检查（start 已跑完整体检、结果已在台账，不用再 record gaussdb-health；正文报出关键健康数字并带编号）\n- 已跑整体体检：E27–E47 共 21 条\n- [E37] 总览（命中率、连接、最老事务）：命中率 99.3%、连接 475/2000、未在恢复、最老事务 1218s\n- [E40] 连接：共 475：active 52、idle 423、IIT 0；连接最多的应用：trade-svc 199 条（空闲 182，最晚一条 3 分钟前建立）、query-svc 130…\n- [E39] 最长事务：XACT_LONG pid 140231864313600 1219s\n- [E44] 主备延迟：2 个备库；dn_6003 共落后 992.7K（发送 294.2K / 网络 186.9K / 备机写盘落盘 0B / 回放 511.5K），占比最大的是备机回放（延迟在阈值内…\n- [E46] 空间：3 个库、2 个表空间，最大 1498.1G（仅采集占用量，剩余空间不可知）\n- 发现：ACTIVE_HIGH（E27）、STORAGE_LARGE（E28、E29）、WAIT_LWLOCK_HEAVY（E30）、VACUUM_XMIN_BLOCKED（E31）、SLOWSQL_TOP（E32）、SLOWSQL_RUNNING（E33、E34）、XACT_LONG（E35、E36）\n\n### 内存分析（动态内存过了告警档，start 已补跑 memanalyze snapshot、结果已在台账；正文写清内存落在哪个上下文、占了多少）\n- [E48] 此刻（实时快照，输出里没有取数时刻），L1 实例内存：实例 的 动态内存使用率 = 94.7%（发现 MEM_DYNAMIC_HIGH，阈值 >=70%；dynamic_used_memory 30.28 GB / max_dynamic_memory 31.97 GB）\n- [E49] 此刻（实时快照，输出里没有取数时刻），L2 内存上下文：HashBatchContext 的 context HashBatchContext 占比 = 83.1%（发现 MEM_CONTEXT_DOMINANT，阈值 >=15%；该 context 已用 14.66 GB，占…\n- [E50] 此刻（实时快照，输出里没有取数时刻），L3 会话：1798247689.140231864313600 的 单会话峰值内存 = 15.05 GB（发现 MEM_SESSION_HOG，阈值 >=1.00 GB；会话 1798247689.140231864313600（pid …\n\n### 平台发现（管控接口实测；正文引用时数字照抄并注明接口）\n- GaussDB 管理面 查询备份列表：时间窗内本实例的备份 3 次：auto COMPLETED（2026-12-26 01:26:49 ~ 2026-12-26 01:51:06，用时 24 分钟，success）；auto COMPLETED（2026-12-25 01:26:55 ~ 2026-12-25 01:52:05，用时 25 分钟，succ…\n- GaussDB 管理面 查询可恢复时间段：可恢复时间段 1 段（新到旧）：2026-12-24 23:45:00 ~ 2026-12-26 09:36:18（未给起点,取终点前 24 小时;最近可恢复到 2026-12-26 09:36:18）；最近可恢复到 2026-12-26 09:36:18，离取数时刻 2026-12-26 09:37:18 约 0…\n- TPOPS 告警结果列表：时间窗内本实例没有告警记录（未给起点,取终点前 24 小时）\n- GaussDB 管理面 查询实例存储空间使用信息：存储已用 1565.8 GB，共 4096.0 GB，使用率 38.23%\n- 另有 7 条，全文与其余条目用 detail 加 --source platform 看（--session、--ledger 与下一步的命令相同）\n\n### 下一步（按顺序做，全程不向现场提问）\n   优先核实当下业务影响、平台告警和同一时段的库内读数。已有证据足够时提前提交，剩余时间不足以补采和成文时直接收尾，保留待核项，不反复打印整份台账。\n1. 针对下面的候选原因和竞争假设做区分性取证，每次只取能把一个假设和其他假设分开的证据：\n   `python3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py record --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-093722-75d98f4ae927.json --session 4kky48dqu5dk --why \"<为什么取这一项>\" -- <技能> <参数>`\n2. 取证后跑充分性检查，按它列出的缺口补采（最多两轮）：`python3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py check`\n3. 提交判断：check 输出的末尾是按台账预填好、已在本地过了证据门的提交块（健康发现、候选、归因都已填好编号），照抄执行即可；不要读源码、不要先写文件，判断 JSON 直接写在命令后的 <<'JSON' 输入块里。第一次会返回同行复核清单，自检后加 --peer-reviewed 重交；通过后自动定级并给出状态注释。\n4. 到取证截止线（第 255 秒）还没确证的，写成潜在根因或「待人工确认」，不再取证。\n\n实例：10-0-0-9-postgres｜GaussDB 505.2.1.SPC0800，A 兼容，主库 ｜ 评估：now ~ now ｜ 首诊耗时：5.2s\n调度计划：mode=single\n停止评估：STOP_HEALTH_NO_DRILLDOWN — 健康检查模式只做三档分级，不下钻故障根因\n量级核对：所选候选只解释了 0 / 466 个客户端连接，其余 466 个（主要是 state=idle 的空闲连接）还没解释，先别提交；照抄执行下面的 record 补按应用的连接构成（读数记进台账并编号），再提交：\npython3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py record --session 4kky48dqu5dk --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-093722-75d98f4ae927.json -- gaussdb-health --include overview,conn\n知识库前置：缺陷 KD-0006(本环境 505.2.1.SPC0800 受影响)、KD-0007(本环境 505.2.1.SPC0800 受影响)、KD-0011(本环境 505.2.1.SPC0800 受影响)：版本适用不等于命中，鉴别条件逐条有实测读数前不得归为该缺陷，不归因就不提；要归因在 kb_adoption.defect_verdict 写结论、defect_evidence 按条号填实测编号（如 {\"1\":[\"E3\"]}）\n候选 E5 长时间执行的语句占着大量动态内存｜已核实证据组 E5、E6、E7\n- [E5] 会话 pid=140231864313600（report-svc，rpt_user）的语句 2846113907 已执行 1220 秒仍未结束（长语句门槛 300 秒），所在会话此刻占用内存 14…\n…（详见明细）\n查明细：python3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py detail --session 4kky48dqu5dk --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-093722-75d98f4ae927.json --section evidence\n台账文件：/data/gdaa/evidence/10.0.0.9__postgres/20261226-093722-75d98f4ae927.json\n判断模板（先执行上方 record 补按应用的连接构成，按新实测改写后再提交；时限不够时才用本模板；本模板按潜在根因预填）：\npython3 /opt/agent/config/opencode/skills/gaussdb-inspect/scripts/inspect.py render --session 4kky48dqu5dk --ledger /data/gdaa/evidence/10.0.0.9__postgres/20261226-093722-75d98f4ae927.json --judgment=- <<'JSON'\n{\"status\":\"potential\",\"root_causes\":[{\"candidate_id\":\"E5\",\"missing\":\"只有库内实测一类来源：跑 inspect.py check 补调库外接口，或用 record 的 platform 函数按需取备份、任务、操作日志、监控曲线\"}],\"actions\":[{\"root_cause_id\":\"RC1\",\"candidate_id\":\"A-E5-APP\"}],\"kb_adoption\":{\"precedent_matched\":null,\"precedent_id\":\"S3-20250810-APP-Redis故障与容器重启引发集中建连并挤占会话处理线程\",\"precedent_note\":\"<写实测同异>\",\"adopted_rule_ids\":[]}}\nJSON\n",
+  "status": {
+    "folder": "2026-12-26/巡检_10.0.0.9_175156_4MYfY2",
+    "status": "issues",
+    "top_severity": "P0",
+    "alert_verdict": "n/a",
+    "needs_human": 1,
+    "unchecked": [
+      "只有库内实测一类来源，且会话 pid=140231864313600 开始时刻约 09:17，不能解释 07:57 开始的库内与平台 CPU 拐点"
+    ],
+    "elapsed_s": 170,
+    "fallback": false
+  },
+  "readings": [],
+  "reasoning_gaps": [
+    "只有库内实测一类来源，且会话 pid=140231864313600 开始时刻约 09:17，不能解释 07:57 开始的库内与平台 CPU 拐点"
+  ],
+  "call_gaps": [],
+  "after_change": [],
+  "findings": [
+    {
+      "severity": "P0",
+      "title": "长时间执行的语句占着大量动态内存",
+      "confidence": "potential"
+    }
+  ],
+  "needs_human": [
+    "要确认是不是「长时间执行的语句占着大量动态内存」造成的，还需要：只有库内实测一类来源，且会话 pid=140231864313600 开始时刻约 09:17，不能解释 07:57 开始的库内与平台 CPU 拐点"
+  ],
+  "graded": [
+    {
+      "title": "长时间执行的语句占着大量动态内存",
+      "claimed": "P0",
+      "level": "P0",
+      "deviates": true,
+      "evidence_ids": [
+        "E5",
+        "E6",
+        "E7"
+      ],
+      "code": "",
+      "bucket": "",
+      "basis": "此刻正在发生（E5、E6）",
+      "capped": false
+    }
+  ],
+  "persistent_codes": []
+}
