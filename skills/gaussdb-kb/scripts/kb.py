@@ -144,7 +144,15 @@ def _log_queries(result) -> None:
             "how": _how(result.status), "elapsed_ms": result.elapsed_ms})
 
 
+QUERY_NEEDS_Q = ('错误:kb.py query 要带检索的问题:kb.py query --q "<问题>" [--alias <连接别名>];'
+                 '按技能输出检索用 --from-findings <findings.json>。')
+
+
 def cmd_query(args: argparse.Namespace) -> int:
+    if not args.from_findings and not (args.q or "").strip():
+        # 没给问题就不检索:原先把 None 交给检索,内部异常被说成「知识库未接入」(v1.7.7 现场)
+        print(QUERY_NEEDS_Q, file=sys.stderr)
+        return 2
     kb = kbconfig.resolve_kb_dir(args.kb)
     if args.from_findings:
         findings = _load_findings(pathlib.Path(args.from_findings))
