@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Tuple
 
+from ..evidence import db_clock_text
 from ..evidence.closing_facts import Fact, bounded, measured
 from ..evidence.inspect_gate import cited_ids
 
@@ -37,7 +38,7 @@ def timeline_facts(ledger, judgment, *, visible=None, byte_limit=1800) -> Tuple[
             continue
         platform = it.source.startswith("api:")
         first = _FIRST.search(summary) if platform else None
-        stamp = first[1] if first else it.ts or ""
+        stamp = first[1] if first else _db_stamp(it.ts, ledger.instance_key)
         when = stamp + " " if stamp and stamp not in summary else ""
         channel = "平台" if platform else "库内"
         # 只按完整句子摘录。句子过长则留编号，防止截在数字和单位之间。
@@ -53,6 +54,12 @@ def timeline_facts(ledger, judgment, *, visible=None, byte_limit=1800) -> Tuple[
         candidates.append((rows[0], rows[-1], *rows[1:-1]))
     ordered = (rows[i] for i in range(4) for rows in candidates if i < len(rows))
     return tuple(sorted(bounded(ordered, byte_limit), key=lambda r: (not r.ts, r.ts)))
+
+
+def _db_stamp(ts, instance):
+    """库内事实的采集时刻按库钟点写;带时区的容器钟点换不了就不写钟点(v1.7.7 P4c)。"""
+    text, on_db = db_clock_text.to_db(ts, instance)
+    return text if on_db else ""
 
 
 def history_hint(ledger) -> Tuple[Fact, ...]:

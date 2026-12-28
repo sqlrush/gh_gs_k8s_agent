@@ -370,18 +370,31 @@ def render_compare_markdown(report: CompareReport) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def last_hour_timing(runner, db_now):
-    """先报库钟上一个完整小时。只用实际存在的整点，跨天也不用编号减 24。"""
-    import datetime as dt
-    import math
+NO_HOUR_PAIR = "最近完整小时缺少可比的整点快照，不能用更宽的时段替代。"
+NO_PRIOR_PAIR = "昨天同一时段缺少可比的整点快照，不能用别的时段代替。"
+# 库钟与快照钟相差不超过这么多分钟时(库钟略早于下一个整点快照),那个整点算「最近完整小时」的终点
+CLOCK_SLACK_MIN = 15
+
+
+@dataclass(frozen=True)
+class HourWindow:
+    """最近完整小时及昨天同一时段的整点快照对(timing 与 compare --last-hour 同一口径)。"""
+    start: Any
+    end: Any
+    cur: Optional[Tuple[int, int]]
+    prior: Optional[Tuple[int, int]]
+    db_now: Any = None
+    skewed: bool = False      # 库钟早于本时段终点快照:按快照记录的最近完整小时
+
+
+def _hour_pairs(runner, db_now):
+    """库钟、整点快照与「取一对整点」的办法。只用实际存在的整点，跨天也不用编号减 24。"""
     from .. import windata
 
     clock = windata.clock(runner, with_stats_reset=False)
     now = clock.db_now if clock else db_now
     if now is None:
         raise ValueError("缺少数据库时钟，请先刷新实例信息。")
-    end = now.replace(minute=0, second=0, microsecond=0)
-    start = end - dt.timedelta(hours=1)
     points = windata.snapshot_points(runner)
 
     def pair(left, right):
@@ -391,10 +404,54 @@ def last_hour_timing(runner, db_now):
         a, b = (next(iter(group)) for group in ids)
         if 0 < a < b and not (clock and clock.reset_at and left < clock.reset_at <= right):
             return a, b
+        return None
 
+    return now, pair
+
+
+def _hour_window(now, pair, start):
+    import datetime as dt
+    end = start + dt.timedelta(hours=1)
+    day = dt.timedelta(days=1)
     cur = pair(start, end)
+    prior = pair(start - day, end - day) if cur else None
+    return HourWindow(start, end, cur, prior if prior and prior[1] < cur[0] else None, now, skewed=end > now)
+
+
+def last_hour_window(runner, db_now, *, slack_min=0):
+    """库钟上一个完整小时(与 timing 同一口径)及昨天同一时段。slack_min>0 时,库钟离下一个整点不到这么多分钟、
+    上一个完整小时又没有整点快照的,改用以那个整点为终点的一小时(库钟比快照钟慢几分钟时,最近完整小时的终点快照
+    记在库钟之后)。都没有时 cur 为 None。"""
+    import datetime as dt
+    now, pair = _hour_pairs(runner, db_now)
+    floor = now.replace(minute=0, second=0, microsecond=0)
+    window = _hour_window(now, pair, floor - dt.timedelta(hours=1))
+    ahead = floor + dt.timedelta(hours=1)
+    if window.cur or slack_min <= 0 or ahead - now > dt.timedelta(minutes=slack_min):
+        return window
+    shifted = _hour_window(now, pair, floor)
+    return shifted if shifted.cur else window
+
+
+def skew_note(window: HourWindow) -> str:
+    """库钟早于本时段终点快照时的说明行(timing 与 compare --last-hour 同一句);没有偏差时为空串。"""
+    if not window.skewed or window.db_now is None:
+        return ""
+    gap = max(1, round((window.end - window.db_now).total_seconds() / 60))
+    return (f"数据库此刻 {window.db_now:%H:%M}，比本时段终点快照的整点早约 {gap} 分钟"
+            "（库钟与快照钟有偏差），按快照记录的最近完整小时对比。")
+
+
+def last_hour_timing(runner, db_now):
+    """先报库钟上一个完整小时。只用实际存在的整点，跨天也不用编号减 24。库钟比快照钟慢、离下一个整点不到
+    CLOCK_SLACK_MIN 分钟且那个整点有快照时，与 compare --last-hour 同一口径取以它为终点的一小时并写明偏差(v1.7.8:
+    原来按库钟取上一小时缺起点快照就报错，首答没有本时段读数)。"""
+    import math
+
+    window = last_hour_window(runner, db_now, slack_min=CLOCK_SLACK_MIN)
+    start, end, cur = window.start, window.end, window.cur
     if not cur:
-        raise ValueError("最近完整小时缺少可比的整点快照，不能用更宽的时段替代。")
+        raise ValueError(NO_HOUR_PAIR)
     args = {"begin_snap": cur[0], "end_snap": cur[1]}
     load = safe_run(runner, "env.wdr_load_series", args)
     waits = safe_run(runner, "diag.wdr_wait_series", args)
@@ -406,10 +463,30 @@ def last_hour_timing(runner, db_now):
 
     result = [f"数据库时间 {start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}（快照 {cur[0]} 至 {cur[1]}）",
               "数据库总耗时" + duration(total) + "，锁等待" + duration(locks[0] if len(locks) == 1 else None) + "。"]
+    if skew_note(window):
+        result.append(skew_note(window))
     result.extend(format_unavailable([load, waits]))
-    day = dt.timedelta(days=1)
-    prior = pair(start - day, end - day)
-    if prior and prior[1] < cur[0]:
+    prior = window.prior
+    if prior:
         result.append(f"仅追问昨天同期时使用：compare --cur-begin {cur[0]} --cur-end {cur[1]} "
                       f"--base-begin {prior[0]} --base-end {prior[1]}")
     return "\n".join(result)
+
+
+def last_hour_compare_window(runner, db_now):
+    """compare --last-hour:首问 timing 没取到读数时,只凭会话定窗口(v1.7.8)。本时段沿用 timing 的「库钟上一个
+    完整小时」,库钟比快照钟慢、离下一个整点不到 CLOCK_SLACK_MIN 分钟时改用以那个整点为终点的一小时;基线是昨天
+    同一时段。返回 (HourWindow, 窗口说明行);缺哪一对就报错,不用更宽或别的时段替代。"""
+    window = last_hour_window(runner, db_now, slack_min=CLOCK_SLACK_MIN)
+    if not window.cur:
+        raise ValueError(NO_HOUR_PAIR)
+    if not window.prior:
+        raise ValueError(NO_PRIOR_PAIR)
+    cur, prior = window.cur, window.prior
+    import datetime as dt
+    day = dt.timedelta(days=1)
+    lines = [f"本时段：数据库时间 {window.start:%Y-%m-%d %H:%M} 至 {window.end:%Y-%m-%d %H:%M}（快照 {cur[0]} 至 {cur[1]}）；"
+             f"昨天同期：{window.start - day:%Y-%m-%d %H:%M} 至 {window.end - day:%Y-%m-%d %H:%M}（快照 {prior[0]} 至 {prior[1]}）"]
+    if skew_note(window):
+        lines.append(skew_note(window))
+    return window, "\n".join(lines)

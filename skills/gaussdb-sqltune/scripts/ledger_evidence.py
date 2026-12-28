@@ -15,6 +15,7 @@ if _HERE not in sys.path:      # 按文件路径单独加载本模块时(单测)
 import ledgerfacts  # noqa: E402
 from common import config  # noqa: E402
 from common.env_profile.store import instance_key_for  # noqa: E402
+from common.evidence import db_clock_text  # noqa: E402
 from common.evidence.ledger import EvidenceItem, append_items, load_ledger, update_ledger  # noqa: E402
 
 
@@ -76,7 +77,9 @@ def record_plan(path, connection, ev, tr=None):
     tables = tuple(f"{t.schema}.{t.name}" for t in ev.tables)
     if not tables or not ev.plan.strip():
         raise ValueError("没有本次查询的表目录和执行计划，无法追加证据")
-    ts = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
+    # 采集时刻按库钟写(v1.7.7);档案里没有库钟偏移时照旧写带时区的容器钟点,出素材时标「容器钟，正文不写」
+    container = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
+    ts = db_clock_text.to_db(container, ledger.instance_key)[0]
     summary = plan_summary(ev) if tr is None else ledgerfacts.with_facts(plan_summary(ev), tr)
     item = EvidenceItem(id="", source="sqltune.plan", category="sql", summary=summary,
                         metric="observed_plan", objects=tables, ts=ts)

@@ -135,7 +135,8 @@ def _basis(db_hit: Optional[Hit], plat_hit: Optional[Hit], agree: Optional[bool]
         text = "库内与平台两侧拐点一致(相差 %d 秒),起点按库内时刻 %s:库内%s;平台%s" % (
             gap, db_hit.at, _describe(db_hit), _describe(plat_hit))
     elif agree is False:
-        text = "库内和平台的起点对不上:库内 %s(%s),平台 %s(%s);先出现变化的那一侧更可能是起因,两个时刻都写上" % (
+        # 只写两个起点的事实;「两个时刻都写上、先变的一侧更可能是起因」是写作要求(evidence/inspect_writing.SPLIT_ONSET_LINE)
+        text = "库内和平台的起点对不上:库内 %s(%s),平台 %s(%s)" % (
             db_hit.at, _describe(db_hit), plat_hit.at, _describe(plat_hit))
     elif db_hit is not None:
         why = plat_note or "平台监控曲线在这段时间没有明显发作"

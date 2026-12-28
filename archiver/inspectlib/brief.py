@@ -9,6 +9,8 @@ RULE = "#" * 17
 LIMIT = 120
 KEYS = ("folder", "status", "top_severity", "alert_verdict", "needs_human", "unchecked", "elapsed_s", "fallback")
 MARK = "<!-- inspect-status "
+# 正文里接在句尾的状态注释(模型写的)也去掉,对外报告只留分界线后那一条
+INLINE_STATUS = re.compile(r"[ \t]*<!--\s*inspect-status\b[^\n]*?-->")
 CODE_TITLES = {
     "ARCHIVE_LAG": "日志归档滞后", "WAL_SLOT_INACTIVE": "复制槽未活跃，存在日志积压风险",
     "STORAGE_LARGE": "需复核大对象与索引容量", "WAIT_LWLOCK_HEAVY": "轻量锁等待较多",
@@ -116,7 +118,7 @@ def summarize(detail: str, status: Mapping[str, Any], state: Mapping[str, Any]) 
 
 
 def render(detail: str, status: Mapping[str, Any], state: Mapping[str, Any]) -> str:
-    lines = [line for line in detail.replace("\r\n", "\n").split("\n")
+    lines = [INLINE_STATUS.sub("", line) for line in detail.replace("\r\n", "\n").split("\n")
              if line.strip() != RULE and not line.lstrip().startswith("<!-- inspect-status")]
     body = "\n".join(lines).rstrip("\n")
     summary = summarize(body, status, state)

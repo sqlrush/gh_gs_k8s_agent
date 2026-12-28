@@ -13,19 +13,31 @@
      取值为 0 的读数和榜外「未列入」合计不当最强线索 —— 原先只收短数值,挑中的正是这两类,根因自己的读数一条没带)。
 读数换成「时刻，维度里 对象的指标为 值」:维度用中文简称,语句写成「表 上的 UPDATE 语句」,「datname=x」这类写成「x 库」,
 截短了又认不出的对象不写;内部计算项(首诊的 triage.* 等,指标是英文代号)不拿来当线索。
-所问语句的执行计划形状(renderer._requested_plan_observation)照旧补在线索后面。纯函数。
+所问语句的执行计划形状(renderer._requested_plan_observation)照旧补在线索后面。
+v1.7.7:台账非空时不再交「目前取到的读数还指不出明确的方向……请补充故障时段对应对象的运行记录」。找不到线索时
+逐条写出对题的读数(「已取得的读数」一节,common/triage/closeout.py);按问题类型该查、台账里还没有的必查
+(common/triage/must_check.py)写成未查项;下一步给可执行的只读入口(技能名与参数)。
+v1.7.7(与证据门同一口径,WP2):给用户看的时点按库钟写(db_clock_text:换不成库钟点的容器钟不写时刻);缺口里点到、
+本问题检索已命中可执行条目的写「可用 … 补查」(probe_first.annotate);外键列序核对行的「可用性未核实」在台账已有
+失效索引读数时写读数本身(gap_audit.invalid_reading)。
+v1.7.7(WP1):问的是此刻、台账里已有风险对象(事务中空闲的会话、阻塞源会话、失控或占着大量内存的会话……)时,
+结论与下一步之间加一段「处置方向（需人工执行）」(common/triage/stopgap.py):止血而非根因结论,五项写齐。
+v1.7.8:线索后面不再接「这些读数只能作为排查方向」「还差把这条线索和故障时段、影响直接对上的实测依据」这类不落地的话,
+写读数落在哪个对象上、只差哪一项(按问题类型该查、台账里还没有的必查;没有时是对该对象再取一次同样的读数,问的是
+过去的时段时是所问时段内的读数);卡在知识库上时点名是哪一条知识库条目、拿本次实测里的哪个对象去核对它的适用条件。
+不连库、不写台账。
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, is_dataclass, replace
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
-from . import catalog_focus, dim_names, saturation
+from . import action_defaults, catalog_focus, db_clock_text, dim_names, gap_audit, probe_first, saturation
 from ..skillrecord import index_order
 from ..skillrecord.base import EXCLUDED_METRIC, HEADLINE_METRIC, NOTE_METRICS
 from ..skillrecord.whitelist import ROW_METRIC
-from ..triage import autonomous, idle_txn, lock_hot
+from ..triage import autonomous, closeout, idle_txn, lock_hot, stopgap
 
 MAX_READINGS = 2
 MAX_ROW_PAIRS = 3            # 白名单逐行读数最多说几列
@@ -34,24 +46,47 @@ OBJECT_CHARS = 40
 
 HEAD = "当前还不能确定根因（%s，评估时段 %s）。"
 NOTHING_MEASURED = "本次还没有取到能用来判断原因的实测读数"
-NO_CLUE = "目前取到的读数还指不出明确的方向"
 LEAD_CLUE = "目前最强的线索是事务中空闲的会话：%s 那次按语句归并取到 %d 个，其中 %d 个停在%s之后，约占 %.0f%%，近 10 分钟还新开了 %d 个。"
 LEAD_DIRECTION = "这指向执行这类语句的事务没有及时结束，但还不能据此下结论"
 LOCK_CLUE = "目前最强的线索是当前阻塞采样记录：“%s”。"
 LOCK_DIRECTION = "这说明此刻确实有会话在等锁，但持锁的事务为什么迟迟没有结束还没有对上"
 CANDIDATE_CLUE = "目前最强的线索指向「%s」%s。"
 READING_CLUE = "目前最强的线索是：%s。"
-READING_DIRECTION = "这些读数只能作为排查方向，还不能据此下结论"
+READING_DIRECTION = ("这些读数落在", "上，还不能据此下结论")       # 中间是对象(_join 拼,与英文、数字相接处空一格)
+READING_DIRECTION_ANY = "这些读数还不能据此下结论"
 PLAN_CLUE = "另外，%s。"
-CLUE_GAP = "还差把这条线索和故障时段、影响直接对上的实测依据"
+CLUE_GAP = "还差把这条线索和故障时段、影响直接对上的实测依据"          # 线索没有落到某个对象上(锁链、归并)时
+SUBJECT_GAP = ("还差对", "隔几分钟再取一次同样的读数，看是否随所报现象同步变化")
+SUBJECT_GAP_WINDOW = ("还差", "在 %s 至 %s 这段时间内的同口径读数")
+SUBJECT_GAP_PAST = ("还差", "在所问时段内的同口径读数")
+_TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?")   # 时段两端是具体时刻(与 triage.closeout 缺口句同一判据)
 DEFAULT_GAP = "还缺少能将具体对象与故障时段、影响联系起来的实测依据"
 DEFAULT_NEXT = "请补充故障时段对应对象的运行记录，以便核对因果关系。"
-KB_GAP, KB_NEXT = "还需要核对知识库原文及其适用条件", "请核对相关规范或案例的适用条件，再与本次实测对照。"
+KB_GAP = "还差把知识库%s「%s」写明的适用条件与本次实测逐条对上"
+KB_GAP_ANY = "还差把所引规范或案例原文写明的适用条件与本次实测逐条对上"
+KB_NEXT = "请 DBA 对照知识库%s「%s」写明的适用条件，逐条核对本次实测%s，条件都对上再采用其中的处置。"
+KB_NEXT_ANY = "请 DBA 对照所引规范或案例原文写明的适用条件，逐条核对本次实测%s，条件都对上再采用其中的处置。"
+KB_OBJECTS = "里的"
+# 点名哪一条:按这个次序取第一条带标题的,称呼跟着类别
+KB_KINDS = (("precedents", "案例"), ("rules", "规范"), ("runbooks", "操作手册"), ("defects", "缺陷记录"), ("docs", "文档"))
+KB_TITLE_CHARS = 40
 ACTION_GAP, ACTION_NEXT = "现有证据不足以支持针对故障对象的处置", "请先复核故障对象与拟采取措施之间的关系。"
 LEAD_NEXT = ("请应用负责人核对执行%s的代码路径：业务完成时有没有提交、异常退出时有没有回滚、连接归还连接池前事务是否已经结束；"
              "隔几分钟再看一次按语句归并的事务中空闲会话，看这一类是否还在新开。")
 LOCK_NEXT = "请再取一次锁等待，核对这条阻塞链是否还在、等待的会话数有没有变化，并对照应用侧的请求日志确认持锁的事务为什么没有结束。"
 READING_NEXT = "请在问题再次出现时对%s再取一次同样的读数，并与当时的报错或耗时对照，看两者是否同步变化。"
+# 截止收尾里的生产变更(v1.7.7):风险、回退、复验取 action_defaults.elements,已实测的对象直接点名,不写「若确认」
+# 「评估……回退方案」。v1.7.8:一律写「由 DBA 经审批后人工执行：<动作>」,「人工补建」读不出是人工执行的变更
+FK_CHECK = "请 DBA 逐表核对模式、约束列序、索引有效性和实际访问路径。已匹配且有效可用的索引无需重复建设。"
+FK_BUILD = "本批未确认以外键列为前导覆盖的是 %s。由 DBA 经审批后人工执行：在维护窗口为这些子表补建以外键列为前导的索引，"
+FK_BUILD_ANY = "对核实后缺少前导覆盖且影响删除的子表，由 DBA 经审批后人工执行：在维护窗口补建以外键列为前导的索引，"
+FK_RETEST = "按相同批量复测删除的计划和耗时。"
+CONN_POOL = "库级限额耗尽时有两种做法。一是请应用负责人经发布审批后人工缩小连接池，"
+CONN_LIMIT = "二是由 DBA 评估容量、经审批后人工调整库级连接上限，"
+CONN_AVOID = "不要直接调大实例参数。"
+INDEX_CHECK = ("请 DBA 核对索引范围、维护记录和前后执行计划。涉及分区维护时与正常局部索引对照检查全局索引是否同步维护。"
+               "没有历史 DDL 不能确定失效原因。")
+INDEX_REBUILD = "本次已实测该索引不可用。由 DBA 经审批后人工执行：在维护窗口重建 %s 的索引 %s，"
 
 _SQL_VERB = re.compile(r"^\s*(select|update|insert|delete|merge|with|call)\b", re.I)
 _SQL_TABLE = re.compile(r"\b(?:update|from|into|join)\s+([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?)", re.I)
@@ -64,6 +99,7 @@ _SESSION_KEYS = ("pid", "sessionid")
 _ENTRY = re.compile(r"^(?:白名单)?条目 #(\S+)")
 _CODE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _INTERNAL = ("triage.", "confirm.", "env.", "sqltune.", "api:")
+_KIND_BEFORE = "(会话|语句|复制槽|函数|过程|表|索引) ?"           # 读数句里对象前面的称呼(「JobWorker 会话 123…」)
 _SECONDS = "(s)"
 _NOT_READINGS = frozenset({HEADLINE_METRIC, *NOTE_METRICS})      # 维度概况、说明类条目不当读数说
 
@@ -160,12 +196,25 @@ def _row_reading(item: Any) -> Tuple[str, str]:
     objects = [str(o) for o in (getattr(item, "objects", ()) or ())]
     keyed = objects[0] if objects else ""
     named = [o for o in objects[1:] if "=" not in o]
-    who = named[-1] if named else object_label(keyed)
+    who = _row_subject(keyed, named)
     pairs = [(key, value.strip()) for key, value in _PAIRS.findall(str(getattr(item, "value", "") or ""))
              if "%s=%s" % (key, value.strip()) not in keyed]
     shown = ["%s 为 %s" % (key, value) for key, value in pairs
              if value and len(value) <= VALUE_CHARS and "…" not in value][:MAX_ROW_PAIRS]
     return who, "、".join(shown)
+
+
+def _row_subject(keyed: str, named: Sequence[str]) -> str:
+    """逐行读数的主语:具名对象里表名出现在这一行「列=值」里的(行自己的对象)优先,认不出时取最后一个(条目参数补的
+    对象等);行里有约束名 conname 时接在后面,有 child_table 的写外键,否则写约束(v1.7.7:外键对照行
+    的对象是 [行, 子表, 参数补的父表],原先取最后一个,两条线索都写成了父表)。"""
+    fields = {key: value.strip() for key, value in _PAIRS.findall(keyed)}
+    own = [o for o in named if o.rsplit(".", 1)[-1] in fields.values()]
+    who = (own or list(named))[-1] if named else object_label(keyed)
+    con = fields.get("conname", "")
+    if who and con not in who and re.fullmatch(r"[A-Za-z_][\w$]{0,62}", con, re.ASCII):
+        who += (" 外键 " if "child_table" in fields else " 约束 ") + con
+    return who
 
 
 def _short_text(value: Any) -> str:
@@ -226,6 +275,7 @@ class Clue:
     text: str
     direction: str
     next_step: str
+    subject: str = ""       # 读数落在的对象(写进方向与缺口);锁链、归并这类线索为空
 
 
 def _update_columns(stmt: str) -> str:
@@ -276,17 +326,38 @@ def _short_queue(measured, query):
                 "若确认为取号行串行加锁，请评估序列或号段方案，先确认跳号风险和事务边界，再做同并发压测。")
 
 
+_HEALTH_USAGE = re.compile(r"(?:^|[、，, ])连接\s*(\d{1,9})/(\d{1,9})(?=$|[、，, 。])")
+_MIX_USAGE = re.compile(r"（(\d{1,9}) / max_connections = (\d{1,9})）")
+MIX_SCOPE = "（客户端连接，不含内核后台线程）"
+
+
+def _usage_pair(it):
+    """一条当前读数自带的(实例用量, 实例上限, 口径):体检概况「连接 N/M」,或首诊连接构成「N / max_connections = M」
+    (v1.7.7:没跑体检时首诊这条也算,值须与括注一致、合计没标偏少)。不是这两类读数时 None。"""
+    if not it.confirmed or not it.summary.startswith("此刻"):
+        return None
+    if (it.source.split(" ", 1)[0] == "record:gaussdb-health" and it.metric == HEADLINE_METRIC
+            and it.category == "Overview"):
+        pair = _HEALTH_USAGE.search(str(it.value))
+        return (pair[1], pair[2], "") if pair else ("", "", "")
+    if it.source == "triage.conn_mix" and it.metric == "connections_total" and "合计可能偏少" not in it.summary:
+        pair = _MIX_USAGE.search(it.summary)
+        if pair and str(it.value) == pair[1]:
+            return pair[1], pair[2], MIX_SCOPE
+    return None
+
+
 def _instance_connections(measured):
-    """只在同一份当前体检概况内比较实例用量与实例上限。"""
+    """只在同一条当前读数内比较实例用量与实例上限,不跨读数配对;取最近的一条。"""
     for it in reversed(measured):
-        if (it.source.split(" ", 1)[0] != "record:gaussdb-health" or it.metric != HEADLINE_METRIC
-                or it.category != "Overview" or not it.confirmed or not it.summary.startswith("此刻")):
+        usage = _usage_pair(it)
+        if usage is None:
             continue
-        pair = re.search(r"(?:^|[、，, ])连接\s*(\d{1,9})/(\d{1,9})(?=$|[、，, 。])", str(it.value))
-        if not pair or not int(pair[2]):
+        used, limit, scope = usage
+        if not limit or not int(limit):
             return ""
-        status = "未满" if int(pair[1]) < int(pair[2]) else "已达上限"
-        return f"实例总连接数 {pair[1]}/{pair[2]}，按这次采样{status}。"
+        status = "未满" if int(used) < int(limit) else "已达上限"
+        return f"实例总连接数 {used}/{limit}{scope}，按这次采样{status}。"
     return ""
 
 
@@ -305,7 +376,7 @@ def _foreign_keys(items, query):
         parent = re.search(r" 引用 (\w+\.\w+)，", str(it.value), re.ASCII)
         if (parent and _mentioned(parent[1], query) and it.kind == "measured" and not it.confirmed
                 and not it.summary.startswith("时段") and "列序核对：" in it.summary):
-            rows.append(str(it.value))
+            rows.append(_validity(str(it.value), it.id, items))
     if not rows:
         return None
     text = "本批定义的列序对照仅供核实" + ("（前八项）" if len(rows) > 8 else "") + "。"
@@ -318,12 +389,18 @@ def _foreign_keys(items, query):
             if re.fullmatch(r"(?:[a-z_]\w*\.){1,2}[a-z_]\w*", table, re.ASCII) and re.fullmatch(
                     r"[a-z_]\w*(?:, [a-z_]\w*)*\)", keys, re.ASCII):
                 gaps.append(f"{table.rsplit('.', 1)[0]}({keys}")
-    focus = "优先核实是否需要为" + "、".join(dict.fromkeys(gaps)) + "分别补建前导索引。" if gaps else ""
+    build = (FK_BUILD % "、".join(dict.fromkeys(gaps))) if gaps else FK_BUILD_ANY
     return Clue(text + "。".join(shown) + "。",
                 "删除每一行父记录时都要检查子表引用，缺少有效的前导索引可能反复全表扫描子表，尚需用执行计划和耗时核实",
-                "请 DBA 逐表核对模式、约束列序、索引有效性和实际访问路径。" + focus +
-                "已匹配且有效可用的索引无需重复建设。仅对证实缺少覆盖且影响删除的子表，"
-                "评估写入开销、锁风险和回退方案，审批后由 DBA 在维护窗口人工执行补建索引，以外键列为前导，按相同批量复测计划和耗时。")
+                FK_CHECK + build + action_defaults.elements("建索引") + FK_RETEST)
+
+
+def _validity(row: str, item_id: str, items: Sequence[Any]) -> str:
+    """列序核对行自带的「可用性未核实」:台账里已有失效索引读数时写读数本身(gap_audit 的核对;正文不写台账编号)。"""
+    if "可用性未核实" not in row:
+        return row
+    hit = gap_audit.invalid_reading([it for it in items if getattr(it, "id", "") != item_id])
+    return row.replace("可用性未核实", "健康检查读到失效索引 %s 个" % hit[1]) if hit else row
 
 
 def _site_clue(measured, query):
@@ -337,7 +414,8 @@ def _site_clue(measured, query):
             return Clue(f"查到 {cap.target} 库的连接上限 datconnlimit 为 {cap.value}。" + _instance_connections(measured),
                         "库级限额检查的是新建连接，已有连接可继续使用。实例总连接数和库级限额统计范围不同，单凭上限无法判定拒绝连接的原因",
                         "请 DBA 人工核对报错时同一库的连接总数、角色限额和服务端报错。"
-                        "若确认库级限额耗尽，请应用负责人评估后人工执行缩小连接池的操作，或由 DBA 评估容量、审批后调整库级上限。复测新连接，避免直接调大实例参数。")
+                        + CONN_POOL + action_defaults.elements("连接池")
+                        + CONN_LIMIT + action_defaults.elements("连接上限") + CONN_AVOID)
         if it.metric != ROW_METRIC or "索引" not in query:
             continue
         fields = dict(_PAIRS.findall(str(it.value)))
@@ -354,9 +432,7 @@ def _site_clue(measured, query):
             valid = "，indisvalid 为真" if re.fullmatch(r"(?:t|true|1)(?:（是）)?", fields.get("indisvalid", ""), re.I) else ""
             return Clue(f"本次查到 {name} 的索引 {idx} 不可用（{keys[0]} 为否{valid}）。",
                         "索引仍在目录里并不保证可用于查询，要核实变慢的语句原来是否依赖该索引",
-                        "请 DBA 核对索引范围、维护记录和前后执行计划。涉及分区维护时与正常局部索引对照检查全局索引是否同步维护。没有历史 DDL 不能确定失效原因。若确认该索引不可用且影响查询，"
-                        "评估锁等待、磁盘空间和回退方案，经审批后在维护窗口人工执行重建。"
-                        "完成后复查可用标志、执行计划与同一查询耗时。")
+                        INDEX_CHECK + (INDEX_REBUILD % (name, idx)) + action_defaults.elements("重建索引"))
     return None
 
 
@@ -395,7 +471,7 @@ def _candidate_clue(measured: Sequence[Any], candidates: Sequence[Any]) -> Optio
         who = object_label(cand.get("primary_object"))
         whos = [who] if who else whos
         tail = "：" + reading if reading else ("（%s）" % who if who else "")
-        return Clue(CANDIDATE_CLUE % (title, tail), READING_DIRECTION, _next_for(whos))
+        return _reading_clue(CANDIDATE_CLUE % (title, tail), whos, _next_for(whos))
     return None
 
 
@@ -427,7 +503,25 @@ def clue_order(cited: Sequence[Any], primary: Sequence[str] = ()) -> List[Any]:
 
 def _cited_clue(cited: Sequence[Any], primary: Sequence[str] = ()) -> Optional[Clue]:
     text, whos = readings_text(clue_order(cited, primary), text_ok=True)
-    return Clue(READING_CLUE % text, READING_DIRECTION, _next_for(whos)) if text else None
+    return _reading_clue(READING_CLUE % text, whos, _next_for(whos)) if text else None
+
+
+def _reading_clue(text: str, whos: Sequence[str], next_step: str) -> Clue:
+    """读数线索:方向写读数落在哪个对象上(第一个对象;读数句里已经写了它、或没有对象时不再写)。"""
+    subject = whos[0] if whos else ""
+    named = subject and subject not in text
+    direction = _join(READING_DIRECTION[0], subject, READING_DIRECTION[1]) if named else READING_DIRECTION_ANY
+    return Clue(text, direction, next_step, subject)
+
+
+def fact_subject(row: Any) -> str:
+    """截止收尾挑出的读数(closing_facts.Fact)落在的对象:第一个对象的说法,读数句里它前面有称呼(会话、语句……)时带上。"""
+    objects = getattr(row, "objects", ()) or ()
+    label = object_label(objects[0]) if objects else ""
+    if not label:
+        return ""
+    kind = re.search(_KIND_BEFORE + re.escape(label), str(getattr(row, "text", "") or ""))
+    return kind.group(1) + " " + label if kind and not label.startswith(kind.group(1)) else label
 
 
 def strongest(measured: Sequence[Any], cited: Sequence[Any], candidates: Sequence[Any], lock: str,
@@ -445,32 +539,96 @@ def strongest(measured: Sequence[Any], cited: Sequence[Any], candidates: Sequenc
 
 # ---------------------------------------------------------------- 两段正文
 
-def _gap_and_next(family: str, clue: Optional[Clue]) -> Tuple[str, str]:
+def _gap_and_next(family: str, clue: Optional[Clue], entry: Tuple[str, str] = ("", "")) -> Tuple[str, str]:
+    """缺口与下一步。entry:卡在知识库上时点名的知识库条目(称呼, 标题),见 kb_entry。"""
     if family == "kb":
-        return KB_GAP, KB_NEXT
+        objects = _join(KB_OBJECTS, clue.subject) if clue and clue.subject else ""
+        kind, title = entry
+        if title:
+            return KB_GAP % (kind, title), KB_NEXT % (kind, title, objects)
+        return KB_GAP_ANY, KB_NEXT_ANY % objects
     if family == "action":
         return ACTION_GAP, ACTION_NEXT
     return (CLUE_GAP, clue.next_step) if clue else (DEFAULT_GAP, DEFAULT_NEXT)
 
 
+def kb_entry(ledger: Any) -> Tuple[str, str]:
+    """本问题知识库命中里第一条带标题的条目 →(称呼, 标题),按案例、规范、操作手册……的次序;标题太长或带引号的不点名,
+    都没有时为两个空串。"""
+    hits = getattr(ledger, "kb_hits", None)
+    hits = hits if isinstance(hits, dict) else {}
+    for kind, word in KB_KINDS:
+        for hit in hits.get(kind) or ():
+            title = " ".join(str(hit.get("title") or "").split()) if isinstance(hit, dict) else ""
+            if title and len(title) <= KB_TITLE_CHARS and not re.search(r"[「」]", title):
+                return word, title
+    return "", ""
+
+
+def subject_gap(subject: str, live: bool, window: Any = None) -> str:
+    """线索落在某个对象上时只差的那一项:此刻的问题是对它再取一次同样的读数;问的是过去的时段时是所问时段内的读数。
+    (v1.7.8)时段两端都是具体时刻才写「在 … 至 … 这段时间内」:评估时段是当前采样(begin / end 为 now)时曾写成
+    「在 now 至 now 这段时间内」;快照编号、缺一端也不当时刻写。"""
+    if live:
+        return _join(SUBJECT_GAP[0], subject, SUBJECT_GAP[1])
+    begin, end = (str((window or {}).get(k) or "") for k in ("begin", "end")) if isinstance(window, dict) else ("", "")
+    if _TIMESTAMP.match(begin) and _TIMESTAMP.match(end):
+        return _join(SUBJECT_GAP_WINDOW[0], subject, SUBJECT_GAP_WINDOW[1] % (begin, end))
+    return _join(SUBJECT_GAP_PAST[0], subject, SUBJECT_GAP_PAST[1])
+
+
+def on_db_clock(items: Sequence[Any], instance: str) -> List[Any]:
+    """给用户看的时点按库钟写(db_clock_text):带时区的容器钟换成库钟点,换不了的不写时刻(复制一份,不改原条目)。"""
+    out = []
+    for it in items or ():
+        ts = str(getattr(it, "ts", "") or "").strip()
+        text, on_db = db_clock_text.to_db(ts, instance) if ts else ("", True)
+        shown = text if on_db else ""
+        out.append(replace(it, ts=shown) if ts and shown != ts and is_dataclass(it) else it)
+    return out
+
+
+def probe_notes(ledger: Any, *texts: str) -> Tuple[str, ...]:
+    """缺口与下一步里写「可用 … 补查」(probe_first.annotate,与证据门同一口径);没有可补的原样返回。"""
+    if ledger is None or not any(texts):
+        return texts
+    from .schema import InconclusiveInfo, StructuredJudgment
+    joined = "\n".join(texts)
+    judged = StructuredJudgment(status="inconclusive", inconclusive=InconclusiveInfo("", joined, ""))
+    try:
+        noted = probe_first.annotate(judged, ledger, handle="")
+    except (AttributeError, KeyError, TypeError, ValueError):      # 台账里检索命中的形状不对:不标,正文照旧
+        return texts
+    out = tuple(noted.inconclusive.missing_evidence.split("\n")) if noted is not judged else texts
+    return out if len(out) == len(texts) else texts
+
+
 def violation_family(rules: Sequence[str]) -> str:
-    """退回项卡在哪一类:知识库(gate4 / gate5)、处置(gate3),其余为空。"""
+    """退回项卡在哪一类:知识库(gate4 / gate5)、处置(gate3),其余为空。
+    (v1.7.8)门 1 / 门 2 也退回时证据本身还不够,缺口写证据(为空),不按知识库类收尾:曾因退回项里顺带一条先例未采用,
+    把缺口写成核对知识库命中里排第一、与问题无关的案例。"""
     if rules and set(rules) == {"gate4.precedent_not_adopted"}:
         return "precedent"
     families = {str(rule).split(".")[0] for rule in rules}
-    return "kb" if families & {"gate4", "gate5"} else "action" if "gate3" in families else ""
+    if families & {"gate4", "gate5"}:
+        return "" if families & {"gate1", "gate2"} else "kb"
+    return "action" if "gate3" in families else ""
 
 
 def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited: Sequence[Any] = (),
                      candidates: Sequence[Any] = (), lock: str = "", plan: str = "", live: bool = False,
                      family: str = "", primary: Sequence[str] = (), query: str = "", comparisons: Sequence[Any] = (),
-                     selected: Sequence[Any] = ()) -> List[str]:
-    """「**结论** / **下一步**」两段。setting:(实例环境的说法, 评估时段)。primary:最后一次提交的根因对象。"""
+                     selected: Sequence[Any] = (), ledger: Any = None) -> List[str]:
+    """「**结论** / **下一步**」两段。setting:(实例环境的说法, 评估时段)。primary:最后一次提交的根因对象。
+    ledger:本问题台账(时点换库钟、缺口标「可用 … 补查」用);不给时时点照写、缺口不标。"""
+    instance = str(getattr(ledger, "instance_key", "") or "")
+    if ledger is not None:
+        measured, cited, comparisons = (on_db_clock(group, instance) for group in (measured, cited, comparisons))
     topic = catalog_focus.topic(query)
     if topic:
         diagnostic, step = catalog_focus.explanation(topic, query, selected, family in ("kb", "action"))
         if family in ("kb", "action"):
-            step += _gap_and_next(family, None)[1]
+            step += _gap_and_next(family, None, kb_entry(ledger))[1]
         return ["**结论**", "", HEAD % setting + diagnostic, "", "**下一步**", "", step]
     if family == "precedent":
         family = "kb"
@@ -485,22 +643,68 @@ def conclusion_lines(setting: Tuple[str, str], measured: Sequence[Any], *, cited
         if clue and (selected[0].source == "env.profile" or (live and selected[0].metric in (
                 "sessions", "session_count", "cnt") and idle_txn.leads(measured))):
             extra_rows = clue.text + extra_rows
-        clue = Clue(extra_rows, READING_DIRECTION, selected[0].next_step)
-    gap, next_step = _gap_and_next(family, clue)
+        subject = fact_subject(selected[0])
+        clue = _reading_clue(extra_rows, [subject] if subject else [], selected[0].next_step)
+    gap, next_step = _gap_and_next(family, clue, kb_entry(ledger))
     if family and (selected or foreign) and clue and clue.next_step != next_step:
         next_step = clue.next_step + next_step
     if not foreign and selected:
-        follow = list(dict.fromkeys(r.next_step for r in selected if r.next_step and r.next_step not in next_step))
+        follow = list(dict.fromkeys(r.next_step for r in selected if r.next_step and r.next_step not in next_step
+                                    and r.next_step.split("。", 1)[0] not in next_step))
         next_step += "".join(follow[:1])
     recovery = next((r for r in selected if r.metric == "confl_snapshot" and "绝大多数" in r.text), None)
     if recovery and not foreign:
         return ["**结论**", "", "累计分布已核实（%s，评估时段 %s）。" % setting + recovery.text +
                 "单次取消还需同一时段的日志或增量才能归因。", "", "**下一步**", "", next_step]
     extra = PLAN_CLUE % plan if plan else ""
+    items = tuple(comparisons) or tuple(measured)
+    gaps = closeout.unchecked_sentence(query, items) if not family else ""
+    if clue is not None and not family and (gaps or clue.subject):
+        # 只写只差的那一项:按问题类型该查的必查还没查时就是它,否则是对线索落在的对象再取一次读数
+        gap, gaps = gaps or subject_gap(clue.subject, live, getattr(ledger, "eval_window", None)), ""
+    listed = closeout.listed(items, query, live, reading_text) if measured and clue is None else []
+    if items and (clue is None or next_step == DEFAULT_NEXT or gaps):
+        kept = next_step if clue is not None and next_step != DEFAULT_NEXT else ""
+        next_step = _ledger_next(query, items, kept, live, getattr(ledger, "eval_window", None), _proposals(ledger))
+    gap, gaps, next_step = probe_notes(ledger, gap, gaps, next_step)
     if not measured:
-        body = NOTHING_MEASURED + "，" + gap + "。"
+        body = NOTHING_MEASURED + "，" + (gaps or (closeout.UNVERIFIED if items else gap)) + "。"
     elif clue is None:
-        body = NO_CLUE + "，" + gap + "。" + extra
+        # 读数那半段按台账现算(v1.7.8,closeout.findings);写入停了的问法在下一步后面接触发器的条件处置
+        body = closeout.findings(items, query, listed, live=live, gaps=gaps, label=object_label,
+                                 window=getattr(ledger, "eval_window", None)) + extra
+        next_step += "" if family else closeout.write_path_fix(query, items)
     else:
-        body = clue.text + extra + clue.direction + "；" + gap + "。"
-    return ["**结论**", "", HEAD % setting + body, "", "**下一步**", "", next_step]
+        body = clue.text + extra + clue.direction + "；" + gap + "。" + (gaps + "。" if gaps else "")
+    stop = stopgap.lines(ledger, live=live and family != "action", label=_stop_label, next_step=next_step,
+                         focus=_plan_focus(selected)) if measured else []
+    return ["**结论**", "", HEAD % setting + body, *closeout.readings_block(listed), *stop, "", "**下一步**", "", next_step]
+
+
+def _proposals(ledger: Any) -> Tuple[str, ...]:
+    """本轮白名单申请的用途、缺口与 SQL(收尾末尾会附申请区块;同一缺口的下一步不再给补查)。"""
+    rows = [p for p in (getattr(ledger, "wl_proposals", None) or ()) if isinstance(p, dict)]
+    return tuple(str(p.get(k) or "") for p in rows for k in ("purpose", "gap", "missing", "sql"))
+
+
+def _plan_focus(selected: Sequence[Any]) -> Tuple[str, ...]:
+    """收尾结论是计划变化(closing_facts 的 observed_plan)时,止血候选要落在的对象:该语句编号与计划里的表(v1.7.7)。"""
+    plan = next((row for row in selected if getattr(row, "metric", "") == "observed_plan"), None)
+    if plan is None:
+        return ()
+    return tuple(dict.fromkeys([*re.findall(r"语句 (\d{1,20}) ", plan.text), *map(str, plan.objects)]))
+
+
+def _stop_label(obj: Any) -> str:
+    label = object_label(obj)
+    return _spaced(label) if label else ""
+
+
+def _ledger_next(query: str, items: Sequence[Any], kept: str, live: bool, window: Any = None,
+                 proposed: Sequence[str] = ()) -> str:
+    """台账非空时的下一步(v1.7.7):未查项的入口在前,原有按线索写的下一步接在后面;不写通用的「请补充运行记录」。
+    window:台账的评估时段,问的是一段时间时按所问时段给命令;proposed:本轮白名单申请的用途、缺口与 SQL。"""
+    from ..triage import nextrec
+    first = closeout.next_step(query, items, live=live, label=object_label, available=nextrec.available_skills(),
+                               window=window if isinstance(window, dict) else None, proposed=proposed)
+    return first + kept if kept and first not in kept else (kept or first)

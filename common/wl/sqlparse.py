@@ -10,6 +10,7 @@ import hashlib
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from . import onerow
 from . import sqlparts as sp
 from . import sqltoken as st
 from .sqlwords import KEYWORDS
@@ -48,6 +49,9 @@ class Parsed:
     # 只在函数调用里出现的列 → 包着它的函数(v1.7.3 rc6):f(c.oid, …) 里的 oid 要的是函数结果,不是这一列
     wrapped: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
     single_row: bool = False              # 主查询没有 FROM、也不是合并查询:只出一行(v1.7.3 rc7)
+    # 结果最多一行(v1.7.7,onerow.py):不是合并查询、选择列表里没有集合返回函数,且整体聚合、没有 FROM、
+    # LIMIT 1,或 FROM 里每一项都只出一行(序列、本身最多一行的子查询)
+    one_row: bool = False
 
     @property
     def whole_aggregate(self) -> bool:
@@ -412,6 +416,26 @@ def select_calls(sql: str) -> Dict[str, Tuple[str, ...]]:
     return found
 
 
+def _one_row(items: Sequence[st.Token], bounds: Dict[str, Tuple[int, int]], aggregated: bool) -> bool:
+    if "union" in bounds or onerow.set_returning(_span_tokens(items, bounds, "select", 1)):
+        return False
+    if (aggregated and "group" not in bounds) or "from" not in bounds:
+        return True
+    if render_tokens(_span_tokens(items, bounds, "limit", 1)) == "1":
+        return True
+    return onerow.one_row_from(items, bounds, _inner_rows)
+
+
+def _inner_rows(toks: Sequence[st.Token]) -> Tuple[bool, Optional[frozenset]]:
+    """括号里的子查询:(结果是否最多一行, 输出列;有 * 时为 None)。"""
+    toks = tuple(toks)
+    kind = toks[0].text.lower() if toks and toks[0].kind == st.WORD else ""
+    if kind not in ("select", "with") or not st.balanced(toks):
+        return False, None
+    inner = _parse_query(toks, kind, {"placeholders": (), "complete": True, "statements": 1}, ())
+    return inner.one_row, None if inner.star else frozenset(inner.columns)
+
+
 def _parse_query(items: Sequence[st.Token], kind: str, base: dict, funcs: Tuple[str, ...]) -> Parsed:
     d = st.depths(items)
     start, ctes = (0, ()) if kind == "select" else _skip_ctes(items)
@@ -436,13 +460,14 @@ def _parse_query(items: Sequence[st.Token], kind: str, base: dict, funcs: Tuple[
         if name in bounds)
     columns = _uniq([n for n, star in names if not star])
     ok = base["complete"] and bool(sel) and (bool(srcs) or "from" not in bounds)
+    aggregated = "group" in bounds or any(sp.has_aggregate(it) for it in sel)
     return Parsed(
         ok=ok, kind=kind, sources=srcs, columns=columns, star=any(star for _, star in names),
         filters=_uniq([c for span in where_spans for c in sp.column_refs(span)]),
         param_filters=tuple(sorted(sp.param_filters(where_spans).items())),
         refs=_uniq(refs), functions=funcs,
         limited="limit" in bounds or "fetch" in bounds, single_row="from" not in bounds and "union" not in bounds,
-        aggregated="group" in bounds or any(sp.has_aggregate(it) for it in sel),
+        aggregated=aggregated, one_row=ok and _one_row(items, bounds, aggregated),
         grouped="group" in bounds, ordered="order" in bounds,
         joined=any(t.is_word("join") for t in from_span) or len(sp.split_top(from_span)) > 1,
         nested=bool(ctes) or any(t.is_word("select") for t in items[start + 1:]),

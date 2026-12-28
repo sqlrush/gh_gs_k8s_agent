@@ -278,6 +278,10 @@ class EvidenceLedger:
     # 已提示升级(v1.7.3 rc8):render 曾因台账里有现成确证组合,把放行的潜在根因退回过一次(evidence/upgrade_hold.py)。
     # 为假时不落盘
     upgrade_held: bool = False
+    # 检索命中(v1.7.7 P2):检索带 --ledger 时命中的可执行条目 / 技能入口(编号、名称、判定、怎么执行、当时要什么),
+    # 已提醒补查:render 已为「还差什么」里点到、能查未查的数据拦过一次(evidence/probe_first.py)。为空 / 为假时不落盘
+    wl_found: Tuple[Dict[str, Any], ...] = ()
+    probe_held: bool = False
 
     @property
     def is_inspect(self) -> bool:
@@ -344,6 +348,8 @@ class EvidenceLedger:
             **({"wl_unreadable": list(self.wl_unreadable)} if self.wl_unreadable else {}),
             **({"wl_held": list(self.wl_held)} if self.wl_held else {}),
             **({"upgrade_held": True} if self.upgrade_held else {}),
+            **({"wl_found": [dict(f) for f in self.wl_found]} if self.wl_found else {}),
+            **({"probe_held": True} if self.probe_held else {}),
         }
 
     @classmethod
@@ -382,6 +388,8 @@ class EvidenceLedger:
             wl_unreadable=_str_tuple(data.get("wl_unreadable")),
             wl_held=_str_tuple(data.get("wl_held")),
             upgrade_held=data.get("upgrade_held") is True,
+            wl_found=tuple(dict(f) for f in data.get("wl_found") or () if isinstance(f, Mapping)),
+            probe_held=data.get("probe_held") is True,
         )
 
 

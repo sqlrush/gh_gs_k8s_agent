@@ -189,7 +189,7 @@ def _bounded(parsed: sqlparse.Parsed) -> Optional[str]:
         if limit.isdigit() and int(limit) > LIMIT_MAX:
             return "LIMIT %s 超过上限 %d" % (limit, LIMIT_MAX)
         return None
-    if parsed.whole_aggregate or parsed.single_row:
+    if parsed.whole_aggregate or parsed.single_row or parsed.one_row:
         return None
     if parsed.sources and all(canon(s) in SMALL_VIEWS for s in parsed.sources):
         return None

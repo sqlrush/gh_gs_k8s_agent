@@ -8,6 +8,7 @@ import shlex
 from typing import Any, Dict, List, Sequence
 
 from .. import boolflag
+from ..kb import version_facts
 
 VERDICT_TEXT = {"direct": "直接可用", "superset": "超集可用（需本地再加工）", "partial": "部分覆盖",
                 "use_skill": "我方技能在用（先用技能）", "not_runnable": "不予执行"}
@@ -108,7 +109,7 @@ def _catalog_hint(need, draft):
     if any(k in parts for k in ("非日志表", "relpersistence", "unlogged", "持久性")):
         return ("目标表应能返回所有持久性状态。同风险范围只列业务模式中的普通非日志表，"
                 "排除 pg_catalog、information_schema、pg_toast、pg_temp 等系统及临时模式。"
-                "按现场版本核对 relkind 与 relpersistence 语义。u 只能证明类型，还需异常恢复记录才能判断丢数。")
+                + version_facts.RELKIND_P.note + "u 只能证明类型，还需异常恢复记录才能判断丢数。")
     return ""
 
 

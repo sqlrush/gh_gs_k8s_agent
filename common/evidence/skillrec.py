@@ -587,12 +587,19 @@ def summary_lines(rec: Recorded, cmd: Command, detail: Sequence[str] = (), *, na
             lines.append("（没展开的发现还有：%s）" % "，".join(unlisted))
     if rec.dropped:
         lines.append("（另有 %d 条超出单次上限 %d 条没有记）" % (rec.dropped, MAX_ITEMS))
-    if detail:
+    # --show 已带出点名参数的现值时不再提示 --dims(v1.7.8):模型照着提示再查一次同一参数,多花一步、推迟提交
+    if detail and not settings_shown(rec.added):
         lines.append("要某一维度的逐行明细，在 record 与 -- 之间加 --dims <维度> 再执行一次（可选：%s）"
                      % "、".join(detail[:MAX_DETAIL_NAMES]))
     if rec.seeds:
         lines.append("可作潜在根因落点的实测：%s" % "、".join("%s（%s）" % (it.id, it.objects[0]) for it in rec.seeds))
     return lines
+
+
+def settings_shown(added: Sequence[EvidenceItem]) -> bool:
+    """这次记下了 --show 点名参数的现值(参数体检的「参数现值」,本实例没有该参数的不算)。"""
+    from ..skillrecord import config as config_record
+    return any(it.category == config_record.SHOWN_CATEGORY and it.value != config_record.MISSING_VALUE for it in added)
 
 
 def _hidden_findings(rec: Recorded, shown: Sequence[EvidenceItem]) -> List[str]:

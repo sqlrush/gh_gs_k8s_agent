@@ -20,7 +20,7 @@ import re
 import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import connect, factlog, platform_probe as pp, probe_plan, workdir
+from . import call_gaps, connect, factlog, platform_probe as pp, probe_plan, workdir
 from .facts import SLOT_CHANGE, SLOT_OBJECT, SLOT_PHENOMENON, SLOT_SCOPE
 
 KEYWORD = "platform"
@@ -166,11 +166,14 @@ def _render(req: Request, done: Done, start: str, end: str) -> str:
 def _remember(work: Any, state: Mapping[str, Any], req: Request, done: Done) -> None:
     calls = list(state.get(STATE_KEY) or []) + [{"key": req.key, "ids": list(done.ids), "api": done.failed_api}]
     unchecked = list(state.get("unchecked") or [])
+    errors = list(state.get(call_gaps.ERRORS_KEY) or [])
     if done.failed_api:
         unchecked = list(dict.fromkeys(unchecked + [done.failed_api]))
+        errors = list(dict.fromkeys(errors + [done.failed_line]))      # 收尾按说明分类(参数不全 / 超时 / 被拒)
     probed = list(dict.fromkeys(list(state.get("probed") or []) + [req.func]))
     try:
-        workdir.updated_state(work, **{STATE_KEY: calls, "unchecked": unchecked, "probed": probed})
+        workdir.updated_state(work, **{STATE_KEY: calls, "unchecked": unchecked, "probed": probed,
+                                       call_gaps.ERRORS_KEY: errors})
     except (OSError, ValueError) as exc:
         print("warn: 平台取数没写进巡检状态（%s）" % exc, file=sys.stderr)
 

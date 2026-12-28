@@ -232,12 +232,20 @@ def session_objects(runner: Any, pid: int) -> Tuple[str, ...]:
     return (str(pid), *_extract_sql_objects(session.query if session else ""))
 
 
-def evidence_item(fields: Mapping[str, Any]):
-    """把字段包成可追加进台账的实测证据(编号由 append_items 分配)。"""
+def db_stamp(instance: Any = "") -> str:
+    """此刻的采集时刻:档案里有库钟偏移就写库钟点「YYYY-MM-DD HH:MM:SS」,换不了照旧写带时区的容器钟点
+    (出素材时 db_clock_text 标「容器钟，正文不写」)。instance 同 db_clock_text.to_db(档案键 / 档案)。"""
+    from ..evidence import db_clock_text
+
+    container = _dt.datetime.now(_dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+    return db_clock_text.to_db(container, instance)[0]
+
+
+def evidence_item(fields: Mapping[str, Any], instance: Any = ""):
+    """把字段包成可追加进台账的实测证据(编号由 append_items 分配);采集时刻按台账实例的库钟写。"""
     from ..evidence.ledger import EvidenceItem
 
-    ts = _dt.datetime.now(_dt.timezone.utc).astimezone().isoformat(timespec="seconds")
-    return EvidenceItem(id="", kind="measured", confirmed=True, ts=ts, **fields)
+    return EvidenceItem(id="", kind="measured", confirmed=True, ts=db_stamp(instance), **fields)
 
 
 def record(runner: Any, ledger_path: str, ledger: Any, pid: int, work_mem: str = "") -> str:
@@ -252,6 +260,6 @@ def record(runner: Any, ledger_path: str, ledger: Any, pid: int, work_mem: str =
     sizes = _table_sizes(runner, [o for o in objects if "." in o], skipped)
     if sizes:
         fields = {**fields, "summary": fields["summary"] + "。" + sizes}
-    updated, _ = update_ledger(ledger_path, ledger, lambda current: append_items(current, [evidence_item(fields)]))
+    updated, _ = update_ledger(ledger_path, ledger, lambda current: append_items(current, [evidence_item(fields, getattr(current, "instance_key", ""))]))
     item = updated.items[-1]
     return "已记入台账 %s：%s" % (item.id, item.summary)

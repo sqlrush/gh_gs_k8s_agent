@@ -5,7 +5,7 @@ import re
 from typing import Mapping
 
 from ..kb import supersede, versions
-from . import action_policy
+from . import action_policy, precedent_scope
 from ..kb.text import normalize, query_tokens
 from .grounding import _in_window, app_target_matches_session, entries, item_text, resolve_action_issue, resolve_action_root
 
@@ -654,6 +654,7 @@ def _case_errors(ledger, judgment, cat, env_version, today, refs, roots):
     measured = [row for row in ledger.items if row.kind == "measured" and row.confirmed]
     anchored = bool(matched)
     waived = {canonical_id(pid, ledger, cat, "precedents") or pid for pid in kb.unresolved_precedent_ids}
+    scope = precedent_scope.lazy_scope(ledger, cat)      # 本次台账与问题说到的类别(v1.7.7)
     for pid, hit in cases.items():
         case = _source(hit, cat)
         adopted = canonical_id(pid, ledger, cat, "precedents") in matched
@@ -666,7 +667,7 @@ def _case_errors(ledger, judgment, cat, env_version, today, refs, roots):
         if not adopted and not _high_score(case):
             continue
         refuted = not adopted and _case_refuted(case, kb, refs, roots, measured, anchored)
-        if not adopted and not refuted and pid not in waived:
+        if not adopted and not refuted and pid not in waived and not precedent_scope.out_of_scope(case, scope(), cat):
             yield "kb_adoption.not_adopted_reason", "gate4.precedent_not_adopted", not_adopted_message(pid, case)
         for i, act in enumerate(judgment.actions):
             if refuted:

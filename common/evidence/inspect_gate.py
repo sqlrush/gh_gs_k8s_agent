@@ -6,11 +6,14 @@
   inspect.banned_wording   处置与结论里不用含糊措辞,也不对读者提问(零反问)
   inspect.off_window       引用的库外实测时间要在本次时间窗内
 混淆对与单一来源只查已确证(及健康问题)结论:潜在根因本来就是「疑似」,按潜在根因收口时不再因此退回。
+v1.7.8:轻量级锁(LWLock)等待说的是等待构成,结论里提到它不再算「锁与 CPU」;只由带表态模板的健康发现
+(submit_block.PAIR_NOTES)触发、模型没表态的混淆对不退回,由写作投影把表态补进 data_interpretation(auto_pair_notes);
+P0/P1 巡检异常的处置已被清空、gate3.empty_text 会报时,不再重复报 inspect.action_form。
 """
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
 
 ROOTED = ("confirmed", "potential")
 PAIR_STATUSES = ("confirmed", "issues_found")
@@ -39,6 +42,9 @@ ASKING_WORDING = ("请提供", "请确认后告诉我", "请告诉我", "请补�
 # 「命令」= 带参数的具体做法(红线:不写系统 SQL,处置写成要做的事并带上参数):反引号里的业务对象操作、
 # 会话号 / 语句号这类数字参数、schema.表 名、参数赋值,有其一即可
 _CONCRETE = re.compile(r"`[^`]+`|\d{2,}|[A-Za-z_]\w*\.[A-Za-z_]\w*|\b\w+\s*=\s*\S+")
+# 判断「涉及哪个混淆对」前先去掉轻量级锁的说法(LWLOCK_EVENT、LWLock、轻量级锁):原来 lock 不分大小写,只要有 LWLOCK
+# 发现就要求对「锁与 CPU」表态
+_LWLOCK = re.compile(r"LW\s*_?LOCK[A-Za-z0-9_]*|轻量级?锁", re.I)
 HIGH = ("P0", "P1", "P2")
 ACTION_FORM_HINT = ("处置要写成「动作 + 对象 + 命令」：target 写清对象，text 写清具体做法和参数（会话 pid、表名、参数值、"
                     "所引发现里的槽名 / 备库名等；业务对象的操作可放在反引号里），不写系统 SQL")
@@ -68,20 +74,60 @@ def _statement_texts(j: Any) -> List[str]:
     return [t for t in out if t]
 
 
-def confusion_errors(j: Any) -> List[Tuple[str, str, str]]:
+def _involves(pattern: str, text: str) -> bool:
+    return bool(re.search(pattern, _LWLOCK.sub(" ", text or ""), re.I))
+
+
+def _unstated_pairs(j: Any) -> List[Tuple[str, str]]:
+    """(名称, 涉及的写法):结论涉及、表态里没有两边都说到的混淆对。"""
     if j.status not in PAIR_STATUSES:
         return []
     conclusion, statements = _texts_of_conclusion(j), _statement_texts(j)
-    out = []
-    for name, involved, side_a, side_b in CONFUSION_PAIRS:
-        if not re.search(involved, conclusion, re.I):
+    return [(name, involved) for name, involved, side_a, side_b in CONFUSION_PAIRS
+            if _involves(involved, conclusion)
+            and not any(re.search(side_a, s, re.I) and re.search(side_b, s, re.I) for s in statements)]
+
+
+_FINDING = re.compile(r"发现 ([A-Z][A-Z0-9_]+)")
+
+
+def _templated_note(name: str, involved: str, issue: Any, by_id: Mapping[str, Any]) -> str:
+    """巡检异常的标题只因照抄了所引发现的指标名 / 读数才涉及这个混淆对、该发现有这个混淆对的表态模板时,
+    返回按模板写出的表态;标题里另有涉及它的说法(模型自己的判断)、或没有模板时返回空。"""
+    from ..inspect.submit_block import PAIR_NOTES
+    for eid in issue.evidence_ids:
+        item = by_id.get(eid)
+        hit = _FINDING.search(str(getattr(item, "summary", "") or "")) if item else None
+        template = PAIR_NOTES.get(hit.group(1), "") if hit else ""
+        if not template.startswith(name + "："):
             continue
-        if any(re.search(side_a, s, re.I) and re.search(side_b, s, re.I) for s in statements):
-            continue
-        out.append(("data_interpretation", "inspect.confusion_pair",
-                    "结论涉及「%s」这对容易混淆的原因：在 data_interpretation 里表态是哪一边、依据哪条实测编号，"
-                    "另一边为什么排除" % name))
+        rest = issue.title
+        for said in (str(item.metric or "").strip(), str(item.value or "").strip()):
+            rest = rest.replace(said, " ") if said else rest
+        if not _involves(involved, rest):
+            return template.format(id=item.id, obj="、".join(o for o in item.objects if o) or "实例")
+    return ""
+
+
+def auto_pair_notes(ledger: Any, j: Any) -> Dict[str, str]:
+    """{混淆对: 表态}:结论里涉及它的只有照抄了带表态模板的健康发现的巡检异常标题、模型没表态的混淆对,
+    表态由发现本身的含义写出(submit_block.PAIR_NOTES)。非巡检台账、不是 issues_found、另有出处时为空。"""
+    if ledger is None or not getattr(ledger, "is_inspect", False) or j.status != "issues_found":
+        return {}
+    by_id = ledger.by_id()
+    out: Dict[str, str] = {}
+    for name, involved in _unstated_pairs(j):
+        notes = [_templated_note(name, involved, h, by_id) for h in j.health_issues if _involves(involved, h.title)]
+        if notes and all(notes):
+            out[name] = "；".join(dict.fromkeys(notes))
     return out
+
+
+def confusion_errors(j: Any, ledger: Any = None) -> List[Tuple[str, str, str]]:
+    auto = auto_pair_notes(ledger, j)
+    return [("data_interpretation", "inspect.confusion_pair",
+             "结论涉及「%s」这对容易混淆的原因：在 data_interpretation 里表态是哪一边、依据哪条实测编号，"
+             "另一边为什么排除" % name) for name, _involved in _unstated_pairs(j) if name not in auto]
 
 
 def _evidence_of_root(rc: Any) -> Tuple[str, ...]:
@@ -125,7 +171,10 @@ def action_errors(j: Any, ledger: Any = None) -> List[Tuple[str, str, str]]:
     for i, act in _model_actions(j):
         if not (act.target or "").strip() or not _concrete(act.text, act.evidence_ids, ledger):
             out.append(("actions[%d].text" % i, "inspect.action_form", ACTION_FORM_HINT))
+    cited = {eid for act in j.actions for eid in act.evidence_ids}
     for i, issue in enumerate(j.health_issues):
+        if not issue.action.strip() and not cited.intersection(issue.evidence_ids):
+            continue        # 处置已被清空:gate3.empty_text 报这一处(submission._missing_actions 同一条件),不重复报
         if issue.severity in ("P0", "P1") and not _concrete(issue.action, issue.evidence_ids, ledger):
             out.append(("health_issues[%d].action" % i, "inspect.action_form", ACTION_FORM_HINT))
     return out
@@ -182,7 +231,7 @@ def errors(ledger: Any, judgment: Any) -> List[Tuple[str, str, str]]:
     if judgment.status == "healthy" and pending_ids(ledger):
         return [("status", "inspect.pending_request",
                  "白名单申请尚未取得本次读数，不能判健康。保留本轮实测，缺项写入待核实部分。")]
-    return (confusion_errors(judgment) + single_source_errors(ledger, judgment) + action_errors(judgment, ledger)
+    return (confusion_errors(judgment, ledger) + single_source_errors(ledger, judgment) + action_errors(judgment, ledger)
             + wording_errors(judgment) + window_errors(ledger, judgment))
 
 

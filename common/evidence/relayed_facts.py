@@ -18,8 +18,9 @@ from __future__ import annotations
 import re
 from typing import Any, List, Mapping, Sequence, Tuple
 
-# 标题和规则不写「证据门」这类内部流程词(v1.7.2 rc7:曾被原样抄成正文里的「未经证据门核对」)
-HEADING = "### 本轮其他技能查到的关键事实（提交者转述，没有逐条核对）"
+# 标题和规则不写「证据门」这类内部流程词(v1.7.2 rc7:曾被原样抄成正文里的「未经证据门核对」);
+# 也不写「没有逐条核对」(v1.7.8:被抄进正文;不能单凭转述下结论由 FACTS_RULE 交代)
+HEADING = "### 本轮其他技能查到的关键事实（提交者转述）"
 FACTS_RULE = ("- 其他技能查到的事实：写进正文时原样保留其中的会话 pid、语句号、表名和数值，并交代出自哪项检查"
               "；不能单凭它们下根因结论。")
 # (v1.7.3 rc8)「实施方式=」写成「由 DBA 经审批后人工执行」这类整句(action_writing.manual_line),这里要求照抄整句

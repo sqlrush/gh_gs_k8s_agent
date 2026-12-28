@@ -5,6 +5,7 @@ from datetime import datetime
 import re
 
 from ..env_profile import apps, store
+from . import action_defaults, db_clock_text
 
 NAME = re.compile(r"[\w$.-]{1,63}", re.ASCII)
 JOB = re.compile(r"用户=([\w$.-]{1,63})，应用=JobWorker(?:，|）)", re.ASCII)
@@ -30,7 +31,7 @@ def _worker(items, jobs, db):
         return ""
     return (f"作业 {matches[0]} 在该库的运行属主与 JobWorker 会话 {worker.objects[0]} 相同。"
             "请核对调用过程与入参，不能仅凭属主认定归属。按会话复采 SPI Proc 内存，检查异常分支和循环退出条件。"
-            "确认关联后由调度负责人经审批暂停该作业，评估回滚影响，再核对内存回落和下次调度。")
+            "确认关联后由调度负责人经审批人工暂停该作业，" + action_defaults.elements("作业") + "暂停后核对内存回落和下次调度。")
 
 
 def _applications(rows):
@@ -71,4 +72,10 @@ def supplement(ledger, visible=None):
         context = _applications(cfg.apps)
     if not context:
         return ""
-    return "登录快照（%s，不与其他时点合计）中，%s" % (captured.isoformat(timespec="seconds"), context)
+    return "登录快照（%s，不与其他时点合计）中，%s" % (_snapshot_time(profile), context)
+
+
+def _snapshot_time(profile):
+    """建档时刻是容器本机钟:按档案里的库钟偏移换成库钟点;换不了不写钟点(v1.7.7 P4c:两种钟点曾混写在一句里)。"""
+    text, on_db = db_clock_text.to_db(profile.built_at, profile)
+    return "数据库时间 %s" % text if on_db else "登录建档那一刻"
