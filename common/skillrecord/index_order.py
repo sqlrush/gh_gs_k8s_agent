@@ -69,7 +69,18 @@ def comparisons(payload: Mapping[str, Any], cols: Sequence[str],
             continue
         keys = _names(fk[1])
         target = f"{schema}.{table}" if schema else table
-        scope = "" if schema else "（按同名表比较，子表模式待核实）"
+        known = schema or _child_schema(table, fk[2], rows)
+        scope = "" if known else "（按同名表比较，子表模式待核实）"
         state = _compare(table, schema, keys, rows)
-        result.append((name, target, f"{target}.{name} ({', '.join(keys)}) 引用 {fk[2]}，{state}{scope}"))
+        shown = f"{known}.{table}" if known else table
+        result.append((name, target, f"{shown}.{name} ({', '.join(keys)}) 引用 {fk[2]}，{state}{scope}"))
     return result
+
+
+def _child_schema(table: str, parent: str, rows: Sequence[Mapping[str, Any]]) -> str:
+    """行里没给子表模式时,同一批索引定义里这张表只出现在一个模式、且与父表同一模式的,按它写(v1.7.8:原先一律写
+    「子表模式待核实」,索引定义已给出模式的也照写)。认不出为空串。"""
+    found = {m[2] for row in rows if row.get("obj_type") == "index" and row.get("table_name") == table
+             for m in [_INDEX.fullmatch(str(row.get("definition", "")))] if m and m[3] == table}
+    only = next(iter(found)) if len(found) == 1 else ""
+    return only if only and parent.split(".")[0] == only else ""

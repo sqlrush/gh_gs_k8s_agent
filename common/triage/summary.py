@@ -28,6 +28,7 @@ from . import nextrec, vacuum_root, window_sql, winprobe
 from . import budget as tbudget
 from . import pending as tpending
 from . import window_hint
+from . import change_lead as tchange_lead
 
 MAX_SUMMARY_BYTES = 2048
 # 多个独立候选时(v1.6.2)每多一个候选多给这么多字节、封顶 MAX_MULTI_BYTES:2 KB 只装得下一个候选的实测,
@@ -378,12 +379,15 @@ def render_triage_summary(
             lines.extend(records or short)
         elif stop.code == "STOP_EVIDENCE_INSUFFICIENT" and any(ev.source in HISTORY_COVERAGE_SOURCES for ev in pack.evidence):
             lines.append("采证到此结束，下一步直接 render --judgment=- 提交下方模板。")
+    # 变更概况那条带上涉及的对象(v1.7.8,change_lead):排在证据行之前,摘要超长从末尾裁剪时不先丢
+    changes = tchange_lead.summary_lines(pack.evidence, pack.query_text, bool(pack.candidate_causes))
+    lines.extend(changes)
     lines.extend(window_hint.lines(pack, f"python3 {script_path}" if script_path else DIAGNOSE_COMMAND, session_handle, ledger_path))
     knowledge = _knowledge_line(pack.kb_hits)
     choices = action_candidates(pack)
     if any(c.get("conditional_fallbacks") for c in choices):
         knowledge += "（另有条件后备候选，提交后交代触发条件和本次审批要求）"
-    evidence = _evidence_lines(pack)
+    evidence = [row for row in _evidence_lines(pack) if not any(row.startswith(c.split("]")[0] + "]") for c in changes)]
     if knowledge:
         tail_len = len(_detail_command(ledger_path, session_handle, script_path).encode()) + 48
         if len("\n".join([*lines, knowledge, *evidence]).encode()) + tail_len > max_bytes:
@@ -769,6 +773,9 @@ def stdout_budget(pack: TriagePack) -> int:
     # 命中已知缺陷时知识库前置行多出的那句提醒(v1.7.3):补上字节,不挤掉证据行
     extra += len(defect_hint((getattr(pack, "kb_hits", None) or {}).get("defects") or ()).encode("utf-8"))
     extra += len(_graph_hint(getattr(pack, "kb_hits", None) or {}).encode("utf-8"))
+    # 变更概况那条带上涉及的对象(v1.7.8):多出的字节补上,不挤掉证据行
+    extra += sum(len(line.encode("utf-8")) + 1 for line in tchange_lead.summary_lines(
+        getattr(pack, "evidence", ()), getattr(pack, "query_text", ""), bool(pack.candidate_causes)))
     return min(MAX_MULTI_BYTES, MAX_SUMMARY_BYTES + extra)
 
 

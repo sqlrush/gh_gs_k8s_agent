@@ -7,7 +7,8 @@
   - 潜在根因:还差哪项证据才能确证;
   - 还不能确定根因:缺什么证据;
   - 告警核实为指标不符 / 未复现:告警规则与指标口径要人核对;
-  - 本次没查成的平台接口与库内脚本:要人到平台上补看;
+  - 本次调用报错 / 被拒的平台接口与库内脚本:要人核对授权、补看;本次没执行的:写明可用什么补查
+    (按调用记录核对,见 call_gaps.py;推理上还差的证据不算调用,处置后才能验证的事放到复验步骤);
   - 触发方说法里本次没有实测印证的部分。
 """
 from __future__ import annotations
@@ -20,9 +21,11 @@ MAX_LABEL_CHARS = 40
 SHORT_TITLE_CHARS = 24                # 标题比这长(常带一串数字)时改用主对象称呼,免得照抄进正文又长又重复
 DEFAULT_MISSING = "另一类独立来源的证据（比如平台侧的记录）"
 _SENTENCE = re.compile(r"[。；;！!？?\n]")
-MAX_UNCHECKED_NAMED = 5
+# 「还需要：」后面接的缺口去掉自带的引子(v1.7.8):提交者写的 missing 常以「缺少 / 还差 / 尚未 / 需要」开头,
+# 拼起来成了「还需要：缺少……」
+_GAP_LEAD = re.compile(r"^(?:还)?(?:需要|缺少|缺(?![乏失陷])|差|尚未)[ \t]*")
 UNCHECKED_LABELS = {"triage": "库内首诊", "platform_probe": "平台探查", "alertcheck": "告警核实", "onset": "拐点定位",
-                    "login": "登录", "mgmt": "管控平台接口（全部）"}
+                    "login": "登录", "mgmt": "管控平台接口（全部）", "health": "整体体检", "memanalyze": "内存分析"}
 _VERDICT_TEXT = {
     "metric_mismatch": "告警说的指标和这次实测的口径对不上（%s），需要有人核对告警规则和指标定义",
     "not_reproduced": "告警描述的现象这次没有复现（%s），需要有人确认告警源是不是误报",
@@ -65,18 +68,30 @@ def evidence_gap(text: str) -> str:
                   "", str(text or "").strip())
 
 
-def _root_item(rc: Any) -> str:
+def _root_item(rc: Any, ledger: Any = None) -> str:
+    """还差的证据:处置执行后才能验证的小句不算(只读巡检做不了,放到复验步骤);剩下为空时按缺的确证条件写。"""
+    from .call_gaps import split_after_change
     name = short_label(rc)
-    missing = evidence_gap(rc.missing) or DEFAULT_MISSING
+    missing = split_after_change(evidence_gap(rc.missing))[0] or _default_missing(rc, ledger)
+    missing = _GAP_LEAD.sub("", missing, count=1) or missing
     if name:
         return "要确认是不是「%s」造成的，还需要：%s" % (name, missing)
     return "要确认这个原因，还需要：%s" % missing
 
 
-def _root_items(judgment: Any) -> List[str]:
+def _default_missing(rc: Any, ledger: Any) -> str:
+    """判断里没写 missing:有台账时按缺的确证条件写,已取得的来源不写成缺口(v1.7.7 P4b);
+    没有台账(老调用方)沿用原来的说法。"""
+    if ledger is None:
+        return DEFAULT_MISSING
+    from ..evidence.missing_text import default_missing
+    return default_missing(rc, ledger)
+
+
+def _root_items(judgment: Any, ledger: Any = None) -> List[str]:
     status = getattr(judgment, "status", "")
     if status == "potential":
-        return [_root_item(rc) for rc in judgment.confirmed_root_causes()]
+        return [_root_item(rc, ledger) for rc in judgment.confirmed_root_causes()]
     if status == "inconclusive" and judgment.inconclusive is not None:
         return ["根因还定不下来，还缺：%s" % (judgment.inconclusive.missing_evidence or "能确证的实测证据")]
     return []
@@ -95,13 +110,11 @@ def label(name: str) -> str:
     return name
 
 
-def _unchecked_item(unchecked: Sequence[str]) -> List[str]:
-    names = [label(str(u)) for u in unchecked if str(u).strip()]
-    if not names:
-        return []
-    shown = "、".join(names[:MAX_UNCHECKED_NAMED]) + ("等 %d 项" % len(names) if len(names) > MAX_UNCHECKED_NAMED
-                                                       else "")
-    return ["这次没能查到%s，请权限管理员核对访问范围和授权，DBA 在同一实例、同一业务库复核缺失读数" % shown]
+def _unchecked_item(unchecked: Sequence[Any]) -> List[str]:
+    """调用缺口:收尾核对过的(call_gaps.Gap)按类写;只给名字的(老调用方)按名字认。"""
+    from . import call_gaps
+    gaps = [u for u in unchecked if isinstance(u, call_gaps.Gap)]
+    return call_gaps.items(gaps + list(call_gaps.legacy(u for u in unchecked if not isinstance(u, call_gaps.Gap))))
 
 
 def _claim_items(claims: Sequence[Mapping[str, Any]], measured_slots: Sequence[str]) -> List[str]:
@@ -114,11 +127,11 @@ def _claim_items(claims: Sequence[Mapping[str, Any]], measured_slots: Sequence[s
 
 
 def items(judgment: Optional[Any], *, verdict: str = "n/a", verdict_basis: str = "",
-          unchecked: Sequence[str] = (), claims: Sequence[Mapping[str, Any]] = (),
-          measured_slots: Sequence[str] = ()) -> Tuple[str, ...]:
+          unchecked: Sequence[Any] = (), claims: Sequence[Mapping[str, Any]] = (),
+          measured_slots: Sequence[str] = (), ledger: Any = None) -> Tuple[str, ...]:
     out: List[str] = []
     if judgment is not None:
-        out += _root_items(judgment)
+        out += _root_items(judgment, ledger)
     if verdict in _VERDICT_TEXT:
         out.append(_VERDICT_TEXT[verdict] % (verdict_basis or "见核实结论"))
     out += _unchecked_item(unchecked)
@@ -126,11 +139,14 @@ def items(judgment: Optional[Any], *, verdict: str = "n/a", verdict_basis: str =
     return tuple(dict.fromkeys(out))[:MAX_ITEMS]
 
 
-def from_state(judgment: Optional[Any], state: Mapping[str, Any]) -> Tuple[str, ...]:
+def from_state(judgment: Optional[Any], state: Mapping[str, Any], *, ledger: Any = None) -> Tuple[str, ...]:
     """按 state.json(或台账的巡检标记)里的核实结论、查不了的部分与待核实说法算条目。"""
+    from . import call_gaps
     slots = state.get("slots") if isinstance(state.get("slots"), Mapping) else {}
     measured = [k for k, v in slots.items() if isinstance(v, Mapping) and v.get("state") == "measured"]
+    calls = call_gaps.records(state)
+    unchecked = calls.gaps if calls is not None else tuple(state.get("collection_gaps", state.get("unchecked")) or ())
     return items(judgment, verdict=str(state.get("alert_verdict") or "n/a"),
                  verdict_basis=str(state.get("alert_basis") or ""),
-                 unchecked=tuple(state.get("collection_gaps", state.get("unchecked")) or ()), claims=tuple(state.get("claims") or ()),
-                 measured_slots=measured)
+                 unchecked=unchecked, claims=tuple(state.get("claims") or ()),
+                 measured_slots=measured, ledger=ledger)

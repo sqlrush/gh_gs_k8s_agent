@@ -1,15 +1,28 @@
-"""正常写作和截止收尾共用的实测摘录。保留每个读数的来源、对象和时间，不拼窗口。"""
+"""正常写作和截止收尾共用的实测摘录。保留每个读数的来源、对象和时间，不拼窗口。
+
+截止收尾(pair=True,v1.7.8):字节上限放到 CLOSING_BYTES;已有能当线索的读数时,再补上与所报现象同口径的实例级读数
+(如动态内存使用率)和本轮点名查的参数现值(gaussdb-config --show),排在前两条之后 —— 原先 1 KB 只装得下会话、
+上下文这几条,所报现象本身的水位和特意查的参数都进不了收尾稿。写作素材(不带 pair,只在已确证 / 潜在根因时取)
+的上限照旧;计划变化那条不再带「若……若确认为……」这句带保留的后续步骤(与已确证的结论对不上,处置以判断为准)。"""
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Tuple
 
-from . import catalog_focus, row_closure
+from . import action_defaults, catalog_focus, row_closure
 from .ledger import EvidenceItem, EvidenceLedger
 from .key_readings import XID_SPAN_METRICS
 from ..skillrecord import analyze_moment
+from ..skillrecord.base import EXCLUDED_METRIC, HEADLINE_METRIC, INSTANCE, NOTE_METRICS
+from ..skillrecord.config import MISSING_VALUE, SHOWN_CATEGORY, VALUE_METRIC
 from ..skillrecord.udfcond import VOLATILITY_METRIC, CALLS_METRIC, CALLS_CAP_METRIC
+from ..triage import closeout, nextrec
+
+WRITING_BYTES, WRITING_FACTS = 1024, 4          # 写作素材:只放所引的读数
+CLOSING_BYTES, CLOSING_FACTS = 2500, 6          # 截止收尾稿(pair=True)
+MAX_LEVELS, MAX_SETTINGS = 2, 2                 # 截止收尾补的实例级读数、参数现值各最多几条
 
 _XID = re.compile(r"事务号|回收|复制槽|建表|临时表|\bxid\b|xmin|vacuum", re.I)
 _UDF = re.compile(r"函数|逐行|过滤|耗时|查询|变慢|cpu", re.I)
@@ -18,9 +31,32 @@ _SLOT = re.compile(r"复制槽 (" + _IDENT + ")", re.ASCII)
 _NAME = re.compile(_IDENT + r"(?:\." + _IDENT + r")?", re.ASCII)
 _NUMBER = re.compile(r"\d{1,30}(?:\.\d+)?", re.ASCII)
 _STAMP = re.compile(r"[\d:/+ .TZ-]{1,40}")
+_LEVEL_VALUE = re.compile(r"[0-9][0-9.,]{0,15}\s?(?:%|[KMGT]i?B|MB|ms|s|个|条|次)?", re.ASCII)
+_LEVEL_DETAIL = re.compile(r"；([^；（）()]{1,80})）\s*$")          # 摘要括号里最后一段:「x 205.55 GB / y 256.00 GB」
+_SETTING_VALUE = re.compile(r"[A-Za-z0-9_.,:=/+ %-]{1,64}", re.ASCII)
+_NOT_LEVELS = frozenset({HEADLINE_METRIC, EXCLUDED_METRIC, *NOTE_METRICS})
+# 删槽、暂停作业、结束会话的风险、回退、复验取 action_defaults.elements(v1.7.7):删槽撤不回,要写误删后的恢复路径;
+# 中止会话要写对象、执行人和审批。劝阻句写「不要对 X 做 Y」,生产变更写「由 DBA 经审批后人工执行：<动作>」(v1.7.8:
+# 「不做 VACUUM FULL」「人工移除该槽」既不合写作规则,也不像在说否定和人工执行)
 _SLOT_CHECK = ("请 DBA 核对该槽的下游消费、活跃状态和连续采样的回收下界。catalog_xmin 限制系统目录清理，不能与普通 xmin 混用。若确认是已废弃的逻辑复制槽，"
-               "先由业务方核实订阅和重建代价，仅在下游负责人确认停用并获审批后，才可由 DBA 人工移除该槽。误删可能使下游需要重新初始化。"
+               "先由业务方核实订阅和重建代价，仅在下游负责人确认停用并获审批后，由 DBA 人工执行：移除该槽，"
+               + action_defaults.elements("删复制槽")
+               # 删槽后系统表的普通 VACUUM 是独立一步,排在删槽之后、复查之前
+               + "删槽后由 DBA 经审批后人工执行：对系统表做普通 VACUUM，冻结水位仍高时再做 VACUUM FREEZE，"
+               + action_defaults.elements("清理死元组")
+               + "不要对系统表做 VACUUM FULL，它会长时间锁住整张系统表。"
                "在用或下游不明的槽必须保留。复查系统目录冻结水位、最老 catalog_xmin、跨度和原操作是否恢复。")
+_SLOT_DROP_AT = "人工执行：移除该槽"
+_SLOT_DROP = "调用 pg_drop_replication_slot 移除 %s"
+_SLOT_KEEP = "在用或下游不明的槽必须保留。"
+_SLOT_KEEP_NAMED = "%s 等其他在用或用途不明的槽必须保留。"
+# 作业会话内存:先停作业、再结束会话、然后复采(v1.7.7);恢复调度写在停作业那一步
+_JOB_STOP = "止血按这个顺序：先由作业负责人评估延迟影响，获批后人工暂停相关作业的后续调度，避免重复触发，"
+_JOB_RESUME = "根因修复并复验后，由作业负责人恢复调度。"
+_JOB_END = "再核实事务和回滚影响，如仍需止住内存增长，由 DBA 经审批人工结束会话 %s，"
+_JOB_RESAMPLE = ("然后复采动态内存，确认内存回落；核对作业、实际入参与开始时间是否早于峰值，"
+                 "复核过程源码的循环、WHEN OTHERS 是否吞掉异常并继续申请内存。")
+_JOB_TAIL = "比较结束后和下批同阶段用量，单个快照不足以判断泄漏。同时核对备库健康与切换风险。"
 _FUNCTION_CHECK = ("请 DBA 对照过滤条件和实际计划核实函数是否逐行调用，并分开比较调用开销和语句跟踪开销。"
                    "只有当前调用采样时，无法据此确定整个时段的 CPU 贡献。")
 
@@ -34,6 +70,7 @@ class Fact:
     metric: str
     text: str
     next_step: str = ""
+    also: Tuple[str, ...] = ()      # 并进这一句的其他证据编号(截止收尾的前后对比,见 _paired)
 
 
 def measured(item: EvidenceItem) -> bool:
@@ -80,7 +117,7 @@ def _plan_fact(it):
               "请 DBA 按同组绑定值核实运行态计划、缓存方式和统计收集时刻。若内层随外层逐行访问，"
               "外层少估可能放大重复读取。自动分析更新统计信息后可能使缓存计划失效并触发重新规划，需将装载、统计更新和切换时刻对齐，区分统计过期与参数倾斜。"
               "在隔离环境对比通用和定制计划的耗时及读量。若确认为参数敏感，验证不同取值的回归风险后，"
-              "由 DBA 经审批对单条语句评估 SQL PATCH 或定制计划。上线后复看耗时及读量，异常时撤销变更。")
+              "由 DBA 经审批后人工执行：对这条语句加 SQL PATCH 或改用定制计划。上线后复看耗时及读量，异常时撤销变更。")
     return Fact(it.id, it.source, it.objects, it.ts, it.metric, text, follow)
 
 
@@ -123,7 +160,7 @@ def _fact(it: EvidenceItem, question: str):
             label = f"截至 {stamp} 的快照对比显示，"
         text = f"{label}instr_unique_sql_track_type {change}。"
         follow = ("用同一语句、绑定值和并发度，分段比较跟踪变更前后单次耗时、执行次数及 CPU。"
-                  "区分过滤函数逐行调用与跟踪内部语句的额外开销，单凭先后关系不能确定贡献。请 DBA 先核实跟踪用途及 SQL PATCH 依赖，审批后再评估恢复原值并复测。")
+                  "区分过滤函数逐行调用与跟踪内部语句的额外开销，单凭先后关系不能确定贡献。请 DBA 先核实跟踪用途及 SQL PATCH 依赖；确认可以恢复时，由 DBA 经审批后人工执行：把它改回原值，再按同一语句复测。")
         return Fact(it.id, it.source, it.objects, stamp, it.metric, text, follow)
     if source == "sqltune.plan" and it.metric == "observed_plan" and re.search("超时|查询|计划|变慢|批量|跑批", question):
         return _plan_fact(it)
@@ -142,9 +179,8 @@ def _fact(it: EvidenceItem, question: str):
         label_proc = f"正在调用 {proc[1]}，" if proc else ""
         job = "JobWorker " if "，应用=JobWorker，状态=active，SQL=call " in it.summary else ""
         text = f"{label}{job}会话 {it.objects[0]} {label_proc}已用内存 {value}。"
-        follow = ("请 DBA 复采该会话和动态内存，核对作业、实际入参与开始时间是否早于峰值。复核过程源码的循环、WHEN OTHERS 是否吞掉异常并继续申请内存。"
-                  "由作业负责人评估延迟影响，获批后人工暂停相关作业的后续调度，避免重复触发。核实事务和回滚影响后再决定是否人工中止。"
-                  "比较结束后和下批同阶段用量，单个快照不足以判断泄漏。同时核对备库健康与切换风险。")
+        follow = (_JOB_STOP + action_defaults.elements("作业") + _JOB_RESUME
+                  + _JOB_END % it.objects[0] + action_defaults.elements("结束会话") + _JOB_RESAMPLE + _JOB_TAIL)
         return Fact(it.id, it.source, it.objects, stamp, it.metric, text, follow)
     if (source in ("record:gaussdb-vacuum", "record:gaussdb-health") and it.metric in XID_SPAN_METRICS
             and _XID.search(question) and len(it.objects) == 1 and _SLOT.fullmatch(it.objects[0])
@@ -153,8 +189,8 @@ def _fact(it: EvidenceItem, question: str):
         text, follow = floor or f"{it.objects[0]} 的{it.metric}为 {value}。", _SLOT_CHECK
         if floor and "处置[需人工执行]：这个槽不活跃" in it.summary:
             text += "本次该槽不活跃，仅凭快照不能判定已废弃。"
-            follow = follow.replace("人工移除该槽", "人工调用 pg_drop_replication_slot 移除该槽")
-            follow += "请保留其他在用或用途不明的槽，复核普通 VACUUM 后系统目录的回收进展。"
+            slot = _SLOT.fullmatch(it.objects[0])
+            follow = follow.replace(_SLOT_DROP_AT, "人工执行：" + _SLOT_DROP % slot[1])
     elif (source in ("record:gaussdb-sqltune", "record:gaussdb-procinfo") and _UDF.search(question)
           and it.metric in (VOLATILITY_METRIC, CALLS_METRIC, CALLS_CAP_METRIC)
           and _NAME.fullmatch(it.objects[0])
@@ -169,6 +205,45 @@ def _fact(it: EvidenceItem, question: str):
     else:
         return None
     return Fact(it.id, it.source, it.objects, stamp, it.metric, label + text, follow)
+
+
+def _label(it: EvidenceItem) -> str:
+    stamp = it.ts or ""
+    return stamp + "，" if stamp and _STAMP.fullmatch(stamp) else "本次检查，"
+
+
+def _instance_level(it: EvidenceItem, question: str):
+    """与所报现象同口径的实例级读数(对象是「实例」、维度与指标对得上所问现象):「实例的动态内存使用率为 80.3%（…）」。"""
+    source = str(it.source)
+    metric, value = str(it.metric or ""), str(it.value)
+    if (not source.startswith("record:") or tuple(it.objects) != (INSTANCE,) or metric in _NOT_LEVELS
+            or not closeout.safe_text(metric) or not _LEVEL_VALUE.fullmatch(value)
+            or not nextrec.on_topic(question, nextrec.record_source(it)[len("record:"):], "%s %s" % (it.category, metric))):
+        return None
+    detail = _LEVEL_DETAIL.search(it.summary or "")
+    extra = "（%s）" % detail[1].strip() if detail and closeout.safe_text(detail[1]) and re.search(r"\d", detail[1]) else ""
+    text = f"{_label(it)}实例的{metric}为 {value}{extra}。"
+    return Fact(it.id, it.source, it.objects, it.ts or "", metric, text)
+
+
+def _setting_read(it: EvidenceItem):
+    """本轮点名查的参数现值(gaussdb-config --show):「参数 x 的现值为 y（改过默认值）」;本实例没有这个参数的不写。"""
+    if (it.category != SHOWN_CATEGORY or it.metric != VALUE_METRIC or len(it.objects) != 1
+            or not _NAME.fullmatch(str(it.objects[0])) or str(it.value) == MISSING_VALUE
+            or not _SETTING_VALUE.fullmatch(str(it.value)) or "'" in str(it.value)):
+        return None
+    changed = "（改过默认值）" if "改过默认值：是" in (it.summary or "") else ""
+    text = f"{_label(it)}参数 {it.objects[0]} 的现值为 {it.value}{changed}。"
+    return Fact(it.id, it.source, it.objects, it.ts or "", it.metric, text)
+
+
+def closing_extras(ledger: EvidenceLedger, taken: Iterable[str]) -> Tuple[Fact, ...]:
+    """截止收尾稿在线索读数之外补的两类:同口径的实例级读数、本轮点名查的参数现值(各最多 MAX_LEVELS / MAX_SETTINGS 条)。"""
+    question, seen = ledger.query_text or "", set(taken)
+    usable = [it for it in ledger.items if measured(it) and it.id not in seen]
+    levels = [f for f in (_instance_level(it, question) for it in usable) if f][:MAX_LEVELS]
+    settings = [f for f in (_setting_read(it) for it in usable) if f][:MAX_SETTINGS]
+    return tuple(levels + settings)
 
 
 def session_limits(ledger: EvidenceLedger) -> Tuple[Fact, ...]:
@@ -190,8 +265,54 @@ def session_limits(ledger: EvidenceLedger) -> Tuple[Fact, ...]:
     return tuple(result)
 
 
-def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=1024) -> Tuple[Fact, ...]:
-    """仅解析有对象约束的公开字段，不把任意 SQL、摘要或知识库原文转入缺证结论。"""
+def _number(value) -> float:
+    return float(value) if _NUMBER.fullmatch(str(value)) else float("nan")
+
+
+def _paired(rows, items):
+    """同一语句的时段平均耗时有不同时间的几份实测时,最早一份和最新一份并成一句,放在先出现的那份的位置,
+    两份的编号都留着(v1.7.7:今天与昨天同一时间的两份耗时原先各占一句、中间还隔着别的读数)。"""
+    values = {it.id: it.value for it in items}
+    groups = {}
+    for row in rows:
+        if row.metric == "avg_ms" and row.text.startswith("语句 ") and len(row.objects) == 1:
+            groups.setdefault(row.objects[0], []).append(row)
+    out = list(rows)
+    for statement, group in groups.items():
+        old, new = min(group, key=lambda r: r.ts), max(group, key=lambda r: r.ts)
+        before, after = values.get(old.id), values.get(new.id)
+        if old.ts == new.ts or not (math.isfinite(_number(before)) and math.isfinite(_number(after))):
+            continue
+        if _number(after) == _number(before):
+            text = f"语句 {statement} 截至 {old.ts} 与截至 {new.ts} 的时段平均耗时都是 {after} ms。"
+        else:
+            verb = "升到" if _number(after) > _number(before) else "降到"
+            text = f"语句 {statement} 的时段平均耗时从 {before} ms（截至 {old.ts}）{verb} {after} ms（截至 {new.ts}）。"
+        merged = replace(new, text=text, also=(old.id,))
+        at = min(out.index(old), out.index(new))
+        out = [r for r in out if r not in (old, new)]
+        out.insert(at, merged)
+    return out
+
+
+def _kept_slots(rows, items):
+    """要删的槽点名了时,把台账里其他复制槽点名为要保留的(v1.7.7:只说「在用的槽必须保留」,读者不知道是哪几个)。"""
+    from dataclasses import replace
+    names = [m[1] for it in items if measured(it) for obj in it.objects[:1] if (m := _SLOT.fullmatch(obj))]
+    out = []
+    for row in rows:
+        drop = re.search(re.escape(_SLOT_DROP).replace("%s", "(" + _IDENT + ")"), row.next_step or "", re.ASCII)
+        kept = list(dict.fromkeys(n for n in names if drop and n != drop[1]))
+        out.append(replace(row, next_step=row.next_step.replace(_SLOT_KEEP, _SLOT_KEEP_NAMED % "、".join(kept[:3])))
+                   if kept and _SLOT_KEEP in row.next_step else row)
+    return out
+
+
+def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=None, pair=False) -> Tuple[Fact, ...]:
+    """仅解析有对象约束的公开字段，不把任意 SQL、摘要或知识库原文转入缺证结论。
+    pair:截止收尾用 —— 同一语句前后两份时段平均耗时并成一句(_paired),上限按 CLOSING_BYTES / CLOSING_FACTS,
+    并补同口径的实例级读数与参数现值(closing_extras);不带 pair 是写作素材:逐条带各自编号、不并,
+    上限按 WRITING_BYTES / WRITING_FACTS,计划变化那条不带后续步骤。byte_limit 给了就按它。"""
     rows = []
     question = ledger.query_text or ""
     targets = {it.objects[1] for it in ledger.items if measured(it) and len(it.objects) == 2
@@ -221,8 +342,13 @@ def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=102
             fact = _fact(it, question)
             if fact:
                 rows.append(fact)
+    if pair:
+        rows = _paired(rows, ledger.items)
+    else:
+        rows = [replace(row, next_step="") if row.metric == "observed_plan" else row for row in rows]
+    rows = _kept_slots(rows, ledger.items)
     wanted, refs = set(primary), set(cited)
-    rows.sort(key=lambda row: (not wanted.intersection(row.objects), row.id not in refs,
+    rows.sort(key=lambda row: (not wanted.intersection(row.objects), not refs.intersection((row.id, *row.also)),
                                row.metric == "call_sec", row.metric != "已用", row.metric not in ("observed_plan", "catalog_xmin 与当前事务号的差值",
                                                                             "新值", VOLATILITY_METRIC, "avg_ms")))
     # 同一来源大量重复读数不能挤掉参数变化、计划或异类实测。
@@ -232,4 +358,8 @@ def select_facts(ledger: EvidenceLedger, *, cited=(), primary=(), byte_limit=102
         (rest if key in seen else first).append(row)
         seen.add(key)
     ordered = first + rest
-    return bounded(ordered[:2] + list(session_limits(ledger)) + ordered[2:], byte_limit)[:4]
+    extras = (list(closing_extras(ledger, (i for r in rows for i in (r.id, *r.also))))
+              if pair and rows and not ledger.is_inspect and not catalog_focus.topic(question) else [])
+    limit = byte_limit if byte_limit is not None else (CLOSING_BYTES if pair else WRITING_BYTES)
+    count = CLOSING_FACTS if pair else WRITING_FACTS
+    return bounded(ordered[:2] + list(session_limits(ledger)) + extras + ordered[2:], limit)[:count]

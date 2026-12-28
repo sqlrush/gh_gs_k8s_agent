@@ -12,7 +12,8 @@ from ..timeline import parse_ts
 from ..triage.candidates import historical_question, lock_question_text
 from ..triage import idle_txn
 from ..triage.time_model import TIMEOUT_METRICS
-from . import action_policy, condition_rows, config_cause, paramchange, period_match, readings, saturation
+from . import (action_policy, condition_rows, config_cause, cumulative_scope, paramchange, period_match, persistent_state,
+               readings, saturation)
 from .claim_support import SQL_ID_NAME as _SQL_ID_NAME, pair_modes as _pair_modes, sql_id_named as _sql_id_named
 from .ledger import EvidenceItem, EvidenceLedger
 from .lock_scope import (
@@ -371,10 +372,22 @@ def _associated(root, row, witnesses):
     return any(keys.intersection(_identities(w)) for w in witnesses if _supports_object(root, [w]))
 
 
+# 白名单取数实测的 category 记成「白名单条目 #<编号> <条目名>」(common/skillrecord/whitelist.py)。条目名是取数来源、
+# 不是库对象:说法里写「白名单条目 #8021（ext.seq_order_id_a1b2c3）实测……」时不当成没依据的对象(v1.7.8)
+_WL_ENTRY_CATEGORY = re.compile(r"白名单条目 #\d+ (\S+)")
+
+
+def _entry_names(rows):
+    """所引实测里白名单取数的条目名(小写)。"""
+    return {m.group(1).lower() for it in rows for m in [_WL_ENTRY_CATEGORY.match(getattr(it, "category", "") or "")]
+            if m}
+
+
 def _named_facts(text, rows, environment=""):
     facts = " ".join(item_text(i) for i in rows)
+    entries = _entry_names(rows)
     for obj in identifiers(text):
-        if names_object(obj, facts):
+        if names_object(obj, facts) or obj.lower() in entries:
             continue
         if re.search(r"(?:排序规则|lc_collate)\s*[=:：为]?\s*[\x60「']?" + re.escape(obj) +
                      r"(?![a-z0-9_.])", environment, re.I):
@@ -447,8 +460,9 @@ def _timely(item, ledger):
     return bool(_TIME.search(item.summary))
 
 
-def _missing_mechanism(text, rows):
-    observed = " ".join(item_text(it) for it in rows)
+def _missing_mechanism(text, rows, implied=""):
+    """implied:持久状态本身带出的机制(persistent_state.implied_mechanisms,v1.7.7 B),与实测读数一样算有依据。"""
+    observed = " ".join((*(item_text(it) for it in rows), implied))
     modes = " ".join((observed, *_pair_modes(rows)))
     # 索引缺失等结论本身带否定，所以只去掉明确排除假设的句子。
     asserted = " ".join(c for c in re.split(r"[。，；,;]", text) if not re.search(r"排除|并非|不是", c))
@@ -466,6 +480,18 @@ def _missing_mechanism(text, rows):
                  if not re.search(witness, observed, re.I)), "")
 
 
+# 问题里否定的说法(「删的时候也没看到锁等待」):不算问到锁
+_NO_SIGHT = re.compile(r"(?:没|未|无|不)(?:有|见|看到|看见|发现|出现)?\s*(?:明显的?|任何)?$")
+
+
+def _asks_lock(question):
+    """问题说到了锁等待 / 阻塞这类现象;紧跟在「没看到」「未见」这类否定后面的不算。"""
+    for clause in re.split(r"[。，、,；;！!？?\n]", question):
+        if any(not _NO_SIGHT.search(clause[:m.start()]) for m in _LOCK.finditer(clause)):
+            return True
+    return False
+
+
 def _question_matches(rows, question):
     if not question:
         return True
@@ -476,7 +502,7 @@ def _question_matches(rows, question):
     facts = " ".join(item_text(it) for it in rows)
     if question_objs and not any(names_object(obj, facts) for obj in question_objs):
         return False
-    if _LOCK.search(question) and not _SCAN.search(question):
+    if _asks_lock(question) and not _SCAN.search(question):
         return bool(_LOCK.search(facts))
     return True
 
@@ -516,15 +542,21 @@ def _grown_link(item, timed, ledger):
 def _covers(item, ledger):
     """统计区间覆盖故障时期、其余各项少到解释不了现象(readings.covers_fault_period)。"""
     return SEPARATES_CLOSES_CHAIN and readings.covers_fault_period(
-        item, ledger.items, str(ledger.eval_window.get("begin") or ""), ledger.query_text)
+        item, ledger.items, str(ledger.eval_window.get("begin") or ""), ledger.query_text,
+        overall=cumulative_scope.overall_question(ledger.query_text))
 
 
 def _covered_link(item, timed, ledger):
     """统计区间覆盖故障时期:时间吻合由另一条记录承担 —— 统计重置时刻那条记录(说明统计区间从哪天起),
-    或另一次取数的时间吻合实测。一条读数照样包办不了四个条件。"""
-    return _covers(item, ledger) and any(
-        readings.is_reset_record(other) or (not readings.same_run(item, other) and _timely(other, ledger))
-        for other in timed)
+    或另一次取数的时间吻合实测。问到某一次事件时,一条读数照样包办不了四个条件。
+    累计主次已确认(v1.7.7 P3):问的是总体主因(cumulative_scope.overall_question)时,覆盖故障时期的这一行累计分项
+    本身就是时段依据(统计起点仍要在台账里,覆盖的判断照旧)。"""
+    if not _covers(item, ledger):
+        return False
+    if any(readings.is_reset_record(other) or (not readings.same_run(item, other) and _timely(other, ledger))
+           for other in timed):
+        return True
+    return cumulative_scope.overall_question(ledger.query_text) and any(readings.same_run(item, o) for o in timed)
 
 
 def _saturated_link(item, chain, ledger):
@@ -578,20 +610,26 @@ def proof_errors(root: RootCause, ledger: EvidenceLedger):
                                     and _in_window(it.ts, window) for it in chain))
                 or (window.get("mode") == "window" and begin.isdigit() and end.isdigit())):
             yield "confirm_check.chain_closed_ids", "当前锁链或当前计划不能证明过去故障时段的根因"
-    if not any(_size_proof(it) for it in magnitude):
+    # 持久状态已确认(v1.7.7 B):当次实测取到的结构 / 配置状态本身就是现象的直接机制时,它同时承担量级、因果闭环,
+    # 状态持续存在承担时间吻合;问到某一次事件或只问此刻时不认(persistent_state.state_of)
+    def held(it):
+        return _associated(root, it, direct + exists) and persistent_state.state_of(it, ledger) is not None
+
+    if not any(_size_proof(it) or held(it) for it in magnitude):
         yield "confirm_check.magnitude_ids", "所引实测记录不能证明该原因对问题有量级贡献"
     timed = entries(cc.time_match_ids, ledger)
     if not any(_associated(root, it, direct + exists) and (_positive_link(it.summary) or _separating_link(it, timed, ledger)
                                                            or _saturated_link(it, chain, ledger)
                                                            or _idle_lead_link(it, chain, ledger))
-               for it in chain):
+               or held(it) for it in chain):
         yield "confirm_check.chain_closed_ids", _chain_missing(ledger)
     # 统计区间覆盖故障时期的分项读数:统计重置时刻那条记录说明区间从哪天起,替它承担时间吻合(时刻本身早于故障时段)
     covered = any(_associated(root, it, direct + exists) and _covered_link(it, timed, ledger) for it in chain)
-    if not (covered or any(_timely(it, ledger) for it in timed)):
+    if not (covered or any(held(it) for it in timed + chain) or any(_timely(it, ledger) for it in timed)):
         yield "confirm_check.time_match_ids", "需要表明该现象发生时间或持续区间的实测记录"
     missing = _missing_mechanism("。".join((root.title, root.app_view, root.db_mechanism, root.impact,
-                                         *root.evidence_points)), direct + chain)
+                                         *root.evidence_points)), direct + chain,
+                                 persistent_state.implied_mechanisms(direct + chain, ledger))
     if missing:
         yield "db_mechanism", f"实测证据没有支持该机制：{missing}"
     # 参数变更作根因(v1.7.0):变更记录与受害对象不是同一对象,三类证据齐了才放行,不齐就点名缺什么

@@ -17,7 +17,7 @@ import re
 import time
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from .. import io_util
+from .. import dbclock, io_util
 from . import analysis, health_round, load_attribution, platform_probe, probe_plan
 from .levels import L0
 from .trigger import Trigger
@@ -80,13 +80,16 @@ def query_text(trigger: Trigger) -> str:
     return "告警：" + "，".join(bits) if bits else ""
 
 
-def db_now(mgmt: Any) -> str:
-    """数据库时钟此刻:有管控会话用它的库钟(登录建档时测好的偏移),否则用本机时间。"""
+def db_now(mgmt: Any, instance: str = "") -> str:
+    """数据库时钟此刻:有管控会话用它的库钟(登录建档时测好的偏移);没有时按实例档案里的库钟偏移算
+    (v1.7.7 P4c,不拿容器本机钟冒充库钟点),档案里也没有偏移才用本机时间。"""
     if mgmt is not None:
         try:
             return str(mgmt.now())
         except Exception:             # noqa: BLE001 —— 取不到库钟就退回本机时间,不影响取证
             pass
+    if instance:
+        return dbclock.db_now(instance)[0].strftime(DB_TIME_FORMAT)
     return _dt.datetime.now().strftime(DB_TIME_FORMAT)
 
 
@@ -108,7 +111,7 @@ def _groups(inputs: Inputs, groups: Tuple[probe_plan.Group, ...], deadline_mono:
     """按组探查(各组自己的时间窗),已调过的、前面的组调过的不再调。"""
     out = platform_probe.ProbeResult()
     pending = probe_plan.pending(groups, done)
-    now = db_now(inputs.mgmt) if pending else ""
+    now = db_now(inputs.mgmt, inputs.instance_key) if pending else ""
     for group, todo in pending:
         start, end = probe_plan.window_of(group, inputs.begin, inputs.end, now)
         out = out.merged(platform_probe.probe(inputs.mgmt, deadline_mono, todo, start=start, end=end))
@@ -142,7 +145,7 @@ def _follow_up(inputs: Inputs, one: "RoundOne", deadline_mono: float) -> "RoundO
 
 
 def _alert(inputs: Inputs) -> analysis.Bridged:
-    return analysis.verify_alert(inputs.trigger.alert, inputs.runner, inputs.mgmt, db_now(inputs.mgmt))
+    return analysis.verify_alert(inputs.trigger.alert, inputs.runner, inputs.mgmt, db_now(inputs.mgmt, inputs.instance_key))
 
 
 def needs_verify(trigger: Trigger) -> bool:
@@ -230,7 +233,7 @@ def onset_window(inputs: Inputs, now_text: str) -> Tuple[str, str]:
 
 
 def round_two(inputs: Inputs, budget_s: float) -> analysis.Bridged:
-    start, end = onset_window(inputs, db_now(inputs.mgmt))
+    start, end = onset_window(inputs, db_now(inputs.mgmt, inputs.instance_key))
     results, _timed = io_util.run_daemon_tasks(
         {"拐点定位": lambda: analysis.detect_onset(inputs.runner, inputs.mgmt, start, end,
                                                 analysis.focus_of(inputs.profile, inputs.trigger.alert))},

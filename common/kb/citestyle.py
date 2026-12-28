@@ -39,10 +39,11 @@ def library_for(item_id: str) -> Optional[Tuple[str, str]]:
     return None
 
 
-def format_ref(item_id: str, text: str, note: str = "") -> Optional[str]:
+def format_ref(item_id: str, text: str, note: str = "", colored: bool = True) -> Optional[str]:
     """`<font color=#…>句子</font>(引用自 库名 编号[,标签])`;编号认不出或句子为空返回 None。
 
     句子里的换行压成空格:一个标签不能跨段落(跨了就不变色)。标签照抄,不加引号。
+    colored=False(v1.7.8):没采用、还待核的先例不上色,只写句子和出处(cite.md「拿不准是否出自知识库的,不上色」)。
     """
     found = library_for(item_id)
     body = " ".join((text or "").split())
@@ -51,4 +52,5 @@ def format_ref(item_id: str, text: str, note: str = "") -> Optional[str]:
     lib, color = found
     tail = ",%s" % note.strip() if note and note.strip() else ""
     gap = " " if lib[0].isascii() else ""              # 「引用自 GaussDB 官方文档库」「引用自规范库」
-    return "<font color=%s>%s</font>(引用自%s%s %s%s)" % (color, body, gap, lib, item_id.strip(), tail)
+    source = "(引用自%s%s %s%s)" % (gap, lib, item_id.strip(), tail)
+    return ("<font color=%s>%s</font>" % (color, body) if colored else body) + source

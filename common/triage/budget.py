@@ -82,6 +82,12 @@ HARD_LIMIT_S = ANALYSIS_LIMIT_S
 TRIAGE_BUDGET_S = 10.0
 BRANCH_BUDGET_S = 60.0
 SINGLE_SQL_TIMEOUT_S = 10.0
+# 首诊内置必查(v1.7.7,must_check_run.py):同一条 triage 里按问题类型当场跑的只读检查。全部最多 35 秒、单项最多
+# 25 秒;离渲染截止线或本轮收尾时刻不到 60 秒(给模型一步提交加写作)就不跑,单项剩不到 8 秒也不跑。不改 180/150 的上限
+MUST_CHECK_BUDGET_S = 35.0
+MUST_CHECK_STEP_S = 25.0
+MUST_CHECK_RESERVE_S = 60.0
+MUST_CHECK_MIN_STEP_S = 8.0
 
 
 @dataclass(frozen=True)

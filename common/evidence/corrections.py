@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from .. import guc_policy
 from ..kb.text import normalize
 from . import (action_policy, config_cause, grounding, health_disposal, index_rebuild, kb_policy, lock_scope,
-               paramchange, platform_action, relayed_facts, root_wording)
+               missing_text, paramchange, platform_action, relayed_facts, root_wording)
 from .schema import FollowupItem
 from ..triage.candidates import candidate_causes
 
@@ -83,13 +83,18 @@ class Material:
         obj = rc.primary_object
         if obj != candidate.get("primary_object") and not grounding.supports_action_target(obj, rows):
             obj = self.change(path + ".primary_object", obj, "", "所引记录未证实完整的对象名称", rows)
-        return replace(rc, title=title, primary_object=obj, evidence_ids=tuple(ids), evidence_points=points,
+        root = replace(rc, title=title, primary_object=obj, evidence_ids=tuple(ids), evidence_points=points,
                        app_view=root_wording.whole(self, path + ".app_view", rc.app_view, rows, relaxed=not potential),
                        # 判断模板把候选标题原样填作机制:脚本据实测拟的标题,不算未证实的表述
                        db_mechanism=root_wording.clauses(self, path + ".db_mechanism", rc.db_mechanism, rows,
                                                          (candidate.get("title", ""),), relaxed=not potential),
                        impact=root_wording.clauses(self, path + ".impact", rc.impact, rows, relaxed=not potential),
                        mechanism=root_wording.clauses(self, path + ".mechanism", rc.mechanism, rows, relaxed=not potential))
+        # 巡检模板预填的缺口在库外来源补到之后过时了(v1.7.8):按缺的确证条件重写;这是模板自己的话,不记成提交原文
+        # (记了会把原句连同内部命令列进素材的「未作为写作依据」)
+        if potential and missing_text.template_gap_stale(root.missing, self.ledger):
+            root = replace(root, missing=missing_text.default_missing(root, self.ledger))
+        return root
 
     def followup(self, field, value, rows, sources=()):
         if not value or _verbatim(value, rows, sources):

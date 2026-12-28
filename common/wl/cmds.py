@@ -135,6 +135,8 @@ def cmd_search(args: Any, settings: WlSettings) -> Result:
                                              if v not in unreadable]       # 视图能读、要的列取不到
     if args.ledger and unreadable:
         out = _attach_unreadable(args.ledger, out, unreadable)
+    if args.ledger:
+        _attach_found(args.ledger, out["candidates"], need)
     return out, render.search(out), 0
 
 
@@ -154,6 +156,16 @@ def _attach_unreadable(ledger: str, out: Dict[str, Any], views: Sequence[str]) -
     except Exception as exc:  # noqa: BLE001 —— 台账读写或模块问题都照样返回检索结果
         logger.warning("读不到的视图没记进台账 %s: %s: %s", ledger, type(exc).__name__, exc)
     return out
+
+
+def _attach_found(ledger: str, candidates: Sequence[Any], need: str) -> None:
+    """命中的可执行条目记进本轮台账(render 据此核对「还差什么」里点到、能查未查的数据,v1.7.7 P2)。
+    内部记录:记不上只少一次补查提醒,检索结果与退出码不变,原因写日志。"""
+    try:
+        from ..evidence import probe_first
+        probe_first.attach_found(ledger, candidates, need)
+    except Exception as exc:  # noqa: BLE001 —— 台账读写或模块问题都照样返回检索结果
+        logger.warning("检索命中没记进台账 %s: %s: %s", ledger, type(exc).__name__, exc)
 
 
 def _attach_blocked(ledger: str, out: Dict[str, Any]) -> Dict[str, Any]:

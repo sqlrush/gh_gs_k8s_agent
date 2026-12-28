@@ -9,7 +9,13 @@
 交给同一个证据门:
   · 过了,就按它收尾:写作素材照常出,回执写明「<原因>，已按台账预填的提交块收尾」,定级仍由 finish 按 severity 规则定;
   · 预填的是「查不全」(inconclusive)时,先让原来的兜底(按潜在根因收口)试,不行再用它;
-  · 预填块也过不了,保持原来的兜底与降级,一字不变。
+  · 预填块也过不了、原来的兜底也给不出结果时,预填块只差「先例没采用」(gate4.precedent_not_adopted)的,把这几条先例
+    记成「关系尚未核清」再过一次门(与 render 收口时模型判断走的 precedent_waiver 同一条路,其余规则照旧),过了且不是
+    「查不全」就按它收尾(v1.7.7:首诊候选只差几条先例的,原来降级成 P2);
+  · 都不成,保持原来的降级,一字不变。
+模型自己交的是巡检异常(issues_found)时排在最前的是原来的兜底(v1.7.8):它保留模型的判断、只把没过核对的处置换成
+按台账实测写的合格写法(evidence/close_salvage.keep_health,级别只降不升);修补不成再走上面的顺序。原来只差处置写法
+的判断(复制槽、空闲事务这类 P1)在收口时整份降级成 P2。
 诊断档(没有巡检标记的台账)不经过这里。挂点是诊断脚本 _close_out 的 fallback 回调,不另起一套收口。
 """
 from __future__ import annotations
@@ -19,6 +25,7 @@ import pathlib
 from typing import Any, Callable, Mapping, Optional
 
 INCONCLUSIVE = "inconclusive"
+ISSUES = "issues_found"
 NOTE = "%s，已按台账预填的提交块收尾。"
 CORRECTION_REASON = "修正机会用完或采集时间已到，改用按台账预填的提交块（与 inspect.py submit 给的同一份）"
 
@@ -49,10 +56,12 @@ def prefilled_judgment(ledger: Any) -> Optional[Mapping[str, Any]]:
     return data if isinstance(data, Mapping) else None
 
 
-def prefilled_submission(ledger: Any, *, env_profile: Any = None, catalog: Any = None) -> Any:
-    """预填判断过同一个证据门;过了返回 Submission,否则 None。"""
+def prefilled_submission(ledger: Any, *, env_profile: Any = None, catalog: Any = None,
+                         waive_precedents: bool = False) -> Any:
+    """预填判断过同一个证据门;过了返回 Submission,否则 None。waive_precedents:只差先例没采用时按「关系尚未核清」
+    再过一次(submission.waive_pending_precedents)。"""
     from ..evidence.corrections import Correction
-    from ..evidence.submission import prepare_submission
+    from ..evidence.submission import prepare_submission, waive_pending_precedents
     data = prefilled_judgment(ledger)
     if data is None:
         return None
@@ -60,15 +69,18 @@ def prefilled_submission(ledger: Any, *, env_profile: Any = None, catalog: Any =
     try:
         got = prepare_submission(ledger, dict(data), env_profile=env_profile, catalog=catalog,
                                  initial_corrections=(note,))
+        if not got.result.ok and waive_precedents:
+            return waive_pending_precedents(ledger, dict(data), got, notes=(note,), env_profile=env_profile,
+                                            catalog=catalog)
     except Exception:                 # noqa: BLE001 —— 同上:不让收口本身出错
         return None
     return got if got.result.ok else None
 
 
 class Chained:
-    """收口回调:巡检台账先试预填块(预填是「查不全」时排在原兜底之后),再试原来的兜底。
-    用了预填块时 close_note 是要打给模型的那句的模板(一个 %s 填收口原因,诊断脚本 _close_out 读它;
-    没用时为空串,照原来的说法)。"""
+    """收口回调:模型交的是巡检异常时先试原来的兜底(保留判断、修补处置);其余先试预填块(预填是「查不全」时排在
+    原兜底之后),再试原来的兜底;都不成时再试先例豁免后的预填块(不是「查不全」的才用)。用了预填块时 close_note
+    是要打给模型的那句的模板(一个 %s 填收口原因,诊断脚本 _close_out 读它;没用时为空串,照原来的说法)。"""
 
     def __init__(self, ledger: Any, fallback: Optional[Callable[[], Any]], *, env_profile: Any = None,
                  catalog: Any = None) -> None:
@@ -76,12 +88,31 @@ class Chained:
         self._profile, self._catalog = env_profile, catalog
         self.close_note = ""
 
+    def _model_status(self) -> str:
+        submission = getattr(self._fallback, "submission", None)
+        return str(getattr(getattr(submission, "judgment", None), "status", "") or "")
+
     def __call__(self) -> Any:
+        theirs = None
+        if self._model_status() == ISSUES and self._fallback:
+            # 模型自己交的巡检异常:先保留它的判断、只修补没过核对的处置(close_salvage.keep_health),
+            # 标题、影响、数据解读都是它按实测写的,比按台账现算的预填更贴题;修补不成再按下面的顺序试
+            theirs = self._fallback()
+            if theirs is not None:
+                self.close_note = getattr(self._fallback, "close_note", "")
+                return theirs
         mine = prefilled_submission(self._ledger, env_profile=self._profile, catalog=self._catalog)
         if mine is not None and mine.judgment.status != INCONCLUSIVE:
             self.close_note = NOTE
             return mine
-        theirs = self._fallback() if self._fallback else None
+        if theirs is None and self._model_status() != ISSUES:
+            theirs = self._fallback() if self._fallback else None
+        if theirs is None and mine is None:
+            waived = prefilled_submission(self._ledger, env_profile=self._profile, catalog=self._catalog,
+                                          waive_precedents=True)
+            if waived is not None and waived.judgment.status != INCONCLUSIVE:
+                self.close_note = NOTE
+                return waived
         if theirs is not None or mine is None:
             # 原兜底自带说法(如去掉已知缺陷归因后收口,evidence/submission.DefectCloseOut)时照它说
             self.close_note = getattr(self._fallback, "close_note", "") if theirs is not None else ""

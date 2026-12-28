@@ -49,8 +49,8 @@ def _sentences(fields: Dict[str, str]) -> List[str]:
     said = (APPROVAL_TEXT["不需要"],) + ((APPROVAL_TEXT["需要且待审批"],) if "经审批后" in manual else ())
     who = [manual,
            ("由%s负责" % _plain(fields["执行人"]) if fields.get("执行人") else ""),
-           ("属于%s" % _plain(fields["处置类别"]) if fields.get("处置类别") else ""),
            approval if approval not in said else ""]          # 整句已说「经审批后」时不再重复「执行前要经审批」
+    # 处置类别不写成「属于应用侧处理」(v1.7.8):回答照抄成「（属于改语句）」这类机械标签;类别本身已体现在做法里
     who = [w for w in who if w]
     if who:
         say("这一步" + "，".join(who))
@@ -66,7 +66,7 @@ def _sentences(fields: Dict[str, str]) -> List[str]:
         if fields.get(key):
             say("要注意%s" % _plain(fields[key]))
     if fields.get("回退"):
-        say("需要撤回时，%s" % _plain(fields["回退"]))
+        say("关于回退，%s" % _plain(fields["回退"]))      # 回退可能是「撤不回来：…」「一般不用回退；…」(v1.7.7 P5)
     if fields.get("知识库出处"):
         say("出自%s" % _plain(fields["知识库出处"]))
     if fields.get("所据记录"):

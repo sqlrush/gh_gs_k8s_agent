@@ -14,12 +14,15 @@ from typing import Any, Mapping, Optional, Tuple
 
 from ..evidence.wl_proposals import pending_ids
 from . import readings, impact
-from . import attention, ending, health_grade, lock as lockmod, severity, status as st, workdir
+from . import attention, call_gaps, ending, health_grade, lock as lockmod, severity, status as st, workdir
 
 MAX_BASELINE_METRICS = 40
 PHASE_FINISHED = "finished"
 STATE_PERSISTENT = "persistent_codes"    # 第一次定级时用的「长期如此」代码,重跑 finish / 兜底沿用
 # 降级收口(还不能确定根因)的素材沿用诊断的「下一步」写法,里面有「请补充……」:巡检正文不对读者说话,这里再提醒一次
+# 降级收尾的待人工确认(v1.7.8):诊断脚本的降级原因(「已用完修正机会」「采集时间已到」)是写给提交者的,不拼进来
+UNDECIDED_ITEM = "这次巡检里还没能把根因核实到可以下结论"
+OUT_OF_TIME = "取证时间不够，"
 NO_ASK_LINE = "素材里「请补充」「请提供」这类对读者的话不照抄：要人做的事只写进「待人工确认」，正文不向读者提问。"
 
 
@@ -52,34 +55,51 @@ def conclusion_for(ledger: Any) -> Optional[Any]:
     return pack if pack is not None and pack.ledger_id == ledger.ledger_id else None
 
 
-def with_gaps(state: Mapping[str, Any], ledger: Any, pack: Any) -> dict:
-    """正常收尾和兜底使用相同的本轮待补证据，保留原有平台缺项。"""
-    gaps = list(state.get("unchecked") or ())
-    gaps.extend("待核实的白名单申请 " + pid for pid in pending_ids(ledger))
+def _missing_readings(state: Mapping[str, Any], ledger: Any) -> Tuple[list, bool]:
+    """(没取到的同目标读数说明, 是否因补查权限关着而取不到)。"""
     missing = readings.missing(state, ledger)
-    if missing:
-        from ..wl import settings
-        cfg = settings.load()
-        if cfg.inspect and not cfg.allowed("run"):
-            reason = "本次仅可申请" if cfg.allowed("propose") else "本次补查关闭"
-            missing = [note + "（%s）" % reason for note in missing]
-    for rec in state.get("readings", ()):
-        if rec["status"] != "返回数据":
-            missing.append("白名单补查 #%s %s，未取得可用读数" % (rec.get("entry", "未知"), rec["status"]))
-    gaps.extend(missing)
+    if not missing:
+        return [], False
+    from ..wl import settings
+    cfg = settings.load()
+    if cfg.inspect and not cfg.allowed("run"):
+        reason = "本次仅可申请" if cfg.allowed("propose") else "本次补查关闭"
+        return [note + "（%s）" % reason for note in missing], True
+    return list(missing), False
+
+
+def with_gaps(state: Mapping[str, Any], ledger: Any, pack: Any) -> dict:
+    """正常收尾和兜底使用相同的本轮待补证据，保留原有平台缺项。
+
+    调用记录(call_gaps)与推理缺口分开记:上一次收尾追加进未核实项的推理缺口(reasoning_gaps,或本结论的缺口在
+    老版本落盘时的写法)不再当成调用记录;处置执行后才能验证的小句移进 after_change(复验步骤)。"""
+    judgment = None if getattr(pack, "degraded", False) else getattr(pack, "judgment", None)
+    notes, after, old = call_gaps.reasoning(judgment)
+    earlier = {*(state.get(call_gaps.REASONING_KEY) or ()), *notes, *old}
+    base = [u for u in state.get("unchecked") or () if u not in earlier]
+    pending = pending_ids(ledger)
+    missing, blocked = _missing_readings(state, ledger)
+    calls = call_gaps.from_calls(base, state.get(call_gaps.NOT_RUN_KEY) or (), pending, missing, blocked,
+                                 state.get("readings", ()), state.get(call_gaps.ERRORS_KEY) or ())
+    missing = missing + ["白名单补查 #%s %s，未取得可用读数" % (rec.get("entry", "未知"), rec["status"])
+                         for rec in state.get("readings", ()) if rec["status"] != "返回数据"]
+    gaps = base + ["待核实的白名单申请 " + pid for pid in pending] + missing
     # 推理上的缺口仍列入状态和人工核实，不能再报成接口或权限故障。
     collection_gaps = tuple(dict.fromkeys(gaps))
-    judgment = None if getattr(pack, "degraded", False) else getattr(pack, "judgment", None)
-    kind = getattr(judgment, "status", "")
-    if kind == "inconclusive":
-        note = getattr(getattr(judgment, "inconclusive", None), "missing_evidence", "")
-        gaps.append(" ".join(str(note or "").split())[:160] or "本次巡检结论缺少必要证据")
-    elif kind == "potential":
-        for cause in judgment.confirmed_root_causes():
-            note = " ".join(attention.evidence_gap(cause.missing).split())[:160]
-            if note:
-                gaps.append(note)
-    return {**state, "unchecked": list(dict.fromkeys(gaps)), "reading_gaps": missing, "collection_gaps": collection_gaps}
+    return {**state, "unchecked": list(dict.fromkeys(gaps + list(notes))), "reading_gaps": missing,
+            "collection_gaps": collection_gaps, call_gaps.STATE_KEY: [g.to_dict() for g in calls],
+            call_gaps.REASONING_KEY: list(notes), call_gaps.AFTER_KEY: list(after)}
+
+
+def call_records(state: Mapping[str, Any]) -> Optional[call_gaps.Records]:
+    """收尾核对过的调用缺口与处置后复验(巡检状态用);老状态为 None。"""
+    return call_gaps.records(state)
+
+
+def persisted_gaps(state: Mapping[str, Any]) -> dict:
+    """收尾写回 state.json 的核对结果:未核实项里哪些是推理缺口(下一次收尾剔掉)、调用缺口与处置后复验。"""
+    return {key: list(state.get(key) or ()) for key in (call_gaps.REASONING_KEY, call_gaps.STATE_KEY,
+                                                        call_gaps.AFTER_KEY)}
 
 
 def persistent_of(ledger: Any, state: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -91,12 +111,16 @@ def persistent_of(ledger: Any, state: Mapping[str, Any]) -> Tuple[str, ...]:
     return health_grade.persistent_codes(ledger.instance_key)
 
 
+def undecided_item(reason: Any) -> str:
+    """降级收尾那一条待人工确认:取证时间不够时点明,其余一律写还没核实到能下结论(原因的原话只给提交者)。"""
+    return (OUT_OF_TIME if "时间" in str(reason or "") else "") + UNDECIDED_ITEM
+
+
 def decide(ledger: Any, pack: Any, state: Mapping[str, Any]) -> Decision:
     verdict = str(state.get("alert_verdict") or "n/a")
     judgment = getattr(pack, "judgment", None)
     if pack is None or getattr(pack, "degraded", False) or judgment is None:
-        reason = str(getattr(pack, "degrade_reason", "") or "没有通过证据门的结论")
-        human = ("根因这次还定不下来（%s）" % reason,) + attention.from_state(None, state)
+        human = (undecided_item(getattr(pack, "degrade_reason", "")),) + attention.from_state(None, state)
         observed = impact.current(ledger, verdict)
         if observed:
             human = (impact.FOLLOW, *human)
@@ -112,7 +136,7 @@ def decide(ledger: Any, pack: Any, state: Mapping[str, Any]) -> Decision:
         return Decision("issues", severity.P2, verdict, attention.from_state(None, state),
                         confidence="inconclusive")
     codes = tuple(sorted({g.code for g in graded if g.bucket == health_grade.ACTIONABLE and g.code}))
-    return Decision(status, top, verdict, attention.from_state(judgment, state), graded, judgment.status, codes,
+    return Decision(status, top, verdict, attention.from_state(judgment, state, ledger=ledger), graded, judgment.status, codes,
                     persistent)
 
 
@@ -174,10 +198,14 @@ def release(work: pathlib.Path, state: Mapping[str, Any]) -> None:
         lockmod.release(pathlib.Path(work).parent, sid)
 
 
-def status_block(value: st.InspectStatus, human: Tuple[str, ...], graded: Tuple[severity.Graded, ...] = ()) -> str:
+def status_block(value: st.InspectStatus, human: Tuple[str, ...], graded: Tuple[severity.Graded, ...] = (), *,
+                 calls: Optional[call_gaps.Records] = None) -> str:
+    """巡检状态一段。calls 是收尾核对过的调用记录:全部正常返回时写明,处置后才能验证的事放到复验步骤。
+    未核实项既有调用缺口也有推理上还差的证据,条数照实写「未核实」,不说成「没查成」。"""
     lines = ["", "---", "巡检状态已由脚本按台账与结论判定（写作时不改级别、不增删问题项）：",
-             "- 总体 %s，最高级别 %s，告警核实 %s，待人工确认 %d 项，没查成 %d 项" % (
+             "- 总体 %s，最高级别 %s，告警核实 %s，待人工确认 %d 项，未核实 %d 项" % (
                  value.status, value.top_severity, value.alert_verdict, value.needs_human, len(value.unchecked))]
+    lines += call_gaps.status_lines(calls, human)
     lines += ["- 已确认当前影响（根因另判）：" + g.title for g in graded if g.level == severity.P0 and g.title.startswith("同步备不可用，")]
     lines += ["- " + line for line in health_grade.writing_lines(graded)]
     if value.unchecked:
@@ -205,10 +233,11 @@ def finish(work: pathlib.Path) -> Tuple[int, str]:
     value = status_of(state, decision)
     st.write(work, value)
     workdir.updated_state(work, phase=PHASE_FINISHED, status=value.to_dict(), unchecked=list(value.unchecked),
-                          readings=state.get("readings", []),
+                          readings=state.get("readings", []), **persisted_gaps(state),
                           **report_details(decision))
     workdir.copy_ledger(work, str(state.get("ledger") or ""), ledger.pack_detail_file)
     release(work, state)
     if first_finish:
         record_baseline(ledger, decision)
-    return 0, readings.source_note(ledger) + status_block(value, decision.human, decision.graded)
+    return 0, readings.source_note(ledger) + status_block(value, decision.human, decision.graded,
+                                                          calls=call_records(state))

@@ -22,8 +22,9 @@ import re
 from typing import Dict, List, Sequence
 
 from .. import cumulative
+from ..kb import version_facts
 from ..triage import standby_cancel
-from . import readings, row_guidance
+from . import action_defaults, readings, row_guidance
 from .ledger import EvidenceItem, EvidenceLedger
 
 MAIN_PARAMS = (standby_cancel.FEEDBACK, standby_cancel.STREAMING_DELAY)
@@ -137,6 +138,10 @@ def standby_cancel_rules(ledger: EvidenceLedger) -> List[str]:
     return [params, STANDBY_KINDS, split_line(ledger.items), STANDBY_ACTIONS]
 
 
+# 表持久性一类的问题(非日志表、重启后中间表空了);版本要点(version_rules)也按它认
+PERSISTENCE_QUESTION = r"非日志表|中间表.{0,22}空|重启.{0,30}(?:空|丢|不见)"
+VERSION_LEAD = "- 版本要点："       # 不超过 6 个汉字的标签,出口清理不用登记
+
 # 问题只决定需要解释什么，不充当实测。正文里的状态、数量、时间仍取自所引证据。
 _QUESTIONS = (
     (r"外键|(?:主表|父表).{0,30}(?:清理|删除|慢)|清理.{0,20}主表",
@@ -150,7 +155,7 @@ _QUESTIONS = (
      "先核对写入路径上的表、触发事件、函数和升级时点。升级时停用后未恢复是待查方向。"
      "分别解释普通、禁用和仅复制场景触发，核实当前会话角色。恢复前排查重复写入，"
      "若确认禁用且需要恢复，经审批由 DBA 在维护窗口人工执行 ENABLE TRIGGER，复验新流水后按业务键去重核账补历史缺口。"),
-    (r"非日志表|中间表.{0,22}空|重启.{0,30}(?:空|丢|不见)",
+    (PERSISTENCE_QUESTION,
      "先对齐启动、表创建、报表最后正常时间，统计重置不证明重启。按现场版本核对异常恢复日志、表的 relpersistence 与普通表对照。若为 UNLOGGED，解释数据不受常规 WAL 回放保护，"
      "区分异常恢复和正常重启。若建表晚于启动，先核实是否重建。列举同类表时核对现场版本的关系类型和分区属性，勿把其他版本的 relkind 取值直接当作分区筛选条件。核实当时的作业、清表与重建记录，不能靠当前作业清单排除历史操作。"
      "说明从业务源核对并重建数据的前提和审批边界。"),
@@ -185,12 +190,21 @@ def question_rules(text: str) -> List[str]:
             if re.search(pattern, text or "", re.I)][:2]
 
 
+def version_rules(ledger: EvidenceLedger, text: str = "") -> List[str]:
+    """本环境内核的版本要点(v1.7.7 P5,common/kb/version_facts):问的是表持久性时两条都给(分区看 parttype、
+    改持久表的四步);否则只在 text(根因与处置原文)写到 relkind 取 'p' 或要改成持久表时给对应那条。"""
+    persistence = bool(re.search(PERSISTENCE_QUESTION, ledger.query_text or "", re.I))
+    found = version_facts.notes(text, ledger.env_summary, persistence=persistence)
+    return [VERSION_LEAD + note for note in found]
+
+
 def rules(ledger: EvidenceLedger) -> List[str]:
     """认出的现象各给几行写作要点;一个都认不出时为空。"""
     out = standby_cancel_rules(ledger) if standby_cancel_asked(ledger) else []
     out.extend(row_guidance.guidance(ledger.items))
     if not ledger.is_inspect:
         out.extend(question_rules(ledger.query_text))
+        out.extend(version_rules(ledger))
     return out
 
 
@@ -276,6 +290,35 @@ def _action_text(judgment) -> str:
     return "\n".join(p for a in acts for p in (a.text, a.target, a.kind, a.why, a.risk_reason, a.rollback) if p)
 
 
+def direction_only(ledger: EvidenceLedger, judgment=None) -> bool:
+    """有根因、还没有能确定的处置:回答只写处置方向(MAINT_STATEMENT、MANUAL_DIRECTION、回退那一句按它出)。"""
+    return bool(_root_text(ledger, judgment)) and not (judgment is not None and judgment.actions)
+
+
+# 主因的对象本身是会话(括注里顺带的会话号不算:「stm.p_build_estmt（会话 …，pid …）」的对象是过程)
+_SESSION_OBJECT = re.compile(r"会话|(?<![A-Za-z_])pid(?![A-Za-z_])|sessionid|backend", re.I)
+_ASIDE = re.compile(r"[（(][^）)]*[）)]")
+
+
+def session_target(ledger: EvidenceLedger, judgment=None) -> bool:
+    """止血对象就是主因会话(v1.7.7):第一个根因(潜在根因按可能性排序,它是主因)点名的对象本身是会话,
+    或主因是长事务 / 事务内空闲(止血就是经确认后结束这些会话)。主因是作业过程、语句、表这类时为 False。"""
+    roots = judgment.confirmed_root_causes() if judgment is not None else ()
+    if not roots:
+        return False
+    main, by_id = roots[0], ledger.by_id()
+    if _SESSION_OBJECT.search(_ASIDE.sub("", main.primary_object or "")):
+        return True
+    text = [main.title, main.primary_object, main.db_mechanism, main.mechanism, main.missing,
+            *(by_id[i].summary for i in main.evidence_ids if i in by_id)]
+    return bool(_LONG_TXN.search("\n".join(t for t in text if t)))
+
+
+def direction_line(ledger: EvidenceLedger, judgment=None) -> str:
+    """只写处置方向时的回退要求(action_defaults.direction_rule):主因就是要结束的会话时才带结束会话那半句。"""
+    return action_defaults.direction_rule(session_target(ledger, judgment))
+
+
 def disposal_rules(ledger: EvidenceLedger, judgment=None, submitted: str = "") -> List[str]:
     """根因与处置认出的几类固定套路,各给一行要点(按上面的顺序);一个都认不出时为空。
     submitted:证据门改写前的根因原文(标题、机制);维护对象只在原文里点到时也出 MAINT_STATEMENT(v1.7.3)。"""
@@ -293,8 +336,12 @@ def disposal_rules(ledger: EvidenceLedger, judgment=None, submitted: str = "") -
         (SCOPED_CONN_LIMIT, bool(_SCOPED_LIMIT.search(roots))),
         (ACCOUNT_NAMED, bool(_SCOPED_LIMIT.search(roots)) or any(_ACCOUNT.search(it.summary or "") for it in ledger.items)),
         (JOB_SOURCE_FIX, bool(_JOB.search(roots)) and bool(_SESSION.search(roots))),
-        (MAINT_STATEMENT, bool(roots) and bool(_MAINT_TARGET.search(roots + "\n" + submitted))
-         and not (judgment is not None and judgment.actions)),
-        (MANUAL_DIRECTION, bool(roots) and not (judgment is not None and judgment.actions)),
+        (MAINT_STATEMENT, direction_only(ledger, judgment) and bool(_MAINT_TARGET.search(roots + "\n" + submitted))),
+        (MANUAL_DIRECTION, direction_only(ledger, judgment)),
+        # 方向里的每一步也写回退(v1.7.7 P5:生产变更缺回退是处置维度头号失败);有处置时回退逐条在建议要素里补
+        (direction_line(ledger, judgment), direction_only(ledger, judgment)),
     )
-    return [line for line, hit in picks if hit]
+    picked = [line for line, hit in picks if hit]
+    if not re.search(PERSISTENCE_QUESTION, ledger.query_text or "", re.I):      # 问持久性时 rules 已给过
+        picked += version_rules(ledger, both + "\n" + submitted)
+    return picked

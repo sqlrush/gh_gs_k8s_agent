@@ -123,8 +123,13 @@ def health_ids(ledger: Any) -> Tuple[str, ...]:
 
 def key_items(ledger: Any) -> List[Any]:
     """关键健康数字的台账条目,按 KEY_DIMS 的顺序;同一维度有几次体检时取最后一次。没有体检为空。"""
+    return key_items_of(ledger.items)
+
+
+def key_items_of(items: Sequence[Any]) -> List[Any]:
+    """同 key_items,从一组台账条目里挑(兜底正文排「已查实」时用)。"""
     latest = {}
-    for it in ledger.items:
+    for it in items:
         if _is_health(it) and str(getattr(it, "metric", "")) == SUMMARY_METRIC:
             latest[str(getattr(it, "category", ""))] = it
     return [latest[dim] for dim, _label in KEY_DIMS if dim in latest]

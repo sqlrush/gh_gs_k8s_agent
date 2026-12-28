@@ -31,6 +31,12 @@ _MAINT_VERB = re.compile(r"推进|推到|重置|校正|同步|重建|删除|删�
 _MAINT_OBJECT = re.compile(r"序列|sequence|索引|index|复制槽|slot|作业|定时任务|job|统计信息|死元组"
                            r"|(?<![A-Za-z0-9_.])[a-z_][a-z0-9_$]*\.[a-z_][a-z0-9_$]*(?![A-Za-z0-9_(])", re.I)   # 或点了 模式.对象
 _MAINT_KINDS = ("收集统计信息", "建索引", "清理死元组")
+# 流程规范类的处置(v1.7.7,例如「规范分区维护操作流程：后续……删除分区时同步维护全局索引」):开头一句是规范 / 完善某个流程、制度,或「后续 / 今后做某类操作时，……」讲以后怎么做,或把一步固化进流程。
+# 它讲的是以后的做法,不是现在要对对象动手的维护操作:不算生产变更、不补五要素、不要求写语句
+_PROCESS_LEAD = re.compile(r"^[^。；;，,：:]{0,30}?(?:规范化?|完善|固化|优化|建立|制定|修订|梳理)[^。；;，,：:]{0,12}"
+                           r"(?:流程|规范|制度|机制|检查项|清单)")
+_FUTURE_LEAD = re.compile(r"^(?:后续|今后|以后|此后|下次)[^。；;，,：:]{0,40}?时[，,]")      # 「以后做某类操作时，……」
+_PROCESS_STEP = re.compile(r"(?:流程|规范|制度)[^。；;，,]{0,4}(?:中|里)(?:增加|加入|固化|补充)")
 _SENTENCE_END = re.compile(r"[。；;]")
 
 # 只能用系统函数完成的维护(删除、推进复制槽这类,v1.7.3 rc10):系统函数不进正文,写「动作 + 对象名」,不要求语句。
@@ -65,9 +71,15 @@ def is_maintenance(act) -> bool:
     kind = getattr(act, "kind", "")
     if kind in ("调参数", "加监控", "复查观察", "应用侧处理", "改语句", "合并小事务"):
         return False
-    if kind == "结束会话":
+    if kind == "结束会话" or is_process_rule(getattr(act, "text", "")):
         return False
     return kind in _MAINT_KINDS or bool(_MAINT_VERB.search(text) and _MAINT_OBJECT.search(text))
+
+
+def is_process_rule(text: str) -> bool:
+    """处置讲的是流程规范(规范某个流程、以后怎么做、把一步固化进流程),不是现在对对象动手。"""
+    body = (text or "").strip()
+    return bool(_PROCESS_LEAD.search(body) or _FUTURE_LEAD.search(body) or _PROCESS_STEP.search(body))
 
 
 def statement_hint(act) -> str:
