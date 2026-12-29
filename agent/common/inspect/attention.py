@@ -25,7 +25,7 @@ _SENTENCE = re.compile(r"[。；;！!？?\n]")
 # 拼起来成了「还需要：缺少……」
 _GAP_LEAD = re.compile(r"^(?:还)?(?:需要|缺少|缺(?![乏失陷])|差|尚未)[ \t]*")
 UNCHECKED_LABELS = {"triage": "库内首诊", "platform_probe": "平台探查", "alertcheck": "告警核实", "onset": "拐点定位",
-                    "login": "登录", "mgmt": "管控平台接口（全部）", "health": "整体体检", "memanalyze": "内存分析"}
+                    "asked_metrics": "触发原文点名的指标", "login": "登录", "mgmt": "管控平台接口（全部）", "health": "整体体检", "memanalyze": "内存分析"}
 _VERDICT_TEXT = {
     "metric_mismatch": "告警说的指标和这次实测的口径对不上（%s），需要有人核对告警规则和指标定义",
     "not_reproduced": "告警描述的现象这次没有复现（%s），需要有人确认告警源是不是误报",

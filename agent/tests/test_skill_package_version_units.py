@@ -17,7 +17,7 @@ from common.triage import autologin
 from common.version import package_version
 from test_triage_detail_units import Runner, diagnose_cli
 
-EXPECTED = "agent-v1.7.8"
+EXPECTED = "agent-v1.7.9"
 LOGIN = pathlib.Path(__file__).resolve().parents[1] / "skills" / "gaussdb-login" / "scripts" / "login.py"
 QUESTION = "核心库从一刻钟前开始交易大面积超时，帮我查一下原因"
 

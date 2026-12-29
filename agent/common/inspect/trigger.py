@@ -15,7 +15,9 @@ import re
 from typing import Any, Iterable, Mapping, Tuple
 
 from ..triage.budget import INSPECT_DEFAULT_LIMIT_S, INSPECT_MAX_LIMIT_S
+from . import target_db
 
+DB_KEYS = ("db", "database", "dbname")      # 库名字段的几种叫法,意思相同(v1.7.9)
 TOP_KEYS = ("instance", "db", "text", "alert", "window", "hints", "source", "ref", "deadline_s")
 WINDOW_KEYS = ("from", "to")
 MAX_RAW_BYTES = 64 * 1024
@@ -50,6 +52,8 @@ class Trigger:
     ref: str = ""
     deadline_s: float = INSPECT_DEFAULT_LIMIT_S
     notes: Tuple[str, ...] = ()        # 解析时的提示(如时限超上限按上限执行),写进状态与回执
+    db_guess: bool = False             # db 是按「紧跟在实例后面的词」猜的:登录后库清单里没有就改按默认库
+    db_conflict: Tuple[str, ...] = ()  # 文字里写明了几个不同的库:不猜,db 留空
 
     def __post_init__(self) -> None:
         for name in ("alert", "window", "hints"):
@@ -59,6 +63,10 @@ class Trigger:
         return {"instance": self.instance, "db": self.db, "text": self.text, "alert": dict(self.alert),
                 "window": dict(self.window), "hints": dict(self.hints), "source": self.source, "ref": self.ref,
                 "deadline_s": self.deadline_s, "form": self.form, "notes": list(self.notes)}
+
+    def said_text(self) -> str:
+        """触发方的原话:一句话触发是整句,JSON 触发是 text 字段。"""
+        return self.raw if self.form == FORM_TEXT else self.text
 
 
 def parse(raw: str, known_names: Iterable[str] = ()) -> Trigger:
@@ -104,16 +112,19 @@ def _from_json(raw: str, body: str) -> Trigger:
         raise TriggerError("触发报文不是合法的 JSON（第 %d 行第 %d 列附近）" % (exc.lineno, exc.colno)) from exc
     if not isinstance(data, dict):
         raise TriggerError("触发报文须为 JSON 对象")
-    unknown = [k for k in data if k not in TOP_KEYS]
+    unknown = [k for k in data if k not in TOP_KEYS and k not in DB_KEYS]
     if unknown:
         raise TriggerError("触发报文里有不认识的字段：%s（可用字段：%s）" % ("、".join(map(str, unknown)), "、".join(TOP_KEYS)))
     instance = _short(data.get("instance"), "instance", required=True)
     if not _INSTANCE_RE.match(instance):
         raise TriggerError("instance 只能是实例名或 IP（字母、数字、中文与 . _ - :，不超过 128 个字符）")
     deadline, notes = _deadline(data.get("deadline_s"))
+    text = _text(data.get("text"))
+    db = _database(data)
+    named = target_db.Named(db) if db else target_db.named_in(text, instance)
     return Trigger(
         instance=instance, raw=raw, form=FORM_JSON,
-        db=_short(data.get("db"), "db"), text=_text(data.get("text")),
+        db=named.name, db_guess=named.guess, db_conflict=named.conflict, text=text,
         alert=_scalar_map(data.get("alert"), "alert"), window=_window(data.get("window")),
         hints=_scalar_map(data.get("hints"), "hints"),
         source=_short(data.get("source"), "source"), ref=_short(data.get("ref"), "ref"),
@@ -128,7 +139,19 @@ def _from_text(raw: str, body: str, known_names: Iterable[str]) -> Trigger:
     if not instance:
         raise TriggerError("纯文本触发须写明实例（IP 或已配置的实例名）；也可以按 JSON 报文传 instance 字段")
     rest = body.replace(instance, " ", 1).strip(" \t\r\n，,。:：")
-    return Trigger(instance=instance, raw=raw, form=FORM_TEXT, text=rest)
+    named = target_db.named_in(body, instance)
+    return Trigger(instance=instance, raw=raw, form=FORM_TEXT, text=rest, db=named.name, db_guess=named.guess,
+                   db_conflict=named.conflict)
+
+
+def _database(data: Mapping[str, Any]) -> str:
+    """库名字段:db / database / dbname 任写一个;写了几个又不一致时拒绝,不替触发方挑。"""
+    given = {key: _short(data.get(key), key) for key in DB_KEYS}
+    names = {value.lower(): value for value in given.values() if value}
+    if len(names) > 1:
+        raise TriggerError("触发报文里的库名不一致：%s，只写一个 db 字段即可"
+                           % "、".join("%s=%s" % (k, v) for k, v in given.items() if v))
+    return next(iter(names.values()), "")
 
 
 def find_instance(text: str, known_names: Iterable[str] = ()) -> str:

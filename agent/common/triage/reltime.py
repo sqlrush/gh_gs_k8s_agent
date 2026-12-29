@@ -160,6 +160,11 @@ def since_window(query: str, now: dt.datetime) -> Tuple[str, str]:
     return (start.strftime(FMT), now.strftime(FMT)) if start < now else ("", "")
 
 
+def squeezed(text: str) -> str:
+    """连续的空白并成一个(含换行的并成换行)。几个时段写法里相邻的可选空白会反复试配,成片空白能拖到几十秒。"""
+    return re.sub(r"\s{2,}", lambda m: "\n" if "\n" in m.group(0) else " ", text or "")
+
+
 def yesterday_window(query: str, now: dt.datetime) -> Tuple[str, str]:
     """仅给出“昨天”时取库时区的完整自然日。细分时段、事件起点和比较留给各自的解析。"""
     if not re.search(r"昨天|昨日", query) or re.search(

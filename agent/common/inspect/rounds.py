@@ -4,7 +4,8 @@
   - 库内:首诊「全开」采集(collect_triage,按现象画像开各路;L0 按例行体检);
   - 库内(只有日检):整体体检(health_round,与 record -- gaussdb-health 同一条命令),条目建账时追加进台账;
   - 库外:平台探查(platform_probe);按触发先补几组(变更 / 主机级告警 / 日检,probe_plan.before_round);
-  - 触发带告警时:告警核实(verify_alert;只有线索没有告警时没有可核实的对象,不做)。
+  - 触发带告警时:告警核实(verify_alert;只有线索没有告警时没有可核实的对象,不做);
+  - 触发原文点名了指标时:取这几项在所问时段的读数(asked;告警已核实的那一项不重复取)。
 任何一路失败或超时只让这一路降级,记进「查不了的部分」,其余照常交出。
 几路收齐后,首诊在时间窗内看到 GUC 参数变化、或告警核实为口径不一致时,在同一条截止时间内再补(probe_plan.after_round)。
 第 2 轮只在时间槽没有任何说法时做拐点定位(库内序列与平台监控曲线互相印证)。
@@ -18,7 +19,7 @@ import time
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .. import dbclock, io_util
-from . import analysis, health_round, load_attribution, platform_probe, probe_plan
+from . import analysis, asked, health_round, load_attribution, moment, platform_probe, probe_plan
 from .levels import L0
 from .trigger import Trigger
 
@@ -28,7 +29,8 @@ ROUND2_SHARE = 0.15
 ROUND2_MIN_S = 15.0
 TRIAGE_ITEM_TIMEOUT_S = 10.0   # 首诊单项超时,与 diagnose.py triage 的缺省一致
 ONSET_LOOKBACK_H = 3           # 没有时间窗时,拐点定位往回看几小时
-ROUND1_WORKERS = 4
+ROUND1_WORKERS = 5
+ASKED_NAME = "点名指标"
 INTENT_HEALTH, INTENT_DIAGNOSE = "health", "diagnose"
 DB_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -59,6 +61,7 @@ class RoundOne:
     failures: Tuple[str, ...] = ()           # 「首诊：超时」这类一句话
     attribution: Tuple[Any, ...] = ()        # 口径不一致时合成的库外负荷归因记录(load_attribution)
     health: Tuple[Mapping[str, Any], ...] = ()   # 日检体检的台账条目(还没编号,建账时追加)
+    asked: asked.Checked = asked.Checked()       # 触发原文点名的指标在所问时段的读数
 
     @property
     def failed_names(self) -> Tuple[str, ...]:
@@ -152,6 +155,11 @@ def needs_verify(trigger: Trigger) -> bool:
     return bool(trigger.alert)
 
 
+def _asked(inputs: Inputs, metrics: Tuple[Any, ...]) -> asked.Checked:
+    return asked.check(metrics, inputs.runner, inputs.mgmt, db_now(inputs.mgmt, inputs.instance_key), inputs.begin,
+                       inputs.end)
+
+
 def _health(inputs: Inputs, budget_s: float) -> Tuple[Mapping[str, Any], ...]:
     return health_round.collect(inputs.skills_dir, inputs.handle, budget_s, env=inputs.child_env)
 
@@ -165,6 +173,9 @@ def round_one(inputs: Inputs, budget_s: float) -> RoundOne:
     tasks = {"首诊": lambda: _triage(inputs), "平台探查": lambda: _probe(inputs, deadline)}
     if needs_verify(inputs.trigger):
         tasks["告警核实"] = lambda: _alert(inputs)
+    metrics = asked.named(inputs.trigger.text, inputs.trigger.alert)
+    if metrics:
+        tasks[ASKED_NAME] = lambda: _asked(inputs, metrics)
     if needs_health(inputs):
         tasks[health_round.ROUND_NAME] = lambda: _health(inputs, deadline - time.monotonic())
     failures = []
@@ -182,8 +193,12 @@ def round_one(inputs: Inputs, budget_s: float) -> RoundOne:
     alert = results.get("告警核实")
     if alert is not None and not alert.ok:
         failures.append("告警核实：%s" % alert.error)
+    checked = results.get(ASKED_NAME) or asked.Checked()
+    if checked.missing:
+        failures.append("%s：%s没有取到读数" % (ASKED_NAME, "、".join(checked.missing)))
     one = RoundOne(pack=results.get("首诊"), probe=results.get("平台探查") or platform_probe.ProbeResult(),
-                   alert=alert, failures=tuple(failures), health=tuple(results.get(health_round.ROUND_NAME) or ()))
+                   alert=alert, failures=tuple(failures), health=tuple(results.get(health_round.ROUND_NAME) or ()),
+                   asked=checked)
     return _settled_triage(inputs, _attribute(_follow_up(inputs, one, deadline)), deadline)
 
 
@@ -297,6 +312,18 @@ def _alert_span(begin: str, end: str) -> Tuple[str, str]:
     return start.strftime(DB_TIME_FORMAT), span_end
 
 
+def _text_window(text: str, db_timezone: str, now: Optional[_dt.datetime]) -> Tuple[str, str]:
+    """原话里的时段:先按首诊的换算(「昨天 08:00 到 09:20」「N 分钟前」),认不出再认时点(moment)。
+    首诊把「昨天两点」换算成昨天整天的,写了钟点就按钟点。"""
+    from ..triage.assessment import relative_window
+    from ..triage.reltime import local_now, squeezed, yesterday_window
+    text = squeezed(text)
+    here = local_now(db_timezone, now)
+    found, point = relative_window(text, db_timezone, now), moment.window_in(text, here)
+    whole_day = found == yesterday_window(text, here)
+    return point if point[0] and (whole_day or not any(found)) else found
+
+
 def window_of(trigger: Trigger, db_timezone: str, now: Optional[_dt.datetime] = None) -> Tuple[str, str]:
     """触发里的时间窗 → 首诊的 begin/end(数据库所在时区)。优先 window,其次告警起点,再从原话里换算;都没有为空。
     带时区的绝对时刻先换成库时区的钟点(db_clock_text)。
@@ -304,7 +331,6 @@ def window_of(trigger: Trigger, db_timezone: str, now: Optional[_dt.datetime] = 
     只有告警起点时:起点往前留 ALERT_LEAD,终点取收到触发的此刻(库钟)。首诊要起止都有才走时段模式(快照对、
     计划变化、时段实测);只给起点时它既不做时段分析、也不做此刻的会话采样(有起点就不采),告警巡检两头落空 ——
     尤其已恢复的告警,冲高常在告警之前就开始了。"""
-    from ..triage.assessment import relative_window
     from ..triage.reltime import absolute_times
     alert_only = open_ended(trigger)
     begin, end = trigger.window.get("from", ""), trigger.window.get("to", "")
@@ -316,6 +342,6 @@ def window_of(trigger: Trigger, db_timezone: str, now: Optional[_dt.datetime] = 
             return _alert_span(*absolute_times(begin, "now", db_timezone, now))
         if begin or end:
             return absolute_times(begin, end, db_timezone, now)
-        return relative_window(trigger.text, db_timezone, now) if trigger.text else ("", "")
+        return _text_window(trigger.text, db_timezone, now) if trigger.text else ("", "")
     except ValueError:
         return "", ""

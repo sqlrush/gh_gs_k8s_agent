@@ -1,8 +1,15 @@
-"""巡检对外文本。只生成一次，接口从已发布的完整报告取同一个后缀。"""
+"""巡检对外文本。只生成一次，接口从已发布的完整报告取同一个后缀。
+
+那一行结论优先用收尾时从判断和台账取好的材料拼(state.json 的 digest:所问指标当时的读数、对象与读数、处置,
+见 common/inspect/digest);没有这份材料(收尾没走到、取材出错)时才按问题标题和主题写。
+
+网关(inspectgw)也用这个模块,只核对写好的两行(checked),它的加载路径里没有技能目录:公共代码 common/ 只在写结论时
+才加载(_text),写结论的落盘守护进程启动时已经把技能目录加进路径。"""
 from __future__ import annotations
 
 import json
 import re
+from types import ModuleType
 from typing import Any, Mapping
 
 RULE = "#" * 17
@@ -37,6 +44,42 @@ ACTIONS = (
 )
 
 
+DEFAULT_ACTION = "对照完整报告核实异常对象和影响时段"
+TITLE_CHARS = 56
+LOGIN_FAILED = "本次巡检没有登录上数据库，未取到任何读数。请核实实例地址、业务库名和巡检账号的连接授权后重新发起。"
+
+
+def _text() -> ModuleType:
+    from common.inspect import digest_text
+    return digest_text
+
+
+def _topic(*materials: str) -> tuple[str, str]:
+    """(主题, 该主题的下一步):按先后在几段文字里找第一个认得的主题,认不出返回空串。"""
+    for material in materials:
+        matches = [(m.start(), order, topic, check) for order, (pattern, topic, check) in enumerate(ACTIONS)
+                   if (m := re.search(pattern, material, re.I))]
+        if matches:
+            return min(matches)[2:]
+    return "", ""
+
+
+def _well_formed(summary: str) -> bool:
+    return bool(summary.strip() and len(summary) <= LIMIT and summary.endswith("。") and summary.count("。") <= 2
+                and not any(c in summary for c in "\r\n<>#\x00"))
+
+
+def _from_digest(status: Mapping[str, Any], state: Mapping[str, Any]) -> str:
+    """用收尾时的取材拼;没有取材、或拼出来的不合格式时返回空串,由调用方按标题写。"""
+    material = state.get("digest")
+    if not isinstance(material, Mapping):
+        return ""
+    leads = material.get("lead")
+    lead = leads[0] if isinstance(leads, list) and leads and isinstance(leads[0], str) else ""
+    line = _text().compose(material, status, _topic(lead)[1] or DEFAULT_ACTION)
+    return line if _well_formed(line) else ""
+
+
 def _headline(state: Mapping[str, Any], level: str) -> tuple[str, int]:
     for field, key in (("graded", "level"), ("findings", "severity")):
         items = state.get(field)
@@ -57,6 +100,11 @@ def summarize(detail: str, status: Mapping[str, Any], state: Mapping[str, Any]) 
         return "当前巡检任务繁忙，本次未完成。请稍后重新发起巡检。"
     if kind == "rejected":
         return "本次巡检请求未受理。请核对实例标识、巡检范围及时间窗口后重新提交。"
+    said = _from_digest(status, state)
+    if said:
+        return said
+    if kind == "failed" and "login" in status["unchecked"]:
+        return LOGIN_FAILED
     if kind == "failed" or (status["fallback"] and kind == "healthy"):
         why = "超时" if re.search("超过时限|超时|到达时限", detail) else "未完成"
         return "本次巡检%s，现有证据不足以确认实例状态。请核实采集通道并重新巡检。" % why
@@ -66,16 +114,10 @@ def summarize(detail: str, status: Mapping[str, Any], state: Mapping[str, Any]) 
     prefix = level + "｜" if level != "none" else ""
     headline, others = _headline(state, level)
     # 没有可复用的短标题时，只用主题选择下一步，绝不摘取正文、SQL、工具输出。
-    fact = headline if (re.search(r"[\u4e00-\u9fff]", headline) and re.fullmatch(
-        r"[\u4e00-\u9fffA-Za-z0-9 %，、（）_-]{3,38}", headline)) else ""
-    focus, action = "主要异常", "对照完整报告核实异常对象和影响时段"
+    fact = _text().shorten(_text().tidy(headline), TITLE_CHARS) if re.search(r"[\u4e00-\u9fff]", headline) else ""
     lead = detail[:650].replace("*", "").replace(chr(96), "")
-    for material in (headline, lead):
-        matches = [(m.start(), order, topic, check) for order, (pattern, topic, check) in enumerate(ACTIONS)
-                   if (m := re.search(pattern, material, re.I))]
-        if matches:
-            _, _, focus, action = min(matches)
-            break
+    focus, action = _topic(headline, lead)
+    focus, action = focus or "主要异常", action or DEFAULT_ACTION
     if not fact:
         fact = "需复核" + focus
         if "排序内存" in focus and re.search("溢出|落盘", lead):
@@ -129,9 +171,7 @@ def render(detail: str, status: Mapping[str, Any], state: Mapping[str, Any]) -> 
 def checked(text: str, folder: str = "") -> dict:
     """对外结果只能包含两行，拒绝多余字段、旧全文和损坏的状态。"""
     summary, line = text.split("\n")
-    if (not summary.strip() or len(summary) > LIMIT or not summary.endswith("。")
-            or summary.count("。") > 2 or any(c in summary for c in "\r<>#\x00")
-            or not line.startswith(MARK) or not line.endswith(" -->")):
+    if (not _well_formed(summary) or not line.startswith(MARK) or not line.endswith(" -->")):
         raise ValueError("巡检总结格式异常")
     obj = json.loads(line[len(MARK):-4])
     if (not isinstance(obj, dict) or tuple(obj) != KEYS or not isinstance(obj["folder"], str)
