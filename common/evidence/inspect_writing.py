@@ -11,6 +11,8 @@
 有的不写实例和库,级别只留在状态注释里,还有单段 800 字以上的文字墙。
 告警核实的依据(v1.7.0):告警核实记进台账的库内与平台读数(alertcheck 的事实,values 带 role=alert_check),
 不论判断有没有引用,都不进「正文禁提」,在素材里单列「告警核实依据」—— 写作要求让正文用它们说清告警是否属实。
+触发原文点名的指标(v1.7.9):一句话触发点了 CPU、内存、锁等待这类指标时,编排按所问时段取的读数(inspect/asked,values 带
+role=asked_check)同样不进「正文禁提」,单列一节,让正文先回答这几项当时是多少。
 关键健康数字(v1.7.0):台账里有健康检查(日检 start 第 1 轮跑的整体体检,或 record -- gaussdb-health)时,
 连接、最长事务、命中率、主备延迟、空间这几条概况(common/inspect/health_round.key_items)不论判断有没有引用,
 都不进「正文禁提」(按摘要,也按对象名 —— 带对象的条目列进禁提的是对象名),在素材里单列「关键健康数字」,
@@ -90,6 +92,7 @@ def _api_label(source: str) -> str:
 
 
 ALERT_HEAD = "### 告警核实依据（库内与平台实测：开头回答告警是否属实时，数字照抄并注明来源）"
+ASKED_HEAD = "### 触发原文点名的指标（实测：正文先回答这几项当时是多少，数字照抄并注明来源，再说原因）"
 HEALTH_HEAD = "### 关键健康数字（健康检查实测，正文照写并带编号）"
 LEAK_HEAD = "### 排除内存泄漏的依据（内存落在仍在执行的语句 / 会话上，语句结束随之释放：是这条语句在用，不是泄漏）"
 LEAK_LINE = "结论涉及内存：正文要明确写出「不是内存泄漏」，并用「排除内存泄漏的依据」里的实测说明依据（带编号）。"
@@ -145,11 +148,21 @@ _CALLS = re.compile(r"调用 (\d+) / (\d+) 次，单次 ([\d.]+) ms / ([\d.]+) m
 
 def alert_items(ledger: Any) -> List[Any]:
     """告警核实记进台账的读数(库内活跃会话、平台告警记录、平台监控曲线……):alertcheck 在 values 里打了标记。"""
+    from ..inspect.alertcheck import FACT_ROLE
+    return _role_items(ledger, FACT_ROLE)
+
+
+def asked_items(ledger: Any) -> List[Any]:
+    """触发原文点名的指标在所问时段的读数(编排按原文取的,values 带 role=asked_check)。"""
+    from ..inspect.asked import ROLE
+    return _role_items(ledger, ROLE)
+
+
+def _role_items(ledger: Any, role: str) -> List[Any]:
     if not getattr(ledger, "is_inspect", False):
         return []
-    from ..inspect.alertcheck import FACT_ROLE
     return [it for it in ledger.items if it.kind == "measured" and it.confirmed and isinstance(it.value, Mapping)
-            and it.value.get("role") == FACT_ROLE]
+            and it.value.get("role") == role]
 
 
 def health_items(ledger: Any) -> List[Any]:
@@ -202,7 +215,8 @@ def leak_items(ledger: Any, judgment: Any = None) -> List[Any]:
 def keep_excluded(ledger: Any, excluded: Sequence[str], judgment: Any = None) -> List[str]:
     """「正文禁提」里去掉告警核实的依据、关键健康数字、排除内存泄漏的依据与平台核实结果(它们是正文要写的数),
     以及前三类条目的对象名。judgment 是过门后的结论:排除内存泄漏的依据只在结论涉及内存时才算(与素材里列出的一致)。"""
-    alerts, health, leak = alert_items(ledger), health_items(ledger), leak_items(ledger, judgment)
+    alerts = alert_items(ledger) + asked_items(ledger)
+    health, leak = health_items(ledger), leak_items(ledger, judgment)
     banned = {"- " + it.summary for it in alerts + health + leak + platform_check_items(ledger)}
     objects = _objects_of(alerts + health + leak)
     return [line for line in excluded if line not in banned and not _names_shown(line, objects)]
@@ -223,6 +237,10 @@ def fact_lines(ledger: Any, judgment: Any) -> List[str]:
     alerts = alert_items(ledger)
     lines = ["", ALERT_HEAD] + ["- [%s] %s：%s" % (it.id, _source_label(it.source), it.summary) for it in alerts] \
         if alerts else []
+    asked = asked_items(ledger)
+    if asked:
+        lines += ["", ASKED_HEAD] + ["- [%s] %s：%s" % (it.id, _source_label(it.source), it.summary) for it in asked]
+    alerts = alerts + asked
     health = [it for it in health_items(ledger) if it.id not in {a.id for a in alerts}]
     if health:
         from ..inspect.health_round import KEY_DIMS

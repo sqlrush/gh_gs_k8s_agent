@@ -21,13 +21,13 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from .. import config as gconfig
 from ..evidence.ledger import save_ledger
 from ..triage import budget
-from . import (analysis, call_gaps, connect, ending, factlog, health_round, levels, lock as lockmod, mem_round,
+from . import (analysis, asked, call_gaps, connect, digest, ending, factlog, health_round, levels, lock as lockmod, mem_round,
                platform_probe, readings, receipt, rounds, seed, slots, workdir)
 from .facts import SLOT_TIME
 from .trigger import Trigger, TriggerError, normalized as normalized_trigger, parse as parse_trigger
 
 ROUND_NAMES = {"首诊": "triage", "首诊（告警时段）": "triage", "平台探查": "platform_probe", "告警核实": "alertcheck",
-               "拐点定位": "onset", health_round.ROUND_NAME: health_round.UNCHECKED_NAME}
+               "拐点定位": "onset", rounds.ASKED_NAME: "asked_metrics", health_round.ROUND_NAME: health_round.UNCHECKED_NAME}
 PHASE_STARTED = "started"
 
 
@@ -47,7 +47,8 @@ class Gathered:
     mgmt: Any
 
 
-def start(raw: str, rt: Runtime) -> Tuple[int, str]:
+def start(raw: str, rt: Runtime, given_db: str = "") -> Tuple[int, str]:
+    """given_db:智能体读原话得出的业务库名(start --database),原话里没有的不用(connect.resolve_target)。"""
     session = workdir.session_info(rt.env)
     root = workdir.work_root(rt.env)
     work = workdir.ensure(workdir.work_dir(root, session.id))
@@ -57,7 +58,7 @@ def start(raw: str, rt: Runtime) -> Tuple[int, str]:
         return 0, replay
     try:
         trig = parse_trigger(raw, connect.known_names())
-        target = connect.resolve_target(trig, mode=gconfig.mode(), aliases=_aliases())
+        target = connect.resolve_target(trig, mode=gconfig.mode(), aliases=_aliases(), given_db=given_db)
     except (TriggerError, connect.TargetError) as exc:
         return ending.rejected(work, session, _guess_instance(raw), str(exc))
     limit = budget.inspect_limit_s(trig.deadline_s)
@@ -175,6 +176,7 @@ def _facts(g: Gathered) -> Tuple[Any, ...]:
     out = list(g.one.probe.facts) + list(g.one.attribution)
     if g.one.alert is not None:
         out += analysis.facts_of(g.one.alert)
+    out += g.one.asked.facts
     if g.onset is not None:
         out += analysis.facts_of(g.onset)
     return tuple(out)
@@ -227,6 +229,9 @@ class Summary:
 def _connect(work: pathlib.Path, session: workdir.SessionInfo, trig: Trigger, target: connect.Target,
              limit: float, rt: Runtime) -> Run:
     login = connect.login(rt.login_script, target, env=rt.env)
+    if target.guess and connect.UNLISTED in login.text:
+        target = connect.without_guess(target)
+        login = connect.login(rt.login_script, target, env=rt.env)
     opened = connect.open_session(login.handle)
     return Run(work, session, trig, target, levels.classify(trig), limit, login, opened,
                connect.role_of(login.role, opened.profile), connect.version_of(opened.profile),
@@ -319,7 +324,9 @@ def _head(run: Run, sm: Summary, board: slots.SlotBoard, path: pathlib.Path, rt:
         verdict_basis=sm.basis, onset=sm.onset_line,
         window=("%s ~ %s" % (sm.begin, _inspect_window(run, sm)["end"] or "此刻")) if sm.begin else "",
         findings=_findings(sm.gathered.one), unchecked=sm.lines,
-        claims=tuple(c["summary"] for c in sm.claims), notes=tuple(n for n in (run.target.note,) if n),
+        claims=tuple(c["summary"] for c in sm.claims),
+        notes=tuple(n for n in (run.target.note, connect.switch_note(run.target, run.opened)) if n),
+        asked=asked.phrase([f.values for f in sm.gathered.one.asked.facts]),
         health=_health_lines(run, ledger) if ledger is not None else (),
         memory=mem_round.context_lines(ledger) if ledger is not None else ())
 
@@ -344,10 +351,12 @@ def _state(run: Run, sm: Summary, board: slots.SlotBoard, path: pathlib.Path, te
            ledger: Any) -> Dict[str, Any]:
     return {
         "phase": PHASE_STARTED, "session": run.session.to_dict(), "instance": run.trig.instance,
-        "db": run.target.database, "role": run.role, "version": run.version, "level": run.level.code,
+        "db": run.target.database, "db_note": connect.switch_note(run.target, run.opened) or run.target.note,
+        "role": run.role, "version": run.version, "level": run.level.code,
         "level_reason": run.level.reason, "trigger": run.trig.to_dict(), "slots": board.to_dict(),
         "alert_verdict": sm.verdict, "alert_basis": sm.basis, "onset": sm.onset_line, "onset_found": sm.onset_found,
         "unchecked": list(sm.names), call_gaps.NOT_RUN_KEY: list(sm.not_run), call_gaps.ERRORS_KEY: list(sm.lines),
+        digest.MISSING_KEY: list(sm.gathered.one.asked.missing),
         "claims": list(sm.claims), "ledger": str(path), "handle": run.login.handle,
         "instance_key": run.opened.instance_key, "deadline_s": run.limit, "check_rounds": 0, "supplements": [],
         "probed": list(sm.gathered.one.probe.called),       # 调过的平台探查项:check 补采时不重复调

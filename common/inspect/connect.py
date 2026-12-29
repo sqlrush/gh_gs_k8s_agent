@@ -19,9 +19,11 @@ from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 from .. import access, config as gconfig, session as gsession
 from ..config import ConfigError
 from ..env_profile import store as ep_store
+from . import target_db
 from .trigger import Trigger
 
 DEFAULT_DB = "postgres"
+UNLISTED = "实例库清单里没有"          # login.py 登录输出里「这个库名不在实例上」的固定说法(_unlisted_cell)
 LOGIN_TIMEOUT_S = 90.0
 MAX_ERROR_CHARS = 300
 _IPV4 = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
@@ -44,6 +46,7 @@ class Target:
     argv: Tuple[str, ...]
     database: str
     note: str = ""
+    guess: bool = False                 # 库名是猜的(见 trigger.db_guess):库清单里没有时改按 fallback 登录
 
 
 @dataclasses.dataclass(frozen=True)
@@ -60,6 +63,7 @@ class Opened:
     profile: Any
     data_ip: str
     database: str
+    exec_database: str = ""             # 没能切到所问的库时,读数实际取自哪个库;切到了为空
 
 
 def is_ip(text: str) -> bool:
@@ -80,18 +84,50 @@ def _alias(name: str, aliases: Sequence[Any]) -> Optional[Any]:
     return next((a for a in aliases if str(getattr(a, "name", "")).lower() == want), None)
 
 
-def resolve_target(trigger: Trigger, *, mode: str, aliases: Sequence[Any] = ()) -> Target:
-    inst, db = trigger.instance.strip(), (trigger.db or "").strip()
+def _database_of(trigger: Trigger, given_db: str) -> Tuple[str, bool]:
+    """(库名, 是不是猜的)。写明的(字段或原话)最准;其次是智能体读原话得出、原话里确有其词的(与诊断首诊同一
+    做法:库名由模型从原话里读);最后才是紧跟在实例后面的词。"""
+    db = (trigger.db or "").strip()
+    if db and not trigger.db_guess:
+        return db, False
+    if target_db.said(given_db, trigger.said_text(), trigger.instance):
+        return given_db.strip(), True
+    return db, bool(db)
+
+
+def resolve_target(trigger: Trigger, *, mode: str, aliases: Sequence[Any] = (), given_db: str = "") -> Target:
+    """触发 → 登录目标。given_db:智能体读原话得出的库名(inspect.py start --database),原话里没有的不用。"""
+    inst = trigger.instance.strip()
+    db, guess = _database_of(trigger, given_db)
     if mode != MODE_API:
         return Target(inst, ("--conn", inst), db)
     hit = _alias(inst, aliases)
     if hit is not None:
         argv = ("--alias", str(hit.name)) + (("--database", db) if db else ())
-        return Target(inst, argv, db or str(getattr(hit, "database", "") or ""))
+        used = db or str(getattr(hit, "database", "") or "")
+        return Target(inst, argv, used, _db_note(trigger, db, used), guess)
     if is_ip(inst):
-        note = "" if db else "触发没有给库名，按 %s 登录" % DEFAULT_DB
-        return Target(inst, ("--ip", inst, "--database", db or DEFAULT_DB), db or DEFAULT_DB, note)
+        used = db or DEFAULT_DB
+        return Target(inst, ("--ip", inst, "--database", used), used, _db_note(trigger, db, used), guess)
     raise TargetError("实例「%s」既不是 IP，也不是部署时登记的实例别名" % inst)
+
+
+def _db_note(trigger: Trigger, db: str, used: str) -> str:
+    if db:                               # 几个名字里智能体认准了一个:照它登录,同时写明别的没看
+        return "触发里像库名的有几个（%s），按 %s 登录，只看了这个库" % (
+            "、".join(trigger.db_conflict), used) if trigger.db_conflict else ""
+    if trigger.db_conflict:
+        return "触发里写了几个库（%s），分不清要看哪个，按 %s 登录" % ("、".join(trigger.db_conflict), used)
+    return "触发没有给库名，按 %s 登录" % used if used == DEFAULT_DB else ""
+
+
+def without_guess(target: Target) -> Target:
+    """猜的库名不在实例的库清单里:改按默认库(别名登记的库 / postgres)登录的目标,写明原因。"""
+    note = "触发文字里的「%s」不在实例的库清单里，没有当成库名" % target.database
+    if target.argv[0] == "--alias":
+        return Target(target.instance, target.argv[:2], "", note)
+    return Target(target.instance, target.argv[:2] + ("--database", DEFAULT_DB), DEFAULT_DB,
+                  note + "，按 %s 登录" % DEFAULT_DB)
 
 
 def _tail(text: str) -> str:
@@ -129,7 +165,16 @@ def open_session(handle: str, *, timeout: Optional[int] = None) -> Opened:
         conn = gconfig.resolve(None)
     key = ep_store.instance_key_for(conn)
     return Opened(runner, key, ep_store.load_profile(key), str(getattr(conn, "data_ip", "") or getattr(
-        conn, "host", "") or ""), str(getattr(conn, "route_db", "") or getattr(conn, "database", "") or ""))
+        conn, "host", "") or ""), str(getattr(conn, "route_db", "") or getattr(conn, "database", "") or ""),
+                  "" if getattr(conn, "route_db", "") else str(getattr(conn, "exec_database", "") or ""))
+
+
+def switch_note(target: Target, opened: Opened) -> str:
+    """没有切到所问的库(库清单里没有这个名字,或中间件没按库名切过去):写明读数取自哪个库,不当成已经切过去。"""
+    actual = opened.exec_database
+    if not actual or not target.database or actual.lower() == target.database.lower():
+        return ""
+    return "没有切到「%s」，读数取自 %s，业务库里的表、索引与执行计划没有核实" % (target.database, actual)
 
 
 def version_of(profile: Any) -> str:

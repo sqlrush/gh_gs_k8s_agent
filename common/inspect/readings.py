@@ -52,20 +52,21 @@ _OBJECT = re.compile(r"(?<![\w.])([A-Za-z_]\w*\.[A-Za-z_]\w*)(?![\w.])")
 _INDEX = re.compile(r"全部索引|所有索引|索引.{0,6}(?:总计|合计|总占用|总大小|总容量)", re.I)
 
 
-def missing(state, ledger):
-    """只有同一目标的实测总量才算完成。容量榜、单索引大小和表大小不能替代。"""
+def index_totals(state, ledger):
+    """原文要核对索引合计占用的每个对象与实测总量(字节);没量到的为 None。原文没问这件事为空。"""
     text = str((state.get("trigger") or {}).get("text") or "")
     if not (_INDEX.search(text) and re.search(r"占用|字节|容量|大小|空间", text)):
         return []
-    targets = list(dict.fromkeys(_OBJECT.findall(text)))
-    items = getattr(ledger, "items", ())
-    gaps = []
-    for target in targets:
-        if any(it.kind == "measured" and it.confirmed and it.metric in ("index_bytes", "indexes_bytes")
-               and type(it.value) in (int, float) and it.value >= 0 and target in it.objects for it in items):
-            continue
-        gaps.append("%s 全部索引合计占用未核实，无法判断是否超过阈值" % target)
-    return gaps
+    rows = [it for it in getattr(ledger, "items", ()) if it.kind == "measured" and it.confirmed
+            and it.metric in ("index_bytes", "indexes_bytes") and type(it.value) in (int, float) and it.value >= 0]
+    return [(target, next((it.value for it in rows if target in it.objects), None))
+            for target in dict.fromkeys(_OBJECT.findall(text))]
+
+
+def missing(state, ledger):
+    """只有同一目标的实测总量才算完成。容量榜、单索引大小和表大小不能替代。"""
+    return ["%s 全部索引合计占用未核实，无法判断是否超过阈值" % target
+            for target, size in index_totals(state, ledger) if size is None]
 
 
 def login_slots(ledger, profile):
@@ -120,6 +121,18 @@ def stalled_slot(finding, items):
                     last = match
     return bool(first and last and first[1] == name and first[2] == last[2] == "未活跃" and
                 first[3] == last[3] and int(last[4]) > int(first[4]))
+
+
+def slots_now(ledger):
+    """此刻各复制槽的读数 [(槽名, 是否活跃, 保留字节)](保留多的在前)与槽的总数;体检没量到为 ([], 0)。"""
+    for it in getattr(ledger, "items", ()) or ():
+        if (it.kind == "measured" and it.confirmed and it.source.startswith("record:gaussdb-health")
+                and it.category == "Checkpoint / WAL / Archiving"):
+            rows = [(m[1], m[2] == "活跃", int(m[4])) for m in _SLOT_SAMPLE.finditer(str(it.value))]
+            total = re.search(r"复制槽 (\d+) 个", str(it.value))
+            if rows:
+                return sorted(rows, key=lambda r: -r[2]), max(len(rows), int(total[1]) if total else 0)
+    return [], 0
 
 
 def slot_case(ledger):
