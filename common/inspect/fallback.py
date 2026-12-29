@@ -206,7 +206,8 @@ def run(work: pathlib.Path) -> Tuple[int, str]:
     st.write(work, value)
     workdir.updated_state(work, phase=PHASE_FALLBACK, status=value.to_dict(), unchecked=list(value.unchecked),
                           readings=state.get("readings", []), **closing.persisted_gaps(state),
-                          **closing.report_details(decision), **({FINISH_KEY: dict(finished)} if finished else {}))
+                          **closing.report_details(decision), **closing.digest_of(state, ledger, pack, decision),
+                          **({FINISH_KEY: dict(finished)} if finished else {}))
     if ledger is not None:
         try:
             workdir.copy_ledger(work, str(state.get("ledger") or ""), ledger.pack_detail_file)

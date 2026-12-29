@@ -97,7 +97,7 @@ def _read_raw(use_stdin: bool) -> str:
 def cmd_start(args: argparse.Namespace) -> int:
     raw = _read_raw(args.stdin)
     rt = flow.Runtime(env=dict(os.environ), login_script=str(LOGIN), script_path=str(_HERE))
-    return _emit(*flow.start(raw, rt))
+    return _emit(*flow.start(raw, rt, given_db=args.database))
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -383,6 +383,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_start = sub.add_parser("start", help="第 0–2 轮取证并输出巡检首诊回执")
     p_start.add_argument("--stdin", action="store_true", help="从标准输入读触发原文(JSON 或一句写明实例的话)")
+    p_start.add_argument("--database", default="", help="原文里写的业务库名(照原文抄;原文没写就不带)")
     for name, text in (("check", "充分性检查与定向补采"), ("submit", "给出按台账预填好的提交块"),
                        ("finish", "定级并给出状态注释"), ("fallback", "超时兜底正文")):
         p = sub.add_parser(name, help=text)

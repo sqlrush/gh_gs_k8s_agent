@@ -14,7 +14,7 @@ from typing import Any, Mapping, Optional, Tuple
 
 from ..evidence.wl_proposals import pending_ids
 from . import readings, impact
-from . import attention, call_gaps, ending, health_grade, lock as lockmod, severity, status as st, workdir
+from . import attention, call_gaps, digest, ending, health_grade, lock as lockmod, severity, status as st, workdir
 
 MAX_BASELINE_METRICS = 40
 PHASE_FINISHED = "finished"
@@ -181,6 +181,12 @@ def numeric_metrics(ledger: Any) -> dict:
     return out
 
 
+def digest_of(state: Mapping[str, Any], ledger: Any, pack: Any, decision: Decision) -> dict:
+    """对外那一行结论的取材(digest),记进 state.json 由归档服务拼;降级收口的判断没过证据门,按没有判断取。"""
+    judgment = None if getattr(pack, "degraded", False) else getattr(pack, "judgment", None)
+    return {digest.STATE_KEY: digest.safe(state, ledger, judgment, decision)}
+
+
 def record_baseline(ledger: Any, decision: Decision) -> None:
     """本次实测的数值指标 + 需处理的健康发现代码,记成一条基线快照。每次 finish 都记(代码为空也记),
     「长期如此」要数连续几次,漏记一次就会把断档当成连续。"""
@@ -234,7 +240,7 @@ def finish(work: pathlib.Path) -> Tuple[int, str]:
     st.write(work, value)
     workdir.updated_state(work, phase=PHASE_FINISHED, status=value.to_dict(), unchecked=list(value.unchecked),
                           readings=state.get("readings", []), **persisted_gaps(state),
-                          **report_details(decision))
+                          **report_details(decision), **digest_of(state, ledger, pack, decision))
     workdir.copy_ledger(work, str(state.get("ledger") or ""), ledger.pack_detail_file)
     release(work, state)
     if first_finish:

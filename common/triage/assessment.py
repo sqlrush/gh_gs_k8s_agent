@@ -119,6 +119,7 @@ HISTORY_COVERAGE_SOURCES = ("triage.lock_history_coverage", "triage.history_cove
 def relative_window(query, db_timezone, now=None):
     """日期时段按库时区解释；刚恢复的锁等待按最近十分钟搜索，以实际样本时间报告；
     「大约 N 小时 M 分钟前」「N 分钟前」这类相对说法见 reltime;「A 前到 B 前」的相对时段比「昨天下午」这类粗说法准,先认。"""
+    query = reltime.squeezed(query)
     ranged = reltime.range_window(query, reltime.local_now(db_timezone, now))
     if ranged[0]:
         return ranged

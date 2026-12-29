@@ -64,6 +64,7 @@ class Head:
     health: Tuple[str, ...] = ()          # 日检的健康检查一段(flow._health_lines);不是日检为空
     memory: Tuple[str, ...] = ()          # 动态内存挤占时补跑的内存分析(mem_round.context_lines);没跑为空
     request: str = ""
+    asked: str = ""                       # 触发原文点名的指标在所问时段的读数(asked.phrase);没点名为空
 
 
 def finding_lines(ledger: Any, ids: Sequence[str]) -> Tuple[str, ...]:
@@ -149,6 +150,8 @@ def _head_lines(h: Head, limit: int) -> list:
     if h.verdict:
         word = VERDICT_WORDS.get(h.verdict, h.verdict)
         lines.append("- 告警核实：%s%s" % (word, "，" + h.verdict_basis if h.verdict_basis else ""))
+    if h.asked:
+        lines.append("- 触发原文点名的指标：%s（结论先回答这几项当时是多少，再说原因）" % h.asked)
     if h.window:
         lines.append("- 时间窗：%s" % h.window)
     if h.onset:
