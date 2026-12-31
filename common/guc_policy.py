@@ -165,7 +165,6 @@ _NON_GUC_STOP = frozenset({
     "used_mem_kb", "root_cause", "root_causes", "kb_ref_id", "kb_conditions", "action_conditions",
     "anti_patterns", "related_runbooks", "dominant_wait_class", "onset_shape", "compat_mode",
     "wait_time_ms", "db_time_ms", "lock_wait_ms", "session_id", "block_sessionid",
-    "enable_hypo_index",
 })
 
 

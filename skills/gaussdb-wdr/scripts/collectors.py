@@ -340,7 +340,7 @@ def _empty_topsql(d, screening, wide, visible_gaps, gaps, measured, db_time_us, 
 def _ranked_topsql(d, runner, opt, items, wide, champs, off, total_elapsed, db_time_us, fresh, verdict) -> DimResult:
     cpu_leader = champs["CPU"]
     leaders = [items[0][0], cpu_leader[0]] if cpu_leader and cpu_leader[4] > 0 else [items[0][0]]
-    d.notes["ranking_sql_ids"] = list(dict.fromkeys([*leaders, *(it[0] for it in items[:2])]))
+    d.notes["ranking_sql_ids"] = list(dict.fromkeys([*leaders, *(it[0] for it in items[:5])]))
     d.rows = [table_row(it, total_elapsed, wdr_newsql.mark(it[0], fresh)) for it in items]
     d.rows += [table_row(it, total_elapsed, "〔榜外·%s冠军〕" % "/".join(labels) + wdr_newsql.mark(it[0], fresh))
                for it, labels in off]

@@ -37,14 +37,12 @@
 | `ModuleNotFoundError: No module named 'common'` | 没用安装脚本（漏拷 `common/`） | 重跑 `install-opencode.sh` |
 | `no connection named 'xxx'` | 连接名未配置 | 见「二、配置连接」，核对 `$GSDB_HOME/config.yaml` |
 | 连接失败（退出码 2） | host/port/凭据错或库不可达 | 跑一次 `proctune.py collect` 验证；确认网络与账号；或用 `GSDB_PASSWORD`（旧 `GDAA_PASSWORD` 仍兼容） |
-| 权限不足（退出码 3） | 账号缺 `pg_get_functiondef` / `dbe_perf` / `gs_index_advise` / hypopg 权限 | 用有相应读取/调优权限的账号 |
+| 权限不足（退出码 3） | 账号缺 `pg_get_functiondef` / `dbe_perf` 读取权限 | 用有相应读取/调优权限的账号 |
 | 「过程未找到」报告里写「ADM_SOURCE 兜底:没取到 —— 执行账号没有 ADM_SOURCE 的读权限」 | 库开了对象隔离，执行账号查不到 pg_proc，又没有 ADM_SOURCE 的读权限 | 由 DBA 决定是否给执行账号授 ADM_SOURCE 的读权限，或按报告里的 USAGE / EXECUTE 授权；授权后重跑（回答里写要做的事，不写授权语句） |
 | `## Runtime Attribution` 写「这次没取到」或「没有对上」 | 账号读不到会话快照 / 语句统计，或实例只统计顶层语句 | 见「三、运行时归因的来源与口径」；照报告写的原因说明，按「下一步」查，查不到才按纯静态分析进行 |
-| `## Verified Index Candidates` 显示无候选 | gs_index_advise 未发现，或合成值下无收益 | 用 `--bind <var=value>` 传真实值重验；或仅作未验证思路呈现 |
-| 索引验证报「不可用」 | 实例未启用 hypopg / `enable_hypo_index` | 确认 OpenGauss 版本支持并启用；不支持则索引验证降级，命令仍成功 |
 | 大量游标进 `## Skipped Cursors` | FOR UPDATE / 动态 / 参数化 / 包内 / REF CURSOR | 属预期：v1 仅自动改只读基础游标，其余转建议 |
 | 语句超时（退出码 5） | 采证据/验证超过 `--timeout` | 增大 `--timeout`，或检查目标对象规模 |
 
 ## 五、与 sqltune 的关系
 
-`gaussdb-proctune` 对游标 SELECT 的优化复用 gaussdb-sqltune 同一套机器（`Collect` / `VerifyIndexes` / `verify.py`）。若单独一条 SQL 的调优诉求，直接用 `/gaussdb-sqltune` 更直接；`gaussdb-proctune` 面向「过程内的游标 + 过程结构」整体分析。
+`gaussdb-proctune` 对游标 SELECT 的优化复用 gaussdb-sqltune 同一套机器（`Collect` / `verify.py`）。若单独一条 SQL 的调优诉求，直接用 `/gaussdb-sqltune` 更直接；`gaussdb-proctune` 面向「过程内的游标 + 过程结构」整体分析。

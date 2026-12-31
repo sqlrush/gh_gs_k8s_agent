@@ -4,9 +4,9 @@
 各技能遇到同一种情况输出同一段话,模型原样转达,不各说各的;也不再用「未找到已验证方案」这类否定式结论
 代替原因。不贴报错原文、不出现中间件地址与接口路径(v1.4.13 的规矩照旧)。
 
-    limits.note("index_measure")                       → 一条
+    limits.note("result_equivalence")                  → 一条
     limits.note("stale_stats", tables="t1", detail="从未 ANALYZE")
-    limits.section(["index_measure", ("stale_stats", {...})])   → 「## 限制说明」一节
+    limits.section(["result_equivalence", ("stale_stats", {...})])   → 「## 限制说明」一节
 
 条目里的 {名字} 是调用方要填的具体信息(表名、功能名、脚本名);漏填当场 KeyError,不输出半截话。
 
@@ -33,14 +33,6 @@ class Limit:
 
 
 LIMITS: Dict[str, Limit] = {
-    # 索引收益实测:hypopg 虚拟索引要与随后的 EXPLAIN 落在同一会话(skills/gaussdb-sqltune/scripts/hypoindex.py)
-    "index_measure": Limit(
-        what="索引收益实测",
-        why="实测要在同一个数据库会话里先建虚拟索引、再看执行计划;经中间件取数时每次调用都是独立连接,"
-            "一条脚本里也不允许写多条语句,上一步建的虚拟索引下一步就没了",
-        need="中间件团队为只读诊断脚本开放「一条脚本多条语句、在同一会话里执行、返回最后一条的结果」,"
-             "并且数据库支持虚拟索引(enable_hypo_index)",
-        gain="索引建议能给出实测的执行计划代价前后对比"),
     # 改写等价性:verify.py 的行哈希比对要真正执行两条 SQL
     "result_equivalence": Limit(
         what="改写前后的查询结果是否一致",

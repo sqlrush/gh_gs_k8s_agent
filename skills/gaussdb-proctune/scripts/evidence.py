@@ -266,8 +266,7 @@ class Evidence:
 def collect(runner, db, sql_text: str, do_analyze: bool, schema: str = "") -> Evidence:
     """runner 取固定查询；EXPLAIN 游标 SELECT 视有无原始会话走两条路。
 
-    db 为 None 表示这条连接给不了持久会话。EXPLAIN 单条零状态，走注册模板；
-    真正要会话的只有 hypopg 索引验证，由调用方跳过并标注。
+    db 为 None 表示这条连接给不了持久会话。EXPLAIN 单条零状态，走注册模板。
     """
     rows = runner.run(DB_VERSION_SCRIPT)
     version = rows[0]["version"] if rows else ""

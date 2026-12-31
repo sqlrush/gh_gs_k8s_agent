@@ -40,19 +40,19 @@ class Rechecked:
 def suggestion_verified(s: Suggestion) -> bool:
     """May this suggestion appear as a formal recommendation? Advisory ones
     (no validation, or method none/empty) are allowed; suggestions CLAIMING a
-    hypopg/cost-rewrite method must have status=verified."""
+    cost-rewrite method must have status=verified."""
     if s.validation is None:
         return True
-    if s.validation.method in ("hypopg", "cost-rewrite"):
+    if s.validation.method in ("cost-rewrite",):
         return s.validation.status == "verified"
     return True  # none / "" / n/a
 
 
 def suggestion_proven(s: Suggestion) -> bool:
-    """Was this suggestion actually hypopg/cost-verified? Only proven ones count
+    """Was this suggestion actually cost-rewrite verified? Only proven ones count
     toward the badge's "经实证" tally, so the badge never overclaims."""
     return (s.validation is not None and
-            s.validation.method in ("hypopg", "cost-rewrite") and
+            s.validation.method in ("cost-rewrite",) and
             s.validation.status == "verified")
 
 
@@ -114,7 +114,7 @@ def build_badge(r: Rechecked) -> str:
     clean = not r.missing and not r.unanchored and not r.sev_mismatch
     if clean:
         return (f"✓ 已锚定（{len(r.anchored)} 条发现全覆盖、无夸大、无遗漏；"
-                f"{proven} 条建议经 hypopg/cost 实证、{advisory} 条建议性）")
+                f"{proven} 条建议经 cost 实证、{advisory} 条建议性）")
     msg = "⚠ 校验有偏差："
     if r.missing:
         msg += f"漏报 {len(r.missing)} 条；"

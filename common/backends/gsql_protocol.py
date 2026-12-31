@@ -119,8 +119,7 @@ def parse_json_result(stdout: str) -> tuple[list[str], list[tuple]]:
     # 那会把一个文本列悄悄变成数字，是拿一个静默错误换另一个。
     #
     # 影响面已实测：skill 走 runner 时结果本来就会被 serialize 成字符串，
-    # 对拍 sqltune 在两条驱动下的输出，193 行里除 hypopg 那段应有的差异外
-    # 逐字节一致，代价推演不受影响。会被绊到的是直接拿 db.query() 的返回值
+    # 对拍 sqltune 在两条驱动下的输出逐字节一致，代价推演不受影响。会被绊到的是直接拿 db.query() 的返回值
     # 做算术的新代码 —— 那会是响亮的 TypeError，不是错误的结论。
     data = json.loads(text, parse_float=Decimal)
     if not data:                       # None 或空数组

@@ -49,6 +49,7 @@ class ConclusionPack:
     degrade_reason: str = ""
     corrections: Tuple[Correction, ...] = ()
     connection_basis: str = ""
+    ranked_sqls: Tuple[Dict[str, Any], ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -66,6 +67,7 @@ class ConclusionPack:
             "degraded": self.degraded,
             "degrade_reason": self.degrade_reason,
             "corrections": [c.to_dict() for c in self.corrections],
+            "ranked_sqls": [dict(r) for r in self.ranked_sqls],
         }
 
     @classmethod
@@ -73,6 +75,10 @@ class ConclusionPack:
         j_raw = data.get("judgment")
         targets = tuple(
             FollowupItem.from_dict(x) for x in (data.get("recheck_targets") or ())
+            if isinstance(x, Mapping)
+        )
+        ranked = tuple(
+            dict(x) for x in (data.get("ranked_sqls") or ())
             if isinstance(x, Mapping)
         )
         return cls(
@@ -90,6 +96,7 @@ class ConclusionPack:
             degraded=bool(data.get("degraded", False)),
             degrade_reason=str(data.get("degrade_reason") or "").strip(),
             corrections=tuple(Correction.from_dict(x) for x in (data.get("corrections") or ()) if isinstance(x, Mapping)),
+            ranked_sqls=ranked,
         )
 
 
@@ -120,6 +127,48 @@ def _connection_basis(ledger: EvidenceLedger) -> str:
     return ""
 
 
+_RANKED_SOURCES = frozenset({"triage.sql_delta", "triage.sql_window_current"})
+_RANKED_CATEGORY = "Top SQL（时段增量）"
+_RANKED_SQL_ID_RE = re.compile(r"^(?:(?:unique_)?sql_id\s*[=:：]\s*|sql\s+)?(-?\d+)$", re.I)
+_TOPSQL_NOTE_METRICS = frozenset({"口径", "窗口提示", "reset", "未列入的系统 SQL 合计耗时(s)"})
+
+
+def _extract_ranked_sql_id(objects: Tuple[str, ...]) -> str:
+    for obj in objects:
+        m = _RANKED_SQL_ID_RE.fullmatch(str(obj or "").strip())
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _derive_ranked_sqls(ledger: EvidenceLedger) -> Tuple[Dict[str, Any], ...]:
+    """从台账提取有序的重点 SQL 排行条目(供追问「第三条为什么慢」时按原榜精确定位 sql_id)。"""
+    order: List[str] = []
+    chosen: Dict[str, Dict[str, Any]] = {}
+    for item in ledger.items:
+        if not item.confirmed or item.kind != "measured":
+            continue
+        is_triage = item.source in _RANKED_SOURCES
+        is_topsql = item.category == _RANKED_CATEGORY and item.metric not in _TOPSQL_NOTE_METRICS
+        if not (is_triage or is_topsql):
+            continue
+        sql_id = _extract_ranked_sql_id(item.objects)
+        if not sql_id:
+            continue
+        entry = {
+            "sql_id": sql_id,
+            "source": item.source,
+            "summary": item.summary,
+            "value": item.value,
+        }
+        if sql_id not in chosen:
+            order.append(sql_id)
+            chosen[sql_id] = entry
+        elif is_topsql and item.metric == "total_sec" and chosen[sql_id].get("source") == item.source:
+            chosen[sql_id] = entry
+    return tuple({"rank": idx, **chosen[sid]} for idx, sid in enumerate(order[:10], 1))
+
+
 def build_pack(
     ledger: EvidenceLedger,
     rendered_markdown: str,
@@ -147,6 +196,7 @@ def build_pack(
         degraded=degraded,
         degrade_reason=degrade_reason,
         corrections=corrections,
+        ranked_sqls=_derive_ranked_sqls(ledger),
     )
 
 

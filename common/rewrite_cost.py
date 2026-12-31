@@ -1,8 +1,8 @@
 """改写验证「经中间件只比估算代价」—— sqltune 与 proctune 的 verify.py 共用(2026-12-01 v1.5.5)。
 
-没有原始会话(经中间件,每次调用一条独立连接)时,verify 做不了全套:结果集等价要把用户 SQL 包进子查询、
-索引组合要「建虚拟索引 → 同一会话里 EXPLAIN」,都需要持久会话。能做的只有「两条 SQL 各经已登记的只读
-EXPLAIN 模板估算一次、比总代价」:不执行 SQL,结果是否一致没有核对,写进「限制说明」。
+没有原始会话(经中间件,每次调用一条独立连接)时,verify 做不了全套:结果集等价要把用户 SQL 包进子查询,
+需要直连持久会话。能做的只有「两条 SQL 各经已登记的只读 EXPLAIN 模板估算一次、比总代价」:
+不执行 SQL,结果是否一致没有核对,写进「限制说明」。
 
 这条路原来只在 sqltune 的 verify.py 里(2026-11-30);proctune 的 verify 在中间件上直接报错退出,而它的
 SKILL.md 却写着「走中间件时只比估算代价、命令加 --schema」,模型照做会撞上「unrecognized arguments」。
@@ -40,7 +40,6 @@ class CostOnlyVerdict:
     diff: str = ""
     orig_plan: str = ""
     new_plan: str = ""
-    index_requested: bool = False      # 要了索引组合:做不了,写进限制说明
 
 
 def guard_middleware(sql: str) -> None:
@@ -69,7 +68,7 @@ def json_plan_via_script(runner, sql_text: str, schema: str = "",
 
 def cost_only(runner, orig_sql: str, rewrite_sql: str, *, precheck: Callable[[str, str], None],
               json_plan: Callable, text_plan: Callable, schema: str = "",
-              min_speedup: float = DEFAULT_MIN_SPEEDUP, index_requested: bool = False) -> CostOnlyVerdict:
+              min_speedup: float = DEFAULT_MIN_SPEEDUP) -> CostOnlyVerdict:
     """没有原始会话时的改写对比:两次 EXPLAIN(估算,不执行),比总代价。"""
     min_speedup = max(min_speedup, 1.0)
     precheck(orig_sql, rewrite_sql)
@@ -85,12 +84,12 @@ def cost_only(runner, orig_sql: str, rewrite_sql: str, *, precheck: Callable[[st
     return CostOnlyVerdict(orig_cost=orig_cost, new_cost=new_cost, speedup=speedup, passed=passed, reason=reason,
                            diff=rewritediff.sql_diff(orig_sql, rewrite_sql),
                            orig_plan=str(text_plan(runner, orig_sql, schema)),
-                           new_plan=str(text_plan(runner, rewrite_sql, schema)), index_requested=index_requested)
+                           new_plan=str(text_plan(runner, rewrite_sql, schema)))
 
 
-def limit_items(index_requested: bool) -> list:
-    """「限制说明」的条目:结果是否一致没核对;要了索引组合时再加一条。"""
-    return ["result_equivalence"] + (["index_measure"] if index_requested else [])
+def limit_items() -> list:
+    """「限制说明」的条目:结果是否一致没核对。"""
+    return ["result_equivalence"]
 
 
 def run(args, compute: Callable[[object], CostOnlyVerdict], render: Callable[[CostOnlyVerdict], str]) -> int:
@@ -110,7 +109,7 @@ def run(args, compute: Callable[[object], CostOnlyVerdict], render: Callable[[Co
         print(f"error: {ensure_hint(str(exc))}", file=sys.stderr)
         return 1
     if args.format == "json":
-        print(json.dumps(dict(v.__dict__, limits=limits.section(limit_items(v.index_requested))),
+        print(json.dumps(dict(v.__dict__, limits=limits.section(limit_items())),
                          ensure_ascii=False, indent=2))
     else:
         print(render(v), end="")
@@ -126,7 +125,5 @@ def report(v: CostOnlyVerdict, min_speedup: float = DEFAULT_MIN_SPEEDUP) -> str:
         sb.append(f"✅ COST-PASS:估算代价下降达标(≥{min_speedup}×)。结果是否与原 SQL 一致没有核对,原因见「限制说明」")
     else:
         sb.append(f"❌ COST-REJECT:{v.reason}")
-    if v.index_requested:
-        sb.append("\n要求的索引组合这次没有做,原因见「限制说明」;上面只是改写本身的代价对比。")
     sb.append("\n" + rewritediff.comparison_md(v.diff, v.orig_plan, v.new_plan))
-    return "\n".join(sb) + "\n" + limits.section(limit_items(v.index_requested))
+    return "\n".join(sb) + "\n" + limits.section(limit_items())

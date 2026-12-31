@@ -53,7 +53,7 @@ metadata:
 
 4. **呈现与转交。** 给出排名表（过程、calls、total_ms、self_ms），引用真实数字。对最耗资源的过程，引导下一步：
    - 只读诊断 → `/gaussdb-procinfo <schema.proc>`（结构热点，不改写）；
-   - 经验证优化 → `/gaussdb-proctune <schema.proc>`（采证据 + hypopg 验证 + 出报告）。
+   - 经验证优化 → `/gaussdb-proctune <schema.proc>`（采证据 + 游标改写验证 + 出报告）。
 
 ## 规则
 

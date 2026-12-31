@@ -72,9 +72,8 @@ class AccessError(Exception):
 class SessionUnavailable(AccessError):
     """当前访问路径不提供跨语句的持久会话。
 
-    hypopg 虚拟索引验证这类流程（建虚拟索引 → 在同一会话里 EXPLAIN）
-    离开会话就会**静默给出错误结论**：虚拟索引没了，EXPLAIN 看到原计划，
-    于是得出「加这个索引没用」。所以宁可在入口处报错，也不能让它跑下去。
+    依赖会话级状态（如 SET search_path / 会话级 GUC / 事务回滚内执行）的流程
+    离开持久会话就会失真，所以宁可在入口处报错，也不能让它静默跑下去。
     """
 
 
@@ -131,7 +130,7 @@ def session_for_conn(conn: Connection, read_only: bool = True):
         raise SessionUnavailable(
             "连接 %s 的 driver 是 grmp：中间件的执行接口每次调用都是独立连接，"
             "不提供跨语句的持久会话。\n"
-            "依赖会话的流程（hypopg 虚拟索引验证等）在本行的白名单模型下"
+            "依赖会话的流程（如改写结果等价性验证等）在本行的白名单模型下"
             "本来就跑不了 —— 需要为这类诊断单独保留一条直连通道，"
             "或在现场环境不提供该能力。" % conn.name
         )
@@ -169,10 +168,9 @@ def may_provide_session(name: str) -> bool:
 def whitelist_only(name: str) -> bool:
     """这条访问路径是不是只执行预注册脚本的白名单型通道。
 
-    给的是**措辞**的依据，不是能力的依据：同一句「拿不到 hypopg 背书」，
-    本机调试时下一步是「换 driver: psycopg2 重跑」，而本行的白名单部署里
-    压根没有直连通道 —— 那句话在那边不是建议，是噪音，还会把人往
-    「绕过白名单」的方向引。
+    给的是**措辞**的依据，不是能力的依据：本机调试时下一步可以是
+    「换 driver: psycopg2 重跑」，而本行的白名单部署里压根没有直连通道 ——
+    那句话在那边不是建议，是噪音，还会把人往「绕过白名单」的方向引。
     """
     return (resolve(name).driver or "gsql") in _WHITELIST_ONLY
 

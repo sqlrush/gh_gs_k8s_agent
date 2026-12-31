@@ -403,7 +403,6 @@ def collect(runner, db, sql_text: str, do_analyze: bool, schema: str = "") -> Ev
 
     db 为 None 表示这条连接给不了持久会话（中间件、或每语句起子进程的 gsql）。
     这时 EXPLAIN 走已注册模板 —— 单条 EXPLAIN 本来就零状态，不需要会话。
-    真正需要会话的只有 hypopg 索引验证，由调用方跳过并标注。
     schema 是这条 SQL 原本执行时的 schema(statement_history.schema_name 等):有原始会话就在会话上
     SET search_path,没有就把表名按 schema 补全后走单语句模板——业务 SQL 的表名不带 schema,不处理的话中间件执行账号解析不到。
     """

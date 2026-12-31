@@ -5,25 +5,25 @@
 每条反模式按统一格式：**识别 → 根因 → 改法 → 验证 → 风险**。
 「验证」一栏标明该改法在当前版本能否经脚本自动验证：
 
-- **可验证（游标 SELECT）**：改法落在只读游标的 SELECT 上，走 `verify.py`（cost + 等价）+ `## Verified Index Candidates`。
-- **只建议**：涉及写逻辑或过程结构，第一版只给循证建议，落地前需人工或测试实例确认。
+- **可验证（游标 SELECT）**：改法落在只读游标的 SELECT 上，走 `verify.py`（cost + 等价）。
+- **只建议**：涉及写逻辑、过程结构或需新建索引的方案，第一版只给循证建议，落地前需人工在测试实例确认。
 
 ## 检查清单总览
 
 对照证据，依次核对：
 
-1. `## Verified Index Candidates`：每个游标 SELECT 是否有已验证索引收益。
-2. `## Execution Plan`：游标 SELECT 计划里是否有 Seq Scan、函数包裹谓词、Nested Loop 内层全表扫。
+1. `## Execution Plan`：游标 SELECT 计划里是否有 Seq Scan、函数包裹谓词、Nested Loop 内层全表扫。
+2. `## Tables` / `## Indexes` / `## Column Statistics`：大表过滤与连接列是否缺索引或存在统计失真。
 3. `## Structural Findings`：循环内 SQL、逐行 DML、循环内 EXCEPTION、动态 SQL、循环内不变查询。
 4. `## Runtime Attribution`：哪条 embedded SQL / 哪个游标真正耗时（优先优化它，而非看着可疑就改）。
 5. `## Skipped Cursors`：不可自动改写的游标，转为建议。
 
 ## 一、游标 SELECT 缺索引
 
-- **识别**：`## Execution Plan` 里游标 SELECT 出现大 cost 的 Seq Scan；`## Verified Index Candidates` 给出候选。
+- **识别**：`## Execution Plan` 里游标 SELECT 出现大 cost 的 Seq Scan，且 `## Indexes` 中无匹配过滤/连接列的索引。
 - **根因**：游标驱动查询的过滤/连接列无可用索引。
-- **改法**：按 `## Verified Index Candidates` 建索引。
-- **验证**：**可验证（游标 SELECT）**——hypopg 假设索引实测 cost。
+- **改法**：结合 `## Column Statistics` 建议合适索引（也可对该 SELECT 单独运行 `gaussdb-sqltune` 做代价推演）。
+- **验证**：**只建议**——标明「推断」，落地前由 DBA 在测试环境建索引实测验证。
 - **风险**：CREATE INDEX 锁与构建时间（大表用 CONCURRENTLY）、写放大。
 
 ## 二、游标 SELECT 谓词被函数包裹（阻断索引）
@@ -31,7 +31,7 @@
 - **识别**：计划里 `Filter: func(col) = ...`（如 `to_char(d,'YYYY-MM-DD')=...`、`upper(c)=...`、隐式类型转换）导致列上的索引用不上。
 - **根因**：列被包在函数里，优化器无法走该列索引。
 - **改法**：改写成可走索引的形式——日期改范围条件、避免对列做函数/隐式转换、必要时配表达式索引。
-- **验证**：**可验证（游标 SELECT）**——改写后 `verify.py`（cost ≥ 1.3× + 等价），常需把解锁的列的索引一起验（写进 `--pair-stdin` 那段 JSON 的 `"indexes"`，不写成命令行参数）。
+- **验证**：**可验证（游标 SELECT）**——改写后用 `verify.py`（cost ≥ 1.3× + 等价）验证改写本身，配套索引由 DBA 在测试环境实测验证。
 - **风险**：改写须保持游标输出列名；范围改写注意边界（半开区间）。
 
 ## 三、游标 SELECT 可改写为 JOIN / 窗口

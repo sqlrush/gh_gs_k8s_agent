@@ -2,7 +2,7 @@
 
 > 判断层按需加载的深度参考。覆盖单 SQL 与游标 SELECT 调优（两者本质相同）。
 > GaussDB 与 OpenGauss 同源；**仅 GaussDB / 与原生 PostgreSQL 不同**的点标 `[GaussDB]`。
-> 纪律：本文是「判断知识」，不是规则穷举。每个结论仍须由 脚本的证据（`## Execution Plan` / `## Column Statistics` / `## Verified Index Candidates`）或 `verify.py` 背书；本文只帮你把证据解读得更准、改写提得更对、少提会被驳回的方案。
+> 纪律：本文是「判断知识」，不是规则穷举。每个结论仍须由脚本的证据（`## Execution Plan` / `## Column Statistics` / `## 代价推演`）或 `verify.py` 背书；本文只帮你把证据解读得更准、改写提得更对、少提会被驳回的方案。
 
 ---
 
@@ -126,10 +126,9 @@ Streaming(type: BROADCAST dop: 2/1)
 - **估算行数过大**（统计失真）：见 §1.4。
 - **correlation 接近 0**：物理无序，Index Scan 随机 IO 太贵，CBO 主动弃索引。可考虑 Bitmap 或按该列 CLUSTER。
 
-### 3.3 `[GaussDB]` 原生索引验证手段
+### 3.3 `[GaussDB]` 索引类型与评估手段
 
-- `gs_index_advise('<SQL>')`：GaussDB/openGauss 内置索引顾问，直接给候选索引（PG 无此函数）。
-- hypopg 假设索引：脚本的验证会话内 `enable_hypo_index=on`，随后使用 `hypopg_create_index('CREATE INDEX ...')` → 虚拟索引，只 `EXPLAIN` 估算、不真正建（毫秒级、零 WAL）。脚本的 `## Verified Index Candidates` 即基于此。
+- 代价推演（基线校准 + 假设路径估算）：根据本实例实际代价常数与统计信息复算基线计划，校准通过后估算候选索引扫描代价；落地前须由 DBA 在测试环境建索引实测验证。
 - 索引类型：B-tree（默认）、GIN（数组/全文/JSONB）、GiST、Hash；列存表用 PSORT/min-max，不用 B-tree 点查。
 
 ---
@@ -188,7 +187,7 @@ Streaming(type: BROADCAST dop: 2/1)
 | 并行算子 | Gather / Gather Merge | **Streaming**（LOCAL GATHER / REDISTRIBUTE / BROADCAST），`query_dop` |
 | 存储引擎 | heap（append） | **Astore + Ustore**（Ustore 原地更新、少膨胀） |
 | 列存 | 无（需扩展） | **原生行存/列存**，向量化 `Vector*` / `CStore Scan` |
-| 索引顾问 | 无内置 | **`gs_index_advise`** + hypopg（`enable_hypo_index`） |
+| 索引顾问 | 无内置 | **`gs_index_advise`**（需在测试环境实测验证） |
 | 性能视图 | pg_stat_* | **dbe_perf.\***（statement / statement_history），`track_stmt_stat_level` 控嵌套语句采集 |
 | 兼容模式 | 单一 | PG 兼容 + **A 兼容（Oracle）**：package、`CURSOR c IS`、`FORALL`、`BULK COLLECT` |
 | 分布式 | 单机 | 可分布式（DN/CN），**分布列**决定 join 是否下推为本地 |

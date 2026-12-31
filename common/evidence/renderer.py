@@ -31,7 +31,7 @@ from ..triage import potential as tpotential
 from ..triage.waiter_digest import STDOUT_BUDGET_BYTES
 from ..kb import catalog as kbcatalog
 from ..kb import citestyle
-from . import action_writing, asked, audit_text, bool_columns, asked_readings, brief_prose, change_refresh, defect_claim, defect_writing, degraded, dim_names, excluded_named, idle_timeouts, inspect_writing, kb_policy, key_readings, param_rollback, playbook, public_gaps, readings, relayed_facts, wl_proposals
+from . import action_writing, asked, audit_text, bool_columns, asked_readings, brief_prose, change_refresh, defect_claim, defect_writing, degraded, dim_names, excluded_named, idle_timeouts, inspect_writing, kb_policy, key_readings, param_rollback, playbook, public_gaps, readings, relayed_facts, report_sections, wl_proposals
 from . import persistent_state, precedent_note
 from . import writing_receipt as writing_receipt_mod
 from . import action_defaults, action_policy, closing_facts, cumulative_scope, db_clock_text, gap_audit, login_context, missing_text, reading_scope
@@ -815,8 +815,11 @@ def _render_confirmed_brief(
     # 与根因同一对象或同一现象、讲清机制的读数(v1.7.3 rc5):估算与实际的偏差、通用计划倾斜、作业 / 自治事务等,写进正文
     keys, key_ids = key_readings.key_lines(ledger, judgment, cited | named_ids)
     named_ids = named_ids | key_ids
+    # 已核实实测明细表(仅诊断档):逐次执行表、关键算子表、Top N SQL 排行表,释放其 ID(含算子上的表对象)不进正文禁提
+    table_lines, table_ids = report_sections.build_sections(ledger, judgment, cited | named_ids)
+    named_ids = named_ids | table_ids
     lines.extend(attribution + asked.change_notes(ledger, roots) + param_rollback.rollback_lines(judgment, ledger) + symptoms + grain + outside
-                 + timeouts + named + keys + asked.sub_question_lines(ledger.query_text, potential))
+                 + timeouts + named + keys + table_lines + asked.sub_question_lines(ledger.query_text, potential))
     lines[readings_at:readings_at] = _readings_section(ledger, readings_cited, judgment, listed_ids=cited | named_ids)
     # 被判断点了名、或同一对象同一时刻已在所引读数里的时间线事件,不进禁提(v1.7.3 rc8)
     quoted = [it for it in ledger.items if it.id in cited | named_ids]
@@ -832,6 +835,8 @@ def _render_confirmed_brief(
                     else _confirmed_instructions(judgment, _confirmed_by_breakdown(ledger, judgment), ledger.query_text))
     if not potential:      # 按持久状态确认的结论用确认语气,形成时刻另写待核(v1.7.7 B;没有持久状态时为空)
         instructions = [*instructions[:1], *persistent_state.writing_rules(ledger, judgment), *instructions[1:]]
+    if table_lines:
+        instructions.append(report_sections.TABLE_RULE)
     return lines, _excluded_brief(ledger, judgment, cited | named_ids, other), _with_row_rule(instructions, ledger)
 
 
@@ -1010,6 +1015,9 @@ def _render_inconclusive_brief(ledger: EvidenceLedger, judgment: StructuredJudgm
     for limit in closing_facts.session_limits(ledger):
         if limit.id not in shown:
             lines.append(f"- [{limit.id}] {limit.text}")
+    table_lines, _table_ids = report_sections.build_sections(ledger, judgment, set(shown))
+    if table_lines:
+        lines.extend(table_lines)
     instructions = [
         "### 写作要求",
         "- 用 **结论** 和 **下一步** 轻量小标题自然说清「现在还不能确定根因」，仅采用已核对的事实和已提交的取证方向；严禁猜列「可能是 A、可能是 B」候选原因，严禁输出 P0/P1 处置。",
@@ -1017,6 +1025,8 @@ def _render_inconclusive_brief(ledger: EvidenceLedger, judgment: StructuredJudgm
           if ledger.wl_proposals else []),
         ALL_ASKED_RULE,
     ]
+    if table_lines:
+        instructions.append(report_sections.TABLE_RULE)
     seeds = tpotential.anomalies(ledger.items)
     if seeds:
         instructions.append(
