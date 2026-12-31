@@ -129,6 +129,7 @@ cat $SK/common/VERSION                                 # v1.7.9 显示 agent-v1.
 | [docs/reports/answer-template-comparison-20261026.html](https://sqlrush.github.io/gh_gs_k8s_agent/reports/answer-template-comparison-20261026.html) | 双方 | 回答模板化前后对比：同一组 11 道题在测试环境改造前后各问一次，格式检查、耗时、生成量与原文并排（在线查看） |
 | [docs/reports/qa-flow-v1.4.10-20261109.html](https://sqlrush.github.io/gh_gs_k8s_agent/reports/qa-flow-v1.4.10-20261109.html) | 双方 / 项目经理 | **一次提问的全流程：步骤、耗时与 token**（agent-v1.4.10 测试环境实测，9 道代表性题目各问 2 次）：从提问进入到回答结束的 14 个步骤、每步每题平均耗时与 token、时间与 token 的构成、一道题逐轮拆解、工具与中间件调用（在线查看） |
 | [docs/reports/agent-v1.8.0-evaluation-20261231.html](https://sqlrush.github.io/gh_gs_k8s_agent/reports/agent-v1.8.0-evaluation-20261231.html) | 双方 / 项目经理 | **agent-v1.8.0 评分报告**：58 道题、176 次作答，由 Astra 6.3、Neon、Opus 5.6 各自独立评分；含总分、各题型与六个评分项的得分、主要丢分原因、与 1.7.8 的对比、每题得分和改进建议（在线查看） |
+| [docs/reports/agent-v1.8.0-vs-v1.7.9-20261231.html](https://sqlrush.github.io/gh_gs_k8s_agent/reports/agent-v1.8.0-vs-v1.7.9-20261231.html) | 双方 / 项目经理 | **agent-v1.8.0 与 1.7.9 对比报告**：同一批 58 道题、每版 176 次作答，三家评委独立评分；含总分变化与可靠程度、各题型与六个评分项的变化、涨跌原因、每题对比和改进建议（在线查看） |
 | [docs/solutions/kunpeng-pool/index.html](https://sqlrush.github.io/gh_gs_k8s_agent/solutions/kunpeng-pool/) | 项目经理 / 售前 | **基于鲲鹏服务器的池化方案**（技术分析稿）：一次提问从浏览器到硬件的全链路与各段时间占比、模型推理 84.7% 的拆解与鲲鹏加速、全链路中鲲鹏参与的步骤与优势（数值待填）（在线查看） |
 
 ## v1.5.0 起：Fuyao 沙箱运行模式（预览）
