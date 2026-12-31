@@ -5,9 +5,8 @@ Port of internal/probe/proc.go + internal/cli/proc.go. Two subcommands:
 
   collect <schema.proc>       advisory evidence: source + structural findings
                               + embedded statements + runtime note + GUC
-  tune-cursor <schema.proc>   per read-only cursor: substituted SELECT evidence
-                              + hypopg index verification; ineligible cursors
-                              are listed under Skipped Cursors
+  tune-cursor <schema.proc>   per read-only cursor: substituted SELECT evidence;
+                              ineligible cursors are listed under Skipped Cursors
 
 The procedure is never executed; the session is read-only.
 
@@ -15,10 +14,7 @@ The procedure is never executed; the session is read-only.
 
   collect       全部是固定查询（过程定义 + 关键 GUC），走 access.for_conn()
                 的统一入口，中间件与直连两条路径都跑得通
-  tune-cursor   还需要一条**原始会话**：EXPLAIN 变量替换后的游标 SELECT
-                （每个游标都不同，注册不进白名单）与 hypopg 虚拟索引验证
-                （建索引与 EXPLAIN 必须同会话）。会话由 access.session_for()
-                索取，拿不到就 exit 2 —— 不降级成没有计划的证据包
+  tune-cursor   固定查询走 runner，EXPLAIN 在直连有会话时走会话、否则走已注册只读模板
 
 注：--timeout 只作用在 tune-cursor 的那条会话上；collect 走 runner，
 超时由统一入口自己管（DirectRunner 默认 60s）。
@@ -67,7 +63,6 @@ import procanalyze as pa  # noqa: E402
 import render  # noqa: E402
 import sysprocs  # noqa: E402
 from evidence import Evidence, collect, collect_gucs, evidence_report  # noqa: E402
-from hypoindex import MIN_SPEEDUP, verify_indexes  # noqa: E402
 
 for parent in _HERE.parents:
     if (parent / "common" / "sql.py").exists():
@@ -90,17 +85,10 @@ LOCATE_SCRIPTS = ("proctune.locate_context", "proctune.locate_schema", "proctune
 _EVIDENCE_ERRORS = (access.QueryError, common.DBError, ValueError)
 
 _SESSION_REQUIRED = (
-    "proctune tune-cursor 的两项核心能力都要求一条原始数据库会话：\n"
-    "  · EXPLAIN 变量替换后的游标 SELECT —— 白名单按逻辑脚本名放行预注册的 SQL，"
-    "而每个游标的 SELECT 都不同，无法预注册；\n"
-    "  · hypopg 虚拟索引验证 —— 建虚拟索引与 EXPLAIN 必须落在同一会话，"
-    "跨调用会**不报错地**得出「加索引没用」的错误结论。\n"
-    "**该能力在白名单模型下不可用。**\n"
-    "已迁到白名单的部分（过程定义、表/索引/列统计/GUC）本身能走中间件，"
-    "但缺了执行计划与索引验证的证据包不足以支撑调优结论，所以整条子命令在此停止，"
-    "不做半份输出。\n"
-    "可选做法：为这类诊断保留一条直连通道（driver: psycopg2），"
-    "或在现场环境不提供本能力；只做结构诊断可改用 "
+    "直连原始会话在白名单模型下不可用：\n"
+    "  · 白名单按逻辑脚本名放行预注册的 SQL，每次调用独立连接。\n"
+    "可选做法：为需要原始会话的诊断保留一条直连通道（driver: psycopg2），"
+    "或使用已注册的只读模板；只做结构诊断可改用 "
     "`proctune.py collect`（走中间件）或 gaussdb-procinfo。"
 )
 
@@ -134,8 +122,6 @@ class CursorEvidence:
     orig_sql: str
     var_subs: list
     evidence: Evidence
-    verified_indexes: list = field(default_factory=list)
-    index_verify_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,43 +166,9 @@ def proc_collect(runner, qualified: str) -> ProcEvidence:
     )
 
 
-_NO_HYPOPG_BODY = (
-    "**索引建议未经验证。** 本次连接不提供跨语句的持久会话，而 hypopg 虚拟索引"
-    "必须与随后的 EXPLAIN 落在同一条连接里 —— 跨调用会不报错地得出"
-    "「加这个索引没用」的错误结论。\n"
-    "下面的索引建议来自表/列统计与执行计划的推断，**加索引前请人工验证**。"
-)
-
-# 收尾那句按访问路径分叉，理由同 sqltune：白名单部署里没有可切换的直连
-# 通道，劝本行「改用 driver: psycopg2」不是建议，是把人往绕过白名单的方向引。
-_HYPOPG_HINT_DIRECT = "需要验证背书请改用 driver: psycopg2 的连接重跑。"
-# 白名单这边讲清真实原因与开放条件(2026-11-30 口径,common/limits.py),不再说「没有可切换的选项」
-_HYPOPG_HINT_WHITELIST = (
-    "本次走的是白名单访问路径(只执行预注册脚本、每次调用独立连接)。在中间件团队开放之前,"
-    "索引建议的收益以统计与计划的推断、人工验证为准;做不到的原因与开放条件见文末「限制说明」。"
-)
-
-# 兼容旧名：降级标注不能丢，tests/test_degrade_contract_units.py 钉着它。
-_NO_HYPOPG_NOTE = _NO_HYPOPG_BODY + _HYPOPG_HINT_DIRECT
-
-
-def no_hypopg_note(runner) -> str:
-    """按访问路径给出降级标注。runner 就是「这条路是什么」的载体。"""
-    if getattr(runner, "whitelist_only", False):
-        return _NO_HYPOPG_BODY + _HYPOPG_HINT_WHITELIST
-    return _NO_HYPOPG_BODY + _HYPOPG_HINT_DIRECT
-
-
 def tune_cursors(runner, db, qualified: str,
                  only: list[str], binds: dict) -> CursorTuneResult:
-    """runner 取固定查询；db 是原始会话，EXPLAIN 与 hypopg 两段都要用它。
-
-    hypopg 是「建虚拟索引 → 在**同一会话**里 EXPLAIN」，两步必须落在一条
-    连接上。统一入口的两条路径都不提供跨调用的持久会话（中间件每次调用
-    独立连接，DirectRunner 每次 run() 也开关连接），所以会话由 main()
-    显式向 access.session_for() 索取，拿不到就整条命令停下 —— 不降级、
-    不产出没有计划的证据包。
-    """
+    """runner 取固定查询；有原始会话时由 db 做 EXPLAIN，否则经已注册只读模板取计划。"""
     proc = fetch_proc_def(runner, qualified)
     only_set = {c.lower() for c in only}
     cursors: list[CursorEvidence] = []
@@ -249,25 +201,11 @@ def tune_cursors(runner, db, qualified: str,
             skipped.append(cur)
             continue
 
-        verified, note = [], ""
-        if db is None:
-            # 没有原始会话 —— hypopg 虚拟索引必须与随后的 EXPLAIN 同处一条连接，
-            # 跨调用会**不报错地**得出「加这个索引没用」的错误结论。
-            note = no_hypopg_note(runner)
-        else:
-            try:
-                verified = verify_indexes(db, sub.sql, MIN_SPEEDUP)
-            except Exception as exc:
-                note = ("索引验证不可用（hypopg/gs_index_advise 未启用或不支持）："
-                        + str(exc))
-
         cursors.append(CursorEvidence(
             name=cur.name, kind=cur.kind, orig_sql=cur.select_sql,
-            var_subs=sub.subs, evidence=ev,
-            verified_indexes=verified, index_verify_note=note))
+            var_subs=sub.subs, evidence=ev))
 
-    lims = ("index_measure",) if db is None and getattr(runner, "whitelist_only", False) and cursors else ()
-    return CursorTuneResult(proc=proc, cursors=cursors, skipped=skipped, limits=lims)
+    return CursorTuneResult(proc=proc, cursors=cursors, skipped=skipped, limits=())
 
 
 # --- 本行知识库检索项 ----------------------------------------------------------
@@ -395,23 +333,6 @@ def proc_collect_report(pe: ProcEvidence, session: str = "", steps_inline: bool 
     return out
 
 
-def _verified_index_block(indexes: list, note: str) -> str:
-    out = "## Verified Index Candidates\n\n"
-    if note:
-        return out + note + "\n"
-    if not indexes:
-        return out + ("No index candidate passed verification (gs_index_advise found none, "
-                      "or none reduced cost ≥1.3×).\n")
-    rows = []
-    for i, c in enumerate(indexes):
-        rows.append([str(i + 1), c.ddl, f"{c.orig_cost:.2f}", f"{c.hypo_cost:.2f}",
-                     f"{c.speedup:.2f}×", "✓" if c.used else "—"])
-    out += render.table(["#", "Index DDL", "Orig Cost", "Hypo Cost", "Speedup", "Used"], rows)
-    out += ("\n> These indexes were verified with hypothetical (virtual) indexes — "
-            "costs are real EXPLAIN comparisons, no index was actually built.\n")
-    return out
-
-
 def cursor_tune_report(tr: CursorTuneResult) -> str:
     p = tr.proc
     out = f"# Cursor Tune  (proc: `{procname.qualified(p.schema, getattr(p, 'package', ''), p.name)}`, lang: {p.lang})\n"
@@ -427,7 +348,6 @@ def cursor_tune_report(tr: CursorTuneResult) -> str:
             rows = [[s.var, s.type, s.value, s.source] for s in ce.var_subs]
             out += render.table(["Var", "Type", "Value", "Source"], rows)
         out += "\n" + evidence_report(ce.evidence)
-        out += "\n" + _verified_index_block(ce.verified_indexes, ce.index_verify_note)
 
     out += "\n## Skipped Cursors\n\n"
     if not tr.skipped:
@@ -483,8 +403,6 @@ def _tune_json(tr: CursorTuneResult) -> str:
             "name": ce.name, "kind": ce.kind, "orig_sql": ce.orig_sql,
             "var_subs": [v.__dict__ for v in ce.var_subs],
             "evidence": _evidence_dict(ce.evidence),
-            "verified_indexes": [c.__dict__ for c in ce.verified_indexes],
-            "index_verify_note": ce.index_verify_note,
         } for ce in tr.cursors],
         "skipped": [s.__dict__ for s in tr.skipped],
         "limits": limits.section(getattr(tr, "limits", ())),
@@ -607,8 +525,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     except ValueError as exc:
         ap.error(str(exc))
 
-    # collect 全部走已注册脚本，中间件上跑得通；tune-cursor 还要一条原始会话
-    # （EXPLAIN 任意游标 SELECT + hypopg），在此显式索取，拿不到就当场停。
+    # collect 全部走已注册脚本，中间件上跑得通；tune-cursor 有持久会话时直连 EXPLAIN，无会话时走已注册只读模板。
     needs_session = args.cmd == "tune-cursor"
     db = None
     try:
@@ -619,8 +536,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             try:
                 db = access.session_for(args.conn)
             except access.SessionUnavailable:
-                # 没有会话不等于什么都做不了：证据与执行计划照采，
-                # 只是索引建议拿不到 hypopg 背书。降级写进报告，不隐瞒。
+                # 无持久会话时，证据与执行计划照常通过已注册只读模板采集。
                 db = None
     except (common.ConfigError, common.CredentialError,
             common.DBError, access.AccessError) as exc:

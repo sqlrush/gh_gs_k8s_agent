@@ -548,8 +548,7 @@ def _describe(conn: Connection, note: str, path, role: str = "", handle: str = "
         out += ("\n后续 13 个 skill **不带 `-c` 就会用这条连接**；要临时换一个，"
                 "仍可显式传 `-c <连接名>`。\n")
     if conn.driver == "grmp":
-        out += ("\n> 中间件模式下 hypopg 虚拟索引验证不可用（白名单模型没有"
-                "跨语句持久会话）。sqltune 会改用代价推演给证据。\n")
+        out += ("\n> 中间件模式下通过白名单预注册脚本取数，sqltune 会用执行计划与代价推演给证据。\n")
     if profile is not None:
         out += env_profile.format_login_summary(profile, from_cache=profile_cached, database=fetched_database(conn),
                                                 **alias_context(conn))

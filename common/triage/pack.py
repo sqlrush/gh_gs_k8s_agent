@@ -223,7 +223,7 @@ def _window_cpu_text(item: tsql.SqlDeltaItem) -> str:
 def _add_sql_and_change_evidence(add, tm: tmodel.TimeModelSummary, sqls: Sequence[tsql.SqlDeltaItem],
                                  chg: Optional[tchanges.ChangesReport], window: bool = False) -> None:
     biz_sqls = [s for s in sqls if not s.is_maintenance]
-    for top in biz_sqls[:3]:
+    for top in biz_sqls[:5]:
         if top.driver == "baseline_unobserved":
             add("triage.sql_window_current", "sql",
                 "语句 %s 在故障窗执行 %d 次，累计 %.1f ms，平均 %.1f ms。可见基线缺少该对象的完整样本，无法比较。" %

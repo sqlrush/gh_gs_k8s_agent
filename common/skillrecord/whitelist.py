@@ -33,11 +33,34 @@ OVERVIEW = "取数概况"
 ROW_METRIC = "行"               # 一行没有数值列时整行记一条,指标名是它(degraded 收口时按「列 为 值」读)
 DEFAULT_ROWS = 5
 MAX_METRICS = 6                  # 每行最多记几列数值(单次记录上限 40 条)
+STMT_HISTORY_MAX_METRICS = 8     # statement_history 宽表放宽到 8 列,保住耗时与块读写核心指标
+WIDE_ROW_MAX = 360               # statement_history / gs_asp 宽诊断表整行截断放宽,保住微秒时刻与核心列
 ORIGIN_LABELS = {"site": "本行白名单条目", "ours": "我方登记条目", "adhoc": "宽口径条目"}
 _NUM = re.compile(r"^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$")
-_ID_COLUMN = re.compile(r"(?:^|_)(?:pid|sessionid|lwtid|tid|sql_?id|query_?id|unique_sql_id|oid|relid|datid|"
-                        r"usesysid|xid|slot_name|datname|relname|indexrelname|schemaname|usename|rolname|name)$", re.I)
+_ID_COLUMN = re.compile(
+    r"(?:^|_)(?:pid|p?session_?id|transaction_id|thread_id|sampleid|databaseid|lwtid|tid|"
+    r"sql_?id|query_?id|unique_sql_id|oid|relid|datid|usesysid|xid|slot_name|datname|"
+    r"relname|indexrelname|schemaname|usename|rolname|name)$",
+    re.I,
+)
 _TS_VALUE = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
+_STMT_HISTORY_REQUIRED = frozenset({"db_time", "cpu_time", "lock_wait_time"})
+_STMT_HISTORY_METRICS = (
+    "db_time", "cpu_time", "data_io_time", "lock_wait_time", "lwlock_wait_time",
+    "n_blocks_fetched", "n_blocks_hit", "n_returned_rows", "execution_time",
+    "parse_time", "plan_time",
+)
+_STMT_HISTORY_FRONT = (
+    "db_name", "unique_query_id", "session_id", "start_time", "finish_time",
+    "is_slow_sql", "origin_node",
+)
+_GS_ASP_REQUIRED = frozenset({"sample_time", "sessionid", "event", "block_sessionid"})
+_GS_ASP_FRONT = (
+    "sessionid", "unique_query_id", "event", "block_sessionid", "lockmode",
+    "wait_status", "state", "sample_time", "query_start_time", "databaseid",
+    "application_name",
+)
+_GS_ASP_META_NUMS = frozenset({"tlevel", "smpid", "userid", "user_id", "cn_id", "client_port"})
 
 
 def _payload(payload: Any) -> Mapping[str, Any]:
@@ -242,7 +265,37 @@ def _row_schemas(row: Mapping[str, Any], keys: Sequence[str]) -> Dict[str, str]:
     return out
 
 
-def _row_text(cols: Sequence[str], row: Mapping[str, Any], first: Sequence[str] = ()) -> str:
+def _wide_kind(cols: Sequence[str]) -> str:
+    cols_lower = {c.lower() for c in cols}
+    if _STMT_HISTORY_REQUIRED <= cols_lower:
+        return "statement_history"
+    if _GS_ASP_REQUIRED <= cols_lower:
+        return "gs_asp"
+    return ""
+
+
+def _prioritize(names: Sequence[str], preferred: Sequence[str]) -> List[str]:
+    rank = {name.lower(): idx for idx, name in enumerate(preferred)}
+    return [c for _, c in sorted(enumerate(names), key=lambda pair: (rank.get(pair[1].lower(), len(preferred)), pair[0]))]
+
+
+def _front_columns(cols: Sequence[str], preferred: Sequence[str]) -> List[str]:
+    wanted = {name.lower() for name in preferred}
+    return [c for c in _prioritize(cols, preferred) if c.lower() in wanted]
+
+
+def _wide_sql_objects(cols: Sequence[str], row: Mapping[str, Any]) -> List[str]:
+    out: List[str] = []
+    for col in cols:
+        if col.lower() in ("unique_query_id", "unique_sql_id") and not is_blank(row.get(col)):
+            val = str(row[col]).strip()
+            if val and val != "0" and val not in out:
+                out.append(val)
+    return out
+
+
+def _row_text(cols: Sequence[str], row: Mapping[str, Any], first: Sequence[str] = (), *,
+              row_max: int = ROW_MAX) -> str:
     """整行:对象列、数值列在前,其余在后;每格截短(SQL 文本类的格放宽),整行再截短。
     布尔格就地带译文(v1.7.3 rc9):「列=f（否）」「列=t（是）」,原值保留(boolflag)。"""
     order = list(dict.fromkeys([*first, *cols]))
@@ -250,7 +303,7 @@ def _row_text(cols: Sequence[str], row: Mapping[str, Any], first: Sequence[str] 
     if any(c.lower() in ("index_usable", "indisusable", "indisvalid") for c in order):
         order.sort(key=lambda c: c.lower() in ("index_def", "indexdef", "definition"))
     return truncate("，".join("%s=%s" % (c, _flag_or_cell(c, row.get(c))) for c in order
-                             if not is_blank(row.get(c)) and not _hidden(c, row.get(c))), ROW_MAX)
+                             if not is_blank(row.get(c)) and not _hidden(c, row.get(c))), row_max)
 
 
 def _flag_or_cell(col: str, value: Any) -> str:
@@ -336,11 +389,29 @@ def _row_items(cols, row, label: str, category: str, scope: Scope, targets: Sequ
                named: Sequence[str] = ()) -> List[Dict[str, Any]]:
     """named:调用参数里点名的业务对象(_param_objects),也挂到每一行的对象上(v1.7.3 rc7:根因写的是参数里的父表、
     行里只有子表列时,证据门在所引读数里认得出它)。"""
+    wide = _wide_kind(cols)
     keys, nums = _split(cols, row)
-    objects = list(dict.fromkeys([_object(row, keys), *_qualified(row, keys), *_bare_name(row, keys),
+    front_cols: List[str] = []
+    max_metrics = MAX_METRICS
+    row_max = ROW_MAX
+    extra_objs: List[str] = []
+    if wide == "statement_history":
+        keys = _prioritize(keys, _STMT_HISTORY_FRONT)
+        nums = _prioritize(nums, _STMT_HISTORY_METRICS)
+        front_cols = _front_columns(cols, _STMT_HISTORY_FRONT)
+        max_metrics = STMT_HISTORY_MAX_METRICS
+        row_max = WIDE_ROW_MAX
+        extra_objs = _wide_sql_objects(cols, row)
+    elif wide == "gs_asp":
+        keys = _prioritize(keys, _GS_ASP_FRONT)
+        nums = [c for c in nums if c.lower() not in _GS_ASP_META_NUMS]
+        front_cols = _front_columns(cols, _GS_ASP_FRONT)
+        row_max = WIDE_ROW_MAX
+        extra_objs = _wide_sql_objects(cols, row)
+    objects = list(dict.fromkeys([_object(row, keys), *extra_objs, *_qualified(row, keys), *_bare_name(row, keys),
                                   *_index_def_objects(row, keys), *named])) if keys or not targets else list(targets)
     if not nums:
-        text = _row_text(cols, row, keys)
+        text = _row_text(cols, row, (*front_cols, *keys) if front_cols else keys, row_max=row_max)
         lead = "" if keys or not targets else "%s：" % "、".join(targets)
         summary = "%s，%s：%s%s" % (scope.label, label, lead, text)
         return [item(SOURCE, category, ROW_METRIC, text, objects, scope, summary)]
@@ -348,9 +419,10 @@ def _row_items(cols, row, label: str, category: str, scope: Scope, targets: Sequ
     if not head and not sql and targets:
         head = ["、".join(targets)]
     shown = {k for k in keys[:3] if _sql_text(k, row[k])}        # 已在读数后面写出的语句,整行里不再重复
-    rest = _row_text([c for c in cols if c not in shown], row, nums)
+    first_cols = (*front_cols, *nums[:max_metrics]) if front_cols else nums
+    rest = _row_text([c for c in cols if c not in shown], row, first_cols, row_max=row_max)
     out = []
-    for col in nums[:MAX_METRICS]:
+    for col in nums[:max_metrics]:
         value = _typed(row[col])
         summary = "%s，%s：%s（整行：%s）" % (scope.label, label, _reading(head, sql, col, row[col]), rest)
         group = row_context.aggregate_line(row, col, value)

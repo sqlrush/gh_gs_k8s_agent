@@ -18,7 +18,7 @@ from .credential import load_secret, secret_for
 #
 # 原先失败时会自动改用另一个驱动。那让同一份配置在不同机器上跑出不同后端，
 # 而两者能力不同 —— gsql 每条语句起独立子进程（provides_session=False），
-# psycopg2 是单条持久连接（True）。于是 hypopg 虚拟索引验证这类依赖会话的功能，
+# psycopg2 是单条持久连接（True）。于是依赖持久会话的功能，
 # 在「配了 gsql、实际兜底到 psycopg2」的机器上能跑，在真用 gsql 的现场环境
 # 跑不了，而且不报错。
 #
@@ -105,7 +105,7 @@ class Database:
 
     @property
     def provides_session(self) -> bool:
-        """底层后端是否提供跨语句持久会话(hypopg 索引验证依赖它)。"""
+        """底层后端是否提供跨语句持久会话。"""
         return self._backend.provides_session
 
     def __enter__(self) -> "Database":

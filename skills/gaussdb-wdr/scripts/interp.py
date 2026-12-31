@@ -19,7 +19,7 @@ from model import Evidence, Severity
 
 @dataclass(frozen=True)
 class Validation:
-    method: str = ""   # hypopg | cost-rewrite | none
+    method: str = ""   # cost-rewrite | none
     status: str = ""   # verified | failed | n/a
     evidence: str = ""
 

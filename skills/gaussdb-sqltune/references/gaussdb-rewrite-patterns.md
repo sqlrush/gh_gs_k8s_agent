@@ -81,7 +81,7 @@
 - **场景**：`ORDER BY c LIMIT n` 上方出现独立 Sort 节点。
 - **改写**：建/利用与 `ORDER BY` 同序的索引，使计划走有序索引直接取前 n 行（Top-N 免排序）。
 - **为何快**：消除 Sort、且 LIMIT 早停。
-- **等价性**：等价（同序）；属索引候选，走 `## Verified Index Candidates` 验证。
+- **等价性**：等价（同序）；属索引候选，结合代价推演评估并由 DBA 在测试环境实测验证。
 
 ## 12. `[GaussDB]` 分区裁剪触发
 
@@ -107,8 +107,7 @@
 
 ## 配合验证
 
-- 索引类改写（3、11、12）→ 用 `verify.py --auto-index --pair-stdin <<'JSON'`，把解锁的索引写进 JSON 的 `"indexes"` 一起验。
-- 纯改写（1、2、4–10、14）→ `verify.py --pair-stdin <<'JSON'`，JSON 里给 `"original"`（替换后）与 `"rewrite"`（改写），看 ACCEPTED + 等价。
-- SQL 与索引 DDL 一律写在加引号的 heredoc 里，不写成命令行参数（`>`、`>=`、`<>` 会被命令白名单拦下），写法见 SKILL.md 的改写验证一步。
+- 改写验证（1–10、14 及解锁索引的改写）→ `verify.py --pair-stdin <<'JSON'`，JSON 里给 `"original"`（替换后）与 `"rewrite"`（改写），看 ACCEPTED / COST-PASS；索引本身需由 DBA 在测试环境实测验证。
+- SQL 一律写在加引号的 heredoc 里，不写成命令行参数（`>`、`>=`、`<>` 会被命令白名单拦下），写法见 SKILL.md 的改写验证一步。
 - 结构/DDL 类（13 分布列、12 的分区设计）→ 不自动改，归「建议（未验证）」。
 - 标 ⚠️ 的 NULL/重复/版本语义，必须由 verify 的等价门确认，不得在报告里直接断言等价。

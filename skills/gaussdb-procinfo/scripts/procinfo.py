@@ -57,7 +57,7 @@ for parent in _HERE.parents:
 
 _RUNTIME_NOTE = ("运行时线索：此刻在执行这个过程的会话、过程里各条语句在语句统计里的累计耗时（取不到时写明原因）。"
                  "出问题那一次各条语句的耗时与执行计划，按下面的下一步查。"
-                 "要拿到经验证（cost + 等价 + hypopg 索引）的优化，对同一过程运行 gaussdb-proctune。")
+                 "要拿到经验证（cost + 等价）的优化，对同一过程运行 gaussdb-proctune。")
 
 
 @dataclass(frozen=True)

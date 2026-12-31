@@ -452,10 +452,10 @@ def collect_ranking_plans(runner, ev):
     top = next((d for d in ev.dims if d.dimension == "Top SQL"), None)
     if ev.window_error or not top or not top.rows:
         return {}
-    ranked = top.notes.get("ranking_sql_ids", [row[0] for row in top.rows[:2]])
+    ranked = top.notes.get("ranking_sql_ids", [row[0] for row in top.rows[:5]])
     if not ranked:
         return {}
-    wanted = list(dict.fromkeys([*ranked, *(f.sql_id for f in ev.findings if f.sql_id)]))[:6]
+    wanted = list(dict.fromkeys([*ranked, *(f.sql_id for f in ev.findings if f.sql_id)]))[:8]
     why = "所问窗口内未取得可与该语句匹配的历史计划"
     out = {sid: {"plan": "", "why": why} for sid in wanted}
     try:

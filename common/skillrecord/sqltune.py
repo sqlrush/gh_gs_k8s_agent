@@ -3,7 +3,6 @@
 调优结果(有 evidence 段)记这几样:
 - 执行计划:计划性质、根节点估算总代价 / 行数(ANALYZE 了再记实际),口径是「此刻现做的 EXPLAIN」;
 - 计划风险与根因规则的提示逐条(warn / info 记 2 / 1),对象先取提示里的表;
-- 索引验证(hypopg 虚拟索引):每个候选的原代价、加虚拟索引后代价、代价比(原/后)、计划是否用上,最多 VERIFY_LIMIT 个;
 - 统计前提(要先 ANALYZE 的表)、限制说明、运行态计划(会话 N);
 - 统计收集时刻(v1.7.3 rc8):这条语句用到的表最近一次自动 / 手工 ANALYZE 的时刻(pg_stat_user_tables 只留最近一次),
   落在计划变化的那一小时内、或在变化前后两份计划之间时,摘要写明是哪一次变化(小时粒度,先后取不到);变化前按同一计划指纹
@@ -26,10 +25,8 @@ from .base import (INSTANCE, RecordError, Scope, TableSpec, at_scope, is_blank, 
                    window_scope)
 
 SKILL = "gaussdb-sqltune"
-VERIFY_LIMIT = 3
 CHANGE_LIMIT = 3
 LIMIT_LINES = 3
-CATEGORY_VERIFY = "索引验证"
 CATEGORY_STATS = "统计前提"
 CATEGORY_LIMITS = "限制说明"
 CATEGORY_RUNTIME = "运行态计划"
@@ -39,14 +36,11 @@ CATEGORY_SHIFT = "持续变慢"
 CATEGORY_CHANGE = "计划变化"
 CATEGORY_ANALYZE = "统计收集时刻"
 ANALYZE_SCOPE = Scope("此刻（pg_stat_user_tables 只留最近一次收集的时刻）")
-VERIFY_SCOPE = Scope("此刻（hypopg 虚拟索引下的 EXPLAIN 估算，未建真索引）")
 # 累计值不对应此刻或所问时段:只作背景,条目 confirmed=False(与 slowsql / procinfo / topsql 累计榜同一处理)
 CUM_SCOPE = Scope("累计（自统计清零以来的累计值，不对应此刻 / 所问时段，只作背景；输出里没有取数时刻）")
 HOURLY_SCOPE = Scope("按小时（小时取不到完整时刻）")         # 按小时明细的兜底口径(小时格式不对时)
 CUM_FIELDS = (("calls", "执行次数"), ("avg_ms", "平均耗时(ms)"), ("max_ms", "最大耗时(ms)"),
               ("total_ms", "总耗时(ms)"), ("cpu_ms", "CPU 时间(ms)"), ("io_ms", "IO 时间(ms)"))
-VERIFY_FIELDS = (("orig_cost", "原计划代价"), ("hypo_cost", "加虚拟索引后代价"),
-                 ("speedup", "代价比(原/加索引后)"), ("used", "计划用上虚拟索引"))
 JUMP_FIELDS = (("avg_ms", "这一段平均耗时(ms)"), ("baseline_ms", "此前基线中位数(ms)"), ("ratio", "倍数"))
 SHIFT_FIELDS = JUMP_FIELDS[1:] + (("avg_ms", "这段加权平均耗时(ms)"), ("hours", "持续小时数"), ("ongoing", "仍在持续"))
 TREND_DIGITS = 1                     # 变慢的耗时(ms)与倍数取几位小数:与报告正文一致(sqltrendmd 写 %.1f ms、%.1f 倍)
@@ -89,18 +83,6 @@ def _fields(data: Mapping[str, Any], fields: Sequence[Tuple[str, str]], category
             scope: Scope, extra: str = "", qual: str = "") -> List[Dict[str, Any]]:
     return [ex.note(category, "%s（%s）" % (metric, qual) if qual else metric, data[key], objects, scope, SKILL, extra)
             for key, metric in fields if not is_blank(data.get(key))]
-
-
-def _verify_items(payload: Mapping[str, Any], objects: Sequence[str]) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    for c in [c for c in payload.get("verified_indexes") or [] if isinstance(c, Mapping)][:VERIFY_LIMIT]:
-        table = "%s.%s" % (c.get("schema"), c.get("table"))
-        extra = "（DDL：%s）" % truncate(c["ddl"]) if not is_blank(c.get("ddl")) else ""
-        out += _fields(c, VERIFY_FIELDS, CATEGORY_VERIFY, [table] + list(objects), VERIFY_SCOPE, extra,
-                       "索引列 %s" % c.get("columns"))
-    note = payload.get("index_verify_note")
-    return out + ([ex.note(CATEGORY_VERIFY, "说明", truncate(note, 120), objects, VERIFY_SCOPE, SKILL)]
-                  if not is_blank(note) else [])
 
 
 def _stats_items(text: Any, tables: Sequence[str], objects: Sequence[str], scope: Scope) -> List[Dict[str, Any]]:
@@ -266,7 +248,7 @@ def _tuned(payload: Mapping[str, Any], objects: Sequence[str]) -> List[Dict[str,
     return (ex.plan_block(plan, plankind.TEXT[kind], payload.get("source"), objects, scope, ex.CATEGORY_PLAN,
                           payload.get("original_sql"), SKILL)
             + ex.risk_items(ev.get("findings"), objects, scope, SKILL, tables) + udfcond.items(plan, objects, scope, SKILL)
-            + _verify_items(payload, objects) + _stats_items(payload.get("stats_prerequisite"), tables, objects, scope)
+            + _stats_items(payload.get("stats_prerequisite"), tables, objects, scope)
             + _limit_items(payload.get("limits"), objects, scope) + _runtime_items(payload, objects)
             + _trend_items(payload.get("trend"), objects, payload.get("original_sql"))
             + _analyze_items(ev, payload.get("trend"), objects) + _detail_items(ev, scope)
