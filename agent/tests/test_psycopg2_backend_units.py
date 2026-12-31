@@ -213,6 +213,6 @@ def test_statement_timeout_is_server_side_only(monkeypatch):
 
 
 def test_provides_session_stays_true(monkeypatch):
-    """hypopg 虚拟索引验证依赖跨语句持久会话——换驱动不能把这个能力弄丢。"""
+    """psycopg2 是持久连接后端，提供跨语句持久会话。"""
     assert pgb.Psycopg2Backend.provides_session is True
     assert pgb.Psycopg2Backend.name == "psycopg2"

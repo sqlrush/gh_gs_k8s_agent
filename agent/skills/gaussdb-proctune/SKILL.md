@@ -16,7 +16,7 @@ metadata:
 **每条建议标明收益依据（实测 / 估算 / 推断）：游标 SELECT 改写要有 `verify.py` 的 ACCEPTED（实测）或经中间件的 COST-PASS（估算）；只有推断的放进明确分开的「其他建议」小节，不把估算或推断说成实测。**
 这个 skill 的职责很明确：**把过程里真正值得改的点找出来，说明为什么改、改哪一段、证据是什么、哪些收益已经被脚本验证过。**
 
-本技能用 Python 脚本（`{baseDir}/scripts/`）取数与验证：`proctune.py collect` 出建议层证据，`proctune.py tune-cursor` 对每个合规游标出证据+索引硬验证，`verify.py` 验游标 SELECT 改写。连接元数据读取 `$GSDB_HOME/config.yaml`，凭据由脚本从 `{baseDir}/../common/credentials/` 自动解密。
+本技能用 Python 脚本（`{baseDir}/scripts/`）取数与验证：`proctune.py collect` 出建议层证据，`proctune.py tune-cursor` 对每个合规游标出证据与执行计划，`verify.py` 验游标 SELECT 改写。连接元数据读取 `$GSDB_HOME/config.yaml`，凭据由脚本从 `{baseDir}/../common/credentials/` 自动解密。
 
 命中以下请求时，必须使用本 skill 并实际执行脚本，不要只做概念解释：
 
@@ -111,7 +111,7 @@ metadata:
    没查到之前只写「谁在用、删了会退回多少待核实」，不凭推测写是哪个业务在用。
    有 `## 需要用户提供的信息` 时（动态执行的 SQL 由入参决定，如 `DBE_SQL` 动态 call 接口过程）：**直接向用户提问**，带上脚本列出的候选取值，
    拿到后对被调用的过程再 collect。耗时主要在被调用的过程里时，开头结论照实写「这个过程本身不用改，慢在被调用的 xxx」或「需要你补充信息」。
-   `tune-cursor` 对每个只读游标产 `## Cursor <name>`、`## Variable Substitution`、`## SQL`、`## Execution Plan`、`## Verified Index Candidates`，并把不合规游标列进 `## Skipped Cursors`。
+   `tune-cursor` 对每个只读游标产 `## Cursor <name>`、`## Variable Substitution`、`## SQL`、`## Execution Plan`，并把不合规游标列进 `## Skipped Cursors`。
    **不要向用户索要游标变量的值。** 需要精确选择性时用 `--bind <var=value>`（命名式，可重复）。
 
 2b. **系统自带的过程 —— 直接结束。** 若输出是「# Proc Tune — 系统自带过程,按策略跳过」（脚本**正常退出**，不是报错），说明目标过程在 GaussDB/openGauss 自带的 schema 下（`pg_catalog`、`dbe_perf`、`pkg_service`、`snapshot`、`dbe_*`、`sys` 等）。**到此为止**：把跳过的原因和过程名如实转达给用户，不要重跑、不要换 `tune-cursor` 再试、不要绕开脚本自己读源码分析，也不要给出任何索引/改写/参数建议。可以提示排查方向在调用频率与系统整体负载，但那不属于本技能的调优输出。用户想调优自己的过程时，请他给出**用户 schema 下**的过程名。
@@ -120,10 +120,7 @@ metadata:
 
 4. **加载方法论。** 阅读 `{baseDir}/references/proc-tuning-methodology.md`，对照证据各节按其检查清单分析。涉及 OpenGauss 内幕（嵌套语句统计、子事务成本、A 兼容游标语义）查 `{baseDir}/references/proc-internals.md`。**游标 SELECT 的优化等同单 SQL**，按需查 GaussDB 专项知识：CBO 与诊断 → `{baseDir}/references/gaussdb-cbo-and-diagnosis.md`；改写候选 → `{baseDir}/references/gaussdb-rewrite-patterns.md`；A 兼容 → `{baseDir}/references/gaussdb-a-compat-gotchas.md`；M 兼容 → `{baseDir}/references/gaussdb-m-compat-gotchas.md`；分区/分布 → `{baseDir}/references/gaussdb-partition-distribution.md`。
 
-5. **索引建议——只用已验证的那一节。** 每个游标的 `## Verified Index Candidates` 是 hypopg 假设索引硬验证过的。
-   - **只推荐出现在那张已验证表里的索引**，引用真实的 `Orig → Hypo cost (N×)`。
-   - 若显示 "No index candidate passed verification"，索引「思路」标明依据是「推断」（合成值下未确认收益，可试 `--bind`）。
-   - 走中间件时虚拟索引验证做不了：索引建议标「推断」，原因与开放条件在游标调优报告末尾「## 限制说明」，原样转告。
+5. **索引建议——基于执行计划与目录统计推断。** 对照每个游标的 `## Execution Plan`、`## Tables`、`## Indexes`、`## Column Statistics` 给出索引建议，统一标明依据是「推断」（如需更准确的代价推演，可对游标 SELECT 单独运行 `gaussdb-sqltune`），落地前由 DBA 在测试环境建索引实测验证。
 
 6. **游标 SELECT 改写——每条先验证再呈现。** 对每个想改的只读游标 SELECT，两条 SQL 放进 JSON，用加引号的 heredoc 从标准输入传（下面这段顶格写，heredoc 的收尾行必须顶格）：
 
@@ -135,22 +132,21 @@ JSON
 ```
 
    - **不要把 SQL 写在命令行参数里**（`--original '…'`）：SQL 里的 `>`、`>=`、`<>` 会被命令白名单拦下。heredoc 正文里原样写，**不要为了绕开拦截改写条件**；
-     SQL 里的双引号写成 `\"`，换行可以原样写。其他选项（`--schema`、`--auto-index`、`--no-equiv`）放在 `--pair-stdin` 前面，`<<'JSON'` 放在命令行最后；要一起验的索引写进 JSON 的 `"indexes": ["CREATE INDEX …"]`。
+     SQL 里的双引号写成 `\"`，换行可以原样写。其他选项（`--schema`、`--no-equiv`）放在 `--pair-stdin` 前面，`<<'JSON'` 放在命令行最后。
    - 两侧都用**替换后**的 SQL（不含变量/占位符）——verify 会拒绝带占位符的 SQL。
    - **只有 `verify.py` 判 ACCEPTED 时**（加速 ≥ 1.3× 且结果集等价）才把改写当成确定优化呈现，引用真实的 `cost X → Y (N×)` 与等价性结果。
    - **改写必须保持游标的输出列名与列序**（循环体用 `rec.col`）。列序/值变化会被 md5 等价校验挡下；**列改名 md5 抓不到——你要自己确保不改列名**。
    - REJECT 的移入「其他建议」并注明驳回原因。
    - **走中间件时 verify 只比估算代价**（两条 SQL 各 EXPLAIN 一次，不执行）：输出 `## Rewrite Cost Comparison`，判 COST-PASS / COST-REJECT。
      COST-PASS 的改写可以进「推荐方案」，依据标「估算」，并写明「结果是否与原 SQL 一致没有核对」及原因（它的「## 限制说明」，原样转告）；
-     COST-REJECT 进「其他建议」。要了索引组合（`--auto-index` 或 JSON 里的 `indexes`）时这一部分做不了，原因同样在「## 限制说明」里。
-     命令加 `--schema <过程所在 schema>`（放在 `--pair-stdin` 前面），游标 SELECT 里不带 schema 的表名按它补全。
+     COST-REJECT 进「其他建议」。命令加 `--schema <过程所在 schema>`（放在 `--pair-stdin` 前面），游标 SELECT 里不带 schema 的表名按它补全。
 
 7. **其他建议（明确分区）。** 以下**只给建议、不自动改写**：
    - `## Skipped Cursors`：FOR UPDATE / 被 `WHERE CURRENT OF` 消费的游标、动态游标、依赖过程内临时表的游标，以及参数化/包内/REF CURSOR。
    - `## Structural Findings`：循环里跑 SQL、逐行 DML、循环内 EXCEPTION、动态 SQL（EXECUTE）、循环内不变查询等。
    每条建议引用 `## Structural Findings` 或 `## Runtime Attribution` 里的具体数字，按 `{baseDir}/references/proc-tuning-methodology.md` 的改法给方向，并标明依据是「推断」，落地前需人工或测试实例确认。
 
-8. 围绕实测影响最大的热点，引用过程名、源码行和关联 SQL。说明为什么该段耗时、哪处改动能消除这些工作、如何验证。写清索引验证与等价性验证各证明了什么，报告里的限制仍须交代。
+8. 围绕实测影响最大的热点，引用过程名、源码行和关联 SQL。说明为什么该段耗时、哪处改动能消除这些工作、如何验证。写清改写代价对比与等价性验证各证明了什么，报告里的限制仍须交代。
 
 ## 规则
 
@@ -158,14 +154,14 @@ JSON
 - 自动改写**仅限只读游标 SELECT**，且必须有 `verify.py` ACCEPTED（实测）或 COST-PASS（估算）支撑。任何会写数据的逻辑（DML、循环结构、游标 FOR UPDATE）**只给建议，绝不当成确定优化呈现**。
 - 一次 `proctune.py collect` + 一次 `proctune.py tune-cursor` 产出整个证据包。绝不中途停下来索要变量值。
 - 不要编造统计信息：每个结论都要引用脚本输出里的某个数字。`## Runtime Attribution` 没取到或对不上过程里的语句时，**不要**用「假设每游标 N 行」之类估算冒充证据——照报告写的原因如实说明，并按第 2 步给的下一步用 slowsql / topsql 找出过程里的语句、用 sqltune 看它们的 `## Trend` 与 `## Plan Changes`；查到实测数据就以实测为准，查不到才降级为纯静态结构分析。
-- **先说人话，再补术语。** 先解释“这段为什么值得先改”，再补 `cursor`、`loop_sql`、`per_row_dml`、`Verified Index Candidates` 这些词。
+- **先说人话，再补术语。** 先解释“这段为什么值得先改”，再补 `cursor`、`loop_sql`、`per_row_dml` 这些词。
 - **证据链摘要不是复读源码或 plan。** 它要把“看到了什么、说明什么问题、建议怎么改、这条建议的收益是实测、估算还是推断”串成完整句。
 - **报告只呈现结论，不呈现推演。** 「等等 / 换个角度 / 让我重新想」这类自我纠正、中途假设、被推翻的判断一律不得出现在交付报告里。分析中若改了结论，回头同步改正对应的热点标记与严重度，使报告自洽——绝不把互相矛盾的两种说法同时留在报告里（例如某热点既标 🔴 最重又在根因里说「不是热点」）。
-- **「推荐方案」只放有实测或估算支撑的。** `verify.py` 判 ACCEPTED / COST-PASS 的改写、`## Verified Index Candidates` 里的索引才放这里；任何 REJECT / COST-REJECT / 验证超时、只有推断（含合成值下不达标）的改写一律归入「其他建议」，**严禁挂在「推荐方案」标题下**。
+- **「推荐方案」只放有实测或估算支撑的。** `verify.py` 判 ACCEPTED / COST-PASS 的改写才放这里；任何 REJECT / COST-REJECT / 验证超时、只有推断（含合成值下不达标）的改写与未经实测的索引建议一律归入「其他建议」，**严禁挂在「推荐方案」标题下**。
 - **推荐方案必须逐条说明收益依据。** 每一条都要明确回答：改了哪里、为什么改、引用了哪条证据、提升多少、这个提升是哪个脚本给出的、是实测还是估算。
-- **逐字誊抄，严禁自算倍数。** 「推荐方案」里的索引与 cost 倍数必须**原样誊抄** `proctune.py` 的 `## Verified Index Candidates` 表（DDL / Orig Cost / Hypo Cost / Speedup 照搬）；改写的倍数只能取自对应那一条 `verify.py` ACCEPTED / COST-PASS 输出的真实数字。**严禁自行重算、估算或改写倍数。**
-- **一个 cost 倍数只能归属于验证它的那一个对象。** 严禁把某索引（或多索引组合 verify）的战果安到另一条改写/另一个索引上；严禁把同一条验证结果当成两条独立推荐重复计数。组合（改写+索引）的倍数标注为「组合」，不拆给单独的改写或单独的索引。
-- **严禁编造未经 verify 的因果。** "必须和某改写一起落地""索引隐含消除 Sort/排序"这类断言，除非有对应 verify/EXPLAIN 证据否则不得写——一条 verify 只证明它自己那一条；尤其当某索引**单独**经 `## Verified Index Candidates` 即达标时，不得反过来声称"单加索引无效、必须配合改写"。
+- **逐字誊抄，严禁自算倍数。** 「推荐方案」里的 cost 倍数只能取自对应那一条 `verify.py` ACCEPTED / COST-PASS 输出的真实数字。**严禁自行重算、估算或改写倍数。**
+- **一个 cost 倍数只能归属于验证它的那一个对象。** 严禁把某条改写的战果安到另一条改写/索引上；严禁把同一条验证结果当成两条独立推荐重复计数。
+- **严禁编造未经 verify 的因果。** "必须和某改写一起落地""索引隐含消除 Sort/排序"这类断言，除非有对应 verify/EXPLAIN 证据否则不得写——一条 verify 只证明它自己那一条。
 - **索引去冗余。** 推荐多个索引时，前缀已被覆盖的不重复推荐（已荐 `(a,b)` 就不再单列 `(a)`），并说明各索引覆盖哪些游标。
 - **合成值 caveat。** 倍数基于 `## Variable Substitution` 的合成值时，在「推荐方案」里附一句：真实参数选择性不同、倍数会变，可 `--bind` 精确化。
 - 默认**不**执行存储过程，也**不**执行任何 DML。

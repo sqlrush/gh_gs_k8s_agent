@@ -4,7 +4,7 @@ A layer that is blind must say *why* it is blind, naming the GUC and its current
 value — as a fact, not as an action (2026-12-01 v1.5.5: "需设为 operator [需人工执行]"
 was turned into a "change the parameter" top recommendation). Rendering an empty
 operator table because `resource_track_level = query` would read as "no operator
-problems", which is a lie. Same discipline as the hypopg `provides_session` guard
+problems", which is a lie. Same discipline as the `provides_session` guard
 in sqltune.
 """
 from __future__ import annotations

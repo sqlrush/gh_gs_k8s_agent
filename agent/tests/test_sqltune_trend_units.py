@@ -218,7 +218,7 @@ def test_tune_report_puts_current_stats_first(monkeypatch):
     from types import SimpleNamespace
     ev = SimpleNamespace(search_path="", search_path_note="")
     tr = SimpleNamespace(sql_id="1", source="statement_history", schema="", substitution=None, evidence=ev,
-                         verified_indexes=[], index_verify_note="", derivation_report="",
+                         derivation_report="",
                          trend=T.TrendReport(stats=T.Stats(10, 5.0, 9.0, 1.0, 50.0, 40.0, 0.0)))
     monkeypatch.setattr(sqltune, "_substitution_section", lambda _s: "## Placeholder Substitution\n")
     monkeypatch.setattr(sqltune, "evidence_report", lambda _e: "## Execution Plan\n")

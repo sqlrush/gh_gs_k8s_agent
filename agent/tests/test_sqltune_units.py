@@ -401,7 +401,7 @@ def test_collect_qualifies_tables_with_the_schema_and_sends_one_statement():
 
 
 def test_collect_sets_search_path_on_a_raw_session_before_explain():
-    """直连有原始会话时不走模板:在同一会话上先 SET search_path,后面的 EXPLAIN 与 hypopg 都受益。"""
+    """直连有原始会话时不走模板:在同一会话上先 SET search_path,后面的 EXPLAIN 都受益。"""
     class _Db:
         def __init__(self):
             self.executed, self.queried = [], []
@@ -717,12 +717,13 @@ def test_a_call_of_a_package_table_function_is_routed_to_proctune_before_touchin
 
 def test_the_report_ends_with_the_limits_in_the_agreed_wording():
     import sqltune
-    out = sqltune.sqltune_report(_tr(limits=("index_measure",
-                                             ("stale_stats", {"tables": "gmag.np_due_bill", "detail": "从未 ANALYZE"}))))
+    out = sqltune.sqltune_report(_tr(limits=(
+        ("stale_stats", {"tables": "gmag.np_due_bill", "detail": "从未 ANALYZE"}),)))
     tail = out[out.index("## 限制说明"):]
-    assert "索引收益实测" in tail and "中间件团队" in tail and "对 gmag.np_due_bill 做一次 ANALYZE" in tail
+    assert "收益的量化估算" in tail and "对 gmag.np_due_bill 做一次 ANALYZE" in tail
     assert "未找到已验证方案" not in out
-    assert out.index("第一步由 DBA 在低峰对 gmag.np_due_bill 执行 ANALYZE") < out.index("## Verified Index Candidates")
+    assert "## Verified Index Candidates" not in out
+    assert out.index("第一步由 DBA 在低峰对 gmag.np_due_bill 执行 ANALYZE") < out.index("## 限制说明")
     assert "第一步由 DBA" not in sqltune.sqltune_report(_tr())
     assert "## 限制说明" not in sqltune.sqltune_report(_tr()), "没有做不到的就不出这一节"
 

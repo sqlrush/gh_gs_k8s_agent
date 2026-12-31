@@ -19,7 +19,7 @@ from common import proc_next_steps  # noqa: E402
 from common import proc_runtime as pr  # noqa: E402
 
 # proctune.py 的同级模块与 sqltune 的同名:临时换进来、用完换回,不污染别的测试文件
-_SIBLINGS = ("proctune", "evidence", "verify", "render", "cost", "hypoindex", "sqlfetch", "sysprocs")
+_SIBLINGS = ("proctune", "evidence", "verify", "render", "cost", "sqlfetch", "sysprocs")
 
 SCHEMA = "app_" + "s" * 40
 FUNC = "f_" + "n" * 50

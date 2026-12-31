@@ -124,7 +124,7 @@ def _tr():
                          indexes=[], columns=[], gucs=[], analyzed=False)
     return SimpleNamespace(sql_id="", source="", schema="", original_sql=ev.sql, evidence=ev,
                            substitution=SimpleNamespace(sql=ev.sql, placeholders=0, substitutions=[]),
-                           verified_indexes=[], index_verify_note="", derivation_report="")
+                           derivation_report="\n## 代价推演\n\n")
 
 
 def test_sqltune_kb_items_cover_sql_and_plan_findings(load):
@@ -134,13 +134,14 @@ def test_sqltune_kb_items_cover_sql_and_plan_findings(load):
     assert items[1].code == "PLAN_SEQ_SCAN" and "Seq Scan" in items[1].evidence and items[1].severity == "warn"
 
 
-def test_sqltune_report_places_kb_section_before_verified_indexes(monkeypatch, load):
+def test_sqltune_report_places_kb_section_before_derivation(monkeypatch, load):
     sqltune = load("gaussdb-sqltune", "sqltune")
     monkeypatch.setattr(sqltune, "evidence_report", lambda ev: "## Evidence\n\n")
     monkeypatch.setattr(kbquery, "from_findings", _canned)
     out = sqltune.sqltune_report(_tr())
     assert "## 本行知识库参照" in out
-    assert out.index("## Evidence") < out.index("## 本行知识库参照") < out.index("## Verified Index Candidates")
+    assert "## Verified Index Candidates" not in out
+    assert out.index("## Evidence") < out.index("## 本行知识库参照") < out.index("## 代价推演")
     assert "### 对 🟠 SQL" in out and "### 对 🟠 PLAN_SEQ_SCAN" in out
     assert "kb_refs" in sqltune._to_jsonable(_tr())
 

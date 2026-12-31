@@ -124,7 +124,7 @@ def test_param_defect_is_not_a_query_error():
 
 def test_session_unavailable_is_not_a_query_error():
     """「这条路径不提供持久会话」是能力缺口，不是一次取数失败 ——
-    降级掉它会让 hypopg 验证悄悄给出错误结论。"""
+    降级掉它会让依赖会话的流程悄悄失真。"""
     assert not issubclass(access.SessionUnavailable, access.QueryError)
 
 

@@ -12,7 +12,7 @@ metadata:
 
 # WDR 报告解读（OpenGauss/GaussDB）
 
-只读、可信的 WDR 工作负载诊断。**确定性归脚本（采集 + 阈值发现），判断归你（LLM），但你的判断必须对脚本的 `## Deterministic Findings` 做证据锚定校验；优化建议出炉前还要对 Top SQL 做 hypopg 实证。** 严格只读：脚本绝不创建快照。
+只读、可信的 WDR 工作负载诊断。**确定性归脚本（采集 + 阈值发现），判断归你（LLM），但你的判断必须对脚本的 `## Deterministic Findings` 做证据锚定校验；优化建议出炉前还要对 Top SQL 做 `sqltune` 证据化分析与改写验证。** 严格只读：脚本绝不创建快照。
 
 本技能用 Python 脚本（`{baseDir}/scripts/wdr.py`）取数与渲染，连接元数据读取 `$GSDB_HOME/config.yaml`，凭据由脚本从 `{baseDir}/../common/credentials/` 自动解密。
 
@@ -72,13 +72,13 @@ metadata:
    - **证据锚定**：每条结论/建议必须引用一个真实越界指标/发现（按 Code）；无指标支撑的移入「未证实想法」，不进正式发现。
    - **红线不漏**：每条 🟠/🔴 确定性发现都必须被处理；漏掉的标 `⚠ 模型遗漏：<Code>`。
    - **严重度一致**：你的严重度必须与确定性带一致；不一致标 `⚠ 严重度不符`，以确定性为准。总体状态 = 确定性最差 severity，**你不得下调**。
-   - **hypopg 实证（关键）**：对带 `sql_id` 的 Top SQL 类发现，若你要给索引/SQL 改写建议，**先验证再呈现**：
+   - **Top SQL 调优实证（关键）**：对带 `sql_id` 的 Top SQL 类发现，若你要给索引/SQL 改写建议，**先分析与验证再呈现**：
 
      ```bash
      python3 {baseDir}/../gaussdb-sqltune/scripts/sqltune.py -c <conn> <sql_id>
      ```
 
-     采纳其 `## Verified Index Candidates` / 改写验证里**已通过**的方案（带真实倍数，如 `6602→2.47, 2672×`）；**验证未通过/未达标的建议不要写进报告**。
+     采纳其代价推演 / `verify.py` 改写验证里**已通过**的方案（带真实倍数，如 `6602→2.47, 2672×`）；**验证未通过/未达标的建议不要写进报告**。
 
 6.5 只有当前问题的结论还缺依据时，才执行证据包中与该问题相关的检查。
 
@@ -153,7 +153,7 @@ JSON
          "kbRefs": [ { "id": "RB-LCK-001", "text": "<转述的那句话>", "note": "<可省,如 未验证>" } ],
          "suggestions": [
            { "text": "...", "risk": "低|中|高", "manual": true,
-             "validation": { "method": "hypopg|cost-rewrite|none", "status": "verified|failed|n/a", "evidence": "6602→2.47 (2672×)" } }
+             "validation": { "method": "cost-rewrite|none", "status": "verified|failed|n/a", "evidence": "6602→2.47 (2672×)" } }
          ] }
      ]
    }
@@ -312,7 +312,7 @@ JSON
 
 - **只通过本技能脚本取数**：`{baseDir}/scripts/wdr.py` 走只读会话、自动解密 `{baseDir}/../common/credentials/` 凭据，**你自己不要**直接写 Python/psql/gsql 连库、不要读取或解密 `{baseDir}/../common/credentials/`。诊断技能里包括白名单通用取数技能（gaussdb-whitelist），它只执行 GRMP 白名单内、经只读判定的条目，不执行任何自行拟写的 SQL。技能与白名单都取不到的数据，如实说明「当前无此能力」，需要时按规定格式提交白名单申请，不另找取数途径。
 <!-- RED-LINES:END -->
-- **绝不执行变更**：WDR 解读是只读诊断；**尤其绝不调用 `create_wdr_snapshot` 或代用户开启 WDR**——缺快照只指引用户人工处理。任何索引 / 改写 / DDL 都经 hypopg 虚拟验证后，交用户人工落地。
+- **绝不执行变更**：WDR 解读是只读诊断；**尤其绝不调用 `create_wdr_snapshot` 或代用户开启 WDR**——缺快照只指引用户人工处理。任何索引 / 改写 / DDL 建议均交用户人工核对并在测试环境验证后落地。
 
 <!-- KB-CONTRACT:BEGIN — 本块由 kb contract 管理,块内修改会被覆盖 -->
 ## 本行知识库(先查后答,引用必带出处)

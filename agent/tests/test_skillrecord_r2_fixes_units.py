@@ -141,8 +141,8 @@ def test_unavailable_notes_are_background_but_footers_with_numbers_stay():
     footer = base.footer_item({"dimension": "Top SQL", "footer": "另有 1 条系统 SQL 未列入(合计 12 秒)"},
                               base.Scope("x"), "gaussdb-wdr collect")
     assert base.as_background(footer).get("confirmed", True) is True, "脚注带实测数字,不算说明"
-    verify = ex.note("索引验证", "说明", "虚拟索引验证这次不可用", ["5551"], base.Scope("x"), sqltune.SKILL)
-    assert base.as_background(verify)["confirmed"] is False
+    note = ex.note("运行态计划", "说明", "此刻没有会话正在执行该语句", ["5551"], base.Scope("x"), sqltune.SKILL)
+    assert base.as_background(note)["confirmed"] is False
 
 
 def test_plan_notes_and_sqltune_limits_are_background_only():

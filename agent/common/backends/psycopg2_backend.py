@@ -55,7 +55,7 @@ def _args(params: Optional[Sequence[Any]]):
 
 class Psycopg2Backend(Backend):
     name = "psycopg2"
-    provides_session = True  # 单条持久连接:会话级 GUC / hypopg 虚拟索引跨语句留存
+    provides_session = True  # 单条持久连接:会话级 GUC / SET search_path 跨语句留存
 
     def __init__(self, raw: Any, conn: Any):
         self._raw = raw

@@ -6,7 +6,7 @@
     gsql    provides_session = False   每条语句独立子进程
     psycopg2  provides_session = True    单条持久连接
 
-于是 hypopg 虚拟索引验证这类依赖会话的功能，在「配了 gsql、实际兜底到
+于是依赖持久会话的功能，在「配了 gsql、实际兜底到
 psycopg2」的机器上能跑，在真用 gsql 的现场环境跑不了 —— 而且不报错。
 
 改成严格生效后，配了什么就是什么。本机没有 gsql，就在 config.yaml 里

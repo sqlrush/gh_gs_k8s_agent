@@ -3,7 +3,7 @@
 2026-11-06 本行「部分 SQL 无法调优」:SQL 的表在业务库,中间件按实例 IP 固定连 postgres,现取执行计划找不到对象。
 SQL 历史(statement_history)只在系统库里有数据、覆盖实例上全部库(openGauss 5.0.3 实测),取数库是 postgres 时正好取得到:
 用当时真实执行的计划,加上计划规则(evidence.scan_plan、planrules.root_causes)出一份分析。
-没有现场取计划、没有表与索引统计、索引建议没经过假设索引验证 —— 报告开头写明,不冒充完整调优。
+没有现场取计划、没有表与索引统计、索引建议未在目标库实测验证 —— 报告开头写明,不冒充完整调优。
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def render(sql_id: str, sql: str, rec: dict, conn, found: list) -> str:
     out = ["# SQL 调优(按执行历史)— sql_id %s" % sql_id, "",
            "> **要诊断的库「%s」与取数的库「%s」不同**:中间件按实例 IP 固定连「%s」,现取执行计划找不到「%s」里的表。"
            "本报告依据 SQL 历史里记下的**当时真实执行的计划**分析;没有现场取计划、没有读表与索引统计,"
-           "索引建议没有经过假设索引验证 —— 给方向,落地前由 DBA 在「%s」上核对。" % (target, src, src, target, target),
+           "索引建议未在目标库实测验证，落地前由 DBA 在「%s」上核对。" % (target, src, src, target, target),
            "", "## SQL", "", "```sql", sql.strip(), "```", "",
            "## 当时真实执行的计划", "",
            plankind.line(plankind.ACTUAL_HISTORY),     # 计划性质(2026-12-01 v1.5.6,各技能同一个写法;行尾换行 = 与下一段隔一空行)

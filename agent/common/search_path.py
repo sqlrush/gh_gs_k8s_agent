@@ -8,7 +8,7 @@
   · 白名单模板(中间件与直连都走这条):把 SQL 里不带 schema 的表名按 schema 补全,再用单语句模板取计划。
     原先先发一条两语句探测、能跑就用「SET search_path …; EXPLAIN …」模板 —— 本行中间件拦截一条脚本里的两段 SQL
     (2026-11-12 现场),探测每次对话都撞一次拦截,那 8 条两语句脚本在本行永远跑不成,v1.4.13 起不再交付。
-  · 直连原始会话:直接在会话上 SET search_path,后面的 EXPLAIN 与 hypopg 都受益(set_search_path)。
+  · 直连原始会话:直接在会话上 SET search_path,后面的 EXPLAIN 都受益(set_search_path)。
 
 schema 名同时进 SET 语句的引号里:不是合法标识符一律不用——中间件是文本替换,这里就是注入面。
 

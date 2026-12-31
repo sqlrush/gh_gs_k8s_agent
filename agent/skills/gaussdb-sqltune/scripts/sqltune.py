@@ -5,7 +5,7 @@ cli/sqltune.go).
   1. Fetch normalized SQL by unique_sql_id (or read from --sql-stdin)
   2. Auto-substitute placeholders with synthetic values (override with --bind)
   3. Collect the full evidence bundle (plan + schema + GUCs + findings)
-  4. Hard-verify index candidates via hypopg (best-effort; non-fatal)
+  4. Run cost derivation (baseline calibration + what-if cost estimation)
 
 Usage:
     sqltune.py -c <conn> <unique_sql_id> [--bind V ...] [--analyze]
@@ -60,7 +60,6 @@ from evidence import (  # noqa: E402
     explain_json,
     explain_json_via_script,
 )
-from hypoindex import MIN_SPEEDUP, IndexCandidate, verify_indexes  # noqa: E402
 import placeholder  # noqa: E402
 import planrules  # noqa: E402
 import genericskew  # noqa: E402
@@ -77,7 +76,7 @@ import tuneruntime  # noqa: E402
 import writeskip  # noqa: E402
 import planskip  # noqa: E402
 
-# 代价推演。hypopg 走不通时它是唯一的定量证据来源 —— 见 _derivation_report。
+# 代价推演（基线复算校准与假设路径估算）—— 见 _derivation_report。
 import calibrate  # noqa: E402
 from ledger_evidence import report_plan, stats_prerequisite  # noqa: E402
 from catalog import stale_limits as _stale_limits  # noqa: E402
@@ -90,30 +89,15 @@ import whatif  # noqa: E402
 
 # 本 skill 的取数分两条口子（见 evidence.py 模块头）：
 #
-#   runner   固定查询 —— 版本 / 表 / 索引 / 列统计 / GUC / 按 id 取 SQL 原文。
-#            已迁到 scripts/registry/sqltune/，走中间件还是直连由 driver 决定。
-#   session  原始会话 —— 两件事白名单模型撑不住：
-#              1. EXPLAIN 用户临时给的任意 SQL：每次都不同，注册不进去
-#              2. hypopg 虚拟索引验证：建虚拟索引与 EXPLAIN 必须在同一会话里
-#
-# 第 2 条尤其危险：中间件每次调用独立连接、DirectRunner 每次 run() 也开关连接，
-# 硬走 runner 不会报错，只会让第二次调用看到没有虚拟索引的原计划，
-# 从而得出「加这个索引没用」的**错误结论**。所以宁可在入口失败。
-#
-# 不为任意 SQL 注册「EXPLAIN {{user_sql}}」这类直通脚本：那等于给白名单开一个
-# 通用入口，任何 SQL 都能从这一条进去。要不要开属于本行的安全策略决策，
-# 不是交付方能替本行定的技术选择。同 gaussdb-explain 的处理。
+#   runner   固定查询 —— 版本 / 表 / 索引 / 列统计 / GUC / 按 id 取 SQL 原文 /
+#            已注册的只读 EXPLAIN 模板。走中间件还是直连由 driver 决定。
+#   session  原始会话 —— 直连模式下用于 EXPLAIN / EXPLAIN ANALYZE（含 DML）与
+#            会话级 SET search_path。
 _SESSION_REQUIRED = (
-    "sqltune 的两项核心能力都要求一条原始数据库会话：\n"
-    "  · EXPLAIN 用户给的任意 SQL —— 白名单按逻辑脚本名放行预注册的 SQL，"
-    "而这里的 SQL 每次都不同，无法预注册；\n"
-    "  · hypopg 虚拟索引验证 —— 建虚拟索引与 EXPLAIN 必须落在同一会话，"
-    "跨调用会**不报错地**得出「加索引没用」的错误结论。\n"
-    "**该能力在白名单模型下不可用。**\n"
-    "已迁到白名单的部分（按 id 取 SQL 原文、表/索引/列统计/GUC）本身能走中间件，"
-    "但缺了执行计划的证据包不足以支撑调优结论，所以整条命令在此停止，不做半份输出。\n"
-    "可选做法：为这类诊断保留一条直连通道（driver: psycopg2），"
-    "或在现场环境不提供本 skill；只看 SQL 原文/慢 SQL 清单可改用 "
+    "直连原始会话在白名单模型下不可用：\n"
+    "  · 白名单按逻辑脚本名放行预注册的 SQL，每次调用独立连接。\n"
+    "可选做法：为需要原始会话的诊断保留一条直连通道（driver: psycopg2），"
+    "或使用已注册的只读模板；只看 SQL 原文/慢 SQL 清单可改用 "
     "gaussdb-sqlfetch / gaussdb-topsql / gaussdb-slowsql / gaussdb-health。"
 )
 
@@ -127,8 +111,6 @@ class TuneResult:
     source: str = ""
     schema: str = ""
     schema_source: str = ""   # statement_history(记录值)/ user_name(推测)/ --schema(用户指定)
-    verified_indexes: list = field(default_factory=list)
-    index_verify_note: str = ""
     derivation_report: str = ""
     compact_derivation: str = ""
     # 这次做不到的事(common/limits.py 的条目),报告末尾「## 限制说明」原样列出,模型原样转达
@@ -148,16 +130,6 @@ class TuneResult:
 # 运行态计划在 tuneruntime.py(白名单脚本 explain.kernel_funcs / explain.active_pid / explain.runtime_plan);
 # 按原名导回:下面按本模块里的名字调用,单测替换 sqltune._runtime_plan_for 照样生效
 from tuneruntime import runtime_plan_for as _runtime_plan_for  # noqa: E402
-
-
-# hypopg 降级标注的文字在 tunemd.py;按原名导回(tests/test_degrade_contract_units.py 钉着 _NO_HYPOPG_NOTE)
-from tunemd import (  # noqa: E402,F401
-    HYPOPG_HINT_DIRECT as _HYPOPG_HINT_DIRECT,
-    HYPOPG_HINT_WHITELIST as _HYPOPG_HINT_WHITELIST,
-    NO_HYPOPG_BODY as _NO_HYPOPG_BODY,
-    NO_HYPOPG_NOTE as _NO_HYPOPG_NOTE,
-    no_hypopg_note,
-)
 
 
 def _derivation_bundle(runner, db, sql_text: str, ev) -> tuple[str, str]:
@@ -368,34 +340,18 @@ def _tune(runner, db, *, original_sql: str, binds: list[str], do_analyze: bool,
         # 没有索引清单不能给建索引建议。计划、统计、参数不齐时只交已采集的实测。
         return TuneResult(original_sql=original_sql, substitution=sub, evidence=ev,
                           sql_id=sql_id, source=source, schema=schema,
-                          index_verify_note="证据采集不全，暂停索引建议与代价推演。")
+                          derivation_report="\n## 代价推演\n\n未进行：证据采集不全，暂停索引建议与代价推演。\n")
     ev = _with_root_causes(ev, original_sql)
 
-    verified: list[IndexCandidate] = []
-    note = ""
-    if db is None:
-        # 没有原始会话 —— hypopg 的虚拟索引必须与随后的 EXPLAIN 同处一条连接，
-        # 跨调用会**不报错地**得出「加这个索引没用」的错误结论。所以不做，
-        # 并且把这件事写进报告：本次的索引建议没有验证背书。
-        note = no_hypopg_note(runner)
-    else:
-        try:
-            verified = verify_indexes(db, sub.sql, MIN_SPEEDUP)
-        except Exception as exc:  # best-effort: degrade gracefully (non-fatal)
-            note = ("索引验证不可用（OpenGauss hypopg/gs_index_advise 未启用或不支持）："
-                    + str(exc))
-
-    # 推演两条路径都跑：直连路径也要它。hypopg 只回答「加了索引之后代价多少」，
-    # 回答不了「当前这个代价是怎么来的」—— 后者才是让人能复核结论的那部分。
+    # 代价推演两条路径都跑：用规划器公式复算基线并校准，通过后再估算候选索引路径。
     if _derivation_report is _DEFAULT_DERIVATION_REPORT:
         deriv, compact_deriv = _derivation_bundle(runner, db, sub.sql, ev)
     else:
         deriv, compact_deriv = _derivation_report(runner, db, sub.sql, ev), ""
-    lims = (["index_measure"] if db is None and getattr(runner, "whitelist_only", False) else []) + _stale_limits(ev)
+    lims = _stale_limits(ev)
 
     return TuneResult(original_sql=original_sql, substitution=sub, evidence=ev,
                       sql_id=sql_id, source=source, schema=schema,
-                      verified_indexes=verified, index_verify_note=note,
                       derivation_report=deriv, compact_derivation=compact_deriv,
                       limits=tuple(lims))
 
@@ -519,8 +475,6 @@ def sqltune_report(tr: TuneResult, *, compact: bool = False, detail_file: str = 
     # 本行知识库对这条 SQL 与计划发现怎么说——放在结论性小节之前,处置建议以它为首选依据。
     out += "\n" + kb_section(tr)[0]
 
-    out += tunemd.verified_section(tr)
-
     compact_deriv = getattr(tr, "compact_derivation", "")
     if compact and compact_deriv:
         out += compact_deriv
@@ -580,8 +534,6 @@ def _to_jsonable(tr: TuneResult) -> dict:
             # 统计新鲜度(v1.7.3 rc8):最近一次手工 / 自动 ANALYZE 的时刻要能记进台账,和计划变化的小时对得上
             "freshness": [f.__dict__ for f in getattr(tr.evidence, "freshness", ()) or ()],
         },
-        "verified_indexes": [c.__dict__ for c in tr.verified_indexes],
-        "index_verify_note": tr.index_verify_note,
         "derivation_report": tr.derivation_report,
         "limits": limits.section(getattr(tr, "limits", ())),
         "stats_prerequisite": stats_prerequisite(tr),
@@ -596,7 +548,7 @@ def _to_jsonable(tr: TuneResult) -> dict:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="sqltune.py",
-                                 description="One-shot SQL tuning evidence + hypopg index verification")
+                                 description="One-shot SQL tuning evidence + cost derivation")
     ap.add_argument("sql_id", nargs="?", help="unique_sql_id (integer, may be negative)")
     # v1.7.3 rc5:常见的写法 --sql-id <id> 也认(原先报 unrecognized arguments,整次调优没做)
     ap.add_argument("--sql-id", dest="sql_id_flag", default=None, help=argparse.SUPPRESS)
@@ -649,15 +601,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         # 分支拼出来的。问一句就知道走不走得通，不必拿异常当控制流。
         if access.may_provide_session(args.conn):
             try:
-                # 有会话就用 —— 索引验证只有这条路
+                # 有持久会话就用（支持直连 EXPLAIN / EXPLAIN ANALYZE 与会话级 search_path）
                 db = access.session_for(args.conn, read_only=not args.analyze)
             except access.SessionUnavailable:
                 # gsql 要建连之后才看得出没有会话（每条语句起独立子进程），
                 # 所以这条 except 还得留着，只是不再兼管中间件那种情形。
                 db = None
         if db is None:
-            # 没有会话不等于什么都做不了：证据与执行计划照采，
-            # 只是索引建议拿不到 hypopg 背书。降级的事实写进报告，不隐瞒。
+            # 没有会话时证据与执行计划照常通过已注册只读模板采集。
             #
             # 按 sql_id 取的 SQL 此刻还没到手，守卫挪到取回之后（_tune 里）。
             # 直接给的 SQL 现在就能校验，早报错早收工。

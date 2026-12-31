@@ -93,10 +93,10 @@ def test_suggestion_verified_and_proven():
     sp = recheck_mod.suggestion_proven
     advisory = Suggestion(text="x", validation=None)
     assert sv(advisory) and not sp(advisory)
-    hypopg_ok = Suggestion(text="x", validation=Validation("hypopg", "verified", "e"))
-    assert sv(hypopg_ok) and sp(hypopg_ok)
-    hypopg_fail = Suggestion(text="x", validation=Validation("hypopg", "failed", ""))
-    assert not sv(hypopg_fail) and not sp(hypopg_fail)
+    rewrite_ok = Suggestion(text="x", validation=Validation("cost-rewrite", "verified", "e"))
+    assert sv(rewrite_ok) and sp(rewrite_ok)
+    rewrite_fail = Suggestion(text="x", validation=Validation("cost-rewrite", "failed", ""))
+    assert not sv(rewrite_fail) and not sp(rewrite_fail)
     none_method = Suggestion(text="x", validation=Validation("none", "n/a", ""))
     assert sv(none_method) and not sp(none_method)
 
@@ -163,7 +163,7 @@ def test_render_report_md_sections():
     in_ = Interp(overall=InterpOverall("WARN", "IO 主导"),
                  findings=[InterpFinding(code="WDR_WAIT_CLASS_SKEW", root_cause="物理读瓶颈",
                                          suggestions=[Suggestion("加索引", "低", True,
-                                                                 Validation("hypopg", "verified", "6602→2.47"))])])
+                                                                 Validation("cost-rewrite", "verified", "6602→2.47"))])])
     out = finalreport.render_report(ev, in_, fmt="md")
     assert "# WDR 报告 — og" in out
     assert "总体状态 🟠告警" in out

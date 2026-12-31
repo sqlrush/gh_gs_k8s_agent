@@ -134,13 +134,13 @@ def test_overview_collect_and_render_uses_window_codes_and_only_anchored_advice(
     assert draft["findings"] == [{"code": "WDR_DEADLOCK", "rootCause": ""}]
     submitted = json.loads(json.dumps(_INTERP))
     submitted["findings"][0]["suggestions"].append({
-        "text": "未验证的索引", "validation": {"method": "hypopg", "status": "failed"},
+        "text": "未验证的改写", "validation": {"method": "cost-rewrite", "status": "failed"},
     })
     submitted["findings"].append({"code": "UNKNOWN", "rootCause": "没有实测支持的归因"})
     rc, overview, err = _run(_render_command(instructions), stdin_text=json.dumps(submitted))
     assert rc == 0, err
     assert "快照 11" in overview and "统一更新顺序" in overview and "需人工执行" in overview
-    for internal in ("没有实测支持", "未验证的索引", "WDR_DEADLOCK", "判断校验", "应用视角：", "/tmp/"):
+    for internal in ("没有实测支持", "未验证的改写", "WDR_DEADLOCK", "判断校验", "应用视角：", "/tmp/"):
         assert internal not in overview
 
 

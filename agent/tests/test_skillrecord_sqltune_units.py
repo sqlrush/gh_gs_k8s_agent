@@ -1,6 +1,6 @@
 """技能实测转台账条目 · sqltune(common/skillrecord/sqltune.py,对应 gaussdb-sqltune --format json)。
 
-钉住:计划性质与根节点估算取计划原文;风险提示的对象把裸表名补成已知表的全名;hypopg 索引验证的代价、代价比原值;
+钉住:计划性质与根节点估算取计划原文;风险提示的对象把裸表名补成已知表的全名;
 统计前提点名要先 ANALYZE 的表;累计值口径写明「自统计清零以来」;突然变慢 / 计划变化按脚本判定的那个小时;
 表统计、现有索引、列统计、相关参数、按小时趋势、执行历史、计划节点是逐行明细;连接名不进台账;
 没有计划的几种输出(转交、系统 SQL、执行中、写语句)记「未取到计划」。样例是通用假名字。
@@ -50,12 +50,9 @@ def _payload(**kw):
     }
     base = {"sql_id": "123456", "source": "statement_history", "schema": "public",
             "original_sql": "select * from t_demo where date(created_at) = $1", "evidence": evidence,
-            "verified_indexes": [{"schema": "public", "table": "t_demo", "columns": "created_at",
-                                  "ddl": "CREATE INDEX ON public.t_demo (created_at)", "orig_cost": 1210.0,
-                                  "hypo_cost": 12.5, "speedup": 96.8, "used": True}],
-            "index_verify_note": "", "derivation_report": "", "stats_prerequisite":
+            "derivation_report": "", "stats_prerequisite":
                 "第一步由 DBA 在低峰对 public.t_demo 执行 ANALYZE（须作为主优化方案的第一条建议）。",
-            "limits": "\n## 限制说明\n\n以下是这次做不到的部分与真实原因:\n\n- 索引实测不可用\n",
+            "limits": "\n## 限制说明\n\n以下是这次做不到的部分与真实原因:\n\n- 收益的量化估算,这次做不到\n",
             "runtime_plan": "", "runtime_plan_pid": 0, "runtime_note": "", "kb_refs": [], "trend": TREND,
             "id_lookup": None, "conn": "demo-conn"}
     return dict(base, **kw)
@@ -79,22 +76,11 @@ def test_plan_and_risks_name_full_table():
     assert func["objects"][0] == "public.t_demo"
 
 
-def test_index_verification_values_verbatim():
-    items = sqltune.convert(_payload())
-    ver = {i["metric"]: i for i in _by(items, "索引验证")}
-    assert ver["原计划代价（索引列 created_at）"]["value"] == 1210.0
-    assert ver["加虚拟索引后代价（索引列 created_at）"]["value"] == 12.5
-    assert ver["代价比(原/加索引后)（索引列 created_at）"]["value"] == 96.8
-    assert ver["计划用上虚拟索引（索引列 created_at）"]["value"] is True
-    assert all(i["objects"] == ["public.t_demo", "123456"] and "hypopg" in i["scope"] for i in ver.values())
-    assert not any(i.get(DETAIL_KEY) for i in ver.values())
-
-
 def test_stats_prerequisite_and_limits():
     items = sqltune.convert(_payload())
     pre = _by(items, "统计前提", "需先 ANALYZE")[0]
     assert pre["objects"] == ["public.t_demo"] and pre["severity"] == 0
-    assert [i["value"] for i in _by(items, "限制说明")] == ["索引实测不可用"]
+    assert [i["value"] for i in _by(items, "限制说明")] == ["收益的量化估算,这次做不到"]
 
 
 def test_trend_scopes():

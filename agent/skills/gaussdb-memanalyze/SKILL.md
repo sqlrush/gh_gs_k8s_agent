@@ -110,7 +110,7 @@ metadata:
 8. **加载方法论。** 需要深入归因时，阅读 `{baseDir}/references/memory-methodology.md`
    （根因判定树）与 `{baseDir}/references/gaussdb-memory-internals.md`（内存架构背景）。
 
-9. **交棒。** 定位到具体 SQL 后，可转 `sqltune` skill 做 hypopg 实证优化；
+9. **交棒。** 定位到具体 SQL 后，可转 `sqltune` skill 做深度调优；
    涉及整体健康度转 `health`；要看一段时间的库级表现转 `wdr`。
 
 10. **退出码语义。** `0` = 脚本跑成功（**不代表内存没问题**，结论在 stdout）；

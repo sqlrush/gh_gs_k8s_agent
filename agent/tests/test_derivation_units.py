@@ -236,7 +236,7 @@ def test_verdict_separates_calibrated_from_estimated():
     report = derivation.render_report(_calibration(), COST, [_fresh()],
                                       proposals=[_proposal()])
     assert "基线是复算并校准过的；假设路径是估算的" in report
-    assert "hypopg 实测一次" in report
+    assert "在测试环境建索引实测验证" in report
 
 
 def test_verdict_section_is_numbered_four():

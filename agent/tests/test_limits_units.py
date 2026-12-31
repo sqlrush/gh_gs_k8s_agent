@@ -34,14 +34,16 @@ def test_missing_details_fail_loudly_instead_of_printing_half_a_sentence():
 
 
 def test_a_section_lists_each_limit_once_and_is_empty_without_items():
-    s = limits.section(["index_measure", "index_measure", ("stale_stats", {"tables": "t", "detail": "页偏离 10%"})])
-    assert s.startswith("\n## 限制说明") and s.count("索引收益实测") == 1 and "对 t 做一次 ANALYZE" in s
+    s = limits.section(["result_equivalence", "result_equivalence",
+                        ("stale_stats", {"tables": "t", "detail": "页偏离 10%"})])
+    assert s.startswith("\n## 限制说明") and s.count("改写前后的查询结果是否一致") == 1 and "对 t 做一次 ANALYZE" in s
     assert limits.section([]) == ""
 
 
-def test_the_index_limit_names_the_real_reason_and_who_can_open_it():
-    text = limits.note("index_measure")
-    assert "同一个数据库会话" in text and "多条语句" in text and "中间件团队" in text
+def test_retired_index_measure_limit_is_removed():
+    assert "index_measure" not in limits.LIMITS
+    text = limits.note("result_equivalence")
+    assert "白名单" in text and "中间件团队" in text
 
 
 def test_the_asp_recent_gap_names_the_span_why_and_what_to_do_instead():

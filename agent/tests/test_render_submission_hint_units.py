@@ -255,7 +255,7 @@ def test_the_plan_brief_waits_for_the_other_branches():
     spec.loader.exec_module(module)
     evidence = SimpleNamespace(tables=[], sql="select id from app.orders", plan="Seq Scan on orders", analyzed=False,
                                indexes=[])
-    tr = SimpleNamespace(evidence=evidence, verified_indexes=[], index_verify_note="")
+    tr = SimpleNamespace(evidence=evidence)
     waiting = module.diagnostic_brief(tr, "E9", ("B_CHANGE",))
     assert "下一步直接 render" not in waiting and "B_CHANGE" in waiting and "收齐后再 render" in waiting
     assert "本次计划 [E9]" in waiting

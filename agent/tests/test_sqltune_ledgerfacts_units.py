@@ -46,8 +46,7 @@ def _tr(trend=None, limits=(), runtime="", tuples=0, live=50000):
         sql="select * from app.orders where user_id = 7", plan=_PLAN, analyzed=False, indexes=[],
         tables=[SimpleNamespace(schema="app", name="orders", cur_pages=900, tuples=tuples, size_mb=7.0)],
         freshness=[SimpleNamespace(table="orders", live_tuples=live, last_analyze="never")])
-    return SimpleNamespace(evidence=ev, trend=trend, limits=limits, runtime_plan=runtime, runtime_plan_pid=4321,
-                           verified_indexes=[], index_verify_note="")
+    return SimpleNamespace(evidence=ev, trend=trend, limits=limits, runtime_plan=runtime, runtime_plan_pid=4321)
 
 
 def test_trend_sentences_follow_the_plan_summary_and_read_as_sudden():

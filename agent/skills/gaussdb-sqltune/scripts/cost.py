@@ -1,7 +1,6 @@
 """Plan-cost extraction + SQL quoting helpers.
 
-Ports internal/probe/explaincost.go and the quoting helpers from hypoindex.go.
-Shared by hypoindex.py and verify.py (both vendored in this skill).
+Ports internal/probe/explaincost.go for verify.py.
 """
 from __future__ import annotations
 

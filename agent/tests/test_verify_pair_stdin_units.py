@@ -22,7 +22,7 @@ _PROCTUNE = str(_ROOT / "skills" / "gaussdb-proctune" / "scripts")
 from common import sqlpair  # noqa: E402
 
 # sqltune / proctune 的同级模块同名:按技能临时换进来、用完换回,不污染别的测试文件(同 test_proctune_dyncall_units)
-_SIBLINGS = ("verify", "evidence", "render", "cost", "hypoindex", "sqlfetch", "systables", "plantree",
+_SIBLINGS = ("verify", "evidence", "render", "cost", "sqlfetch", "systables", "plantree",
              "rewritediff", "sysprocs")
 
 ORIG = "select * from fl.orders where created_at >= ? and status <> 'x'"
@@ -120,21 +120,21 @@ def _no_session(mod, monkeypatch):
 def test_sqltune_verify_reads_the_pair_from_stdin(sqltune_verify, monkeypatch, capsys):
     seen = {}
 
-    def cost_only(runner, original, rewrite, schema, min_speedup, index_requested=False):
-        seen.update(original=original, rewrite=rewrite, schema=schema, index_requested=index_requested)
+    def cost_only(runner, original, rewrite, schema, min_speedup):
+        seen.update(original=original, rewrite=rewrite, schema=schema)
         raise ValueError("stop here")
 
     _no_session(sqltune_verify, monkeypatch)
     monkeypatch.setattr(sqltune_verify, "cost_only", cost_only)
-    _stdin(monkeypatch, {"original": ORIG_REAL, "rewrite": REWRITE_REAL, "indexes": ["CREATE INDEX ON fl.orders(created_at)"]})
+    _stdin(monkeypatch, {"original": ORIG_REAL, "rewrite": REWRITE_REAL})
     rc = sqltune_verify.main(["--schema", "fl", "--pair-stdin"])
-    assert rc == 1 and seen == {"original": ORIG_REAL, "rewrite": REWRITE_REAL, "schema": "fl", "index_requested": True}
+    assert rc == 1 and seen == {"original": ORIG_REAL, "rewrite": REWRITE_REAL, "schema": "fl"}
 
 
 def test_sqltune_verify_old_flags_still_work(sqltune_verify, monkeypatch):
     seen = {}
 
-    def cost_only(runner, o, r, schema, ms, index_requested=False):
+    def cost_only(runner, o, r, schema, ms):
         seen.update(o=o, r=r)
         raise ValueError("stop here")
 
@@ -161,17 +161,16 @@ def test_sqltune_verify_rejects_mixing_and_empty_stdin(sqltune_verify, monkeypat
 def test_proctune_verify_reads_the_pair_from_stdin(proctune_verify, monkeypatch, capsys):
     seen = {}
 
-    def verify_combined(db, original, rewrite, indexes, auto, min_speedup, equiv):
-        seen.update(original=original, rewrite=rewrite, indexes=list(indexes), auto=auto)
+    def verify_rewrite(db, original, rewrite, min_speedup, equiv):
+        seen.update(original=original, rewrite=rewrite, equiv=equiv)
         raise ValueError("stop here")
 
     monkeypatch.setattr(proctune_verify.access, "session_for", lambda name: _Db())
     monkeypatch.setattr(proctune_verify.cli, "apply_session_arg", lambda args: None)
-    monkeypatch.setattr(proctune_verify, "verify_combined", verify_combined)
-    _stdin(monkeypatch, {"original": ORIG_REAL, "rewrite": REWRITE_REAL, "indexes": ["CREATE INDEX ON fl.orders(status)"]})
-    assert proctune_verify.main(["--index", "CREATE INDEX ON fl.orders(created_at)", "--pair-stdin"]) == 1
-    assert seen == {"original": ORIG_REAL, "rewrite": REWRITE_REAL, "auto": False,
-                    "indexes": ["CREATE INDEX ON fl.orders(created_at)", "CREATE INDEX ON fl.orders(status)"]}
+    monkeypatch.setattr(proctune_verify, "verify_rewrite", verify_rewrite)
+    _stdin(monkeypatch, {"original": ORIG_REAL, "rewrite": REWRITE_REAL})
+    assert proctune_verify.main(["--pair-stdin"]) == 1
+    assert seen == {"original": ORIG_REAL, "rewrite": REWRITE_REAL, "equiv": True}
 
 
 class _Db:
@@ -276,13 +275,13 @@ def test_proctune_verify_through_the_middleware_compares_estimated_cost(proctune
     assert {s for s, _ in r.calls} == {"sqltune.plan_json", "proctune.plan_text"}
 
 
-def test_proctune_middleware_json_output_and_index_request(proctune_verify, monkeypatch, capsys):
+def test_proctune_middleware_json_output(proctune_verify, monkeypatch, capsys):
     _through_middleware(proctune_verify, monkeypatch, _MiddlewareRunner(100.0))
-    _stdin(monkeypatch, {"original": ORIG_REAL, "rewrite": REWRITE_REAL, "indexes": ["CREATE INDEX ON fl.orders(status)"]})
+    _stdin(monkeypatch, {"original": ORIG_REAL, "rewrite": REWRITE_REAL})
     assert proctune_verify.main(["--schema", "fl", "--format", "json", "--pair-stdin"]) == 0
     d = json.loads(capsys.readouterr().out)
-    assert d["passed"] is True and d["index_requested"] is True and round(d["speedup"], 1) == 10.0
-    assert "索引收益实测" in d["limits"] and "改写前后的查询结果是否一致" in d["limits"]
+    assert d["passed"] is True and round(d["speedup"], 1) == 10.0
+    assert "索引收益实测" not in d["limits"] and "改写前后的查询结果是否一致" in d["limits"]
 
 
 def test_proctune_middleware_still_refuses_write_statements(proctune_verify, monkeypatch, capsys):

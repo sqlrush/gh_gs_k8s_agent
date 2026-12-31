@@ -70,7 +70,7 @@ metadata:
    输出里逐字找到。找不到就不要写。禁止凭印象补充脚本没报的"违规"。
 
 4. **给整改方案。** 按 error → warn → info 排序。每条整改都标注 `[需人工执行]`。
-   涉及索引优化时，可转 `gaussdb-sqltune` skill 做 hypopg 实证；涉及存量表膨胀时转 `gaussdb-health`。
+   涉及索引优化时，可转 `gaussdb-sqltune` skill 做执行计划与代价推演分析；涉及存量表膨胀时转 `gaussdb-health`。
 
 5. **退出码语义。** `0` = 脚本跑成功（**不代表没有违规**，违规结论在 stdout）；
    `1` = 运行错误（规则文件非法、SQL 读取失败）；`2` = 连接/配置错误。

@@ -130,7 +130,7 @@ def test_sqltune_tunes_from_the_recorded_plan_when_the_table_is_in_another_datab
     assert sqltune_mod.main(["126"]) == 0
     out = capsys.readouterr().out
     assert "SQL 调优(按执行历史)— sql_id 126" in out and "要诊断的库「appdb」与取数的库「postgres」不同" in out
-    assert "Seq Scan on t_order" in out and "Datanode Name" not in out and "没有经过假设索引验证" in out
+    assert "Seq Scan on t_order" in out and "Datanode Name" not in out and "未在目标库实测验证" in out
     assert "## 计划里看到的问题" in out and "ALTER ROLE" not in out
 
 

@@ -1,7 +1,7 @@
-"""sqltune 报告里的几个小节:抬头、占位符替换、运行态计划、hypopg 验证结果、本行知识库参照,以及 hypopg 的降级标注。
+"""sqltune 报告里的几个小节:抬头、占位符替换、运行态计划、本行知识库参照。
 
-从 sqltune.py 拆出(v1.6.1:入口文件超过 800 行)。sqltune.py 按原来的名字导回(_substitution_section、kb_section、
-_NO_HYPOPG_NOTE …):报告由 sqltune.sqltune_report 按它自己模块里的名字调用,测试替换 sqltune 上的名字照样生效。
+从 sqltune.py 拆出(v1.6.1:入口文件超过 800 行)。sqltune.py 按原来的名字导回(_substitution_section、kb_section …):
+报告由 sqltune.sqltune_report 按它自己模块里的名字调用,测试替换 sqltune 上的名字照样生效。
 """
 from __future__ import annotations
 
@@ -22,39 +22,6 @@ SCHEMA_SOURCE_LABEL = {
     "user_name": "按执行账号 user_name 推测",
     "--schema": "用户指定",
 }
-
-NO_HYPOPG_BODY = (
-    "**hypopg 虚拟索引验证在本次连接下不可用。** 虚拟索引必须与随后的 EXPLAIN "
-    "落在同一条连接里，而本次访问路径不提供跨语句的持久会话 —— 跨调用会不报错"
-    "地得出「加这个索引没用」的错误结论。\n"
-    "**替代证据见下面的「代价推演」一节**：它用规划器自己的公式复算当前计划的"
-    "每一个节点并与 EXPLAIN 实测逐节点比对，通过了才说明模型在这个实例上可信。\n"
-    "注意两者的区别，别混为一谈：hypopg 是**实测**加了索引之后的计划；"
-    "代价推演校准的是**基线**，即「当前这个代价是怎么算出来的」。\n"
-    "所以下面的索引建议依然**未经验证** —— 推演没有回答「加了这条索引会变成"
-    "多少」，加索引前请**人工验证**。"
-)
-
-# 收尾那句按访问路径分叉。同一件事，两边的下一步不一样：
-#   本机直连  下一步是换一条 driver: psycopg2 的连接重跑，确实能拿到背书
-#   白名单    压根没有直连通道 —— 那句话在现场环境不是建议，是噪音，
-#             还会把人往「绕过白名单」的方向引。这边只能是人工验证。
-HYPOPG_HINT_DIRECT = "需要 hypopg 背书请改用 driver: psycopg2 的连接重跑。"
-# 白名单这边不再说「没有可切换的选项」:讲清真实原因、要开放什么、开放后能做到什么(2026-11-30 口径,common/limits.py)
-HYPOPG_HINT_WHITELIST = (
-    "本次走的是白名单访问路径(只执行预注册脚本、每次调用独立连接)。在中间件团队开放之前,"
-    "索引建议的收益以代价推演的估算与人工验证为准;做不到的原因与开放条件见文末「限制说明」。"
-)
-
-# 兼容旧名：降级标注不能丢，tests/test_degrade_contract_units.py 钉着它。
-NO_HYPOPG_NOTE = NO_HYPOPG_BODY + HYPOPG_HINT_DIRECT
-
-
-def no_hypopg_note(runner) -> str:
-    """按访问路径给出降级标注。runner 就是「这条路是什么」的载体。"""
-    if getattr(runner, "whitelist_only", False):
-        return NO_HYPOPG_BODY + HYPOPG_HINT_WHITELIST
-    return NO_HYPOPG_BODY + HYPOPG_HINT_DIRECT
 
 
 def header(tr) -> str:
@@ -140,20 +107,6 @@ def _runtime_plan(tr) -> str:
     if note:
         return "\n## Runtime Plan\n\n> " + note + "\n"
     return ""
-
-
-def verified_section(tr) -> str:
-    out = "\n## Verified Index Candidates\n\n"
-    if tr.index_verify_note:
-        return out + tr.index_verify_note + "\n"
-    if not tr.verified_indexes:
-        return out + ("No index candidate passed verification (gs_index_advise found none, "
-                      "or none reduced cost ≥1.3×).\n")
-    rows = [[str(i + 1), c.ddl, f"{c.orig_cost:.2f}", f"{c.hypo_cost:.2f}", f"{c.speedup:.2f}×", "✓" if c.used else "—"]
-            for i, c in enumerate(tr.verified_indexes)]
-    out += render.table(["#", "Index DDL", "Orig Cost", "Hypo Cost", "Speedup", "Used"], rows)
-    return out + ("\n> These indexes were verified with hypothetical (virtual) indexes — "
-                  "costs are real EXPLAIN comparisons, no index was actually built.\n")
 
 
 def kb_items(tr) -> list:

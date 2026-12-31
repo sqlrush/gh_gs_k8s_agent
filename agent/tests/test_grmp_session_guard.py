@@ -5,12 +5,8 @@
   中间件路径  接口二每次调用是独立连接，实测 set work_mem 后下次调用读回默认值
   直连路径    DirectRunner 每次 run() 开连接、执行完就 close
 
-所以 hypopg 虚拟索引验证这类「建完虚拟索引再 EXPLAIN」的流程，
-**用 access.run() 一定拿不到正确结果**——而且不报错：虚拟索引在第二次调用时
-已经没了，EXPLAIN 看到的是原计划，于是得出「加索引没用」的错误结论。
-
-仓库早就为 gsql 加过同款守卫（tests/test_hypopg_session_guard.py），
-理由一模一样。这里把守卫补到统一入口上。
+所以依赖跨语句持久会话的流程（如会话级 GUC / SET search_path / 改写等价性校验），
+必须通过 `access.session_for()` 显式索取会话并在不支持时报错。
 """
 import sys
 import pathlib
@@ -128,3 +124,20 @@ def test_session_for_defaults_to_read_only(monkeypatch):
     assert seen["read_only"] is True
     access.session_for_conn(_conn(driver="psycopg2"), read_only=False)
     assert seen["read_only"] is False
+
+
+def test_backend_provides_session_flags():
+    from common.backends.gsql_backend import GsqlBackend
+    import common.db as dbmod
+
+    assert GsqlBackend.provides_session is False
+
+    class _B:
+        provides_session = False
+
+    assert dbmod.Database(_B(), conn=None).provides_session is False
+    try:
+        from common.backends.psycopg2_backend import Psycopg2Backend
+    except ImportError:
+        return
+    assert Psycopg2Backend.provides_session is True

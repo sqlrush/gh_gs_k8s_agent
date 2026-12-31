@@ -25,7 +25,7 @@ from common import proc_next_steps as ns  # noqa: E402
 from common import proc_runtime as pr  # noqa: E402
 from common import proc_runtime_md as md  # noqa: E402
 
-_SIBLINGS = ("proctune", "evidence", "verify", "render", "cost", "hypoindex", "sqlfetch", "sysprocs")
+_SIBLINGS = ("proctune", "evidence", "verify", "render", "cost", "sqlfetch", "sysprocs")
 SESSION = "abcd1234efgh"
 LOCK_CMD = "python3 $GSDB_SKILLS_DIR/gaussdb-lockwait/scripts/lockwait.py --session %s" % SESSION
 REST = "## Procedure Source\n" + "  NULL;\n" * 300

@@ -15,7 +15,7 @@ metadata:
 深度调优工作流。证据采集是「一条命令」（不要拆开，也不要为占位符停下来）。
 **你呈现的每条建议都要标明收益依据(实测 / 估算 / 推断),依据照抄脚本——绝不要把估算或推断说成实测。**
 
-本技能用 Python 脚本（`{baseDir}/scripts/`）取数与验证：`sqltune.py` 一次性出证据包+索引验证，`verify.py` 验改写。连接元数据读取 `$GSDB_HOME/config.yaml`，凭据由脚本从 `{baseDir}/../common/credentials/` 自动解密。
+本技能用 Python 脚本（`{baseDir}/scripts/`）取数与验证：`sqltune.py` 一次性出证据包与代价推演，`verify.py` 验改写。连接元数据读取 `$GSDB_HOME/config.yaml`，凭据由脚本从 `{baseDir}/../common/credentials/` 自动解密。
 
 命中以下请求时，必须使用本 skill 并实际执行脚本，不要只做概念解释：
 
@@ -30,7 +30,7 @@ metadata:
 - 看看建什么索引
 - 这个改写有没有效果
 
-主诊已建立台账时可用 `--ledger <台账路径> --format brief`。简报列出本次计划、实际索引目录和已验证候选的估算代价，完整报告照常归档。
+主诊已建立台账时可用 `--ledger <台账路径> --format brief`。简报列出本次计划与实际索引目录，完整报告照常归档。
 
 ## 工作流
 
@@ -55,10 +55,9 @@ SELECT ... user's SQL here ...
 SQL
 ```
 
-   这会自动取 SQL、自动替换占位符、采集完整证据包；**直连会话时自动用 hypopg 验证索引候选**。走中间件（api 模式）时
-   虚拟索引与 EXPLAIN 落不到同一个会话，索引收益没法实测：定量依据换成代价推演，转述时标「估算」（推演也给不出数字的标「推断」），
+   这会自动取 SQL、自动替换占位符、采集完整证据包并做代价推演（基线复算校准与假设路径估算）。转述代价推演的索引收益时标「估算」（推演给不出数字的标「推断」），
    **不要说成实测**；做不到的原因与开放条件在报告末尾「## 限制说明」，原样转告用户。
-   **不要单独取 SQL/采集，也不要向用户索要占位符的值。** `scripts/` 里只有 `sqltune.py`（调优）和 `verify.py`（改写 / 索引验证）是入口，其余（如 `sqltrend.py`）是它们调用的内部模块，直接运行只会报错退出；现状与趋势已在 `sqltune.py <sql_id>` 的输出里。
+   **不要单独取 SQL/采集，也不要向用户索要占位符的值。** `scripts/` 里只有 `sqltune.py`（调优）和 `verify.py`（改写验证）是入口，其余（如 `sqltrend.py`）是它们调用的内部模块，直接运行只会报错退出；现状与趋势已在 `sqltune.py <sql_id>` 的输出里。
    **按文本调优也会自动找 sql_id。** `--sql-stdin` 时脚本先按归一化文本（常量、绑定参数、大小写、空白、注释不计）在语句统计里找这条 SQL 的 unique_sql_id：唯一对上时报告头有「SQL_ID 来源」一行，`Current Stats / Trend / Plan Changes`（正在执行时还有运行态计划）和按 id 调优一样给出，照常转述；对不上或对上多条时报告里有 `## 取 SQL_ID` 一节，写明原因、候选和可以直接执行的命令——**照着命令把 id 找出来，再用 `sqltune.py <sql_id>` 重跑**，不要停在「现状与趋势暂不可得」。
    **Trend 给了变慢起点就顺着起点查。** 「突然变慢」或「持续变慢」（从某小时起一直维持在几倍的水平，单小时不到 100 ms 也算）都写明起点；起点附近执行计划没有变化时，Trend 里有一条「下一步」，给出起点前后两段窗口的 topsql / wdr 对比命令——照着对比，找起点后才上榜或明显变重的语句和表，不要只拿最近几个窗口的整体负载下结论。
    **Trend 里有「此刻还有一次执行没结束」时**：Current Stats / Trend / Plan Changes 只算已结束的执行，这一次不在里面——它已运行的时长是平时的几倍、Plan Changes 里它的运行态计划与记下的计划节点结构是否相同，都要转述；不要只凭「是之前的 1.0 倍」「计划没变过」说这条语句没变慢。
@@ -76,7 +75,7 @@ SQL
    各表分属不同 schema 时脚本把它们组成 search_path 一起用。用户给的是 sql_id 时**首选按 id 调**，不要先 sqlfetch 再贴文本。
    **登录时目标库与取数库不同**（登录表格有「取数库」一行）、按 sql_id 调优时：脚本在取数库里找不到表，会自动改为
    「SQL 调优（按执行历史）」——用 SQL 历史里记下的当时真实执行的计划和计划规则出分析。照常解读，并说明这份分析没有现场取计划、
-   索引建议没经过假设索引验证；不要让用户去改 search_path、授权或改数据库。
+   索引建议未在目标库实测验证；不要让用户去改 search_path、授权或改数据库。
    `## Execution Plan` 后面的 `search_path` 说明（只出一次）：「已切到」= 直连会话上切换生效；「未切换:已把 SQL 里不带 schema 的表名……
    补全后取计划」= **脚本已自己把不带 schema 的表名按该 schema 补全**（不发两段 SQL，本行中间件会拦截），计划与原 SQL 等价，
    照常分析；其余「未切换」说明把原因原样转给用户。SQL 里的表名都写全了 schema 时不出这行（解析不受 search_path 影响）。
@@ -99,12 +98,12 @@ SQL
 
 4. **加载方法论。** 阅读 `{baseDir}/references/tuning-methodology.md`，对照证据各节按其检查清单分析（`## Execution Plan`、`## Tables`、`## Indexes`、`## Column Statistics`、`## Key Parameters (GUC)`、`## Deterministic Findings`）。
    `## Tables` 的 `TABLE_MB` 是表本体、`TOTAL_MB` 含全部索引与 TOAST，说表多大用前者；`## Column Statistics` 的 `MOST_COMMON` 列是最高频的几个值与占比，数据倾斜、哈希连接或分组同一键值分不开批时引用它。
-   `## Deterministic Findings` 里排在前面的 `correlated_subplan`（相关子查询逐行执行）、`not_in_subplan`（NOT IN 退化成子计划 / NULL 语义）、`cast_on_indexed_column` / `func_on_indexed_column`（索引列上套了类型转换 / 函数，索引用不上）、`like_join_pattern`（LIKE 模式取自另一侧的列）、`like_leading_wildcard`（左模糊）是**根因线索**：脚本只在计划节点与 SQL 正文、索引 / 统计证据同时成立时才报，「根因」一节以它们为准、改写方向照它给的写；其后的 `seq_scan` / `sort` 等是通用警告，不能替代根因。根因线索里的索引与改写同样**未经验证**，照第 5–7 步验证后才能进「推荐方案」。深度判断按需查 GaussDB 专项知识：CBO 与诊断边界 → `{baseDir}/references/gaussdb-cbo-and-diagnosis.md`；改写候选 → `{baseDir}/references/gaussdb-rewrite-patterns.md`；A 兼容库（`sql_compatibility='A'`）→ `{baseDir}/references/gaussdb-a-compat-gotchas.md`；M 兼容库（登录输出「兼容模式 M」）→ `{baseDir}/references/gaussdb-m-compat-gotchas.md`，改写 SQL 与 `--index` 语句照它写；分区表/分布式 → `{baseDir}/references/gaussdb-partition-distribution.md`。
+   `## Deterministic Findings` 里排在前面的 `correlated_subplan`（相关子查询逐行执行）、`not_in_subplan`（NOT IN 退化成子计划 / NULL 语义）、`cast_on_indexed_column` / `func_on_indexed_column`（索引列上套了类型转换 / 函数，索引用不上）、`like_join_pattern`（LIKE 模式取自另一侧的列）、`like_leading_wildcard`（左模糊）是**根因线索**：脚本只在计划节点与 SQL 正文、索引 / 统计证据同时成立时才报，「根因」一节以它们为准、改写方向照它给的写；其后的 `seq_scan` / `sort` 等是通用警告，不能替代根因。   根因线索里的索引与改写同样**未经验证**，照第 5–6 步核对代价推演与改写验证后再定呈现层级。深度判断按需查 GaussDB 专项知识：CBO 与诊断边界 → `{baseDir}/references/gaussdb-cbo-and-diagnosis.md`；改写候选 → `{baseDir}/references/gaussdb-rewrite-patterns.md`；A 兼容库（`sql_compatibility='A'`）→ `{baseDir}/references/gaussdb-a-compat-gotchas.md`；M 兼容库（登录输出「兼容模式 M」）→ `{baseDir}/references/gaussdb-m-compat-gotchas.md`，改写 SQL 与建索引语句照它写；分区表/分布式 → `{baseDir}/references/gaussdb-partition-distribution.md`。
 
-5. **索引建议——只用已验证的那一节。**
-   `sqltune.py` 的输出含 `## Verified Index Candidates` 一节。这些是用假设（虚拟）索引硬验证过的——cost 是真实的 EXPLAIN 对比。
-   - **只推荐出现在那张已验证表里的索引**，并引用它们真实的 `Orig → Hypo cost (N×)` 数字。
-   - 若该节显示 "No index candidate passed verification"，**不要**自己编索引建议当成优化呈现。你可以提一个索引「思路」，但必须明确标注为「未验证——假设索引检查未确认其 cost 收益（可能因合成占位符值选择性不强；可试 `--bind`）」。
+5. **索引建议——以代价推演与实测目录为据。**
+   `sqltune.py` 的输出含 `## 代价推演`（或 `## 代价推演（摘要）`）一节：先核对统计新鲜度与基线复算校准，两道门都通过后才给出候选索引的假设路径估算代价。
+   - 引用代价推演里的候选索引时，明确标明依据是「估算」，并原样引用其 `基线 → 假设 (N×)` 数字，同时注明落地前须由 DBA 在测试环境建索引实测验证。
+   - 若代价推演未通过闸门（统计陈旧或复算超差）或未给出候选索引，索引思路只标「推断」，绝不编造倍数；统计陈旧时先执行 ANALYZE 再复查。
 
 6. **改写建议——每条都先验证再呈现。**
    对每个你想推荐的 SQL 改写，先验证：
@@ -141,7 +140,7 @@ JSON
 ```
 
    - **不要把 SQL 写在命令行参数里**（`--original '…'`）：SQL 里的 `>`、`>=`、`<>` 会被命令白名单拦下。heredoc 正文里原样写，**不要为了绕开拦截改写条件**；
-     SQL 里的双引号写成 `\"`，换行可以原样写。其他选项（`--schema`、`--auto-index`）放在 `--pair-stdin` 前面，`<<'JSON'` 放在命令行最后。
+     SQL 里的双引号写成 `\"`，换行可以原样写。其他选项（`--schema`、`--no-equiv`）放在 `--pair-stdin` 前面，`<<'JSON'` 放在命令行最后。
    - 两侧都用**替换后**的 SQL（不含 `?` 占位符）——verify 会拒绝带占位符的 SQL。
    - **只有当 verify 判 ACCEPTED 时**（加速 ≥ 1.3× 且结果集等价）才把改写当成确定的优化呈现。引用其真实的 `cost X → Y (N×)` 和等价性结果。
    - 若 verify REJECTS（加速不足，或不等价），把它移到「其他思路」并注明驳回原因——**不要**当成确定的改进呈现。
@@ -149,26 +148,8 @@ JSON
      COST-PASS 的改写可以进「推荐方案」，依据标「估算」，并写明「结果是否与原 SQL 一致没有核对」及原因（它的「## 限制说明」）；
      COST-REJECT 进「其他思路」。命令加 `--schema <报告里的 Schema>`，与调优时的表名解析一致。
    - 即使改写尚未经过 verify，也不得输出字段来源不明确的 ORDER BY。原 SQL 中带表别名的排序字段必须原样保留表别名。
-   
-7. **组合验证——改写+索引的赢点。** 一个改写单独看常常很弱，却是某个索引生效的*前提*（例如 `TO_CHAR(col)=...` → `col >= ... AND col < ...` 才让日期索引可用）。当单独的改写不达标，或 `## Verified Index Candidates` 一无所获时，别急着放弃，先验证**组合**：
 
-```bash
-python3 {baseDir}/scripts/verify.py -c <conn> --auto-index --pair-stdin <<'JSON'
-{"original": "SELECT ... (substituted original) ...",
- "rewrite":  "SELECT ... (your rewrite) ...",
- "indexes":  ["CREATE INDEX ON schema.table(col_your_rootcause_found)"]}
-JSON
-```
-
-   合并**两个**索引来源，因为各有盲区：
-   - `--auto-index` 让脚本在改写后的 SQL 上用 gs_index_advise（OpenGauss 内置顾问）发现索引。
-   - **JSON 里的 `indexes`（可以写多条）**——把你根因分析推断出的关键索引补上，尤其是被改写刚刚解锁的列。gs_index_advise 经常漏掉这些：例如把 `TO_CHAR(order_date)=...` 改写成范围后，gs_index_advise 可能不建议 `order_date` 索引，但你已识别该列是瓶颈——所以在 `indexes` 里写上 `CREATE INDEX ON sqltune_demo.orders(order_date)`。同理，对你标记为 Seq Scan 热点的 join 键也补一个索引。索引 DDL 同样写在 heredoc 里，不要写成命令行参数（部分索引的 `WHERE` 里常有 `>`）。
-
-   走中间件时组合验证做不了（虚拟索引要和 EXPLAIN 落在同一会话），verify 只给改写本身的代价对比，并在「## 限制说明」里写原因——照转。
-
-   每个索引（自动发现的和你显式给的）都会经 hypopg 硬验证——猜错的索引只会显示「无 cost 收益」并被如实标注，所以你永远不会把未验证的索引当成赢点呈现。若组合返回 ACCEPTED，把它作为推荐动作呈现：引用组合的 `cost X → Y (N×)`、等价性结果，以及实际应用的索引 DDL。当改写和索引单独都不达标时，这通常才是真正的赢点。
-
-8. 先看调优前提。列统计缺失或已判陈旧时，先请 DBA 对指定表做 ANALYZE 并复查计划。只有计数器显示 never 不能断言从未收集。统计可信时，解释最影响这条 SQL 的算子或访问路径，给验证过的优化建议。带出真实 SQL、关键计划行、表规模及索引列顺序，按同口径对比前后代价。代价是优化器估算，执行耗时和返回行数须从实际执行记录取。改写说明语义等价的验证结果，建索引说明空间、写入和上线影响，由运维人工执行。缺少实际耗时或验证权限时讲清缺哪项证据。用户要求完整计划或报告时再展开。
+7. 先看调优前提。列统计缺失或已判陈旧时，先请 DBA 对指定表做 ANALYZE 并复查计划。只有计数器显示 never 不能断言从未收集。统计可信时，解释最影响这条 SQL 的算子或访问路径，给验证过的优化建议。带出真实 SQL、关键计划行、表规模及索引列顺序，按同口径对比前后代价。代价是优化器估算，执行耗时和返回行数须从实际执行记录取。改写说明语义等价的验证结果，建索引说明空间、写入和上线影响，由运维人工执行。缺少实际耗时或验证权限时讲清缺哪项证据。用户要求完整计划或报告时再展开。
 
 ## 规则
 
@@ -178,13 +159,13 @@ JSON
 - **计划走查和证据链摘要都要写成人话。** 先说“这里在做什么、为什么慢、影响了什么”，再补 cost/rows 等数字；不要只堆节点名、算子名、缩写和表格术语。
 - **证据链摘要不是复读计划树。** 它要把“证据、判断、动作、验证结果”串成完整句，让没看过执行计划的人也能明白为什么这么改。
 - **推荐方案必须逐条说明收益依据。** 每一条都要明确回答：改了哪里、为什么改、引用了哪条证据、提升多少、这个提升是哪个脚本给出的、是实测还是估算。
-- **逐字誊抄，严禁自算倍数。** 「推荐方案」里的索引与 cost 倍数必须**原样誊抄**脚本输出：`sqltune.py` 的 `## Verified Index Candidates` 表（DDL / Orig Cost / Hypo Cost / Speedup 照搬）或代价推演的数字；改写的倍数只能取自对应那一条 `verify.py` ACCEPTED / COST-PASS 输出的真实数字。**严禁自行重算、估算或改写倍数。**
-- **一个 cost 倍数只能归属于验证它的那一个对象。** 严禁把某索引（或第 7b 步多索引组合 verify）的战果安到另一条改写/另一个索引上；严禁把同一条验证结果当成两条独立推荐重复计数（例如把"索引 X 单独的 N×"又同时算给"改写 Y"）。组合（改写+索引）的倍数标注为「组合」，不拆给单独的改写或单独的索引。
-- **严禁编造未经 verify 的因果。** "必须和某改写一起落地""索引隐含消除 Sort/排序"这类断言，除非有对应 verify/EXPLAIN 证据否则不得写——一条 verify 只证明它自己那一条；尤其当某索引**单独**经 `## Verified Index Candidates` 即达标时，不得反过来声称"单加索引无效、必须配合改写"。
+- **逐字誊抄，严禁自算倍数。** 「推荐方案」里的索引与 cost 倍数必须**原样誊抄**脚本输出：`sqltune.py` 代价推演的数字，或对应那一条 `verify.py` ACCEPTED / COST-PASS 输出的真实数字。**严禁自行重算、估算或改写倍数。**
+- **一个 cost 倍数只能归属于验证它的那一个对象。** 严禁把某索引或某条改写的战果安到另一条改写/另一个索引上；严禁把同一条验证结果当成两条独立推荐重复计数（例如把"索引 X 单独的 N×"又同时算给"改写 Y"）。
+- **严禁编造未经 verify 的因果。** "必须和某改写一起落地""索引隐含消除 Sort/排序"这类断言，除非有对应 verify/EXPLAIN 证据否则不得写——一条 verify 只证明它自己那一条。
 - **索引去冗余。** 推荐多个索引时，前缀已被覆盖的不重复推荐（已荐 `(a,b)` 就不再单列 `(a)`）。
 - **合成值 caveat。** 倍数基于 `## Placeholder Substitution (synthetic values)` 的合成值时，在「推荐方案」里附一句：真实参数选择性不同、倍数会变，可 `--bind` 精确化。小节标题是 `(real values from --bind)` 时**不加**这句。
 - **报告只呈现结论，不呈现推演。** 「等等 / 换个角度 / 让我重新想」这类自我纠正、被推翻的中途判断不得进入交付报告；分析中若改了结论，回头同步改正计划树里的 `[P1]/[P2]` 标记与严重度，使报告自洽。
-- 一次 `sqltune.py` 调用产出整个证据包（含自动索引验证）。正常路径绝不停下来索要占位符的值——默认的合成值就是为此存在的。**唯一例外**：脚本报了类型探测失败或 bind 错位、拿不到报告时，把报错原样转达用户并索要真实值；**不要用臆造的 `--bind` 值把流程"推过去"**，那产出的是一份基于不存在参数的结论。
+- 一次 `sqltune.py` 调用产出整个证据包与代价推演。正常路径绝不停下来索要占位符的值——默认的合成值就是为此存在的。**唯一例外**：脚本报了类型探测失败或 bind 错位、拿不到报告时，把报错原样转达用户并索要真实值；**不要用臆造的 `--bind` 值把流程"推过去"**，那产出的是一份基于不存在参数的结论。
 - **SQL 文本被截断时的回退。** 按 id 调用若报「SQL 被 openGauss 截断」（长 SQL 超过 `track_activity_query_size`，库里就没有完整文本——这是数据库侧的留存限制），**不要**硬试——向用户索要完整 SQL，改用 `--sql-stdin` 传入完整文本走调优。若运维评估后调大 `track_activity_query_size`（留存长度）并让该 SQL 重新执行，之后按 id 才能取全。
 - 不要编造统计信息：每个结论都要引用脚本输出里的某个数字。
 - 默认**不**执行用户的 SQL（`--analyze` 关闭）。

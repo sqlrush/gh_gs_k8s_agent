@@ -57,10 +57,6 @@ def pending_branches(path):
 
 def diagnostic_brief(tr, evidence_id="", pending=()):
     lines = [line for line in (stats_prerequisite(tr), ledgerfacts.with_facts(plan_summary(tr.evidence), tr)) if line]
-    lines.extend("假设索引的估算比较：%s，代价 %g → %g" % (c.ddl, c.orig_cost, c.hypo_cost)
-                 for c in tr.verified_indexes)
-    if tr.index_verify_note:
-        lines.append(tr.index_verify_note.splitlines()[0])
     if evidence_id:
         lines.append(_next_step(pending) + f"查询判断的对象取上方实际表名，直接证据及四项确证均可引用本次计划 [{evidence_id}]；"
                      "按本次扫描方式、过滤条件和索引目录填写能证实的内容。若首诊还发现独立的阻塞，"

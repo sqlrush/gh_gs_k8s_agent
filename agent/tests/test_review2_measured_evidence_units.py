@@ -167,15 +167,12 @@ def test_sql_branch_brief_reports_catalog_size_and_labels_estimated_costs():
     table = SimpleNamespace(schema="app", name="invoice", cur_pages=17, tuples=230, size_mb=2.7)
     evidence = SimpleNamespace(tables=[table], sql="select amount from app.invoice", plan="Seq Scan on invoice",
                                analyzed=False, indexes=[])
-    candidate = SimpleNamespace(ddl="CREATE INDEX i ON app.invoice(amount)", orig_cost=17.8, hypo_cost=3.9)
-    tr = SimpleNamespace(evidence=evidence, verified_indexes=[candidate], index_verify_note="")
+    tr = SimpleNamespace(evidence=evidence)
     text = module.diagnostic_brief(tr)
     assert "估算执行计划" in text and "17 页" in text and "230 行" in text and "2.7 MB" in text
-    assert candidate.ddl in text and "17.8 → 3.9" in text and "实际执行计划" not in text
-    tr.index_verify_note = "本次无法验证假设索引。\n完整报告才提供以下章节。"
+    assert "实际执行计划" not in text
     linked = module.diagnostic_brief(tr, "E32")
     assert "本次计划 [E32]" in linked and "下一步直接 render" in linked
-    assert "本次无法验证假设索引" in linked and "以下章节" not in linked
 
 
 def test_simultaneous_symptoms_keep_the_quoted_query_and_require_actual_change_signals():

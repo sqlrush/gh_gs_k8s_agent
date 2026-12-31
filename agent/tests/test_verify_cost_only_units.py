@@ -50,11 +50,6 @@ def test_a_small_gain_is_reported_as_not_enough(plans):
     assert not v.passed and "COST-REJECT" in verify.cost_only_report(v)
 
 
-def test_index_combination_requests_say_why_that_part_was_not_done(plans):
-    out = verify.cost_only_report(verify.cost_only(object(), ORIG, REWRITE, index_requested=True))
-    assert "索引组合这次没有做" in out and "索引收益实测" in out and "中间件团队" in out
-
-
 def test_write_statements_are_not_sent_to_the_middleware(plans):
     with pytest.raises(ValueError):
         verify.cost_only(object(), "delete from t where a = 1", "delete from t where a = 1 and true")
