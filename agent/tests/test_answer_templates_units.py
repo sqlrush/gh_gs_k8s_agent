@@ -154,3 +154,75 @@ def test_template_tags_are_copyable_verbatim():
     for tag in re.findall(r"<font[^>]*>", cite):
         assert '"' not in tag and "'" not in tag and "= " not in tag and " #" not in tag, tag
     assert "<font color=#2f6fdb>" in cite and "<font color=#0f7c86>" in cite
+
+
+def test_routing_defines_four_scopes_and_protects_short_questions():
+    routing = at.part("routing")
+    for scope in ("单值短问", "实例全景", "榜单逐条分析", "单对象深度证据链"):
+        assert scope in routing, scope
+    assert "简短直答" in routing and "不铺大表" in routing
+    assert "默认 Top 5" in routing and "点名 Top N" in routing
+    assert "绝不因此抹掉已核实的实测读数与证据表" in routing
+
+
+def test_common_unlocks_evidence_tables_and_forbids_zero_fabrication():
+    common = at.part("common")
+    assert "紧凑 Markdown 表格保留原值与单位" in common
+    assert "缺失或未采集的字段绝不写成 `0`" in common
+    assert "limit_hit" in common
+    assert "明确区分时点快照、窗口增量计数与自重置起累计计数" in common
+
+
+def test_ranking_defaults_to_top5_and_drops_low_cpu_lock_bias():
+    ranking = at.part("ranking")
+    assert "默认 Top 5" in ranking and "用户指定 Top N 时按 N 逐条分析" in ranking
+    assert "聚焦解读（1–2 条）" not in ranking
+    assert "CPU 近零而耗时高多为等锁" not in ranking
+    assert "CPU 占比低时不默认归因等锁" in ranking
+    assert "频次升高" in ranking and "单次变慢" in ranking
+    assert "不要自动对榜上 N 条 SQL 逐一发起重型单句调优" in ranking
+    for src in ("slowsql", "topsql", "statement_history"):
+        assert src in ranking, src
+
+
+def test_explain_and_sqltune_require_l3_execution_and_operator_tables():
+    explain = at.part("explain")
+    sqltune = at.part("sqltune")
+    for text in (explain, sqltune):
+        assert "5 笔" in text and "2 份" in text
+        assert "未采到计划的慢" in text
+        assert "Index Cond / Filter / Buffers" in text
+        assert "loops" in text and "首末行时间" in text
+    assert "估算计划" in explain and "同次或同窗 ASP" in explain
+    assert "执行人、审批、风险、回退、复验" in sqltune
+
+
+def test_wdr_health_proctune_and_fault_unlock_domain_tables():
+    wdr = at.part("wdr")
+    assert "必须在正文保留核心负载与等待对照表" in wdr
+    assert "正文保留 Top N SQL 核心表" in wdr and "Top 5" in wdr
+    assert "绝不因附录落盘而从对话正文隐藏核心负载对照表或 Top N SQL 表" in wdr
+
+    health = at.part("health")
+    assert "健康全景覆盖表" in health
+    for dim in ("连接", "事务与锁", "时间模型", "I/O 与临时写入", "存储与维护", "复制与日志"):
+        assert dim in health, dim
+    assert "明确区分时点快照与历史区间" in health
+    assert "明确区分库内 CPU 占比与主机 CPU 利用率" in health
+    assert "gaussdb-config" in health and "gaussdb-inspect" in health
+
+    proctune = at.part("proctune")
+    assert "过程身份与运行概况" in proctune
+    assert "嵌套热点 SQL 表" in proctune and "动态 SQL 分支边界" in proctune
+
+    fault = at.part("fault")
+    assert "保留与本次故障直接相关的可复核实测表" in fault
+    for domain in ("lockwait", "waitevent", "vacuum", "memanalyze", "changes", "explain", "sqltune"):
+        assert domain in fault, domain
+    assert "已核实的实测读数与关键证据表照常保留" in fault
+
+
+def test_no_virtual_index_wording_in_any_answer_template():
+    for path in sorted(_PART_DIR.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        assert "hypopg" not in text.lower() and "虚拟索引" not in text, path.name
