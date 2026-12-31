@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from .. import bindplan, plankind
+from .. import bindplan, plankind, sql_execution
 from . import udfcond
 from .base import (INSTANCE, RecordError, Scope, TableSpec, full_ts, is_blank, item, looks_like_address, mentioned,
                    object_metric, table_items, truncate)
@@ -26,12 +26,18 @@ CATEGORY_PLAN = "执行计划"
 CATEGORY_HISTORY = "执行计划（SQL 历史）"
 CATEGORY_RISK = "计划风险"
 CATEGORY_NODES = "计划节点"
+CATEGORY_KEY_NODES = "关键算子"
+CATEGORY_EXECUTIONS = "执行历史明细"
 CATEGORY_SESSION = "会话运行"
 KIND_METRIC = "计划性质"
 NOTE_METRIC = "附注"
 NO_PLAN_METRIC = "未取到计划"
+EXECUTION_METRIC = "单次执行"
+KEY_NODE_METRIC = "算子明细"
 NOTE_LIMIT = 3
 NODE_LIMIT = 10
+KEY_NODE_LIMIT = 4
+EXECUTION_LIMIT = 5
 SEVERITY = {"info": 1, "notice": 1, "warn": 2, "warning": 2, "crit": 3, "critical": 3}
 NOW_LABELS = {
     plankind.ESTIMATE_NOW: "此刻（现做的 EXPLAIN 估算，未执行）",
@@ -45,7 +51,12 @@ _ACTUAL_RE = re.compile(r"\(actual time=(?P<first>[\d.]+)\.\.(?P<last>[\d.]+) ro
 _REL_RE = re.compile(r"\bon\s+((?:\"?[\w$]+\"?\.)?\"?[\w$]+\"?)")
 _OP_SPLIT = re.compile(r"\s+(?:on|using)\s+")
 _SQL_ID_RE = re.compile(r"sql_id=(-?\d+)")
-_HISTORY_AT_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)\S*\s*那次执行")
+_HISTORY_AT_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(\.\d+)?\S*\s*那次执行")
+_KEY_DETAIL_PREFIX = (
+    "Index Cond:", "Filter:", "Hash Cond:", "Join Filter:", "Merge Cond:",
+    "Recheck Cond:", "Group By Key:", "Sort Key:", "Sort Method:", "Buffers:",
+    "Rows Removed", "Hash Key:", "One-Time Filter:", "SubPlan", "never executed",
+)
 _SOURCE_METRICS = ((re.compile(r"(?<!累计)耗时 ([\d.]+) ms"), "耗时(ms)"),
                    (re.compile(r"数据库累计耗时 ([\d.]+) ms"), "数据库累计耗时(ms)"),
                    (re.compile(r"返回 (\d+) 行"), "返回行数"),
@@ -106,14 +117,128 @@ def plan_items(plan: Any, objects: Sequence[str], scope: Scope, source: str = SK
     return [note(category, m, v, objects, scope, source, extra) for m, v in pairs if not is_blank(v)]
 
 
+def _node_key_details(details: Sequence[str], limit: int = 160) -> str:
+    picked = [d.strip() for d in details if d and not looks_like_address(d)
+              and any(d.strip().startswith(prefix) for prefix in _KEY_DETAIL_PREFIX)]
+    if not picked:
+        picked = [d.strip() for d in details if d and not looks_like_address(d)][:2]
+    return truncate("；".join(picked), limit) if picked else ""
+
+
+def _time_span(node: sql_execution.PlanNodeDetail) -> str:
+    if node.actual_first_ms and node.actual_last_ms:
+        return "%s..%s" % (node.actual_first_ms, node.actual_last_ms)
+    return node.actual_last_ms or ""
+
+
 def node_items(plan: Any, scope: Scope, source: str = SKILL, tables: Sequence[str] = (),
                category: str = CATEGORY_NODES) -> List[Dict[str, Any]]:
     """计划节点逐行明细(--dims 计划节点):对象是节点上的表,没有表的写算子名。"""
-    headers = ["对象", "算子", "估算行数", "实际行数", "loops", "实际耗时(ms)"]
-    rows = [[n["rel"] or n["op"], n["op"], n["cost"]["rows"], n["actual"].get("rows"), n["actual"].get("loops"),
-             n["actual"].get("last")] for n in plan_nodes(plan, tables)]
+    headers = ["对象", "算子", "估算行数", "实际行数", "loops", "实际耗时(ms)", "首..末耗时(ms)", "关键条件"]
+    parsed = sql_execution.parse_plan_nodes(str(plan or ""), tables)
+    rows = [[n.rel or n.op, n.op, n.est_rows or None, n.actual_rows or None, n.loops or None,
+             n.actual_last_ms or None, _time_span(n) or None, _node_key_details(n.details) or None]
+            for n in parsed]
     dim = {"dimension": category, "headers": headers, "rows": rows}
     return table_items(dim, TableSpec(keys=("对象",), qualifiers=("算子",), limit=NODE_LIMIT), scope, source)
+
+
+def _node_priority(idx: int, node: sql_execution.PlanNodeDetail) -> tuple:
+    loops = int(node.loops) if str(node.loops or "").isdigit() else 1
+    try:
+        last_ms = float(node.actual_last_ms) if node.actual_last_ms else 0.0
+    except ValueError:
+        last_ms = 0.0
+    has_cond = 1 if _node_key_details(node.details) else 0
+    has_rel = 1 if node.rel else 0
+    is_root = 1 if idx == 0 else 0
+    return (last_ms * max(1, loops), 1 if loops > 1 else 0, has_cond, has_rel, is_root, -idx)
+
+
+def key_node_items(plan: Any, objects: Sequence[str], scope: Scope, source: str = SKILL,
+                   tables: Sequence[str] = (), category: str = CATEGORY_KEY_NODES) -> List[Dict[str, Any]]:
+    """默认记入台账的关键算子摘要(最多 KEY_NODE_LIMIT 个节点,不带 DETAIL_KEY):
+    即使未传 --dims 计划节点,loops、Index Cond、Filter、首..末耗时与估算/实际行数也进入台账。"""
+    parsed = sql_execution.parse_plan_nodes(str(plan or ""), tables)
+    if not parsed:
+        return []
+    if len(parsed) <= KEY_NODE_LIMIT:
+        chosen = list(parsed)
+    else:
+        ranked = sorted(range(len(parsed)), key=lambda i: _node_priority(i, parsed[i]), reverse=True)[:KEY_NODE_LIMIT]
+        chosen = [parsed[i] for i in sorted(ranked)]
+    out: List[Dict[str, Any]] = []
+    base_objs = [str(o) for o in objects if str(o).strip() and str(o) != INSTANCE]
+    for n in chosen:
+        objs = list(dict.fromkeys([*base_objs, *([n.rel] if n.rel else [])])) or [n.op]
+        span = _time_span(n)
+        conds = _node_key_details(n.details, limit=180)
+        bits = [f"算子={n.op}"]
+        if n.rel:
+            bits.append(f"对象={n.rel}")
+        if n.index_name:
+            bits.append(f"索引={n.index_name}")
+        if n.est_rows:
+            bits.append(f"估算行={n.est_rows}")
+        if n.actual_rows:
+            bits.append(f"实际行={n.actual_rows}")
+        else:
+            bits.append("实际行=未记录(估算)")
+        if n.loops:
+            bits.append(f"loops={n.loops}")
+        if span:
+            bits.append(f"首..末耗时={span} ms")
+        elif n.cost_total:
+            bits.append(f"总代价={n.cost_total}")
+        if conds:
+            bits.append(f"关键条件={conds}")
+        val = n.actual_last_ms or n.cost_total or n.op
+        out.append(note(category, KEY_NODE_METRIC, val, objs, scope, source, "（%s）" % "，".join(bits)))
+    return out
+
+
+def execution_items(executions: Any, fallback_objects: Sequence[str], fallback_scope: Scope,
+                    source: str = SKILL) -> List[Dict[str, Any]]:
+    """将 explain.py --format json 的 executions 列表转为结构化逐次执行条目(最多 EXECUTION_LIMIT 条)。"""
+    if not isinstance(executions, (list, tuple)):
+        return []
+    out: List[Dict[str, Any]] = []
+    for raw in executions[:EXECUTION_LIMIT]:
+        if not isinstance(raw, Mapping):
+            continue
+        sql_id = str(raw.get("sql_id") or "").strip()
+        objs = [sql_id] if sql_id else list(fallback_objects)
+        raw_start = str(raw.get("raw_start") or "").strip()
+        sec_ts = full_ts(raw_start[:19]) if raw_start else ""
+        scope = Scope("执行历史 %s" % raw_start, ts=sec_ts) if raw_start else fallback_scope
+        db_name = str(raw.get("db_name") or "").strip()
+        elapsed = raw.get("elapsed_ms")
+        db_time = raw.get("db_time_ms")
+        rows_ret = raw.get("n_returned_rows")
+        reasons = [str(r).strip() for r in (raw.get("selection_reasons") or ()) if str(r).strip()]
+        plan_ref = str(raw.get("plan_reference") or "").strip()
+        gaps = [str(g).strip() for g in (raw.get("gaps") or ()) if str(g).strip() and not looks_like_address(g)]
+        bits: List[str] = []
+        if raw_start:
+            bits.append("开始=%s" % raw_start)
+        if db_name:
+            bits.append("库=%s" % db_name)
+        bits.append("墙钟=%s ms" % elapsed if elapsed is not None else "墙钟=未采集")
+        bits.append("db_time=%s ms" % db_time if db_time is not None else "db_time=未采集")
+        bits.append("返回=%s 行" % rows_ret if rows_ret is not None else "返回=未采集")
+        for key, label in (("cpu_time_ms", "CPU"), ("data_io_time_ms", "IO"), ("lock_wait_time_ms", "锁等")):
+            if raw.get(key) is not None:
+                bits.append("%s=%s ms" % (label, raw[key]))
+        if reasons:
+            bits.append("入选=%s" % ",".join(reasons))
+        if plan_ref:
+            bits.append("计划口径=%s" % plan_ref)
+        if gaps:
+            bits.append("缺口=%s" % "；".join(gaps[:2]))
+        val: Any = elapsed if elapsed is not None else (db_time if db_time is not None else (raw_start or "已记录"))
+        out.append(note(CATEGORY_EXECUTIONS, EXECUTION_METRIC, val, objs, scope, source,
+                        "（%s）" % "，".join(bits) if bits else ""))
+    return out
 
 
 def severity_of(raw: Any) -> int:
@@ -145,7 +270,11 @@ def history_scope(source: Any) -> Scope:
     m = _HISTORY_AT_RE.search(str(source or ""))
     if not m:
         return Scope("SQL 历史里记下的那次执行（当时的实际计划，时刻未给出）")
-    return Scope("SQL 历史里 %s 那次执行（当时的实际计划）" % m.group(1), ts=full_ts(m.group(1)))
+    sec, frac = m.group(1), m.group(2) or ""
+    if frac:
+        exact = sec + frac
+        return Scope("SQL 历史里 %s 那次执行（当时的实际计划，精确时刻 %s）" % (sec, exact), ts=full_ts(sec))
+    return Scope("SQL 历史里 %s 那次执行（当时的实际计划）" % sec, ts=full_ts(sec))
 
 
 def source_items(source: Any, objects: Sequence[str], scope: Scope, category: str,
@@ -265,4 +394,6 @@ def convert(payload: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return (plan_block(plan, kind_text, payload.get("source"), objects, scope, CATEGORY_PLAN, payload.get("sql"))
             + risk_items(payload.get("findings"), objects, scope) + udfcond.items(plan, objects, scope, SKILL)
             + _session_items(session, scope) + _history_items(payload.get("history"))
+            + execution_items(payload.get("executions"), objects, scope)
+            + key_node_items(plan, objects, scope)
             + note_items(payload.get("notes"), objects, scope) + node_items(plan, scope))

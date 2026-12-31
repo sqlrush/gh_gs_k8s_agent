@@ -70,7 +70,7 @@ def _dim_text(d, sql_texts=None, *, compact: bool = False) -> str:
 
 
 def _ranking_plan_evidence(ev, top):
-    ids = top.notes.get("ranking_sql_ids", [row[0] for row in top.rows[:2]])
+    ids = top.notes.get("ranking_sql_ids", [row[0] for row in top.rows[:5]])
     lines = ["## 榜内语句的执行证据", ""]
     for sid in ids:
         sample = ev.sql_plans.get(sid) or {}
@@ -107,7 +107,7 @@ def ranking_next_step(ev: Evidence) -> str:
     top = next((dim for dim in ev.dims if dim.dimension == DIM_TOPSQL), None)
     if top and top.available and not ev.window_error and top.notes.get("ranking_sql_ids", True):
         matched = any((ev.sql_plans.get(sid) or {}).get("window_matched")
-                      for sid in top.notes.get("ranking_sql_ids", [row[0] for row in top.rows[:2]]))
+                      for sid in top.notes.get("ranking_sql_ids", [row[0] for row in top.rows[:5]]))
         if matched:
             facts = "同窗计划只说明对应语句的那一次执行，按所列字段区分实测和估算；判断其他语句是否串行或并行，须看各自的记录。"
         else:

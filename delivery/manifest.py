@@ -153,7 +153,7 @@ COMMON = {
         "triage/wait_event_delta.py", "triage/window_hint.py",
         "triage/conn_mix.py", "triage/lock_dup.py", "triage/session_mix.py", "triage/stats_skew.py", "triage/parse_time.py", "triage/compare_more.py", "triage/emergency_hot.py", "triage/obs_clock.py",
         "evidence/__init__.py", "evidence/action_policy.py", "evidence/deferred.py", "evidence/gate.py", "evidence/grounding.py", "evidence/kb_policy.py", "evidence/ledger.py", "evidence/lock_scope.py", "evidence/pack.py",
-        "evidence/peer_review.py", "evidence/public_answer.py", "evidence/renderer.py", "evidence/schema.py", "evidence/corrections.py", "evidence/submission.py",
+        "evidence/peer_review.py", "evidence/public_answer.py", "evidence/renderer.py", "evidence/report_sections.py", "evidence/schema.py", "evidence/corrections.py", "evidence/submission.py",
         "evidence/relayed_facts.py", "evidence/skillrec.py", "evidence/claim_support.py", "evidence/asked.py",
         # render 的写作回执只给素材摘要、整份输出按上限先裁旧案原文再裁计划明细(v1.7.8);待核先例找回模型写过的排除理由
         "evidence/writing_receipt.py", "evidence/precedent_note.py",
