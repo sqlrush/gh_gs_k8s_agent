@@ -139,7 +139,7 @@ COMMON = {
         "runclock.py", "statsrows.py",     # sqltune / explain 共用:在途语句已运行时长、统计行数少估的判定(v1.6.2)
         "limits.py", "lockmodes.py", "output_split.py", "plankind.py", "plantree.py", "proc_locate.py", "proc_source.py", "proccall.py", "procname.py",
         "rewrite_cost.py", "rewritediff.py",
-        "schema_infer.py", "search_path.py", "sqlpair.py",
+        "schema_infer.py", "search_path.py", "sql_execution.py", "sqlpair.py",
         "spillnote.py", "sqlnotfound.py", "sqlqualify.py", "sqlrefs.py", "sysdict.py", "sysobjects.py",
         "syssql.py", "timeline.py", "timewin.py", "windata.py",
         "role_settings.py", "proc_next_steps.py", "proc_runtime.py", "proc_runtime_md.py", "stats_trace.py", "change_hints.py", "reentry_guard.py",

@@ -178,11 +178,21 @@ def _history_row(row, sid):
                        field("elapsed_ms"), field("n_tuples_returned"), field("n_tuples_fetched"))
 
 
-def _history_plans(runner, sid):
+def history_raw_rows(runner, sid: int):
+    """返回 explain.plan_from_history 的全部原始行(最多 8 条)与失败说明,供多执行对照保留全部候选。"""
     try:
         rows = runner.run(PLAN_HISTORY_SCRIPT, {"sid": int(sid)})
     except access.QueryError as exc:
         return [], "取历史计划失败:%s" % exc
+    if not rows:
+        return [], "SQL 历史里没有记下这条的执行计划"
+    return list(rows), ""
+
+
+def _history_plans(runner, sid):
+    rows, note = history_raw_rows(runner, sid)
+    if note:
+        return [], note
     plans = [plan for row in rows if (plan := _history_row(row, sid))]
     return plans, "" if plans else "SQL 历史里没有记下这条的执行计划"
 

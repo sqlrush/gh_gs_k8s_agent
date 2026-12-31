@@ -37,6 +37,7 @@ from common import schema_infer  # noqa: E402
 from common import syssql  # noqa: E402  —— 系统表判定(scan_plan 不对系统表出加索引建议)
 from common import plankind  # noqa: E402  —— 计划性质:现在的估算 / 当时实际执行的(2026-12-01 v1.5.6)
 from common import explain_actual as ea  # noqa: E402
+from common import sql_execution  # noqa: E402  —— 统一 SQL 执行证据链(微秒级多执行对照与算子明细)
 from common.grmp import statement as stmt  # noqa: E402
 from common.grmp.statement import (  # noqa: E402
     ExplainNotAllowed,
@@ -242,7 +243,7 @@ def _pattern_findings(plan_text: str) -> list[Finding]:
 
 def explain_report(sql_text: str, plan: str, findings: list[Finding],
                    source: str = "", notes: tuple = (), kind: str = "", history=None,
-                   session=None) -> str:
+                   session=None, bundle=None) -> str:
     sql_shown = sql_text if sql_text.strip() else "(未取到 SQL 文本)"
     out = ("## SQL\n\n" + render.code_block("sql", render.truncate(sql_shown, 2000)) +
            "\n## Execution Plan\n\n")
@@ -261,10 +262,13 @@ def explain_report(sql_text: str, plan: str, findings: list[Finding],
     for n in notes:
         out += f"\n> {n}\n"
     if not findings:
-        return out + "\n## Findings\n\nNo deterministic risk patterns detected.\n"
-    out += "\n## Findings\n\n"
-    for f in findings:
-        out += f"- **[{f.severity}] {f.kind}**: {f.detail} — {f.advice}\n"
+        out += "\n## Findings\n\nNo deterministic risk patterns detected.\n"
+    else:
+        out += "\n## Findings\n\n"
+        for f in findings:
+            out += f"- **[{f.severity}] {f.kind}**: {f.detail} — {f.advice}\n"
+    if bundle is not None and bundle.executions:
+        out += "\n" + sql_execution.render_bundle_markdown(bundle)
     return out
 
 
@@ -370,9 +374,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         hist_why = ""
         if fr.truncated or fr.normalized or not args.analyze:
             # 按编号看已执行的路径，优先用记录。显式要求重跑且文本完整时走当前计划。
-            hist, hist_why = sqlfetch.history_plan(runner, int(args.sql_id))
+            hist, bundle, hist_why = _history_bundle(runner, int(args.sql_id), args.conn)
             if hist is not None:
-                return _emit_history(args, fr, hist, mysql=compat.is_mysql_like(runner))
+                return _emit_history(args, fr, hist, mysql=compat.is_mysql_like(runner), bundle=bundle)
         if fr.truncated:
             print(f"error: sql id {args.sql_id} 的 SQL 文本被 openGauss 截断({fr.truncated_reason}),"
                   f"库里没有完整文本({hist_why});请向用户索要完整 SQL 后用 --sql-stdin(并带 --schema {fr.schema or '<schema>'})",
@@ -482,18 +486,78 @@ def main(argv: Optional[list[str]] = None) -> int:
     return _emit(args, sql_text, plan, source, ((sp_note,) if sp_note else ()) + fetch_notes, history=history)
 
 
+def _resolve_conn_db(conn_name: str) -> str:
+    try:
+        conn = access.resolve(conn_name)
+    except Exception:
+        return ""
+    return str(getattr(conn, "database", "") or "").strip()
+
+
+def _history_bundle(runner, sid: int, conn_name: str = ""):
+    """拉取 explain.plan_from_history 全部候选行(最多 8 条)并经 sql_execution 统一选优。"""
+    raw_rows, note = sqlfetch.history_raw_rows(runner, sid)
+    if note:
+        return None, None, note
+
+    conn_db = _resolve_conn_db(conn_name)
+    row_dbs = {str(r.get("db_name") or "").strip() for r in raw_rows if str(r.get("db_name") or "").strip()}
+    # 仅在当前连接库确实命中候选行时按库过滤;跨库/未设库名时不丢行,在 bundle 中明确披露 db_name
+    filter_db = conn_db if (conn_db and conn_db in row_dbs) else ""
+
+    bundle = sql_execution.select_executions(
+        raw_rows,
+        sql_id=str(sid),
+        db_name=filter_db,
+        max_executions=5,
+        max_plans=2,
+        source="explain.plan_from_history",
+        limit_hit=(len(raw_rows) >= 8),
+    )
+    if conn_db and row_dbs and conn_db not in row_dbs:
+        note_db = f"当前连接目标库为 {conn_db}，历史记录实际属于库 {', '.join(sorted(row_dbs))}"
+        cov = replace(bundle.coverage, reason=(bundle.coverage.reason + "；" if bundle.coverage.reason else "") + note_db)
+        bundle = replace(bundle, coverage=cov, gaps=bundle.gaps + (note_db,))
+
+    hp_by_key = {}
+    plans = []
+    for idx, row in enumerate(raw_rows):
+        hp = sqlfetch._history_row(row, sid)
+        if hp is None:
+            continue
+        plans.append(hp)
+        rec = sql_execution.normalize_history_row(row, sql_id=str(sid), source="explain.plan_from_history")
+        key = rec.execution_key if (rec.raw_start or rec.session_id) else f"{rec.execution_key}#row{idx}"
+        hp_by_key.setdefault(key, hp)
+
+    chosen = None
+    for rec in bundle.executions:
+        if rec.plan_reference == sql_execution.PLAN_REF_SAME and rec.execution_key in hp_by_key:
+            chosen = hp_by_key[rec.execution_key]
+            break
+    if chosen is None and plans:
+        chosen = plans[0]
+    if chosen is None:
+        return None, bundle, "SQL 历史里没有记下这条的执行计划"
+    return chosen, bundle, ""
+
+
 def _history_source(hist, fallback_id="") -> str:
     sid = getattr(hist, "sql_id", "") or fallback_id
-    source = (f"sql_id={sid};SQL 历史里记下的真实执行计划(statement_history.query_plan),"
+    db = str(getattr(hist, "database", "") or getattr(hist, "db_name", "") or "").strip()
+    db_part = f";db={db}" if db else ""
+    source = (f"sql_id={sid}{db_part};SQL 历史里记下的真实执行计划(statement_history.query_plan),"
               f"{hist.start_time} 那次执行")
     metrics = []
-    elapsed = getattr(hist, "elapsed_ms", "")
-    duration = elapsed or hist.db_time_ms
-    if duration:
+    elapsed = str(getattr(hist, "elapsed_ms", "") or "").strip()
+    db_time = str(getattr(hist, "db_time_ms", "") or "").strip()
+    if elapsed:
         # openGauss 的部分兼容模式将小于一毫秒的数值串序列化成 .123。
-        duration = "0" + duration if duration.startswith(".") else duration
-        label = "耗时" if elapsed else "数据库累计耗时"
-        metrics.append(f"{label} {duration} ms")
+        elapsed = "0" + elapsed if elapsed.startswith(".") else elapsed
+        metrics.append(f"耗时 {elapsed} ms")
+    if db_time:
+        db_time = "0" + db_time if db_time.startswith(".") else db_time
+        metrics.append(f"数据库累计耗时 {db_time} ms")
     for field, label in (("rows", "返回"), ("seq_rows", "语句级顺序扫描"), ("random_rows", "语句级随机扫描")):
         value = getattr(hist, field, None)
         if value not in (None, ""):
@@ -501,7 +565,7 @@ def _history_source(hist, fallback_id="") -> str:
     return ",".join([source, *metrics])
 
 
-def _emit_history(args, fr, hist, *, mysql=False, extra_note="") -> int:
+def _emit_history(args, fr, hist, *, mysql=False, extra_note="", bundle=None) -> int:
     sql_text = getattr(hist, "sql", "") or ""
     notes = ["算子实际行数和耗时以节点的 actual 字段为准。语句级扫描计数覆盖本次完整执行。"]
     if "actual" not in str(getattr(hist, "plan", "") or "").lower():
@@ -517,7 +581,7 @@ def _emit_history(args, fr, hist, *, mysql=False, extra_note="") -> int:
     elif truncated:
         notes.append(f"历史 SQL 文本被截断({reason})。")
     source = _history_source(hist, getattr(fr, "sql_id", "") or args.sql_id)
-    return _emit(args, sql_text, hist.plan, source, tuple(notes), kind=plankind.ACTUAL_HISTORY)
+    return _emit(args, sql_text, hist.plan, source, tuple(notes), kind=plankind.ACTUAL_HISTORY, bundle=bundle)
 
 
 NORMALIZED_NEXT_SKILL = "gaussdb-sqltune"
@@ -558,10 +622,10 @@ def _emit_misplaced(args, runner, fr, conn, message: str) -> int:
     """
     why = exec_db.misplaced(conn, message)
     if fr is not None:
-        hist, hist_why = sqlfetch.history_plan(runner, int(args.sql_id))
+        hist, bundle, hist_why = _history_bundle(runner, int(args.sql_id), getattr(args, "conn", ""))
         if hist is not None:
             return _emit_history(args, fr, hist, mysql=compat.is_mysql_like(runner),
-                                 extra_note=f"这是当时真实执行的计划。{why}")
+                                 extra_note=f"这是当时真实执行的计划。{why}", bundle=bundle)
         why += f"SQL 历史里也没有这条的执行计划({hist_why})。"
     else:
         why += "按 --sql-id 调用时可以改看 SQL 历史里记下的真实执行计划。"
@@ -580,7 +644,7 @@ def _plan_kind(source: str, analyzed: bool, kind: str) -> str:
 
 
 def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str = "", history=None,
-          session=None) -> int:
+          session=None, bundle=None) -> int:
     try:
         # 要了 --analyze 却拿到估算计划(现场脚本按本行只读要求固定关闭 ANALYZE):来源行与说明都要写明。
         # 只对 EXPLAIN 那几条来源判——gs_get_explain 的运行态计划本来就不是 ANALYZE 的产物。
@@ -593,16 +657,24 @@ def _emit(args, sql_text: str, plan: str, source: str, notes: tuple, kind: str =
         if args.format == "json":
             # 2026-12-01 v1.5.6:加 plan_kind / plan_kind_text(只增不减)
             payload = dict(sql=sql_text, plan=plan, source=source, analyzed=analyzed,
-                           notes=list(notes), findings=[f.__dict__ for f in findings], **plankind.fields(kind))
+                           notes=list(notes), findings=[f.__dict__ for f in findings],
+                           plan_nodes=[n.to_dict() for n in sql_execution.parse_plan_nodes(plan)],
+                           **plankind.fields(kind))
             if session:                                 # 只有 --pid 才有:query_start 与已运行时长
                 payload["session"] = session
             if history:
                 payload["history"] = dict(sql=history.sql, plan=history.plan, source=_history_source(history),
                                           **plankind.fields(plankind.ACTUAL_HISTORY))
+            if bundle is not None:
+                payload["db_name"] = bundle.db_name
+                payload["executions"] = [e.to_dict() for e in bundle.executions]
+                payload["detailed_plan_keys"] = list(bundle.detailed_plan_keys)
+                payload["coverage"] = bundle.coverage.to_dict()
+                payload["gaps"] = list(bundle.gaps)
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
             print(explain_report(sql_text, plan, findings, source=source, notes=notes, kind=kind, history=history,
-                                 session=session), end="", flush=True)
+                                 session=session, bundle=bundle), end="", flush=True)
         return 0
     except (ValueError, common.DBError) as exc:
         print(f"error: {exc}", file=sys.stderr)

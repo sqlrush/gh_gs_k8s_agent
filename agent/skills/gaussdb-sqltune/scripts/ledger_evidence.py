@@ -14,9 +14,37 @@ if _HERE not in sys.path:      # 按文件路径单独加载本模块时(单测)
 
 import ledgerfacts  # noqa: E402
 from common import config  # noqa: E402
+from common import sql_execution  # noqa: E402
 from common.env_profile.store import instance_key_for  # noqa: E402
 from common.evidence import db_clock_text  # noqa: E402
 from common.evidence.ledger import EvidenceItem, append_items, load_ledger, update_ledger  # noqa: E402
+
+
+def execution_history_sentence(tr) -> str:
+    """若 tr 带有历史执行证据包(execution_bundle / executions),提炼逐次执行与算子明细以免 plan-branch 丢失。"""
+    bundle = getattr(tr, "execution_bundle", None)
+    if bundle is None:
+        raw_execs = getattr(tr, "executions", None)
+        if raw_execs:
+            bundle = sql_execution.select_executions(raw_execs, max_executions=5, max_plans=2)
+    if bundle is None or not getattr(bundle, "executions", ()):
+        return ""
+    bits = []
+    for rec in bundle.executions[:3]:
+        dur = rec.elapsed_ms if rec.elapsed_ms is not None else rec.db_time_ms
+        dur_str = f"{dur:g} ms" if dur is not None else "未采集耗时"
+        db_part = f"库={rec.db_name}," if rec.db_name else ""
+        op_bits = []
+        for n in rec.plan_nodes[:3]:
+            cond = f"({'; '.join(n.details[:2])})" if n.details else ""
+            loops_part = f" loops={n.loops}" if n.loops else ""
+            op_bits.append(f"{n.op}{(' on ' + n.rel) if n.rel else ''}{loops_part}{cond}")
+        ops_text = f"，算子：{' -> '.join(op_bits)}" if op_bits else ""
+        bits.append(f"{rec.raw_start or rec.execution_key}({db_part}耗时 {dur_str},计划={rec.plan_reference}{ops_text})")
+    text = f"历史执行对照({len(bundle.executions)}次)：" + "；".join(bits)
+    if bundle.gaps:
+        text += "。缺口：" + "；".join(bundle.gaps)
+    return text
 
 
 def stats_prerequisite(tr):
@@ -56,7 +84,11 @@ def pending_branches(path):
 
 
 def diagnostic_brief(tr, evidence_id="", pending=()):
-    lines = [line for line in (stats_prerequisite(tr), ledgerfacts.with_facts(plan_summary(tr.evidence), tr)) if line]
+    summary_with_facts = ledgerfacts.with_facts(plan_summary(tr.evidence), tr)
+    hist_line = execution_history_sentence(tr)
+    if hist_line:
+        summary_with_facts = summary_with_facts + "。" + hist_line
+    lines = [line for line in (stats_prerequisite(tr), summary_with_facts) if line]
     if evidence_id:
         lines.append(_next_step(pending) + f"查询判断的对象取上方实际表名，直接证据及四项确证均可引用本次计划 [{evidence_id}]；"
                      "按本次扫描方式、过滤条件和索引目录填写能证实的内容。若首诊还发现独立的阻塞，"
@@ -77,6 +109,9 @@ def record_plan(path, connection, ev, tr=None):
     container = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
     ts = db_clock_text.to_db(container, ledger.instance_key)[0]
     summary = plan_summary(ev) if tr is None else ledgerfacts.with_facts(plan_summary(ev), tr)
+    hist_line = execution_history_sentence(tr) if tr is not None else ""
+    if hist_line:
+        summary = summary + "。" + hist_line
     item = EvidenceItem(id="", source="sqltune.plan", category="sql", summary=summary,
                         metric="observed_plan", objects=tables, ts=ts)
     extra = ledgerfacts.stale_items(tr, ts) if tr is not None else ()
